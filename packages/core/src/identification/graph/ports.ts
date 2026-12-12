@@ -1,5 +1,5 @@
 import type {
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   IdentificationPreparationSnapshotRefV1,
   IdentificationRunResultRefV1,
   ModuleBranchV1,
@@ -32,7 +32,7 @@ type GovernedRuleRuntimeReadV2 = {
   readonly actorId: string;
   readonly requestId: string;
   readonly requestedAt: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly inputSnapshotRef: IdentificationInputSnapshotRefV1;
   readonly inputSnapshot: IdentificationInputSnapshotV2;
   readonly projectRuleSupplementRef?: ContentArtifactRefV1;
@@ -82,10 +82,10 @@ export type IdentificationGraphAuthorizeDownstreamV1 = (input: {
   readonly invocationId: string;
   readonly branch: ModuleBranchV1;
   readonly requestedAt: string;
-  readonly requestedSpatialScopeRefs: AuthorizationContextV1["spatialScopeRefs"];
+  readonly requestedSpatialScopeRefs: AuthorizationContextV2["spatialScopeRefs"];
   readonly requestedSourceVersionRefs?: readonly SourceVersionRefV1[];
   readonly causalRunRef?: WorkflowRunRefV1;
-}) => Promise<AuthorizationContextV1>;
+}) => Promise<AuthorizationContextV2>;
 
 /** 新运行准备时冻结；缺资料投影或正式规则时返回等待，不回退为 V1。 */
 export interface IdentificationGovernedInputProviderV2 {
@@ -98,7 +98,7 @@ export interface IdentificationGovernedInputProviderV2 {
     readonly processModelReleaseRef: IdentificationInputSnapshotV2["processModelReleaseRef"];
     readonly retrievalEvidenceBaseReleaseRef: IdentificationInputSnapshotV2["retrievalEvidenceBaseReleaseRef"];
     readonly policySet: IdentificationGraphPolicySetV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<
     | {
         readonly kind: "prepared";
@@ -123,7 +123,7 @@ export interface IdentificationGraphPolicySetProviderV1 {
     readonly preparationSnapshotRef: IdentificationPreparationSnapshotRefV1;
     readonly requiredAt: string;
     readonly asOfRecordedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<IdentificationGraphPolicySetV1 | undefined>;
 }
 
@@ -153,7 +153,7 @@ export interface IdentificationGraphRegistrationStoreV1 {
   readRow(input: {
     readonly projectId: string;
     readonly actorId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly requestedAt: string;
     readonly resultKind: IdentificationGraphResultRowV1["resultKind"];
     readonly resultId: string;
@@ -163,14 +163,14 @@ export interface IdentificationGraphRegistrationStoreV1 {
     readonly projectId: string;
     readonly runId: string;
     readonly actorId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly requestedAt: string;
   }): Promise<readonly IdentificationGraphResultRowV1[]>;
   readLatestRunState(input: {
     readonly projectId: string;
     readonly runId: string;
     readonly actorId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly requestedAt: string;
   }): Promise<
     | {
@@ -189,7 +189,7 @@ export interface IdentificationGraphRegistrationStoreV1 {
     readonly projectId: string;
     readonly actorId: string;
     readonly runResultRef: IdentificationRunResultRefV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly requestedAt: string;
   }): Promise<
     | { readonly kind: "read"; readonly runResult: IdentificationGraphRunResultV1 }
@@ -230,7 +230,7 @@ export interface IdentificationGraphStartCommandV1 {
   readonly issuedAt: string;
   readonly validAt: string;
   readonly requestedAt: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly issuedInvocationId: string;
   readonly authorizationBranch: ModuleBranchV1;
   readonly graphVersion: { readonly entityId: string; readonly versionId: string };
@@ -249,7 +249,7 @@ export interface IdentificationGraphResumeCommandV1 {
   readonly idempotencyKey: string;
   readonly issuedAt: string;
   readonly requestedAt: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly issuedInvocationId: string;
   readonly authorizationBranch: ModuleBranchV1;
   readonly runRef: {
@@ -302,7 +302,7 @@ export interface IdentificationGraphCancelCommandV1 {
   readonly idempotencyKey: string;
   readonly issuedAt: string;
   readonly requestedAt: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly issuedInvocationId: string;
   readonly authorizationBranch: ModuleBranchV1;
   readonly runRef: {

@@ -47,8 +47,8 @@ const FORBIDDEN_COPY = [
   /identificationGraph/,
   /assessmentGraph/,
   /riskFlowGraph/,
-  /TODO/,
-  /FIXME/,
+  /\bTODO\b/,
+  /\bFIXME\b/,
   /\bMock\b/i,
   /占位/,
   /兼容性说明/,
@@ -66,7 +66,7 @@ for (const dir of ['src/pages', 'src/content', 'src/shell', 'src/components']) {
 }
 
 // 4. 57 页覆盖：docs/page-manifest.json 是页面单一事实源（路由由它程序化生成）。
-//    校验清单自身一致性、取值词汇（branch / capability 对齐 contract-mirror）、
+//    校验清单自身一致性、取值词汇（branch / requiredActions 对齐 contract-mirror）、
 //    以及 11 个域路由模块与聚合文件齐备。
 const EXPECTED_DOMAINS = [
   'overview', 'project', 'knowledge', 'identification', 'assessment',
@@ -80,8 +80,8 @@ try {
   const mirror = JSON.parse(
     await readFile(join(v2Root, 'src/app/contract-mirror.data.json'), 'utf8'),
   );
-  const branches = new Set(Object.keys(mirror.branchCapability));
-  const capabilities = new Set(mirror.capabilities);
+  const branches = new Set(Object.keys(mirror.branchActions));
+  const actions = new Set(mirror.actions);
   const pages = manifest.pages ?? [];
 
   if (pages.length !== 57) failures.push(`page-manifest 页数 ${pages.length} ≠ 57`);
@@ -102,10 +102,17 @@ try {
       failures.push(`${page.pageId} 骨架未知：${page.skeleton}`);
     }
     if (page.branch !== null && !branches.has(page.branch)) {
-      failures.push(`${page.pageId} branch 不在 53 个取值内：${page.branch}`);
+      failures.push(`${page.pageId} branch 不在 84 个取值内：${page.branch}`);
     }
-    if (page.capability !== null && !capabilities.has(page.capability)) {
-      failures.push(`${page.pageId} capability 不在 29 个取值内：${page.capability}`);
+    if (page.requiredActions !== null) {
+      if (!Array.isArray(page.requiredActions) || page.requiredActions.length === 0) {
+        failures.push(`${page.pageId} requiredActions 必须是非空数组`);
+      }
+      for (const action of page.requiredActions ?? []) {
+        if (!actions.has(action)) {
+          failures.push(`${page.pageId} requiredActions 含未知动作：${action}`);
+        }
+      }
     }
     if (typeof page.change !== 'string' || page.change.trim() === '') {
       failures.push(`${page.pageId} 缺归属 change 标注`);

@@ -668,8 +668,8 @@ test("六项系统管理动作在系统管理员会话里逐项真实执行并�
   expect(project, "开通后工程必须出现在系统目录里").toBeDefined();
   expect(project.status).toBe("active");
 
-  // 5) 修订成员：按目录里的真实成员引用与当前版本修订角色集合。
-  // 不能移除唯一风险负责人（领域不变量），因此本步做加法式角色修订并回读核对。
+  // 5) 修订成员：按目录里的真实成员引用与当前版本修订工程角色。
+  // 角色平表已收敛为单值修订，因此本步给出该成员应有的完整角色并回读核对。
   const memberships = await administrationQuery(page, {
     kind: "memberships",
     projectId,
@@ -686,7 +686,7 @@ test("六项系统管理动作在系统管理员会话里逐项真实执行并�
     projectId,
     membershipId: membership.membershipRef.entityId,
     accountId: operatorAccount.accountRef.entityId,
-    roles: [...membership.roles, "reviewer"],
+    role: "project-administrator",
     spatialScopeRefs: membership.spatialScopeRefs,
     status: "active",
   });
@@ -700,9 +700,7 @@ test("六项系统管理动作在系统管理员会话里逐项真实执行并�
   const revisedItem = afterRevise.body.result.items.find(
     (item) => item.accountRef.entityId === operatorAccount.accountRef.entityId,
   );
-  expect([...revisedItem.roles].sort()).toEqual(
-    [...membership.roles, "reviewer"].sort(),
-  );
+  expect(revisedItem.role).toBe("project-administrator");
 
   // 6) 暂停工程：携带目录披露的当前访问修订，目录状态改写为已暂停。
   const suspendPayload = {

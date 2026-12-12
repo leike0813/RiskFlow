@@ -390,14 +390,14 @@ describe("C14 monitoring series reader contract", () => {
     status: "current" as const,
   };
   const authorization = {
-    schemaVersion: "1" as const,
+    schemaVersion: "2" as const,
     authorizationContextRef: {
       kind: "authorization-context" as const,
       reference: { entityId: "auth-read", versionId: "1" },
     },
     actorId: "account-1",
     projectId: "project-1",
-    grantedCapabilities: ["engineering-data.read" as const],
+    grantedActions: ["read-project-business-facts" as const],
     spatialScopeRefs: [scopeRef],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
@@ -447,7 +447,7 @@ describe("C14 monitoring series reader contract", () => {
     ).toBe(false);
   });
 
-  it("binds the reader query to the authorization context and read capability", () => {
+  it("binds the reader query to the authorization context and read action", () => {
     expect(ReadMonitoringSeriesRevisionQueryV1Schema.safeParse(query).success).toBe(true);
     expect(
       ReadMonitoringSeriesRevisionQueryV1Schema.safeParse({ ...query, actorId: "account-2" })
@@ -460,7 +460,7 @@ describe("C14 monitoring series reader contract", () => {
     expect(
       ReadMonitoringSeriesRevisionQueryV1Schema.safeParse({
         ...query,
-        authorization: { ...authorization, grantedCapabilities: ["engineering-data.write"] },
+        authorization: { ...authorization, grantedActions: ["register-source-and-monitoring"] },
       }).success,
     ).toBe(false);
     expect(

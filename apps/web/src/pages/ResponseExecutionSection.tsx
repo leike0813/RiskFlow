@@ -884,11 +884,11 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
                           ) === "allowed" && executionComplete
                             ? "allowed"
                             : "business-unavailable",
-                          { kind: "business", capability: "warning-response.record" },
+                          { kind: "business", actions: ["record-execution-and-feedback"] },
                         )}
                         requiredPermission={{
                           kind: "business",
-                          capability: "warning-response.record",
+                          actions: ["record-execution-and-feedback"],
                         }}
                         scope={scope}
                         intentRevision={JSON.stringify([
@@ -1142,11 +1142,11 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
                           ) === "allowed" && feedbackComplete
                             ? "allowed"
                             : "business-unavailable",
-                          { kind: "business", capability: "warning-response.record" },
+                          { kind: "business", actions: ["record-execution-and-feedback"] },
                         )}
                         requiredPermission={{
                           kind: "business",
-                          capability: "warning-response.record",
+                          actions: ["record-execution-and-feedback"],
                         }}
                         scope={scope}
                         intentRevision={JSON.stringify([

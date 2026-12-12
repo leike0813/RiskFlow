@@ -1,23 +1,24 @@
-// 风险识别域共享界面件：能力三态动作、版本引用、阶段条、字段卡、时间线、未找到卡片。
-// 动作能力位取该动作对应 branch 在 contract-mirror 的映射（PAGE-GUIDE §4）。
+// 风险识别域共享界面件：动作三态按钮、版本引用、阶段条、字段卡、时间线、未找到卡片。
+// 所需动作取该动作对应 branch 在 contract-mirror 的映射（PAGE-GUIDE §4）。
 
 import type { ReactNode } from 'react';
-import { capabilityStateFor, type CapabilityState } from '../../app/capabilities';
+import { actionStateFor, type ActionState } from '../../app/actions';
+import type { Action } from '../../app/contract-mirror';
 import type { VersionRef } from '../../content/identification';
 
-/** 动作级能力门控：allowed 可点；denied 置灰并说明所需能力；unknown 显示权限检查中。 */
+/** 动作级门控：allowed 可点；denied 置灰并说明所需动作；unknown 显示权限检查中。 */
 export function CapabilityAction({
-  capabilities,
-  capability,
+  actions,
+  requiredActions,
   href,
   children,
 }: {
-  readonly capabilities: ReadonlySet<string> | null;
-  readonly capability: string;
+  readonly actions: ReadonlySet<Action> | null;
+  readonly requiredActions: readonly Action[];
   readonly href: string;
   readonly children: ReactNode;
 }) {
-  const state: CapabilityState = capabilityStateFor(capability, capabilities);
+  const state: ActionState = actionStateFor(requiredActions, actions);
   if (state === 'allowed') {
     return (
       <a className="ri-action" href={href}>
@@ -35,9 +36,9 @@ export function CapabilityAction({
   return (
     <span className="ri-action ri-action-disabled" aria-disabled="true">
       {children}
-      <span className="visually-hidden">（需要能力 {capability}）</span>
+      <span className="visually-hidden">（需要动作 {requiredActions.join('、')}）</span>
       <span className="ri-action-reason" aria-hidden="true">
-        需要能力 <code>{capability}</code>
+        需要动作 <code>{requiredActions.join('、')}</code>
       </span>
     </span>
   );

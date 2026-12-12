@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   ReviewQueuePageV1Schema,
   ReviewQueueReadQueryV1Schema,
   ReviewQueueReadResultV1Schema,
@@ -16,11 +16,11 @@ const versionRef = (kind: string, entityId = "entity-1", versionId = "v1") => ({
 });
 
 const authorization = {
-  schemaVersion: "1",
+  schemaVersion: "2",
   authorizationContextRef: versionRef("authorization-context", "auth-1"),
   actorId: "actor-1",
   projectId: "project-1",
-  grantedCapabilities: ["risk-identification.read", "review-audit.read"],
+  grantedActions: ["read-project-business-facts", "read-audit-and-trace"],
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: { entityId: "policy-1", versionId: "v1" },
@@ -60,21 +60,21 @@ const recordBody = {
 
 const compositeConfidence = { value: 0.8, basis: ["basis-1"] };
 
-describe("C33 branch-capability 映射", () => {
-  it("五条新 branch 全部映射到既有能力位", () => {
-    expect(MODULE_BRANCH_CAPABILITY_V1["risk-identification.run-list"]).toBe(
-      "risk-identification.read",
-    );
-    expect(MODULE_BRANCH_CAPABILITY_V1["risk-identification.run-read"]).toBe(
-      "risk-identification.read",
-    );
-    expect(MODULE_BRANCH_CAPABILITY_V1["risk-identification.record-catalog"]).toBe(
-      "risk-identification.read",
-    );
-    expect(MODULE_BRANCH_CAPABILITY_V1["risk-identification.record-read"]).toBe(
-      "risk-identification.read",
-    );
-    expect(MODULE_BRANCH_CAPABILITY_V1["review-audit.queue-read"]).toBe("review-audit.read");
+describe("C33 branch-action 映射", () => {
+  it("五条新 branch 全部映射到既有动作", () => {
+    expect(MODULE_BRANCH_ACTION_V1["risk-identification.run-list"]).toEqual([
+      "read-project-business-facts",
+    ]);
+    expect(MODULE_BRANCH_ACTION_V1["risk-identification.run-read"]).toEqual([
+      "read-project-business-facts",
+    ]);
+    expect(MODULE_BRANCH_ACTION_V1["risk-identification.record-catalog"]).toEqual([
+      "read-project-business-facts",
+    ]);
+    expect(MODULE_BRANCH_ACTION_V1["risk-identification.record-read"]).toEqual([
+      "read-project-business-facts",
+    ]);
+    expect(MODULE_BRANCH_ACTION_V1["review-audit.queue-read"]).toEqual(["read-audit-and-trace"]);
   });
 });
 
@@ -154,10 +154,10 @@ describe("RiskIdentificationReadQueryV1Schema", () => {
     ).toBe(false);
   });
 
-  it("缺少识别读能力时失败", () => {
+  it("缺少识别读动作时失败", () => {
     const parsed = RiskIdentificationReadQueryV1Schema.safeParse({
       ...queryBase,
-      authorization: { ...authorization, grantedCapabilities: ["review-audit.read"] },
+      authorization: { ...authorization, grantedActions: ["read-audit-and-trace"] },
       kind: "run-read",
       payload: { runRef },
     });
@@ -374,10 +374,10 @@ describe("ReviewQueueReadQueryV1Schema", () => {
     ).toBe(false);
   });
 
-  it("缺少复核读能力时失败", () => {
+  it("缺少复核读动作时失败", () => {
     const parsed = ReviewQueueReadQueryV1Schema.safeParse({
       ...queryBase,
-      authorization: { ...authorization, grantedCapabilities: ["risk-identification.read"] },
+      authorization: { ...authorization, grantedActions: ["read-project-business-facts"] },
       kind: "queue-read",
       payload: {},
     });

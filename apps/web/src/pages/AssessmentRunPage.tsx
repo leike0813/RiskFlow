@@ -474,10 +474,13 @@ export default function AssessmentRunPage() {
                             : (resumeAvailability ?? "hidden"),
                           {
                             kind: "business",
-                            capability: "workflow.resume",
+                            actions: ["manage-assistant-task"],
                           },
                         )}
-                        requiredPermission={{ kind: "business", capability: "workflow.resume" }}
+                        requiredPermission={{
+                          kind: "business",
+                          actions: ["manage-assistant-task"],
+                        }}
                         scope={scope}
                         intentRevision={intent}
                         createPlan={() => {

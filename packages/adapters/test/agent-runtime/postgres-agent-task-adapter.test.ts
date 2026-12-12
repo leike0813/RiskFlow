@@ -22,13 +22,14 @@ import {
 } from "@riskflow/core/agent-runtime";
 import { ArtifactPutCommandV1Schema } from "@riskflow/core/artifacts";
 import { z } from "@riskflow/core/model";
-import type {
-  AgentTaskRefV1,
-  AgentTaskResultRefV1,
-  AgentTaskTypeV1,
-  AuthorizationContextV1,
-  ModuleErrorV1,
-  ReviewTodoSourceRequestV1,
+import {
+  MODULE_BRANCH_ACTION_V1,
+  type AgentTaskRefV1,
+  type AgentTaskResultRefV1,
+  type AgentTaskTypeV1,
+  type AuthorizationContextV2,
+  type ModuleErrorV1,
+  type ReviewTodoSourceRequestV1,
 } from "@riskflow/contracts/ports";
 
 import { PostgresAgentTaskAdapter } from "../../src/agent-runtime/index.js";
@@ -49,11 +50,11 @@ const artifact = (kind: "content-artifact" | "diagnostic-artifact", entityId: st
   reference: { entityId, versionId: `sha256:${"b".repeat(64)}` },
 });
 const authorization = {
-  schemaVersion: "1" as const,
+  schemaVersion: "2" as const,
   authorizationContextRef: { kind: "authorization-context" as const, reference: ref("auth-1") },
   actorId: "actor-1",
   projectId: "project-1",
-  grantedCapabilities: ["agent-task.start"] as const,
+  grantedActions: ["manage-assistant-task"] as const,
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: ref("access-policy"),
@@ -63,11 +64,11 @@ const authorization = {
 
 const confirmAuthorization = {
   ...authorization,
-  grantedCapabilities: ["agent-task.confirm"] as const,
+  grantedActions: ["confirm-assistant-command"] as const,
 };
 const cancelAuthorization = {
   ...authorization,
-  grantedCapabilities: ["agent-task.cancel"] as const,
+  grantedActions: ["manage-assistant-task"] as const,
 };
 const policy = {
   schemaVersion: "1" as const,
@@ -427,7 +428,7 @@ describe("postgres agent runtime adapter", () => {
   const readAuthorizationFor = async (
     requestId: string,
     projectId = "project-1",
-  ): Promise<AuthorizationContextV1> => {
+  ): Promise<AuthorizationContextV2> => {
     const decision = await access!.authorize({
       invocation: { kind: "human-session", sessionToken: managerSessionToken! },
       invocationId: requestId,
@@ -447,7 +448,7 @@ describe("postgres agent runtime adapter", () => {
       readonly requestedAt?: string;
       readonly taskRef?: AgentTaskRefV1;
       readonly expectedTaskType?: AgentTaskTypeV1;
-      readonly authorization?: AuthorizationContextV1;
+      readonly authorization?: AuthorizationContextV2;
     } = {},
   ): Promise<AgentTaskFailureEvidenceReadRequestV1> => {
     const projectId = overrides.projectId ?? "project-1";
@@ -465,7 +466,7 @@ describe("postgres agent runtime adapter", () => {
   /** 完成结果窄读沿用同一 `agent-task.read` 请求构造，只多出期望任务类型与精确结果引用。 */
   const completedReadRequestFor = (
     requestId: string,
-    authorizationContext: AuthorizationContextV1,
+    authorizationContext: AuthorizationContextV2,
     overrides: Partial<AgentTaskCompletedResultReadRequestV1> = {},
   ): AgentTaskCompletedResultReadRequestV1 => ({
     projectId: "project-1",
@@ -533,7 +534,7 @@ describe("postgres agent runtime adapter", () => {
       actorId: authorization.actorId,
       issuedAt: ARTIFACT_TEST_TIMESTAMP,
       authorization,
-      requiredCapability: "agent-task.start",
+      requiredAction: "manage-assistant-task",
       artifactId,
       artifactKind,
       purposeCode,
@@ -1257,7 +1258,7 @@ describe("postgres agent runtime adapter", () => {
       {
         name: "capability without read",
         request: await readRequest("read-deny-capability", {
-          authorization: { ...forgedSource, grantedCapabilities: ["agent-task.confirm"] },
+          authorization: { ...forgedSource, grantedActions: ["confirm-assistant-command"] },
         }),
       },
       {
@@ -1292,7 +1293,7 @@ describe("postgres agent runtime adapter", () => {
         code: "AUTHORIZATION_DENIED",
         category: "authorization",
         retryable: false,
-        requiredCapability: "agent-task.read",
+        requiredActions: ["read-project-business-facts"],
       });
       const serialized = JSON.stringify(denial);
       for (const marker of [
@@ -1641,7 +1642,7 @@ describe("postgres agent runtime adapter", () => {
       [
         "缺读取能力",
         completedReadRequestFor(requestId, authorization, {
-          authorization: { ...authorization, grantedCapabilities: ["agent-task.confirm"] },
+          authorization: { ...authorization, grantedActions: ["confirm-assistant-command"] },
         }),
       ],
     ];
@@ -1654,7 +1655,7 @@ describe("postgres agent runtime adapter", () => {
         code: "AUTHORIZATION_DENIED",
         category: "authorization",
         retryable: false,
-        requiredCapability: "agent-task.read",
+        requiredActions: ["read-project-business-facts"],
         // 引用当前授权策略版本；随策略升版变化，不在此钉死具体版本号。
         authorizationPolicyRef: ACCESS_POLICY_REF_V1,
       },
@@ -1731,7 +1732,7 @@ describe("postgres agent runtime adapter", () => {
         },
         contextRefs: [],
         retryable: false,
-        requiredCapability: "agent-task.read",
+        requiredActions: ["read-project-business-facts"],
         authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
       });
     });
@@ -1809,7 +1810,7 @@ describe("postgres agent runtime adapter", () => {
       requestedAt: READ_REQUESTED_AT,
       authorization: {
         ...(await readAuthorizationFor("ui-read-missing-capability")),
-        grantedCapabilities: [],
+        grantedActions: [],
       },
       kind: "list",
       payload: {},
@@ -2153,7 +2154,7 @@ describe("postgres agent runtime adapter", () => {
                 projectId: "project-1",
                 invocationId: `command-todo-${input.id}`,
                 branch: "agent-task.start-task",
-                capability: "agent-task.start",
+                actions: [...MODULE_BRANCH_ACTION_V1["agent-task.start-task"]],
                 requestedSpatialScopeRefs: [],
                 requestedSourceVersionRefs: [],
               })
@@ -2378,7 +2379,7 @@ describe("postgres agent runtime adapter", () => {
     const capabilityless = await todoRequest("todo-commands-no-capability");
     const missingCapability = await readerAdapter.readTodoCommands({
       ...capabilityless,
-      authorization: { ...capabilityless.authorization, grantedCapabilities: [] },
+      authorization: { ...capabilityless.authorization, grantedActions: [] },
     });
     expect(missingCapability).toMatchObject({
       kind: "failed",
@@ -2473,7 +2474,7 @@ describe("postgres agent runtime adapter", () => {
     });
 
     const controlledVerify =
-      (context: AuthorizationContextV1, redacted = false): LocalIdentityAccessV1["verify"] =>
+      (context: AuthorizationContextV2, redacted = false): LocalIdentityAccessV1["verify"] =>
       async () =>
         ({ context, redacted }) as Awaited<ReturnType<LocalIdentityAccessV1["verify"]>>;
     const controlledReader = (verify: LocalIdentityAccessV1["verify"], db = fixture.runtime.db) =>
@@ -2491,7 +2492,7 @@ describe("postgres agent runtime adapter", () => {
       await readerAdapter.verifyCheckpointReference(await checkpointRequest("checkpoint-pending")),
     ).toBe(true);
     // 既有终态任务按其原主体 actor-1 证明：完成状态同样可证。
-    const actorOneContext: AuthorizationContextV1 = {
+    const actorOneContext: AuthorizationContextV2 = {
       ...(await checkpointAuthorizationFor("checkpoint-completed")),
       actorId: "actor-1",
     };
@@ -2529,7 +2530,7 @@ describe("postgres agent runtime adapter", () => {
     }
 
     // 受控 C06 复验：脱敏与撤权收口在证明之前或证明阶段，冻结范围收窄无法再证明同一引用。
-    const scopedContext: AuthorizationContextV1 = {
+    const scopedContext: AuthorizationContextV2 = {
       ...(await checkpointAuthorizationFor("checkpoint-scoped")),
       spatialScopeRefs: scopedAuthorization.spatialScopeRefs,
       sourceAccessGrantRefs: scopedAuthorization.sourceAccessGrantRefs,
@@ -2550,7 +2551,7 @@ describe("postgres agent runtime adapter", () => {
     // 成功证明只发生一次任务行读取：没有正文、动作、候选或工件读取。
     expect(scopedCalls.count).toBe(1);
 
-    const narrowings: ReadonlyArray<readonly [string, AuthorizationContextV1]> = [
+    const narrowings: ReadonlyArray<readonly [string, AuthorizationContextV2]> = [
       ["脱敏复验", scopedContext],
       ["空间范围收窄", { ...scopedContext, spatialScopeRefs: [] }],
       ["来源许可收窄", { ...scopedContext, sourceAccessGrantRefs: [] }],
@@ -2582,7 +2583,7 @@ describe("postgres agent runtime adapter", () => {
         },
         contextRefs: [],
         retryable: false,
-        requiredCapability: "agent-task.read",
+        requiredActions: ["read-project-business-facts"],
         authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
       });
     });
@@ -2766,7 +2767,7 @@ describe("postgres agent runtime adapter V2 execution", () => {
       actorId: authorization.actorId,
       issuedAt: ARTIFACT_TEST_TIMESTAMP,
       authorization,
-      requiredCapability: "agent-task.start",
+      requiredAction: "manage-assistant-task",
       artifactId,
       artifactKind,
       purposeCode,
@@ -3112,7 +3113,7 @@ describe("postgres agent runtime adapter V2 execution", () => {
           projectId: authorization.projectId,
           actorId: authorization.actorId,
           issuedAt: "2030-01-01T10:00:05.000Z",
-          authorization: { ...authorization, grantedCapabilities: ["agent-task.resume"] as const },
+          authorization: { ...authorization, grantedActions: ["manage-assistant-task"] as const },
           payload: {
             agentTaskRef: taskRef,
             resumeReason: "user-confirmed" as const,
@@ -3222,12 +3223,12 @@ describe("postgres agent runtime adapter V2 execution", () => {
     expect(claim.task.envelope.agentTaskRef).toEqual(taskRef);
     const materialAuthorization = {
       ...authorization,
-      grantedCapabilities: ["agent-task.start", "material-library.read"] as const,
+      grantedActions: ["manage-assistant-task", "read-source-content-and-originals"] as const,
     };
     const materialDecision = {
       schemaVersion: "1" as const,
       context: materialAuthorization,
-      capability: "material-library.read" as const,
+      action: "read-source-content-and-originals" as const,
       ownerScope: { kind: "project" as const, projectId: authorization.projectId },
       materialIds: ["material-reserve-test"],
       artifactRefs: [],
@@ -3241,7 +3242,7 @@ describe("postgres agent runtime adapter V2 execution", () => {
         actorId: authorization.actorId,
         issuedAt: ARTIFACT_TEST_TIMESTAMP,
         authorization: materialAuthorization,
-        requiredCapability: "agent-task.start",
+        requiredAction: "manage-assistant-task",
         materialAccessDecisions: [materialDecision],
         artifactId: "v2-material-reserve-intent",
         artifactKind: "diagnostic",
@@ -3277,7 +3278,7 @@ describe("postgres agent runtime adapter V2 execution", () => {
           diagnosticRef: { kind: "diagnostic-artifact", reference: ref("revoked-material") },
           contextRefs: [],
           retryable: false,
-          requiredCapability: "material-library.read",
+          requiredAction: "read-source-content-and-originals",
           authorizationPolicyRef: authorization.authorizationPolicyRef,
         }),
       )
@@ -3309,7 +3310,7 @@ describe("postgres agent runtime adapter V2 execution", () => {
     expect(authorizeMaterialBusinessAction).toHaveBeenCalledWith({
       principal: { actorId: claim.task.envelope.authorization.actorId },
       ownerScope: materialDecision.ownerScope,
-      capability: "material-library.read",
+      action: "read-source-content-and-originals",
       materialIds: materialDecision.materialIds,
       requestedArtifactRefs: [intent.artifactRef],
       invocationId: claim.task.envelope.commandId,

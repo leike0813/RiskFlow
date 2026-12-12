@@ -240,7 +240,7 @@ describe("统一风险事实生产读取接缝", () => {
     const base = await recordRequest("seam-identity");
     for (const authorization of [
       { ...base.authorization, actorId: "seam-other-actor" },
-      { ...base.authorization, grantedCapabilities: ["knowledge-modeling.govern"] },
+      { ...base.authorization, grantedActions: ["submit-rule-and-knowledge-revision"] },
     ]) {
       const result = await fixture.riskInputFacts.readRiskInputFacts({
         ...base,
@@ -870,14 +870,14 @@ describe("组合工厂不依赖 C11 registry 实例", () => {
       externalRiskEvent: branch("event"),
     });
     const authorization = {
-      schemaVersion: "1" as const,
+      schemaVersion: "2" as const,
       authorizationContextRef: {
         kind: "authorization-context" as const,
         reference: { entityId: "auth-1", versionId: "1" },
       },
       actorId: "actor-1",
       projectId: "project-1",
-      grantedCapabilities: ["engineering-data.read" as const],
+      grantedActions: ["read-project-business-facts" as const],
       spatialScopeRefs: [],
       sourceAccessGrantRefs: [],
       authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
@@ -913,14 +913,14 @@ describe("组合工厂不依赖 C11 registry 实例", () => {
 
   it("非法读取身份和时间在组合层及 owning readers 均返回类型化契约失败", async () => {
     const authorization = {
-      schemaVersion: "1" as const,
+      schemaVersion: "2" as const,
       authorizationContextRef: {
         kind: "authorization-context" as const,
         reference: { entityId: "auth-1", versionId: "1" },
       },
       actorId: "actor-1",
       projectId: "project-1",
-      grantedCapabilities: ["engineering-data.read" as const],
+      grantedActions: ["read-project-business-facts" as const],
       spatialScopeRefs: [],
       sourceAccessGrantRefs: [],
       authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },

@@ -13,10 +13,10 @@ import { vi } from "vitest";
 
 import {
   KnowledgeGovernanceCommandV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   ReviewTaskRefV1Schema,
   StartAgentTaskCommandV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContentArtifactRefV1,
   type KnowledgeGovernanceCommandV1,
   type ModuleBranchV1,
@@ -150,16 +150,16 @@ const stubContext = (
   projectId: string,
   actorId: string,
   branch: ModuleBranchV1 | readonly ModuleBranchV1[],
-  authorizationContextRef: AuthorizationContextV1["authorizationContextRef"],
+  authorizationContextRef: AuthorizationContextV2["authorizationContextRef"],
   decidedAt = SCORING_RULES_TEST_TIMESTAMP,
-): AuthorizationContextV1 => ({
-  schemaVersion: "1",
+): AuthorizationContextV2 => ({
+  schemaVersion: "2",
   authorizationContextRef,
   actorId,
   projectId,
-  grantedCapabilities: (Array.isArray(branch) ? branch : [branch]).map(
-    (value) => MODULE_BRANCH_CAPABILITY_V1[value],
-  ),
+  grantedActions: (Array.isArray(branch) ? branch : [branch]).flatMap((value) => [
+    ...MODULE_BRANCH_ACTION_V1[value],
+  ]),
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
@@ -192,14 +192,14 @@ export interface ScoringRulesPostgresFixtureV1 {
     readonly branch: ModuleBranchV1;
     readonly entityId: string;
     readonly requestedAt?: string;
-  }): AuthorizationContextV1;
+  }): AuthorizationContextV2;
   /** 绑定当前测试工程：后续 C16 提交按真实 C06 会话签发治理上下文。 */
   setActiveWorld(world: DataCleaningWorldLikeV1): void;
   /** C15 真实 C06 会话签发的 evidence-access 上下文（C15 公共读取接缝要求真实上下文）。 */
   evidenceAccessAuthorization(
     world: DataCleaningWorldLikeV1,
     invocationId: string,
-  ): Promise<AuthorizationContextV1>;
+  ): Promise<AuthorizationContextV2>;
   /** 对既有 C16 修订执行请求审阅 → 人工批准 → 发布。 */
   approveAndPublishRevision(input: {
     readonly projectId: string;
@@ -223,7 +223,7 @@ export interface ScoringRulesPostgresFixtureV1 {
   injectTransactionFailure(fragment?: string): void;
   /** 撤权一个授权上下文引用：其后的 C06 复验按拒绝返回，传 undefined 复位。 */
   revokeAuthorization(
-    authorizationContextRef: AuthorizationContextV1["authorizationContextRef"],
+    authorizationContextRef: AuthorizationContextV2["authorizationContextRef"],
   ): void;
   restoreAuthorizations(): void;
 }
@@ -245,13 +245,13 @@ export const startScoringRulesFixture = async (): Promise<ScoringRulesPostgresFi
   /** 已撤权的授权上下文引用：下一次复验按 C06 同语义拒绝（撤权用例用）。 */
   const revokedAuthorizationRefs = new Set<string>();
   const artifactStore: ArtifactStoreV1 = cleaning.artifactStore;
-  const verifiedContexts = new Map<string, AuthorizationContextV1>();
-  const contextKey = (ref: AuthorizationContextV1["authorizationContextRef"]) =>
+  const verifiedContexts = new Map<string, AuthorizationContextV2>();
+  const contextKey = (ref: AuthorizationContextV2["authorizationContextRef"]) =>
     `${ref.reference.entityId}@${ref.reference.versionId}`;
   const access = {
     verify: vi.fn(
       async (request: {
-        authorizationContextRef: AuthorizationContextV1["authorizationContextRef"];
+        authorizationContextRef: AuthorizationContextV2["authorizationContextRef"];
         projectId: string;
         branch: ModuleBranchV1;
         invocationId: string;
@@ -268,7 +268,7 @@ export const startScoringRulesFixture = async (): Promise<ScoringRulesPostgresFi
             contextRefs: [],
             code: "AUTHORIZATION_DENIED",
             retryable: false,
-            requiredCapability: MODULE_BRANCH_CAPABILITY_V1[request.branch],
+            requiredActions: [...MODULE_BRANCH_ACTION_V1[request.branch]],
             authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
           });
         }
@@ -407,7 +407,7 @@ export const startScoringRulesFixture = async (): Promise<ScoringRulesPostgresFi
         actorId: "manager-1",
         issuedAt: SCORING_RULES_TEST_ISSUED_AT,
         authorization,
-        requiredCapability: authorization.grantedCapabilities[0]!,
+        requiredAction: authorization.grantedActions[0]!,
         artifactId: input.artifactId,
         artifactKind: "content",
         purposeCode: input.purposeCode,

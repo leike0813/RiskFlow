@@ -399,7 +399,7 @@ export const createAssessmentGovernedInputProviderV1 = ({
             actorId: input.actorId,
             issuedAt: input.inputSnapshot.createdAt,
             authorization: taskAuthorization,
-            requiredCapability: "agent-task.start",
+            requiredAction: "manage-assistant-task",
             artifactKind: "content",
             purposeCode: "knowledge-modeling.rule-fact-manifest",
             mediaType: "application/json",
@@ -537,7 +537,7 @@ export const createAssessmentGovernedInputProviderV1 = ({
               actorId: input.actorId,
               issuedAt: input.requestedAt,
               authorization,
-              requiredCapability: "knowledge-modeling.read",
+              requiredAction: "read-project-business-facts",
               artifactKind: "content",
               purposeCode: "knowledge-modeling.project-rule-required-manifest",
               mediaType: "application/json",
@@ -752,7 +752,7 @@ export const createDeploymentAssessmentGraphPoliciesV1 = ({
     if (
       authorization?.projectId !== input.projectId ||
       authorization.actorId !== input.authorization.actorId ||
-      !authorization.grantedCapabilities?.includes("knowledge-modeling.read")
+      !authorization.grantedActions?.includes("assemble-applicable-rule-set")
     ) {
       return undefined;
     }
@@ -883,7 +883,7 @@ export const createDeploymentMeasureReleaseReaderV1 = ({ basis, authorizeDownstr
         if (
           context?.projectId !== projectId ||
           context.actorId !== authorization.actorId ||
-          !context.grantedCapabilities?.includes("knowledge-modeling.read")
+          !context.grantedActions?.includes("assemble-applicable-rule-set")
         ) {
           return [];
         }
@@ -977,7 +977,7 @@ const authorizationForTask = async (authorizeDownstream, input, sourceScope) => 
   if (
     authorization?.projectId !== run.projectId ||
     authorization.actorId !== run.actorId ||
-    !authorization.grantedCapabilities?.includes("agent-task.start")
+    !authorization.grantedActions?.includes("manage-assistant-task")
   ) {
     throw new TypeError("DEPLOYMENT_AGENT_TASK_AUTHORIZATION_INVALID");
   }

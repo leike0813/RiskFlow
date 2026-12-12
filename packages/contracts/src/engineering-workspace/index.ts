@@ -17,6 +17,7 @@ import {
   DataCleaningDispositionV1Schema,
   DataCleaningRejectionClassV1Schema,
   PresetRoleV1Schema,
+  ProjectRoleV1Schema,
   SourceVisibilityV1Schema,
 } from "../vocabulary/index.js";
 import {
@@ -478,13 +479,12 @@ export const AccessCommandResultV1Schema = z.strictObject({
 });
 export type AccessCommandResultV1 = z.infer<typeof AccessCommandResultV1Schema>;
 
-/** 预设角色集合：成员最多四个角色且不得重复。 */
-export const RoleSetV1Schema = z
-  .array(PresetRoleV1Schema)
-  .min(1)
-  .max(4)
-  .refine((values) => new Set(values).size === values.length, "roles must not repeat");
-export type RoleSetV1 = z.infer<typeof RoleSetV1Schema>;
+/**
+ * 成员当前角色：同一工程只允许一个工程角色（design D-02）。
+ * 历史角色名只用于展示未迁移的存量修订，当前判权一律按角色到动作平表。
+ */
+export const MemberRoleV1Schema = z.union([ProjectRoleV1Schema, PresetRoleV1Schema]);
+export type MemberRoleV1 = z.infer<typeof MemberRoleV1Schema>;
 
 /** 空间范围集合：成员至少绑定一个空间范围且不得重复。 */
 export const SpatialScopeRefSetV1Schema = z
@@ -540,7 +540,7 @@ export const ProjectWorkspaceAccessCommandPayloadV1Schema = z.discriminatedUnion
     expectedVersion,
     membershipId: IdentifierSchema,
     accountId: IdentifierSchema,
-    roles: RoleSetV1Schema,
+    role: ProjectRoleV1Schema,
     spatialScopeRefs: SpatialScopeRefSetV1Schema,
     status: z.enum(["active", "removed"]),
   }),
@@ -579,7 +579,7 @@ export const ProjectWorkspaceAccessReadSuccessV1Schema = z.discriminatedUnion("k
           membershipRef: AccessReferenceV1Schema,
           accountRef: AccessReferenceV1Schema,
           displayName: z.string().trim().min(1).max(200),
-          roles: RoleSetV1Schema,
+          role: MemberRoleV1Schema,
           spatialScopeRefs: z.array(SpatialScopeRefV1Schema).max(128),
           status: z.enum(["active", "removed"]),
         }),

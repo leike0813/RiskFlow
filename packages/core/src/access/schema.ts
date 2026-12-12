@@ -3,17 +3,16 @@ import { z } from "zod";
 import {
   AgentTaskRefV1Schema,
   AuthorizationContextRefV1Schema,
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   CommandCausalRefV1Schema,
   ContractReferenceV1Schema,
   ModuleBranchV1Schema,
-  ModuleCapabilityV1Schema,
   SourceAccessGrantRefV1Schema,
   SourceVersionRefV1Schema,
   SpatialScopeRefV1Schema,
   type AuthorizationContextV1,
-  type ModuleCapabilityV1,
 } from "@riskflow/contracts/ports";
+import { ACTION_V1_VALUES, ActionV1Schema, type ActionV1 } from "@riskflow/contracts/vocabulary";
 import {
   IdentifierSchema,
   IsoDateTimeSchema,
@@ -263,7 +262,7 @@ const SystemAuthorizationRequestV1Schema = z.strictObject({
     systemActorId: IdentifierSchema,
     reasonCode: IdentifierSchema,
   }),
-  parentContext: AuthorizationContextV1Schema,
+  parentContext: AuthorizationContextV2Schema,
   causalRunRef: z.strictObject({
     kind: z.literal("workflow-run"),
     reference: VersionReferenceSchema,
@@ -275,7 +274,7 @@ const AgentAuthorizationRequestV1Schema = z.strictObject({
     kind: z.literal("agent-task"),
     agentTaskRef: AgentTaskRefV1Schema,
   }),
-  parentContext: AuthorizationContextV1Schema,
+  parentContext: AuthorizationContextV2Schema,
   causalRunRef: z.strictObject({
     kind: z.literal("workflow-run"),
     reference: VersionReferenceSchema,
@@ -332,7 +331,7 @@ export const SessionResultV1Schema = SessionMetadataV1Schema.extend({
 export type SessionResultV1 = z.infer<typeof SessionResultV1Schema>;
 
 export const AuthorizationDecisionV1Schema = z.strictObject({
-  context: AuthorizationContextV1Schema,
+  context: AuthorizationContextV2Schema,
   contextRef: AuthorizationContextRefV1Schema,
   redacted: z.boolean(),
 });
@@ -373,7 +372,7 @@ export const AccessErrorV1Schema = z.discriminatedUnion("code", [
     ...accessErrorBase,
     code: z.literal("AUTHORIZATION_DENIED"),
     retryable: z.literal(false),
-    requiredCapability: ModuleCapabilityV1Schema,
+    requiredActions: z.array(ActionV1Schema).min(1).max(ACTION_V1_VALUES.length),
     authorizationPolicyRef: VersionReferenceSchema,
   }),
   z.strictObject({
@@ -403,5 +402,6 @@ export const AccessErrorV1Schema = z.discriminatedUnion("code", [
 export type AccessErrorV1 = z.infer<typeof AccessErrorV1Schema>;
 
 export type AccessVersionRefV1 = VersionReference;
-export type AccessCapabilityV1 = ModuleCapabilityV1;
+export type AccessActionV1 = ActionV1;
+/** 历史授权上下文别名：V1 只用于解析历史快照，不参与当前判权。 */
 export type AccessAuthorizationContextV1 = AuthorizationContextV1;

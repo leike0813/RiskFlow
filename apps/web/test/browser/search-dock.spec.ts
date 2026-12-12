@@ -415,12 +415,13 @@ const sourceStates = (result) =>
   );
 
 /**
- * 现场处置角色的来源视图：它没有资料目录（engineering-data.source-catalog）与
- * 复核（review-audit.queue-read）两个来源的分支，其余三个来源照常可读。
+ * 现场处置角色的来源视图：新角色平表下「操作员」持有读工程业务事实，资料目录来源
+ * （engineering-data.source-catalog）照常可读；复核来源（review-audit.queue-read）
+ * 需要读审计与追溯，只属项目管理员，因此仍被拒。
  */
 const RESPONDER_SOURCE_STATES = {
   "standardized-risk-record": "ready",
-  "source-version": "forbidden",
+  "source-version": "ready",
   "warning-response-task": "ready",
   "review-task": "forbidden",
   "risk-assessment-record": "ready",
@@ -849,18 +850,18 @@ test("单域角色：现场处置角色仍可达本域，六导航不成为权�
   });
   await expect(page.locator('[data-navigation-state="denied"]')).toHaveCount(0);
 
-  // 待办按来源独立裁剪：本域（预警／建议）可用，复核与命令来源无权但不清空待办。
+  // 待办按来源独立裁剪：本域（预警／建议）与助手命令来源（读工程业务事实）可用，
+  // 复核来源需要读审计与追溯而无权，但不清空待办。
   await page.goto(`${server.origin}${withProject("/overview?tab=todo")}`);
-  for (const source of ["warnings", "recommendations"]) {
+  for (const source of ["warnings", "recommendations", "commands"]) {
     const block = await waitTodoSettled(page, source);
     await expect(block).toHaveAttribute("data-todo-state", "ready");
   }
   await expect(todoSource(page, "reviews")).toHaveAttribute("data-todo-state", "forbidden");
-  await expect(todoSource(page, "commands")).toHaveAttribute("data-todo-state", "forbidden");
 
-  // 入口资格不隐含来源读权：该角色没有资料目录与复核两个来源的分支，其余三个来源
-  // 照常返回真实命中，且没有任何来源技术故障。被拒来源不进入界面（不披露存在性），
-  // 因此来源判权以真实读取结果为据。
+  // 入口资格不隐含来源读权：该角色无复核来源分支（review-audit.queue-read），
+  // 其余四个来源照常返回真实命中，且没有任何来源技术故障。被拒来源不进入界面
+  // （不披露存在性），因此来源判权以真实读取结果为据。
   const { panel, result } = await search(page, fixture.listedWarning.taskRef.reference.entityId);
   await expect(
     panel.locator('[data-search-result-kind="warning-response-task"]').first(),
@@ -886,9 +887,9 @@ test("撤权：一个来源的授权撤回后只有该来源失败，其余来�
   });
   await closeSearch(page);
 
-  // 真实 C06 成员改写：查看者改为只有现场处置角色，资料目录来源（唯一使用
-  // `engineering-data.source-catalog` 的来源）因此失去读权；预警等来源不受影响。
-  await server.setViewerMembershipStatus("active", ["field-responder"]);
+  // 真实 C06 成员改写：查看者改为只有现场处置角色，复核来源（唯一使用
+  // `review-audit.queue-read` 的来源）因此失去读权；预警等来源不受影响。
+  await server.setViewerMembershipStatus("active", "operator");
   try {
     await page.goto(`${server.origin}${withProject("/overview?tab=todo")}`);
     const { panel, result } = await search(page, keyword);
@@ -904,7 +905,7 @@ test("撤权：一个来源的授权撤回后只有该来源失败，其余来�
     await expect(todoSource(page, "reviews")).toHaveAttribute("data-todo-state", "forbidden");
     await expect(todoSource(page, "warnings")).toHaveAttribute("data-todo-state", "ready");
   } finally {
-    await server.setViewerMembershipStatus("active", ["business-viewer"]);
+    await server.setViewerMembershipStatus("active", "project-administrator");
   }
 });
 

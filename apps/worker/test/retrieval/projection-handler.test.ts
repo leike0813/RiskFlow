@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 
 import { DomainEventV1Schema, type DomainEventV1 } from "@riskflow/contracts/events";
 import {
-  AuthorizationContextV1Schema,
-  type AuthorizationContextV1,
+  AuthorizationContextV2Schema,
+  type AuthorizationContextV2,
   type ContractReferenceV1,
   type ContentArtifactRefV1,
   type ModuleErrorV1,
@@ -80,15 +80,15 @@ const TIMESTAMP = "2030-01-01T00:00:00.000Z";
 const RETRIEVAL_POLICY_REF = { entityId: "retrieval-policy", versionId: "1" };
 const MODEL_DEPLOYMENT_REF = { entityId: "embedding-deployment", versionId: "1" };
 
-const authorization: AuthorizationContextV1 = AuthorizationContextV1Schema.parse({
-  schemaVersion: "1",
+const authorization: AuthorizationContextV2 = AuthorizationContextV2Schema.parse({
+  schemaVersion: "2",
   authorizationContextRef: {
     kind: "authorization-context",
     reference: { entityId: "authorization-c20", versionId: "1" },
   },
   actorId: "actor-c20",
   projectId: PROJECT_ID,
-  grantedCapabilities: ["knowledge-modeling.read", "knowledge-modeling.retrieve"],
+  grantedActions: ["read-project-business-facts", "start-identification"],
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
@@ -829,15 +829,15 @@ const publicDocumentArtifactRef: ContentArtifactRefV1 = {
   kind: "content-artifact",
   reference: { entityId: "public-document-artifact", versionId: `sha256:${"b".repeat(64)}` },
 };
-const materialAuthorization = AuthorizationContextV1Schema.parse({
-  schemaVersion: "1",
+const materialAuthorization = AuthorizationContextV2Schema.parse({
+  schemaVersion: "2",
   authorizationContextRef: {
     kind: "authorization-context",
     reference: { entityId: "material-index-authorization", versionId: "1" },
   },
   actorId: "system-material-indexer",
   projectId: SYSTEM_PROJECT_ID,
-  grantedCapabilities: ["material-library.read"],
+  grantedActions: ["read-source-content-and-originals"],
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
@@ -848,7 +848,7 @@ const materialDecision: MaterialAccessDecisionV1 = MaterialAccessDecisionV1Schem
   schemaVersion: "1",
   context: materialAuthorization,
   ownerScope: { kind: "system" },
-  capability: "material-library.read",
+  action: "read-source-content-and-originals",
   materialIds: ["public-material"],
   artifactRefs: [publicOriginalArtifactRef, publicDocumentArtifactRef],
 });
@@ -1578,7 +1578,7 @@ describe("versioned hybrid retrieval projection handler", () => {
     expect(request.texts).toHaveLength(3);
     expect(request.maxInputBytes).toBe(retrievalPolicy.memberByteLimit);
     expect(request.maxBatchItems).toBe(retrievalPolicy.memberBatchLimit);
-    expect(request.requiredCapability).toBe("knowledge-modeling.retrieve");
+    expect(request.requiredAction).toBe("start-identification");
     expect(request.modelDeploymentRef).toEqual(retrievalPolicy.modelDeploymentRef);
 
     // 策略把批量压到 2 后必须切成两批，且每批不超过策略上限。
@@ -1638,7 +1638,7 @@ describe("published material retrieval projection V2", () => {
         ...request,
         authorization: {
           ...materialAuthorization,
-          grantedCapabilities: ["material-library.maintain"],
+          grantedActions: ["manage-system"],
         },
       }),
     ).toMatchObject({ kind: "projected" });
@@ -1679,7 +1679,7 @@ describe("published material retrieval projection V2", () => {
     expect(state.artifacts.puts[0]?.command).toMatchObject({
       projectId: SYSTEM_PROJECT_ID,
       purposeCode: "retrieval-index-manifest",
-      requiredCapability: "material-library.read",
+      requiredAction: "read-source-content-and-originals",
       materialAccessDecisions: [materialDecision],
       parentArtifactRefs: [publicOriginalArtifactRef, publicDocumentArtifactRef],
     });
@@ -1690,7 +1690,7 @@ describe("published material retrieval projection V2", () => {
     ).toBe("2");
     expect(state.modelGateway.requests[0]).toMatchObject({
       projectId: SYSTEM_PROJECT_ID,
-      requiredCapability: "material-library.read",
+      requiredAction: "read-source-content-and-originals",
       materialAccessDecisions: [materialDecision],
     });
     expect(state.sharedStore.transitions.map((transition) => transition.status)).toEqual([

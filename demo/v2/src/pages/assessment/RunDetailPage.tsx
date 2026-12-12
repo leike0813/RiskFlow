@@ -1,6 +1,6 @@
 // P-RA-03 评估运行详情（C 运行骨架）。
 // 骨架：C 运行（运行头部七字段 + A0–A9 阶段条 + 子任务表 + 结果汇总）。
-// 数据 branch：risk-assessment.evaluate；页面级能力位：risk-assessment.read。
+// 数据 branch：risk-assessment.evaluate；页面级所需动作：read-project-business-facts。
 // 七态：非 ready 态由 PageFrame 承载；路由参数未命中时给出自然「未找到」卡片。
 
 import type { RouteRenderInput } from '../../app/routes';

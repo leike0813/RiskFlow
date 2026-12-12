@@ -48,10 +48,10 @@ const materialDecision = MaterialAccessDecisionV1Schema.parse({
   context: {
     ...testAuthorization,
     projectId: "riskflow-system",
-    grantedCapabilities: ["material-library.read"],
+    grantedActions: ["read-source-content-and-originals"],
   },
   ownerScope: { kind: "system" },
-  capability: "material-library.read",
+  action: "read-source-content-and-originals",
   materialIds: ["public-standard"],
 });
 
@@ -62,7 +62,7 @@ const materialEmbeddingRequest = () =>
     idempotencyKey: "material-embedding",
     projectId: materialDecision.context.projectId,
     authorization: materialDecision.context,
-    requiredCapability: "material-library.read",
+    requiredAction: "read-source-content-and-originals",
     materialAccessDecisions: [materialDecision],
     texts: ["公共资料"],
     maxInputBytes: 1024,
@@ -311,7 +311,7 @@ describe("llama.cpp model gateway", () => {
     });
   });
 
-  it("rejects material decisions from another actor or owner before fetch", async () => {
+  it("rejects material decisions from another actor before fetch", async () => {
     const fetcher = new ScriptedFetch();
     const { gateway, store } = gatewayWith(fetcher);
     const request = materialEmbeddingRequest();
@@ -320,18 +320,40 @@ describe("llama.cpp model gateway", () => {
       ...decision,
       context: { ...decision.context, actorId: "another-actor" },
     };
+
+    await expect(
+      gateway.embed({ ...request, materialAccessDecisions: [wrongActor] }),
+    ).rejects.toMatchObject({ code: "MODEL_INPUT_INVALID" });
+    expect(fetcher.calls).toHaveLength(0);
+    expect(store.commands).toHaveLength(0);
+  });
+
+  it("leaves the material decision owner binding to the artifact registry", async () => {
+    // 资料访问决定与工程的归属由资料清单侧的 materialAccessRequirements 强制；
+    // 请求级只约束决定主体与请求主体一致，不再按动作无条件要求资料访问决定。
+    const fetcher = new ScriptedFetch();
+    const { gateway, store } = gatewayWith(fetcher);
+    queueProbe(fetcher);
+    fetcher.enqueue(jsonResponse({ tokens: [3] }));
+    fetcher.enqueue(
+      jsonResponse({
+        data: [{ index: 0, embedding: [0.1, 0.2, 0.3] }],
+        usage: { prompt_tokens: 3 },
+      }),
+    );
+    const request = materialEmbeddingRequest();
+    const decision = request.materialAccessDecisions![0]!;
     const wrongOwner = {
       ...decision,
       context: { ...decision.context, projectId: "another-project" },
       ownerScope: { kind: "project" as const, projectId: "another-project" },
     };
 
-    for (const materialAccessDecisions of [[wrongActor], [wrongOwner]])
-      await expect(gateway.embed({ ...request, materialAccessDecisions })).rejects.toMatchObject({
-        code: "MODEL_INPUT_INVALID",
-      });
-    expect(fetcher.calls).toHaveLength(0);
-    expect(store.commands).toHaveLength(0);
+    const result = await gateway.embed({ ...request, materialAccessDecisions: [wrongOwner] });
+
+    expect(result.vectors).toEqual([[0.1, 0.2, 0.3]]);
+    expect(store.commands).toHaveLength(1);
+    expect(store.commands[0]).toMatchObject({ materialAccessDecisions: [wrongOwner] });
   });
 
   it("reads the persisted raw response with a decision for that exact artifact", async () => {
@@ -359,7 +381,7 @@ describe("llama.cpp model gateway", () => {
           actorId: request.actorId,
           requestedAt: "2030-01-01T00:00:02.000Z",
           purposeCode: "model-raw-response",
-          requiredCapability: request.requiredCapability,
+          requiredAction: request.requiredAction,
           authorization: request.authorization,
           materialAccessDecisions: [readDecision],
         });

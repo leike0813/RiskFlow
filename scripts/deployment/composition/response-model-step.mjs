@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { defaultWorkflowPromptV1 } from "../../../apps/worker/dist/index.js";
-import { MODULE_BRANCH_CAPABILITY_V1 } from "../../../packages/contracts/dist/ports/index.js";
+import { MODULE_BRANCH_ACTION_V1 } from "../../../packages/contracts/dist/ports/index.js";
 
 import {
   AgentCandidateVersionV1Schema,
@@ -73,7 +73,7 @@ export const createDeploymentResponseModelStepV1 = ({
   if (typeof persistArtifact !== "function")
     throw new TypeError("RESPONSE_MODEL_STEP_DEPENDENCY_MISSING:persistArtifact");
 
-  const verify = async (task, authorization, requiredCapability) => {
+  const verify = async (task, authorization, requiredActions) => {
     const envelope = task.envelope;
     const source = await access.readDeploymentAuthorizationSource({
       authorizationContextRef: authorization.authorizationContextRef,
@@ -90,7 +90,7 @@ export const createDeploymentResponseModelStepV1 = ({
       authorizationContextRef: authorization.authorizationContextRef,
       projectId: envelope.projectId,
       actorId: envelope.actorId,
-      requiredCapability,
+      requiredActions,
       requestedSpatialScopeRefs: envelope.authorization.spatialScopeRefs,
       requestedSourceVersionRefs: source.sourceVersionRefs,
       requestedAt: now(),
@@ -99,7 +99,7 @@ export const createDeploymentResponseModelStepV1 = ({
       decision.redacted === true ||
       decision.context.actorId !== envelope.actorId ||
       decision.context.projectId !== envelope.projectId ||
-      !decision.context.grantedCapabilities.includes(requiredCapability)
+      !requiredActions.every((action) => decision.context.grantedActions.includes(action))
     )
       throw invalid(task, "deployment.response-model.authorization");
     return { authorization: decision.context, sourceVersionRefs: source.sourceVersionRefs };
@@ -114,7 +114,7 @@ export const createDeploymentResponseModelStepV1 = ({
       requestedSpatialScopeRefs: task.envelope.authorization.spatialScopeRefs,
       requestedSourceVersionRefs: sourceVersionRefs,
     });
-    return (await verify(task, authorization, MODULE_BRANCH_CAPABILITY_V1[branch])).authorization;
+    return (await verify(task, authorization, [...MODULE_BRANCH_ACTION_V1[branch]])).authorization;
   };
 
   const assertBinding = (task, definition) => {
@@ -148,11 +148,9 @@ export const createDeploymentResponseModelStepV1 = ({
       }
       return authorizationScope.runTask(task, async () => {
         const envelope = assertBinding(task, definition);
-        const { sourceVersionRefs } = await verify(
-          task,
-          envelope.authorization,
-          "agent-task.start",
-        );
+        const { sourceVersionRefs } = await verify(task, envelope.authorization, [
+          "manage-assistant-task",
+        ]);
         let input;
         let instruction;
         let outputSchema;
@@ -322,7 +320,7 @@ export const createDeploymentResponseModelStepV1 = ({
       }
       return authorizationScope.runTask(task, async () => {
         assertBinding(task, definition);
-        await verify(task, task.envelope.authorization, "agent-task.start");
+        await verify(task, task.envelope.authorization, ["manage-assistant-task"]);
         const parsed = definition.candidateSchema.safeParse(response.value);
         if (!parsed.success) throw invalid(task, "deployment.response-model.candidate-schema");
         const value = parsed.data;

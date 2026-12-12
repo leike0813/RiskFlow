@@ -21,13 +21,13 @@ npm run check      # 契约镜像 + 红线 + 缺口台账三项硬校验
 
 - `#/__review` 审阅控制台：57 页索引、七态 × 五角色状态矩阵、缺口台账面板
 - 任意页面可叠加审阅参数：`?state=idle|loading|ready|empty|error|forbidden|unavailable`、`?roles=<角色并集>`、`?gaps=on`（缺口覆盖层，默认关闭）、`?vp=`、`?safearea=on`
-- GAP-013 提示：风险识别/风险评估/预警处置三项导航对全部预设角色呈现 denied（三个 `.read` 能力位无 branch 授予通路），审阅对应页面请用 `?state=ready` 强制注入
+- 判权提示：导航与动作按「动作」判权（27 项），必须持有全部所需动作才放行；风险识别/风险评估/预警处置三项导航要求 `read-project-business-facts`，两个工程角色均可达，仅 `system-administrator`（动作并集为空）呈现 denied
 
 ## 目录导读
 
 | 路径 | 内容 |
 |---|---|
-| `docs/page-manifest.json` | 57 页单一事实源（pageId/routeId/path/skeleton/change/branch/capability） |
+| `docs/page-manifest.json` | 57 页单一事实源（pageId/routeId/path/skeleton/change/branch/requiredActions） |
 | `docs/DESIGN-SPEC.md` | 设计令牌、a11y 基线、Electron 约束、图表规范、骨架扩展方案 |
 | `docs/PAGE-GUIDE.md` | 页面实现约定（骨架、fixture、门控、七态、文案红线） |
 | `docs/GAP-LEDGER.md` + `docs/gaps/` | 缺口台账 54 条（生成产物；维护点是 `src/review/gap-ledger.data.json`） |
@@ -59,6 +59,6 @@ npm run check      # 契约镜像 + 红线 + 缺口台账三项硬校验
 
 ## 已知边界
 
-- 57 页中 4 页归属双写待裁决（GAP-005/006/007）；段标识正则、能力位补位等 54 条缺口全部记录在台账，供 C32–C35 design 阶段裁决
+- 57 页中 4 页归属双写待裁决（GAP-005/006/007）；段标识正则、动作补位等 54 条缺口全部记录在台账，供 C32–C35 design 阶段裁决
 - `dist/` 为相对路径构建，可用任意静态服务托管；不交付 Dockerfile
 - 组合视图路由（`/compose/*`）不属于 57 页清单，仅为汇报图服务

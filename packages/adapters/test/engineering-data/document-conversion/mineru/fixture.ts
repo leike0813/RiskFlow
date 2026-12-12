@@ -75,14 +75,14 @@ export const makeRequest = (
   overrides: Partial<DocumentServiceParserRequestV1> = {},
 ): DocumentServiceParserRequestV1 => {
   const authorization = {
-    schemaVersion: "1" as const,
+    schemaVersion: "2" as const,
     authorizationContextRef: {
       kind: "authorization-context" as const,
       reference: { entityId: "auth_1", versionId: "v1" },
     },
     actorId: "actor_1",
     projectId: "project_1",
-    grantedCapabilities: ["engineering-data.read", "engineering-data.write"],
+    grantedActions: ["read-project-business-facts", "register-source-and-monitoring"],
     spatialScopeRefs: source.spatialScopeRefs,
     sourceAccessGrantRefs: [source.sourceAccessGrantRef],
     authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
@@ -331,7 +331,7 @@ export const makeServiceHarness = (options: {
             code: "AUTHORIZATION_DENIED",
             category: "authorization",
             retryable: false,
-            requiredCapability: "engineering-data.read",
+            requiredActions: ["read-project-business-facts"],
             authorizationPolicyRef: command.authorization.authorizationPolicyRef,
           }),
         } as ContextSourceResultV1;

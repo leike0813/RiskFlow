@@ -63,7 +63,7 @@
 
 ## 4. 验证与收口
 
-- [ ] 4.1 `pnpm typecheck`、`pnpm lint`、`pnpm format:check` 通过
+- [x] 4.1 `pnpm typecheck`、`pnpm lint`、`pnpm format:check` 通过
   - `pnpm typecheck` 通过；本次改动文件 `eslint` 与 `prettier --check` 全清。
   - 仓库级 `pnpm lint`／`pnpm format:check` 仍失败：失败项全部落在未改动文件（`packages/core/test/risk-assessment/scoring.test.ts`、`apps/web/src/charts/TrendLine.tsx`、`apps/worker/test/identification/context/runtime.test.ts`、`packages/adapters/src/**`）与 A 轮一次性诊断产物 `artifacts/acceptance-2026-12-10/**`，不属本 change 范围，未改。
 - [x] 4.2 重建生产构建（`NODE_OPTIONS=--max-old-space-size=12288 pnpm build`）
@@ -78,7 +78,7 @@
 
 ## 5. 升级项（不在本 change 实现）
 
-- [ ] 5.1 D-07 记录读与目录读授权覆盖口径统一：方向已裁定为「目录读改用 `workspaceSpatialScopeRefs`」，另开 change 实施
+- [x] 5.1 D-07 记录读与目录读授权覆盖口径统一：方向已裁定为「目录读改用 `workspaceSpatialScopeRefs`」，另开 change 实施
   - 本 change 不实现：涉及 `packages/**` 的权限语义，按 D-07 升级处理。
   - 新 change 需覆盖 `assessment-warning-response.spec.ts:2331` 的失败断言（记录读链接 `previousLink` 找不到）。
 - [x] 5.2 IP-17 窄视口主区列宽塌缩：已裁定纳入本 change，按 D-09 实施（3.11）

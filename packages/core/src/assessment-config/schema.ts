@@ -6,12 +6,12 @@ import {
   VersionReferenceSchema,
 } from "@riskflow/contracts/common";
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   ContentArtifactRefV1Schema,
   KnowledgeQueryResultRefV1Schema,
   KnowledgeReleaseRefV1Schema,
   KnowledgeRevisionRefV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   ModuleErrorV1Schema,
   ProjectRevisionRefV1Schema,
   type KnowledgeDefinitionTypeV1,
@@ -847,8 +847,7 @@ export type AssessmentConfigurationReleaseSetV1 = z.infer<
   typeof AssessmentConfigurationReleaseSetV1Schema
 >;
 
-const requiredResolutionCapability =
-  MODULE_BRANCH_CAPABILITY_V1["knowledge-modeling.assessment-basis"];
+const requiredResolutionActions = MODULE_BRANCH_ACTION_V1["knowledge-modeling.assessment-basis"];
 
 export const ResolveAssessmentConfigurationSetV1Schema = z
   .strictObject({
@@ -857,7 +856,7 @@ export const ResolveAssessmentConfigurationSetV1Schema = z
     projectId: IdentifierSchema,
     actorId: IdentifierSchema,
     requestedAt: IsoDateTimeSchema,
-    authorization: AuthorizationContextV1Schema,
+    authorization: AuthorizationContextV2Schema,
     requiredAt: IsoDateTimeSchema,
     asOfRecordedAt: IsoDateTimeSchema,
     purpose: AssessmentConfigurationPurposeSchema.optional(),
@@ -877,10 +876,14 @@ export const ResolveAssessmentConfigurationSetV1Schema = z
         message: "request actor does not match authorization context",
       });
     }
-    if (!request.authorization.grantedCapabilities.includes(requiredResolutionCapability)) {
+    if (
+      !requiredResolutionActions.every((action) =>
+        request.authorization.grantedActions.includes(action),
+      )
+    ) {
       context.addIssue({
         code: "custom",
-        path: ["authorization", "grantedCapabilities"],
+        path: ["authorization", "grantedActions"],
         message: "required capability is not granted",
       });
     }

@@ -15,10 +15,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AccessServiceError, type LocalIdentityAccessV1 } from "@riskflow/core/access";
 import type { ArtifactStoreV1 } from "@riskflow/core/artifacts";
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   ProjectionResultReadPageV1Schema,
   ProjectionResultReadQueryResultV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContractReferenceV1,
   type ModuleBranchV1,
   type ProjectionQueryResultV1,
@@ -67,16 +67,16 @@ const SPATIAL_SCOPE_REF = {
   reference: { entityId: "scope-c30-projection", versionId: "v1" },
 };
 
-const authorizationFor = (projectId = PROJECT_ID): AuthorizationContextV1 =>
-  AuthorizationContextV1Schema.parse({
-    schemaVersion: "1",
+const authorizationFor = (projectId = PROJECT_ID): AuthorizationContextV2 =>
+  AuthorizationContextV2Schema.parse({
+    schemaVersion: "2",
     authorizationContextRef: {
       kind: "authorization-context",
       reference: { entityId: "authorization-c30-projection", versionId: "v1" },
     },
     actorId: ACTOR_ID,
     projectId,
-    grantedCapabilities: ["projection.query"],
+    grantedActions: ["read-project-business-facts"],
     spatialScopeRefs: [SPATIAL_SCOPE_REF],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: { entityId: "authorization-policy", versionId: "v1" },
@@ -103,7 +103,7 @@ const createAccess = () => {
         reference: { entityId: "access-diagnostic", versionId: "1" },
       },
       contextRefs: [],
-      requiredCapability: "projection.query",
+      requiredActions: ["read-project-business-facts"],
       authorizationPolicyRef: { entityId: "authorization-policy", versionId: "v1" },
     });
   return {
@@ -698,7 +698,7 @@ const readRequest = (input: {
   readonly queryResultRef: ProjectionResultReadRequestV1["queryResultRef"];
   readonly limit?: number;
   readonly cursor?: string;
-  readonly authorization?: AuthorizationContextV1;
+  readonly authorization?: AuthorizationContextV2;
 }): ProjectionResultReadRequestV1 => ({
   projectId: PROJECT_ID,
   queryResultRef: input.queryResultRef,

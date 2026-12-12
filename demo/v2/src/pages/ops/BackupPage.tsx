@@ -1,4 +1,4 @@
-// P-OP-05 备份与恢复（骨架 B 详情；branch null / 页面级能力位 null，设施域）。
+// P-OP-05 备份与恢复（骨架 B 详情；branch null / 页面级所需动作 null，设施域）。
 // 备份策略以 versionedRef 呈现；恢复点列表逐项给出「恢复到该恢复点」入口，
 // 恢复为危险操作：先经系统管理员身份三态门控，再经页内确认交互
 // （勾选确认后果 + 确认/取消）才进入提交语义。底部业务事件时间线。
@@ -64,7 +64,7 @@ function RestoreConfirm({
 
 export function BackupPage({ input }: { readonly input: RouteRenderInput }) {
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
-  const restoreState = systemActionState(input.capabilities);
+  const restoreState = systemActionState(input.actions);
 
   return (
     <PageFrame
@@ -104,7 +104,7 @@ export function BackupPage({ input }: { readonly input: RouteRenderInput }) {
           <section className="op-card">
             <div className="op-card-head">
               <h3>恢复点</h3>
-              <SystemAction label="立即建立恢复点" capabilities={input.capabilities} />
+              <SystemAction label="立即建立恢复点" actions={input.actions} />
             </div>
             <DataTable
               caption="恢复点列表"
@@ -125,7 +125,7 @@ export function BackupPage({ input }: { readonly input: RouteRenderInput }) {
                   <td>
                     <SystemAction
                       label="恢复到该恢复点"
-                      capabilities={input.capabilities}
+                      actions={input.actions}
                       danger
                       onClick={() =>
                         setConfirmingId(

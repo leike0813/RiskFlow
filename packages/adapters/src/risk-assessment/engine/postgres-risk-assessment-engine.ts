@@ -38,6 +38,7 @@ import {
 import {
   ACCESS_POLICY_REF_V1,
   AccessServiceError,
+  grantsBranchActions,
   type LocalIdentityAccessV1,
 } from "@riskflow/core/access";
 import {
@@ -153,7 +154,7 @@ import {
   ContentArtifactRefV1Schema,
   ContractReferenceV1Schema,
   KnowledgeReleaseRefV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   ModuleErrorV1Schema,
   RISK_DASHBOARD_GROUP_LIMIT_V1,
   RISK_DASHBOARD_MATRIX_LEVEL_LIMIT_V1,
@@ -175,11 +176,10 @@ import {
   type AssessmentMatrixPlotV1,
   type AssessmentRecordCatalogItemV1,
   type AssessmentRecordViewV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContentArtifactRefV1,
   type ContractReferenceV1,
   type ModuleBranchV1,
-  type ModuleCapabilityV1,
   type ModuleErrorV1,
   type PendingRiskItemV1,
   type ReadActionV1,
@@ -201,6 +201,7 @@ import {
   type WorkflowRunRefV1,
 } from "@riskflow/contracts/ports";
 import type { RiskIdentificationReadPortV1 } from "@riskflow/contracts/ports";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import {
   workflowGraphInvocationIdV1,
   type AssessmentEntriesReadPortV1,
@@ -420,7 +421,7 @@ const moduleError = (
   code: ModuleErrorV1["code"],
   causalRunId: string,
   extras: Partial<Record<string, unknown>> = {},
-  requiredCapability: ModuleCapabilityV1 = "risk-assessment.read",
+  requiredActions: readonly ActionV1[] = ["read-project-business-facts"],
 ): ModuleErrorV1 => {
   const common = {
     stageCode: "risk-assessment.engine",
@@ -433,7 +434,7 @@ const moduleError = (
       code,
       category: "authorization",
       retryable: false,
-      requiredCapability,
+      requiredActions: [...requiredActions],
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
       ...extras,
     });
@@ -549,9 +550,11 @@ const INPUT_SNAPSHOT_REFERENCE_FIELDS_V1 = Object.keys(
   AssessmentScoringReferencesSchema.shape,
 ) as (keyof AssessmentScoringReferences)[];
 
-/** 经 basis 接缝签发的上下文只带 `knowledge-modeling.read`；C04 读取必须与之一致。 */
-const BASIS_READ_CAPABILITY: ModuleCapabilityV1 =
-  MODULE_BRANCH_CAPABILITY_V1[RISK_ASSESSMENT_DOWNSTREAM_BRANCH_V1.basisMembers];
+/** 经 basis 接缝签发的上下文只带 `assemble-applicable-rule-set`；C04 读取必须与之一致。 */
+const BASIS_READ_ACTIONS =
+  MODULE_BRANCH_ACTION_V1[RISK_ASSESSMENT_DOWNSTREAM_BRANCH_V1.basisMembers];
+/** 工件读取接缝只声明一个动作：取 basis 分支声明的首个动作。 */
+const BASIS_READ_ACTION = BASIS_READ_ACTIONS[0];
 
 const branchForCommandKind = (kind: AssessmentPreparationCommandV1["kind"]): ModuleBranchV1 =>
   kind === "initial"
@@ -635,7 +638,7 @@ export interface PostgresRiskAssessmentEngineOptionsV1 {
       actorId: string;
       requestId: string;
       requestedAt: string;
-      authorization: AuthorizationContextV1;
+      authorization: AuthorizationContextV2;
       reviewTaskRef: ReviewTaskRefV1;
       candidateRef: ContentArtifactRefV1;
     }): Promise<
@@ -813,17 +816,14 @@ export class PostgresRiskAssessmentEngine
       if (refKey(preparation.spatialScopeRef) !== refKey(declared.spatialScopeRef)) {
         throw moduleError("TERMINAL_FAILURE", input.requestId);
       }
-      const basisAuthorization = await this.#authorizeFor(
-        {
-          branch: RISK_ASSESSMENT_DOWNSTREAM_BRANCH_V1.basisMembers,
-          invocationId: `${input.requestId}:basis`,
-          projectId: input.projectId,
-          actorId: input.actorId,
-          requestedAt: input.requestedAt,
-          requestedSpatialScopeRefs: [preparation.spatialScopeRef],
-        },
-        "risk-assessment.read",
-      );
+      const basisAuthorization = await this.#authorizeFor({
+        branch: RISK_ASSESSMENT_DOWNSTREAM_BRANCH_V1.basisMembers,
+        invocationId: `${input.requestId}:basis`,
+        projectId: input.projectId,
+        actorId: input.actorId,
+        requestedAt: input.requestedAt,
+        requestedSpatialScopeRefs: [preparation.spatialScopeRef],
+      });
       const basis = AssessmentBasisReleaseSetReadResultV1Schema.parse(
         await this.#basisReader.readAssessmentBasisReleaseSet({
           requestId: `${input.requestId}:basis`,
@@ -912,18 +912,15 @@ export class PostgresRiskAssessmentEngine
       input.requestId,
       snapshot.preparationSnapshotRef,
     );
-    const authorization = await this.#authorizeFor(
-      {
-        branch: "risk-assessment.read-input-snapshot",
-        invocationId: `${input.requestId}:rule-basis-input`,
-        projectId: input.projectId,
-        actorId: input.actorId,
-        requestedAt: input.requestedAt,
-        requestedSpatialScopeRefs: [declared.spatialScopeRef],
-        requestedSourceVersionRefs: declared.sourceVersionRefs,
-      },
-      "risk-assessment.read",
-    );
+    const authorization = await this.#authorizeFor({
+      branch: "risk-assessment.read-input-snapshot",
+      invocationId: `${input.requestId}:rule-basis-input`,
+      projectId: input.projectId,
+      actorId: input.actorId,
+      requestedAt: input.requestedAt,
+      requestedSpatialScopeRefs: [declared.spatialScopeRef],
+      requestedSourceVersionRefs: declared.sourceVersionRefs,
+    });
     await this.#verifyCommand(
       {
         commandId: `${input.requestId}:rule-basis-input`,
@@ -963,18 +960,15 @@ export class PostgresRiskAssessmentEngine
         blockerRef: input.inputSnapshotRef,
       });
     const invocationId = `${input.requestId}:rule-basis-run`;
-    const runAuthorization = await this.#authorizeFor(
-      {
-        branch: "projection.query",
-        invocationId,
-        projectId: input.projectId,
-        actorId: input.actorId,
-        requestedAt: input.requestedAt,
-        requestedSpatialScopeRefs: [preparation.spatialScopeRef],
-        requestedSourceVersionRefs: declared.sourceVersionRefs,
-      },
-      "projection.query",
-    );
+    const runAuthorization = await this.#authorizeFor({
+      branch: "projection.query",
+      invocationId,
+      projectId: input.projectId,
+      actorId: input.actorId,
+      requestedAt: input.requestedAt,
+      requestedSpatialScopeRefs: [preparation.spatialScopeRef],
+      requestedSourceVersionRefs: declared.sourceVersionRefs,
+    });
     const committed = await this.#ruleBasisRuns.readLatestRunState({
       projectId: input.projectId,
       runId: preparation.causalRunRef.reference.entityId,
@@ -1017,18 +1011,15 @@ export class PostgresRiskAssessmentEngine
         )
           continue;
         const childInvocationId = `${invocationId}:child:${childRef.reference.entityId}`;
-        const childAuthorization = await this.#authorizeFor(
-          {
-            branch: "projection.query",
-            invocationId: childInvocationId,
-            projectId: input.projectId,
-            actorId: input.actorId,
-            requestedAt: input.requestedAt,
-            requestedSpatialScopeRefs: [preparation.spatialScopeRef],
-            requestedSourceVersionRefs: declared.sourceVersionRefs,
-          },
-          "projection.query",
-        );
+        const childAuthorization = await this.#authorizeFor({
+          branch: "projection.query",
+          invocationId: childInvocationId,
+          projectId: input.projectId,
+          actorId: input.actorId,
+          requestedAt: input.requestedAt,
+          requestedSpatialScopeRefs: [preparation.spatialScopeRef],
+          requestedSourceVersionRefs: declared.sourceVersionRefs,
+        });
         const child = await this.#ruleBasisRuns.readLatestRunState({
           projectId: input.projectId,
           runId: childRef.reference.entityId,
@@ -1340,21 +1331,21 @@ export class PostgresRiskAssessmentEngine
       readonly commandId: string;
       readonly projectId: string;
       readonly actorId: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
     },
     branch: ModuleBranchV1,
     requested?: {
       readonly spatialScopeRefs?: readonly SpatialScopeRefV1[];
       readonly sourceVersionRefs?: readonly SourceVersionRefV1[];
     },
-  ): Promise<AuthorizationContextV1> {
-    const capability = MODULE_BRANCH_CAPABILITY_V1[branch];
+  ): Promise<AuthorizationContextV2> {
+    const actions: readonly ActionV1[] = MODULE_BRANCH_ACTION_V1[branch];
     if (
       command.projectId !== command.authorization.projectId ||
       command.actorId !== command.authorization.actorId ||
-      !command.authorization.grantedCapabilities.includes(capability)
+      !actions.every((action) => command.authorization.grantedActions.includes(action))
     ) {
-      throw moduleError("AUTHORIZATION_DENIED", command.commandId, {}, capability);
+      throw moduleError("AUTHORIZATION_DENIED", command.commandId, {}, actions);
     }
     const decision = await this.#access.verify({
       authorizationContextRef: command.authorization.authorizationContextRef,
@@ -1366,7 +1357,7 @@ export class PostgresRiskAssessmentEngine
       requestedAt: command.authorization.decidedAt,
     });
     if (decision.redacted || decision.context.actorId !== command.actorId) {
-      throw moduleError("AUTHORIZATION_DENIED", command.commandId, {}, capability);
+      throw moduleError("AUTHORIZATION_DENIED", command.commandId, {}, actions);
     }
     return decision.context;
   }
@@ -1377,7 +1368,7 @@ export class PostgresRiskAssessmentEngine
    */
   #preparationBinding(
     causalRunId: string,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
     preparation: AssessmentPreparationSnapshotV1,
     coveredScopes: readonly SpatialScopeRefV1[] = verified.spatialScopeRefs,
   ): AssessmentPreparationBindingV1 {
@@ -1401,17 +1392,16 @@ export class PostgresRiskAssessmentEngine
 
   async #authorizeFor(
     input: AssessmentDownstreamAuthorizationRequestV1,
-    requiredCapability: ModuleCapabilityV1,
-  ): Promise<AuthorizationContextV1> {
+  ): Promise<AuthorizationContextV2> {
     const context = await this.#authorizeDownstream(input);
-    const capability = MODULE_BRANCH_CAPABILITY_V1[input.branch];
+    const actions: readonly ActionV1[] = MODULE_BRANCH_ACTION_V1[input.branch];
     if (
       context.projectId !== input.projectId ||
       context.actorId !== input.actorId ||
-      context.grantedCapabilities.length !== 1 ||
-      !context.grantedCapabilities.includes(capability)
+      context.grantedActions.length !== actions.length ||
+      !actions.every((action) => context.grantedActions.includes(action))
     ) {
-      throw moduleError("AUTHORIZATION_DENIED", input.invocationId, {}, requiredCapability);
+      throw moduleError("AUTHORIZATION_DENIED", input.invocationId, {}, actions);
     }
     return context;
   }
@@ -1423,7 +1413,7 @@ export class PostgresRiskAssessmentEngine
       readonly projectId: string;
       readonly actorId: string;
       readonly issuedAt: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
     },
     commandKind: string,
     payload: object,
@@ -1460,18 +1450,15 @@ export class PostgresRiskAssessmentEngine
       input.commandId,
       preparationSnapshotRef,
     );
-    const authorization = await this.#authorizeFor(
-      {
-        branch: RISK_ASSESSMENT_DOWNSTREAM_BRANCH_V1.preparationContext,
-        invocationId: `${input.commandId}:preparation`,
-        projectId: input.projectId,
-        actorId: input.actorId,
-        requestedAt: input.issuedAt,
-        requestedSpatialScopeRefs: [declared.spatialScopeRef],
-        requestedSourceVersionRefs: declared.sourceVersionRefs,
-      },
-      "risk-assessment.read",
-    );
+    const authorization = await this.#authorizeFor({
+      branch: RISK_ASSESSMENT_DOWNSTREAM_BRANCH_V1.preparationContext,
+      invocationId: `${input.commandId}:preparation`,
+      projectId: input.projectId,
+      actorId: input.actorId,
+      requestedAt: input.issuedAt,
+      requestedSpatialScopeRefs: [declared.spatialScopeRef],
+      requestedSourceVersionRefs: declared.sourceVersionRefs,
+    });
     const read = await this.#preparationContext.readAssessmentPreparationContext({
       requestId: `${input.commandId}:preparation`,
       idempotencyKey: `${input.commandId}:preparation`,
@@ -1562,18 +1549,15 @@ export class PostgresRiskAssessmentEngine
       readonly sourceVersionRefs: readonly SourceVersionRefV1[];
     };
   }): Promise<RiskInputFactsV1> {
-    const authorization = await this.#authorizeFor(
-      {
-        branch: RISK_ASSESSMENT_DOWNSTREAM_BRANCH_V1.riskInputFacts,
-        invocationId: `${input.commandId}:risk-input-facts`,
-        projectId: input.projectId,
-        actorId: input.actorId,
-        requestedAt: input.issuedAt,
-        requestedSpatialScopeRefs: input.binding.spatialScopeRefs,
-        requestedSourceVersionRefs: input.binding.sourceVersionRefs,
-      },
-      "risk-assessment.read",
-    );
+    const authorization = await this.#authorizeFor({
+      branch: RISK_ASSESSMENT_DOWNSTREAM_BRANCH_V1.riskInputFacts,
+      invocationId: `${input.commandId}:risk-input-facts`,
+      projectId: input.projectId,
+      actorId: input.actorId,
+      requestedAt: input.issuedAt,
+      requestedSpatialScopeRefs: input.binding.spatialScopeRefs,
+      requestedSourceVersionRefs: input.binding.sourceVersionRefs,
+    });
     // 下游签发接缝不得返回超出已复验绑定的空间；绑定带来源时也不得返回无来源授权，
     // 否则风险事实读取会在收窄阶段被拒，这里提前按授权失败收口。
     const bindingScopeIds = new Set(
@@ -1662,19 +1646,15 @@ export class PostgresRiskAssessmentEngine
     readonly actorId: string;
     /** 业务有效时点：历史回填用 effectiveAt，其余用命令 issuedAt。 */
     readonly businessAt: string;
-    readonly requiredCapability: ModuleCapabilityV1;
     readonly basisRef: BasisRefV1;
   }): Promise<LoadedBasisV1> {
-    const authorization = await this.#authorizeFor(
-      {
-        branch: RISK_ASSESSMENT_DOWNSTREAM_BRANCH_V1.basisMembers,
-        invocationId: `${input.commandId}:basis`,
-        projectId: input.projectId,
-        actorId: input.actorId,
-        requestedAt: input.businessAt,
-      },
-      input.requiredCapability,
-    );
+    const authorization = await this.#authorizeFor({
+      branch: RISK_ASSESSMENT_DOWNSTREAM_BRANCH_V1.basisMembers,
+      invocationId: `${input.commandId}:basis`,
+      projectId: input.projectId,
+      actorId: input.actorId,
+      requestedAt: input.businessAt,
+    });
     const read = AssessmentBasisReleaseSetReadResultV1Schema.parse(
       await this.#basisReader.readAssessmentBasisReleaseSet({
         requestId: `${input.commandId}:basis`,
@@ -1724,7 +1704,7 @@ export class PostgresRiskAssessmentEngine
         requestId: `${input.commandId}:rule:${member.releaseRef.reference.entityId}`,
         idempotencyKey: `${input.commandId}:rule:${member.releaseRef.reference.entityId}`,
         requestedAt: input.businessAt,
-        requiredCapability: BASIS_READ_CAPABILITY,
+        requiredAction: BASIS_READ_ACTION,
         authorization,
       });
       if (
@@ -1789,7 +1769,7 @@ export class PostgresRiskAssessmentEngine
       readonly actorId: string;
       readonly businessAt: string;
     },
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     member: AssessmentBasisConfigurationMemberV1,
     applicableRuleSet: ApplicableRuleSetDocumentV1,
   ): Promise<AssessmentConfigurationDocumentV1> {
@@ -1804,7 +1784,7 @@ export class PostgresRiskAssessmentEngine
         actorId: input.actorId,
         requestedAt: input.businessAt,
         purposeCode: ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1,
-        requiredCapability: BASIS_READ_CAPABILITY,
+        requiredAction: BASIS_READ_ACTION,
         authorization,
       })
       .catch((): never => {
@@ -1844,7 +1824,7 @@ export class PostgresRiskAssessmentEngine
       readonly projectId: string;
       readonly actorId: string;
       readonly businessAt: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
     },
     member: AssessmentBasisReleaseSetMemberV1,
   ): Promise<ApplicableRuleSetDocumentV1> {
@@ -1856,7 +1836,7 @@ export class PostgresRiskAssessmentEngine
       requestId: `${input.commandId}:applicable-rule-set`,
       idempotencyKey: `${input.commandId}:applicable-rule-set`,
       requestedAt: input.businessAt,
-      requiredCapability: BASIS_READ_CAPABILITY,
+      requiredAction: BASIS_READ_ACTION,
       authorization: input.authorization,
     });
     if (read.contentDigest !== member.contentDigest) {
@@ -1917,18 +1897,15 @@ export class PostgresRiskAssessmentEngine
     const { monitoringRef } = input;
     // C06 verify 与本次调用 invocationId 绑定：快照查询与序列读取各签发一次。
     const invocationId = `${input.commandId}:monitoring-snapshot:${monitoringRef.reference.entityId}@${monitoringRef.reference.versionId}`;
-    const authorization = await this.#authorizeFor(
-      {
-        branch: RISK_ASSESSMENT_DOWNSTREAM_BRANCH_V1.monitoringReads,
-        invocationId,
-        projectId: input.projectId,
-        actorId: input.actorId,
-        requestedAt: input.issuedAt,
-        requestedSpatialScopeRefs: input.binding.spatialScopeRefs,
-        requestedSourceVersionRefs: input.binding.sourceVersionRefs,
-      },
-      "risk-assessment.read",
-    );
+    const authorization = await this.#authorizeFor({
+      branch: RISK_ASSESSMENT_DOWNSTREAM_BRANCH_V1.monitoringReads,
+      invocationId,
+      projectId: input.projectId,
+      actorId: input.actorId,
+      requestedAt: input.issuedAt,
+      requestedSpatialScopeRefs: input.binding.spatialScopeRefs,
+      requestedSourceVersionRefs: input.binding.sourceVersionRefs,
+    });
     const read = await this.#monitoring.readSnapshot({
       kind: "monitoring-snapshot",
       queryId: invocationId,
@@ -1963,18 +1940,15 @@ export class PostgresRiskAssessmentEngine
       throw moduleError("AUTHORIZATION_DENIED", input.commandId);
     }
     const seriesQueryId = `${input.commandId}:monitoring-series:${snapshot.monitoringSeriesRef.reference.entityId}@${snapshot.monitoringSeriesRef.reference.versionId}`;
-    const seriesAuthorization = await this.#authorizeFor(
-      {
-        branch: RISK_ASSESSMENT_DOWNSTREAM_BRANCH_V1.monitoringReads,
-        invocationId: seriesQueryId,
-        projectId: input.projectId,
-        actorId: input.actorId,
-        requestedAt: input.issuedAt,
-        requestedSpatialScopeRefs: input.binding.spatialScopeRefs,
-        requestedSourceVersionRefs: input.binding.sourceVersionRefs,
-      },
-      "risk-assessment.read",
-    );
+    const seriesAuthorization = await this.#authorizeFor({
+      branch: RISK_ASSESSMENT_DOWNSTREAM_BRANCH_V1.monitoringReads,
+      invocationId: seriesQueryId,
+      projectId: input.projectId,
+      actorId: input.actorId,
+      requestedAt: input.issuedAt,
+      requestedSpatialScopeRefs: input.binding.spatialScopeRefs,
+      requestedSourceVersionRefs: input.binding.sourceVersionRefs,
+    });
     const seriesRead = await this.#monitoring.readSeriesRevision({
       queryId: seriesQueryId,
       projectId: input.projectId,
@@ -2046,7 +2020,7 @@ export class PostgresRiskAssessmentEngine
       readonly commandId: string;
       readonly projectId: string;
       readonly actorId: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
     };
     readonly branch: ModuleBranchV1;
     readonly binding: {
@@ -2054,7 +2028,6 @@ export class PostgresRiskAssessmentEngine
       readonly sourceVersionRefs: SourceVersionRefV1[];
     };
     readonly businessAt: string;
-    readonly requiredCapability: ModuleCapabilityV1;
     readonly basisRef: BasisRefV1;
     readonly preparationSnapshotRef: AssessmentInputSnapshot["preparationSnapshotRef"];
     readonly basis: LoadedBasisV1;
@@ -2069,7 +2042,6 @@ export class PostgresRiskAssessmentEngine
       projectId: input.command.projectId,
       actorId: input.command.actorId,
       businessAt: input.businessAt,
-      requiredCapability: input.requiredCapability,
       basisRef: input.basisRef,
     });
     if (this.#basisFingerprint(basisAgain) !== this.#basisFingerprint(input.basis)) {
@@ -2263,7 +2235,6 @@ export class PostgresRiskAssessmentEngine
         projectId: valid.projectId,
         actorId: verified.actorId,
         businessAt,
-        requiredCapability: "risk-assessment.prepare",
         basisRef,
       });
       this.#assertBasisMatchesPreparation(valid.commandId, basis, preparation);
@@ -2379,7 +2350,6 @@ export class PostgresRiskAssessmentEngine
         branch,
         binding,
         businessAt,
-        requiredCapability: "risk-assessment.prepare",
         basisRef,
         preparationSnapshotRef,
         basis,
@@ -2480,7 +2450,7 @@ export class PostgresRiskAssessmentEngine
       actorId: string;
       commandId: string;
       issuedAt: string;
-      authorization: AuthorizationContextV1;
+      authorization: AuthorizationContextV2;
     },
     inputSnapshotRef: InputSnapshotRefV1,
     inputSnapshot: AssessmentInputSnapshot,
@@ -2513,7 +2483,7 @@ export class PostgresRiskAssessmentEngine
       actorId: string;
       commandId: string;
       issuedAt: string;
-      authorization: AuthorizationContextV1;
+      authorization: AuthorizationContextV2;
     },
     inputSnapshotRef: InputSnapshotRefV1,
     inputSnapshot: AssessmentInputSnapshot,
@@ -2813,11 +2783,11 @@ export class PostgresRiskAssessmentEngine
       actorId: string;
       commandId: string;
       issuedAt: string;
-      authorization: AuthorizationContextV1;
+      authorization: AuthorizationContextV2;
     },
     ref: ContentArtifactRefV1,
   ): Promise<unknown> {
-    const capability = command.authorization.grantedCapabilities[0];
+    const action = command.authorization.grantedActions[0];
     const handle = await this.#artifactStore.open(
       ArtifactReadRequestV1Schema.parse({
         schemaVersion: "1",
@@ -2827,7 +2797,7 @@ export class PostgresRiskAssessmentEngine
         actorId: command.actorId,
         requestedAt: command.issuedAt,
         authorization: command.authorization,
-        requiredCapability: capability,
+        requiredAction: action,
         purposeCode: "risk-assessment.scoring",
         artifactRef: ref,
       }),
@@ -2844,7 +2814,7 @@ export class PostgresRiskAssessmentEngine
       actorId: string;
       commandId: string;
       issuedAt: string;
-      authorization: AuthorizationContextV1;
+      authorization: AuthorizationContextV2;
     },
     value: unknown,
     parents: ContentArtifactRefV1[],
@@ -2862,7 +2832,7 @@ export class PostgresRiskAssessmentEngine
           actorId: command.actorId,
           issuedAt: command.issuedAt,
           authorization: command.authorization,
-          requiredCapability: command.authorization.grantedCapabilities[0],
+          requiredAction: command.authorization.grantedActions[0],
           artifactId: `assessment-scoring:${digest}`,
           artifactKind: "content",
           purposeCode,
@@ -2920,7 +2890,6 @@ export class PostgresRiskAssessmentEngine
       projectId: command.projectId,
       actorId: command.actorId,
       businessAt: row.effective_at === null ? command.issuedAt : asIso(row.effective_at),
-      requiredCapability: "risk-assessment.evaluate",
       basisRef,
     });
     this.#assertInputSnapshotReferences(
@@ -2978,18 +2947,15 @@ export class PostgresRiskAssessmentEngine
       }
     >();
     if (required && readEvidence !== undefined) {
-      const authorization = await this.#authorizeFor(
-        {
-          projectId: command.projectId,
-          actorId: command.actorId,
-          branch: "engineering-data.evidence-access",
-          invocationId: `${command.commandId}:scoring-evidence`,
-          requestedAt: command.issuedAt,
-          requestedSpatialScopeRefs: binding.spatialScopeRefs,
-          requestedSourceVersionRefs: binding.sourceVersionRefs,
-        },
-        "engineering-data.read",
-      );
+      const authorization = await this.#authorizeFor({
+        projectId: command.projectId,
+        actorId: command.actorId,
+        branch: "engineering-data.evidence-access",
+        invocationId: `${command.commandId}:scoring-evidence`,
+        requestedAt: command.issuedAt,
+        requestedSpatialScopeRefs: binding.spatialScopeRefs,
+        requestedSourceVersionRefs: binding.sourceVersionRefs,
+      });
       const documents = await readEvidence.call(this.#preparationContext, {
         requestId: `${command.commandId}:scoring-evidence`,
         idempotencyKey: `${command.commandId}:scoring-evidence`,
@@ -3231,17 +3197,14 @@ export class PostgresRiskAssessmentEngine
       );
       let reviewDecisionRef: ReviewDecisionRefV1 | undefined;
       if (valid.payload.reviewTaskRef !== undefined) {
-        const reviewAuthorization = await this.#authorizeFor(
-          {
-            projectId: valid.projectId,
-            actorId: valid.actorId,
-            branch: "review-audit.read",
-            invocationId: `${valid.commandId}:decision`,
-            requestedAt: valid.issuedAt,
-            requestedSpatialScopeRefs: valid.authorization.spatialScopeRefs,
-          },
-          "review-audit.read",
-        );
+        const reviewAuthorization = await this.#authorizeFor({
+          projectId: valid.projectId,
+          actorId: valid.actorId,
+          branch: "review-audit.read",
+          invocationId: `${valid.commandId}:decision`,
+          requestedAt: valid.issuedAt,
+          requestedSpatialScopeRefs: valid.authorization.spatialScopeRefs,
+        });
         const decision = await this.#scoringOptions.scoringReview?.readAssessmentScoringDecision({
           projectId: valid.projectId,
           actorId: valid.actorId,
@@ -3366,38 +3329,35 @@ export class PostgresRiskAssessmentEngine
     )
       throw moduleError("UNSUPPORTED_CONTRACT", envelope.commandId);
     const commandId = `${envelope.agentTaskRef.reference.entityId}:${suffix}`;
-    const authorization = await this.#authorizeFor(
-      {
-        projectId: envelope.projectId,
-        actorId: envelope.actorId,
-        branch: "risk-assessment.evaluate",
-        invocationId: commandId,
-        requestedAt: this.#now().toISOString(),
-        requestedSpatialScopeRefs: envelope.authorization.spatialScopeRefs,
-        ...(context === undefined
-          ? {}
-          : {
-              requestedSourceVersionRefs: [
-                ...new Map(
-                  context.evidence.flatMap(({ evidenceReference }) =>
-                    "sourceVersion" in evidenceReference
-                      ? [
-                          [
-                            versionKey(evidenceReference.sourceVersion),
-                            {
-                              kind: "source-version" as const,
-                              reference: evidenceReference.sourceVersion,
-                            },
-                          ] as const,
-                        ]
-                      : [],
-                  ),
-                ).values(),
-              ],
-            }),
-      },
-      "risk-assessment.evaluate",
-    );
+    const authorization = await this.#authorizeFor({
+      projectId: envelope.projectId,
+      actorId: envelope.actorId,
+      branch: "risk-assessment.evaluate",
+      invocationId: commandId,
+      requestedAt: this.#now().toISOString(),
+      requestedSpatialScopeRefs: envelope.authorization.spatialScopeRefs,
+      ...(context === undefined
+        ? {}
+        : {
+            requestedSourceVersionRefs: [
+              ...new Map(
+                context.evidence.flatMap(({ evidenceReference }) =>
+                  "sourceVersion" in evidenceReference
+                    ? [
+                        [
+                          versionKey(evidenceReference.sourceVersion),
+                          {
+                            kind: "source-version" as const,
+                            reference: evidenceReference.sourceVersion,
+                          },
+                        ] as const,
+                      ]
+                    : [],
+                ),
+              ).values(),
+            ],
+          }),
+    });
     await this.#verifyCommand(
       { commandId, projectId: envelope.projectId, actorId: envelope.actorId, authorization },
       "risk-assessment.evaluate",
@@ -3436,7 +3396,7 @@ export class PostgresRiskAssessmentEngine
       actorId: string;
       commandId: string;
       issuedAt: string;
-      authorization: AuthorizationContextV1;
+      authorization: AuthorizationContextV2;
     },
     contextRef: ContentArtifactRefV1,
   ): Promise<AgentAssessmentScoringContextV1> {
@@ -3484,7 +3444,9 @@ export class PostgresRiskAssessmentEngine
           reasonCode: rejected
             ? (validation.reasonCodes[0] ?? "assessment-scoring-invalid")
             : "assessment-scoring-candidate-recorded",
-          evidenceReferences: evidenceReferences.filter((reference) => "sourceVersion" in reference),
+          evidenceReferences: evidenceReferences.filter(
+            (reference) => "sourceVersion" in reference,
+          ),
         },
       ],
       disposition: rejected ? ("rejected" as const) : ("accepted" as const),
@@ -3560,7 +3522,7 @@ export class PostgresRiskAssessmentEngine
             "AUTHORIZATION_DENIED",
             valid.commandId,
             {},
-            "risk-assessment.evaluate",
+            MODULE_BRANCH_ACTION_V1["risk-assessment.evaluate"],
           ),
         });
       }
@@ -3605,7 +3567,6 @@ export class PostgresRiskAssessmentEngine
         projectId: valid.projectId,
         actorId: verified.actorId,
         businessAt,
-        requiredCapability: "risk-assessment.evaluate",
         basisRef,
       });
 
@@ -3672,18 +3633,15 @@ export class PostgresRiskAssessmentEngine
           })
         )
           throw moduleError("STALE_VERSION", valid.commandId);
-        const scoringAuthorization = await this.#authorizeFor(
-          {
-            projectId: valid.projectId,
-            actorId: valid.actorId,
-            branch: "risk-assessment.accept-scoring",
-            invocationId: `${valid.commandId}:verify-scoring`,
-            requestedAt: valid.issuedAt,
-            requestedSpatialScopeRefs: binding.spatialScopeRefs,
-            requestedSourceVersionRefs: binding.sourceVersionRefs,
-          },
-          "risk-assessment.evaluate",
-        );
+        const scoringAuthorization = await this.#authorizeFor({
+          projectId: valid.projectId,
+          actorId: valid.actorId,
+          branch: "risk-assessment.accept-scoring",
+          invocationId: `${valid.commandId}:verify-scoring`,
+          requestedAt: valid.issuedAt,
+          requestedSpatialScopeRefs: binding.spatialScopeRefs,
+          requestedSourceVersionRefs: binding.sourceVersionRefs,
+        });
         const accepted = await this.#score(
           {
             ...valid,
@@ -3742,7 +3700,6 @@ export class PostgresRiskAssessmentEngine
         branch: "risk-assessment.evaluate",
         binding,
         businessAt,
-        requiredCapability: "risk-assessment.evaluate",
         basisRef,
         preparationSnapshotRef: inputSnapshot.preparationSnapshotRef,
         basis,
@@ -3862,7 +3819,6 @@ export class PostgresRiskAssessmentEngine
         actorId: valid.actorId,
         businessAt: valid.requestedAt,
         // 依据成员读取与正式评估走同一条 C19 读取接缝，因此声明同一能力面。
-        requiredCapability: "risk-assessment.evaluate",
         basisRef,
       });
       const valueSet = await this.#readValueSetForForecast(valid, {
@@ -4087,7 +4043,7 @@ export class PostgresRiskAssessmentEngine
   }
 
   #assessmentRunRef(
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     preparation: AssessmentPreparationSnapshotV1,
     causalRunId: string,
   ): { readonly kind: "workflow-run"; readonly reference: VersionReference } {
@@ -4126,22 +4082,19 @@ export class PostgresRiskAssessmentEngine
 
   async #putDecisionArtifact(
     command: Extract<AssessmentEvaluationCommandV1, { kind: "evaluate" }>,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
     basis: LoadedBasisV1,
     assessment: DeterministicAssessmentV1 | PartialDeterministicAssessmentV1,
   ): Promise<{ readonly ref: ContentArtifactRefV1; readonly digest: string }> {
     // 决定同时继承规则来源；准备快照的风险资料范围不足以授权全部父工件。
-    const authorization = await this.#authorizeFor(
-      {
-        branch: "risk-assessment.evaluate",
-        invocationId: `${command.commandId}:decision`,
-        projectId: command.projectId,
-        actorId: command.actorId,
-        requestedAt: command.issuedAt,
-        requestedSpatialScopeRefs: verified.spatialScopeRefs,
-      },
-      "risk-assessment.evaluate",
-    );
+    const authorization = await this.#authorizeFor({
+      branch: "risk-assessment.evaluate",
+      invocationId: `${command.commandId}:decision`,
+      projectId: command.projectId,
+      actorId: command.actorId,
+      requestedAt: command.issuedAt,
+      requestedSpatialScopeRefs: verified.spatialScopeRefs,
+    });
     const parentArtifactRefs = [
       basis.applicableRuleSetMember.artifactRef,
       ...basis.scoringRuleMembers.map((member) => member.artifactRef),
@@ -4164,7 +4117,7 @@ export class PostgresRiskAssessmentEngine
           actorId: command.actorId,
           issuedAt: command.issuedAt,
           authorization,
-          requiredCapability: "risk-assessment.evaluate",
+          requiredAction: "perform-scoring",
           artifactId: artifactRef.reference.entityId,
           artifactKind: "content",
           purposeCode: RISK_ASSESSMENT_DECISION_ARTIFACT_PURPOSE_CODE_V1,
@@ -4207,7 +4160,7 @@ export class PostgresRiskAssessmentEngine
    */
   async #openDecisionArtifact(
     command: Extract<AssessmentEvaluationCommandV1, { kind: "evaluate" }>,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
     artifactRef: ContentArtifactRefV1,
   ): Promise<ArtifactReadHandleV1 | undefined> {
     const deadline = Date.now() + CONCURRENT_ARTIFACT_WAIT_MS_V1;
@@ -4223,7 +4176,7 @@ export class PostgresRiskAssessmentEngine
             actorId: command.actorId,
             requestedAt: command.issuedAt,
             purposeCode: RISK_ASSESSMENT_DECISION_ARTIFACT_PURPOSE_CODE_V1,
-            requiredCapability: "risk-assessment.evaluate",
+            requiredAction: "perform-scoring",
             authorization: verified,
           }),
         )
@@ -4236,7 +4189,7 @@ export class PostgresRiskAssessmentEngine
 
   async #commitEvaluation(input: {
     readonly command: Extract<AssessmentEvaluationCommandV1, { kind: "evaluate" }>;
-    readonly verified: AuthorizationContextV1;
+    readonly verified: AuthorizationContextV2;
     readonly recordedAt: string;
     readonly inputSnapshot: AssessmentInputSnapshot;
     readonly inputSnapshotRef: InputSnapshotRefV1;
@@ -4461,7 +4414,7 @@ export class PostgresRiskAssessmentEngine
     readonly actorId: string;
     readonly invocationId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly reference: ContractReferenceV1;
     readonly preparationSnapshotRef?: AssessmentInputSnapshot["preparationSnapshotRef"];
   }): Promise<boolean> {
@@ -4475,8 +4428,9 @@ export class PostgresRiskAssessmentEngine
     if (
       input.authorization.projectId !== input.projectId ||
       input.authorization.actorId !== input.actorId ||
-      input.authorization.grantedCapabilities.length !== 1 ||
-      input.authorization.grantedCapabilities[0] !== "risk-assessment.read"
+      input.authorization.grantedActions.length !==
+        MODULE_BRANCH_ACTION_V1["risk-assessment.read"].length ||
+      !grantsBranchActions(input.authorization.grantedActions, "risk-assessment.read")
     )
       return false;
     const verify = async (sourceVersionRefs: readonly SourceVersionRefV1[]) => {
@@ -4883,7 +4837,7 @@ export class PostgresRiskAssessmentEngine
   /** 当前授权复验：搜索沿评估读分支重新判定当前权限。 */
   async #verifySearchAuthorization(
     request: SearchSourceRequestV1,
-  ): Promise<AuthorizationContextV1 | undefined> {
+  ): Promise<AuthorizationContextV2 | undefined> {
     const decision = await this.#access
       .verify({
         authorizationContextRef: request.authorization.authorizationContextRef,
@@ -4909,8 +4863,8 @@ export class PostgresRiskAssessmentEngine
     if (
       context.projectId !== request.projectId ||
       context.actorId !== request.actorId ||
-      context.grantedCapabilities.length !== 1 ||
-      !context.grantedCapabilities.includes("risk-assessment.read")
+      context.grantedActions.length !== MODULE_BRANCH_ACTION_V1["risk-assessment.read"].length ||
+      !grantsBranchActions(context.grantedActions, "risk-assessment.read")
     ) {
       return undefined;
     }
@@ -4931,7 +4885,7 @@ export class PostgresRiskAssessmentEngine
       "AUTHORIZATION_DENIED",
       query.queryId,
       {},
-      MODULE_BRANCH_CAPABILITY_V1["risk-assessment.read"],
+      MODULE_BRANCH_ACTION_V1["risk-assessment.read"],
     );
   }
 
@@ -4948,8 +4902,8 @@ export class PostgresRiskAssessmentEngine
     readonly projectId: string;
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
-  }): Promise<AuthorizationContextV1 | undefined> {
+    readonly authorization: AuthorizationContextV2;
+  }): Promise<AuthorizationContextV2 | undefined> {
     const decision = await this.#access
       .verify({
         authorizationContextRef: command.authorization.authorizationContextRef,
@@ -4975,8 +4929,8 @@ export class PostgresRiskAssessmentEngine
     if (
       context.projectId !== command.projectId ||
       context.actorId !== command.actorId ||
-      context.grantedCapabilities.length !== 1 ||
-      !context.grantedCapabilities.includes("risk-assessment.read")
+      context.grantedActions.length !== MODULE_BRANCH_ACTION_V1["risk-assessment.read"].length ||
+      !grantsBranchActions(context.grantedActions, "risk-assessment.read")
     ) {
       return undefined;
     }
@@ -4985,7 +4939,7 @@ export class PostgresRiskAssessmentEngine
 
   async #dispatchRead(
     command: RiskAssessmentReadQueryV1,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<RiskAssessmentReadResultV1> {
     switch (command.payload.operation) {
       case "scoring-read": {
@@ -5048,7 +5002,7 @@ export class PostgresRiskAssessmentEngine
    */
   async #readActions(
     command: RiskAssessmentReadQueryV1,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
     branches: readonly ModuleBranchV1[],
     unavailable?: (branch: ModuleBranchV1) => string | undefined,
   ): Promise<ReadActionV1[]> {
@@ -5067,8 +5021,8 @@ export class PostgresRiskAssessmentEngine
         requestedAt: command.requestedAt,
       }).then(
         (context) => {
-          const capability = MODULE_BRANCH_CAPABILITY_V1[branch];
-          return context.grantedCapabilities.includes(capability);
+          const actions: readonly ActionV1[] = MODULE_BRANCH_ACTION_V1[branch];
+          return actions.every((action) => context.grantedActions.includes(action));
         },
         () => false,
       );
@@ -5088,7 +5042,7 @@ export class PostgresRiskAssessmentEngine
    */
   async #readPendingCatalog(
     command: C34ReadCommandV1<"pending-catalog">,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<RiskAssessmentReadResultV1> {
     const pageSize = command.payload.pageSize ?? 50;
     const scope = command.payload.spatialScopeRef;
@@ -5136,25 +5090,22 @@ export class PostgresRiskAssessmentEngine
 
   async #pendingRiskRecordCandidates(
     command: C34ReadCommandV1<"pending-catalog">,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
     pageSize: number,
   ): Promise<PendingCandidatePageV1> {
-    const context = await this.#authorizeFor(
-      {
-        branch: "risk-identification.record-catalog",
-        invocationId: `${command.queryId}:pending-record-catalog`,
-        projectId: command.projectId,
-        actorId: command.actorId,
-        requestedAt: command.requestedAt,
-        requestedSpatialScopeRefs: verified.spatialScopeRefs,
-        // 目录只列记录元数据与证据定位，不读资料正文，因此不请求来源授权。
-        // 带上来源授权会让本次读取的 `authorizationScopeDigest` 多出 grant 项，
-        // 与记录按自身登记范围计算的摘要不相等，目录将对所有记录返回空。
-        // 证据正文的可读与脱敏由 C33 逐来源判定，不在这里提前收窄。
-        requestedSourceVersionRefs: [],
-      },
-      "risk-identification.read",
-    );
+    const context = await this.#authorizeFor({
+      branch: "risk-identification.record-catalog",
+      invocationId: `${command.queryId}:pending-record-catalog`,
+      projectId: command.projectId,
+      actorId: command.actorId,
+      requestedAt: command.requestedAt,
+      requestedSpatialScopeRefs: verified.spatialScopeRefs,
+      // 目录只列记录元数据与证据定位，不读资料正文，因此不请求来源授权。
+      // 带上来源授权会让本次读取的 `authorizationScopeDigest` 多出 grant 项，
+      // 与记录按自身登记范围计算的摘要不相等，目录将对所有记录返回空。
+      // 证据正文的可读与脱敏由 C33 逐来源判定，不在这里提前收窄。
+      requestedSourceVersionRefs: [],
+    });
     const page = await this.#recordCatalog.read({
       queryId: `${command.queryId}:pending-record-catalog`,
       projectId: command.projectId,
@@ -5190,7 +5141,7 @@ export class PostgresRiskAssessmentEngine
 
   async #pendingExternalEventCandidates(
     command: C34ReadCommandV1<"pending-catalog">,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
     pageSize: number,
   ): Promise<PendingCandidatePageV1> {
     if (command.payload.riskInputKind !== "external-risk-event")
@@ -5312,7 +5263,7 @@ export class PostgresRiskAssessmentEngine
    */
   async #readEntryDirectory(
     command: RiskAssessmentReadQueryV1,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
     queryId: string,
     payload: AssessmentEntryContextReadQueryV1["payload"],
   ) {
@@ -5334,20 +5285,17 @@ export class PostgresRiskAssessmentEngine
       throw new RiskAssessmentReadFailure(
         this.#readBlocked(command.queryId, "source-scope-read-not-succeeded"),
       );
-    let authorization: AuthorizationContextV1;
+    let authorization: AuthorizationContextV2;
     try {
-      authorization = await this.#authorizeFor(
-        {
-          branch: "engineering-data.context-read",
-          invocationId: queryId,
-          projectId: command.projectId,
-          actorId: command.actorId,
-          requestedAt: command.requestedAt,
-          requestedSpatialScopeRefs: [scope],
-          requestedSourceVersionRefs: sourceScope.result.sourceVersionRefs,
-        },
-        "engineering-data.read",
-      );
+      authorization = await this.#authorizeFor({
+        branch: "engineering-data.context-read",
+        invocationId: queryId,
+        projectId: command.projectId,
+        actorId: command.actorId,
+        requestedAt: command.requestedAt,
+        requestedSpatialScopeRefs: [scope],
+        requestedSourceVersionRefs: sourceScope.result.sourceVersionRefs,
+      });
     } catch {
       throw new RiskAssessmentReadFailure(this.#readDenied(command));
     }
@@ -5381,7 +5329,7 @@ export class PostgresRiskAssessmentEngine
 
   async #readEntryContext(
     command: C34ReadCommandV1<"entry-context">,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<RiskAssessmentReadResultV1> {
     const readDirectory = async (
       operation: "applicability-catalog" | "external-event-catalog",
@@ -5489,7 +5437,7 @@ export class PostgresRiskAssessmentEngine
    */
   async #readRecordCatalog(
     command: C34ReadCommandV1<"record-catalog">,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<RiskAssessmentReadResultV1> {
     const pageSize = command.payload.pageSize ?? 50;
     const after = decodeC34RecordCursor(command.payload.cursor, command, verified);
@@ -5553,18 +5501,15 @@ export class PostgresRiskAssessmentEngine
     if (refs.length > 0) {
       const invocationId = `${command.queryId}:record-names`;
       try {
-        const authorization = await this.#authorizeFor(
-          {
-            branch: "risk-identification.record-catalog",
-            invocationId,
-            projectId: command.projectId,
-            actorId: command.actorId,
-            requestedAt: command.requestedAt,
-            requestedSpatialScopeRefs: verified.spatialScopeRefs,
-            requestedSourceVersionRefs: [],
-          },
-          "risk-identification.read",
-        );
+        const authorization = await this.#authorizeFor({
+          branch: "risk-identification.record-catalog",
+          invocationId,
+          projectId: command.projectId,
+          actorId: command.actorId,
+          requestedAt: command.requestedAt,
+          requestedSpatialScopeRefs: verified.spatialScopeRefs,
+          requestedSourceVersionRefs: [],
+        });
         const read = await this.#recordCatalog.read({
           kind: "record-catalog",
           queryId: invocationId,
@@ -5619,7 +5564,7 @@ export class PostgresRiskAssessmentEngine
     command: RiskAssessmentReadQueryV1,
     options: {
       readonly pageSize: number;
-      readonly verified: AuthorizationContextV1;
+      readonly verified: AuthorizationContextV2;
       readonly after: C34RecordCursorV1 | undefined;
       readonly riskInput?: RiskInputVersionRefV1;
       readonly ascending?: boolean;
@@ -5628,7 +5573,8 @@ export class PostgresRiskAssessmentEngine
     readonly rows: readonly Selectable<RiskAssessmentRecordRow>[];
     readonly hasMore: boolean;
   }> {
-    let query = await this.#authorizedRecordQuery(command, options.verified);
+    const coveredScopes = await this.#recordReadScopes(options.verified);
+    let query = await this.#authorizedRecordQuery(command, options.verified, coveredScopes);
     if (options.riskInput !== undefined) {
       // 记录行按公共 `RiskInputVersionRefV1` 的判别值登记，此处不再另造一份内部枚举。
       const kind = options.riskInput.kind;
@@ -5681,7 +5627,7 @@ export class PostgresRiskAssessmentEngine
       readonly entityId?: string;
       readonly versionId?: string | undefined;
     },
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
     queryId: string,
     coveredScopes: readonly SpatialScopeRefV1[] = verified.spatialScopeRefs,
   ) {
@@ -5762,7 +5708,7 @@ export class PostgresRiskAssessmentEngine
   /** 同一授权过滤用于目录、历史和 SQL 摘要；不借 C04 私表发现来源授权。 */
   async #authorizedRecordQuery(
     command: RiskAssessmentReadQueryV1,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
     coveredScopes?: readonly SpatialScopeRefV1[],
   ) {
     let query = await this.#authorizedRecordBase(
@@ -5944,7 +5890,7 @@ export class PostgresRiskAssessmentEngine
 
   // ---------------------------------------------------------------- 记录解释
 
-  async #recordReadScopes(verified: AuthorizationContextV1): Promise<readonly SpatialScopeRefV1[]> {
+  async #recordReadScopes(verified: AuthorizationContextV2): Promise<readonly SpatialScopeRefV1[]> {
     return (
       (await this.#access.workspaceSpatialScopeRefs?.(verified, "risk-assessment.read")) ??
       verified.spatialScopeRefs
@@ -5957,7 +5903,7 @@ export class PostgresRiskAssessmentEngine
    */
   async #readRecord(
     command: C34ReadCommandV1<"record-read">,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<RiskAssessmentReadResultV1> {
     const ref = command.payload.assessmentRecordRef;
     const coveredScopes = await this.#recordReadScopes(verified);
@@ -6080,28 +6026,26 @@ export class PostgresRiskAssessmentEngine
 
   async #indicatorNames(
     command: RiskAssessmentReadQueryV1,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
     releaseRef: VersionReference,
   ): Promise<ReadonlyMap<string, string>> {
     if (this.#configuration === undefined) return new Map();
     const requestId = `${command.queryId}:indicator-names`;
     try {
-      const authorization = await this.#authorizeFor(
-        {
-          branch: RISK_ASSESSMENT_DOWNSTREAM_BRANCH_V1.basisMembers,
-          invocationId: requestId,
-          projectId: command.projectId,
-          actorId: command.actorId,
-          requestedAt: command.requestedAt,
-          requestedSpatialScopeRefs: verified.spatialScopeRefs,
-        },
-        BASIS_READ_CAPABILITY,
-      );
+      const authorization = await this.#authorizeFor({
+        branch: RISK_ASSESSMENT_DOWNSTREAM_BRANCH_V1.basisMembers,
+        invocationId: requestId,
+        projectId: command.projectId,
+        actorId: command.actorId,
+        requestedAt: command.requestedAt,
+        requestedSpatialScopeRefs: verified.spatialScopeRefs,
+      });
       const member = await this.#configuration.readPublishedConfigurationMember({
         projectId: command.projectId,
         requestId,
         releaseRef,
         authorization,
+        requiredAction: BASIS_READ_ACTION,
       });
       if (member === undefined) return new Map();
       const document = AssessmentConfigurationDocumentV1Schema.parse(member.body);
@@ -6130,7 +6074,7 @@ export class PostgresRiskAssessmentEngine
     causalRunId: string,
     names: ReadonlyMap<string, string>,
     command: RiskAssessmentReadQueryV1,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<AssessmentRecordViewV1["indicators"]> {
     const byId = new Map(values.values.values.map((value) => [value.indicatorId, value]));
     const candidates = new Map<string, Promise<AssessmentScoringCandidateV1>>();
@@ -6266,7 +6210,7 @@ export class PostgresRiskAssessmentEngine
    */
   async #readReassessmentHistory(
     command: C34ReadCommandV1<"reassessment-history">,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<RiskAssessmentReadResultV1> {
     const pageSize = command.payload.pageSize ?? 50;
     const after = decodeC34RecordCursor(command.payload.cursor, command, verified);
@@ -6358,9 +6302,10 @@ export class PostgresRiskAssessmentEngine
    */
   async #readOverview(
     command: C34ReadCommandV1<"overview">,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<RiskAssessmentReadResultV1> {
-    const query = await this.#authorizedRecordQuery(command, verified);
+    const coveredScopes = await this.#recordReadScopes(verified);
+    const query = await this.#authorizedRecordQuery(command, verified, coveredScopes);
     const counts = await query
       .select("r.risk_level_id")
       .select((eb) => eb.fn.countAll<string>().as("count"))
@@ -6392,7 +6337,7 @@ export class PostgresRiskAssessmentEngine
   /** 解析只按精确实体标识在自有登记行内定位，不猜测目标类型也不跨域搜索。 */
   async #readResolve(
     command: C34ReadCommandV1<"resolve">,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<RiskAssessmentReadResultV1> {
     if (command.payload.targetKind === "record") {
       const coveredScopes = await this.#recordReadScopes(verified);
@@ -6482,7 +6427,7 @@ export class PostgresRiskAssessmentEngine
 
   async #readRun(
     command: C34ReadCommandV1<"run-read">,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<RiskAssessmentReadResultV1> {
     const cursor = decodeC34RunCursor(
       command.payload.resultCursor,
@@ -6564,7 +6509,7 @@ export class PostgresRiskAssessmentEngine
 
   async #readRunProjection(
     command: RiskAssessmentReadQueryV1,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
     target:
       | { readonly kind: "ref"; readonly workflowRunRef: WorkflowRunRefV1 }
       | { readonly kind: "id"; readonly workflowRunId: string },
@@ -6616,7 +6561,7 @@ export class PostgresRiskAssessmentEngine
 
   async #loadDecisionContext(
     command: RiskAssessmentReadQueryV1,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
     decisionId: string,
     decisionVersionId: string,
     binding?: AssessmentPreparationBindingV1,
@@ -6634,7 +6579,7 @@ export class PostgresRiskAssessmentEngine
 
   async #readDecisionBody(
     command: RiskAssessmentReadQueryV1,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
     decisionId: string,
     decisionVersionId: string,
     binding?: AssessmentPreparationBindingV1,
@@ -6746,14 +6691,14 @@ export class PostgresRiskAssessmentEngine
   /** C04 受权有界读取：用途码与能力沿用决策工件自身，失败一律关闭而不是返回空正文。 */
   async #openReadArtifact(
     command: RiskAssessmentReadQueryV1,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
     artifactRef: ContentArtifactRefV1,
     binding?: AssessmentPreparationBindingV1,
   ): Promise<unknown | undefined> {
     // 一次查询可能读多份正文，幂等键必须逐份唯一，否则第二份会被判同键异载荷。
     const identity = `${command.queryId}:read:${artifactRef.reference.entityId}:${artifactRef.reference.versionId}`;
     const readWith = async (
-      authorization: AuthorizationContextV1,
+      authorization: AuthorizationContextV2,
     ): Promise<unknown | undefined> => {
       const handle = await this.#artifactStore
         .open(
@@ -6766,7 +6711,7 @@ export class PostgresRiskAssessmentEngine
             actorId: command.actorId,
             requestedAt: command.requestedAt,
             purposeCode: RISK_ASSESSMENT_DECISION_ARTIFACT_PURPOSE_CODE_V1,
-            requiredCapability: "risk-assessment.read",
+            requiredAction: "read-project-business-facts",
             authorization,
           }),
         )
@@ -6784,24 +6729,21 @@ export class PostgresRiskAssessmentEngine
   async #artifactReadAuthorization(
     command: RiskAssessmentReadQueryV1,
     invocationId: string,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
     branch: "risk-assessment.read" | "projection.query" = "risk-assessment.read",
     binding?: AssessmentPreparationBindingV1,
-  ): Promise<AuthorizationContextV1> {
+  ): Promise<AuthorizationContextV2> {
     const scope = verified.spatialScopeRefs[0];
     if (scope === undefined) throw new RiskAssessmentReadFailure(this.#readDenied(command));
-    const authorization = await this.#authorizeFor(
-      {
-        branch,
-        invocationId,
-        projectId: command.projectId,
-        actorId: command.actorId,
-        requestedAt: command.requestedAt,
-        requestedSpatialScopeRefs: binding?.spatialScopeRefs ?? verified.spatialScopeRefs,
-        ...(binding ? { requestedSourceVersionRefs: binding.sourceVersionRefs } : {}),
-      },
+    const authorization = await this.#authorizeFor({
       branch,
-    ).catch(() => {
+      invocationId,
+      projectId: command.projectId,
+      actorId: command.actorId,
+      requestedAt: command.requestedAt,
+      requestedSpatialScopeRefs: binding?.spatialScopeRefs ?? verified.spatialScopeRefs,
+      ...(binding ? { requestedSourceVersionRefs: binding.sourceVersionRefs } : {}),
+    }).catch(() => {
       throw new RiskAssessmentReadFailure(this.#readDenied(command));
     });
     return authorization;
@@ -6879,7 +6821,7 @@ type C34RecordCursorV1 = {
 
 const c34RecordCursorAnchor = (
   command: RiskAssessmentReadQueryV1,
-  verified: AuthorizationContextV1,
+  verified: AuthorizationContextV2,
 ): string =>
   sha256CanonicalJson({
     projectId: command.projectId,
@@ -6895,7 +6837,7 @@ const c34RecordCursorAnchor = (
 const encodeC34RecordCursor = (
   row: Selectable<RiskAssessmentRecordRow>,
   command: RiskAssessmentReadQueryV1,
-  verified: AuthorizationContextV1,
+  verified: AuthorizationContextV2,
 ): string =>
   Buffer.from(
     JSON.stringify({
@@ -6910,7 +6852,7 @@ const encodeC34RecordCursor = (
 const decodeC34RecordCursor = (
   cursor: string | undefined,
   command: RiskAssessmentReadQueryV1,
-  verified: AuthorizationContextV1,
+  verified: AuthorizationContextV2,
 ): C34RecordCursorV1 | undefined | null => {
   if (cursor === undefined) return undefined;
   try {

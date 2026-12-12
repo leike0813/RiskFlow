@@ -47,9 +47,9 @@ import { DomainEventV1Schema, type DomainEventV1 } from "@riskflow/contracts/eve
 import {
   ContractReferenceV1Schema,
   ContentArtifactRefV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   ModuleErrorV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContractReferenceV1,
   type KnowledgeReleaseRefV1,
   type KnowledgeRevisionRefV1,
@@ -58,6 +58,7 @@ import {
   type ProjectRevisionRefV1,
 } from "@riskflow/contracts/ports";
 import { IdentifierSchema, type VersionReference } from "@riskflow/contracts/common";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 
 import { mapPostgresError } from "../postgres/pool.js";
 import { getPostgresTransaction } from "../postgres/transaction-unit.js";
@@ -216,7 +217,7 @@ const moduleError = (
         code: value.code,
         category: "authorization",
         retryable: false,
-        requiredCapability: MODULE_BRANCH_CAPABILITY_V1[value.branch],
+        requiredActions: [...MODULE_BRANCH_ACTION_V1[value.branch]],
         authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
       });
     case "ENTITY_NOT_FOUND":
@@ -284,7 +285,7 @@ export interface AssessmentConfigurationGovernedReleaseResolverV1 {
     readonly requiredDefinitionTypes: readonly string[];
     readonly requiredAt: string;
     readonly asOfRecordedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<
     | {
         readonly kind: "succeeded";
@@ -345,17 +346,22 @@ export class PostgresAssessmentConfigurationAdapter implements AssessmentConfigu
       requestId: `${command.projectId}:${command.definitionType}:${command.candidateArtifactRef.reference.versionId}`,
       idempotencyKey: `${command.projectId}:${command.definitionType}:${command.candidateArtifactRef.reference.versionId}`,
       requestedAt: command.authorization.decidedAt,
-      requiredCapability: "knowledge-modeling.govern",
+      requiredAction: "submit-rule-and-knowledge-revision",
       authorization: command.authorization,
     });
   }
 
-  /** 按精确已发布成员读取原配置正文；宿主须注入经 C06 复验的 C04 组合。 */
+  /**
+   * 按精确已发布成员读取原配置正文；宿主须注入经 C06 复验的 C04 组合。
+   * 同一读接缝被治理读与评估基础两类调用方共用：工件读的授权动作由调用方按其签发分支声明，
+   * 未声明时按读工程业务事实处理。
+   */
   async readPublishedConfigurationMember(input: {
     readonly projectId: string;
     readonly requestId: string;
     readonly releaseRef: KnowledgeReleaseRefV1["reference"];
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
+    readonly requiredAction?: ActionV1;
   }): Promise<{ readonly body: unknown; readonly sha256: string } | undefined> {
     if (input.authorization === undefined || input.authorization.projectId !== input.projectId) {
       return undefined;
@@ -401,7 +407,7 @@ export class PostgresAssessmentConfigurationAdapter implements AssessmentConfigu
           actorId: input.authorization.actorId,
           requestedAt: input.authorization.decidedAt,
           purposeCode: ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1,
-          requiredCapability: "knowledge-modeling.read",
+          requiredAction: input.requiredAction ?? "read-project-business-facts",
           authorization: input.authorization,
         }),
       );
@@ -429,11 +435,11 @@ export class PostgresAssessmentConfigurationAdapter implements AssessmentConfigu
     readonly requestId: string;
     readonly projectRevisionRef: ProjectRevisionRefV1;
     readonly configurationSetRef: VersionReference;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }) {
     if (
       input.authorization.projectId !== input.projectId ||
-      !input.authorization.grantedCapabilities.includes("knowledge-modeling.read")
+      !input.authorization.grantedActions.includes("read-project-business-facts")
     )
       return undefined;
     const { rows } = await sql<{ content_digest: string; release_id: string; version_id: string }>`
@@ -504,7 +510,7 @@ export class PostgresAssessmentConfigurationAdapter implements AssessmentConfigu
   ): Promise<void> {
     if (
       input.authorization.projectId !== input.projectId ||
-      !input.authorization.grantedCapabilities.includes("knowledge-modeling.govern")
+      !input.authorization.grantedActions.includes("submit-rule-and-knowledge-revision")
     ) {
       throw new AssessmentConfigurationError({
         code: "AUTHORIZATION_DENIED",
@@ -620,7 +626,7 @@ export class PostgresAssessmentConfigurationAdapter implements AssessmentConfigu
     readonly requiredDefinitionTypes: readonly AssessmentConfigurationDefinitionTypeV1[];
     readonly requiredAt: string;
     readonly asOfRecordedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<AssessmentConfigurationMemberResolutionV1> {
     const resolution = await this.#governedReleases.resolveGovernedReleases({
       projectId: request.projectId,

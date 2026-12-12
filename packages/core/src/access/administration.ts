@@ -29,10 +29,10 @@ import {
 import {
   AccessCommandResultV1Schema,
   AccessReferenceV1Schema,
+  MemberRoleV1Schema,
 } from "@riskflow/contracts/engineering-workspace";
 import {
   LocalAccountStatusV1Schema,
-  PresetRoleV1Schema,
   ProjectAccessStatusV1Schema,
   SpatialAccessStatusV1Schema,
 } from "@riskflow/contracts/vocabulary";
@@ -117,7 +117,7 @@ export type SystemProjectDirectoryItemV1 = z.infer<typeof SystemProjectDirectory
 export const SystemMembershipDirectoryItemV1Schema = z.strictObject({
   membershipRef: accessReference,
   accountRef: accessReference,
-  roles: z.array(PresetRoleV1Schema).min(1).max(4),
+  role: MemberRoleV1Schema,
   spatialScopeRefs: z.array(SpatialScopeRefV1Schema).max(128),
   status: z.enum(["active", "removed"]),
 });
@@ -230,7 +230,7 @@ export type SystemAdministrationExecuteResultV1 = z.infer<
 
 /**
  * 独立系统管理端口：HTTP 层只从唯一 Cookie 取得 sessionToken 并转交本端口，
- * 不构造 AuthorizationContextV1 业务载荷，也不让管理面走工程授权分支。
+ * 不构造 AuthorizationContextV2 业务载荷，也不让管理面走工程授权分支。
  */
 export interface SystemAdministrationPortV1 {
   read(request: SystemAdministrationReadQueryV1): Promise<SystemAdministrationReadResultV1>;

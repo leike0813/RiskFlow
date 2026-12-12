@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import {
   ModuleErrorV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type KnowledgeReleaseRefV1,
   type SpatialScopeRefV1,
   type ContentArtifactRefV1,
@@ -465,7 +465,7 @@ export const prepareProjectRuleDocument = async (input: {
   readonly inventory: RuleClauseInventoryV1;
   readonly baseline?: RuleClauseInventoryV1;
   readonly requestId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly scoring: ProjectRuleScoringMemberReaderV1;
   readonly scoringCandidates?: ReadonlyMap<string, StructuredScoringRule>;
   readonly methods?: readonly RuleEvaluationMethodRegistration[];
@@ -481,7 +481,7 @@ export const prepareProjectRuleDocument = async (input: {
       code: "AUTHORIZATION_DENIED",
       category: "authorization",
       retryable: false,
-      requiredCapability: "knowledge-modeling.read",
+      requiredActions: ["read-project-business-facts"],
       authorizationPolicyRef: input.authorization.authorizationPolicyRef,
       stageCode: "project-rule.prepare",
       causalRunId: input.requestId,

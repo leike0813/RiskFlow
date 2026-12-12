@@ -6,6 +6,7 @@ import { sql, type Kysely, type Selectable, type Transaction } from "kysely";
 import {
   ACCESS_POLICY_REF_V1,
   AccessServiceError,
+  grantsBranchActions,
   isAuthorizationSubset,
 } from "@riskflow/core/access";
 import {
@@ -42,7 +43,7 @@ import {
 } from "@riskflow/core/persistence";
 import { DomainEventV1Schema } from "@riskflow/contracts/events";
 import {
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   ModuleErrorV1Schema,
   OpenWarningCommandV1Schema,
   RISK_DASHBOARD_MATRIX_LEVEL_LIMIT_V1,
@@ -68,7 +69,7 @@ import {
   RiskAssessmentRecordRefV1Schema,
   DeviationViewV1Schema,
   WarningResponseRecordCommandV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type CalibrationSuggestionRefV1,
   type ContractReferenceV1,
   type ModuleBranchV1,
@@ -502,7 +503,7 @@ const C26_RELATION_KINDS_V1: readonly C26RelationKindV1[] = [
 
 const c26RelationAnchor = (
   command: WarningResponseReadQueryV1,
-  verified: AuthorizationContextV1,
+  verified: AuthorizationContextV2,
   taskRef: VersionReference,
 ): C26RelationAnchorV1 => ({
   projectId: command.projectId,
@@ -742,7 +743,7 @@ const isNonEmptyString = (value: unknown): value is string =>
 
 const c26CursorAnchor = (
   command: WarningResponseReadQueryV1,
-  verified: AuthorizationContextV1,
+  verified: AuthorizationContextV2,
 ): C26CursorAnchorV1 => ({
   projectId: command.projectId,
   operation: command.payload.operation,
@@ -856,7 +857,7 @@ export class PostgresWarningAssessmentContextReader implements WarningAssessment
   async read(input: {
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly assessmentRecordRef: RiskAssessmentRecordRefV1;
   }): Promise<WarningAssessmentInput> {
     const targetRef = input.assessmentRecordRef;
@@ -1003,7 +1004,7 @@ export interface WarningResponseRecommendationReaderV1 {
     readonly actorId: string;
     readonly requestedAt: string;
     readonly invocationId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly asOf: string;
     readonly after?: ReviewTodoAfterV1;
     readonly pageSize: number;
@@ -1023,7 +1024,7 @@ export type RecommendationReadViewInputV1 = {
   readonly actorId: string;
   readonly requestedAt: string;
   readonly invocationId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly responseRecommendationRef: ResponseRecommendationRefV1;
 };
 
@@ -1048,7 +1049,7 @@ export interface WarningResponseLifecycleReaderV1 {
     readonly actorId: string;
     readonly requestedAt: string;
     readonly invocationId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly deviationFactRef: VersionReference;
   }): Promise<
     | {
@@ -1124,7 +1125,7 @@ export type RelationPageInputV1 = {
   readonly actorId: string;
   readonly requestedAt: string;
   readonly invocationId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   /** 锚点集合：所属方只在自己的表里按精确版本筛选，不跨域反查。 */
   readonly anchorRefs: readonly RelationAnchorV1[];
   /** keyset 续页位置：登记时点倒序、标识升序；缺省表示首页。 */
@@ -1149,7 +1150,7 @@ export type ResolveRefsInputV1 = {
   readonly actorId: string;
   readonly requestedAt: string;
   readonly invocationId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly entityId: string;
   readonly versionId: string | undefined;
 };
@@ -1181,7 +1182,7 @@ export interface WarningResponseCalibrationReaderV1 {
     readonly actorId: string;
     readonly requestedAt: string;
     readonly invocationId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly calibrationSuggestionRef: CalibrationSuggestionRefV1;
   }): Promise<C29CalibrationViewResultV1>;
   /** 私有偏差事实下的校准建议引用：关系页只取引用，不取正文。 */
@@ -1195,7 +1196,7 @@ export interface WarningResponseCalibrationReaderV1 {
     readonly actorId: string;
     readonly requestedAt: string;
     readonly invocationId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly deviationFactRef: VersionReference;
   }): Promise<C29DeviationRecordResultV1>;
   /** 把实体标识解析为精确校准建议引用；不属于本模块时返回空集合。 */
@@ -1208,7 +1209,7 @@ export type LifecycleReadInputV1<K extends "effect-forecast" | "execution-record
   readonly actorId: string;
   readonly requestedAt: string;
   readonly invocationId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly targetRef: { readonly kind: K; readonly reference: VersionReference };
 };
 
@@ -1270,7 +1271,7 @@ export interface WarningResponseRouteDecisionReaderV1 {
     readonly actorId: string;
     readonly requestedAt: string;
     readonly invocationId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly routeDecisionForRecommendationRef: ResponseRecommendationRefV1;
   }): Promise<C26RouteDecisionResultV1>;
   /**
@@ -1282,7 +1283,7 @@ export interface WarningResponseRouteDecisionReaderV1 {
     readonly actorId: string;
     readonly requestedAt: string;
     readonly invocationId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly routeDecisionRef: RouteDecisionRefV1;
   }): Promise<C26RouteDecisionDetailResultV1>;
   /**
@@ -1312,7 +1313,7 @@ export type C26RouteDecisionDetailResultV1 =
 
 export interface PostgresWarningLifecycleAdapterOptionsV1 {
   readonly feedbackArtifactCatalog?: (input: {
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     cursor?: string;
   }) => Promise<{
     items: readonly {
@@ -1408,15 +1409,14 @@ export class PostgresWarningLifecycleAdapter
       readonly commandId: string;
       readonly projectId: string;
       readonly actorId: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
     },
-    branch: keyof typeof MODULE_BRANCH_CAPABILITY_V1,
-  ): Promise<AuthorizationContextV1> {
-    const capability = MODULE_BRANCH_CAPABILITY_V1[branch];
+    branch: keyof typeof MODULE_BRANCH_ACTION_V1,
+  ): Promise<AuthorizationContextV2> {
     if (
       command.projectId !== command.authorization.projectId ||
       command.actorId !== command.authorization.actorId ||
-      !command.authorization.grantedCapabilities.includes(capability)
+      !grantsBranchActions(command.authorization.grantedActions, branch)
     ) {
       this.#failAuthorization();
     }
@@ -1439,7 +1439,7 @@ export class PostgresWarningLifecycleAdapter
   }
 
   #requireAuthorizedSpatialScope(
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
     spatialScopeRef: SpatialScopeRefV1,
   ): void {
     if (!this.#hasAuthorizedSpatialScope(verified, spatialScopeRef.reference.entityId)) {
@@ -1448,7 +1448,7 @@ export class PostgresWarningLifecycleAdapter
   }
 
   #hasAuthorizedSpatialScope(
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
     spatialScopeEntityId: string,
   ): boolean {
     return verified.spatialScopeRefs.some(
@@ -1600,7 +1600,7 @@ export class PostgresWarningLifecycleAdapter
     command: OpenWarningCommandV1,
     context: WarningAssessmentContextV1,
     plan: WarningOpeningPlanV1,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
     auditEntryId: string,
     recordedAt: string,
   ): Promise<readonly CanonicalWarningV1[]> {
@@ -1680,7 +1680,7 @@ export class PostgresWarningLifecycleAdapter
     context: WarningAssessmentContextV1,
     plan: WarningOpeningPlanV1,
     warnings: readonly CanonicalWarningV1[],
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
     auditEntryId: string,
     recordedAt: string,
   ): Promise<{
@@ -1799,7 +1799,7 @@ export class PostgresWarningLifecycleAdapter
     plannedIntents: WarningOpeningPlanV1["notificationIntents"],
     warningRef: WarningRecordRefV1,
     taskRef: WarningResponseTaskRefV1,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
     auditEntryId: string,
     recordedAt: string,
   ): Promise<void> {
@@ -1922,7 +1922,7 @@ export class PostgresWarningLifecycleAdapter
     const valid = parsed.data;
     const warningRef = valid.payload.warningRecordRef;
     const taskRef = valid.payload.warningResponseTaskRef;
-    let verified: AuthorizationContextV1 | undefined;
+    let verified: AuthorizationContextV2 | undefined;
     try {
       const currentAuthorization = await this.#verifyCommand(valid, "warning-response.acknowledge");
       verified = currentAuthorization;
@@ -2082,7 +2082,7 @@ export class PostgresWarningLifecycleAdapter
     }
     const valid = parsed.data;
     const taskRef = valid.payload.warningResponseTaskRef;
-    let verified: AuthorizationContextV1 | undefined;
+    let verified: AuthorizationContextV2 | undefined;
     try {
       const currentAuthorization = await this.#verifyCommand(valid, "warning-response.close-task");
       verified = currentAuthorization;
@@ -2243,7 +2243,7 @@ export class PostgresWarningLifecycleAdapter
   async #verifyClosureTargetRegistration(input: {
     readonly projectId: string;
     readonly taskRef: WarningResponseTaskRefV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<WarningLifecycleFailureV1 | undefined> {
     const taskRow = await this.#db
       .selectFrom("business.warning_response_tasks")
@@ -2273,7 +2273,7 @@ export class PostgresWarningLifecycleAdapter
     readonly projectId: string;
     readonly taskRef: WarningResponseTaskRefV1;
     readonly lock: boolean;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<
     | {
         readonly ok: true;
@@ -2351,7 +2351,7 @@ export class PostgresWarningLifecycleAdapter
     readonly warningRef: WarningRecordRefV1;
     readonly taskRef: WarningResponseTaskRefV1;
     readonly lock: boolean;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<WarningLifecycleFailureV1 | undefined> {
     const { executor, projectId, warningRef, taskRef } = input;
     const warningRow = await executor
@@ -2539,7 +2539,7 @@ export class PostgresWarningLifecycleAdapter
     readonly actorId: string;
     readonly invocationId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly reference: ContractReferenceV1;
     readonly assessmentRecordRef?: RiskAssessmentRecordRefV1;
   }): Promise<boolean> {
@@ -2551,7 +2551,7 @@ export class PostgresWarningLifecycleAdapter
     if (
       input.authorization.projectId !== input.projectId ||
       input.authorization.actorId !== input.actorId ||
-      !input.authorization.grantedCapabilities.includes("warning-response.read")
+      !grantsBranchActions(input.authorization.grantedActions, "warning-response.read")
     )
       return false;
     const decision = await this.#access
@@ -2685,8 +2685,8 @@ export class PostgresWarningLifecycleAdapter
     readonly projectId: string;
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
-  }): Promise<AuthorizationContextV1 | undefined> {
+    readonly authorization: AuthorizationContextV2;
+  }): Promise<AuthorizationContextV2 | undefined> {
     const decision = await this.#access
       .verify({
         authorizationContextRef: command.authorization.authorizationContextRef,
@@ -2706,7 +2706,7 @@ export class PostgresWarningLifecycleAdapter
     if (
       context.projectId !== command.projectId ||
       context.actorId !== command.actorId ||
-      !context.grantedCapabilities.includes("warning-response.read")
+      !grantsBranchActions(context.grantedActions, "warning-response.read")
     ) {
       return undefined;
     }
@@ -2721,7 +2721,7 @@ export class PostgresWarningLifecycleAdapter
       stageCode: "warning-response.read",
       occurredAt: this.#nowIso(),
       causalRunId: query.queryId,
-      requiredCapability: MODULE_BRANCH_CAPABILITY_V1["warning-response.read"],
+      requiredActions: [...MODULE_BRANCH_ACTION_V1["warning-response.read"]],
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
     });
   }
@@ -2785,9 +2785,9 @@ export class PostgresWarningLifecycleAdapter
         requestedSourceVersionRefs: [],
       }).then(
         (context) =>
-          context.grantedCapabilities.includes(MODULE_BRANCH_CAPABILITY_V1[branch]) &&
+          grantsBranchActions(context.grantedActions, branch) &&
           isAuthorizationSubset(
-            { ...command.authorization, grantedCapabilities: context.grantedCapabilities },
+            { ...command.authorization, grantedActions: context.grantedActions },
             context,
           ),
         () => false,
@@ -2826,7 +2826,7 @@ export class PostgresWarningLifecycleAdapter
 
   async #dispatchRead(
     command: WarningResponseReadQueryV1,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<WarningResponseReadResultV1> {
     switch (command.payload.operation) {
       case "feedback-artifact-catalog": {
@@ -2907,7 +2907,7 @@ export class PostgresWarningLifecycleAdapter
       if (
         request.projectId !== request.authorization.projectId ||
         request.actorId !== request.authorization.actorId ||
-        !request.authorization.grantedCapabilities.includes("warning-response.read")
+        !grantsBranchActions(request.authorization.grantedActions, "warning-response.read")
       ) {
         return denied();
       }
@@ -2936,7 +2936,7 @@ export class PostgresWarningLifecycleAdapter
       if (
         verified.projectId !== request.projectId ||
         verified.actorId !== request.actorId ||
-        !verified.grantedCapabilities.includes("warning-response.read")
+        !grantsBranchActions(verified.grantedActions, "warning-response.read")
       ) {
         return denied();
       }
@@ -3343,12 +3343,12 @@ export class PostgresWarningLifecycleAdapter
     readonly projectId: string;
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
-  }): Promise<AuthorizationContextV1 | undefined> {
+    readonly authorization: AuthorizationContextV2;
+  }): Promise<AuthorizationContextV2 | undefined> {
     if (
       input.projectId !== input.authorization.projectId ||
       input.actorId !== input.authorization.actorId ||
-      !input.authorization.grantedCapabilities.includes("warning-response.read")
+      !grantsBranchActions(input.authorization.grantedActions, "warning-response.read")
     ) {
       return undefined;
     }
@@ -3377,7 +3377,7 @@ export class PostgresWarningLifecycleAdapter
     if (
       context.projectId !== input.projectId ||
       context.actorId !== input.actorId ||
-      !context.grantedCapabilities.includes("warning-response.read")
+      !grantsBranchActions(context.grantedActions, "warning-response.read")
     ) {
       return undefined;
     }
@@ -3387,7 +3387,7 @@ export class PostgresWarningLifecycleAdapter
   /** 仪表盘请求的空间必须是当前授权空间之一；否则按拒权收口。 */
   #dashboardScopeIds(
     request: RiskDashboardWarningsSourceRequestV1,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): string[] | undefined {
     const granted = verified.spatialScopeRefs.map((scope) => scope.reference.entityId);
     if (request.spatialScopeRef === undefined) return granted;
@@ -3410,7 +3410,7 @@ export class PostgresWarningLifecycleAdapter
    */
   #readableScopeIds(
     request: WarningResponseReadQueryV1,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): string[] {
     const requested = c26RequestedScopeRef(request.payload);
     if (requested === undefined) {
@@ -3426,11 +3426,11 @@ export class PostgresWarningLifecycleAdapter
     return [requested.reference.entityId];
   }
 
-  async #workspaceScopeIds(authorization: AuthorizationContextV1): Promise<string[]> {
+  async #workspaceScopeIds(authorization: AuthorizationContextV2): Promise<string[]> {
     return (await this.#workspaceScopes(authorization)).map((scope) => scope.reference.entityId);
   }
 
-  #workspaceScopes(authorization: AuthorizationContextV1) {
+  #workspaceScopes(authorization: AuthorizationContextV2) {
     return this.#access.workspaceSpatialScopeRefs(authorization, "warning-response.read");
   }
 
@@ -3440,7 +3440,7 @@ export class PostgresWarningLifecycleAdapter
    */
   async #readWarningCatalog(
     command: C26ReadCommandV1<"warning-catalog">,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<WarningResponseReadResultV1> {
     const scopeIds = this.#readableScopeIds(command, verified);
     const pageSize = command.payload.pageSize ?? C26_READ_PAGE_SIZE_DEFAULT_V1;
@@ -3596,7 +3596,7 @@ export class PostgresWarningLifecycleAdapter
    */
   async #readTaskCatalog(
     command: C26ReadCommandV1<"task-catalog">,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<WarningResponseReadResultV1> {
     const scopeIds =
       command.payload.spatialScopeRef === undefined
@@ -3762,7 +3762,7 @@ export class PostgresWarningLifecycleAdapter
    */
   async #readOverview(
     command: C26ReadCommandV1<"overview">,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<WarningResponseReadResultV1> {
     const scopeIds = this.#readableScopeIds(command, verified);
     let summary: {
@@ -3835,7 +3835,7 @@ export class PostgresWarningLifecycleAdapter
    */
   async #readTask(
     command: C26ReadCommandV1<"task-read">,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<WarningResponseReadResultV1> {
     const taskRef = command.payload.warningResponseTaskRef.reference;
     const task = await this.#loadTaskExact(command, verified, taskRef);
@@ -3896,7 +3896,7 @@ export class PostgresWarningLifecycleAdapter
    */
   async #readTaskRelations(
     command: C26ReadCommandV1<"task-relations">,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<WarningResponseReadResultV1> {
     const taskRef = command.payload.warningResponseTaskRef.reference;
     const task = await this.#loadTaskExact(command, verified, taskRef);
@@ -4129,7 +4129,7 @@ export class PostgresWarningLifecycleAdapter
    */
   async #loadTaskExact(
     command: WarningResponseReadQueryV1,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
     taskRef: VersionReference,
   ): Promise<
     | {
@@ -4140,7 +4140,7 @@ export class PostgresWarningLifecycleAdapter
         readonly closure: WarningTaskClosureV1 | undefined;
         readonly currentVersionId: string;
         readonly isCurrentVersion: boolean;
-        readonly authorization: AuthorizationContextV1;
+        readonly authorization: AuthorizationContextV2;
       }
     | undefined
   > {
@@ -4335,7 +4335,7 @@ export class PostgresWarningLifecycleAdapter
    */
   async #readDecision(
     command: C26ReadCommandV1<"decision-read">,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<WarningResponseReadResultV1> {
     const scopeIds = await this.#workspaceScopeIds(verified);
     const decision = await this.#routeDecisions.readRouteDecisionByRef({
@@ -4405,7 +4405,7 @@ export class PostgresWarningLifecycleAdapter
    */
   async #readLocateRecord(
     command: C26ReadCommandV1<"locate-record">,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<WarningResponseReadResultV1> {
     const recordRef = command.payload.recordRef;
     const target = command.payload.warningResponseTaskRef;
@@ -4675,7 +4675,7 @@ export class PostgresWarningLifecycleAdapter
    */
   async #readResolve(
     command: C26ReadCommandV1<"resolve">,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<WarningResponseReadResultV1> {
     const payload = command.payload;
     const resolveInput = async (invocation: string) => ({
@@ -4772,7 +4772,7 @@ export class PostgresWarningLifecycleAdapter
 
   async #readWarning(
     command: C26ReadCommandV1<"warning-read">,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<WarningResponseReadResultV1> {
     const scopeIds = await this.#workspaceScopeIds(verified);
     const ref = command.payload.warningRecordRef.reference;
@@ -4847,7 +4847,7 @@ export class PostgresWarningLifecycleAdapter
    */
   async #readRecommendation(
     command: C26ReadCommandV1<"recommendation-read">,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<WarningResponseReadResultV1> {
     const scopeIds = await this.#workspaceScopeIds(verified);
     const view = await this.#recommendations.readRecommendationView({
@@ -4977,7 +4977,7 @@ export class PostgresWarningLifecycleAdapter
    */
   async #readForecast(
     command: C26ReadCommandV1<"forecast-read">,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<WarningResponseReadResultV1> {
     const scopeIds = await this.#workspaceScopeIds(verified);
     const view = await this.#lifecycle.readForecastView({
@@ -5033,7 +5033,7 @@ export class PostgresWarningLifecycleAdapter
    */
   async #readExecution(
     command: C26ReadCommandV1<"execution-read">,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<WarningResponseReadResultV1> {
     const scopeIds = await this.#workspaceScopeIds(verified);
     const view = await this.#lifecycle.readExecutionView({
@@ -5086,7 +5086,7 @@ export class PostgresWarningLifecycleAdapter
    */
   async #readFeedback(
     command: C26ReadCommandV1<"feedback-read">,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<WarningResponseReadResultV1> {
     const scopeIds = await this.#workspaceScopeIds(verified);
     const view = await this.#lifecycle.readFeedbackView({
@@ -5147,7 +5147,7 @@ export class PostgresWarningLifecycleAdapter
    */
   async #readFeedbackGovernance(
     command: C26ReadCommandV1<"feedback-read">,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
     exact: C28FeedbackViewV1,
   ): Promise<
     | {
@@ -5253,7 +5253,7 @@ export class PostgresWarningLifecycleAdapter
    */
   async #readCalibration(
     command: C26ReadCommandV1<"calibration-read">,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<WarningResponseReadResultV1> {
     const scopeIds = await this.#workspaceScopeIds(verified);
     const view = await this.#calibration.readCalibrationView({
@@ -5337,7 +5337,7 @@ export class PostgresWarningLifecycleAdapter
   async #authorizeForComposition(
     command: WarningResponseReadQueryV1,
     invocationId: string,
-  ): Promise<AuthorizationContextV1> {
+  ): Promise<AuthorizationContextV2> {
     const authorization = await this.#authorizeDownstream({
       branch: "warning-response.read",
       invocationId,
@@ -5585,7 +5585,7 @@ export class PostgresWarningLifecycleAdapter
       readonly projectId: string;
       readonly actorId: string;
       readonly issuedAt: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
     },
     commandKind: string,
     payload: object,

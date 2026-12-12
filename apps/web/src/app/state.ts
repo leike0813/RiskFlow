@@ -1,4 +1,5 @@
-import type { ModuleCapabilityV1, SpatialScopeRefV1 } from "@riskflow/contracts/ports";
+import type { SpatialScopeRefV1 } from "@riskflow/contracts/ports";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import type { VersionReference } from "@riskflow/contracts/common";
 
 import type { SessionMetadataViewV1 } from "../api/http.js";
@@ -24,7 +25,7 @@ export type PageLoadStateV1<T> =
   | Readonly<{ kind: "ready"; value: T }>
   | Readonly<{ kind: "empty" }>
   | Readonly<{ kind: "error"; error: SafeHttpErrorV1 }>
-  | Readonly<{ kind: "forbidden"; requiredCapability: ModuleCapabilityV1 }>
+  | Readonly<{ kind: "forbidden"; requiredActions: readonly ActionV1[] }>
   | Readonly<{ kind: "unavailable"; reasons: readonly SafeReasonV1[] }>;
 
 export type SafeReasonV1 = Readonly<{ code: string }>;

@@ -2,7 +2,11 @@ import { isDeepStrictEqual } from "node:util";
 
 import { sql, type Kysely } from "kysely";
 
-import { ACCESS_POLICY_REF_V1, AccessServiceError } from "@riskflow/core/access";
+import {
+  ACCESS_POLICY_REF_V1,
+  AccessServiceError,
+  grantsBranchActions,
+} from "@riskflow/core/access";
 import { sha256CanonicalJson, type JsonValue } from "@riskflow/core/persistence";
 import {
   ReviewActivityEntryV1Schema,
@@ -20,15 +24,15 @@ import {
 } from "@riskflow/core/review-audit";
 import {
   ContractReferenceV1Schema,
-  AuthorizationContextV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
+  AuthorizationContextV2Schema,
+  MODULE_BRANCH_ACTION_V1,
   ModuleErrorV1Schema,
   ReviewDecisionRefV1Schema,
   ReviewDecisionV1Schema,
   ReviewTargetRefV1Schema,
   ReviewTaskRefV1Schema,
   WorkflowRunRefV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContractReferenceV1,
   type ModuleErrorV1,
   type ReviewTaskRefV1,
@@ -45,7 +49,6 @@ const ACTIVITY_VIEW_TABLE = "audit.review_activity_v1";
 const AUDIT_ENTRIES_TABLE = "audit.entries";
 const STAGE_CODE_V1 = "review-audit.ui-read";
 const BRANCH_V1 = "review-audit.read";
-const CAPABILITY_V1 = "review-audit.read";
 const DECIDE_BRANCH_V1 = "review-audit.decide-review";
 
 /** C07 复核动作只经这一条分支提交；读面不发明第二个决定分支。 */
@@ -175,7 +178,7 @@ const readError = (value: {
       code: value.code,
       category: "authorization",
       retryable: false,
-      requiredCapability: MODULE_BRANCH_CAPABILITY_V1[BRANCH_V1],
+      requiredActions: [...MODULE_BRANCH_ACTION_V1[BRANCH_V1]],
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
     });
   }
@@ -216,8 +219,8 @@ const readRequestDenied = (value: unknown): boolean => {
   ) {
     return true;
   }
-  const capabilities = context.grantedCapabilities;
-  return Array.isArray(capabilities) && !capabilities.includes(CAPABILITY_V1);
+  const grantedActions = context.grantedActions;
+  return Array.isArray(grantedActions) && !grantsBranchActions(grantedActions, BRANCH_V1);
 };
 
 /**
@@ -334,18 +337,18 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
     readonly actorId: string;
     readonly invocationId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly taskRef: ReviewTaskRefV1;
     readonly parentRunRef: WorkflowRunRefV1;
   }): Promise<boolean> {
-    const authorization = AuthorizationContextV1Schema.parse(input.authorization);
+    const authorization = AuthorizationContextV2Schema.parse(input.authorization);
     const taskRef = ReviewTaskRefV1Schema.parse(input.taskRef);
     const parentRunRef = WorkflowRunRefV1Schema.parse(input.parentRunRef);
     if (
       authorization.projectId !== input.projectId ||
       authorization.actorId !== input.actorId ||
-      authorization.grantedCapabilities.length !== 1 ||
-      authorization.grantedCapabilities[0] !== CAPABILITY_V1 ||
+      authorization.grantedActions.length !== MODULE_BRANCH_ACTION_V1[BRANCH_V1].length ||
+      !grantsBranchActions(authorization.grantedActions, BRANCH_V1) ||
       taskRef.waitingRunRef === undefined ||
       !refEquals(taskRef.waitingRunRef, parentRunRef)
     )
@@ -400,11 +403,11 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
   }
 
   /** 当前授权复验：冻结上下文不替代当前收窄上下文；任何不符按拒绝收口。 */
-  async #verify(query: ReviewAuditReadQueryV1): Promise<AuthorizationContextV1> {
+  async #verify(query: ReviewAuditReadQueryV1): Promise<AuthorizationContextV2> {
     if (
       query.projectId !== query.authorization.projectId ||
       query.actorId !== query.authorization.actorId ||
-      !query.authorization.grantedCapabilities.includes(CAPABILITY_V1)
+      !grantsBranchActions(query.authorization.grantedActions, BRANCH_V1)
     ) {
       throw closed("authorization-context");
     }
@@ -582,7 +585,7 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
         projectId: query.projectId,
         invocationId: `${query.queryId}:decide`,
         branch: DECIDE_BRANCH_V1,
-        capability: "review-audit.decide",
+        actions: [...MODULE_BRANCH_ACTION_V1[DECIDE_BRANCH_V1]],
         requestedSpatialScopeRefs: query.authorization.spatialScopeRefs,
         requestedSourceVersionRefs: [],
       });
@@ -593,7 +596,7 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
             !decision.redacted &&
             decision.context.actorId === query.actorId &&
             decision.context.projectId === query.projectId &&
-            decision.context.grantedCapabilities.includes("review-audit.decide")
+            grantsBranchActions(decision.context.grantedActions, DECIDE_BRANCH_V1)
               ? "allowed"
               : "denied",
         },
@@ -635,7 +638,7 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
       // 只摘要"授权判定"本身：能力、空间范围、来源授权与策略版本。
       // 刻意不含 invocation 与 authorizationContextRef——它们按每次调用重新签发，
       // 纳入摘要会让同一读者在同一轮翻页里必然错配。
-      grantedCapabilities: query.authorization.grantedCapabilities,
+      grantedActions: query.authorization.grantedActions,
       spatialScopeRefs: query.authorization.spatialScopeRefs,
       sourceAccessGrantRefs: query.authorization.sourceAccessGrantRefs,
       authorizationPolicyRef: query.authorization.authorizationPolicyRef,

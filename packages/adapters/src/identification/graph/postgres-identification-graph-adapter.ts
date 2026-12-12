@@ -40,7 +40,7 @@ import {
 } from "@riskflow/core/persistence";
 import type {
   AuthorizationContextRefV1,
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   ContractReferenceV1,
   IdentificationInputSnapshotRefV1,
   IdentificationRunResultRefV1,
@@ -48,17 +48,18 @@ import type {
   IdentificationPlanCommandV1,
   IdentificationPlanResultV1,
   ModuleBranchV1,
-  ModuleCapabilityV1,
   StageResultRefV1,
   ValidatedCandidateSetRefV1,
   WorkflowRunRefV1,
   WorkflowErrorRefV1,
   WaitingRefV1,
 } from "@riskflow/contracts/ports";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import {
   IdentificationPlanCommandV1Schema,
   WaitingRefV1Schema,
   ProjectRuleExecutionBasisV1Schema,
+  MODULE_BRANCH_ACTION_V1,
 } from "@riskflow/contracts/ports";
 import type {
   IdentificationGraphStateV1,
@@ -92,16 +93,24 @@ export const IDENTIFICATION_GRAPH_BODY_PURPOSE_CODE_V1 = {
 export type IdentificationGraphBodyKindV1 = keyof typeof IDENTIFICATION_GRAPH_BODY_PURPOSE_CODE_V1;
 
 /**
- * design D-09：C24 不新增 capability，只复用 `risk-identification.run`（冻结输入与工作计划）、
- * `risk-identification.finalize`（运行收口），以及 C21 读取缝已签发的 `knowledge-modeling.retrieve`。
- * 复验分支由授权实际持有的 capability 唯一决定；未列出的 capability 一律拒绝。
+ * design D-09：C24 不新增动作，只复用「启动识别」（冻结输入、工作计划与运行收口）与
+ * 「读工程业务事实」。动作合并后运行与收口同属一个动作，复验分支按授权实际持有的动作集合
+ * 在本表内取首个完全一致的分支；未列出的动作集合一律拒绝。
  */
-const BRANCH_BY_CAPABILITY_V1: Partial<Record<ModuleCapabilityV1, ModuleBranchV1>> = {
-  "risk-identification.read": "risk-identification.run-read",
-  "knowledge-modeling.retrieve": "knowledge-modeling.relationship-context",
-  "risk-identification.run": "risk-identification.plan",
-  "risk-identification.finalize": "risk-identification.merge-run-candidates",
-};
+const GRAPH_BRANCHES_V1 = [
+  "risk-identification.run-read",
+  "knowledge-modeling.relationship-context",
+  "risk-identification.plan",
+  "risk-identification.merge-run-candidates",
+] as const satisfies readonly ModuleBranchV1[];
+
+const branchForActions = (actions: readonly ActionV1[]): ModuleBranchV1 | undefined =>
+  GRAPH_BRANCHES_V1.find((branch) => {
+    const declared = MODULE_BRANCH_ACTION_V1[branch];
+    return (
+      declared.length === actions.length && declared.every((action) => actions.includes(action))
+    );
+  });
 
 /**
  * design D-09：C05 `verify` 要求复验身份与签发身份逐字相同，而 C21/C22 的 reader 端口不携带
@@ -335,13 +344,13 @@ export interface PostgresIdentificationGraphAdapterOptionsV1 {
   /** C05 当前授权复验端口：每次受保护读写前按当前 actor/工程/空间/资料范围复验。 */
   readonly authorization: Pick<LocalIdentityAccessV1, "verify">;
   readonly issueReadContext?: (input: {
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly projectId: string;
     readonly actorId: string;
     readonly invocationId: string;
     readonly branch: ModuleBranchV1;
     readonly requestedAt: string;
-  }) => Promise<{ readonly authorization: AuthorizationContextV1; readonly invocationId: string }>;
+  }) => Promise<{ readonly authorization: AuthorizationContextV2; readonly invocationId: string }>;
   readonly now?: () => Date;
 }
 
@@ -353,7 +362,7 @@ export interface PostgresIdentificationGraphBodyWriteCommandV1 {
   /** 工件身份由核心确定性派生（design D-03），本适配器不另行派生。 */
   readonly artifactId: string;
   readonly body: IdentificationGraphArtifactBodyV1;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
 }
 
 export interface PostgresIdentificationGraphWorkPlanBodyReadV1 {
@@ -361,7 +370,7 @@ export interface PostgresIdentificationGraphWorkPlanBodyReadV1 {
   readonly workPlanRef: IdentificationWorkPlanRefV1;
   readonly actorId: string;
   readonly requestedAt: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
 }
 
 export interface PostgresIdentificationGraphInputSnapshotBodyReadV1 {
@@ -369,7 +378,7 @@ export interface PostgresIdentificationGraphInputSnapshotBodyReadV1 {
   readonly inputSnapshotRef: IdentificationInputSnapshotRefV1;
   readonly actorId: string;
   readonly requestedAt: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
 }
 
 export interface PostgresIdentificationGraphReconcileInputV1 {
@@ -378,7 +387,7 @@ export interface PostgresIdentificationGraphReconcileInputV1 {
   readonly state: IdentificationGraphStateV1;
   readonly actorId: string;
   readonly requestedAt: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
 }
 
 export type PostgresIdentificationGraphRegistrationOutcomeV1 =
@@ -407,7 +416,7 @@ export interface PostgresIdentificationGraphAdapterV1 {
     input: PostgresIdentificationGraphInputSnapshotBodyReadV1 & {
       readonly identificationRunRef: WorkflowRunRefV1;
       readonly riskRecordRef: import("@riskflow/contracts/ports").StandardizedRiskRecordRefV1;
-      readonly runAuthorization: AuthorizationContextV1;
+      readonly runAuthorization: AuthorizationContextV2;
     },
   ): Promise<import("@riskflow/contracts/ports").ProjectRuleExecutionBasisV1 | undefined>;
   verifyCheckpointWaitingReference(input: {
@@ -415,7 +424,7 @@ export interface PostgresIdentificationGraphAdapterV1 {
     readonly actorId: string;
     readonly invocationId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly runRef: WorkflowRunRefV1;
     readonly waitingRef: WaitingRefV1;
   }): Promise<boolean>;
@@ -423,7 +432,7 @@ export interface PostgresIdentificationGraphAdapterV1 {
     readonly projectId: string;
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly invocationId: string;
     readonly runRef: WorkflowRunRefV1;
     readonly reference: ContractReferenceV1;
@@ -450,7 +459,7 @@ export interface PostgresIdentificationGraphAdapterV1 {
     readonly stageResultRef: StageResultRefV1;
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<IdentificationStageResultV1 | undefined>;
   reconcileCheckpointReferences(input: PostgresIdentificationGraphReconcileInputV1): Promise<
     | {
@@ -491,21 +500,19 @@ class IdentificationGraphPersistence {
    */
   async verifyAuthorization(
     input: {
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
       readonly projectId: string;
       readonly actorId: string;
       readonly invocationId: string;
       readonly requestedAt?: string;
     },
     rejectRedacted = false,
-  ): Promise<AuthorizationContextV1 | undefined> {
+  ): Promise<AuthorizationContextV2 | undefined> {
     if (input.authorization.projectId !== input.projectId) return undefined;
     if (input.authorization.actorId !== input.actorId) return undefined;
-    if (input.authorization.grantedCapabilities.length !== 1) return undefined;
-    const capability = input.authorization.grantedCapabilities[0];
-    if (capability === undefined) return undefined;
-    const branch = BRANCH_BY_CAPABILITY_V1[capability];
+    const branch = branchForActions(input.authorization.grantedActions);
     if (branch === undefined) return undefined;
+    const actions = [...MODULE_BRANCH_ACTION_V1[branch]];
     let authorization = input.authorization;
     let invocationId = input.invocationId;
     if (this.#issueReadContext !== undefined) {
@@ -523,14 +530,13 @@ class IdentificationGraphPersistence {
       if (
         authorization.projectId !== input.projectId ||
         authorization.actorId !== input.actorId ||
-        authorization.grantedCapabilities.length !== 1 ||
-        authorization.grantedCapabilities[0] !== capability
+        !actions.every((action) => authorization.grantedActions.includes(action))
       )
         return undefined;
     }
     return this.#verifyRef({
       authorizationContextRef: authorization.authorizationContextRef,
-      capability,
+      actions,
       branch,
       projectId: input.projectId,
       actorId: input.actorId,
@@ -543,14 +549,14 @@ class IdentificationGraphPersistence {
   /** 只带冻结上下文的复验入口：`verify` 按引用取当前授权，因此调用方只需引用与期望能力。 */
   async #verifyRef(input: {
     readonly authorizationContextRef: AuthorizationContextRefV1;
-    readonly capability: ModuleCapabilityV1;
+    readonly actions: readonly ActionV1[];
     readonly branch: ModuleBranchV1;
     readonly projectId: string;
     readonly actorId: string;
     readonly invocationId: string;
     readonly requestedAt: string;
     readonly rejectRedacted?: boolean;
-  }): Promise<AuthorizationContextV1 | undefined> {
+  }): Promise<AuthorizationContextV2 | undefined> {
     try {
       const decision = await this.#authorization.verify({
         authorizationContextRef: input.authorizationContextRef,
@@ -567,8 +573,7 @@ class IdentificationGraphPersistence {
         verified.projectId !== input.projectId ||
         verified.actorId !== input.actorId ||
         verified.spatialScopeRefs.length === 0 ||
-        verified.grantedCapabilities.length !== 1 ||
-        verified.grantedCapabilities[0] !== input.capability
+        !input.actions.every((action) => verified.grantedActions.includes(action))
       ) {
         return undefined;
       }
@@ -775,9 +780,9 @@ class IdentificationGraphPersistence {
       }),
     });
     if (verified === undefined) throw new IdentificationGraphDeniedError("body-write-denied");
-    const requiredCapability = verified.grantedCapabilities[0];
-    if (requiredCapability === undefined) {
-      throw new IdentificationGraphDeniedError("body-write-capability-not-granted");
+    const requiredAction = verified.grantedActions[0];
+    if (requiredAction === undefined) {
+      throw new IdentificationGraphDeniedError("body-write-action-not-granted");
     }
     // C04 预写可跨越已回滚的业务事务；新正文或当前授权不能复用旧物理写入的键。
     const writeIdentity = sha256CanonicalJson({
@@ -795,7 +800,7 @@ class IdentificationGraphPersistence {
         actorId: command.actorId,
         issuedAt: command.issuedAt,
         authorization: verified,
-        requiredCapability,
+        requiredAction,
         artifactId: `${command.artifactId}:${writeIdentity}`,
         artifactKind: "content",
         purposeCode: IDENTIFICATION_GRAPH_BODY_PURPOSE_CODE_V1[body.bodyKind],
@@ -831,11 +836,11 @@ class IdentificationGraphPersistence {
     readonly projectId: string;
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<IdentificationGraphArtifactBodyV1> {
-    const requiredCapability = input.authorization.grantedCapabilities[0];
-    if (requiredCapability === undefined) {
-      throw new IdentificationGraphDeniedError("body-read-capability-not-granted");
+    const requiredAction = input.authorization.grantedActions[0];
+    if (requiredAction === undefined) {
+      throw new IdentificationGraphDeniedError("body-read-action-not-granted");
     }
     const handle = await this.#artifactStore.open(
       ArtifactReadRequestV1Schema.parse({
@@ -847,7 +852,7 @@ class IdentificationGraphPersistence {
         actorId: input.actorId,
         requestedAt: input.requestedAt,
         purposeCode: IDENTIFICATION_GRAPH_BODY_PURPOSE_CODE_V1[input.bodyKind],
-        requiredCapability,
+        requiredAction,
         authorization: input.authorization,
       }),
     );
@@ -877,7 +882,7 @@ class IdentificationGraphPersistence {
         actorId: input.actorId,
         requestedAt: input.requestedAt,
         purposeCode: IDENTIFICATION_GRAPH_BODY_PURPOSE_CODE_V1[input.bodyKind],
-        requiredCapability: input.authorization.grantedCapabilities[0],
+        requiredAction: input.authorization.grantedActions[0],
         authorization: input.authorization,
       }),
       MAX_BODY_BYTES_V1,
@@ -897,7 +902,7 @@ class IdentificationGraphPersistence {
     readonly workPlanRef: IdentificationWorkPlanRefV1;
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<readonly ValidatedCandidateSetRefV1[] | undefined> {
     const rows = (
       await this.listRowsOfKind({
@@ -1021,7 +1026,7 @@ class IdentificationGraphRegistrationStore implements IdentificationGraphRegistr
   async readRow(input: {
     readonly projectId: string;
     readonly actorId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly requestedAt: string;
     readonly resultKind: IdentificationGraphResultRowV1["resultKind"];
     readonly resultId: string;
@@ -1047,7 +1052,7 @@ class IdentificationGraphRegistrationStore implements IdentificationGraphRegistr
     readonly projectId: string;
     readonly runId: string;
     readonly actorId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly requestedAt: string;
   }): Promise<readonly IdentificationGraphResultRowV1[]> {
     const verified = await this.#persistence.verifyAuthorization({
@@ -1069,7 +1074,7 @@ class IdentificationGraphRegistrationStore implements IdentificationGraphRegistr
     readonly projectId: string;
     readonly runId: string;
     readonly actorId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly requestedAt: string;
   }): Promise<
     | {
@@ -1125,7 +1130,7 @@ class IdentificationGraphRegistrationStore implements IdentificationGraphRegistr
     readonly projectId: string;
     readonly actorId: string;
     readonly runResultRef: IdentificationRunResultRefV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly requestedAt: string;
   }): Promise<
     | { readonly kind: "read"; readonly runResult: IdentificationGraphRunResultV1 }
@@ -1236,7 +1241,7 @@ class IdentificationGraphContextInputReader implements IdentificationContextInpu
     readonly queryId: string;
     readonly inputSnapshotRef: IdentificationContextInputRefsV1["inputSnapshotRef"];
     readonly workItemRef: IdentificationContextInputRefsV1["workItemRef"];
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly includeRunFacts?: boolean;
   }): Promise<
     | { readonly kind: "succeeded"; readonly read: IdentificationContextExactInputV1 }
@@ -1325,12 +1330,13 @@ class IdentificationGraphContextInputReader implements IdentificationContextInpu
       }
       const workItem = plan.workItems.find((item) => sameJson(item.workItemRef, input.workItemRef));
       if (workItem === undefined) return drift("work-item-not-in-work-plan");
-      const currentRow = input.includeRunFacts !== false
-        ? await this.#persistence.readLatestRunStateRow({
-            projectId: input.projectId,
-            runId: snapshotRow.runId,
-          })
-        : undefined;
+      const currentRow =
+        input.includeRunFacts !== false
+          ? await this.#persistence.readLatestRunStateRow({
+              projectId: input.projectId,
+              runId: snapshotRow.runId,
+            })
+          : undefined;
       const currentBody = currentRow
         ? await this.#persistence.readBody({
             row: currentRow,
@@ -1389,7 +1395,7 @@ class IdentificationGraphWorkPlanReader implements IdentificationWorkPlanReaderV
     readonly actorId: string;
     readonly requestedAt: string;
     readonly workPlanRef: IdentificationWorkPlanRefV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<
     | { readonly kind: "succeeded"; readonly read: IdentificationWorkPlanExactV1 }
     | {
@@ -1685,7 +1691,7 @@ class PostgresIdentificationGraphAdapter implements PostgresIdentificationGraphA
           ...common,
           code: "AUTHORIZATION_DENIED",
           category: "authorization",
-          requiredCapability: "risk-identification.run",
+          requiredActions: ["start-identification"],
           authorizationPolicyRef: command.authorization.authorizationPolicyRef,
         },
       };
@@ -1746,7 +1752,7 @@ class PostgresIdentificationGraphAdapter implements PostgresIdentificationGraphA
 
   async #readWorkPlanBody(
     input: PostgresIdentificationGraphWorkPlanBodyReadV1,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<IdentificationGraphWorkPlanBodyV1 | undefined> {
     try {
       const row = await this.#persistence.readRow({
@@ -1792,7 +1798,7 @@ class PostgresIdentificationGraphAdapter implements PostgresIdentificationGraphA
     input: PostgresIdentificationGraphInputSnapshotBodyReadV1 & {
       readonly identificationRunRef: WorkflowRunRefV1;
       readonly riskRecordRef: import("@riskflow/contracts/ports").StandardizedRiskRecordRefV1;
-      readonly runAuthorization: AuthorizationContextV1;
+      readonly runAuthorization: AuthorizationContextV2;
     },
   ) {
     const snapshot = await this.readInputSnapshotBody(input);
@@ -1885,7 +1891,7 @@ class PostgresIdentificationGraphAdapter implements PostgresIdentificationGraphA
     readonly stageResultRef: StageResultRefV1;
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<IdentificationStageResultV1 | undefined> {
     const verified = await this.#persistence.verifyAuthorization({
       authorization: input.authorization,

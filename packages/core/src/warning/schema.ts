@@ -21,7 +21,6 @@ import {
   WarningResponseTaskRefV1Schema,
   WarningTaskClosureV1Schema,
   type ContractReferenceV1,
-  type ModuleCapabilityV1,
   type ModuleErrorV1,
 } from "@riskflow/contracts/ports";
 import {
@@ -29,6 +28,7 @@ import {
   WarningResponseTaskStatusV1Schema,
   WarningTriggerTypeSchema,
   type WarningTriggerType,
+  type ActionV1,
 } from "@riskflow/contracts/vocabulary";
 
 export { WarningResponseTaskStatusV1Schema } from "@riskflow/contracts/vocabulary";
@@ -137,7 +137,7 @@ export const warningLifecycleFailureFrom = (
 export const toWarningModuleError = (
   failure: WarningLifecycleFailureV1,
   causalRunId: string,
-  requiredCapability: ModuleCapabilityV1 = "warning-response.record",
+  requiredAction: ActionV1 = "record-execution-and-feedback",
 ): ModuleErrorV1 => {
   const common = {
     stageCode: "warning-response.lifecycle",
@@ -151,7 +151,7 @@ export const toWarningModuleError = (
         code: "AUTHORIZATION_DENIED",
         category: "authorization",
         retryable: false,
-        requiredCapability,
+        requiredActions: [requiredAction],
         authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
       });
     case "UNSUPPORTED_CONTRACT":

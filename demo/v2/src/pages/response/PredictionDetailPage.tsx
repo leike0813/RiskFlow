@@ -1,5 +1,5 @@
 // P-RS-03 处置效果预测详情（骨架 B 详情；branch warning-response.calculate-deviation；
-// 能力位 warning-response.read）。呈现预测对象、预测后风险状态（P/C/等级分列，矩阵落点
+// 所需动作 read-project-business-facts）。呈现预测对象、预测后风险状态（P/C/等级分列，矩阵落点
 // 经版本化矩阵配置渲染）、预测依据与全部版本引用（处置前监测快照 / 冻结评估依据 /
 // 预测策略 / 措施库），预测趋势走图表库 TrendChart。路由标识未命中 fixture 时落入
 // 自然 empty 态。

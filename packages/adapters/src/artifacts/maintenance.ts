@@ -35,7 +35,7 @@ import {
   type ArtifactSweepResultV1,
 } from "@riskflow/core/artifacts";
 import { canonicalJson } from "@riskflow/core/persistence";
-import type { AuthorizationContextV1 } from "@riskflow/contracts/ports";
+import type { AuthorizationContextV2 } from "@riskflow/contracts/ports";
 
 import { FilesystemArtifactStore, type ArtifactFailpointV1 } from "./filesystem-artifact-store.js";
 import { PostgresArtifactRegistry } from "./postgres-artifact-registry.js";
@@ -295,12 +295,12 @@ export class ArtifactMaintenance implements ArtifactMaintenanceV1 {
     }
   }
 
-  #assertCapability(
-    authorization: AuthorizationContextV1,
-    capability: string,
+  #assertAction(
+    authorization: AuthorizationContextV2,
+    action: ArtifactHashManifestCommandV1["requiredAction"],
     stage: string,
   ): void {
-    if (!authorization.grantedCapabilities.includes(capability as never))
+    if (!authorization.grantedActions.includes(action))
       throw makeArtifactError("ARTIFACT_ACCESS_DENIED", stage);
   }
 
@@ -313,8 +313,8 @@ export class ArtifactMaintenance implements ArtifactMaintenanceV1 {
     stage: string;
     projectId: string;
     actorId: string;
-    authorization: AuthorizationContextV1;
-    requiredCapability: ArtifactHashManifestCommandV1["requiredCapability"];
+    authorization: AuthorizationContextV2;
+    requiredAction: ArtifactHashManifestCommandV1["requiredAction"];
     details: unknown;
   }): Promise<ArtifactSweepResultV1["diagnosticRef"]> {
     const suffix = input.stage.replace(/[^A-Za-z0-9._-]/gu, "-");
@@ -329,7 +329,7 @@ export class ArtifactMaintenance implements ArtifactMaintenanceV1 {
       actorId: input.actorId,
       issuedAt: this.#nowIso(),
       authorization: input.authorization,
-      requiredCapability: input.requiredCapability,
+      requiredAction: input.requiredAction,
       artifactId: `diagnostic-${input.id}-${suffix}`,
       artifactKind: "diagnostic",
       purposeCode: "artifact-diagnostic",
@@ -350,13 +350,13 @@ export class ArtifactMaintenance implements ArtifactMaintenanceV1 {
 
   async #assertProjectReadable(
     projectId: string,
-    authorization: AuthorizationContextV1,
-    requiredCapability: ArtifactHashManifestCommandV1["requiredCapability"],
+    authorization: AuthorizationContextV2,
+    requiredAction: ArtifactHashManifestCommandV1["requiredAction"],
   ): Promise<void> {
     const snapshot = await this.#registry.openManifestSnapshot(projectId);
     let committed = false;
     try {
-      await this.#assertSnapshotReadable(snapshot, projectId, authorization, requiredCapability);
+      await this.#assertSnapshotReadable(snapshot, projectId, authorization, requiredAction);
       committed = true;
     } finally {
       await snapshot.close(committed);
@@ -366,14 +366,14 @@ export class ArtifactMaintenance implements ArtifactMaintenanceV1 {
   async #assertSnapshotReadable(
     snapshot: import("./postgres-artifact-registry.js").ArtifactManifestSnapshotReaderV1,
     projectId: string,
-    authorization: AuthorizationContextV1,
-    requiredCapability: ArtifactHashManifestCommandV1["requiredCapability"],
+    authorization: AuthorizationContextV2,
+    requiredAction: ArtifactHashManifestCommandV1["requiredAction"],
   ): Promise<void> {
     for await (const manifest of snapshot.listManifests(this.#policy.maintenanceBatchSize)) {
       this.#registry.assertReadable(manifest, {
         projectId,
         purposeCode: manifest.purposeCode,
-        requiredCapability,
+        requiredAction,
         authorization,
       });
     }
@@ -386,12 +386,12 @@ export class ArtifactMaintenance implements ArtifactMaintenanceV1 {
     if (!parsed.success) throw makeArtifactError("ARTIFACT_INPUT_INVALID", "manifest.command");
     const value = parsed.data;
     this.#assertPolicyRef(value.policyRef);
-    this.#assertCapability(
+    this.#assertAction(
       value.authorization,
-      "engineering-data.freeze",
+      "freeze-identification-and-assessment-input",
       "manifest.authorization",
     );
-    if (value.requiredCapability !== "engineering-data.freeze")
+    if (value.requiredAction !== "freeze-identification-and-assessment-input")
       throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "manifest.capability");
     if (value.purposeCode !== "artifact-hash-manifest")
       throw makeArtifactError("ARTIFACT_INPUT_INVALID", "manifest.purpose");
@@ -400,7 +400,7 @@ export class ArtifactMaintenance implements ArtifactMaintenanceV1 {
       this.#registry.assertReadable(replay.manifest, {
         projectId: value.projectId,
         purposeCode: "artifact-hash-manifest",
-        requiredCapability: value.requiredCapability,
+        requiredAction: value.requiredAction,
         authorization: value.authorization,
       });
       return replay;
@@ -421,7 +421,7 @@ export class ArtifactMaintenance implements ArtifactMaintenanceV1 {
         snapshot,
         value.projectId,
         value.authorization,
-        value.requiredCapability,
+        value.requiredAction,
       );
     } catch (error) {
       await snapshot.close(false);
@@ -442,7 +442,7 @@ export class ArtifactMaintenance implements ArtifactMaintenanceV1 {
           registry.assertReadable(manifest, {
             projectId: value.projectId,
             purposeCode: manifest.purposeCode,
-            requiredCapability: value.requiredCapability,
+            requiredAction: value.requiredAction,
             authorization: value.authorization,
           });
           const digest = manifestSha256(manifest);
@@ -469,7 +469,7 @@ export class ArtifactMaintenance implements ArtifactMaintenanceV1 {
       actorId: value.actorId,
       issuedAt: value.generatedAt,
       authorization: value.authorization,
-      requiredCapability: value.requiredCapability,
+      requiredAction: value.requiredAction,
       artifactId: value.manifestId,
       artifactKind: "content",
       purposeCode: "artifact-hash-manifest",
@@ -505,9 +505,11 @@ export class ArtifactMaintenance implements ArtifactMaintenanceV1 {
     const value = parsed.data;
     try {
       this.#assertPolicyRef(value.policyRef);
-      this.#assertCapability(
+      this.#assertAction(
         value.authorization,
-        value.mode === "recovery" ? "engineering-data.freeze" : "engineering-data.read",
+        value.mode === "recovery"
+          ? "freeze-identification-and-assessment-input"
+          : "read-project-business-facts",
         "reconcile.authorization",
       );
     } catch (error) {
@@ -549,14 +551,16 @@ export class ArtifactMaintenance implements ArtifactMaintenanceV1 {
     let snapshot:
       import("./postgres-artifact-registry.js").ArtifactManifestSnapshotReaderV1 | undefined;
     try {
-      const requiredCapability =
-        request.mode === "recovery" ? "engineering-data.freeze" : "engineering-data.read";
+      const requiredAction =
+        request.mode === "recovery"
+          ? "freeze-identification-and-assessment-input"
+          : "read-project-business-facts";
       snapshot = await this.#registry.openManifestSnapshot(request.projectId);
       await this.#assertSnapshotReadable(
         snapshot,
         request.projectId,
         request.authorization,
-        requiredCapability,
+        requiredAction,
       );
       let content = manifestContent;
       let completed: Promise<unknown> | undefined;
@@ -570,7 +574,7 @@ export class ArtifactMaintenance implements ArtifactMaintenanceV1 {
           actorId: request.authorization.actorId,
           requestedAt: startedAt,
           purposeCode: "artifact-hash-manifest",
-          requiredCapability,
+          requiredAction,
           authorization: request.authorization,
         });
         content = read.content;
@@ -675,7 +679,7 @@ export class ArtifactMaintenance implements ArtifactMaintenanceV1 {
         this.#registry.assertReadable(manifest, {
           projectId: request.projectId,
           purposeCode: manifest.purposeCode,
-          requiredCapability,
+          requiredAction,
           authorization: request.authorization,
         });
         if (!seen.has(refKey(manifest.artifactRef))) {
@@ -700,7 +704,7 @@ export class ArtifactMaintenance implements ArtifactMaintenanceV1 {
         counts.orphanObject === 0 &&
         counts.staleStaging === 0 &&
         counts.quarantinedObject === 0;
-      const requiredForDiagnostic = requiredCapability;
+      const requiredForDiagnostic = requiredAction;
       const diagnosticRef = passed
         ? undefined
         : await this.#saveDiagnostic({
@@ -709,7 +713,7 @@ export class ArtifactMaintenance implements ArtifactMaintenanceV1 {
             projectId: request.projectId,
             actorId: request.authorization.actorId,
             authorization: request.authorization,
-            requiredCapability: requiredForDiagnostic,
+            requiredAction: requiredForDiagnostic,
             details: counts,
           });
       const auditTrail = await this.#registry.appendMaintenanceAudit({
@@ -848,13 +852,17 @@ export class ArtifactMaintenance implements ArtifactMaintenanceV1 {
     if (!parsed.success) throw makeArtifactError("ARTIFACT_INPUT_INVALID", "sweep.command");
     const value = parsed.data;
     this.#assertPolicyRef(value.policyRef);
-    this.#assertCapability(value.authorization, "engineering-data.freeze", "sweep.authorization");
-    if (value.requiredCapability !== "engineering-data.freeze")
+    this.#assertAction(
+      value.authorization,
+      "freeze-identification-and-assessment-input",
+      "sweep.authorization",
+    );
+    if (value.requiredAction !== "freeze-identification-and-assessment-input")
       throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "sweep.capability");
     await this.#assertProjectReadable(
       value.projectId,
       value.authorization,
-      "engineering-data.freeze",
+      "freeze-identification-and-assessment-input",
     );
     const result = await this.#registry.withAdvisoryLock(this.#policy, () =>
       this.#sweepLocked(value),
@@ -867,7 +875,7 @@ export class ArtifactMaintenance implements ArtifactMaintenanceV1 {
             projectId: value.projectId,
             actorId: value.actorId,
             authorization: value.authorization,
-            requiredCapability: value.requiredCapability,
+            requiredAction: value.requiredAction,
             details: {
               orphanObserved: result.orphanObserved,
               orphanRemoved: result.orphanRemoved,

@@ -1,3 +1,4 @@
+import { ActionV1Schema } from "@riskflow/contracts/vocabulary";
 import { z } from "zod";
 
 import {
@@ -6,17 +7,16 @@ import {
   AgentTaskResultRefV1Schema,
   AgentTaskTypeV1Schema,
   AgentTriggerModeV1Schema,
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   ContractReferenceV1Schema,
   DiagnosticArtifactRefV1Schema,
   ContentArtifactRefV1Schema,
-  ModuleCapabilityV1Schema,
   SourceAccessGrantRefV1Schema,
   SpatialScopeRefV1Schema,
   WorkflowRunRefV1Schema,
   type AgentTaskRefV1,
   type AgentTaskTypeV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContractReferenceV1,
 } from "@riskflow/contracts/ports";
 import {
@@ -98,7 +98,7 @@ export const AgentAuthorizationBoundaryV1Schema = z.strictObject({
   }),
   projectId: IdentifierSchema,
   actorId: IdentifierSchema,
-  grantedCapabilities: z.array(ModuleCapabilityV1Schema).min(1),
+  grantedActions: z.array(ActionV1Schema).min(1),
   spatialScopeRefs: z.array(SpatialScopeRefV1Schema),
   sourceAccessGrantRefs: z.array(SourceAccessGrantRefV1Schema),
   authorizationPolicyRef: VersionReferenceSchema,
@@ -125,7 +125,7 @@ export const AgentTaskEnvelopeV1Schema = z
     workflowReleaseRef: VersionReferenceSchema.optional(),
     incrementSchemaRef: VersionReferenceSchema,
     validationPolicyRef: VersionReferenceSchema,
-    authorization: AuthorizationContextV1Schema,
+    authorization: AuthorizationContextV2Schema,
     frozenAuthorization: AgentAuthorizationBoundaryV1Schema,
     createdAt: IsoDateTimeSchema,
   })
@@ -169,8 +169,8 @@ export const AgentTaskEnvelopeV1Schema = z
       });
     }
     if (
-      !envelope.frozenAuthorization.grantedCapabilities.every((capability) =>
-        envelope.authorization.grantedCapabilities.includes(capability),
+      !envelope.frozenAuthorization.grantedActions.every((capability) =>
+        envelope.authorization.grantedActions.includes(capability),
       ) ||
       !envelope.frozenAuthorization.spatialScopeRefs.every((scope) =>
         envelope.authorization.spatialScopeRefs.some((parent) =>
@@ -635,7 +635,7 @@ export const emptyAgentBudgetUsage = (): AgentBudgetUsageV1 => ({
 });
 
 export const agentAuthorizationBoundaryFromContext = (
-  authorization: AuthorizationContextV1,
+  authorization: AuthorizationContextV2,
   capturedAt: string,
 ): AgentAuthorizationBoundaryV1 =>
   AgentAuthorizationBoundaryV1Schema.parse({
@@ -643,7 +643,7 @@ export const agentAuthorizationBoundaryFromContext = (
     authorizationContextRef: authorization.authorizationContextRef,
     projectId: authorization.projectId,
     actorId: authorization.actorId,
-    grantedCapabilities: authorization.grantedCapabilities,
+    grantedActions: authorization.grantedActions,
     spatialScopeRefs: authorization.spatialScopeRefs,
     sourceAccessGrantRefs: authorization.sourceAccessGrantRefs,
     authorizationPolicyRef: authorization.authorizationPolicyRef,

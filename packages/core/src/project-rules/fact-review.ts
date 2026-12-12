@@ -17,7 +17,7 @@ import {
   type RuleRuntimeFactSourceV1,
   type RuleRuntimeInputRequirementV1,
 } from "@riskflow/contracts/project-rules";
-import type { AuthorizationContextV1, ContentArtifactRefV1 } from "@riskflow/contracts/ports";
+import type { AuthorizationContextV2, ContentArtifactRefV1 } from "@riskflow/contracts/ports";
 import {
   validateRuleRuntimeFactCandidate,
   type RuleRuntimeFactValidationPortsV1,
@@ -28,7 +28,7 @@ export interface RuleFactReviewContextV1 {
   readonly actorId: string;
   readonly requestId: string;
   readonly requestedAt: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
 }
 export interface RuleFactReviewBundleV1 {
   readonly manifest: RuleRuntimeFactManifestV1;

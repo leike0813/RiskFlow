@@ -133,14 +133,14 @@ const task = {
     incrementSchemaRef: taskRef.incrementSchemaRef,
     validationPolicyRef: taskRef.validationPolicyRef,
     authorization: {
-      schemaVersion: "1",
+      schemaVersion: "2",
       authorizationContextRef: {
         kind: "authorization-context",
         reference: versionRef("authorization", "1"),
       },
       actorId: "actor-1",
       projectId: "project-1",
-      grantedCapabilities: ["agent-task.start"],
+      grantedActions: ["manage-assistant-task"],
       spatialScopeRefs: [],
       sourceAccessGrantRefs: [],
       authorizationPolicyRef: versionRef("authorization-policy", "1"),
@@ -155,7 +155,7 @@ const task = {
       },
       actorId: "actor-1",
       projectId: "project-1",
-      grantedCapabilities: ["agent-task.start"],
+      grantedActions: ["manage-assistant-task"],
       spatialScopeRefs: [],
       sourceAccessGrantRefs: [],
       authorizationPolicyRef: versionRef("authorization-policy", "1"),
@@ -962,7 +962,7 @@ describe("knowledge authoring runner", () => {
       code: "AUTHORIZATION_DENIED",
       category: "authorization",
       retryable: false,
-      requiredCapability: "knowledge-modeling.govern",
+      requiredActions: ["submit-rule-and-knowledge-revision"],
       authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
     });
     const runner = new KnowledgeAuthoringRunner({

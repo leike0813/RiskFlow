@@ -2,6 +2,7 @@ import type { ColumnType, Kysely, Selectable } from "kysely";
 import { sql } from "kysely";
 
 import {
+  MODULE_BRANCH_ACTION_V1,
   ModuleErrorV1Schema,
   ProjectionQueryV1Schema,
   ProjectionQuerySuccessV1Schema,
@@ -14,6 +15,7 @@ import {
   type SourceAccessGrantRefV1,
   type SourceVersionRefV1,
 } from "@riskflow/contracts/ports";
+import { grantsBranchActions } from "@riskflow/core/access";
 import type { JsonValue } from "@riskflow/core/persistence";
 import { sha256CanonicalJson } from "@riskflow/core/persistence";
 import {
@@ -256,8 +258,8 @@ export class PostgresQualityProjectionAdapter {
     if (
       authorization.projectId !== query.projectId ||
       authorization.actorId !== query.actorId ||
-      authorization.grantedCapabilities.length !== 1 ||
-      authorization.grantedCapabilities[0] !== "projection.query" ||
+      authorization.grantedActions.length !== MODULE_BRANCH_ACTION_V1["projection.query"].length ||
+      !grantsBranchActions(authorization.grantedActions, "projection.query") ||
       authorization.spatialScopeRefs.length === 0
     ) {
       return { kind: "rejected", result: notFound(query.queryId, occurredAt) };

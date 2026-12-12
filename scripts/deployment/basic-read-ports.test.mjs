@@ -20,7 +20,7 @@ const foundation = () => ({
       context: {
         actorId: input.actorId,
         projectId: input.projectId,
-        grantedCapabilities: [input.capability],
+        grantedActions: [...input.actions],
       },
     }),
   },

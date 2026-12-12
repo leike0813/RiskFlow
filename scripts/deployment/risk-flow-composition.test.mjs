@@ -27,12 +27,13 @@ const typedRef = (kind, entityId, versionId = "v1") => ({
 const spatialScopeRef = typedRef("spatial-scope", "space-a");
 const identificationRunRef = typedRef("workflow-run", "identification-run-a");
 const riskRecordRef = typedRef("standardized-risk-record", "risk-a");
+// 授权上下文按当前契约签发动作：父图启动分支持「发起评估」，风险事实读分支持「读资料正文与原件」。
 const authorization = {
-  schemaVersion: "1",
+  schemaVersion: "2",
   authorizationContextRef: typedRef("authorization-context", "authorization-a"),
   actorId: "actor-a",
   projectId: "project-a",
-  grantedCapabilities: ["engineering-data.read"],
+  grantedActions: ["start-assessment", "read-source-content-and-originals"],
   spatialScopeRefs: [spatialScopeRef],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: ref("authorization-policy"),

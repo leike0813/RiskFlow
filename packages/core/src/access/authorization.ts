@@ -1,12 +1,10 @@
 import {
-  AuthorizationContextV1Schema,
-  ModuleCapabilityV1Schema,
+  AuthorizationContextV2Schema,
   ContentArtifactRefV1Schema,
   DiagnosticArtifactRefV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type AuthorizationContextRefV1,
   type ModuleBranchV1,
-  type ModuleCapabilityV1,
   type WorkflowRunRefV1,
   type AgentTaskRefV1,
   type SpatialScopeRefV1,
@@ -14,16 +12,21 @@ import {
   type SourceVersionRefV1,
 } from "@riskflow/contracts/ports";
 
-import { isBranchAllowed } from "./policy.js";
-import type { PresetRoleV1, SourceVisibilityV1 } from "@riskflow/contracts/vocabulary";
+import {
+  ActionV1Schema,
+  type ActionV1,
+  type SourceVisibilityV1,
+} from "@riskflow/contracts/vocabulary";
 import { z } from "zod";
 import { IdentifierSchema, OwnerScopeV2Schema } from "@riskflow/contracts/common";
 import type { MaterialItemV1, MaterialPublicationV1 } from "@riskflow/contracts/materials";
 
-export const MaterialCapabilityV1Schema = ModuleCapabilityV1Schema.extract([
-  "material-library.read",
-  "material-library.maintain",
-]);
+/** 资料库动作：读资料正文与原件、系统级资料维护。 */
+export const MATERIAL_ACTION_V1_VALUES = [
+  "read-source-content-and-originals",
+  "manage-system",
+] as const satisfies readonly ActionV1[];
+export const MaterialActionV1Schema = ActionV1Schema.extract(MATERIAL_ACTION_V1_VALUES);
 export const MaterialArtifactRefV1Schema = z.discriminatedUnion("kind", [
   ContentArtifactRefV1Schema,
   DiagnosticArtifactRefV1Schema,
@@ -38,15 +41,15 @@ export type MaterialAccessRequirementV1 = z.infer<typeof MaterialAccessRequireme
 export const MaterialAccessDecisionV1Schema = z
   .strictObject({
     schemaVersion: z.literal("1"),
-    context: AuthorizationContextV1Schema,
+    context: AuthorizationContextV2Schema,
     ownerScope: OwnerScopeV2Schema,
-    capability: MaterialCapabilityV1Schema,
+    action: MaterialActionV1Schema,
     materialIds: z.array(IdentifierSchema).max(256),
     artifactRefs: z.array(MaterialArtifactRefV1Schema).max(512).default([]),
   })
   .refine(
     (decision) =>
-      decision.context.grantedCapabilities.includes(decision.capability) &&
+      decision.context.grantedActions.includes(decision.action) &&
       (decision.ownerScope.kind !== "project" ||
         decision.ownerScope.projectId === decision.context.projectId),
     { path: ["context"] },
@@ -66,7 +69,7 @@ export interface MaterialAccessTargetV1 {
 export interface MaterialBusinessActionAuthorizationInputV1 {
   readonly principal: { readonly sessionToken: string } | { readonly actorId: string };
   readonly ownerScope: z.infer<typeof OwnerScopeV2Schema>;
-  readonly capability: z.infer<typeof MaterialCapabilityV1Schema>;
+  readonly action: z.infer<typeof MaterialActionV1Schema>;
   readonly materialIds: readonly string[];
   readonly requestedArtifactRefs?: readonly MaterialArtifactRefV1[];
   readonly requestedSpatialScopeRefs?: readonly SpatialScopeRefV1[];
@@ -88,7 +91,9 @@ export interface MaterialAuthorizationPortV1 {
 export interface BusinessActionAuthorizationInputV1 {
   readonly actorId: string;
   readonly projectId: string;
-  readonly capability: ModuleCapabilityV1;
+  /** 本次请求所需动作：调用者必须全部持有，缺一即拒绝。 */
+  readonly actions: readonly ActionV1[];
+  /** 过渡期持久化与来源裁剪用的分支标识；给出时其声明动作必须与 actions 一致。 */
   readonly branch?: ModuleBranchV1;
   readonly invocationId: string;
   readonly requestedSpatialScopeRefs: readonly SpatialScopeRefV1[];
@@ -249,8 +254,10 @@ export const spatialScopeClosure = (
 export interface EvaluateSourceAccessInputV1 {
   readonly accountId: string;
   readonly projectId: string;
-  readonly roles: readonly PresetRoleV1[];
-  readonly branch: ModuleBranchV1;
+  /** 本次请求所需动作（来自分支声明）。 */
+  readonly requiredActions: readonly ActionV1[];
+  /** 调用者按角色到动作平表持有的动作。 */
+  readonly grantedActions: readonly ActionV1[];
   readonly membershipActive: boolean;
   readonly grantedScopeRefs: readonly SpatialScopeRefV1[];
   readonly policy: SourceAccessPolicyV1;
@@ -262,7 +269,9 @@ export const evaluateSourceAccess = (
   input: EvaluateSourceAccessInputV1,
 ): SourceAccessEvaluationV1 => {
   const requiredScopeRefs = input.policy.spatialScopeRefs;
-  const branchAllowed = isBranchAllowed(input.roles, input.branch);
+  const actionsAllowed = input.requiredActions.every((action) =>
+    input.grantedActions.includes(action),
+  );
   const scopeAllowed = allSpatialScopesCovered(
     input.grantedScopeRefs,
     requiredScopeRefs,
@@ -274,7 +283,7 @@ export const evaluateSourceAccess = (
   const common =
     input.membershipActive &&
     input.projectId === input.policy.projectId &&
-    branchAllowed &&
+    actionsAllowed &&
     scopeAllowed;
   const bodyAllowed = common && accountAllowed;
   return {
@@ -297,17 +306,12 @@ export interface AuthorizationSubsetOptionsV1 {
 
 /** Checks the only legal direction for a child context: same project and no wider grants. */
 export const isAuthorizationSubset = (
-  parent: AuthorizationContextV1,
-  child: AuthorizationContextV1,
+  parent: AuthorizationContextV2,
+  child: AuthorizationContextV2,
   options: AuthorizationSubsetOptionsV1 = {},
 ): boolean => {
   if (parent.projectId !== child.projectId || parent.actorId !== child.actorId) return false;
-  if (
-    !child.grantedCapabilities.every((capability) =>
-      parent.grantedCapabilities.includes(capability),
-    )
-  )
-    return false;
+  if (!child.grantedActions.every((action) => parent.grantedActions.includes(action))) return false;
   if (options.scopeNodes === undefined) {
     if (
       !child.spatialScopeRefs.every((scope) =>
@@ -326,8 +330,8 @@ export const isAuthorizationSubset = (
 };
 
 export const validateAuthorizationContext = (
-  context: AuthorizationContextV1,
-): AuthorizationContextV1 => AuthorizationContextV1Schema.parse(context);
+  context: AuthorizationContextV2,
+): AuthorizationContextV2 => AuthorizationContextV2Schema.parse(context);
 
 export interface ProjectionAccessV1 {
   readonly allowed: boolean;

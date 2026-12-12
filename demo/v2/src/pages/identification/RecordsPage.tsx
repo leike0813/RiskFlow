@@ -1,7 +1,7 @@
 // P-RI-05 标准化风险记录列表（A 列表骨架）。
 // 骨架：A 列表（上下文副标题 + 筛选栏 + 独立主操作区 + 表格）。
-// 数据 branch：risk-identification.merge-run-candidates；页面级能力位：risk-identification.read。
-// 动作级：「启动识别」需 risk-identification.run（branch risk-identification.plan 映射）。
+// 数据 branch：risk-identification.merge-run-candidates；页面级所需动作：read-project-business-facts。
+// 动作级：「启动识别」需 start-identification（branch risk-identification.plan 映射）。
 // 七态：非 ready 态由 PageFrame 承载；empty 态说明并保留主操作入口。
 
 import { useState } from 'react';
@@ -60,8 +60,8 @@ export function RecordsPage({ input }: { readonly input: RouteRenderInput }) {
                 工序风险关联图谱
               </a>
               <CapabilityAction
-                capabilities={input.capabilities}
-                capability="risk-identification.run"
+                actions={input.actions}
+                requiredActions={['start-identification']}
                 href={LINKS.identificationStart}
               >
                 启动识别

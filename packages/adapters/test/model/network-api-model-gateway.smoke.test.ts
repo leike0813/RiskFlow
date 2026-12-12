@@ -83,7 +83,7 @@ describe.skipIf(!enabled)("网络模型 adapter 真实服务 smoke", () => {
             actorId: common.actorId,
             requestedAt: new Date().toISOString(),
             purposeCode: "model-raw-response",
-            requiredCapability: common.requiredCapability,
+            requiredAction: common.requiredAction,
             authorization: common.authorization,
           }),
         );

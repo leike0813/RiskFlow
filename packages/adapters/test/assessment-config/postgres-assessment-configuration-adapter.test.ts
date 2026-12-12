@@ -9,7 +9,7 @@ import {
 import {
   KnowledgeGovernanceCommandV1Schema,
   ReviewDecisionCommandV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContentArtifactRefV1,
   type KnowledgeGovernanceCommandV1,
   type KnowledgeReleaseRefV1,
@@ -76,7 +76,7 @@ describe.sequential("PostgreSQL assessment-configuration adapter", () => {
     projectId: string,
     definitionType: AssessmentConfigurationDefinitionTypeV1,
     artifactRef: ContentArtifactRefV1,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     baseReleaseRef?: KnowledgeReleaseRefV1,
     issuedAt = ISSUED_AT,
   ): KnowledgeGovernanceCommandV1 =>
@@ -137,7 +137,7 @@ describe.sequential("PostgreSQL assessment-configuration adapter", () => {
 
   const publishFor = (
     projectId: string,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     revisionRef: Extract<
       KnowledgeGovernanceCommandV1,
       { kind: "publish-approved-release" }
@@ -483,7 +483,11 @@ describe.sequential("PostgreSQL assessment-configuration adapter", () => {
       metadataBefore,
     );
 
-    const agentAuthorization = contextFor(projectId, "agent-runner", ["knowledge-modeling.govern"]);
+    const agentAuthorization = contextFor(projectId, "agent-runner", [
+      "submit-rule-and-knowledge-revision",
+      "publish-deactivate-and-rollback",
+      "assemble-applicable-rule-set",
+    ]);
     const publication = await importAndPublish({
       projectId,
       definitionType: "forecast-policy",
@@ -810,7 +814,7 @@ describe.sequential("PostgreSQL assessment-configuration adapter", () => {
         },
       },
       { configurationSetRef: { ...set.configurationSetRef, versionId: "missing" } },
-      { authorization: contextFor(projectId, "reader-denied", ["engineering-data.read"]) },
+      { authorization: contextFor(projectId, "reader-denied", ["assemble-applicable-rule-set"]) },
     ]) {
       expect(
         await fixture!.configuration.readIndicatorSystemForConfiguration({ ...input, ...override }),

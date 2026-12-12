@@ -292,7 +292,7 @@ function ProposalCard({
   )?.availability;
   const availability = availabilityFromBusiness(
     raw === "allowed" || raw === "hidden" || raw === "business-unavailable" ? raw : "denied",
-    { kind: "business", capability: "agent-task.confirm" },
+    { kind: "business", actions: ["confirm-assistant-command"] },
   );
   const hidden = availability.kind === "hidden";
   const taskRef = detail.summary.agentTaskRef;
@@ -322,7 +322,7 @@ function ProposalCard({
                 <ConfirmButton<PreparedCommandV1>
                   label={text}
                   availability={availability}
-                  requiredPermission={{ kind: "business", capability: "agent-task.confirm" }}
+                  requiredPermission={{ kind: "business", actions: ["confirm-assistant-command"] }}
                   scope={scope}
                   intentRevision={`${taskRef.reference.entityId}:${detail.summary.taskVersion}:${proposal.commandProposalRef.reference.versionId}`}
                   createPlan={() => {

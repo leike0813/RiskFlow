@@ -102,7 +102,10 @@ describe("工程资料工作区局部交互", () => {
       <CommandConfirmationDialog
         state={state}
         availability={{ kind: "allowed" }}
-        requiredPermission={{ kind: "business", capability: "knowledge-modeling.govern" }}
+        requiredPermission={{
+          kind: "business",
+          actions: ["submit-rule-and-knowledge-revision"],
+        }}
         onConfirm={submit}
         onCancel={() => undefined}
       />,

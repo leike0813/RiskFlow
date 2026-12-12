@@ -17,7 +17,7 @@ import {
   AssessmentPreparationSnapshotRefV1Schema,
   AssessmentRunResultRefV1Schema,
   AuthorizationContextRefV1Schema,
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   CancelAgentTaskCommandV1Schema,
   CancelWorkflowRunCommandV1Schema,
   CalibrationSuggestionApprovalProofQueryV1Schema,
@@ -50,9 +50,8 @@ import {
   KnowledgeRetrievalQueryV1Schema,
   HumanDecisionProofQueryV1Schema,
   HumanDecisionProofV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
-  ModuleCapabilityV1Schema,
-  ProjectAccessPresentationV1Schema,
+  MODULE_BRANCH_ACTION_V1,
+  ProjectAccessPresentationV2Schema,
   ModuleErrorV1Schema,
   OpenWarningCommandV1Schema,
   ProjectionExportRequestV1Schema,
@@ -110,7 +109,11 @@ import {
   WaitingRefV1Schema,
   WorkflowRunStatusV1Schema,
 } from "../src/ports/index.js";
-import { APPLICABILITY_METADATA_DIMENSION_VALUES } from "../src/vocabulary/index.js";
+import {
+  ACTION_V1_VALUES,
+  APPLICABILITY_METADATA_DIMENSION_VALUES,
+  ActionV1Schema,
+} from "../src/vocabulary/index.js";
 import { DomainEventMetadataV1Schema, DomainEventV1Schema } from "../src/events/index.js";
 import {
   AssessmentGraphStateV1Schema,
@@ -184,39 +187,33 @@ const calibrationReviewTaskRef = {
 const ruleConflictRef = version("rule-conflict", "rule-relation-1");
 
 const authorization = {
-  schemaVersion: "1",
+  schemaVersion: "2",
   authorizationContextRef,
   actorId: "actor-1",
   projectId: "project-1",
-  grantedCapabilities: [
-    "engineering-data.read",
-    "engineering-data.write",
-    "engineering-data.freeze",
-    "knowledge-modeling.read",
-    "knowledge-modeling.govern",
-    "knowledge-modeling.retrieve",
-    "risk-identification.read",
-    "risk-identification.run",
-    "risk-identification.finalize",
-    "risk-assessment.read",
-    "risk-assessment.prepare",
-    "risk-assessment.evaluate",
-    "warning-response.read",
-    "warning-response.recommend",
-    "warning-response.record",
-    "review-audit.read",
-    "review-audit.request",
-    "review-audit.decide",
-    "agent-task.start",
-    "agent-task.resume",
-    "agent-task.cancel",
-    "agent-task.confirm",
-    "workflow.start",
-    "workflow.resume",
-    "workflow.cancel",
-    "projection.query",
-    "projection.subscribe",
-    "projection.export",
+  grantedActions: [
+    "register-source-and-monitoring",
+    "freeze-identification-and-assessment-input",
+    "start-identification",
+    "start-assessment",
+    "perform-scoring",
+    "propose-response-recommendation",
+    "record-execution-and-feedback",
+    "submit-calibration-suggestion",
+    "read-project-business-facts",
+    "read-source-content-and-originals",
+    "export-report",
+    "manage-assistant-task",
+    "confirm-assistant-command",
+    "accept-identification-results",
+    "accept-or-revise-scoring",
+    "acknowledge-warning",
+    "adopt-and-close-response",
+    "approve-calibration",
+    "submit-rule-and-knowledge-revision",
+    "publish-deactivate-and-rollback",
+    "assemble-applicable-rule-set",
+    "read-audit-and-trace",
   ],
   spatialScopeRefs: [spatialScopeRef],
   sourceAccessGrantRefs: [],
@@ -284,21 +281,22 @@ const stageResult = (stage: string, output: object) => ({
 });
 
 describe("module interface contracts", () => {
-  it("keeps vocabulary and capabilities closed", () => {
+  it("keeps vocabulary and actions closed", () => {
     expect(APPLICABILITY_METADATA_DIMENSION_VALUES).toHaveLength(3);
-    expect(ModuleCapabilityV1Schema.safeParse("workflow.start").success).toBe(true);
-    expect(ModuleCapabilityV1Schema.safeParse("agent-task.read").success).toBe(true);
-    expect(ModuleCapabilityV1Schema.safeParse("database.query").success).toBe(false);
-    const failureEvidenceBranches = Object.entries(MODULE_BRANCH_CAPABILITY_V1)
-      .filter(([, capability]) => capability === "agent-task.read")
-      .map(([branch]) => branch)
-      .sort();
-    // C35 起另有 `agent-task.read` 窄读分支；能力位仍只有既有的 agent-task.read。
-    expect(failureEvidenceBranches).toEqual([
-      "agent-task.read",
-      "agent-task.read-failure-evidence",
+    expect(ActionV1Schema.safeParse("start-assessment").success).toBe(true);
+    expect(ActionV1Schema.safeParse("read-project-business-facts").success).toBe(true);
+    expect(ActionV1Schema.safeParse("database.query").success).toBe(false);
+    // 分支只声明闭合动作枚举，不残留能力位字面量。
+    expect(
+      Object.values(MODULE_BRANCH_ACTION_V1)
+        .flat()
+        .filter((action) => !(ACTION_V1_VALUES as readonly string[]).includes(action)),
+    ).toEqual([]);
+    // C35 起另有 `agent-task.read` 窄读分支；两条分支都只声明读工程业务事实动作。
+    expect(MODULE_BRANCH_ACTION_V1["agent-task.read"]).toEqual(["read-project-business-facts"]);
+    expect(MODULE_BRANCH_ACTION_V1["agent-task.read-failure-evidence"]).toEqual([
+      "read-project-business-facts",
     ]);
-    expect(MODULE_BRANCH_CAPABILITY_V1["agent-task.read-failure-evidence"]).toBe("agent-task.read");
     expect(AgentTaskTypeV1Schema.safeParse("retrieval-review").success).toBe(true);
     expect(AgentTaskTypeV1Schema.safeParse("free-form").success).toBe(false);
     for (const definitionType of ["standard-library", "case-library"]) {
@@ -819,11 +817,11 @@ describe("module interface contracts", () => {
       ).success,
     ).toBe(false);
 
-    // D-49 完成入口复用 freeze 能力位，且只接受完整精确任务引用：缺引用、平铺引用与
+    // D-49 完成入口复用冻结动作，且只接受完整精确任务引用：缺引用、平铺引用与
     // 任何附加字段都在契约处拒绝，不提供清单、结果或来源覆盖入口。
-    expect(
-      MODULE_BRANCH_CAPABILITY_V1["engineering-data.complete-identification-preparation"],
-    ).toBe("engineering-data.freeze");
+    expect(MODULE_BRANCH_ACTION_V1["engineering-data.complete-identification-preparation"]).toEqual(
+      ["freeze-identification-and-assessment-input"],
+    );
     for (const invalidCompletion of [
       command("complete-identification-preparation", {}),
       command("complete-identification-preparation", agentTaskRef),
@@ -841,9 +839,9 @@ describe("module interface contracts", () => {
       ).toBe(false);
     }
 
-    expect(MODULE_BRANCH_CAPABILITY_V1["warning-response.acknowledge"]).toBe(
-      "warning-response.record",
-    );
+    expect(MODULE_BRANCH_ACTION_V1["warning-response.acknowledge"]).toEqual([
+      "acknowledge-warning",
+    ]);
     const acknowledgeCommand = command("acknowledge", {
       warningRecordRef,
       warningResponseTaskRef,
@@ -882,8 +880,8 @@ describe("module interface contracts", () => {
         ...acknowledgeCommand,
         authorization: {
           ...authorization,
-          grantedCapabilities: authorization.grantedCapabilities.filter(
-            (capability) => capability !== "warning-response.record",
+          grantedActions: authorization.grantedActions.filter(
+            (action) => action !== "acknowledge-warning",
           ),
         },
       }).success,
@@ -895,9 +893,9 @@ describe("module interface contracts", () => {
       revisionRef: version("knowledge-revision"),
       reviewDecisionRef: version("review-decision"),
     });
-    expect(MODULE_BRANCH_CAPABILITY_V1["review-audit.verify-knowledge-revision-approval"]).toBe(
-      "review-audit.read",
-    );
+    expect(MODULE_BRANCH_ACTION_V1["review-audit.verify-knowledge-revision-approval"]).toEqual([
+      "read-audit-and-trace",
+    ]);
     expect(KnowledgeRevisionApprovalProofQueryV1Schema.safeParse(validQuery).success).toBe(true);
     expect(
       KnowledgeRevisionApprovalProofQueryV1Schema.safeParse({
@@ -922,7 +920,7 @@ describe("module interface contracts", () => {
         ...validQuery,
         authorization: {
           ...validQuery.authorization,
-          grantedCapabilities: ["review-audit.request"],
+          grantedActions: ["submit-rule-and-knowledge-revision"],
         },
       }).success,
     ).toBe(false);
@@ -961,12 +959,12 @@ describe("module interface contracts", () => {
   });
 
   it("keeps calibration suggestion approval proof strict and additive", () => {
-    expect(MODULE_BRANCH_CAPABILITY_V1["risk-assessment.read-input-snapshot"]).toBe(
-      "risk-assessment.read",
-    );
-    expect(MODULE_BRANCH_CAPABILITY_V1["review-audit.verify-calibration-suggestion-approval"]).toBe(
-      "review-audit.read",
-    );
+    expect(MODULE_BRANCH_ACTION_V1["risk-assessment.read-input-snapshot"]).toEqual([
+      "read-project-business-facts",
+    ]);
+    expect(MODULE_BRANCH_ACTION_V1["review-audit.verify-calibration-suggestion-approval"]).toEqual([
+      "read-audit-and-trace",
+    ]);
     const validQuery = query("verify-calibration-suggestion-approval", {
       calibrationSuggestionRef: version("calibration-suggestion"),
       reviewDecisionRef: version("review-decision"),
@@ -980,7 +978,7 @@ describe("module interface contracts", () => {
       { ...validQuery, actorId: "actor-2" },
       {
         ...validQuery,
-        authorization: { ...authorization, grantedCapabilities: ["review-audit.request"] },
+        authorization: { ...authorization, grantedActions: ["submit-rule-and-knowledge-revision"] },
       },
       query("verify-calibration-suggestion-approval", {
         reviewDecisionRef: version("review-decision"),
@@ -1492,8 +1490,8 @@ describe("module interface contracts", () => {
         ...sourceCommand,
         authorization: {
           ...authorization,
-          grantedCapabilities: authorization.grantedCapabilities.filter(
-            (capability) => capability !== "engineering-data.write",
+          grantedActions: authorization.grantedActions.filter(
+            (action) => action !== "register-source-and-monitoring",
           ),
         },
       }).success,
@@ -1519,7 +1517,7 @@ describe("module interface contracts", () => {
     ]) {
       const { causalRunRef, ...invocationValue } = invocation;
       expect(
-        AuthorizationContextV1Schema.safeParse({
+        AuthorizationContextV2Schema.safeParse({
           ...authorization,
           ...(causalRunRef === undefined ? {} : { causalRunRef }),
           invocation: invocationValue,
@@ -1527,13 +1525,13 @@ describe("module interface contracts", () => {
       ).toBe(true);
     }
     expect(
-      AuthorizationContextV1Schema.safeParse({
+      AuthorizationContextV2Schema.safeParse({
         ...authorization,
         invocation: { kind: "system", systemActorId: "system-1", reasonCode: "event-trigger" },
       }).success,
     ).toBe(false);
     expect(
-      AuthorizationContextV1Schema.safeParse({
+      AuthorizationContextV2Schema.safeParse({
         ...authorization,
         invocation: { kind: "human", extra: "reject" },
       }).success,
@@ -1544,13 +1542,13 @@ describe("module interface contracts", () => {
       invocation: { kind: "system", systemActorId: "system-1", reasonCode: "event-trigger" },
       causalCommandRef: { kind: "command", commandId: "publish-1", authorizationContextRef },
     };
-    expect(AuthorizationContextV1Schema.safeParse(commandContext).success).toBe(true);
+    expect(AuthorizationContextV2Schema.safeParse(commandContext).success).toBe(true);
     expect(
-      AuthorizationContextV1Schema.safeParse({ ...commandContext, causalRunRef: workflowRunRef })
+      AuthorizationContextV2Schema.safeParse({ ...commandContext, causalRunRef: workflowRunRef })
         .success,
     ).toBe(false);
     expect(
-      AuthorizationContextV1Schema.safeParse({
+      AuthorizationContextV2Schema.safeParse({
         ...commandContext,
         invocation: { kind: "agent-task", agentTaskRef },
       }).success,
@@ -1567,7 +1565,7 @@ describe("module interface contracts", () => {
         code: "AUTHORIZATION_DENIED",
         category: "authorization",
         retryable: false,
-        requiredCapability: "risk-identification.run",
+        requiredActions: ["start-identification"],
         authorizationPolicyRef: policyRef,
       },
       {
@@ -3613,7 +3611,7 @@ describe("C41 additive human decision and feedback command wiring", () => {
         }),
       ).success,
     ).toBe(true);
-    // 越权调用：缺少 `workflow.resume` 的上下文不得读取采纳证明。
+    // 越权调用：缺少「发起、继续与取消助手任务」动作的上下文不得读取采纳证明。
     expect(
       HumanDecisionProofQueryV1Schema.safeParse({
         ...query("verify-human-decision-committed", {
@@ -3623,8 +3621,8 @@ describe("C41 additive human decision and feedback command wiring", () => {
         }),
         authorization: {
           ...authorization,
-          grantedCapabilities: authorization.grantedCapabilities.filter(
-            (capability) => capability !== "workflow.resume",
+          grantedActions: authorization.grantedActions.filter(
+            (action) => action !== "manage-assistant-task",
           ),
         },
       }).success,
@@ -3679,10 +3677,10 @@ const transientFailure = {
 };
 
 describe("C35 有界窄读分支与共享构造", () => {
-  it("三条窄读分支复用既有能力位且不新增 capability", () => {
-    expect(MODULE_BRANCH_CAPABILITY_V1["agent-task.read"]).toBe("agent-task.read");
-    expect(MODULE_BRANCH_CAPABILITY_V1["review-audit.read"]).toBe("review-audit.read");
-    expect(MODULE_BRANCH_CAPABILITY_V1["projection.report-read"]).toBe("projection.export");
+  it("三条窄读分支复用既有动作且不新增动作", () => {
+    expect(MODULE_BRANCH_ACTION_V1["agent-task.read"]).toEqual(["read-project-business-facts"]);
+    expect(MODULE_BRANCH_ACTION_V1["review-audit.read"]).toEqual(["read-audit-and-trace"]);
+    expect(MODULE_BRANCH_ACTION_V1["projection.report-read"]).toEqual(["export-report"]);
     // 分支名进入唯一事实源，模块 branch 枚举随之闭合。
     expect(ModuleBranchV1Schema.safeParse("agent-task.read").success).toBe(true);
     expect(ModuleBranchV1Schema.safeParse("review-audit.read").success).toBe(true);
@@ -3690,11 +3688,11 @@ describe("C35 有界窄读分支与共享构造", () => {
     expect(ModuleBranchV1Schema.safeParse("sql.query").success).toBe(false);
   });
 
-  it("共享构造派生的查询信封强制主体、工程、能力三者与授权一致", () => {
+  it("共享构造派生的查询信封强制主体、工程、动作三者与授权一致", () => {
     const querySchema = createModuleQuerySchemaV1(
       "probe",
       z.strictObject({ cursor: z.string().optional() }),
-      "review-audit.read",
+      ["read-audit-and-trace"],
     );
     const base = {
       queryId: "query-1",
@@ -3704,11 +3702,11 @@ describe("C35 有界窄读分支与共享构造", () => {
       kind: "probe" as const,
       payload: {},
       authorization: {
-        schemaVersion: "1" as const,
+        schemaVersion: "2" as const,
         authorizationContextRef: version("authorization-context", "auth-1"),
         projectId: "project-1",
         actorId: "actor-1",
-        grantedCapabilities: ["review-audit.read"],
+        grantedActions: ["read-audit-and-trace"],
         spatialScopeRefs: [],
         sourceAccessGrantRefs: [],
         authorizationPolicyRef: { entityId: "policy-1", versionId: "v1" },
@@ -3717,11 +3715,11 @@ describe("C35 有界窄读分支与共享构造", () => {
       },
     };
     expect(querySchema.safeParse(base).success).toBe(true);
-    // 缺少所需能力、跨工程或跨主体的信封一律失败关闭。
+    // 缺少所需动作、跨工程或跨主体的信封一律失败关闭。
     expect(
       querySchema.safeParse({
         ...base,
-        authorization: { ...base.authorization, grantedCapabilities: ["projection.query"] },
+        authorization: { ...base.authorization, grantedActions: ["read-project-business-facts"] },
       }).success,
     ).toBe(false);
     expect(querySchema.safeParse({ ...base, projectId: "project-2" }).success).toBe(false);
@@ -3793,10 +3791,10 @@ describe("C19 applicable-rule-set assembly contract", () => {
     configurationSetRef: policyRef,
   };
 
-  it("maps the assembly branch to the existing govern capability", () => {
-    expect(MODULE_BRANCH_CAPABILITY_V1["knowledge-modeling.assemble-applicable-rule-set"]).toBe(
-      "knowledge-modeling.govern",
-    );
+  it("maps the assembly branch to the existing assemble action", () => {
+    expect(MODULE_BRANCH_ACTION_V1["knowledge-modeling.assemble-applicable-rule-set"]).toEqual([
+      "assemble-applicable-rule-set",
+    ]);
     expect(
       ModuleBranchV1Schema.safeParse("knowledge-modeling.assemble-applicable-rule-set").success,
     ).toBe(true);
@@ -3837,7 +3835,7 @@ describe("C19 applicable-rule-set assembly contract", () => {
     ).toBe(false);
   });
 
-  it("requires the govern capability and one project for the assembly command", () => {
+  it("requires the assemble action and one project for the assembly command", () => {
     const assemblyCommand = command("assemble-applicable-rule-set", assemblyPayload);
     expect(ApplicableRuleSetAssemblyCommandV1Schema.safeParse(assemblyCommand).success).toBe(true);
     expect(
@@ -3849,7 +3847,7 @@ describe("C19 applicable-rule-set assembly contract", () => {
     expect(
       ApplicableRuleSetAssemblyCommandV1Schema.safeParse({
         ...assemblyCommand,
-        authorization: { ...authorization, grantedCapabilities: ["knowledge-modeling.read"] },
+        authorization: { ...authorization, grantedActions: ["read-project-business-facts"] },
       }).success,
     ).toBe(false);
   });
@@ -3892,27 +3890,29 @@ describe("C19 applicable-rule-set assembly contract", () => {
   });
 });
 
-describe("CH-2 入口能力与当前工程能力呈现", () => {
-  it("review-todo.read 是独立入口资格分支且闭合枚举随之扩展", () => {
-    expect(MODULE_BRANCH_CAPABILITY_V1["review-todo.read"]).toBe("review-todo.read");
-    expect(ModuleCapabilityV1Schema.safeParse("review-todo.read").success).toBe(true);
-    expect(ModuleCapabilityV1Schema.safeParse("review-todo.write").success).toBe(false);
-    // 入口资格不得顺带映射到任何已存在的查询或写能力。
-    expect(Object.values(MODULE_BRANCH_CAPABILITY_V1)).toContain("review-todo.read");
+describe("CH-2 入口动作与当前工程动作呈现", () => {
+  it("review-todo.read 是独立入口分支且只声明读工程业务事实动作", () => {
+    expect(MODULE_BRANCH_ACTION_V1["review-todo.read"]).toEqual(["read-project-business-facts"]);
+    expect(ActionV1Schema.safeParse("read-project-business-facts").success).toBe(true);
+    expect(ActionV1Schema.safeParse("read-todo").success).toBe(false);
+    // 入口分支不得顺带声明任何写动作。
+    expect(Object.values(MODULE_BRANCH_ACTION_V1["review-todo.read"])).toEqual([
+      "read-project-business-facts",
+    ]);
   });
 
-  it("能力呈现响应是严格投影，不接受凭据、角色或来源字段", () => {
+  it("动作呈现响应是严格投影，不接受凭据、角色或来源字段", () => {
     const presentation = {
-      schemaVersion: "1" as const,
+      schemaVersion: "2" as const,
       projectId: "project-1",
-      capabilities: ["projection.query", "review-todo.read"],
+      actions: ["read-project-business-facts", "export-report"],
       authorizationPolicyRef: { entityId: "access-policy", versionId: "v2" },
     };
-    expect(ProjectAccessPresentationV1Schema.safeParse(presentation).success).toBe(true);
+    expect(ProjectAccessPresentationV2Schema.safeParse(presentation).success).toBe(true);
 
     // 无入口权的工程成员返回空集合，而不是缺字段或省略集合。
     expect(
-      ProjectAccessPresentationV1Schema.safeParse({ ...presentation, capabilities: [] }).success,
+      ProjectAccessPresentationV2Schema.safeParse({ ...presentation, actions: [] }).success,
     ).toBe(true);
 
     for (const forbidden of [
@@ -3923,37 +3923,37 @@ describe("CH-2 入口能力与当前工程能力呈现", () => {
       "spatialScopeRefs",
     ]) {
       expect(
-        ProjectAccessPresentationV1Schema.safeParse({ ...presentation, [forbidden]: "x" }).success,
+        ProjectAccessPresentationV2Schema.safeParse({ ...presentation, [forbidden]: "x" }).success,
       ).toBe(false);
     }
 
-    // 能力去重且不得超出闭合枚举长度。
+    // 动作去重且不得超出闭合枚举长度。
     expect(
-      ProjectAccessPresentationV1Schema.safeParse({
+      ProjectAccessPresentationV2Schema.safeParse({
         ...presentation,
-        capabilities: ["projection.query", "projection.query"],
+        actions: ["read-project-business-facts", "read-project-business-facts"],
       }).success,
     ).toBe(false);
     expect(
-      ProjectAccessPresentationV1Schema.safeParse({ ...presentation, capabilities: ["db.query"] })
+      ProjectAccessPresentationV2Schema.safeParse({ ...presentation, actions: ["db.query"] })
         .success,
     ).toBe(false);
     expect(
-      ProjectAccessPresentationV1Schema.safeParse({ ...presentation, schemaVersion: "2" }).success,
+      ProjectAccessPresentationV2Schema.safeParse({ ...presentation, schemaVersion: "1" }).success,
     ).toBe(false);
   });
 });
 
 describe("CH-3 风险总览仪表盘契约", () => {
   const dashboardAuthorization = {
-    schemaVersion: "1" as const,
+    schemaVersion: "2" as const,
     authorizationContextRef: {
       kind: "authorization-context" as const,
       reference: { entityId: "auth-1", versionId: "1" },
     },
     actorId: "actor-1",
     projectId: "project-1",
-    grantedCapabilities: ["projection.query" as const],
+    grantedActions: ["read-project-business-facts" as const],
     spatialScopeRefs: [],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: { entityId: "access-policy", versionId: "v3" },
@@ -3992,9 +3992,11 @@ describe("CH-3 风险总览仪表盘契约", () => {
     }
   });
 
-  it("入口分支复用既有投影读能力，不新增能力位", () => {
-    expect(MODULE_BRANCH_CAPABILITY_V1["projection.dashboard-read"]).toBe("projection.query");
-    // 请求的授权必须确实持有该能力。
+  it("入口分支复用既有投影读动作，不新增动作", () => {
+    expect(MODULE_BRANCH_ACTION_V1["projection.dashboard-read"]).toEqual([
+      "read-project-business-facts",
+    ]);
+    // 请求的授权必须确实持有该动作。
     expect(
       RiskDashboardReadQueryV1Schema.safeParse({
         queryId: "dashboard-query-2",
@@ -4003,7 +4005,7 @@ describe("CH-3 风险总览仪表盘契约", () => {
         requestedAt: "2026-10-19T00:00:00.000Z",
         kind: "read",
         payload: {},
-        authorization: { ...dashboardAuthorization, grantedCapabilities: ["review-audit.read"] },
+        authorization: { ...dashboardAuthorization, grantedActions: ["read-audit-and-trace"] },
       }).success,
     ).toBe(false);
   });
@@ -4051,7 +4053,7 @@ describe("CH-3 风险总览仪表盘契约", () => {
         code: "AUTHORIZATION_DENIED" as const,
         category: "authorization" as const,
         retryable: false,
-        requiredCapability: "risk-assessment.read" as const,
+        requiredActions: ["read-project-business-facts"] as const,
         authorizationPolicyRef: { entityId: "access-policy", versionId: "v3" },
         stageCode: "risk-dashboard.source-authorization",
         occurredAt: "2026-10-19T00:00:00.000Z",

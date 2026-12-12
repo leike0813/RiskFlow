@@ -15,11 +15,11 @@ import {
   ApplicabilityMetadataSnapshotRefV1Schema,
   AssessmentPreparationSnapshotRefV1Schema,
   AuthorizationContextRefV1Schema,
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   ContentArtifactRefV1Schema,
   KnowledgeReleaseRefV1Schema,
   KnowledgeRevisionRefV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   ModuleErrorV1Schema,
   ProjectRevisionRefV1Schema,
   ProjectRuleScoringProvenanceV1Schema,
@@ -817,8 +817,8 @@ export const ScoringRuleValidationViewV1Schema = z.strictObject({
 });
 export type ScoringRuleValidationViewV1 = z.infer<typeof ScoringRuleValidationViewV1Schema>;
 
-const requiredPrepareCapability =
-  MODULE_BRANCH_CAPABILITY_V1["knowledge-modeling.assessment-basis"];
+const requiredPrepareActions = MODULE_BRANCH_ACTION_V1["knowledge-modeling.assessment-basis"];
+const requiredDataCleaningActions = MODULE_BRANCH_ACTION_V1["engineering-data.evidence-access"];
 
 export const PrepareScoringRuleAuthoringV1Schema = z
   .strictObject({
@@ -827,9 +827,9 @@ export const PrepareScoringRuleAuthoringV1Schema = z
     projectId: IdentifierSchema,
     actorId: IdentifierSchema,
     requestedAt: IsoDateTimeSchema,
-    authorization: AuthorizationContextV1Schema,
+    authorization: AuthorizationContextV2Schema,
     /** C15 结果读取的 `engineering-data.evidence-access` 精确上下文（单 capability）。 */
-    dataCleaningAuthorization: AuthorizationContextV1Schema,
+    dataCleaningAuthorization: AuthorizationContextV2Schema,
     projectRevisionRef: ProjectRevisionRefV1Schema,
     dataCleaningTaskRef: AgentTaskRefV1Schema,
     requiredAt: IsoDateTimeSchema,
@@ -853,17 +853,23 @@ export const PrepareScoringRuleAuthoringV1Schema = z
         message: "request actor does not match the authorization context",
       });
     }
-    if (!request.authorization.grantedCapabilities.includes(requiredPrepareCapability)) {
+    if (
+      !requiredPrepareActions.every((action) =>
+        request.authorization.grantedActions.includes(action),
+      )
+    ) {
       context.addIssue({
         code: "custom",
-        path: ["authorization", "grantedCapabilities"],
+        path: ["authorization", "grantedActions"],
         message: "the assessment read capability is required",
       });
     }
     if (
       request.dataCleaningAuthorization.projectId !== request.projectId ||
       request.dataCleaningAuthorization.actorId !== request.actorId ||
-      !request.dataCleaningAuthorization.grantedCapabilities.includes("engineering-data.read")
+      !requiredDataCleaningActions.every((action) =>
+        request.dataCleaningAuthorization.grantedActions.includes(action),
+      )
     ) {
       context.addIssue({
         code: "custom",
@@ -896,7 +902,7 @@ export const AssembleApplicableRuleSetV1Schema = z
     projectId: IdentifierSchema,
     actorId: IdentifierSchema,
     requestedAt: IsoDateTimeSchema,
-    authorization: AuthorizationContextV1Schema,
+    authorization: AuthorizationContextV2Schema,
     projectRevisionRef: ProjectRevisionRefV1Schema,
     applicabilitySnapshotRef: ApplicabilityMetadataSnapshotRefV1Schema,
     applicability: ApplicabilityMetadataSchema,
@@ -917,10 +923,14 @@ export const AssembleApplicableRuleSetV1Schema = z
         message: "request actor does not match the authorization context",
       });
     }
-    if (!request.authorization.grantedCapabilities.includes(requiredPrepareCapability)) {
+    if (
+      !requiredPrepareActions.every((action) =>
+        request.authorization.grantedActions.includes(action),
+      )
+    ) {
       context.addIssue({
         code: "custom",
-        path: ["authorization", "grantedCapabilities"],
+        path: ["authorization", "grantedActions"],
         message: "the assessment read capability is required",
       });
     }
@@ -1046,7 +1056,7 @@ export const ReadAssessmentBasisReleaseSetV1Schema = z.strictObject({
   requestId: IdentifierSchema,
   idempotencyKey: IdentifierSchema,
   requestedAt: IsoDateTimeSchema,
-  authorization: AuthorizationContextV1Schema,
+  authorization: AuthorizationContextV2Schema,
   assessmentBasisReleaseSetRef: assessmentBasisReleaseSetRefSchema,
 });
 export type ReadAssessmentBasisReleaseSetV1 = z.infer<typeof ReadAssessmentBasisReleaseSetV1Schema>;

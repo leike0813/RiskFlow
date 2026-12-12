@@ -61,7 +61,7 @@ import {
   StructuredDocumentConversionRecordV1Schema,
   StructuredDocumentConversionResultV1Schema,
   StructuredDocumentConversionRefV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type DiagnosticArtifactRefV1,
   type ModuleErrorV1,
   type StructuredDocumentConversionCommandV1,
@@ -320,7 +320,7 @@ const artifactCommand = (
     actorId: command.actorId,
     issuedAt: command.issuedAt,
     authorization: command.authorization,
-    requiredCapability: "engineering-data.write",
+    requiredAction: "register-source-and-monitoring",
     artifactId,
     artifactKind,
     purposeCode: PURPOSE,
@@ -758,7 +758,7 @@ export class StructuredDocumentConversionAdapter implements StructuredDocumentCo
       code: "AUTHORIZATION_DENIED",
       category: "authorization",
       retryable: false,
-      requiredCapability: "engineering-data.write",
+      requiredActions: ["register-source-and-monitoring"],
       authorizationPolicyRef: command.authorization.authorizationPolicyRef,
     });
   }
@@ -1058,7 +1058,7 @@ export class StructuredDocumentConversionAdapter implements StructuredDocumentCo
         code: "AUTHORIZATION_DENIED",
         category: "authorization",
         retryable: false,
-        requiredCapability: "engineering-data.read",
+        requiredActions: ["read-source-content-and-originals"],
         authorizationPolicyRef: valid.authorization.authorizationPolicyRef,
       },
     });
@@ -1116,7 +1116,7 @@ export class StructuredDocumentConversionAdapter implements StructuredDocumentCo
       actorId: command.actorId,
       requestedAt: command.issuedAt,
       purposeCode: "engineering-data.register-source-delivery",
-      requiredCapability: "engineering-data.write",
+      requiredAction: "register-source-and-monitoring",
       authorization: command.authorization,
     });
     const handle = await this.#artifactStore.open(request);
@@ -1231,7 +1231,7 @@ export class StructuredDocumentConversionAdapter implements StructuredDocumentCo
         actorId: command.actorId,
         requestedAt: command.issuedAt,
         purposeCode: PURPOSE,
-        requiredCapability: "engineering-data.write",
+        requiredAction: "register-source-and-monitoring",
         authorization: command.authorization,
       }),
     );
@@ -1335,7 +1335,7 @@ export class StructuredDocumentConversionAdapter implements StructuredDocumentCo
         actorId: command.actorId,
         requestedAt: command.issuedAt,
         purposeCode: PURPOSE,
-        requiredCapability: "engineering-data.write",
+        requiredAction: "register-source-and-monitoring",
         authorization: command.authorization,
       }),
     );
@@ -1754,7 +1754,7 @@ export class StructuredDocumentConversionAdapter implements StructuredDocumentCo
     readonly conversionRef: StructuredDocumentConversionRecordV1["conversionRef"];
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<{ readonly reasonCode: string; readonly sourceSegmentId?: string } | undefined> {
     const record = await this.#readByRef(input.projectId, input.conversionRef);
     if (record === undefined || record.status !== "failed" || record.diagnosticRef === undefined) {
@@ -1770,7 +1770,7 @@ export class StructuredDocumentConversionAdapter implements StructuredDocumentCo
         actorId: input.actorId,
         requestedAt: input.requestedAt,
         purposeCode: PURPOSE,
-        requiredCapability: "engineering-data.read",
+        requiredAction: "read-project-business-facts",
         authorization: input.authorization,
       }),
     );
@@ -1865,7 +1865,7 @@ export class MaterialDocumentConversionAdapterV1 {
         ownerScope: original.ownerScope,
         materialIds: [original.materialId],
         requestedArtifactRefs: [original.artifactRef],
-        capability: "material-library.maintain",
+        action: "manage-system",
         invocationId,
       });
     const decision = await authorize(`${input.requestId}:begin`);
@@ -1900,7 +1900,7 @@ export class MaterialDocumentConversionAdapterV1 {
         recordedAt: now(),
       },
     });
-    const commandFor = (suffix: string, authorization: AuthorizationContextV1, value: unknown) =>
+    const commandFor = (suffix: string, authorization: AuthorizationContextV2, value: unknown) =>
       AtomicCommandV1Schema.parse({
         projectId: authorization.projectId,
         commandKind: `materials.document-conversion-${suffix}.v1`,
@@ -1957,7 +1957,7 @@ export class MaterialDocumentConversionAdapterV1 {
           actorId: current.context.actorId,
           issuedAt: now(),
           authorization: current.context,
-          requiredCapability: "material-library.maintain",
+          requiredAction: "manage-system",
           materialAccessDecisions: [current],
           artifactKind,
           purposeCode,
@@ -2018,7 +2018,7 @@ export class MaterialDocumentConversionAdapterV1 {
             actorId: current.context.actorId,
             requestedAt: now(),
             authorization: current.context,
-            requiredCapability: "material-library.maintain",
+            requiredAction: "manage-system",
             materialAccessDecisions: [current],
             purposeCode,
           });
@@ -2094,7 +2094,7 @@ export class MaterialDocumentConversionAdapterV1 {
           artifactRef: outcome.documentArtifactRef,
           projectId: current.context.projectId,
           authorization: current.context,
-          requiredCapability: "material-library.maintain",
+          requiredAction: "manage-system",
           materialAccessDecisions: [current],
           purposeCode,
         });

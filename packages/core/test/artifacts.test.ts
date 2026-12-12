@@ -25,14 +25,14 @@ import { canonicalJson, sha256CanonicalJson } from "../src/persistence/canonical
 import type { EvidenceReferenceV2 } from "@riskflow/contracts/common";
 
 const authorization = {
-  schemaVersion: "1" as const,
+  schemaVersion: "2" as const,
   authorizationContextRef: {
     kind: "authorization-context" as const,
     reference: { entityId: "auth-1", versionId: "v1" },
   },
   actorId: "actor-1",
   projectId: "project-1",
-  grantedCapabilities: ["engineering-data.write" as const],
+  grantedActions: ["register-source-and-monitoring" as const],
   spatialScopeRefs: [
     { kind: "spatial-scope" as const, reference: { entityId: "scope-1", versionId: "v1" } },
   ],
@@ -46,14 +46,18 @@ const authorization = {
 
 const readAuthorization = {
   ...authorization,
-  grantedCapabilities: [...authorization.grantedCapabilities, "engineering-data.read" as const],
+  grantedActions: [
+    ...authorization.grantedActions,
+    "read-project-business-facts" as const,
+    "read-source-content-and-originals" as const,
+  ],
 };
 
 const freezeAuthorization = {
   ...readAuthorization,
-  grantedCapabilities: [
-    ...readAuthorization.grantedCapabilities,
-    "engineering-data.freeze" as const,
+  grantedActions: [
+    ...readAuthorization.grantedActions,
+    "freeze-identification-and-assessment-input" as const,
   ],
 };
 
@@ -93,7 +97,7 @@ const makePut = () =>
     actorId: "actor-1",
     issuedAt: "2030-01-01T00:00:00.000Z",
     authorization,
-    requiredCapability: "engineering-data.write",
+    requiredAction: "register-source-and-monitoring",
     artifactId: "artifact-1",
     artifactKind: "content",
     purposeCode: "source-input",
@@ -235,11 +239,11 @@ describe("content-addressed artifact schemas", () => {
     expect(parse().success).toBe(false);
   });
 
-  it("rejects a put when the authorization lacks its required capability", () => {
+  it("rejects a put when the authorization lacks its required action", () => {
     expect(
       ArtifactPutCommandV1Schema.safeParse({
         ...makePut(),
-        authorization: { ...authorization, grantedCapabilities: ["engineering-data.read"] },
+        authorization: { ...authorization, grantedActions: ["read-project-business-facts"] },
       }).success,
     ).toBe(false);
   });
@@ -341,7 +345,7 @@ describe("content-addressed artifact schemas", () => {
     expect(
       mapArtifactErrorToModuleError(error, {
         causalRunId: "run-1",
-        requiredCapability: "engineering-data.read",
+        requiredAction: "read-project-business-facts",
         authorizationPolicyRef: authorization.authorizationPolicyRef,
       }).code,
     ).toBe("AUTHORIZATION_DENIED");
@@ -355,7 +359,7 @@ describe("content-addressed artifact schemas", () => {
       projectId: "project-1",
       actorId: "actor-1",
       authorization: freezeAuthorization,
-      requiredCapability: "engineering-data.freeze" as const,
+      requiredAction: "freeze-identification-and-assessment-input" as const,
       manifestId: "hash-manifest",
       backupBatchRef: { entityId: "backup", versionId: "v1" },
       databaseSnapshotRef: { entityId: "database", versionId: "v1" },
@@ -370,7 +374,7 @@ describe("content-addressed artifact schemas", () => {
       projectId: "project-1",
       mode: "audit" as const,
       authorization: readAuthorization,
-      requiredCapability: "engineering-data.read" as const,
+      requiredAction: "read-project-business-facts" as const,
       policyRef: policy.policyRef,
       hashManifestRef: {
         kind: "content-artifact" as const,
@@ -387,7 +391,7 @@ describe("content-addressed artifact schemas", () => {
       projectId: "project-1",
       actorId: "actor-1",
       authorization: freezeAuthorization,
-      requiredCapability: "engineering-data.freeze" as const,
+      requiredAction: "freeze-identification-and-assessment-input" as const,
       policyRef: policy.policyRef,
       dryRun: true,
     };

@@ -134,7 +134,7 @@ export const importMaterialPackageV1 = async ({
     const authorization = await foundation.access.authorizeMaterialBusinessAction({
       principal,
       ownerScope: { kind: "system" },
-      capability: "material-library.maintain",
+      action: "manage-system",
       materialIds: [],
       invocationId: `package:${bundle.packageId}:${item.materialId}:preflight`,
     });
@@ -185,7 +185,7 @@ export const importMaterialPackageV1 = async ({
       foundation.access.authorizeMaterialBusinessAction({
         principal,
         ownerScope: { kind: "system" },
-        capability: "material-library.maintain",
+        action: "manage-system",
         materialIds,
         invocationId: `${prefix}:${suffix}`,
       });
@@ -201,7 +201,7 @@ export const importMaterialPackageV1 = async ({
           projectId: decision.context.projectId,
           actorId: decision.context.actorId,
           authorization: decision.context,
-          requiredCapability: "material-library.maintain",
+          requiredAction: "manage-system",
           materialAccessDecisions: [decision],
           artifactId: ref.reference.entityId,
           artifactKind: "content",
@@ -299,7 +299,7 @@ export const importMaterialPackageV1 = async ({
           projectId: decision.context.projectId,
           artifactRef: ref,
           purposeCode: manifest.purposeCode,
-          requiredCapability: "material-library.maintain",
+          requiredAction: "manage-system",
           authorization: decision.context,
           materialAccessDecisions: [decision],
         });

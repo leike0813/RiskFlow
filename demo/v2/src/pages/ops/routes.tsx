@@ -1,6 +1,6 @@
 // 运营设施域路由：页面元数据经 routesForDomain('ops') 取自 docs/page-manifest.json，
 // 本文件只把五页的 render 从 PageScaffold 换成真实组件（PAGE-GUIDE §1），
-// routeId / path / branch / capability 不动。
+// routeId / path / branch / requiredActions 不动。
 
 import type { ReactNode } from 'react';
 import type { RouteRenderInput } from '../../app/routes';

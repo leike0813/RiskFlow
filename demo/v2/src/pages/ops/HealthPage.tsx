@@ -1,4 +1,4 @@
-// P-OP-03 运行与设施健康（骨架 A 列表；branch null / 页面级能力位 null，设施域）。
+// P-OP-03 运行与设施健康（骨架 A 列表；branch null / 页面级所需动作 null，设施域）。
 // 各设施状态用 HBarsChart（近 30 日可用率 + 目标阈值）与状态徽标呈现；
 // 可用率为设计样例数据并在页内标注，不声称真实运行指标。
 // 七态由 PageFrame 经 input.pageState 承载，本组件不读取 URL 参数。

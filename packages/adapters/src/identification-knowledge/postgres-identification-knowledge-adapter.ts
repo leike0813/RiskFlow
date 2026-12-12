@@ -6,6 +6,7 @@ import type { Kysely, Selectable, Transaction } from "kysely";
 import {
   ACCESS_POLICY_REF_V1,
   AccessServiceError,
+  grantsBranchActions,
   type LocalIdentityAccessV1,
 } from "@riskflow/core/access";
 import {
@@ -85,14 +86,14 @@ import {
   KnowledgeReleaseRefV1Schema,
   KnowledgeResolutionCommandV1Schema,
   KnowledgeRevisionRefV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   ModuleErrorV1Schema,
   StartAgentTaskCommandV1Schema,
   ProcessModelReleaseRefV1Schema,
   type ProcessModelReleaseRefV1,
   RetrievalEvidenceBaseReleaseRefV1Schema,
   RiskMechanismReleaseRefV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContentArtifactRefV1,
   type ContractReferenceV1,
   type EngineeringDataQueryV1,
@@ -324,7 +325,7 @@ export interface PostgresIdentificationKnowledgeAdapterOptionsV1 {
    */
   readonly authorize: (
     input: IdentificationKnowledgeAuthorizationRequestV1,
-  ) => Promise<AuthorizationContextV1>;
+  ) => Promise<AuthorizationContextV2>;
   readonly now?: () => Date;
 }
 
@@ -425,7 +426,7 @@ const moduleError = (
       code: value.code,
       category: "authorization",
       retryable: false,
-      requiredCapability: MODULE_BRANCH_CAPABILITY_V1[value.branch],
+      requiredActions: [...MODULE_BRANCH_ACTION_V1[value.branch]],
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
     };
   }
@@ -476,7 +477,7 @@ const atomicCommand =
     readonly projectId: string;
     readonly actorId: string;
     readonly issuedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): ((input: {
     readonly commandKind: string;
     readonly commandId: string;
@@ -655,7 +656,7 @@ const readContentArtifact = async (
     readonly projectId: string;
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly artifactRef: ReturnType<typeof ContractCandidateArtifactRefV1Schema.parse>;
     readonly purposeCode: string;
   },
@@ -673,7 +674,7 @@ const readContentArtifact = async (
       actorId: input.actorId,
       requestedAt: input.requestedAt,
       purposeCode: input.purposeCode,
-      requiredCapability: input.authorization.grantedCapabilities[0],
+      requiredAction: input.authorization.grantedActions[0],
       authorization: input.authorization,
     }),
   );
@@ -768,7 +769,7 @@ export class PostgresIdentificationPreparationKnowledgeReader implements Identif
     input: Omit<
       Parameters<IdentificationPreparationKnowledgeReaderV1["checkStandardRetrievalText"]>[0],
       "entry"
-    > & { readonly authorization: AuthorizationContextV1 },
+    > & { readonly authorization: AuthorizationContextV2 },
     preparation: Extract<IdentificationPreparationExactReadV1, { kind: "ok" }>,
     evidenceReferences: readonly EvidenceReference[],
   ): Promise<TextBlockV1[][]> {
@@ -1438,7 +1439,7 @@ export class PostgresIdentificationKnowledgeReleasePolicy implements Identificat
     releaseRef: GenericReleaseRefV1,
     actorId: string,
     requestedAt: string,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
   ): Promise<IdentificationKnowledgePackageV1> {
     const binding = await this.#db
       .selectFrom("business.identification_knowledge_release_bindings")
@@ -1568,7 +1569,7 @@ export class PostgresIdentificationKnowledgeAdapter {
   async readVisibleEntries(input: {
     readonly projectId: string;
     readonly releaseRefs: readonly GenericReleaseRefV1[];
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }) {
     if (
       input.authorization.projectId !== input.projectId ||
@@ -1658,7 +1659,7 @@ export class PostgresIdentificationKnowledgeAdapter {
     readonly projectId: string;
     readonly actorId: string;
     readonly invocationId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly spatialScopeRef: SpatialScopeRefV1;
     readonly processModelReleaseRef: ProcessModelReleaseRefV1;
     readonly nodeId: string;
@@ -1723,7 +1724,7 @@ export class PostgresIdentificationKnowledgeAdapter {
     readonly actorId: string;
     readonly requestedAt: string;
     readonly invocationId?: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<
     | {
         readonly kind: "succeeded";
@@ -1958,7 +1959,7 @@ export class PostgresIdentificationKnowledgeAdapter {
             artifactRef: candidateArtifactRef,
             projectId: command.projectId,
             purposeCode: CANDIDATE_PURPOSE,
-            requiredCapability: verified.grantedCapabilities[0],
+            requiredAction: verified.grantedActions[0],
             authorization: verified,
           }),
         );
@@ -2653,7 +2654,7 @@ export class PostgresIdentificationKnowledgeAdapter {
     readonly projectId: string;
     readonly actorId: string;
     readonly issuedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly definitionType: IdentificationKnowledgeDefinitionTypeV1;
     readonly preparationSnapshotRef: unknown;
     readonly baseReleaseRef?: unknown;
@@ -2777,7 +2778,7 @@ export class PostgresIdentificationKnowledgeAdapter {
           }),
         };
       }
-      // C08 启动需要 `agent-task.start` 能力：由组合根的冻结收窄授权提供，而不是调用方的知识分支上下文。
+      // C08 启动需要「发起、继续与取消助手任务」动作：由组合根的冻结收窄授权提供，而不是调用方的知识分支上下文。
       // 启动身份必须与调用方命令区分：C06 每个 invocationId 只对应一个分支。
       const startCommandId = `${input.commandId}:start-task`;
       const startAuthorization = await this.#authorize({
@@ -3772,7 +3773,7 @@ export class PostgresIdentificationKnowledgeAdapter {
     row: AuthoringAttemptRow,
     taskRef: AgentTaskRefV1,
     failureArtifactRef: ContentArtifactRefV1,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
   ): Promise<void> {
     await this.#advanceAuthoringAttempt({
       projectId: row.project_id,
@@ -3792,7 +3793,7 @@ export class PostgresIdentificationKnowledgeAdapter {
   async #advanceAuthoringAttempt(input: {
     readonly projectId: string;
     readonly actorId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly taskRef: AgentTaskRefV1;
     readonly commandSuffix: string;
     readonly commandKind: string;
@@ -3851,7 +3852,7 @@ export class PostgresIdentificationKnowledgeAdapter {
     row: AuthoringAttemptRow,
     revisionRef: { readonly reference: { readonly entityId: string; readonly versionId: string } },
     commandId: string,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
   ): Promise<ReviewTaskRefV1> {
     const reviewCommand = KnowledgeGovernanceCommandV1Schema.parse({
       kind: "request-review",
@@ -3881,20 +3882,19 @@ export class PostgresIdentificationKnowledgeAdapter {
   // ------------------------------------------------------------------- helpers
 
   async #verifyAuthorization(
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     projectId: string,
     actorId: string,
     invocationId: string,
     branch: ModuleBranchV1,
     spatialScopeRefs: SpatialScopeRefV1[] = [],
-  ): Promise<AuthorizationContextV1> {
-    const capability = MODULE_BRANCH_CAPABILITY_V1[branch];
-    const assertBinding = (context: AuthorizationContextV1) => {
+  ): Promise<AuthorizationContextV2> {
+    const assertBinding = (context: AuthorizationContextV2) => {
       if (
         context.projectId !== projectId ||
         context.actorId !== actorId ||
-        context.grantedCapabilities.length !== 1 ||
-        context.grantedCapabilities[0] !== capability
+        context.grantedActions.length !== MODULE_BRANCH_ACTION_V1[branch].length ||
+        !grantsBranchActions(context.grantedActions, branch)
       )
         throw new IdentificationKnowledgeModuleError(
           moduleError({ code: "AUTHORIZATION_DENIED", branch, causalRunId: invocationId }),
@@ -4009,7 +4009,7 @@ export class PostgresIdentificationKnowledgeAdapter {
       readonly projectId: string;
       readonly actorId: string;
       readonly issuedAt: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
     },
     spec: {
       readonly artifactId: string;
@@ -4031,7 +4031,7 @@ export class PostgresIdentificationKnowledgeAdapter {
         actorId: command.actorId,
         issuedAt: command.issuedAt,
         authorization: command.authorization,
-        requiredCapability: command.authorization.grantedCapabilities[0],
+        requiredAction: command.authorization.grantedActions[0],
         artifactId: spec.artifactId,
         artifactKind: "content",
         purposeCode: spec.purposeCode,
@@ -4049,7 +4049,7 @@ export class PostgresIdentificationKnowledgeAdapter {
   }
 
   async #readArtifact(
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     artifactRef: ReturnType<typeof ContractCandidateArtifactRefV1Schema.parse>,
     purposeCode: string,
   ): Promise<unknown> {

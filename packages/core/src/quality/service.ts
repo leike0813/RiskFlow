@@ -1,6 +1,6 @@
 import {
   QualityEvaluationSummaryV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContentArtifactRefV1,
   type QualityEvaluationSummaryV1,
   type SourceVersionRefV1,
@@ -86,7 +86,7 @@ export interface QualityRequiredSegmentProofReaderV1 {
     readonly sampleId: string;
     readonly requiredEvidenceRefs: readonly EvidenceReference[];
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<QualityRequiredSegmentProofOutcomeV1>;
 }
 
@@ -102,7 +102,7 @@ export interface QualityEvidenceAccessIssuerV1 {
     readonly requestedAt: string;
     readonly spatialScopeRefs: readonly SpatialScopeRefV1[];
     readonly sourceVersionRefs: readonly SourceVersionRefV1[];
-  }): Promise<AuthorizationContextV1>;
+  }): Promise<AuthorizationContextV2>;
 }
 
 /** C39 正式终态只读使用 C06 现有识别分支的当前会话授权。 */
@@ -115,7 +115,7 @@ export interface QualityFormalRunAccessIssuerV1 {
     readonly requestedAt: string;
     readonly spatialScopeRefs: readonly SpatialScopeRefV1[];
     readonly sourceVersionRefs: readonly SourceVersionRefV1[];
-  }): Promise<AuthorizationContextV1>;
+  }): Promise<AuthorizationContextV2>;
 }
 
 export type QualityFormalZeroResultOutcomeV1 =
@@ -144,7 +144,7 @@ export interface QualityEvaluationReadPortV1 extends QualityRequiredSegmentProof
     readonly artifactRef: ContentArtifactRefV1;
     readonly purposeCode: string;
     readonly expectedMediaType: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly requestId: string;
     readonly requestedAt: string;
   }): Promise<QualityArtifactReadOutcomeV1>;
@@ -168,7 +168,7 @@ export type QualityIndexAppendReceiptV1 =
 /** D-03 写入端口：报告先落 C04 不可变工件，再在 C03 单个原子命令中追加索引、回执与审计。 */
 export interface QualityEvaluationWritePortV1 {
   putReportArtifact(input: {
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly commandId: string;
     readonly idempotencyKey: string;
     readonly issuedAt: string;
@@ -176,7 +176,7 @@ export interface QualityEvaluationWritePortV1 {
     readonly report: QualityEvaluationReportV1;
   }): Promise<ContentArtifactRefV1>;
   appendReportIndex(input: {
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly commandId: string;
     readonly idempotencyKey: string;
     readonly issuedAt: string;
@@ -201,7 +201,7 @@ export interface QualityEvaluationCommandV1 {
   readonly requestedAt: string;
   readonly datasetArtifactRef: ContentArtifactRefV1;
   readonly runRefs: readonly WorkflowRunRefV1[];
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly runEvidence: QualityRunEvidenceV1;
   /** D-10：调用方按现有 `engineering-data.evidence-access` 分支签发；缺失时必审资料段失败闭合。 */
   readonly requiredEvidenceAccess?: QualityEvidenceAccessIssuerV1;
@@ -295,7 +295,7 @@ export class QualityEvaluationService {
     if (
       authorization.projectId !== command.projectId ||
       authorization.actorId !== command.actorId ||
-      !authorization.grantedCapabilities.includes("projection.export")
+      !authorization.grantedActions.includes("export-report")
     ) {
       return failed("AUTHORIZATION_DENIED", "quality-dataset-invalid", command.commandId);
     }

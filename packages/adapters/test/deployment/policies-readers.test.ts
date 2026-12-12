@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 
 import {
-  AuthorizationContextV1Schema,
-  type AuthorizationContextV1,
+  AuthorizationContextV2Schema,
+  type AuthorizationContextV2,
 } from "@riskflow/contracts/ports";
 import { CANDIDATE_REPAIRABLE_REASON_CODES_V1 } from "@riskflow/core/identification/candidate-finalization";
 import {
@@ -1228,15 +1228,15 @@ describe("工程枚举与空间配对窄读", () => {
   });
 
   const authorization = () =>
-    AuthorizationContextV1Schema.parse({
-      schemaVersion: "1",
+    AuthorizationContextV2Schema.parse({
+      schemaVersion: "2",
       authorizationContextRef: {
         kind: "authorization-context",
         reference: { entityId: "auth-spatial", versionId: "v1" },
       },
       actorId: "actor-spatial",
       projectId,
-      grantedCapabilities: ["risk-assessment.read"],
+      grantedActions: ["read-project-business-facts"],
       spatialScopeRefs: [
         { kind: "spatial-scope", reference: { entityId: "scope-a", versionId: "v1" } },
       ],
@@ -1246,7 +1246,7 @@ describe("工程枚举与空间配对窄读", () => {
       authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
       decidedAt: "2030-01-01T00:00:00.000Z",
       invocation: { kind: "human" },
-    }) as AuthorizationContextV1;
+    }) as AuthorizationContextV2;
 
   it("空间配对精确命中才返回，无匹配、多匹配与无权均 undefined", async () => {
     const scopes = [
@@ -1496,16 +1496,16 @@ describe("现场上下文精确窄读", () => {
       entityId: "spatial-scope-synthetic-v1",
       versionId: "1",
     },
-  ): AuthorizationContextV1 =>
-    AuthorizationContextV1Schema.parse({
-      schemaVersion: "1",
+  ): AuthorizationContextV2 =>
+    AuthorizationContextV2Schema.parse({
+      schemaVersion: "2",
       authorizationContextRef: {
         kind: "authorization-context",
         reference: { entityId: "auth-site", versionId: "v1" },
       },
       actorId: "operator-site",
       projectId: "synthetic-station-tunnel-project",
-      grantedCapabilities: ["warning-response.recommend"],
+      grantedActions: ["propose-response-recommendation"],
       spatialScopeRefs: [{ kind: "spatial-scope", reference: scope }],
       sourceAccessGrantRefs: [
         { kind: "source-access-grant", reference: { entityId: "grant-site", versionId: "v1" } },
@@ -1513,7 +1513,7 @@ describe("现场上下文精确窄读", () => {
       authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
       decidedAt: "2026-03-09T00:00:00.000Z",
       invocation: { kind: "human" },
-    }) as AuthorizationContextV1;
+    }) as AuthorizationContextV2;
 
   const storeOver = (
     body: unknown,

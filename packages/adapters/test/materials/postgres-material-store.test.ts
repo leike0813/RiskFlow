@@ -18,7 +18,7 @@ import {
   MaterialReaderV1,
   type MaterialPublicationLookupV1,
 } from "@riskflow/core/materials";
-import type { AuthorizationContextV1, KnowledgeReleaseRefV1 } from "@riskflow/contracts/ports";
+import type { AuthorizationContextV2, KnowledgeReleaseRefV1 } from "@riskflow/contracts/ports";
 import type { MaterialAccessDecisionV1 } from "@riskflow/core/access";
 import type { ArtifactPutCommandV1 } from "@riskflow/core/artifacts";
 import {
@@ -252,15 +252,19 @@ describe("规范化资料精确读取", () => {
           ? publication(ref.reference.entityId)
           : undefined,
     };
-    const authorization = (projectId: string): AuthorizationContextV1 => ({
-      schemaVersion: "1",
+    const authorization = (projectId: string): AuthorizationContextV2 => ({
+      schemaVersion: "2",
       actorId: "legacy-manager",
       projectId,
       authorizationContextRef: {
         kind: "authorization-context",
         reference: { entityId: `adopt-${projectId}`, versionId: "1" },
       },
-      grantedCapabilities: ["knowledge-modeling.govern"],
+      grantedActions: [
+        "submit-rule-and-knowledge-revision",
+        "publish-deactivate-and-rollback",
+        "assemble-applicable-rule-set",
+      ],
       spatialScopeRefs: [
         { kind: "spatial-scope", reference: { entityId: `${projectId}-scope`, versionId: "1" } },
       ],
@@ -272,12 +276,12 @@ describe("规范化资料精确读取", () => {
     const materialAccess: MaterialAccessDecisionV1 = {
       schemaVersion: "1",
       ownerScope: { kind: "system" },
-      capability: "material-library.read",
+      action: "read-source-content-and-originals",
       materialIds: ["shared-standard"],
       artifactRefs: [artifact],
       context: {
         ...authorization("riskflow-system"),
-        grantedCapabilities: ["material-library.read"],
+        grantedActions: ["read-source-content-and-originals"],
       },
     };
     const { PostgresTransactionUnit } = await import("../../src/postgres/transaction-unit.js");
@@ -520,7 +524,7 @@ describe.sequential("公共资料登记与事务", () => {
     const decision = await access.authorizeMaterialBusinessAction({
       principal: { sessionToken },
       ownerScope: { kind: "system" },
-      capability: "material-library.maintain",
+      action: "manage-system",
       materialIds: [materialId],
       invocationId: "upload-public-original",
     });
@@ -534,7 +538,7 @@ describe.sequential("公共资料登记与事务", () => {
         actorId: context.actorId,
         issuedAt: time,
         authorization: context,
-        requiredCapability: "material-library.maintain",
+        requiredAction: "manage-system",
         materialAccessDecisions: [decision],
         artifactId: "public-original",
         artifactKind: "content",
@@ -856,7 +860,7 @@ describe.sequential("公共资料登记与事务", () => {
     const decision = await access.authorizeMaterialBusinessAction({
       principal: { sessionToken },
       ownerScope: { kind: "system" },
-      capability: "material-library.maintain",
+      action: "manage-system",
       materialIds: [id],
       invocationId: "prepare-confirmed-standard",
     });
@@ -875,7 +879,7 @@ describe.sequential("公共资料登记与事务", () => {
           actorId: authority.context.actorId,
           issuedAt: time,
           authorization: authority.context,
-          requiredCapability: "material-library.maintain",
+          requiredAction: "manage-system",
           materialAccessDecisions: [authority],
           artifactId: key,
           artifactKind: "content",
@@ -1180,7 +1184,7 @@ describe.sequential("公共资料登记与事务", () => {
     const secondAccess = await access.authorizeMaterialBusinessAction({
       principal: { sessionToken },
       ownerScope: { kind: "system" },
-      capability: "material-library.maintain",
+      action: "manage-system",
       materialIds: [secondId],
       invocationId: "prepare-second-confirmed",
     });
@@ -1301,7 +1305,7 @@ describe.sequential("公共资料登记与事务", () => {
         principal: { sessionToken },
         ownerScope: { kind: "system" },
         materialIds: [id],
-        capability: "material-library.maintain",
+        action: "manage-system",
         invocationId: `${id}:upload`,
       });
       const stored = await fixture.store.put(
@@ -1315,7 +1319,7 @@ describe.sequential("公共资料登记与事务", () => {
           actorId: decision.context.actorId,
           issuedAt: time,
           authorization: decision.context,
-          requiredCapability: "material-library.maintain",
+          requiredAction: "manage-system",
           materialAccessDecisions: [decision],
           purposeCode: "engineering-data.register-source-delivery",
           mediaType,

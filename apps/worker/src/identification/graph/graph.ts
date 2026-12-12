@@ -32,12 +32,12 @@ import {
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
   ContentArtifactRefV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   type ModuleBranchV1,
   type AgentTaskPortV1,
   type ContentArtifactRefV1,
   type AgentTaskRefV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type DomainEventRefV1,
   type IdentificationGroupRefV1,
   type IdentificationPreparationSnapshotRefV1,
@@ -166,7 +166,7 @@ export interface IdentificationGraphResumeValueV1 {
 export interface IdentificationGraphRunContextV1 {
   readonly projectId: string;
   readonly actorId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly commandId: string;
   readonly issuedInvocationId: string;
   readonly idempotencyKey: string;
@@ -192,14 +192,14 @@ export interface IdentificationGraphBodyPortV1 {
     readonly issuedAt: string;
     readonly artifactId: string;
     readonly body: unknown;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<unknown>;
   readWorkPlanBody(input: {
     readonly projectId: string;
     readonly workPlanRef: IdentificationWorkPlanRefV1;
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<IdentificationGraphWorkPlanBodyV1 | undefined>;
   readInputSnapshotBody(input: {
     readonly projectId: string;
@@ -209,7 +209,7 @@ export interface IdentificationGraphBodyPortV1 {
     };
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<PersistedIdentificationInputSnapshot | undefined>;
   readStageResultBody(input: {
     readonly projectId: string;
@@ -217,7 +217,7 @@ export interface IdentificationGraphBodyPortV1 {
     readonly stageResultRef: StageResultRefV1;
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<IdentificationStageResultV1 | undefined>;
 }
 
@@ -229,7 +229,7 @@ export interface IdentificationGraphCheckpointReconcilerV1 {
     readonly state: IdentificationGraphStateV1;
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<
     | { readonly kind: "consistent"; readonly workPlan: unknown }
     | { readonly kind: "inconsistent"; readonly detailCode: string }
@@ -250,7 +250,7 @@ export interface IdentificationGraphAcceptanceRouteReaderV1 {
     };
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<readonly AcceptanceRouteV1[] | undefined>;
 }
 
@@ -274,7 +274,7 @@ export interface IdentificationGraphRegistrationStorePortV1 {
   readRow(input: {
     readonly projectId: string;
     readonly actorId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly requestedAt: string;
     readonly resultKind: IdentificationGraphResultRowV1["resultKind"];
     readonly resultId: string;
@@ -284,14 +284,14 @@ export interface IdentificationGraphRegistrationStorePortV1 {
     readonly projectId: string;
     readonly runId: string;
     readonly actorId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly requestedAt: string;
   }): Promise<readonly IdentificationGraphResultRowV1[]>;
   readLatestRunState(input: {
     readonly projectId: string;
     readonly runId: string;
     readonly actorId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly requestedAt: string;
   }): Promise<
     | {
@@ -320,7 +320,7 @@ export interface IdentificationGraphPortsV1 {
       readonly preparationSnapshotRef: IdentificationPreparationSnapshotRefV1;
       readonly requiredAt: string;
       readonly asOfRecordedAt: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
     }): Promise<IdentificationGraphPolicySetV1 | undefined>;
   };
   /** C21 检索审阅策略正文：由同一策略目录按精确引用解析，图不内建默认值。 */
@@ -354,7 +354,7 @@ export const identificationAuthorizationFor = async (input: {
   >;
   readonly branch: ModuleBranchV1;
   readonly invocationId: string;
-}): Promise<AuthorizationContextV1> => {
+}): Promise<AuthorizationContextV2> => {
   const { run } = input;
   const authorization = await input.ports.authorizeDownstream({
     projectId: run.projectId,
@@ -365,11 +365,13 @@ export const identificationAuthorizationFor = async (input: {
     requestedSpatialScopeRefs: run.authorization.spatialScopeRefs,
     causalRunRef: run.runRef,
   });
+  // 下游上下文必须恰好按本次分支签发：动作集合与分支声明完全一致。
+  const requiredActions = MODULE_BRANCH_ACTION_V1[input.branch];
   if (
     authorization.projectId !== run.projectId ||
     authorization.actorId !== run.actorId ||
-    authorization.grantedCapabilities.length !== 1 ||
-    authorization.grantedCapabilities[0] !== MODULE_BRANCH_CAPABILITY_V1[input.branch]
+    authorization.grantedActions.length !== requiredActions.length ||
+    !requiredActions.every((action) => authorization.grantedActions.includes(action))
   )
     throw new TypeError("IDENTIFICATION_DOWNSTREAM_AUTHORIZATION_INVALID");
   return authorization;

@@ -20,7 +20,7 @@ export function routesForDomain(domain: PageDomain): readonly RouteContribution[
     section: SECTION_BY_DOMAIN[page.domain],
     shellKind: shellKindForSkeleton(page.skeleton),
     contextRequirement: CONTEXT_BY_DOMAIN[page.domain],
-    requiredViewCapability: page.capability,
+    requiredViewActions: page.requiredActions,
     render: (input) => <PageScaffold page={page} input={input} />,
   }));
 }

@@ -1,6 +1,8 @@
 // 页面加载七态与外壳上下文，形状对齐 apps/web/src/app/state.ts:12-47。
 // 强制状态注入只允许发生在框架层（review 控制台），页面组件不感知。
 
+import type { Action } from './contract-mirror';
+
 export interface SafeReason {
   readonly code: string;
 }
@@ -23,7 +25,7 @@ export type PageLoadState<T> =
   | { readonly kind: 'ready'; readonly value: T }
   | { readonly kind: 'empty' }
   | { readonly kind: 'error'; readonly error: SafePageError }
-  | { readonly kind: 'forbidden'; readonly requiredCapability: string }
+  | { readonly kind: 'forbidden'; readonly requiredActions: readonly Action[] }
   | { readonly kind: 'unavailable'; readonly reasons: readonly SafeReason[] };
 
 export const PAGE_STATE_VALUES = [

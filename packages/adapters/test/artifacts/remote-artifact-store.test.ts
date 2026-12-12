@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { AuthorizationContextV1Schema } from "@riskflow/contracts/ports";
+import { AuthorizationContextV2Schema } from "@riskflow/contracts/ports";
 import {
   ArtifactPutCommandV1Schema,
   ArtifactReadRequestV1Schema,
@@ -48,15 +48,15 @@ const grant = (suffix: string) => ({
 });
 
 const authorization = (actorId = "actor-stream") =>
-  AuthorizationContextV1Schema.parse({
-    schemaVersion: "1",
+  AuthorizationContextV2Schema.parse({
+    schemaVersion: "2",
     authorizationContextRef: {
       kind: "authorization-context",
       reference: { entityId: `auth-${actorId}`, versionId: "v1" },
     },
     actorId,
     projectId,
-    grantedCapabilities: ["engineering-data.read", "engineering-data.write"],
+    grantedActions: ["read-project-business-facts", "register-source-and-monitoring"],
     spatialScopeRefs: [scope("all"), scope("parent")],
     sourceAccessGrantRefs: [grant("all"), grant("parent")],
     authorizationPolicyRef: { entityId: "artifact-policy", versionId: "v1" },
@@ -73,7 +73,7 @@ const putCommand = (id: string, content: Uint8Array): ArtifactPutCommandV1 =>
     actorId: "actor-stream",
     issuedAt: ARTIFACT_TEST_TIMESTAMP,
     authorization: authorization(),
-    requiredCapability: "engineering-data.write",
+    requiredAction: "register-source-and-monitoring",
     artifactId: `artifact-${id}`,
     artifactKind: "content",
     purposeCode: "engineering-input",
@@ -104,7 +104,7 @@ const readRequest = (
     actorId: "actor-stream",
     requestedAt: ARTIFACT_TEST_TIMESTAMP,
     purposeCode: "engineering-input",
-    requiredCapability: "engineering-data.read",
+    requiredAction: "read-project-business-facts",
     authorization: authorization(),
   });
 
@@ -251,10 +251,10 @@ describe("跨 VM put", () => {
     );
     const { client } = await startStreamFixture(verifier);
     const content = encoder.encode("公共资料原件");
-    const context = AuthorizationContextV1Schema.parse({
+    const context = AuthorizationContextV2Schema.parse({
       ...authorization(),
       projectId: "riskflow-system",
-      grantedCapabilities: ["material-library.maintain"],
+      grantedActions: ["manage-system"],
       spatialScopeRefs: [],
       sourceAccessGrantRefs: [],
     });
@@ -263,14 +263,14 @@ describe("跨 VM put", () => {
       context,
       ownerScope: { kind: "system" as const },
       materialIds: ["remote-material"],
-      capability: "material-library.maintain" as const,
+      action: "manage-system" as const,
     };
     const result = await client.put(
       ArtifactPutCommandV1Schema.parse({
         ...putCommand("public-stream", content),
         projectId: "riskflow-system",
         authorization: context,
-        requiredCapability: "material-library.maintain",
+        requiredAction: "manage-system",
         materialAccessDecisions: [decision],
       }),
       textChunks("公共资料原件"),
@@ -279,7 +279,7 @@ describe("跨 VM put", () => {
       ...readRequest("public-stream-read", result.artifactRef.reference),
       projectId: "riskflow-system",
       authorization: context,
-      requiredCapability: "material-library.maintain",
+      requiredAction: "manage-system",
       materialAccessDecisions: [decision],
     });
     const handle = await client.open(request);

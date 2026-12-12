@@ -143,10 +143,7 @@ export class MaterialArtifactReaderV1 {
       actorId: authorization.actorId,
       requestedAt: authorization.decidedAt,
       purposeCode: manifest.purposeCode,
-      requiredCapability:
-        material.original.ownerScope.kind === "project"
-          ? "engineering-data.read"
-          : "material-library.read",
+      requiredAction: "read-source-content-and-originals",
       materialAccessDecisions: [material.access],
     });
   }

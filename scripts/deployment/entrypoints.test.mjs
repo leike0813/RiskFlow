@@ -758,8 +758,8 @@ describe("生产 checkpointer 基础连接", () => {
 describe("生产检查点运行归属", () => {
   const setup = (kind = "identification") => {
     const authorization = structuredClone(testRequestBase.authorization);
-    authorization.grantedCapabilities = [
-      kind === "identification" ? "risk-identification.run" : "workflow.start",
+    authorization.grantedActions = [
+      kind === "identification" ? "start-identification" : "start-assessment",
     ];
     const version = (kind, entityId) => ({ kind, reference: { entityId, versionId: "v1" } });
     const graphVersion = { entityId: "graph", versionId: "v1" };
@@ -1064,14 +1064,14 @@ describe("评分治理生产装配", () => {
 describe("处置任务工件", () => {
   const authorization = {
     ...testRequestBase.authorization,
-    grantedCapabilities: ["agent-task.start"],
+    grantedActions: ["manage-assistant-task"],
   };
   const queryRef = { kind: "knowledge-query-result", reference: ref("candidate-query") };
   const artifactRef = {
     kind: "content-artifact",
     reference: { entityId: "candidate-body", versionId: `sha256:${"a".repeat(64)}` },
   };
-  const readAuthorization = { ...authorization, grantedCapabilities: ["warning-response.read"] };
+  const readAuthorization = { ...authorization, grantedActions: ["read-project-business-facts"] };
 
   it.each([true, false])("只以可读候选正文为父工件（可读=%s）", async (readable) => {
     const put = vi.fn(async () => ({ artifactRef }));
@@ -1126,7 +1126,7 @@ describe("本地工件的当前权限复验", () => {
     schemaVersion: "1",
     projectId: authorization.projectId,
     actorId: authorization.actorId,
-    requiredCapability: authorization.grantedCapabilities[0],
+    requiredAction: authorization.grantedActions[0],
     authorization,
     idempotencyKey: "artifact-boundary",
     purposeCode: "model-raw-response",
@@ -1168,19 +1168,19 @@ describe("本地工件的当前权限复验", () => {
     ],
   };
   it.each([
-    ["open", "material-library.read", "engineering-data.read", true],
-    ["open", "material-library.read", "engineering-data.read", false],
-    ["put", "material-library.maintain", "engineering-data.write", true],
-    ["put", "material-library.maintain", "engineering-data.write", false],
+    ["open", "read-source-content-and-originals", "read-project-business-facts", true],
+    ["open", "read-source-content-and-originals", "read-project-business-facts", false],
+    ["put", "manage-system", "register-source-and-monitoring", true],
+    ["put", "manage-system", "register-source-and-monitoring", false],
   ])(
-    "工程资料 %s 沿同一当前资料资格使用派生能力（授权=%s/%s/%s）",
-    async (method, materialCapability, capability, allowed) => {
+    "工程资料 %s 沿同一当前资料资格使用派生动作（授权=%s/%s/%s）",
+    async (method, materialAction, action, allowed) => {
       let calls = 0;
-      const context = { ...authorization, grantedCapabilities: [materialCapability, capability] };
+      const context = { ...authorization, grantedActions: [materialAction, action] };
       const material = {
         schemaVersion: "1",
         ownerScope: { kind: "project", projectId: authorization.projectId },
-        capability: materialCapability,
+        action: materialAction,
         materialIds: ["project-material"],
         artifactRefs: [open.artifactRef],
         context,
@@ -1208,7 +1208,7 @@ describe("本地工件的当前权限复验", () => {
         {
           ...(method === "put" ? put : open),
           authorization: context,
-          requiredCapability: capability,
+          requiredAction: action,
           materialAccessDecisions: [material],
         },
         [],
@@ -1239,7 +1239,7 @@ describe("本地工件的当前权限复验", () => {
     expect(called).toBe(false);
   });
   it("公共资料质量工件可用一份维护决定关联同资料的全部解析响应", async () => {
-    const context = { ...authorization, grantedCapabilities: ["material-library.maintain"] };
+    const context = { ...authorization, grantedActions: ["manage-system"] };
     const ownerScope = { kind: "system" };
     const materialIds = ["standard-original"];
     const parentArtifactRefs = Array.from({ length: 257 }, (_, index) => ({
@@ -1267,7 +1267,7 @@ describe("本地工件的当前权限复验", () => {
         {
           ...put,
           authorization: context,
-          requiredCapability: "material-library.maintain",
+          requiredAction: "manage-system",
           parentArtifactRefs,
           materialAccessDecisions: [
             {
@@ -1275,7 +1275,7 @@ describe("本地工件的当前权限复验", () => {
               context,
               ownerScope,
               materialIds,
-              capability: "material-library.maintain",
+              action: "manage-system",
             },
           ],
         },
@@ -1409,10 +1409,10 @@ describe("模型宿主的当前权限复验", () => {
         context: {
           ...testRequestBase.authorization,
           projectId: "riskflow-system",
-          grantedCapabilities: ["material-library.read"],
+          grantedActions: ["read-source-content-and-originals"],
         },
         ownerScope: requirement.ownerScope,
-        capability: "material-library.read",
+        action: "read-source-content-and-originals",
         materialIds: requirement.materialIds,
         artifactRefs: [parent],
       };
@@ -1463,13 +1463,13 @@ describe("模型宿主的当前权限复验", () => {
     const authorization = {
       ...testRequestBase.authorization,
       projectId: "riskflow-system",
-      grantedCapabilities: ["material-library.read"],
+      grantedActions: ["read-source-content-and-originals"],
     };
     const decision = {
       schemaVersion: "1",
       context: authorization,
       ownerScope: { kind: "system" },
-      capability: "material-library.read",
+      action: "read-source-content-and-originals",
       materialIds: ["public-standard"],
       artifactRefs: [],
     };
@@ -1477,7 +1477,7 @@ describe("模型宿主的当前权限复验", () => {
       ...testRequestBase,
       projectId: authorization.projectId,
       authorization,
-      requiredCapability: decision.capability,
+      requiredAction: decision.action,
       texts: ["公共资料"],
       maxInputBytes: 1024,
       maxBatchItems: 1,
@@ -1569,10 +1569,10 @@ describe("模型宿主的当前权限复验", () => {
     const sourceAccessGrantRefs = [{ kind: "source-access-grant", reference: ref("model-source") }];
     const contextGrant = { kind: "source-access-grant", reference: ref("review-source") };
     const request = structuredClone(requests[method]);
-    if (method === "embed") request.requiredCapability = "risk-identification.finalize";
+    if (method === "embed") request.requiredAction = "accept-identification-results";
     request.authorization = {
       ...request.authorization,
-      grantedCapabilities: [request.requiredCapability],
+      grantedActions: [request.requiredAction],
       sourceAccessGrantRefs,
     };
     const parent = {
@@ -2377,7 +2377,7 @@ describe("运行授权精确复验", () => {
       },
     };
     const downstream = [];
-    const derivedContext = { ...authorization, grantedCapabilities: ["risk-identification.read"] };
+    const derivedContext = { ...authorization, grantedActions: ["read-project-business-facts"] };
     const port = createDeploymentRuntimeAuthorizationV1({
       access,
       authorizationScope: {
@@ -2530,7 +2530,7 @@ describe("生产调用的授权作用域", () => {
             authorizationContextRef: authorization.authorizationContextRef,
             projectId: authorization.projectId,
             actorId: authorization.actorId,
-            requiredCapability: "workflow.start",
+            requiredActions: ["start-assessment"],
             requestedSpatialScopeRefs: [],
             requestedSourceVersionRefs: [],
             ...(explicit ? { requestedSourceAccessGrantRefs: [grant] } : {}),
@@ -2554,7 +2554,7 @@ describe("生产调用的授权作用域", () => {
           kind: "authorization-context",
           reference: ref("ambient-context"),
         },
-        grantedCapabilities: ["workflow.start"],
+        grantedActions: ["start-assessment"],
         spatialScopeRefs: [ownScope, otherScope],
       };
       const original = {
@@ -2597,7 +2597,7 @@ describe("生产调用的授权作用域", () => {
         invocationId: "verify-own",
         ...(method === "verify"
           ? { branch: "workflow.start-run" }
-          : { requiredCapability: "workflow.start" }),
+          : { requiredActions: ["start-assessment"] }),
         requestedSpatialScopeRefs: [],
         requestedSourceVersionRefs: [],
       };
@@ -2650,7 +2650,7 @@ describe("生产调用的授权作用域", () => {
   );
   it("任务租约作用域统一复验模型、工件与领域访问，并保留原幂等身份", async () => {
     const branch = "agent-task.start-task";
-    const admission = { ...authorization, grantedCapabilities: ["agent-task.start"] };
+    const admission = { ...authorization, grantedActions: ["manage-assistant-task"] };
     const source = {
       context: admission,
       invocationId: "control:c24-action:task-admission",
@@ -2708,7 +2708,7 @@ describe("生产调用的授权作用域", () => {
       actorId: admission.actorId,
       issuedAt: admission.decidedAt,
       authorization: admission,
-      requiredCapability: "agent-task.start",
+      requiredAction: "manage-assistant-task",
       artifactId: "task-artifact",
       artifactKind: "content",
       purposeCode: "agent-model-input",
@@ -2734,7 +2734,7 @@ describe("生产调用的授权作用域", () => {
           {
             ...structuredRequest(),
             authorization: admission,
-            requiredCapability: "agent-task.start",
+            requiredAction: "manage-assistant-task",
           },
           {},
         );
@@ -2790,7 +2790,7 @@ describe("生产调用的授权作用域", () => {
             {
               ...structuredRequest(),
               authorization: admission,
-              requiredCapability: "agent-task.start",
+              requiredAction: "manage-assistant-task",
             },
             {},
           ),
@@ -2811,7 +2811,7 @@ describe("生产调用的授权作用域", () => {
             {
               ...structuredRequest(),
               authorization: admission,
-              requiredCapability: "agent-task.start",
+              requiredAction: "manage-assistant-task",
             },
             {},
           ),
@@ -2870,15 +2870,15 @@ describe("生产调用的授权作用域", () => {
     ).resolves.toBeDefined();
   });
   it("完成准备事件按原准备区分独立与父图，并复验当前权限", async () => {
-    const context = (id, capability, invocation = { kind: "human" }) => ({
+    const context = (id, action, invocation = { kind: "human" }) => ({
       ...authorization,
       authorizationContextRef: { kind: "authorization-context", reference: ref(id) },
-      grantedCapabilities: [capability],
+      grantedActions: [action],
       invocation,
     });
-    const current = context("completion-current", "engineering-data.freeze");
-    const original = context("completion-original", "engineering-data.freeze");
-    const task = context("completion-task", "agent-task.start");
+    const current = context("completion-current", "freeze-identification-and-assessment-input");
+    const original = context("completion-original", "freeze-identification-and-assessment-input");
+    const task = context("completion-task", "manage-assistant-task");
     const prep = {
       kind: "identification-preparation-snapshot",
       reference: ref("completion-preparation"),
@@ -3109,7 +3109,7 @@ describe("生产调用的授权作用域", () => {
       expect(calls[0]).toMatchObject({
         actorId: authorization.actorId,
         branch: "workflow.start-run",
-        capability: "workflow.start",
+        actions: ["start-assessment"],
       });
       await boundary.authorizeDownstream(request);
       expect(calls).toHaveLength(2);
@@ -3842,7 +3842,7 @@ describe("部署基础输入装配", () => {
       expect(JSON.stringify(catalog.json())).toContain("合成首次文件");
       const originalUrl = `/api/v1/projects/first-project/sources/${encodeURIComponent(sourceRef.reference.entityId)}/versions/${encodeURIComponent(sourceRef.reference.versionId)}/original`;
       const original = await host.app.inject({ method: "GET", url: originalUrl, headers });
-      expect(original.statusCode).toBe(200);
+      expect(original.statusCode, original.body).toBe(200);
       expect(original.body).toBe(sourceText);
       const processingRead = () =>
         host.app.inject({
@@ -4857,7 +4857,7 @@ describe("部署基础输入装配", () => {
           actorId: authorization.actorId,
           authorization,
           issuedAt: new Date().toISOString(),
-          requiredCapability: "knowledge-modeling.govern",
+          requiredAction: "submit-rule-and-knowledge-revision",
           artifactId: "preparation-indicators",
           artifactKind: "content",
           purposeCode: ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1,
@@ -5297,7 +5297,7 @@ describe("部署基础输入装配", () => {
         }
         expect(execution.branch).toBe("risk-identification.plan");
         expect(execution.invocationId).toBeTruthy();
-        expect(execution.context.grantedCapabilities).toEqual(["risk-identification.run"]);
+        expect(execution.context.grantedActions).toEqual(["start-identification"]);
         expect(execution.causalRunRef).toEqual(parent);
         expect(authorizationScopeDigest(execution.context)).toBe(authorizationScopeDigest(control));
         expect(
@@ -5408,7 +5408,7 @@ describe("部署基础输入装配", () => {
         for (const authorization of [
           { ...execution.context, actorId: "another-actor" },
           { ...execution.context, projectId: "another-project" },
-          { ...execution.context, grantedCapabilities: ["workflow.resume"] },
+          { ...execution.context, grantedActions: ["manage-assistant-task"] },
         ])
           await expect(graph.adapter.putBody({ ...write, authorization })).rejects.toMatchObject({
             detailCode: "body-write-denied",
@@ -5647,7 +5647,7 @@ describe("部署基础输入装配", () => {
     const { configFile, manifestFile, config } = await foundationFixture();
     const input = await loadDeploymentFoundationInputV1({ configFile, manifestFile, role: "api" });
     expect(input.role).toBe("api");
-    expect(input.finalMigrationVersion).toBe("000075");
+    expect(input.finalMigrationVersion).toBe("000076");
     // api 职责 = 应用库 + checkpointer + 模型凭据 + 鉴权；worker/迁移/运维密码不进入本机。
     expect(Object.keys(input.secrets).sort()).toEqual([
       "auth-hmac-key",

@@ -37,12 +37,13 @@ const knowledgeReleaseRef = (entityId) =>
     reference: Object.freeze({ entityId, versionId: "r1" }),
   });
 
+// 授权上下文按当前契约签发动作：构建门禁的正式代际读取「启动识别」。
 const authorization = {
-  schemaVersion: "1",
+  schemaVersion: "2",
   authorizationContextRef,
   actorId: ACTOR_ID,
   projectId: PROJECT_ID,
-  grantedCapabilities: ["knowledge-modeling.retrieve"],
+  grantedActions: ["start-identification"],
   spatialScopeRefs: [
     { kind: "spatial-scope", reference: { entityId: "spatial-scope-1", versionId: "1" } },
   ],
@@ -403,7 +404,7 @@ describe("C20 构建门禁的部署组合", () => {
     expect(state.verifyCalls[0]).toMatchObject({
       authorizationContextRef,
       actorId: ACTOR_ID,
-      requiredCapability: "knowledge-modeling.retrieve",
+      requiredActions: ["start-identification"],
       requestedSpatialScopeRefs: [],
       requestedSourceVersionRefs: [],
     });
@@ -507,12 +508,12 @@ describe("C20 构建门禁的部署组合", () => {
   it("授权被拒或摘要不是本代际时在 Embedding 前失败", async () => {
     const readOnly = createHarness({
       verify: () => ({
-        context: { ...authorization, grantedCapabilities: ["knowledge-modeling.read"] },
+        context: { ...authorization, grantedActions: ["read-project-business-facts"] },
       }),
     });
     await expect(readOnly.gate.evaluate(readOnly.input())).resolves.toMatchObject({
       passed: false,
-      detailCode: "authorization-capability-missing",
+      detailCode: "authorization-action-missing",
     });
     expect(readOnly.state.embedCalls).toHaveLength(0);
 
@@ -793,12 +794,13 @@ const publicAuthorizationContextRef = Object.freeze({
   kind: "authorization-context",
   reference: Object.freeze({ entityId: "authorization-context-public", versionId: "1" }),
 });
+// 公开基准的授权上下文按当前契约签发动作：系统级资料只读正文与原件。
 const publicAuthorization = Object.freeze({
-  schemaVersion: "1",
+  schemaVersion: "2",
   authorizationContextRef: publicAuthorizationContextRef,
   actorId: "actor-public",
   projectId: PUBLIC_PROJECT_ID,
-  grantedCapabilities: ["material-library.read"],
+  grantedActions: ["read-source-content-and-originals"],
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: { entityId: "authorization-policy-public", versionId: "1" },
@@ -836,7 +838,7 @@ const publicMaterialDecision = {
   schemaVersion: "1",
   context: publicAuthorization,
   ownerScope: { kind: "system" },
-  capability: "material-library.read",
+  action: "read-source-content-and-originals",
   materialIds: PUBLIC_SOURCES.map((source) => source.materialId),
   artifactRefs: [],
 };
@@ -1089,7 +1091,7 @@ describe("C20 V2 固定公共基准质量门", () => {
       projectId: PUBLIC_PROJECT_ID,
       actorId: publicAuthorization.actorId,
       authorization: publicAuthorization,
-      requiredCapability: "material-library.read",
+      requiredAction: "read-source-content-and-originals",
       budgetPolicyRef: publicBudgetPolicyRef,
       materialAccessDecisions: [publicMaterialDecision],
       parentArtifactRefs: [parentArtifactRef],

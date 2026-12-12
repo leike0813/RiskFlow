@@ -13,8 +13,8 @@ import {
   type SourceWorkspaceSessionV1,
 } from "@riskflow/contracts/engineering-workspace";
 import {
-  AuthorizationContextV1Schema,
-  type AuthorizationContextV1,
+  AuthorizationContextV2Schema,
+  type AuthorizationContextV2,
   type ContentArtifactRefV1,
   type SourceVersionRefV1,
   type SpatialScopeRefV1,
@@ -51,7 +51,7 @@ interface InternalBatchStateV1 {
   readonly batch: SourceImportBatchV1;
   readonly private: {
     readonly artifactRefs: Readonly<Record<string, ContentArtifactRefV1>>;
-    readonly parentContext: AuthorizationContextV1;
+    readonly parentContext: AuthorizationContextV2;
     readonly draftAutoAnalysis?: {
       readonly status: string;
       readonly generation: string;
@@ -105,18 +105,18 @@ describe("SourceImportServiceV1 PostgreSQL workspace", () => {
   const authorization = (
     actorId: string,
     invocationId: string,
-    capability: "engineering-data.write" | "engineering-data.read",
+    action: "register-source-and-monitoring" | "read-project-business-facts",
     decidedAt = now(),
   ) =>
-    AuthorizationContextV1Schema.parse({
-      schemaVersion: "1",
+    AuthorizationContextV2Schema.parse({
+      schemaVersion: "2",
       authorizationContextRef: {
         kind: "authorization-context",
         reference: { entityId: "auth-" + invocationId, versionId: "1" },
       },
       actorId,
       projectId,
-      grantedCapabilities: [capability],
+      grantedActions: [action],
       spatialScopeRefs: [scopeRef],
       sourceAccessGrantRefs: [],
       authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
@@ -133,21 +133,21 @@ describe("SourceImportServiceV1 PostgreSQL workspace", () => {
           request.invocation.sessionToken === otherToken
             ? "owner-b"
             : "owner-a";
-        const capability =
+        const action =
           request.branch === "engineering-data.source-catalog"
-            ? "engineering-data.read"
-            : "engineering-data.write";
+            ? "read-project-business-facts"
+            : "register-source-and-monitoring";
         return AuthorizationDecisionV1Schema.parse({
           context: authorization(
             actorId,
             request.invocationId,
-            capability,
+            action,
             request.requestedAt ?? now(),
           ),
           contextRef: authorization(
             actorId,
             request.invocationId,
-            capability,
+            action,
             request.requestedAt ?? now(),
           ).authorizationContextRef,
           redacted: false,
@@ -157,7 +157,7 @@ describe("SourceImportServiceV1 PostgreSQL workspace", () => {
         const context = authorization(
           "owner-a",
           request.invocationId,
-          "engineering-data.write",
+          "register-source-and-monitoring",
           request.requestedAt ?? now(),
         );
         return AuthorizationDecisionV1Schema.parse({
@@ -172,9 +172,9 @@ describe("SourceImportServiceV1 PostgreSQL workspace", () => {
         const context = authorization(
           request.actorId,
           request.invocationId,
-          request.capability === "engineering-data.read"
-            ? "engineering-data.read"
-            : "engineering-data.write",
+          request.actions.includes("read-project-business-facts")
+            ? "read-project-business-facts"
+            : "register-source-and-monitoring",
         );
         return AuthorizationDecisionV1Schema.parse({
           context,
@@ -186,7 +186,7 @@ describe("SourceImportServiceV1 PostgreSQL workspace", () => {
         const context = authorization(
           "owner-a",
           "unused-work-" + String(++workSequence),
-          "engineering-data.write",
+          "register-source-and-monitoring",
         );
         return AuthorizationDecisionV1Schema.parse({
           context,
@@ -264,13 +264,13 @@ describe("SourceImportServiceV1 PostgreSQL workspace", () => {
         return request.payload.sourceVersionRef;
       },
       authorizeWork: async (input) =>
-        AuthorizationContextV1Schema.parse({
+        AuthorizationContextV2Schema.parse({
           ...input.parentContext,
           authorizationContextRef: {
             kind: "authorization-context",
             reference: { entityId: nextId("work-auth"), versionId: "1" },
           },
-          grantedCapabilities: ["engineering-data.write"],
+          grantedActions: ["register-source-and-monitoring"],
           invocation: {
             kind: "system",
             systemActorId: input.parentContext.actorId,

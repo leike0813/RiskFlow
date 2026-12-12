@@ -35,19 +35,19 @@ import {
 } from "@riskflow/core/identification/graph";
 import type { AtomicCommandV1, AtomicCommitV1 } from "@riskflow/core/persistence";
 import { authorizationScopeDigest } from "@riskflow/core/retrieval";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   KnowledgeGovernanceReadResultV1Schema,
   RiskIdentificationReadQueryV1Schema,
   RiskDashboardRiskRecordsSourceRequestV1Schema,
   type AgentTaskRefV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type IdentificationCandidateSetRefV1,
   type IdentificationGroupRefV1,
   type KnowledgeGovernanceReadPortV1,
   type KnowledgeReleaseRefV1,
   type ModuleBranchV1,
-  type ModuleCapabilityV1,
   type ReviewTaskRefV1,
   type RiskDashboardRiskRecordsSourceRequestV1,
   type RiskDashboardTimelineAfterV1,
@@ -103,12 +103,12 @@ const refOf = <const T extends string>(kind: T, entityId: string, versionId = "v
 
 /** 登记行的范围摘要：与签发上下文的空间/资料范围逐字对应（摘要不含能力与身份）。 */
 const registrationScopeDigest = authorizationScopeDigest(
-  AuthorizationContextV1Schema.parse({
-    schemaVersion: "1",
+  AuthorizationContextV2Schema.parse({
+    schemaVersion: "2",
     authorizationContextRef: refOf("authorization-context", "authorization-c33"),
     actorId: ACTOR_ID,
     projectId: PROJECT_ID,
-    grantedCapabilities: ["risk-identification.run"],
+    grantedActions: ["start-identification"],
     spatialScopeRefs: [...SCOPES],
     sourceAccessGrantRefs: [...SOURCE_GRANTS],
     authorizationPolicyRef: plainRef("authorization-policy"),
@@ -122,10 +122,10 @@ const registrationScopeDigest = authorizationScopeDigest(
  * `narrowScope` 模拟当前范围收窄，使登记范围摘要对账失败可观察。
  */
 interface IssuedAccessV1 {
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly invocationId: string;
   readonly branch: ModuleBranchV1;
-  readonly capability: ModuleCapabilityV1;
+  readonly action: ActionV1;
 }
 
 interface ReadAccessControllerV1 {
@@ -135,7 +135,7 @@ interface ReadAccessControllerV1 {
   > & {
     filterVisibleSources(input: {
       readonly branch?: ModuleBranchV1;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
       readonly sourceVersionRefs: readonly SourceVersionRefV1[];
     }): Promise<readonly SourceVersionRefV1[]>;
   };
@@ -149,7 +149,7 @@ interface ReadAccessControllerV1 {
   issue(input: {
     readonly invocationId: string;
     readonly branch: ModuleBranchV1;
-    readonly capability: ModuleCapabilityV1;
+    readonly action: ActionV1;
     readonly projectId?: string;
     readonly actorId?: string;
     readonly emptySources?: boolean;
@@ -164,12 +164,12 @@ const createReadAccess = (): ReadAccessControllerV1 => {
   const deniedSources = new Set<string>();
   const hiddenResources = new Set<string>();
   let visibleSourcesDenied = false;
-  const historical = AuthorizationContextV1Schema.parse({
-    schemaVersion: "1",
+  const historical = AuthorizationContextV2Schema.parse({
+    schemaVersion: "2",
     authorizationContextRef: refOf("authorization-context", "authorization-c33"),
     actorId: ACTOR_ID,
     projectId: PROJECT_ID,
-    grantedCapabilities: ["risk-identification.read"],
+    grantedActions: ["read-project-business-facts"],
     spatialScopeRefs: [...SCOPES],
     sourceAccessGrantRefs: [...SOURCE_GRANTS],
     authorizationPolicyRef: plainRef("authorization-policy"),
@@ -184,7 +184,7 @@ const createReadAccess = (): ReadAccessControllerV1 => {
       occurredAt: TIMESTAMP,
       diagnosticRef: refOf("audit-trail", `access-diagnostic:${stage}`),
       contextRefs: [],
-      requiredCapability: "risk-identification.read",
+      requiredActions: ["read-project-business-facts"],
       authorizationPolicyRef: plainRef("authorization-policy"),
     });
   };
@@ -219,12 +219,12 @@ const createReadAccess = (): ReadAccessControllerV1 => {
       const projectId = input.projectId ?? PROJECT_ID;
       const entityId = `authorization-c33:${input.branch}:${input.invocationId}`;
       const access: IssuedAccessV1 = {
-        authorization: AuthorizationContextV1Schema.parse({
-          schemaVersion: "1",
+        authorization: AuthorizationContextV2Schema.parse({
+          schemaVersion: "2",
           authorizationContextRef: refOf("authorization-context", entityId),
           actorId: input.actorId ?? ACTOR_ID,
           projectId,
-          grantedCapabilities: [input.capability],
+          grantedActions: [input.action],
           spatialScopeRefs: [...SCOPES],
           sourceAccessGrantRefs: input.emptySources
             ? []
@@ -237,7 +237,7 @@ const createReadAccess = (): ReadAccessControllerV1 => {
         }),
         invocationId: input.invocationId,
         branch: input.branch,
-        capability: input.capability,
+        action: input.action,
       };
       issued.set(entityId, access);
       return access;
@@ -285,13 +285,13 @@ const createReadAccess = (): ReadAccessControllerV1 => {
           )
         )
           denied("authorize.current-resource");
-        const context = AuthorizationContextV1Schema.parse({
+        const context = AuthorizationContextV2Schema.parse({
           ...historical,
           actorId: request.actorId,
           projectId: request.projectId,
           authorizationContextRef:
             request.authorizationContextRef ?? historical.authorizationContextRef,
-          grantedCapabilities: [request.capability],
+          grantedActions: [...request.actions],
           spatialScopeRefs: request.requestedSpatialScopeRefs,
           sourceAccessGrantRefs:
             request.requestedSourceVersionRefs.length === 0 ? [] : [...SOURCE_GRANTS],
@@ -308,16 +308,17 @@ const createReadAccess = (): ReadAccessControllerV1 => {
       verify: async (request) => {
         if (revoked) denied("verify.current");
         const stored = issued.get(request.authorizationContextRef.reference.entityId);
+        // 生产复验按请求分支重新判权，不比对存储上下文的分支标识；
+        // 绑定条件是同一签发身份（invocationId）与同一工程。
         if (
           stored === undefined ||
           stored.invocationId !== request.invocationId ||
-          stored.branch !== request.branch ||
           stored.authorization.projectId !== request.projectId
         ) {
           denied("verify.binding");
         }
         return {
-          context: AuthorizationContextV1Schema.parse({
+          context: AuthorizationContextV2Schema.parse({
             ...stored.authorization,
             spatialScopeRefs: scopeNarrowed ? [] : [...SCOPES],
           }),
@@ -482,7 +483,7 @@ const putGraphBody = (
       targetId: input.artifactId,
     }),
     branch: "risk-identification.plan",
-    capability: "risk-identification.run",
+    action: "start-identification",
     emptySources: input.emptySources,
   });
   return fixture.graphAdapter.putBody({
@@ -628,19 +629,19 @@ const putFinalizationBody = async (
       projectId: PROJECT_ID,
       actorId: ACTOR_ID,
       issuedAt: TIMESTAMP,
-      authorization: AuthorizationContextV1Schema.parse({
-        schemaVersion: "1",
+      authorization: AuthorizationContextV2Schema.parse({
+        schemaVersion: "2",
         authorizationContextRef: refOf("authorization-context", "authorization-c33"),
         actorId: ACTOR_ID,
         projectId: PROJECT_ID,
-        grantedCapabilities: ["risk-identification.finalize"],
+        grantedActions: ["start-identification", "accept-identification-results"],
         spatialScopeRefs: [...SCOPES],
         sourceAccessGrantRefs: [...SOURCE_GRANTS],
         authorizationPolicyRef: plainRef("authorization-policy"),
         decidedAt: TIMESTAMP,
         invocation: { kind: "human" },
       }),
-      requiredCapability: "risk-identification.finalize",
+      requiredAction: "accept-identification-results",
       artifactId: input.artifactId,
       artifactKind: "content",
       purposeCode: input.purposeCode,
@@ -807,7 +808,7 @@ const readQuery = <K extends RiskIdentificationReadQueryV1["kind"]>(
   const authorization = fixture.access.issue({
     invocationId: queryId,
     branch: READ_BRANCH_FOR[kind],
-    capability: "risk-identification.read",
+    action: "read-project-business-facts",
     projectId: options.projectId,
     actorId: options.actorId,
   }).authorization;
@@ -939,7 +940,7 @@ const createNamedReader = (
         ? fixture.access.issue({
             invocationId: request.invocationId,
             branch: request.branch,
-            capability: "knowledge-modeling.read",
+            action: "read-project-business-facts",
             projectId: request.projectId,
             actorId: request.actorId,
           }).authorization
@@ -1787,7 +1788,7 @@ const dashboardRequest = (
   const authorization = f.access.issue({
     invocationId: queryId,
     branch: "risk-identification.record-catalog",
-    capability: "risk-identification.read",
+    action: "read-project-business-facts",
   }).authorization;
   return RiskDashboardRiskRecordsSourceRequestV1Schema.parse({
     queryId,
@@ -1832,7 +1833,7 @@ const DENIED_SHAPE = {
   category: "authorization",
   retryable: false,
   stageCode: "risk-identification.read",
-  requiredCapability: "risk-identification.read",
+  requiredActions: ["read-project-business-facts"],
   authorizationPolicyRef: {
     entityId: "access-policy",
     versionId: ACCESS_POLICY_REF_V1.versionId,
@@ -2683,12 +2684,12 @@ describe.sequential("PostgreSQL risk identification read adapter (C33)", () => {
         projectId: PROJECT_ID,
         actorId: ACTOR_ID,
         requestedAt: TIMESTAMP,
-        authorization: AuthorizationContextV1Schema.parse({
-          schemaVersion: "1",
+        authorization: AuthorizationContextV2Schema.parse({
+          schemaVersion: "2",
           authorizationContextRef: refOf("authorization-context", "authorization-c33-forged"),
           actorId: ACTOR_ID,
           projectId: PROJECT_ID,
-          grantedCapabilities: ["risk-identification.run"],
+          grantedActions: ["start-identification"],
           spatialScopeRefs: [...SCOPES],
           sourceAccessGrantRefs: [...SOURCE_GRANTS],
           authorizationPolicyRef: plainRef("authorization-policy"),
@@ -2710,7 +2711,7 @@ describe.sequential("PostgreSQL risk identification read adapter (C33)", () => {
         authorization: f.access.issue({
           invocationId: "c33-query-forged-project",
           branch: "risk-identification.run-list",
-          capability: "risk-identification.read",
+          action: "read-project-business-facts",
           projectId: OTHER_PROJECT_ID,
         }).authorization,
         kind: "run-list",
@@ -3280,6 +3281,21 @@ describe.sequential("PostgreSQL risk identification read adapter (C33)", () => {
       );
       expect(await read("record-read")).toMatchObject({ kind: "failed", error: DENIED_SHAPE });
       await setMetadata(scopes);
+      // 来源登记人必须是本工程有效成员；受限可见名单会自动加入登记人，
+      // 因此登记人不能是当前读取人，撤权才对当前会话生效。
+      await access.administerProject({
+        kind: "revise-membership",
+        projectId: PROJECT_ID,
+        commandId: "d178-revoker-member",
+        idempotencyKey: "d178-revoker-member",
+        expectedVersion: "none",
+        authorizationContextRef: registration.contextRef,
+        membershipId: "d178-membership-revoker",
+        accountId: "d178-admin",
+        role: "operator",
+        spatialScopeRefs: scopes,
+        status: "active",
+      });
       await access.administerProject({
         kind: "revise-source-access",
         projectId: PROJECT_ID,

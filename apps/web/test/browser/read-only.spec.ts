@@ -548,7 +548,7 @@ test("无资料授权时证据抽屉呈现固定脱敏提示", async ({ page }) 
   await expect(drawer.getByText(/无该资料来源版本的访问授权/)).toBeVisible();
 });
 
-test("检索结果深链呈现关系上下文；viewer 无检索读取权限", async ({ page }) => {
+test("检索结果深链呈现关系上下文且不提供临时检索入口", async ({ page }) => {
   const deepLink = `/knowledge/retrieval-result?project=${server.projectId}&result=${encodeURIComponent(
     server.relationshipResult.entityId,
   )}&version=${encodeURIComponent(server.relationshipResult.versionId)}`;
@@ -561,12 +561,17 @@ test("检索结果深链呈现关系上下文；viewer 无检索读取权限", a
   await expect(page.locator("main .page").getByRole("textbox")).toHaveCount(0);
 });
 
-test("viewer 无检索读取权限时呈现权限骨架", async ({ page }) => {
+test("非发起账号读取他人检索结果呈现权限骨架", async ({ page }) => {
   const deepLink = `/knowledge/retrieval-result?project=${server.projectId}&result=${encodeURIComponent(
     server.relationshipResult.entityId,
   )}&version=${encodeURIComponent(server.relationshipResult.versionId)}`;
+  // 新角色平表下两种工程角色都持有读工程业务事实，检索结果不再能按角色关闭；
+  // 关系结果按发起主体绑定：同一工程内另一账号即使持有全部读动作，也读不到他人发起的
+  // 检索结果，页面按权限骨架呈现且不披露任何关系内容。
   await login(page, server.viewerLogin, deepLink);
   await expect(page.getByText("无权访问该检索结果，或结果引用不存在")).toBeVisible();
+  await expect(page.getByText("MEC-VDS-017")).toHaveCount(0);
+  await expect(page.getByText("MEC-VDS-018")).toHaveCount(0);
 });
 
 test("风险记录的关联对象保留评估记录精确版本", async ({ page }) => {
@@ -599,20 +604,14 @@ test("处置角色已获知识读面、可读取机理条目", async ({ page }) 
   await expect(page.getByRole("heading", { name: "地表沉降超限", level: 2 })).toBeVisible();
 });
 
-test("viewer 可查看知识治理页但不具备追溯投影与资料接入权限", async ({ page }) => {
-  await login(page, server.viewerLogin, `/knowledge/mechanisms?project=${server.projectId}`);
+test("操作员可查看知识治理页但不具备追溯投影读取权限", async ({ page }) => {
+  // 追溯投影按读审计与追溯判权，只属项目管理员；操作员仍可读治理页正文。
+  await login(page, server.responderLogin, `/knowledge/mechanisms?project=${server.projectId}`);
   await revealIdentifier(page, "MEC-VDS-017");
   await expect(page.getByText("关联对象").first()).toBeVisible();
   await expect(
     page.getByText(/暂无关联对象|当前角色不具备追溯投影的读取权限|无法查看关联内容/).first(),
   ).toBeVisible();
-  await page.goto(`${server.origin}/projects/documents?project=${server.projectId}`);
-  await expect(page.getByRole("list", { name: "资料列表" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "导入文件", exact: true })).toHaveCount(0);
-  await page.getByRole("list", { name: "资料列表" }).getByRole("button").first().click();
-  await expect(page.getByRole("button", { name: "资料信息", exact: true })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "适用范围", exact: true })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "登记解析纠错", exact: true })).toBeDisabled();
 });
 
 /** 一次性故障注入：只影响这一次请求，后续走真实服务端。 */
@@ -1171,7 +1170,7 @@ test("工程入口能力随路由与前台更新，同代在途合并且故障�
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   const openDock = page.getByRole("button", { name: "打开停靠区" });
   if (await openDock.isVisible()) await openDock.click();
-  const failure = page.locator('[data-dock-state="capability-failed"]');
+  const failure = page.locator('[data-dock-state="action-failed"]');
   await expect(failure).toBeVisible();
   await failure.getByRole("button", { name: "重试", exact: true }).click();
   await expect(failure).toHaveCount(0);
@@ -1435,22 +1434,6 @@ test("接入来源与监测目录按服务端游标续页，续页行仍按真�
       url.searchParams.get("version") === expectedSeries.monitoringSeriesRef.reference.versionId,
   );
   await expect(page.getByText(/该序列尚无冻结快照/)).toBeVisible();
-});
-
-test("无 Agent 读取权限时不请求也不呈现清洗任务", async ({ page }) => {
-  let agentReads = 0;
-  page.on("request", (request) => {
-    if (request.url().endsWith("/queries/agent-task.read")) agentReads += 1;
-  });
-  await login(
-    page,
-    server.viewerLogin,
-    `/projects/ingestion-tasks?project=${server.projectId}&kind=document`,
-  );
-  await expect(page.getByRole("heading", { name: "接入任务", level: 1 })).toBeVisible();
-  await expect(page.getByText(/共 \d+ 条 · 当前页 \d+ 条/)).toBeVisible();
-  await expect(page.getByRole("heading", { name: "可选清洗任务（Agent）" })).toHaveCount(0);
-  expect(agentReads).toBe(0);
 });
 
 test("获准 Agent 读取时独立列出数据清洗任务并给出精确链接", async ({ page }) => {

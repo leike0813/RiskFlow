@@ -4,7 +4,7 @@ import { z } from "zod";
 import {
   ModuleErrorV1Schema,
   ContentArtifactRefV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContentArtifactRefV1,
   type SourceVersionRefV1,
 } from "@riskflow/contracts/ports";
@@ -37,7 +37,7 @@ export class SourceFileUploadServiceV1 implements SourceFileUploadPortV1 {
     commandId: string;
     idempotencyKey: string;
     issuedAt: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     metadata: SourceWorkspaceMetadataV1;
     sourceArtifactRef: ContentArtifactRefV1;
     fileName: string;
@@ -113,7 +113,7 @@ export class SourceFileUploadServiceV1 implements SourceFileUploadPortV1 {
         ...base,
         commandId: `${input.commandId}:metadata`,
         idempotencyKey: `${input.idempotencyKey}:metadata`,
-        requiredCapability: "engineering-data.write",
+        requiredAction: "register-source-and-monitoring",
         artifactId: `import-metadata-${createHash("sha256").update(input.idempotencyKey).digest("hex")}`,
         artifactKind: "content",
         purposeCode: "engineering-data.register-source-delivery",
@@ -225,7 +225,7 @@ export class SourceFileUploadServiceV1 implements SourceFileUploadPortV1 {
           ...base,
           commandId: `upload-${suffix}-${key}`,
           idempotencyKey: `upload-${suffix}-${key}`,
-          requiredCapability: "engineering-data.write",
+          requiredAction: "register-source-and-monitoring",
           artifactId: `upload-${suffix}-${key}`,
           artifactKind: "content",
           purposeCode: "engineering-data.register-source-delivery",

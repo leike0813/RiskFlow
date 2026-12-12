@@ -55,7 +55,7 @@ function ComposeView({
               params: resolution.params,
               pathname: page.samplePath,
               pageState: input.pageState,
-              capabilities: input.capabilities,
+              actions: input.actions,
             })}
           </section>
         );
@@ -77,7 +77,7 @@ function composeRoute(
     section: null,
     shellKind: 'custom',
     contextRequirement: 'project',
-    requiredViewCapability: null,
+    requiredViewActions: null,
     render: (input) => <ComposeView pageIds={pageIds} input={input} />,
   };
 }

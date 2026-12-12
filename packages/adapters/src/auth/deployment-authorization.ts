@@ -1,13 +1,13 @@
 import type { Kysely } from "kysely";
 import type {
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   AuthorizationContextRefV1,
   ModuleBranchV1,
   SpatialScopeRefV1,
 } from "@riskflow/contracts/ports";
 import { ModuleBranchV1Schema } from "@riskflow/contracts/ports";
 import {
-  branchCapability,
+  branchActions,
   isAuthorizationSubset,
   type AuthorizationDecisionV1,
   type BusinessActionAuthorizationInputV1,
@@ -41,7 +41,7 @@ export class DeploymentAuthorizationError extends Error {
 }
 
 export interface DeploymentDownstreamReadInputV1 {
-  readonly root: AuthorizationContextV1;
+  readonly root: AuthorizationContextV2;
   readonly branch: string;
   readonly requestedSpatialScopeRefs: BusinessActionAuthorizationInputV1["requestedSpatialScopeRefs"];
   readonly requestedSourceVersionRefs: BusinessActionAuthorizationInputV1["requestedSourceVersionRefs"];
@@ -55,7 +55,7 @@ export interface DeploymentAuthorizationAdapterV1 {
     input: BusinessActionAuthorizationInputV1,
   ): Promise<AuthorizationDecisionV1>;
   readDownstreamContext(input: DeploymentDownstreamReadInputV1): Promise<{
-    readonly context: AuthorizationContextV1;
+    readonly context: AuthorizationContextV2;
     readonly invocationId: string;
     readonly branch: string;
   }>;
@@ -79,7 +79,7 @@ export const createDeploymentAuthorizationAdapterV1 = (
     const decision = await options.access.authorizeBusinessAction({
       actorId: input.root.actorId,
       projectId: input.root.projectId,
-      capability: branchCapability(branch),
+      actions: [...branchActions(branch)],
       branch,
       invocationId: input.root.authorizationContextRef.reference.entityId,
       requestedSpatialScopeRefs: input.requestedSpatialScopeRefs,
@@ -131,7 +131,7 @@ export const createMaterialArtifactAuthorizationVerifierV1 = (
         decision.context.authorizationContextRef.reference.versionId ===
           input.authorization.authorizationContextRef.reference.versionId &&
         decision.context.projectId === input.projectId &&
-        decision.context.grantedCapabilities.includes(input.requiredCapability),
+        decision.context.grantedActions.includes(input.requiredAction),
     );
     return own === undefined
       ? await fallback()
@@ -144,12 +144,12 @@ export const createMaterialArtifactAuthorizationVerifierV1 = (
 };
 
 export type RegisteredResourceAuthorizerV1 = (input: {
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly resourceAuthorizationContextRef: AuthorizationContextRefV1;
   readonly branch: ModuleBranchV1;
   readonly invocationId: string;
   readonly spatialScopeRefs?: readonly SpatialScopeRefV1[];
-}) => Promise<AuthorizationContextV1 | undefined>;
+}) => Promise<AuthorizationContextV2 | undefined>;
 
 /** 历史快照只定位对象范围；访问资格取当前账号与授权事实。 */
 export const createRegisteredResourceAuthorizerV1 =
@@ -168,7 +168,7 @@ export const createRegisteredResourceAuthorizerV1 =
     const decision = await access.authorizeBusinessAction({
       projectId: input.authorization.projectId,
       actorId: input.authorization.actorId,
-      capability: branchCapability(input.branch),
+      actions: [...branchActions(input.branch)],
       branch: input.branch,
       invocationId: input.invocationId,
       requestedSpatialScopeRefs: input.spatialScopeRefs ?? source.context.spatialScopeRefs,

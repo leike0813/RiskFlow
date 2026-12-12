@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { IdentifierSchema, IsoDateTimeSchema } from "@riskflow/contracts/common";
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   ContentArtifactRefV1Schema,
   IdentificationCandidateSetRefV1Schema,
   ModuleErrorV1Schema,
@@ -86,7 +86,7 @@ const humanReviewCommandBase = {
   projectId: IdentifierSchema,
   actorId: IdentifierSchema,
   issuedAt: IsoDateTimeSchema,
-  authorization: AuthorizationContextV1Schema,
+  authorization: AuthorizationContextV2Schema,
   reviewTaskRef: ReviewTaskRefV1Schema,
   reasonCode: IdentifierSchema,
 };

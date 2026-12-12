@@ -477,8 +477,8 @@ export class AgentRuntimeRunner {
       );
     const now = IsoDateTimeSchema.parse(this.#now());
     const body = new TextEncoder().encode(JSON.stringify(value));
-    const requiredCapability = task.envelope.authorization.grantedCapabilities[0];
-    if (requiredCapability === undefined)
+    const requiredAction = task.envelope.authorization.grantedActions[0];
+    if (requiredAction === undefined)
       throw new AgentRuntimeError(
         makeAgentError({
           code: "AGENT_AUTHORIZATION_DENIED",
@@ -498,7 +498,7 @@ export class AgentRuntimeRunner {
         actorId: task.envelope.actorId,
         issuedAt: now,
         authorization: task.envelope.authorization,
-        requiredCapability,
+        requiredAction,
         artifactId: `${actionId}:${purposeCode}`,
         artifactKind: "diagnostic",
         purposeCode,
@@ -522,8 +522,8 @@ export class AgentRuntimeRunner {
   ): Promise<unknown> {
     this.#options.onAction?.(actionId);
     const store = this.#options.artifactStore;
-    const requiredCapability = task.envelope.authorization.grantedCapabilities[0];
-    if (store === undefined || requiredCapability === undefined)
+    const requiredAction = task.envelope.authorization.grantedActions[0];
+    if (store === undefined || requiredAction === undefined)
       throw new AgentRuntimeError(
         makeAgentError({
           code: "AGENT_ACTION_UNCERTAIN",
@@ -548,7 +548,7 @@ export class AgentRuntimeRunner {
             actorId: task.envelope.actorId,
             requestedAt: now,
             purposeCode,
-            requiredCapability,
+            requiredAction,
             authorization: task.envelope.authorization,
           }),
         ),

@@ -7,7 +7,7 @@ import {
   KnowledgeGovernanceReadSuccessV1Schema,
   KnowledgeRetrievalReadQueryV1Schema,
   KnowledgeRetrievalReadSuccessV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   ProjectionResultReadPageV1Schema,
   ProjectionResultReadQueryV1Schema,
 } from "../src/ports/index.js";
@@ -18,16 +18,11 @@ const versionRef = (kind: string, entityId = "entity-1", versionId = "v1") => ({
 });
 
 const authorization = {
-  schemaVersion: "1",
+  schemaVersion: "2",
   authorizationContextRef: versionRef("authorization-context", "auth-1"),
   actorId: "actor-1",
   projectId: "project-1",
-  grantedCapabilities: [
-    "engineering-data.read",
-    "knowledge-modeling.read",
-    "knowledge-modeling.retrieve",
-    "projection.query",
-  ],
+  grantedActions: ["read-project-business-facts"],
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: { entityId: "policy-1", versionId: "v1" },
@@ -43,27 +38,29 @@ const queryBase = {
   authorization,
 };
 
-describe("C32 branch-capability 映射", () => {
-  it("七条新 branch 全部映射到既有能力位", () => {
-    expect(MODULE_BRANCH_CAPABILITY_V1["engineering-data.context-read"]).toBe(
-      "engineering-data.read",
-    );
-    expect(MODULE_BRANCH_CAPABILITY_V1["engineering-data.source-catalog"]).toBe(
-      "engineering-data.read",
-    );
-    expect(MODULE_BRANCH_CAPABILITY_V1["engineering-data.monitoring-catalog"]).toBe(
-      "engineering-data.read",
-    );
-    expect(MODULE_BRANCH_CAPABILITY_V1["engineering-data.read-result"]).toBe(
-      "engineering-data.read",
-    );
-    expect(MODULE_BRANCH_CAPABILITY_V1["knowledge-modeling.governance-read"]).toBe(
-      "knowledge-modeling.read",
-    );
-    expect(MODULE_BRANCH_CAPABILITY_V1["knowledge-modeling.retrieval-result"]).toBe(
-      "knowledge-modeling.retrieve",
-    );
-    expect(MODULE_BRANCH_CAPABILITY_V1["projection.result-read"]).toBe("projection.query");
+describe("C32 branch-action 映射", () => {
+  it("七条新 branch 全部映射到既有动作", () => {
+    expect(MODULE_BRANCH_ACTION_V1["engineering-data.context-read"]).toEqual([
+      "read-project-business-facts",
+    ]);
+    expect(MODULE_BRANCH_ACTION_V1["engineering-data.source-catalog"]).toEqual([
+      "read-project-business-facts",
+    ]);
+    expect(MODULE_BRANCH_ACTION_V1["engineering-data.monitoring-catalog"]).toEqual([
+      "read-project-business-facts",
+    ]);
+    expect(MODULE_BRANCH_ACTION_V1["engineering-data.read-result"]).toEqual([
+      "read-project-business-facts",
+    ]);
+    expect(MODULE_BRANCH_ACTION_V1["knowledge-modeling.governance-read"]).toEqual([
+      "read-project-business-facts",
+    ]);
+    expect(MODULE_BRANCH_ACTION_V1["knowledge-modeling.retrieval-result"]).toEqual([
+      "read-project-business-facts",
+    ]);
+    expect(MODULE_BRANCH_ACTION_V1["projection.result-read"]).toEqual([
+      "read-project-business-facts",
+    ]);
   });
 });
 
@@ -97,10 +94,10 @@ describe("EngineeringDataCatalogQueryV1Schema", () => {
     ).toBe(false);
   });
 
-  it("缺少所需能力时失败", () => {
+  it("缺少所需动作时失败", () => {
     const parsed = EngineeringDataCatalogQueryV1Schema.safeParse({
       ...queryBase,
-      authorization: { ...authorization, grantedCapabilities: ["projection.query"] },
+      authorization: { ...authorization, grantedActions: ["export-report"] },
       kind: "context-read",
       payload: {},
     });

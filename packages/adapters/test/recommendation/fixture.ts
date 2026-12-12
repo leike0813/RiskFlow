@@ -40,7 +40,7 @@ import {
   type ResponseRecommendationIncrementV1,
 } from "@riskflow/core/recommendation";
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   KnowledgeGovernanceCommandV1Schema,
   KnowledgeReleaseRefV1Schema,
   KnowledgeRetrievalQueryV1Schema,
@@ -50,7 +50,7 @@ import {
   RecommendationResultV1Schema,
   ReviewDecisionCommandV1Schema,
   StartAgentTaskCommandV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type KnowledgeQueryResultRefV1,
   type KnowledgeRetrievalResultV1,
   type MeasureLibraryReleaseRefV1,
@@ -400,8 +400,8 @@ export const startRecommendationFixture = async (
     readonly invocationId: string;
     readonly requestedAt?: string;
     readonly spatialScope?: "root" | "restricted";
-  }): Promise<AuthorizationContextV1> =>
-    AuthorizationContextV1Schema.parse(
+  }): Promise<AuthorizationContextV2> =>
+    AuthorizationContextV2Schema.parse(
       (
         await access.authorize({
           invocation: { kind: "human-session", sessionToken },
@@ -437,7 +437,7 @@ export const startRecommendationFixture = async (
         actorId: managerId,
         issuedAt: C27_FIXTURE_TIME,
         authorization,
-        requiredCapability: "engineering-data.write",
+        requiredAction: "register-source-and-monitoring",
         artifactId: input.artifactId,
         artifactKind: "content",
         purposeCode: input.purposeCode,
@@ -571,7 +571,7 @@ export const startRecommendationFixture = async (
               code: "AUTHORIZATION_DENIED",
               category: "authorization",
               retryable: false,
-              requiredCapability: "knowledge-modeling.retrieve",
+              requiredActions: ["assemble-applicable-rule-set"],
               authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
               stageCode: "c27.basis-read",
               occurredAt: C27_FIXTURE_TIME,
@@ -1191,15 +1191,15 @@ export const startRecommendationFixture = async (
         projectId: FOREIGN_PROJECT_ID,
         actorId: managerId,
         requestedAt: C27_FIXTURE_TIME,
-        authorization: AuthorizationContextV1Schema.parse({
-          schemaVersion: "1",
+        authorization: AuthorizationContextV2Schema.parse({
+          schemaVersion: "2",
           authorizationContextRef: {
             kind: "authorization-context",
             reference: { entityId: `authorization-${FOREIGN_PROJECT_ID}`, versionId: "1" },
           },
           actorId: managerId,
           projectId: FOREIGN_PROJECT_ID,
-          grantedCapabilities: ["knowledge-modeling.retrieve"],
+          grantedActions: ["start-identification"],
           spatialScopeRefs: [rootSpatialScopeRef],
           sourceAccessGrantRefs: [],
           authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },

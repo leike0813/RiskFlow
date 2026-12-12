@@ -1,7 +1,7 @@
 // P-RA-02 启动评估向导（B 详情骨架）。
 // 骨架：B 详情（标题区 + 字段分组卡 + 底部业务事件时间线）。
-// 数据 branch：risk-assessment.initial；页面级能力位：risk-assessment.prepare。
-// 动作级：「提交并启动评估」需 risk-assessment.prepare。
+// 数据 branch：risk-assessment.initial；页面级所需动作：start-assessment。
+// 动作级：「提交并启动评估」需 start-assessment。
 // 七态：非 ready 态由 PageFrame 承载；向导始终有可用风险输入，empty 态给提示文案。
 
 import type { RouteRenderInput } from '../../app/routes';
@@ -103,8 +103,8 @@ export function StartAssessmentPage({ input }: { readonly input: RouteRenderInpu
 
           <div className="ra-form-footer">
             <CapabilityAction
-              capabilities={input.capabilities}
-              capability="risk-assessment.prepare"
+              actions={input.actions}
+              requiredActions={['start-assessment']}
               href={LINKS.assessmentRun('RUN-A-2026-001')}
             >
               提交并启动评估

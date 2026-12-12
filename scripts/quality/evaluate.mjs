@@ -101,7 +101,7 @@ try {
       actorId: authorization.actorId,
       issuedAt: new Date().toISOString(),
       authorization,
-      requiredCapability: "projection.export",
+      requiredAction: "export-report",
       artifactId: datasetArtifactId,
       artifactKind: "content",
       purposeCode: "quality-evaluation.dataset",

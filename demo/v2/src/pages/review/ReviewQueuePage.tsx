@@ -1,12 +1,12 @@
 // P-RV-01 待复核队列（E 复核骨架）。
 // 骨架：E 复核（批量确认摘要条 + 证据对照列 + 历史决定区；决定表单在复核详情页）。
-// 数据 branch：review-audit.request-review；页面级能力位：review-audit.read（框架层门控）。
-// 动作级：「批量通过」需 review-audit.decide（branch review-audit.decide-review 映射）；
+// 数据 branch：review-audit.request-review；页面级所需动作：read-audit-and-trace（框架层门控）。
+// 动作级：「批量通过」需四项审批动作（branch review-audit.decide-review 映射）；
 // 契约无批量决定命令，批量确认按逐项提交复核决定命令表达（见 gap-inbox/review.md）。
 // 七态：非 ready 态由 PageFrame 承载；empty 态说明「当前没有待复核事项」。
 
 import { useState } from 'react';
-import { BRANCH_CAPABILITY } from '../../app/contract-mirror';
+import { actionsForBranch } from '../../app/contract-mirror';
 import type { RouteRenderInput } from '../../app/routes';
 import { PageFrame } from '../../shared/PageFrame';
 import {
@@ -23,7 +23,7 @@ import {
 } from '../../content/review';
 import { CapabilityGate, StatusBadge } from './widgets';
 
-const DECIDE_CAPABILITY = BRANCH_CAPABILITY['review-audit.decide-review'];
+const DECIDE_ACTIONS = actionsForBranch('review-audit.decide-review');
 
 const TYPE_FILTER_OPTIONS: readonly { readonly key: ReviewType | 'all'; readonly label: string }[] = [
   { key: 'all', label: '全部类型' },
@@ -174,8 +174,8 @@ export function ReviewQueuePage({ input }: { readonly input: RouteRenderInput })
             </div>
             <div className="rv-batch-summary">
               <CapabilityGate
-                capabilities={input.capabilities}
-                capability={DECIDE_CAPABILITY}
+                actions={input.actions}
+                requiredActions={DECIDE_ACTIONS}
                 primary
               >
                 批量通过

@@ -1,15 +1,16 @@
-import type { ModuleCapabilityV1 } from "@riskflow/contracts/ports";
+import { MODULE_BRANCH_ACTION_V1 } from "@riskflow/contracts/ports";
+import { ACTION_V1_DISPLAY_NAMES, type ActionV1 } from "@riskflow/contracts/vocabulary";
 
 import type { SafeReasonV1 } from "../app/state.js";
 
 /**
  * CH-2 D-09：唯一权限描述。
  *
- * 业务命令用所属领域能力，系统管理用原六项管理动作——管理动作不是新业务能力，
- * 也不该在界面上被显示成某个业务 capability。
+ * 业务命令用所属动作，系统管理用原六项管理动作——管理动作不是新业务动作，
+ * 也不该在界面上被显示成某个业务动作。
  */
 export type WebActionPermissionV1 =
-  | Readonly<{ kind: "business"; capability: ModuleCapabilityV1 }>
+  | Readonly<{ kind: "business"; actions: readonly ActionV1[] }>
   | Readonly<{ kind: "system"; action: string }>;
 
 export type WebActionAvailabilityV1 =
@@ -20,7 +21,12 @@ export type WebActionAvailabilityV1 =
   /** 权限未知且业务目标不可用：完全不渲染，不用 disabled 透露目标存在。 */
   | Readonly<{ kind: "hidden" }>
   | Readonly<{ kind: "blocked"; reasons: readonly SafeReasonV1[] }>
-  | Readonly<{ kind: "unavailable"; reason: "route-missing" | "context-incomplete" }>;
+  | Readonly<{
+      kind: "unavailable";
+      reason: "route-missing" | "context-incomplete" | "business-unavailable";
+      /** 业务不可用的服务端原因码；与无权态分开呈现。 */
+      reasonCode?: string;
+    }>;
 
 export type ActionPermissionStateV1 = "unknown" | "allowed" | "denied" | "hidden";
 export type ActionRouteStateV1 = "unknown" | "available" | "missing";
@@ -73,14 +79,26 @@ export const invokeWebAction = (action: WebActionV1): boolean => {
 
 export const createWebAction = (input: WebActionV1): WebActionV1 => Object.freeze(input);
 
+/**
+ * 分支声明的全部动作：过渡期判权接缝，无权态据此说明所需动作。
+ * 分支不在表内时返回空数组，调用方按「未知分支」收口，不猜测动作。
+ */
+export const requiredActionsForBranch = (branch: string): readonly ActionV1[] =>
+  (MODULE_BRANCH_ACTION_V1 as Readonly<Record<string, readonly ActionV1[]>>)[branch] ?? [];
+
 export const permissionLabel = (permission: WebActionPermissionV1): string =>
-  permission.kind === "business" ? permission.capability : permission.action;
+  permission.kind === "business"
+    ? permission.actions.map((action) => ACTION_V1_DISPLAY_NAMES[action]).join("、")
+    : permission.action;
 
 export const actionDisabledReason = (availability: WebActionAvailabilityV1): string | undefined => {
   if (availability.kind === "forbidden")
     return `requires:${permissionLabel(availability.requiredPermission)}`;
   if (availability.kind === "blocked") return availability.reasons[0]?.code ?? "business-blocked";
-  if (availability.kind === "unavailable") return availability.reason;
+  if (availability.kind === "unavailable")
+    return availability.reasonCode === undefined
+      ? availability.reason
+      : `${availability.reason}:${availability.reasonCode}`;
   if (availability.kind === "checking") return "checking";
   return undefined;
 };
@@ -89,11 +107,13 @@ export const actionDisabledReason = (availability: WebActionAvailabilityV1): str
  * 业务读面返回的动作可用性到统一可用性的唯一映射。
  *
  * 服务端只给出"允许／拒绝／本域未就绪"三种事实；页面不另判一套，
- * 所需权限描述由调用方声明（业务能力位或系统管理动作）。
+ * 所需权限描述由调用方声明（业务动作或系统管理动作）。
+ * 业务不可用与无权分开呈现：前者给出服务端原因码，后者说明所需动作。
  */
 export const availabilityFromBusiness = (
   availability: "allowed" | "denied" | "business-unavailable" | "hidden" | null | undefined,
   requiredPermission: WebActionPermissionV1,
+  reasonCode?: string,
 ): WebActionAvailabilityV1 =>
   availability === "allowed"
     ? { kind: "allowed" }
@@ -101,4 +121,10 @@ export const availabilityFromBusiness = (
       ? { kind: "forbidden", requiredPermission }
       : availability === "hidden"
         ? { kind: "hidden" }
-        : { kind: "unavailable", reason: "context-incomplete" };
+        : availability === "business-unavailable"
+          ? {
+              kind: "unavailable",
+              reason: "business-unavailable",
+              ...(reasonCode === undefined ? {} : { reasonCode }),
+            }
+          : { kind: "unavailable", reason: "context-incomplete" };

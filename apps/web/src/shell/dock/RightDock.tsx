@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import type { ModuleCapabilityV1 } from "@riskflow/contracts/ports";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 
 import type { SafeHttpErrorV1 } from "../../api/errors.js";
 import { dockTabIndexForKey } from "../../shared/focus.js";
@@ -27,10 +27,10 @@ export type RightDockPropsV1 = Readonly<{
   initialPanel?: DockPanelV1 | undefined;
   todoContribution?: TodoContributionV1 | undefined;
   agentContribution?: AgentContributionV1 | undefined;
-  /** 当前工程入口能力；未就绪时为 undefined，表示资格未知而不是无权。 */
-  capabilities?: readonly ModuleCapabilityV1[] | undefined;
-  /** 入口能力读取的技术故障：已获准位置保留并给出重试，不解释为零事项。 */
-  capabilityFailure?: Readonly<{ error: SafeHttpErrorV1; retry: () => void }> | undefined;
+  /** 当前工程入口动作；未就绪时为 undefined，表示资格未知而不是无权。 */
+  actions?: readonly ActionV1[] | undefined;
+  /** 入口动作读取的技术故障：已获准位置保留并给出重试，不解释为零事项。 */
+  actionFailure?: Readonly<{ error: SafeHttpErrorV1; retry: () => void }> | undefined;
   onPanelChange?: ((panel: DockPanelV1) => void) | undefined;
 }>;
 
@@ -42,16 +42,17 @@ export type RightDockPropsV1 = Readonly<{
  * 只有两项都被当前工程确认拒绝时，停靠区才整体收起。
  */
 const DOCK_CONTRIBUTIONS_V1 = [
-  { id: "todo", requiredCapability: "review-todo.read" },
-  { id: "agent", requiredCapability: "agent-task.read" },
+  { id: "todo", requiredActions: ["read-audit-and-trace"] },
+  { id: "agent", requiredActions: ["read-project-business-facts"] },
 ] as const;
 
 export const dockContributionsV1 = (
-  capabilities: readonly ModuleCapabilityV1[] | undefined,
+  actions: readonly ActionV1[] | undefined,
 ): readonly DockTabV1[] =>
   DOCK_CONTRIBUTIONS_V1.filter(
     (contribution) =>
-      capabilities === undefined || capabilities.includes(contribution.requiredCapability),
+      actions === undefined ||
+      contribution.requiredActions.every((action) => actions.includes(action)),
   ).map((contribution) => contribution.id);
 
 const DOCK_TAB_LABEL_V1: Record<DockTabV1, string> = {
@@ -79,11 +80,11 @@ export const RightDock = ({
   initialPanel = "closed",
   todoContribution,
   agentContribution,
-  capabilities,
-  capabilityFailure,
+  actions,
+  actionFailure,
   onPanelChange,
 }: RightDockPropsV1): ReactNode => {
-  const contributions = dockContributionsV1(capabilities);
+  const contributions = dockContributionsV1(actions);
   const [localPanel, setPanel] = useState<DockPanelV1>(initialPanel);
   const panel = controlledPanel ?? localPanel;
   // 已确认被拒的位置不再出现在页签里；当前页签若因此消失则回到关闭态。
@@ -165,10 +166,10 @@ export const RightDock = ({
           >
             待办与助手工作停靠区
           </h2>
-          {capabilityFailure === undefined ? null : (
-            <p data-dock-state="capability-failed">
-              入口能力读取失败（{capabilityFailure.error.code}）
-              <button type="button" onClick={capabilityFailure.retry}>
+          {actionFailure === undefined ? null : (
+            <p data-dock-state="action-failed">
+              入口动作读取失败（{actionFailure.error.code}）
+              <button type="button" onClick={actionFailure.retry}>
                 重试
               </button>
             </p>

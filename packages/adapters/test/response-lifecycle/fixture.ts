@@ -27,11 +27,11 @@ import {
   type AssessmentBasisReleaseSetReaderV1,
 } from "@riskflow/core/scoring-rules";
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   SpatialScopeRefV1Schema,
   WarningResponseRecordCommandV1Schema,
   WarningResponseRecordResultV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContentArtifactRefV1,
   type EffectForecastRefV1,
   type ExecutionRecordRefV1,
@@ -198,7 +198,7 @@ export interface ResponseLifecyclePostgresFixtureV1 {
     readonly projectId: string;
     readonly actorId: string;
     readonly issuedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly payload: {
       readonly binding: VerifiedResponseWorkflowBindingV1;
       readonly forecastInputSnapshotRef: ResponseForecastInputSnapshotRefV1;
@@ -261,7 +261,7 @@ export interface ResponseLifecyclePostgresFixtureV1 {
   readAuthorization(
     invocationId: string,
     spatialScope?: "root" | "restricted",
-  ): Promise<AuthorizationContextV1>;
+  ): Promise<AuthorizationContextV2>;
   readDeviationFact(input: {
     readonly requestId: string;
     readonly deviationFactRef: {
@@ -269,7 +269,7 @@ export interface ResponseLifecyclePostgresFixtureV1 {
       readonly reference: { readonly entityId: string; readonly versionId: string };
     };
     readonly spatialScope?: "root" | "restricted";
-    readonly authorization?: AuthorizationContextV1;
+    readonly authorization?: AuthorizationContextV2;
   }): Promise<ResponseDeviationFactReadResultV1>;
 
   /** 执行后 C25 实际评估：真实冻结准备 + prepare + evaluate。 */
@@ -433,8 +433,8 @@ export const startResponseLifecycleFixture = async (
       readonly kind: "source-version";
       readonly reference: { readonly entityId: string; readonly versionId: string };
     }[];
-  }): Promise<AuthorizationContextV1> =>
-    AuthorizationContextV1Schema.parse(
+  }): Promise<AuthorizationContextV2> =>
+    AuthorizationContextV2Schema.parse(
       (
         await access.authorize({
           invocation: { kind: "human-session", sessionToken },
@@ -470,7 +470,7 @@ export const startResponseLifecycleFixture = async (
         actorId: managerId,
         issuedAt: C28_FIXTURE_TIME,
         authorization,
-        requiredCapability: "engineering-data.write",
+        requiredAction: "register-source-and-monitoring",
         artifactId: input.artifactId,
         artifactKind: "content",
         purposeCode: input.purposeCode,
@@ -678,7 +678,7 @@ export const startResponseLifecycleFixture = async (
               code: "AUTHORIZATION_DENIED",
               category: "authorization",
               retryable: false,
-              requiredCapability: "knowledge-modeling.read",
+              requiredActions: ["assemble-applicable-rule-set"],
               authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
               stageCode: "c28.basis-read",
               occurredAt: C28_FIXTURE_TIME,

@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ArtifactPutCommandV1Schema, type ArtifactStoreV1 } from "@riskflow/core/artifacts";
 import type {
   ApplicabilityMetadataSnapshotRefV1,
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   EngineeringDataCommandV1,
   ModuleBranchV1,
   MonitoringSnapshotRefV1,
@@ -337,7 +337,7 @@ describe("C32 PostgreSQL engineering data catalog adapter", () => {
     id: string,
     branch: ModuleBranchV1,
     sourceRefs?: readonly SourceVersionRefV1[],
-  ) => Promise<AuthorizationContextV1>;
+  ) => Promise<AuthorizationContextV2>;
 
   beforeAll(async () => {
     fixture = await startEngineeringContextSourceFixture({ now: () => new Date(now) });
@@ -496,7 +496,7 @@ describe("C32 PostgreSQL engineering data catalog adapter", () => {
           actorId: managerId,
           issuedAt: now,
           authorization: putAuth,
-          requiredCapability: "engineering-data.write",
+          requiredAction: "register-source-and-monitoring",
           artifactId: `c32-${id}`,
           artifactKind: "content",
           purposeCode: "engineering-data.register-source-delivery",
@@ -695,7 +695,7 @@ describe("C32 PostgreSQL engineering data catalog adapter", () => {
         actorId: managerId,
         issuedAt: now,
         authorization: sampleAuth,
-        requiredCapability: "engineering-data.write",
+        requiredAction: "register-source-and-monitoring",
         artifactId: "c32-samples",
         artifactKind: "content",
         purposeCode: "engineering-data.register-monitoring-batch",
@@ -1002,7 +1002,7 @@ describe("C32 PostgreSQL engineering data catalog adapter", () => {
             `c32-put-${id}`,
             "engineering-data.register-source-delivery",
           ),
-          requiredCapability: "engineering-data.write",
+          requiredAction: "register-source-and-monitoring",
           artifactId: `c32-${id}`,
           artifactKind: "content",
           purposeCode: "engineering-data.register-source-delivery",
@@ -1171,7 +1171,7 @@ describe("C32 PostgreSQL engineering data catalog adapter", () => {
           "engineering-data.register-monitoring-batch",
           [sourceVersionRef],
         ),
-        requiredCapability: "engineering-data.write",
+        requiredAction: "register-source-and-monitoring",
         artifactKind: "content",
         artifactId: "c32-dashboard-batch-artifact",
         purposeCode: "engineering-data.register-monitoring-batch",
@@ -1263,11 +1263,11 @@ describe("C32 PostgreSQL engineering data catalog adapter", () => {
       expect(result.error.code).toBe("AUTHORIZATION_DENIED");
       expect("data" in result).toBe(false);
     };
-    const noCapability: AuthorizationContextV1 = {
+    const noCapability: AuthorizationContextV2 = {
       ...sourceAuthorization,
-      grantedCapabilities: ["projection.query"],
+      grantedActions: ["register-source-and-monitoring"],
     };
-    const crossProject: AuthorizationContextV1 = {
+    const crossProject: AuthorizationContextV2 = {
       ...sourceAuthorization,
       projectId: "project-c32-other",
     };
@@ -1295,7 +1295,10 @@ describe("C32 PostgreSQL engineering data catalog adapter", () => {
         projectId,
         actorId: managerId,
         requestedAt: now,
-        authorization: { ...monitoringAuthorization, grantedCapabilities: ["projection.query"] },
+        authorization: {
+          ...monitoringAuthorization,
+          grantedActions: ["register-source-and-monitoring"],
+        },
       }),
     );
     expectDenied(

@@ -1,5 +1,5 @@
 // P-OV-01 风险态势总览（B 详情骨架 + KPI 横条网格形态）。
-// 数据 branch：projection.query（risk-overview 只读投影）；页面级能力位 projection.query
+// 数据 branch：projection.query（risk-overview 只读投影）；页面级所需动作 read-project-business-facts
 // （框架层门控，本组件不读 URL 审阅参数）。
 // KPI 计数、等级分布、矩阵落点、沉降趋势全部由 content/overview.ts 从既有域 fixture
 // 派生；矩阵用 RiskMatrixVersionChart + 版本化配置（RISK_MATRIX_CONFIG），无字面量矩阵。

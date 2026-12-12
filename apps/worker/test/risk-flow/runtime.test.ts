@@ -20,12 +20,12 @@ import type { ArtifactStorePolicyV1 } from "@riskflow/core/artifacts";
 import {
   AgentTaskRefV1Schema,
   AgentTaskResultRefV1Schema,
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   ModuleErrorV1Schema,
   ReviewDecisionRefV1Schema,
   type AgentTaskRefV1,
   type AgentTaskResultRefV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContractReferenceV1,
   type HumanDecisionProofPortV1,
   type HumanDecisionProofQueryV1,
@@ -46,6 +46,7 @@ import {
   RiskFlowGraphStateV1Schema,
   type IdentificationGraphStateV1,
 } from "@riskflow/contracts/workflows";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import type {
   IdentificationGraphRunOutcomeV1,
   IdentificationGraphResumeCommandV1,
@@ -186,21 +187,21 @@ const ARTIFACT_POLICY: ArtifactStorePolicyV1 = {
 };
 
 const authorizationFor = (
-  capability: string,
+  action: ActionV1,
   scopes: readonly {
     readonly kind: "spatial-scope";
     readonly reference: { readonly entityId: string; readonly versionId: string };
   }[],
-): AuthorizationContextV1 =>
-  AuthorizationContextV1Schema.parse({
-    schemaVersion: "1",
+): AuthorizationContextV2 =>
+  AuthorizationContextV2Schema.parse({
+    schemaVersion: "2",
     authorizationContextRef: {
       kind: "authorization-context",
-      reference: { entityId: `authorization:${capability}`, versionId: "v1" },
+      reference: { entityId: `authorization:${action}`, versionId: "v1" },
     },
     actorId: ACTOR_ID,
     projectId: PROJECT_ID,
-    grantedCapabilities: [capability],
+    grantedActions: [action],
     spatialScopeRefs: [...scopes],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: { entityId: "authorization-policy", versionId: "v1" },
@@ -208,16 +209,16 @@ const authorizationFor = (
     invocation: { kind: "human" },
   });
 
-/** 分支 → 能力（`MODULE_BRANCH_CAPABILITY_V1` 的逆映射）：复验替身按请求分支回填能力。 */
-const CAPABILITY_BY_BRANCH: Readonly<Record<string, string>> = {
-  "workflow.start-run": "workflow.start",
-  "workflow.resume-run": "workflow.resume",
-  "workflow.cancel-run": "workflow.cancel",
-  "projection.query": "projection.query",
+/** 分支 → 动作（`MODULE_BRANCH_ACTION_V1` 的逆映射）：复验替身按请求分支回填动作。 */
+const ACTIONS_BY_BRANCH: Readonly<Record<string, readonly ActionV1[]>> = {
+  "workflow.start-run": ["start-assessment"],
+  "workflow.resume-run": ["manage-assistant-task"],
+  "workflow.cancel-run": ["manage-assistant-task"],
+  "projection.query": ["read-project-business-facts"],
 };
 
 /** C05 复验替身（适配器侧）：只按签发身份放行，撤销后一律拒绝，并记录每次复验请求。 */
-const createAccessStub = (authorization: AuthorizationContextV1) => {
+const createAccessStub = (authorization: AuthorizationContextV2) => {
   const calls: { readonly invocationId: string; readonly branch: ModuleBranchV1 }[] = [];
   let revoked = false;
   const port: Pick<LocalIdentityAccessV1, "verify"> = {
@@ -234,12 +235,12 @@ const createAccessStub = (authorization: AuthorizationContextV1) => {
             reference: { entityId: "access-diagnostic", versionId: "1" },
           },
           contextRefs: [],
-          requiredCapability: "workflow.start",
+          requiredActions: ["start-assessment"],
           authorizationPolicyRef: { entityId: "authorization-policy", versionId: "v1" },
         });
       }
-      const capability = CAPABILITY_BY_BRANCH[input.branch];
-      if (capability === undefined) {
+      const actions = ACTIONS_BY_BRANCH[input.branch];
+      if (actions === undefined) {
         throw new AccessServiceError({
           code: "AUTHORIZATION_DENIED",
           retryable: false,
@@ -250,14 +251,14 @@ const createAccessStub = (authorization: AuthorizationContextV1) => {
             reference: { entityId: "access-diagnostic", versionId: "1" },
           },
           contextRefs: [],
-          requiredCapability: "workflow.start",
+          requiredActions: ["start-assessment"],
           authorizationPolicyRef: { entityId: "authorization-policy", versionId: "v1" },
         });
       }
       return {
-        context: AuthorizationContextV1Schema.parse({
+        context: AuthorizationContextV2Schema.parse({
           ...authorization,
-          grantedCapabilities: [capability],
+          grantedActions: [...actions],
           authorizationContextRef: input.authorizationContextRef,
         }),
       } as Awaited<ReturnType<LocalIdentityAccessV1["verify"]>>;
@@ -276,7 +277,7 @@ const createAccessStub = (authorization: AuthorizationContextV1) => {
 const createRuntimeAuthorizationStub = () => {
   let revoked = false;
   const port = {
-    verifyCurrent: async (input: { readonly authorization: AuthorizationContextV1 }) =>
+    verifyCurrent: async (input: { readonly authorization: AuthorizationContextV2 }) =>
       revoked ? undefined : input.authorization,
   };
   return {
@@ -311,7 +312,7 @@ const createIdentificationRuntimeStub = (options: {
     readonly runRef: WorkflowRunRefV1;
     readonly threadId: string;
     readonly triggerReasonCode: string;
-    readonly authorizationContextRef: AuthorizationContextV1["authorizationContextRef"];
+    readonly authorizationContextRef: AuthorizationContextV2["authorizationContextRef"];
     readonly preparationSnapshotRef: IdentificationGraphStartCommandV1["preparationSnapshotRef"];
     readonly status: "running" | "waiting" | "retryable-failure";
     readonly waiting?: WaitingRefV1;
@@ -687,7 +688,7 @@ const startHarness = async (
   const transactionUnit = createPostgresTransactionUnit(postgres.app);
   const rootDirectory = await mkdtemp(join(tmpdir(), "riskflow-c30-risk-flow-"));
   const authorization = authorizationFor(
-    "workflow.start",
+    "start-assessment",
     options.authorizationScopes ?? [SPACE_A, SPACE_B],
   );
   const access = createAccessStub(authorization);
@@ -799,7 +800,7 @@ const startHarness = async (
 const readLatestState = async (
   harness: RiskFlowHarnessV1,
   runRef: WorkflowRunRefV1,
-  capability: string,
+  action: ActionV1,
 ): Promise<WorkflowGraphRunStateV1 | undefined> =>
   (
     await harness.adapter.registrationStore.readLatestRunState({
@@ -808,7 +809,7 @@ const readLatestState = async (
       actorId: ACTOR_ID,
       requestedAt: TIMESTAMP,
       invocationId: "risk-flow-cursor-read",
-      authorization: authorizationFor(capability, [SPACE_A, SPACE_B]),
+      authorization: authorizationFor(action, [SPACE_A, SPACE_B]),
     })
   )?.state;
 
@@ -818,7 +819,7 @@ const startCommandFor = (input: {
   readonly entryMode?: WorkflowEntryModeV1;
   readonly frozenRefs: readonly ContractReferenceV1[];
   readonly pairing: readonly RiskFlowAssessmentPairingV1[];
-  readonly capability?: string;
+  readonly action?: ActionV1;
   readonly primaryRiskRef?: ContractReferenceV1;
 }): RiskFlowStartCommandV1 => {
   const entryMode: WorkflowEntryModeV1 = input.entryMode ?? "identify-and-assess";
@@ -829,7 +830,7 @@ const startCommandFor = (input: {
   return {
     projectId: PROJECT_ID,
     actorId: ACTOR_ID,
-    authorization: authorizationFor(input.capability ?? "workflow.start", [SPACE_A, SPACE_B]),
+    authorization: authorizationFor(input.action ?? "start-assessment", [SPACE_A, SPACE_B]),
     commandId: `c30-start:${input.runKey}`,
     idempotencyKey: `c30-start:${input.runKey}`,
     issuedAt: TIMESTAMP,
@@ -951,7 +952,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
     const runStates = rows.filter((row) => row.resultKind === "run-state");
     const runState = runStates.at(-1);
     if (runState === undefined) return undefined;
-    return await readLatestState(harness, runRef, "workflow.start");
+    return await readLatestState(harness, runRef, "start-assessment");
   };
   const runStateIds = (rows: readonly WorkflowGraphResultRowV1[]): readonly string[] =>
     rows
@@ -978,7 +979,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
       commandId: "compilation-dispatch",
       idempotencyKey: "compilation-dispatch",
       issuedAt: TIMESTAMP,
-      authorization: authorizationFor("workflow.start", [SPACE_A, SPACE_B]),
+      authorization: authorizationFor("start-assessment", [SPACE_A, SPACE_B]),
       payload: {
         entryMode: "project-rule-compilation",
         graphVersion: GRAPH_VERSION,
@@ -1046,7 +1047,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
     harness.riskFlowRuntime.applyIdentificationPreparation({
       projectId: PROJECT_ID,
       actorId: ACTOR_ID,
-      authorization: authorizationFor("workflow.resume", [SPACE_A, SPACE_B]),
+      authorization: authorizationFor("manage-assistant-task", [SPACE_A, SPACE_B]),
       commandId: `c30-inputs-ready:${runRef.reference.entityId}`,
       // 该上下文按恢复分支签发：事件推进恢复必须带上同一个分支，子运行才复验得通。
       authorizationBranch: "workflow.resume-run",
@@ -1160,7 +1161,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
             projectId: PROJECT_ID,
             actorId: ACTOR_ID,
             requestedAt: TIMESTAMP,
-            authorization: authorizationFor("projection.query", [SPACE_A, SPACE_B]),
+            authorization: authorizationFor("read-project-business-facts", [SPACE_A, SPACE_B]),
             workflowRunRef: run.runRef,
           });
           if (result.kind !== "succeeded") throw new Error(result.error.code);
@@ -1335,7 +1336,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
       const result = await harness.riskFlowRuntime.resume({
         projectId: run.projectId,
         actorId: run.actorId,
-        authorization: authorizationFor("workflow.resume", [SPACE_A, SPACE_B]),
+        authorization: authorizationFor("manage-assistant-task", [SPACE_A, SPACE_B]),
         commandId: "business-preparation-resume",
         idempotencyKey: "business-preparation-resume",
         issuedAt: TIMESTAMP,
@@ -1864,7 +1865,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
             actorId: ACTOR_ID,
             requestedAt: TIMESTAMP,
             invocationId: `c30-body-read:${PROJECT_ID}:${resultRow.runResultRef.reference.entityId}`,
-            authorization: authorizationFor("workflow.start", [SPACE_A, SPACE_B]),
+            authorization: authorizationFor("start-assessment", [SPACE_A, SPACE_B]),
           });
     expect(runResultBody?.bodyKind).toBe("run-result");
     expect(
@@ -1962,7 +1963,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
         kind: "route-decision",
         reference: { entityId: "coverage", versionId: "v1" },
       },
-      authorizationContextRef: authorizationFor("workflow.resume", [SPACE_A, SPACE_B])
+      authorizationContextRef: authorizationFor("manage-assistant-task", [SPACE_A, SPACE_B])
         .authorizationContextRef,
       auditTrailRef: {
         kind: "audit-trail",
@@ -2006,7 +2007,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
     projectId: PROJECT_ID,
     actorId: ACTOR_ID,
     issuedAt: TIMESTAMP,
-    authorization: authorizationFor("workflow.resume", [SPACE_A, SPACE_B]),
+    authorization: authorizationFor("manage-assistant-task", [SPACE_A, SPACE_B]),
     payload: {
       workflowRunRef: runRef,
       expectedStateVersion: stateVersion,
@@ -2126,7 +2127,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
       spatialScopeRefs: [SPACE_A, SPACE_B],
       sourceVersionRefs: [SOURCE_VERSION_REF],
     });
-    const after = await readLatestState(harness, run.runRef, "workflow.resume");
+    const after = await readLatestState(harness, run.runRef, "manage-assistant-task");
     expect(after?.graphVersion).toEqual(GRAPH_VERSION);
     const rowsAfter = await rowsOf(run.runRef);
     expect(
@@ -2231,7 +2232,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
     const applied = await harness.riskFlowRuntime.applyIdentificationPreparation({
       projectId: PROJECT_ID,
       actorId: ACTOR_ID,
-      authorization: authorizationFor("workflow.resume", [SPACE_A, SPACE_B]),
+      authorization: authorizationFor("manage-assistant-task", [SPACE_A, SPACE_B]),
       commandId: `c30-inputs-ready:${run.runRef.reference.entityId}`,
       authorizationBranch: "workflow.resume-run",
       idempotencyKey: `c30-inputs-ready:${run.runRef.reference.entityId}`,
@@ -2253,7 +2254,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
     const replayed = await harness.riskFlowRuntime.applyIdentificationPreparation({
       projectId: PROJECT_ID,
       actorId: ACTOR_ID,
-      authorization: authorizationFor("workflow.resume", [SPACE_A, SPACE_B]),
+      authorization: authorizationFor("manage-assistant-task", [SPACE_A, SPACE_B]),
       commandId: `c30-inputs-ready:${run.runRef.reference.entityId}`,
       authorizationBranch: "workflow.resume-run",
       idempotencyKey: `c30-inputs-ready:${run.runRef.reference.entityId}`,
@@ -2299,14 +2300,14 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
     harness.identification.setReviewWaiting(undefined);
     const started = await harness.riskFlowRuntime.start(run);
     expect(started.status).toBe("waiting");
-    const cursorBefore = await readLatestState(harness, run.runRef, "workflow.resume");
+    const cursorBefore = await readLatestState(harness, run.runRef, "manage-assistant-task");
     expect(cursorBefore).toBeDefined();
 
     // 检查点被写到业务从未登记的位置（`result-summary`），业务侧仍停在识别等待：虚指检查点。
     const forged: WorkflowGraphRunContextV1 = {
       projectId: PROJECT_ID,
       actorId: ACTOR_ID,
-      authorization: authorizationFor("workflow.resume", [SPACE_A, SPACE_B]),
+      authorization: authorizationFor("manage-assistant-task", [SPACE_A, SPACE_B]),
       commandId: "c30-forge-checkpoint",
       idempotencyKey: "c30-forge-checkpoint",
       issuedAt: TIMESTAMP,
@@ -2350,7 +2351,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
       harness.riskFlowRuntime.resume({
         projectId: PROJECT_ID,
         actorId: ACTOR_ID,
-        authorization: authorizationFor("workflow.resume", [SPACE_A, SPACE_B]),
+        authorization: authorizationFor("manage-assistant-task", [SPACE_A, SPACE_B]),
         commandId: "c30-resume-checkpoint-fake",
         idempotencyKey: "c30-resume-checkpoint-fake",
         issuedAt: TIMESTAMP,
@@ -2399,11 +2400,11 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
     const rowsBefore = await rowsOf(run.runRef);
     const linksBefore = await linksOf(run.runRef);
     const identificationStarts = harness.identification.commands.length;
-    const cursor = await readLatestState(harness, run.runRef, "workflow.cancel");
+    const cursor = await readLatestState(harness, run.runRef, "manage-assistant-task");
     const cancelled = await harness.riskFlowRuntime.cancel({
       projectId: PROJECT_ID,
       actorId: ACTOR_ID,
-      authorization: authorizationFor("workflow.cancel", [SPACE_A, SPACE_B]),
+      authorization: authorizationFor("manage-assistant-task", [SPACE_A, SPACE_B]),
       commandId: "c30-cancel:partial",
       idempotencyKey: "c30-cancel:partial",
       issuedAt: TIMESTAMP,
@@ -2441,7 +2442,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
     const replayed = await harness.riskFlowRuntime.applyIdentificationPreparation({
       projectId: PROJECT_ID,
       actorId: ACTOR_ID,
-      authorization: authorizationFor("workflow.resume", [SPACE_A, SPACE_B]),
+      authorization: authorizationFor("manage-assistant-task", [SPACE_A, SPACE_B]),
       commandId: "c30-inputs-ready-after-cancel",
       authorizationBranch: "workflow.resume-run",
       idempotencyKey: "c30-inputs-ready-after-cancel",
@@ -2476,7 +2477,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
     expect(started.status).toBe("waiting");
     const rowsBefore = await rowsOf(run.runRef);
     const auditBefore = await auditCount();
-    const cursor = await readLatestState(harness, run.runRef, "workflow.resume");
+    const cursor = await readLatestState(harness, run.runRef, "manage-assistant-task");
 
     // 权限失败：撤销后拒绝，且明确不可重试。
     harness.runtimeAuthorization.revoke();
@@ -2487,7 +2488,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
       projectId: PROJECT_ID,
       actorId: ACTOR_ID,
       issuedAt: TIMESTAMP,
-      authorization: authorizationFor("workflow.resume", [SPACE_A, SPACE_B]),
+      authorization: authorizationFor("manage-assistant-task", [SPACE_A, SPACE_B]),
       payload: {
         workflowRunRef: run.runRef,
         expectedStateVersion: cursor?.runVersionId ?? "",
@@ -2522,7 +2523,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
       harness.riskFlowRuntime.resume({
         projectId: PROJECT_ID,
         actorId: ACTOR_ID,
-        authorization: authorizationFor("workflow.resume", [SPACE_A, SPACE_B]),
+        authorization: authorizationFor("manage-assistant-task", [SPACE_A, SPACE_B]),
         commandId: "c30-resume-stale",
         idempotencyKey: "c30-resume-stale",
         issuedAt: TIMESTAMP,
@@ -2550,7 +2551,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
       projectId: PROJECT_ID,
       actorId: ACTOR_ID,
       issuedAt: TIMESTAMP,
-      authorization: authorizationFor("workflow.start", [SPACE_A, SPACE_B]),
+      authorization: authorizationFor("start-assessment", [SPACE_A, SPACE_B]),
       payload: {
         entryMode: "identify-and-assess",
         executionBatchId: "batch-a",
@@ -2607,7 +2608,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
       await expect(applyPreparation(run.runRef)).resolves.toMatchObject({
         status: "retryable-failure",
       });
-      const failed = await readLatestState(harness, run.runRef, "workflow.resume");
+      const failed = await readLatestState(harness, run.runRef, "manage-assistant-task");
       expect(failed?.status).toBe("retryable-failure");
       const command = publicResumeCommandFor({
         runRef: run.runRef,
@@ -2710,7 +2711,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
         await harness.riskFlowRuntime.start(run);
         const failed = await applyPreparation(run.runRef);
         expect(failed.status).toBe("retryable-failure");
-        const failedState = await readLatestState(harness, run.runRef, "workflow.resume");
+        const failedState = await readLatestState(harness, run.runRef, "manage-assistant-task");
         harness.identification.setAcceptedRiskRecordRefs(risks);
         if (interleaved) {
           const originalResume = harness.identification.runtime.resume;
@@ -2726,7 +2727,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
                 .applyAcceptedRisk({
                   projectId: PROJECT_ID,
                   actorId: ACTOR_ID,
-                  authorization: authorizationFor("workflow.resume", [SPACE_A, SPACE_B]),
+                  authorization: authorizationFor("manage-assistant-task", [SPACE_A, SPACE_B]),
                   authorizationBranch: "workflow.resume-run",
                   commandId: `ip12-risk-event:${ref.reference.entityId}`,
                   idempotencyKey: `ip12-risk-event:${ref.reference.entityId}`,
@@ -2755,7 +2756,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
           },
         });
         const outcome = await harness.riskFlowRuntime.workflowPort.resumeRun(command);
-        const latest = await readLatestState(harness, run.runRef, "workflow.resume");
+        const latest = await readLatestState(harness, run.runRef, "manage-assistant-task");
         expect(latest, JSON.stringify(outcome)).toMatchObject({
           stage: "assessment",
           status: "waiting",
@@ -2803,7 +2804,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
       try {
         await harness.riskFlowRuntime.start(run);
         const failed = await applyPreparation(run.runRef);
-        const failedState = await readLatestState(harness, run.runRef, "workflow.resume");
+        const failedState = await readLatestState(harness, run.runRef, "manage-assistant-task");
         const rowsBefore = await rowsOf(run.runRef);
         if (fault === "receipt") {
           vi.spyOn(harness.ports.transactionUnit, "execute").mockRejectedValueOnce(
@@ -2848,7 +2849,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
             retryable: fault === "connection",
           },
         });
-        const latest = await readLatestState(harness, run.runRef, "workflow.resume");
+        const latest = await readLatestState(harness, run.runRef, "manage-assistant-task");
         expect(latest?.status).toBe("retryable-failure");
         if (fault !== "connection") {
           expect(await rowsOf(run.runRef)).toEqual(rowsBefore);
@@ -2870,9 +2871,9 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
             }),
           );
           expect(recovered.kind).toBe("succeeded");
-          expect((await readLatestState(harness, run.runRef, "workflow.resume"))?.status).toBe(
-            "completed",
-          );
+          expect(
+            (await readLatestState(harness, run.runRef, "manage-assistant-task"))?.status,
+          ).toBe("completed");
         }
       } finally {
         vi.restoreAllMocks();
@@ -2949,7 +2950,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
         }),
       );
       expect(outcome.kind).toBe("failed");
-      const state = await readLatestState(harness, run.runRef, "workflow.resume");
+      const state = await readLatestState(harness, run.runRef, "manage-assistant-task");
       expect(state?.status).toBe(retryable ? "retryable-failure" : "terminal-failure");
       expect(state?.lastErrorRef?.reference.entityId).toContain("child-stable-failure");
       expect(harness.assessment.commands).toHaveLength(assessmentBefore);
@@ -2999,9 +3000,9 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
           "failed",
         );
         expect(harness.identification.resumes).toHaveLength(0);
-        expect((await readLatestState(harness, run.runRef, "workflow.resume"))?.runVersionId).toBe(
-          stateVersion,
-        );
+        expect(
+          (await readLatestState(harness, run.runRef, "manage-assistant-task"))?.runVersionId,
+        ).toBe(stateVersion);
       }
 
       if (failOnce) {
@@ -3016,7 +3017,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
         } finally {
           harness.identification.runtime.resume = resumeChild;
         }
-        const failed = await readLatestState(harness, run.runRef, "workflow.resume");
+        const failed = await readLatestState(harness, run.runRef, "manage-assistant-task");
         expect(failed?.status).toBe("retryable-failure");
         expect(harness.identification.resumes).toHaveLength(0);
         command = publicResumeCommandFor({
@@ -3048,7 +3049,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
         authorization: command.authorization,
       });
       // 转交后父可观察状态按真实子结果收口：本替身恢复为运行中且无已验收风险。
-      const state = await readLatestState(harness, run.runRef, "workflow.resume");
+      const state = await readLatestState(harness, run.runRef, "manage-assistant-task");
       expect(state?.status).toBe("completed");
       expect(state?.identificationRunRef).toEqual(childStart.state.runRef);
       expect(state?.lastWaitingRef).toBeUndefined();
@@ -3188,7 +3189,7 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
       authorizationBranch: "workflow.resume-run",
       authorization: command.authorization,
     });
-    const state = await readLatestState(harness, run.runRef, "workflow.resume");
+    const state = await readLatestState(harness, run.runRef, "manage-assistant-task");
     expect(state?.status).toBe("completed");
     expect(state?.identificationRunRef).toEqual(childStart.state.runRef);
   }, 120_000);
@@ -3207,7 +3208,7 @@ const publicResumeCommandFor = (input: {
   projectId: PROJECT_ID,
   actorId: ACTOR_ID,
   issuedAt: TIMESTAMP,
-  authorization: authorizationFor("workflow.resume", [SPACE_A, SPACE_B]),
+  authorization: authorizationFor("manage-assistant-task", [SPACE_A, SPACE_B]),
   payload: {
     workflowRunRef: input.runRef,
     expectedStateVersion: input.stateVersion,
@@ -3279,14 +3280,14 @@ describe("C30 父运行图运行时（检查点写入失败后恢复对账）", 
     await expect(harness.riskFlowRuntime.start(run)).rejects.toMatchObject({
       error: { code: "CHECKPOINT_INCONSISTENT", retryable: false },
     });
-    const cursor = await readLatestState(harness, run.runRef, "workflow.resume");
+    const cursor = await readLatestState(harness, run.runRef, "manage-assistant-task");
     expect(cursor?.stage).toBe("identification");
     checkpointOptions.checkpointStageResultsUsable = true;
     try {
       const recovered = await harness.riskFlowRuntime.resume({
         projectId: PROJECT_ID,
         actorId: ACTOR_ID,
-        authorization: authorizationFor("workflow.resume", [SPACE_A, SPACE_B]),
+        authorization: authorizationFor("manage-assistant-task", [SPACE_A, SPACE_B]),
         commandId: "c30-recover-committed-prepare",
         idempotencyKey: "c30-recover-committed-prepare",
         issuedAt: TIMESTAMP,
@@ -3404,7 +3405,7 @@ describe("C30 人工决定等待门（唯一已授权空间）", () => {
       projectId: PROJECT_ID,
       actorId: ACTOR_ID,
       issuedAt: TIMESTAMP,
-      authorization: authorizationFor("workflow.start", [SPACE_A]),
+      authorization: authorizationFor("start-assessment", [SPACE_A]),
       payload: entry.payload,
     };
     /** 命令身份绑定审计：只按命令身份查，不按运行分区（绑定早于任何图登记）。 */
@@ -3451,7 +3452,7 @@ describe("C30 人工决定等待门（唯一已授权空间）", () => {
       projectId: PROJECT_ID,
       actorId: ACTOR_ID,
       issuedAt: TIMESTAMP,
-      authorization: authorizationFor("workflow.start", [SPACE_A]),
+      authorization: authorizationFor("start-assessment", [SPACE_A]),
       payload: entry.payload,
     };
     const started = await harness.riskFlowRuntime.workflowPort.startRun(command);
@@ -3490,7 +3491,7 @@ describe("C30 人工决定等待门（唯一已授权空间）", () => {
             waitingRow.waitingRef.routeDecisionRef.reference.versionId,
       ),
     ).toBe(true);
-    const state = await readLatestState(harness, entry.runRef, "workflow.start");
+    const state = await readLatestState(harness, entry.runRef, "start-assessment");
     expect(state?.status).toBe("waiting");
     expect(state?.stage).toBe("assessment");
 
@@ -3515,14 +3516,14 @@ describe("C30 人工决定等待门（唯一已授权空间）", () => {
       projectId: PROJECT_ID,
       actorId: ACTOR_ID,
       issuedAt: TIMESTAMP,
-      authorization: authorizationFor("workflow.start", [SPACE_A]),
+      authorization: authorizationFor("start-assessment", [SPACE_A]),
       payload: entry.payload,
     });
     if (started.kind !== "waiting" || started.workflowRunRef === undefined) {
       throw new TypeError("waiting mode must return the registered run reference");
     }
     const runRef = started.workflowRunRef;
-    const cursor = await readLatestState(harness, runRef, "workflow.resume");
+    const cursor = await readLatestState(harness, runRef, "manage-assistant-task");
     expect(cursor?.status).toBe("waiting");
     const rowsBefore = await rowsOf(runRef);
     const auditBefore = await auditCount();
@@ -3555,7 +3556,7 @@ describe("C30 人工决定等待门（唯一已授权空间）", () => {
         projectId: PROJECT_ID,
         actorId: ACTOR_ID,
         issuedAt: TIMESTAMP,
-        authorization: authorizationFor("workflow.resume", [SPACE_A]),
+        authorization: authorizationFor("manage-assistant-task", [SPACE_A]),
         payload: {
           workflowRunRef: runRef,
           expectedStateVersion: cursor?.runVersionId ?? "",
@@ -3576,7 +3577,9 @@ describe("C30 人工决定等待门（唯一已授权空间）", () => {
       ),
     ).toEqual(rowsBefore.map((row) => `${row.resultKind}/${row.resultId}/${row.resultVersionId}`));
     expect(await auditCount()).toBe(auditBefore);
-    expect((await readLatestState(harness, runRef, "workflow.resume"))?.status).toBe("waiting");
+    expect((await readLatestState(harness, runRef, "manage-assistant-task"))?.status).toBe(
+      "waiting",
+    );
   }, 120_000);
 
   it("C41/S2 人工采纳证明核对通过后恢复等待运行并建立唯一评估子运行", async () => {
@@ -3601,7 +3604,7 @@ describe("C30 人工决定等待门（唯一已授权空间）", () => {
       projectId: PROJECT_ID,
       actorId: ACTOR_ID,
       issuedAt: TIMESTAMP,
-      authorization: authorizationFor("workflow.start", [SPACE_A]),
+      authorization: authorizationFor("start-assessment", [SPACE_A]),
       payload: entry.payload,
     });
     if (started.kind !== "waiting" || started.workflowRunRef === undefined) {
@@ -3615,7 +3618,7 @@ describe("C30 人工决定等待门（唯一已授权空间）", () => {
       throw new TypeError("waiting row must carry the human decision reference");
     }
     const decisionRef = waitingRow.waitingRef.routeDecisionRef;
-    const cursor = await readLatestState(harness, runRef, "workflow.resume");
+    const cursor = await readLatestState(harness, runRef, "manage-assistant-task");
     expect(cursor?.status).toBe("waiting");
 
     const resumed = await harness.riskFlowRuntime.workflowPort.resumeRun({
@@ -3625,7 +3628,7 @@ describe("C30 人工决定等待门（唯一已授权空间）", () => {
       projectId: PROJECT_ID,
       actorId: ACTOR_ID,
       issuedAt: TIMESTAMP,
-      authorization: authorizationFor("workflow.resume", [SPACE_A]),
+      authorization: authorizationFor("manage-assistant-task", [SPACE_A]),
       payload: {
         workflowRunRef: runRef,
         expectedStateVersion: cursor?.runVersionId ?? "",
@@ -3662,7 +3665,7 @@ describe("C30 人工决定等待门（唯一已授权空间）", () => {
           row.resultKind === "route-decision" && row.routeKind === "human-decision-committed",
       ),
     ).toHaveLength(1);
-    const awaiting = await readLatestState(harness, runRef, "workflow.resume");
+    const awaiting = await readLatestState(harness, runRef, "manage-assistant-task");
     expect(awaiting?.lastWaitingRef).toEqual(preparationWaiting);
     const original = harness.assessment.runtime.resume;
     const childResume = vi.fn(async (command) => ({
@@ -3709,7 +3712,7 @@ describe("C30 人工决定等待门（唯一已授权空间）", () => {
         projectId: PROJECT_ID,
         actorId: ACTOR_ID,
         issuedAt: TIMESTAMP,
-        authorization: authorizationFor("workflow.start", [SPACE_A]),
+        authorization: authorizationFor("start-assessment", [SPACE_A]),
         payload: entry.payload,
       });
       if (started.kind !== "waiting" || started.workflowRunRef === undefined) {
@@ -3722,7 +3725,7 @@ describe("C30 人工决定等待门（唯一已授权空间）", () => {
       if (waitingRow?.waitingRef?.kind !== "human-decision") {
         throw new TypeError("waiting row must carry the human decision reference");
       }
-      const cursor = await readLatestState(harness, runRef, "workflow.resume");
+      const cursor = await readLatestState(harness, runRef, "manage-assistant-task");
       const rowsBefore = await rowsOf(runRef);
       harness.humanDecisionProof.setMode(mode);
 
@@ -3733,7 +3736,7 @@ describe("C30 人工决定等待门（唯一已授权空间）", () => {
         projectId: PROJECT_ID,
         actorId: ACTOR_ID,
         issuedAt: TIMESTAMP,
-        authorization: authorizationFor("workflow.resume", [SPACE_A]),
+        authorization: authorizationFor("manage-assistant-task", [SPACE_A]),
         payload: {
           workflowRunRef: runRef,
           expectedStateVersion: cursor?.runVersionId ?? "",
@@ -3756,7 +3759,9 @@ describe("C30 人工决定等待门（唯一已授权空间）", () => {
         rowsBefore.map((row) => `${row.resultKind}/${row.resultId}/${row.resultVersionId}`),
       );
       expect(rowsAfter.filter((row) => row.routeKind === "human-decision-committed")).toEqual([]);
-      expect((await readLatestState(harness, runRef, "workflow.resume"))?.status).toBe("waiting");
+      expect((await readLatestState(harness, runRef, "manage-assistant-task"))?.status).toBe(
+        "waiting",
+      );
     }
     harness.humanDecisionProof.setMode("adopted");
   }, 300_000);
@@ -3772,7 +3777,7 @@ describe("C30 人工决定等待门（唯一已授权空间）", () => {
       projectId: PROJECT_ID,
       actorId: ACTOR_ID,
       issuedAt: TIMESTAMP,
-      authorization: authorizationFor("workflow.start", [SPACE_A]),
+      authorization: authorizationFor("start-assessment", [SPACE_A]),
       payload: entry.payload,
     });
     expect(started.kind).not.toBe("failed");
@@ -3791,7 +3796,7 @@ describe("C30 人工决定等待门（唯一已授权空间）", () => {
       projectId: PROJECT_ID,
       actorId: ACTOR_ID,
       issuedAt: TIMESTAMP,
-      authorization: authorizationFor("workflow.start", [SPACE_A, SPACE_B]),
+      authorization: authorizationFor("start-assessment", [SPACE_A, SPACE_B]),
       payload: ambiguous.payload,
     });
     expect(denied).toMatchObject({
@@ -3882,7 +3887,7 @@ describe("C30 风险验收入口（写路由前的精确子运行与取消态核
     const applied = await harness.riskFlowRuntime.applyIdentificationPreparation({
       projectId: PROJECT_ID,
       actorId: ACTOR_ID,
-      authorization: authorizationFor("workflow.resume", [SPACE_A, SPACE_B]),
+      authorization: authorizationFor("manage-assistant-task", [SPACE_A, SPACE_B]),
       commandId: `c30-inputs-ready:${input.runKey}`,
       authorizationBranch: "workflow.resume-run",
       idempotencyKey: `c30-inputs-ready:${input.runKey}`,
@@ -3891,7 +3896,7 @@ describe("C30 风险验收入口（写路由前的精确子运行与取消态核
       identificationPreparationSnapshotRef: PREPARATION_REF,
     });
     expect(applied.status).toBe("waiting");
-    const state = await readLatestState(harness, run.runRef, "workflow.resume");
+    const state = await readLatestState(harness, run.runRef, "manage-assistant-task");
     expect(state?.identificationRunRef).toBeDefined();
     return { run, identificationRunRef: state?.identificationRunRef as WorkflowRunRefV1 };
   };
@@ -3905,7 +3910,7 @@ describe("C30 风险验收入口（写路由前的精确子运行与取消态核
     await harness.riskFlowRuntime.applyAcceptedRisk({
       projectId: PROJECT_ID,
       actorId: ACTOR_ID,
-      authorization: authorizationFor("workflow.resume", [SPACE_A, SPACE_B]),
+      authorization: authorizationFor("manage-assistant-task", [SPACE_A, SPACE_B]),
       commandId: `c30-accepted:${input.commandKey}`,
       authorizationBranch: "workflow.resume-run",
       idempotencyKey: `c30-accepted:${input.commandKey}`,
@@ -3996,7 +4001,7 @@ describe("C30 风险验收入口（写路由前的精确子运行与取消态核
       new Set(harness.assessment.commands.map((command) => command.runRef.reference.entityId)),
     ).toEqual(childRunIds);
     expect(
-      (await readLatestState(harness, run.runRef, "workflow.resume"))?.acceptedRiskRecordRefs,
+      (await readLatestState(harness, run.runRef, "manage-assistant-task"))?.acceptedRiskRecordRefs,
     ).toEqual([riskA]);
   }, 120_000);
 
@@ -4007,11 +4012,11 @@ describe("C30 风险验收入口（写路由前的精确子运行与取消态核
       riskRecordRef: riskA,
     });
     harness.identification.setAcceptedRiskRecordRefs([riskA]);
-    const cursor = await readLatestState(harness, run.runRef, "workflow.cancel");
+    const cursor = await readLatestState(harness, run.runRef, "manage-assistant-task");
     const cancelled = await harness.riskFlowRuntime.cancel({
       projectId: PROJECT_ID,
       actorId: ACTOR_ID,
-      authorization: authorizationFor("workflow.cancel", [SPACE_A, SPACE_B]),
+      authorization: authorizationFor("manage-assistant-task", [SPACE_A, SPACE_B]),
       commandId: "c30-cancel:accepted",
       idempotencyKey: "c30-cancel:accepted",
       issuedAt: TIMESTAMP,

@@ -34,8 +34,8 @@ import { MaterialCatalogServiceV1 } from "../../packages/core/dist/materials/ind
 import { createPostgresEngineeringDataCatalogAdapter } from "../../packages/adapters/dist/engineering-data/catalog/index.js";
 import { DomainEventV1Schema } from "../../packages/contracts/dist/events/index.js";
 import {
-  AuthorizationContextV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
+  AuthorizationContextSchema,
+  MODULE_BRANCH_ACTION_V1,
   WorkflowRunRefV1Schema,
   CommandCausalRefV1Schema,
 } from "../../packages/contracts/dist/ports/index.js";
@@ -123,6 +123,7 @@ import {
 } from "../../packages/adapters/dist/postgres/index.js";
 import {
   AccessServiceError,
+  MATERIAL_ACTION_V1_VALUES,
   MaterialAccessDecisionV1Schema,
 } from "../../packages/core/dist/access/index.js";
 import {
@@ -574,7 +575,7 @@ export const createDeploymentRetrievalQualityGateV1 = ({
                   await foundation.access.authorizeBusinessAction({
                     actorId,
                     projectId: dataset.ownerScope.projectId,
-                    capability: "knowledge-modeling.retrieve",
+                    actions: ["start-identification"],
                     branch: "knowledge-modeling.hybrid-evidence",
                     invocationId: `benchmark:${input.generationRef.reference.versionId}:${dataset.ownerScope.projectId}`,
                     requestedSpatialScopeRefs: [],
@@ -626,7 +627,7 @@ export const createDeploymentRetrievalQualityGateV1 = ({
             const aggregate = await foundation.access.authorizeMaterialBusinessAction({
               principal: { actorId },
               ownerScope: { kind: "system" },
-              capability: "material-library.read",
+              action: "read-source-content-and-originals",
               materialIds: [...new Set(dataset.sources.map((source) => source.materialId))],
               requestedArtifactRefs: uniqueArtifactRefs,
               invocationId: `benchmark-scope:${input.generationRef.reference.versionId}`,
@@ -696,11 +697,9 @@ export const createDeploymentRetrievalQualityGateV1 = ({
                 signal?.throwIfAborted();
                 const batch = normalized.points.slice(offset, offset + policy.memberBatchLimit);
                 const issuedAt = new Date();
-                const capability = authorization.grantedCapabilities.includes(
-                  "knowledge-modeling.retrieve",
-                )
-                  ? "knowledge-modeling.retrieve"
-                  : "material-library.read";
+                const requiredAction = authorization.grantedActions.includes("start-identification")
+                  ? "start-identification"
+                  : "read-source-content-and-originals";
                 const result = await modelGateway.embed(
                   EmbeddingRequestV1Schema.parse({
                     schemaVersion: "1",
@@ -709,7 +708,7 @@ export const createDeploymentRetrievalQualityGateV1 = ({
                     projectId: authorization.projectId,
                     actorId: authorization.actorId,
                     authorization,
-                    requiredCapability: capability,
+                    requiredAction,
                     issuedAt: issuedAt.toISOString(),
                     deadlineAt: new Date(
                       issuedAt.getTime() + policy.embeddingTimeoutMs,
@@ -1022,7 +1021,7 @@ export const createDeploymentScoringGovernanceV1 = ({
 /** 运行主体来自登记事实，实际领域动作由 C06 检查当前权限。 */
 export const createDeploymentRuntimeAuthorizationV1 = ({ access, authorizationScope }) => ({
   async verifyCurrent(input) {
-    const parsed = AuthorizationContextV1Schema.safeParse(input.authorization);
+    const parsed = AuthorizationContextSchema.safeParse(input.authorization);
     if (!parsed.success) return undefined;
     const authorization = parsed.data;
     if (
@@ -1107,6 +1106,15 @@ export const createDeploymentCheckpointValidatorV1 =
     );
   };
 
+/** 调用者必须持有分支声明的全部动作；未知分支按未授权收口。 */
+const holdsBranchActions = (authorization, branch) => {
+  const actions = MODULE_BRANCH_ACTION_V1[branch];
+  return (
+    actions !== undefined &&
+    actions.every((action) => authorization.grantedActions.includes(action))
+  );
+};
+
 /** 各识别接缝复用业务动作入口。 */
 export const createDeploymentIdentificationAuthorizationV1 = ({ access, authorizationScope }) => {
   const runtime = createDeploymentRuntimeAuthorizationV1({ access, authorizationScope });
@@ -1178,10 +1186,7 @@ export const createDeploymentIdentificationAuthorizationV1 = ({ access, authoriz
     identificationContext: {
       async issueReadContext(request) {
         const source = await verifySource(request);
-        if (
-          source.context.grantedCapabilities.includes(MODULE_BRANCH_CAPABILITY_V1[request.branch])
-        )
-          return source.context;
+        if (holdsBranchActions(source.context, request.branch)) return source.context;
         return authorizationScope.authorizeCurrent({
           ...request,
           requestedSpatialScopeRefs: source.context.spatialScopeRefs,
@@ -1204,10 +1209,7 @@ export const createDeploymentIdentificationAuthorizationV1 = ({ access, authoriz
             projectId: input.projectId,
             actorId: input.actorId,
           });
-          if (
-            source === undefined ||
-            !source.context.grantedCapabilities.includes(MODULE_BRANCH_CAPABILITY_V1[input.branch])
-          )
+          if (source === undefined || !holdsBranchActions(source.context, input.branch))
             return undefined;
           return runtime.verifyCurrent(input);
         },
@@ -1217,9 +1219,7 @@ export const createDeploymentIdentificationAuthorizationV1 = ({ access, authoriz
         const source = await verifySource(request);
         const invocationId = request.invocationId;
         return {
-          authorization: source.context.grantedCapabilities.includes(
-            MODULE_BRANCH_CAPABILITY_V1[request.branch],
-          )
+          authorization: holdsBranchActions(source.context, request.branch)
             ? source.context
             : await authorizationScope.authorizeCurrent(request),
           invocationId,
@@ -1247,7 +1247,7 @@ export const createDeploymentAuthorizationScopeV1 = ({
 }) => {
   const scope = new AsyncLocalStorage();
   const sourceOf = async (authorization) => {
-    const parsed = AuthorizationContextV1Schema.parse(authorization);
+    const parsed = AuthorizationContextSchema.parse(authorization);
     const source = await access.readDeploymentAuthorizationSource({
       authorizationContextRef: parsed.authorizationContextRef,
       projectId: parsed.projectId,
@@ -1292,7 +1292,9 @@ export const createDeploymentAuthorizationScopeV1 = ({
       actorId: source.context.actorId,
       projectId: source.context.projectId,
       branch: request.branch,
-      capability: request.requiredCapability ?? MODULE_BRANCH_CAPABILITY_V1[request.branch],
+      actions:
+        request.requiredActions ??
+        (request.branch === undefined ? [] : [...MODULE_BRANCH_ACTION_V1[request.branch]]),
       invocationId: current.actionId ?? request.invocationId ?? randomUUID(),
       requestedSpatialScopeRefs:
         reuseSnapshot && spatialScopeRefs?.length === 0
@@ -1314,7 +1316,7 @@ export const createDeploymentAuthorizationScopeV1 = ({
     const key = JSON.stringify([
       input.invocationId,
       input.branch,
-      input.capability,
+      input.actions,
       input.requestedSpatialScopeRefs,
       input.requestedSourceVersionRefs,
       input.requestedSourceAccessGrantRefs,
@@ -1393,7 +1395,7 @@ export const createDeploymentAuthorizationScopeV1 = ({
           requestedSpatialScopeRefs: current.source.context.spatialScopeRefs,
           requestedSourceVersionRefs: current.source.sourceVersionRefs,
         });
-        return decision.context.grantedCapabilities.includes("review-audit.decide");
+        return holdsBranchActions(decision.context, "review-audit.decide-review");
       } catch {
         return false;
       }
@@ -1522,7 +1524,7 @@ export const createDeploymentAuthorizationScopeV1 = ({
             actorId: session.accountRef.entityId,
             projectId: request.projectId,
             branch: request.branch,
-            capability: MODULE_BRANCH_CAPABILITY_V1[request.branch],
+            actions: [...MODULE_BRANCH_ACTION_V1[request.branch]],
             invocationId: request.invocationId,
             requestedSpatialScopeRefs: request.requestedSpatialScopeRefs,
             requestedSourceVersionRefs: request.requestedSourceVersionRefs,
@@ -1542,7 +1544,7 @@ export const createDeploymentAuthorizationScopeV1 = ({
   });
 };
 
-const verifyMaterialRequestV1 = async (request, access) => {
+const verifyMaterialRequestV1 = async (request, access, manifests = []) => {
   const decisions = (request.materialAccessDecisions ?? []).map((value) =>
     MaterialAccessDecisionV1Schema.parse(value),
   );
@@ -1558,10 +1560,10 @@ const verifyMaterialRequestV1 = async (request, access) => {
   }
   const root = decisions.find(
     (decision) =>
-      (decision.capability === request.requiredCapability ||
+      (decision.action === request.requiredAction ||
         (decision.ownerScope.kind === "project" &&
           decision.ownerScope.projectId === request.projectId &&
-          decision.context.grantedCapabilities.includes(request.requiredCapability))) &&
+          decision.context.grantedActions.includes(request.requiredAction))) &&
       isDeepStrictEqual(
         decision.context.authorizationContextRef,
         request.authorization.authorizationContextRef,
@@ -1570,7 +1572,13 @@ const verifyMaterialRequestV1 = async (request, access) => {
       decision.materialIds.length > 0,
   );
   if (!root) {
-    if (!request.requiredCapability.startsWith("material-library.")) return undefined;
+    // 资料动作的根决定只在请求已带决定或 manifest 声明资料访问要求时强制；
+    // 工程资料工件不声明资料访问要求，改由工程授权上下文复验。
+    const materialScoped =
+      decisions.length > 0 ||
+      manifests.some((manifest) => (manifest.access?.materialAccessRequirements?.length ?? 0) > 0);
+    if (!MATERIAL_ACTION_V1_VALUES.includes(request.requiredAction) || !materialScoped)
+      return undefined;
     throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "deployment-material-context");
   }
   return { context: root.context, redacted: false };
@@ -1591,7 +1599,7 @@ const materialDecisionsForManifests = async (request, access, manifests) => {
         (decision) =>
           isDeepStrictEqual(decision.ownerScope, requirement.ownerScope) &&
           requirement.materialIds.every((id) => decision.materialIds.includes(id)) &&
-          (decision.capability === "material-library.maintain" ||
+          (decision.action === "manage-system" ||
             requirement.artifactRefs.every((ref) =>
               decision.artifactRefs.some((actual) => isDeepStrictEqual(actual, ref)),
             )),
@@ -1604,7 +1612,7 @@ const materialDecisionsForManifests = async (request, access, manifests) => {
       await access.authorizeMaterialBusinessAction({
         principal: { actorId: request.actorId },
         ownerScope: requirement.ownerScope,
-        capability: "material-library.read",
+        action: "read-source-content-and-originals",
         materialIds: requirement.materialIds,
         requestedArtifactRefs: requirement.artifactRefs,
         invocationId: request.requestId ?? request.invocationId ?? request.commandId,
@@ -1634,12 +1642,12 @@ export const createDeploymentAuthorizedArtifactStoreV1 = ({ store, access }) => 
     let materialAccessDecisions;
     try {
       decision =
-        (await verifyMaterialRequestV1(request, access)) ??
+        (await verifyMaterialRequestV1(request, access, manifests)) ??
         (await access.verifyDeploymentContext({
           authorizationContextRef: request.authorization.authorizationContextRef,
           projectId: request.projectId,
           actorId: request.actorId,
-          requiredCapability: request.requiredCapability,
+          requiredActions: [request.requiredAction],
           requestedSourceAccessGrantRefs: [
             ...new Map(
               [
@@ -1697,7 +1705,7 @@ export const createDeploymentAuthorizedArtifactStoreV1 = ({ store, access }) => 
         manifest,
         request.projectId,
         manifest.purposeCode,
-        request.requiredCapability,
+        request.requiredAction,
         decision.context,
         materialAccessDecisions,
       );
@@ -1771,7 +1779,7 @@ export const createDeploymentAgentArtifactWriterV1 =
           actorId,
           issuedAt: createdAt,
           authorization,
-          requiredCapability: "agent-task.start",
+          requiredAction: "manage-assistant-task",
           artifactId: identity,
           artifactKind: "content",
           purposeCode,
@@ -1808,20 +1816,19 @@ export const createDeploymentAuthorizedModelGatewayV1 = ({
         : [];
       const grants = [...request.authorization.sourceAccessGrantRefs];
       if (
-        (request.requiredCapability === "risk-identification.run" &&
-          "outputSchemaRef" in request) ||
-        (request.requiredCapability === "risk-identification.finalize" && "texts" in request)
+        (request.requiredAction === "start-identification" && "outputSchemaRef" in request) ||
+        (request.requiredAction === "accept-identification-results" && "texts" in request)
       )
         for (const manifest of manifests)
           if (manifest.access.projectId === request.projectId)
             grants.push(...manifest.access.sourceAccessGrantRefs);
       const decision =
-        (await verifyMaterialRequestV1(request, access)) ??
+        (await verifyMaterialRequestV1(request, access, manifests)) ??
         (await access.verifyDeploymentContext({
           authorizationContextRef: request.authorization.authorizationContextRef,
           projectId: request.projectId,
           actorId: request.actorId,
-          requiredCapability: request.requiredCapability,
+          requiredActions: [request.requiredAction],
           requestedSourceAccessGrantRefs: [
             ...new Map(grants.map((grant) => [JSON.stringify(grant.reference), grant])).values(),
           ],
@@ -1920,7 +1927,7 @@ export const createDeploymentModelGatewayV1 = ({
         manifest,
         request.projectId,
         manifest.purposeCode,
-        request.requiredCapability,
+        request.requiredAction,
         request.authorization,
         request.materialAccessDecisions ?? [],
       );
@@ -2032,9 +2039,9 @@ const TOOL_OBSERVATION_MAX_BYTES_V1 = 1_048_576;
  */
 export const createDeploymentToolObservationReaderV1 = (foundation) => async (task, ref) => {
   const manifest = await foundation.readArtifactManifest(task.envelope.projectId, ref);
-  const capability = task.envelope.authorization.grantedCapabilities[0];
+  const action = task.envelope.authorization.grantedActions[0];
   if (manifest === undefined) throw new TypeError("DEPLOYMENT_TOOL_OBSERVATION_MISSING");
-  if (capability === undefined) throw new TypeError("DEPLOYMENT_TOOL_OBSERVATION_AUTHORIZATION");
+  if (action === undefined) throw new TypeError("DEPLOYMENT_TOOL_OBSERVATION_AUTHORIZATION");
   const identity = `${task.envelope.agentTaskRef.reference.entityId}:${ref.reference.entityId}`;
   const handle = await foundation.artifactStore.open(
     ArtifactReadRequestV1Schema.parse({
@@ -2047,7 +2054,7 @@ export const createDeploymentToolObservationReaderV1 = (foundation) => async (ta
       artifactRef: ref,
       authorization: task.envelope.authorization,
       purposeCode: manifest.purposeCode,
-      requiredCapability: capability,
+      requiredAction: action,
     }),
   );
   const chunks = [];
@@ -2435,7 +2442,7 @@ export const createDeploymentGraphsV1 = async (input) => {
             actorId: authorization.actorId,
             projectId: authorization.projectId,
             branch: "knowledge-modeling.identification-basis",
-            capability: "knowledge-modeling.read",
+            actions: ["assemble-applicable-rule-set"],
             invocationId: `benchmark-read:${releaseRef.reference.entityId}:${releaseRef.reference.versionId}`,
             requestedSpatialScopeRefs: authorization.spatialScopeRefs,
             requestedSourceVersionRefs: [],

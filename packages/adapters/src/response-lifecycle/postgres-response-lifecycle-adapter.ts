@@ -1,7 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { sql, type Kysely, type Transaction } from "kysely";
 
-import { AccessServiceError } from "@riskflow/core/access";
+import { AccessServiceError, grantsBranchActions } from "@riskflow/core/access";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import { ArtifactReadRequestV1Schema, type ArtifactStoreV1 } from "@riskflow/core/artifacts";
 import {
   ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1,
@@ -34,16 +35,15 @@ import {
   type AssessmentBasisReleaseSetReaderV1,
 } from "@riskflow/core/scoring-rules";
 import {
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   MonitoringSnapshotRefV1Schema,
   RiskInputVersionRefV1Schema,
   SpatialScopeRefV1Schema,
   WarningResponseRecordCommandV1Schema,
   WarningResponseRecordResultV1Schema,
   ModuleErrorV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ModuleBranchV1,
-  type ModuleCapabilityV1,
   type ModuleErrorV1,
   type MonitoringSnapshotRefV1,
   type WarningResponseRecordCommandV1,
@@ -730,7 +730,7 @@ export interface ResponseLifecycleDownstreamAuthorizationRequestV1 {
 
 export type ResponseLifecycleDownstreamAuthorizerV1 = (
   request: ResponseLifecycleDownstreamAuthorizationRequestV1,
-) => Promise<AuthorizationContextV1>;
+) => Promise<AuthorizationContextV2>;
 
 /* -------------------------------------------------------------------------- */
 /* 精确只读上下文（D-03）                                                       */
@@ -754,7 +754,8 @@ export interface PostgresResponseLifecycleContextReaderOptionsV1 {
     readonly projectId: string;
     readonly requestId: string;
     readonly releaseRef: VersionReference;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
+    readonly requiredAction?: ActionV1;
   }) => Promise<{ readonly body: unknown; readonly sha256: string } | undefined>;
 }
 
@@ -783,7 +784,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
   async readPublishedMeasureReleases(input: {
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly measureLibraryReleaseRefs: readonly VersionReference[];
   }): Promise<readonly VersionReference[]> {
     // 保留当前主体与工程授权，由所属发布读取接缝确认精确引用。
@@ -803,18 +804,17 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
 
   async #authorizeFor(
     input: ResponseLifecycleDownstreamAuthorizationRequestV1,
-    requiredCapability: ModuleCapabilityV1,
-  ): Promise<AuthorizationContextV1> {
+    requiredAction: ActionV1,
+  ): Promise<AuthorizationContextV2> {
     const context = await this.#authorizeDownstream(input);
-    const capability = MODULE_BRANCH_CAPABILITY_V1[input.branch];
+    const requiredActions = MODULE_BRANCH_ACTION_V1[input.branch];
     const requestedScopeKeys = new Set(
       (input.requestedSpatialScopeRefs ?? []).map((scope) => refKey(scope.reference)),
     );
     if (
       context.projectId !== input.projectId ||
       context.actorId !== input.actorId ||
-      context.grantedCapabilities.length !== 1 ||
-      !context.grantedCapabilities.includes(capability) ||
+      !requiredActions.every((action) => context.grantedActions.includes(action)) ||
       context.spatialScopeRefs.some((scope) => !requestedScopeKeys.has(refKey(scope.reference)))
     ) {
       failResponseLifecycle(
@@ -822,7 +822,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
         {
           kind: "authorization-context",
           reference: {
-            entityId: `response-lifecycle.unauthorized.${requiredCapability}`,
+            entityId: `response-lifecycle.unauthorized.${requiredAction}`,
             versionId: "1",
           },
         },
@@ -836,7 +836,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
     readonly requestId: string;
     readonly requestedAt: string;
     readonly branch: ModuleBranchV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly responseRecommendationRef: {
       readonly kind: "response-recommendation";
       readonly reference: VersionReference;
@@ -979,7 +979,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
   async readAssessmentChain(input: {
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly assessmentRecordRef: {
       readonly kind: "risk-assessment-record";
       readonly reference: VersionReference;
@@ -1092,7 +1092,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
   async readBasisReleaseSetRefForInputSnapshot(input: {
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly assessmentInputSnapshotRef: {
       readonly kind: "assessment-input-snapshot";
       readonly reference: VersionReference;
@@ -1121,7 +1121,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
   async #readBasisReleaseSet(input: {
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly basisReleaseSetRef: {
       readonly kind: "assessment-basis-release-set";
       readonly reference: VersionReference;
@@ -1141,7 +1141,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
         requestedAt: input.requestedAt,
         requestedSpatialScopeRefs: [...authorization.spatialScopeRefs],
       },
-      "knowledge-modeling.read",
+      MODULE_BRANCH_ACTION_V1[BASIS_BRANCH_V1][0],
     );
     const basisResult = AssessmentBasisReleaseSetReadResultV1Schema.safeParse(
       await this.#basis.readAssessmentBasisReleaseSet({
@@ -1191,7 +1191,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
         requestedAt: input.requestedAt,
         requestedSpatialScopeRefs: [...input.authorization.spatialScopeRefs],
       },
-      "knowledge-modeling.retrieve",
+      MODULE_BRANCH_ACTION_V1[CONFIGURATION_BRANCH_V1][0],
     );
     const member = basis.applicableRuleSetMember;
     const document = await this.#readArtifactDocument(
@@ -1242,7 +1242,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
   async readBasisMembers(input: {
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly basisReleaseSetRef: ResponseLifecycleAssessmentChainV1["basisRef"];
     readonly definitionTypes: readonly string[];
     readonly policyRef?: VersionReference;
@@ -1259,7 +1259,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
         requestedAt: input.requestedAt,
         requestedSpatialScopeRefs: [...authorization.spatialScopeRefs],
       },
-      "knowledge-modeling.retrieve",
+      MODULE_BRANCH_ACTION_V1[CONFIGURATION_BRANCH_V1][0],
     );
     const members: ResponseLifecycleBasisMemberV1[] = [];
     for (const definitionType of input.definitionTypes) {
@@ -1281,6 +1281,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
             requestId: `${input.requestId}:${definitionType}`,
             releaseRef: input.policyRef,
             authorization: basisAuthorization,
+            requiredAction: MODULE_BRANCH_ACTION_V1[BASIS_BRANCH_V1][0],
           });
           if (policy === undefined)
             failResponseLifecycle("response-forecast-policy-unavailable", targetRef);
@@ -1324,7 +1325,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
   async readMonitoringSnapshot(input: {
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly monitoringSnapshotRef: MonitoringSnapshotRefV1;
   }): Promise<MonitoringSnapshotV1> {
     const authorization = input.authorization;
@@ -1341,7 +1342,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
         requestedAt: input.requestedAt,
         requestedSpatialScopeRefs: [...authorization.spatialScopeRefs],
       },
-      "engineering-data.read",
+      MODULE_BRANCH_ACTION_V1[MONITORING_BRANCH_V1][0],
     );
     const read = await this.#monitoring.readSnapshot({
       kind: "monitoring-snapshot",
@@ -1380,7 +1381,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
   async readFeedbackArtifact(input: {
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly feedbackArtifactRef: {
       readonly kind: "content-artifact";
       readonly reference: VersionReference;
@@ -1396,7 +1397,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
         requestedAt: input.requestedAt,
         requestedSpatialScopeRefs: [...authorization.spatialScopeRefs],
       },
-      "knowledge-modeling.retrieve",
+      MODULE_BRANCH_ACTION_V1[CONFIGURATION_BRANCH_V1][0],
     );
     return this.#readArtifactDocument(
       `${input.requestId}:feedback-artifact`,
@@ -1410,7 +1411,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
   async #readArtifactDocument(
     readId: string,
     requestedAt: string,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     artifactRef: { readonly kind: "content-artifact"; readonly reference: VersionReference },
     purposeCode: string,
   ): Promise<unknown> {
@@ -1424,7 +1425,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
         actorId: authorization.actorId,
         requestedAt,
         purposeCode,
-        requiredCapability: "knowledge-modeling.retrieve",
+        requiredAction: MODULE_BRANCH_ACTION_V1[CONFIGURATION_BRANCH_V1][0],
         authorization,
       }),
     );
@@ -1529,15 +1530,14 @@ export class PostgresResponseLifecycleAdapter
       readonly commandId: string;
       readonly projectId: string;
       readonly actorId: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
     },
     branch: ModuleBranchV1,
-  ): Promise<AuthorizationContextV1> {
-    const capability = MODULE_BRANCH_CAPABILITY_V1[branch];
+  ): Promise<AuthorizationContextV2> {
     if (
       command.projectId !== command.authorization.projectId ||
       command.actorId !== command.authorization.actorId ||
-      !command.authorization.grantedCapabilities.includes(capability)
+      !grantsBranchActions(command.authorization.grantedActions, branch)
     ) {
       return this.#failAuthorization(branch);
     }
@@ -1960,7 +1960,7 @@ export class PostgresResponseLifecycleAdapter
       readonly projectId: string;
       readonly actorId: string;
       readonly issuedAt: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
       readonly payload: {
         readonly forecastInputSnapshotRef: { readonly reference: VersionReference };
         readonly forecastInputSnapshot: {
@@ -1971,7 +1971,7 @@ export class PostgresResponseLifecycleAdapter
         };
       };
     };
-    readonly verified: AuthorizationContextV1;
+    readonly verified: AuthorizationContextV2;
     readonly binding: VerifiedResponseWorkflowBindingV1;
     readonly context: ResponseLifecycleFrozenContextV1;
     readonly policy?: ForecastPolicyV1;
@@ -2961,7 +2961,7 @@ export class PostgresResponseLifecycleAdapter
     readonly requestId: string;
     readonly idempotencyKey: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly deviationFactRef: {
       readonly kind: "response-deviation-fact";
       readonly reference: VersionReference;
@@ -3010,7 +3010,7 @@ export class PostgresResponseLifecycleAdapter
     readonly actorId: string;
     readonly requestedAt: string;
     readonly invocationId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly deviationFactRef: VersionReference;
   }): Promise<
     | {
@@ -3085,15 +3085,14 @@ export class PostgresResponseLifecycleAdapter
       readonly actorId: string;
       readonly requestedAt: string;
       readonly invocationId: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
     },
     branch: ModuleBranchV1,
-  ): Promise<AuthorizationContextV1 | undefined> {
-    const capability = MODULE_BRANCH_CAPABILITY_V1[branch];
+  ): Promise<AuthorizationContextV2 | undefined> {
     if (
       input.projectId !== input.authorization.projectId ||
       input.actorId !== input.authorization.actorId ||
-      !input.authorization.grantedCapabilities.includes(capability)
+      !grantsBranchActions(input.authorization.grantedActions, branch)
     ) {
       return undefined;
     }
@@ -3122,7 +3121,7 @@ export class PostgresResponseLifecycleAdapter
     readonly actorId: string;
     readonly requestedAt: string;
     readonly invocationId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly reference: ContractReferenceV1;
   }): Promise<boolean> {
     if (
@@ -3743,7 +3742,7 @@ export class PostgresResponseLifecycleAdapter
       readonly projectId: string;
       readonly actorId: string;
       readonly issuedAt: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
     },
     commandKind: string,
     payload: object,

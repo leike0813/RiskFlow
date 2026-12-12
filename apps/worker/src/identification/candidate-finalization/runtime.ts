@@ -1,4 +1,5 @@
-import type { ModuleCapabilityV1, ModuleErrorV1 } from "@riskflow/contracts/ports";
+import type { ModuleErrorV1 } from "@riskflow/contracts/ports";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import type { ArtifactStoreV1 } from "@riskflow/core/artifacts";
 import {
   ArtifactPutCommandV1Schema,
@@ -33,9 +34,9 @@ import type { VersionReference } from "@riskflow/contracts/common";
 /** 生成指令消费冻结上下文，规则和参考证据的效力分别表达。 */
 import { defaultPromptV1 as RISK_CANDIDATE_MODEL_INSTRUCTION } from "../../workflows/risk-candidate-generation/prompt.js";
 
-/** 能力由操作固定，生成与合并分别使用对应分支授权。 */
-const RISK_CANDIDATE_REQUIRED_CAPABILITY_V1 = "risk-identification.run" as const;
-const RISK_CANDIDATE_EMBEDDING_CAPABILITY_V1 = "risk-identification.finalize" as const;
+/** 生成与合并都在 `risk-identification.*` 分支内执行，声明同一动作。 */
+const RISK_CANDIDATE_REQUIRED_ACTION_V1 = "start-identification" as const satisfies ActionV1;
+const RISK_CANDIDATE_EMBEDDING_ACTION_V1 = RISK_CANDIDATE_REQUIRED_ACTION_V1;
 
 /** 向量工件 purpose code：来自 C22 冻结常量，本模块不新增 purpose。 */
 const RISK_CANDIDATE_VECTOR_PURPOSE_CODE_V1 =
@@ -142,13 +143,13 @@ export const createRiskCandidateModelRuntime = (
     context: {
       readonly causalRunId: string;
       readonly authorizationPolicyRef: VersionReference;
-      readonly requiredCapability: ModuleCapabilityV1;
+      readonly requiredAction: ActionV1;
     },
   ): { readonly kind: "failed"; readonly error: ModuleErrorV1 } => ({
     kind: "failed",
     error: mapModelGatewayErrorToModuleError(asModelGatewayError(error), {
       causalRunId: context.causalRunId,
-      requiredCapability: context.requiredCapability,
+      requiredAction: context.requiredAction,
       authorizationPolicyRef: context.authorizationPolicyRef,
     }),
   });
@@ -168,7 +169,7 @@ export const createRiskCandidateModelRuntime = (
         actorId: input.actorId,
         requestedAt: input.requestedAt,
         purposeCode: "model-raw-response",
-        requiredCapability: RISK_CANDIDATE_REQUIRED_CAPABILITY_V1,
+        requiredAction: RISK_CANDIDATE_REQUIRED_ACTION_V1,
         authorization: input.authorization,
       }),
     );
@@ -235,7 +236,7 @@ export const createRiskCandidateModelRuntime = (
         projectId: input.projectId,
         actorId: input.actorId,
         authorization: input.authorization,
-        requiredCapability: RISK_CANDIDATE_REQUIRED_CAPABILITY_V1,
+        requiredAction: RISK_CANDIDATE_REQUIRED_ACTION_V1,
         modelDeploymentRef: input.modelDeploymentRef,
         budgetPolicyRef: input.budgetPolicyRef,
         deadlineAt: input.deadlineAt,
@@ -344,7 +345,7 @@ export const createRiskCandidateModelRuntime = (
           ...mapGatewayFailure(failure, {
             causalRunId: input.invocationId,
             authorizationPolicyRef: input.modelDeploymentRef,
-            requiredCapability: RISK_CANDIDATE_REQUIRED_CAPABILITY_V1,
+            requiredAction: RISK_CANDIDATE_REQUIRED_ACTION_V1,
           }),
           ...(failure.counts === undefined ? {} : { usage: errorUsageOf(failure.counts) }),
           elapsedMs,
@@ -364,7 +365,7 @@ export const createRiskCandidateModelRuntime = (
         projectId: input.projectId,
         actorId: input.actorId,
         authorization: input.authorization,
-        requiredCapability: RISK_CANDIDATE_EMBEDDING_CAPABILITY_V1,
+        requiredAction: RISK_CANDIDATE_EMBEDDING_ACTION_V1,
         modelDeploymentRef: input.embeddingDeploymentRef,
         budgetPolicyRef: input.budgetPolicyRef,
         deadlineAt: input.deadlineAt,
@@ -386,7 +387,7 @@ export const createRiskCandidateModelRuntime = (
             actorId: input.actorId,
             issuedAt: input.requestedAt,
             authorization: input.authorization,
-            requiredCapability: RISK_CANDIDATE_EMBEDDING_CAPABILITY_V1,
+            requiredAction: RISK_CANDIDATE_EMBEDDING_ACTION_V1,
             artifactId,
             artifactKind: "content",
             purposeCode: RISK_CANDIDATE_VECTOR_PURPOSE_CODE_V1,
@@ -423,7 +424,7 @@ export const createRiskCandidateModelRuntime = (
         return mapGatewayFailure(error, {
           causalRunId: input.invocationId,
           authorizationPolicyRef: input.embeddingDeploymentRef,
-          requiredCapability: RISK_CANDIDATE_EMBEDDING_CAPABILITY_V1,
+          requiredAction: RISK_CANDIDATE_EMBEDDING_ACTION_V1,
         });
       }
     },

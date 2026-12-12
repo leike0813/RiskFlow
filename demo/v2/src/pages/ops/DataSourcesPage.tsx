@@ -1,5 +1,5 @@
 // P-OP-02 数据源与适配器连接（骨架 A+B 复合：左适配器列表 A，右连接详情 B；
-// branch null / 页面级能力位 null，设施域）。
+// branch null / 页面级所需动作 null，设施域）。
 // 接入通路语义限定「实时多源监测数据 → 指标实际取值」（AGENTS.md §5 定位，
 // 页面不呈现实现名）；P/C 计算与矩阵映射不在本页语义内。
 // 连接定义引用以 versionedRef 呈现（CONN-MON-01 · v2026.08 等），
@@ -129,10 +129,10 @@ function ConnectionDetail({
           </ol>
         )}
         <div className="op-actions" role="group" aria-label="连接运维动作">
-          <SystemAction label="检查连接" capabilities={input.capabilities} />
+          <SystemAction label="检查连接" actions={input.actions} />
           <SystemAction
             label="停用连接"
-            capabilities={input.capabilities}
+            actions={input.actions}
             danger={adapter.status !== 'disconnected'}
           />
         </div>

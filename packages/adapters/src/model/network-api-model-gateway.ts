@@ -1272,7 +1272,7 @@ export class NetworkApiModelGateway implements ModelGatewayPortV1 {
       actorId: request.actorId,
       issuedAt: request.issuedAt,
       authorization: request.authorization,
-      requiredCapability: request.requiredCapability,
+      requiredAction: request.requiredAction,
       artifactId: commandId,
       artifactKind: "diagnostic",
       purposeCode,

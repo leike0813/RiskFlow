@@ -17,9 +17,9 @@ import { AccessServiceError, type LocalIdentityAccessV1 } from "@riskflow/core/a
 import type { ArtifactStoreV1 } from "@riskflow/core/artifacts";
 import type { TransactionUnitV1 } from "@riskflow/core/persistence";
 import {
-  AuthorizationContextV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
-  type AuthorizationContextV1,
+  AuthorizationContextV2Schema,
+  MODULE_BRANCH_ACTION_V1,
+  type AuthorizationContextV2,
   type ContractReferenceV1,
   type ExportArtifactRefV1,
   type ModuleBranchV1,
@@ -75,9 +75,9 @@ const basePolicy = (overrides: Record<string, unknown> = {}) => ({
 });
 
 /** 同一空间与策略，能力随分支变化：与 C06 `verify` 的 branch 绑定语义一致。 */
-const authorizationFor = (branch: ModuleBranchV1): AuthorizationContextV1 =>
-  AuthorizationContextV1Schema.parse({
-    schemaVersion: "1",
+const authorizationFor = (branch: ModuleBranchV1): AuthorizationContextV2 =>
+  AuthorizationContextV2Schema.parse({
+    schemaVersion: "2",
     authorizationContextRef: {
       kind: "authorization-context",
       reference: {
@@ -87,7 +87,7 @@ const authorizationFor = (branch: ModuleBranchV1): AuthorizationContextV1 =>
     },
     actorId: ACTOR_ID,
     projectId: PROJECT_ID,
-    grantedCapabilities: [MODULE_BRANCH_CAPABILITY_V1[branch]],
+    grantedActions: [...MODULE_BRANCH_ACTION_V1[branch]],
     spatialScopeRefs: [SPATIAL_SCOPE_REF],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: { entityId: "authorization-policy", versionId: "v1" },
@@ -112,7 +112,7 @@ const createAccess = () => {
         reference: { entityId: "access-diagnostic", versionId: "1" },
       },
       contextRefs: [],
-      requiredCapability: MODULE_BRANCH_CAPABILITY_V1[branch],
+      requiredActions: [...MODULE_BRANCH_ACTION_V1[branch]],
       authorizationPolicyRef: { entityId: "authorization-policy", versionId: "v1" },
     });
   return {

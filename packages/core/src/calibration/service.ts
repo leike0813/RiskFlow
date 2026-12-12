@@ -29,7 +29,7 @@ import {
   type AgentTaskRefV1,
   type AgentTaskResultRefV1,
   type AssessmentBasisReleaseSetRefV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type CalibrationSuggestionRefV1,
   type ContentArtifactRefV1,
   type DeviationRecordRefV1,
@@ -590,7 +590,7 @@ export interface CalibrationPrepareInputCommandV1 {
   readonly requestedAt: string;
   readonly projectId: string;
   readonly actorId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly deviationFactRef: ResponseDeviationFactRefV1;
   readonly basisReleaseSetRef: AssessmentBasisReleaseSetRefV1;
   readonly targetReleaseRef: KnowledgeReleaseRefV1;
@@ -650,7 +650,7 @@ export interface CalibrationServiceV1 {
     readonly actorId: string;
     readonly requestedAt: string;
     readonly invocationId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly calibrationSuggestionRef: CalibrationSuggestionRefV1;
     readonly parentRunRef: WorkflowRunRefV1;
   }): Promise<DeviationRecordRefV1 | undefined>;

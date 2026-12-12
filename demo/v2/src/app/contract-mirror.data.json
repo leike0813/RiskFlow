@@ -1,171 +1,405 @@
 {
-  "capabilities": [
-    "engineering-data.read",
-    "engineering-data.write",
-    "engineering-data.freeze",
-    "knowledge-modeling.read",
-    "knowledge-modeling.govern",
-    "knowledge-modeling.retrieve",
-    "risk-identification.read",
-    "risk-identification.run",
-    "risk-identification.finalize",
-    "risk-assessment.read",
-    "risk-assessment.prepare",
-    "risk-assessment.evaluate",
-    "warning-response.read",
-    "warning-response.recommend",
-    "warning-response.record",
-    "review-audit.read",
-    "review-audit.request",
-    "review-audit.decide",
-    "agent-task.read",
-    "agent-task.start",
-    "agent-task.resume",
-    "agent-task.cancel",
-    "agent-task.confirm",
-    "workflow.start",
-    "workflow.resume",
-    "workflow.cancel",
-    "projection.query",
-    "projection.subscribe",
-    "projection.export"
+  "actions": [
+    "register-source-and-monitoring",
+    "freeze-identification-and-assessment-input",
+    "start-identification",
+    "start-assessment",
+    "perform-scoring",
+    "propose-response-recommendation",
+    "record-execution-and-feedback",
+    "submit-calibration-suggestion",
+    "supplement-site-facts-and-corrections",
+    "read-project-business-facts",
+    "read-source-content-and-originals",
+    "export-report",
+    "manage-assistant-task",
+    "confirm-assistant-command",
+    "accept-identification-results",
+    "accept-or-revise-scoring",
+    "acknowledge-warning",
+    "adopt-and-close-response",
+    "approve-calibration",
+    "submit-rule-and-knowledge-revision",
+    "publish-deactivate-and-rollback",
+    "assemble-applicable-rule-set",
+    "read-audit-and-trace",
+    "manage-project",
+    "manage-system",
+    "govern-system-knowledge",
+    "manage-assistant-session"
   ],
-  "branchCapability": {
-    "engineering-data.register-source-delivery": "engineering-data.write",
-    "engineering-data.register-monitoring-batch": "engineering-data.write",
-    "engineering-data.register-external-risk-event": "engineering-data.write",
-    "engineering-data.identification-preparation": "engineering-data.freeze",
-    "engineering-data.assessment-preparation": "engineering-data.freeze",
-    "engineering-data.monitoring-snapshot": "engineering-data.freeze",
-    "engineering-data.source-segments": "engineering-data.read",
-    "engineering-data.monitoring-snapshot-query": "engineering-data.read",
-    "engineering-data.evidence-access": "engineering-data.read",
-    "knowledge-modeling.submit-revision": "knowledge-modeling.govern",
-    "knowledge-modeling.request-review": "knowledge-modeling.govern",
-    "knowledge-modeling.publish-approved-release": "knowledge-modeling.govern",
-    "knowledge-modeling.deactivate-release": "knowledge-modeling.govern",
-    "knowledge-modeling.rollback-by-new-release": "knowledge-modeling.govern",
-    "knowledge-modeling.identification-basis": "knowledge-modeling.read",
-    "knowledge-modeling.assessment-basis": "knowledge-modeling.read",
-    "knowledge-modeling.hybrid-evidence": "knowledge-modeling.retrieve",
-    "knowledge-modeling.relationship-context": "knowledge-modeling.retrieve",
-    "knowledge-modeling.measure-candidates": "knowledge-modeling.retrieve",
-    "risk-identification.plan": "risk-identification.run",
-    "risk-identification.assemble-and-infer": "risk-identification.run",
-    "risk-identification.repair-and-validate": "risk-identification.run",
-    "risk-identification.merge-run-candidates": "risk-identification.finalize",
-    "risk-identification.route-acceptance": "risk-identification.finalize",
-    "risk-identification.accept-groups": "risk-identification.finalize",
-    "risk-assessment.initial": "risk-assessment.prepare",
-    "risk-assessment.reassessment": "risk-assessment.prepare",
-    "risk-assessment.historical-backfill": "risk-assessment.prepare",
-    "risk-assessment.evaluate": "risk-assessment.evaluate",
-    "warning-response.open": "warning-response.record",
-    "warning-response.create-candidate": "warning-response.recommend",
-    "warning-response.validate-and-record": "warning-response.recommend",
-    "warning-response.acknowledge": "warning-response.record",
-    "warning-response.adopt-recommendation": "warning-response.record",
-    "warning-response.record-execution": "warning-response.record",
-    "warning-response.record-feedback": "warning-response.record",
-    "warning-response.calculate-deviation": "warning-response.record",
-    "warning-response.create-calibration-suggestion": "warning-response.record",
-    "review-audit.request-review": "review-audit.request",
-    "review-audit.decide-review": "review-audit.decide",
-    "review-audit.trace": "review-audit.read",
-    "review-audit.verify-knowledge-revision-approval": "review-audit.read",
-    "agent-task.read-failure-evidence": "agent-task.read",
-    "agent-task.start-task": "agent-task.start",
-    "agent-task.resume-task": "agent-task.resume",
-    "agent-task.cancel-task": "agent-task.cancel",
-    "agent-task.confirm-command": "agent-task.confirm",
-    "workflow.start-run": "workflow.start",
-    "workflow.resume-run": "workflow.resume",
-    "workflow.cancel-run": "workflow.cancel",
-    "projection.query": "projection.query",
-    "projection.subscribe": "projection.subscribe",
-    "projection.export": "projection.export"
+  "actionLabels": {
+    "register-source-and-monitoring": "登记资料与监测",
+    "freeze-identification-and-assessment-input": "冻结识别与评估输入",
+    "start-identification": "启动识别",
+    "start-assessment": "发起评估",
+    "perform-scoring": "执行评分",
+    "propose-response-recommendation": "提出处置建议",
+    "record-execution-and-feedback": "登记执行与反馈",
+    "submit-calibration-suggestion": "提交校准建议",
+    "supplement-site-facts-and-corrections": "补充现场事实与修正",
+    "read-project-business-facts": "读工程业务事实",
+    "read-source-content-and-originals": "读资料正文与原件",
+    "export-report": "导出报告",
+    "manage-assistant-task": "发起、继续与取消助手任务",
+    "confirm-assistant-command": "确认助手写命令",
+    "accept-identification-results": "验收识别结果",
+    "accept-or-revise-scoring": "接受或改判评分",
+    "acknowledge-warning": "确认预警",
+    "adopt-and-close-response": "采纳与关闭处置",
+    "approve-calibration": "批准校准",
+    "submit-rule-and-knowledge-revision": "提交规则与知识修订",
+    "publish-deactivate-and-rollback": "发布、停用与回滚",
+    "assemble-applicable-rule-set": "组装适用规则集",
+    "read-audit-and-trace": "读审计与追溯",
+    "manage-project": "工程管理",
+    "manage-system": "系统管理",
+    "govern-system-knowledge": "系统级知识治理",
+    "manage-assistant-session": "发起、继续与结束助手会话"
   },
-  "identificationStages": ["I0", "I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9"],
-  "assessmentStages": ["A0", "A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9"],
-  "roles": {
-    "system-administrator": [],
-    "project-risk-manager": [
-      "engineering-data.register-source-delivery",
-      "engineering-data.register-monitoring-batch",
-      "engineering-data.register-external-risk-event",
-      "engineering-data.identification-preparation",
-      "engineering-data.assessment-preparation",
-      "engineering-data.monitoring-snapshot",
-      "engineering-data.source-segments",
-      "engineering-data.monitoring-snapshot-query",
-      "engineering-data.evidence-access",
-      "knowledge-modeling.submit-revision",
-      "knowledge-modeling.request-review",
-      "knowledge-modeling.publish-approved-release",
-      "knowledge-modeling.deactivate-release",
-      "knowledge-modeling.rollback-by-new-release",
-      "knowledge-modeling.identification-basis",
-      "knowledge-modeling.assessment-basis",
-      "knowledge-modeling.hybrid-evidence",
-      "knowledge-modeling.relationship-context",
-      "knowledge-modeling.measure-candidates",
-      "risk-identification.plan",
-      "risk-identification.assemble-and-infer",
-      "risk-identification.repair-and-validate",
-      "risk-identification.merge-run-candidates",
-      "risk-identification.route-acceptance",
-      "risk-identification.accept-groups",
-      "risk-assessment.initial",
-      "risk-assessment.reassessment",
-      "risk-assessment.historical-backfill",
-      "risk-assessment.evaluate",
-      "warning-response.open",
-      "warning-response.create-candidate",
-      "warning-response.validate-and-record",
-      "warning-response.acknowledge",
-      "warning-response.adopt-recommendation",
-      "warning-response.record-execution",
-      "warning-response.record-feedback",
-      "warning-response.calculate-deviation",
-      "warning-response.create-calibration-suggestion",
-      "review-audit.request-review",
-      "review-audit.decide-review",
-      "review-audit.trace",
-      "review-audit.verify-knowledge-revision-approval",
-      "agent-task.read-failure-evidence",
-      "agent-task.start-task",
-      "agent-task.resume-task",
-      "agent-task.cancel-task",
-      "agent-task.confirm-command",
-      "workflow.start-run",
-      "workflow.resume-run",
-      "workflow.cancel-run",
-      "projection.query",
-      "projection.subscribe",
-      "projection.export"
+  "branchActions": {
+    "engineering-data.register-source-delivery": [
+      "register-source-and-monitoring"
     ],
-    "reviewer": [
-      "review-audit.decide-review",
-      "review-audit.trace",
-      "projection.query",
-      "projection.subscribe",
-      "engineering-data.evidence-access"
+    "engineering-data.register-monitoring-batch": [
+      "register-source-and-monitoring"
     ],
-    "field-responder": [
-      "warning-response.record-execution",
-      "warning-response.record-feedback",
-      "projection.query",
-      "projection.subscribe",
-      "engineering-data.evidence-access"
+    "engineering-data.register-external-risk-event": [
+      "register-source-and-monitoring"
     ],
-    "business-viewer": [
-      "projection.query",
-      "projection.subscribe",
-      "projection.export",
-      "engineering-data.evidence-access"
+    "engineering-data.identification-preparation": [
+      "freeze-identification-and-assessment-input"
+    ],
+    "engineering-data.complete-identification-preparation": [
+      "freeze-identification-and-assessment-input"
+    ],
+    "engineering-data.assessment-preparation": [
+      "freeze-identification-and-assessment-input"
+    ],
+    "engineering-data.monitoring-snapshot": [
+      "freeze-identification-and-assessment-input"
+    ],
+    "engineering-data.source-segments": [
+      "read-source-content-and-originals"
+    ],
+    "engineering-data.monitoring-snapshot-query": [
+      "read-project-business-facts"
+    ],
+    "engineering-data.evidence-access": [
+      "read-source-content-and-originals"
+    ],
+    "engineering-data.source-original-read": [
+      "read-source-content-and-originals"
+    ],
+    "knowledge-modeling.submit-revision": [
+      "submit-rule-and-knowledge-revision"
+    ],
+    "knowledge-modeling.request-review": [
+      "submit-rule-and-knowledge-revision"
+    ],
+    "knowledge-modeling.publish-approved-release": [
+      "publish-deactivate-and-rollback"
+    ],
+    "knowledge-modeling.deactivate-release": [
+      "publish-deactivate-and-rollback"
+    ],
+    "knowledge-modeling.rollback-by-new-release": [
+      "publish-deactivate-and-rollback"
+    ],
+    "knowledge-modeling.assemble-applicable-rule-set": [
+      "assemble-applicable-rule-set"
+    ],
+    "knowledge-modeling.identification-basis": [
+      "assemble-applicable-rule-set"
+    ],
+    "knowledge-modeling.assessment-basis": [
+      "assemble-applicable-rule-set"
+    ],
+    "knowledge-modeling.hybrid-evidence": [
+      "start-identification"
+    ],
+    "knowledge-modeling.relationship-context": [
+      "start-identification"
+    ],
+    "knowledge-modeling.measure-candidates": [
+      "start-identification"
+    ],
+    "risk-identification.plan": [
+      "start-identification"
+    ],
+    "risk-identification.assemble-and-infer": [
+      "start-identification"
+    ],
+    "risk-identification.repair-and-validate": [
+      "start-identification"
+    ],
+    "risk-identification.merge-run-candidates": [
+      "start-identification"
+    ],
+    "risk-identification.route-acceptance": [
+      "start-identification"
+    ],
+    "risk-identification.accept-groups": [
+      "accept-identification-results"
+    ],
+    "risk-assessment.initial": [
+      "start-assessment"
+    ],
+    "risk-assessment.reassessment": [
+      "start-assessment"
+    ],
+    "risk-assessment.historical-backfill": [
+      "start-assessment"
+    ],
+    "risk-assessment.evaluate": [
+      "perform-scoring"
+    ],
+    "risk-assessment.prepare-scoring": [
+      "perform-scoring"
+    ],
+    "risk-assessment.accept-scoring": [
+      "accept-or-revise-scoring"
+    ],
+    "risk-assessment.revise-scoring": [
+      "accept-or-revise-scoring"
+    ],
+    "risk-assessment.read-input-snapshot": [
+      "read-project-business-facts"
+    ],
+    "risk-assessment.read": [
+      "read-project-business-facts"
+    ],
+    "warning-response.read": [
+      "read-project-business-facts"
+    ],
+    "warning-response.calibration-review-outcome": [
+      "approve-calibration"
+    ],
+    "warning-response.calibration-governance-draft": [
+      "approve-calibration"
+    ],
+    "warning-response.open": [
+      "propose-response-recommendation"
+    ],
+    "warning-response.create-candidate": [
+      "propose-response-recommendation"
+    ],
+    "warning-response.validate-and-record": [
+      "propose-response-recommendation"
+    ],
+    "warning-response.acknowledge": [
+      "acknowledge-warning"
+    ],
+    "warning-response.adopt-recommendation": [
+      "adopt-and-close-response"
+    ],
+    "warning-response.close-task": [
+      "adopt-and-close-response"
+    ],
+    "warning-response.record-execution": [
+      "record-execution-and-feedback"
+    ],
+    "warning-response.record-feedback": [
+      "record-execution-and-feedback"
+    ],
+    "warning-response.calculate-deviation": [
+      "record-execution-and-feedback"
+    ],
+    "warning-response.create-calibration-suggestion": [
+      "submit-calibration-suggestion"
+    ],
+    "review-audit.request-review": [
+      "submit-rule-and-knowledge-revision"
+    ],
+    "review-audit.decide-review": [
+      "accept-identification-results",
+      "accept-or-revise-scoring",
+      "adopt-and-close-response",
+      "approve-calibration"
+    ],
+    "review-audit.trace": [
+      "read-audit-and-trace"
+    ],
+    "review-audit.verify-knowledge-revision-approval": [
+      "read-audit-and-trace"
+    ],
+    "review-audit.verify-calibration-suggestion-approval": [
+      "read-audit-and-trace"
+    ],
+    "agent-task.read-failure-evidence": [
+      "read-project-business-facts"
+    ],
+    "agent-task.start-task": [
+      "manage-assistant-task"
+    ],
+    "agent-task.resume-task": [
+      "manage-assistant-task"
+    ],
+    "agent-task.cancel-task": [
+      "manage-assistant-task"
+    ],
+    "agent-task.confirm-command": [
+      "confirm-assistant-command"
+    ],
+    "workflow.start-run": [
+      "start-assessment"
+    ],
+    "workflow.resume-run": [
+      "manage-assistant-task"
+    ],
+    "workflow.cancel-run": [
+      "manage-assistant-task"
+    ],
+    "projection.query": [
+      "read-project-business-facts"
+    ],
+    "projection.subscribe": [
+      "read-project-business-facts"
+    ],
+    "projection.export": [
+      "export-report"
+    ],
+    "projection.search": [
+      "read-project-business-facts"
+    ],
+    "engineering-data.context-read": [
+      "read-project-business-facts"
+    ],
+    "engineering-data.source-catalog": [
+      "read-project-business-facts"
+    ],
+    "engineering-data.monitoring-catalog": [
+      "read-project-business-facts"
+    ],
+    "engineering-data.read-result": [
+      "read-project-business-facts"
+    ],
+    "knowledge-modeling.governance-read": [
+      "read-project-business-facts"
+    ],
+    "knowledge-modeling.retrieval-result": [
+      "read-project-business-facts"
+    ],
+    "projection.result-read": [
+      "read-project-business-facts"
+    ],
+    "risk-identification.run-list": [
+      "read-project-business-facts"
+    ],
+    "risk-identification.run-read": [
+      "read-project-business-facts"
+    ],
+    "risk-identification.record-catalog": [
+      "read-project-business-facts"
+    ],
+    "risk-identification.record-read": [
+      "read-project-business-facts"
+    ],
+    "review-audit.queue-read": [
+      "read-audit-and-trace"
+    ],
+    "agent-task.read": [
+      "read-project-business-facts"
+    ],
+    "review-audit.read": [
+      "read-audit-and-trace"
+    ],
+    "projection.report-read": [
+      "export-report"
+    ],
+    "review-todo.read": [
+      "read-project-business-facts"
+    ],
+    "projection.dashboard-read": [
+      "read-project-business-facts"
     ]
   },
+  "identificationStages": [
+    "I0",
+    "I1",
+    "I2",
+    "I3",
+    "I4",
+    "I5",
+    "I6",
+    "I7",
+    "I8",
+    "I9"
+  ],
+  "assessmentStages": [
+    "A0",
+    "A1",
+    "A2",
+    "A3",
+    "A4",
+    "A5",
+    "A6",
+    "A7",
+    "A8",
+    "A9"
+  ],
+  "projectRoles": [
+    "project-administrator",
+    "operator"
+  ],
   "roleLabels": {
+    "project-administrator": "项目管理员",
+    "operator": "操作员"
+  },
+  "roleActions": {
+    "project-administrator": [
+      "register-source-and-monitoring",
+      "freeze-identification-and-assessment-input",
+      "start-identification",
+      "start-assessment",
+      "perform-scoring",
+      "propose-response-recommendation",
+      "record-execution-and-feedback",
+      "submit-calibration-suggestion",
+      "supplement-site-facts-and-corrections",
+      "read-project-business-facts",
+      "read-source-content-and-originals",
+      "export-report",
+      "manage-assistant-task",
+      "confirm-assistant-command",
+      "accept-identification-results",
+      "accept-or-revise-scoring",
+      "acknowledge-warning",
+      "adopt-and-close-response",
+      "approve-calibration",
+      "submit-rule-and-knowledge-revision",
+      "publish-deactivate-and-rollback",
+      "assemble-applicable-rule-set",
+      "read-audit-and-trace",
+      "manage-project",
+      "manage-assistant-session"
+    ],
+    "operator": [
+      "register-source-and-monitoring",
+      "freeze-identification-and-assessment-input",
+      "start-identification",
+      "start-assessment",
+      "perform-scoring",
+      "propose-response-recommendation",
+      "record-execution-and-feedback",
+      "submit-calibration-suggestion",
+      "supplement-site-facts-and-corrections",
+      "read-project-business-facts",
+      "read-source-content-and-originals",
+      "export-report",
+      "manage-assistant-task",
+      "confirm-assistant-command",
+      "manage-assistant-session"
+    ]
+  },
+  "presetRoles": [
+    "system-administrator",
+    "project-risk-manager",
+    "reviewer",
+    "field-responder",
+    "business-viewer"
+  ],
+  "presetRoleLabels": {
     "system-administrator": "系统管理员",
     "project-risk-manager": "项目风险负责人",
     "reviewer": "复核专家",
@@ -178,12 +412,11 @@
     "reset-password",
     "open-project",
     "suspend-project",
-    "revise-membership"
-  ],
-  "projectManagerAccessActions": [
     "revise-membership",
-    "create-spatial-scope",
-    "revise-spatial-scope",
-    "revise-source-access"
+    "revise-material-library-grant"
+  ],
+  "systemGrantActions": [
+    "manage-system",
+    "govern-system-knowledge"
   ]
 }

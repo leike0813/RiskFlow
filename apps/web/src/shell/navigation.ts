@@ -1,4 +1,4 @@
-import type { ModuleCapabilityV1 } from "@riskflow/contracts/ports";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 
 import type { ViewMode } from "../app/viewMode.js";
 import type { IconName } from "../components/icons.js";
@@ -9,8 +9,8 @@ export type NavigationPermissionStateV1 = "unknown" | "allowed" | "denied";
 export type NavigationAccessV1 =
   | Readonly<{ kind: "authenticated-session" }>
   | Readonly<{
-      kind: "project-capability";
-      capability: ModuleCapabilityV1;
+      kind: "project-action";
+      actions: readonly ActionV1[];
     }>;
 
 /**
@@ -53,68 +53,80 @@ export type WebNavEntryV1 = Readonly<{
  * 追加三个治理条目位。`scope` 的规范承载已由 S02 交付（`/scope`），条目位随承载
  * 一并置真；未交付承载不渲染入口、不注册路径，界面上也不留占位。
  */
+/** 入口资格：按共享类型校验声明的动作字面量。 */
+const navAccess = (access: NavigationAccessV1): NavigationAccessV1 => Object.freeze(access);
+
+/** 导航条目位：按共享条目类型校验字面量，含入口声明的动作。 */
+const navEntry = (entry: WebNavEntryV1): WebNavEntryV1 => Object.freeze(entry);
+
 export const WEB_NAV_ENTRIES_V1: readonly WebNavEntryV1[] = Object.freeze([
-  Object.freeze({
+  navEntry({
     id: "workbench" as const,
     label: "工作台",
     routeId: "overview.root" as const,
     path: "/overview",
-    access: Object.freeze({ kind: "project-capability", capability: "projection.query" }),
+    access: navAccess({ kind: "project-action", actions: ["read-project-business-facts"] }),
     icon: "overview" as const,
     modes: Object.freeze(["simple", "full"] as const),
     available: true,
   }),
-  Object.freeze({
+  navEntry({
     id: "preparation" as const,
     label: "工程准备",
     routeId: "projects.root" as const,
     path: "/projects",
-    access: Object.freeze({ kind: "project-capability", capability: "engineering-data.read" }),
+    access: navAccess({
+      kind: "project-action",
+      actions: ["read-project-business-facts", "read-source-content-and-originals"],
+    }),
     icon: "project" as const,
     modes: Object.freeze(["simple", "full"] as const),
     available: true,
   }),
-  Object.freeze({
+  navEntry({
     id: "scope" as const,
     label: "单元与工序",
     routeId: "scope.root" as const,
     path: "/scope",
-    access: Object.freeze({ kind: "project-capability", capability: "engineering-data.read" }),
+    access: navAccess({
+      kind: "project-action",
+      actions: ["read-project-business-facts", "read-source-content-and-originals"],
+    }),
     icon: "scope" as const,
     modes: Object.freeze(["simple", "full"] as const),
     available: true,
   }),
-  Object.freeze({
+  navEntry({
     id: "identification" as const,
     label: "风险识别",
     routeId: "identification.root" as const,
     path: "/identification",
-    access: Object.freeze({ kind: "project-capability", capability: "risk-identification.read" }),
+    access: navAccess({ kind: "project-action", actions: ["read-project-business-facts"] }),
     icon: "identification" as const,
     modes: Object.freeze(["simple", "full"] as const),
     available: true,
   }),
-  Object.freeze({
+  navEntry({
     id: "assessment" as const,
     label: "风险评估",
     routeId: "assessment.root" as const,
     path: "/assessment",
-    access: Object.freeze({ kind: "project-capability", capability: "risk-assessment.read" }),
+    access: navAccess({ kind: "project-action", actions: ["read-project-business-facts"] }),
     icon: "assessment" as const,
     modes: Object.freeze(["simple", "full"] as const),
     available: true,
   }),
-  Object.freeze({
+  navEntry({
     id: "response" as const,
     label: "处置与反馈",
     routeId: "warnings.root" as const,
     path: "/warnings",
-    access: Object.freeze({ kind: "project-capability", capability: "warning-response.read" }),
+    access: navAccess({ kind: "project-action", actions: ["read-project-business-facts"] }),
     icon: "warnings" as const,
     modes: Object.freeze(["simple", "full"] as const),
     available: true,
   }),
-  Object.freeze({
+  navEntry({
     id: "library" as const,
     label: "资料库",
     routeId: "materials.root" as const,
@@ -124,45 +136,48 @@ export const WEB_NAV_ENTRIES_V1: readonly WebNavEntryV1[] = Object.freeze([
     modes: Object.freeze(["simple", "full"] as const),
     available: true,
   }),
-  Object.freeze({
+  navEntry({
     id: "assistant" as const,
     label: "助手对话",
     routeId: "business.agent" as const,
     path: "/agent",
-    access: Object.freeze({ kind: "project-capability", capability: "agent-task.read" }),
+    access: navAccess({ kind: "project-action", actions: ["read-project-business-facts"] }),
     icon: "agent" as const,
     modes: Object.freeze(["simple", "full"] as const),
     available: true,
   }),
-  Object.freeze({
+  navEntry({
     id: "governance-mechanism" as const,
     label: "机理与规则治理",
     routeId: "knowledge.root" as const,
     path: "/knowledge",
-    access: Object.freeze({
-      kind: "project-capability",
-      capability: "knowledge-modeling.read",
+    access: navAccess({
+      kind: "project-action",
+      actions: ["read-project-business-facts"],
     }),
     icon: "knowledge" as const,
     modes: Object.freeze(["full"] as const),
     available: true,
   }),
-  Object.freeze({
+  navEntry({
     id: "governance-members" as const,
     label: "成员与授权",
     routeId: "projects.members" as const,
     path: "/projects/members",
-    access: Object.freeze({ kind: "project-capability", capability: "engineering-data.read" }),
+    access: navAccess({
+      kind: "project-action",
+      actions: ["read-project-business-facts", "read-source-content-and-originals"],
+    }),
     icon: "members" as const,
     modes: Object.freeze(["full"] as const),
     available: true,
   }),
-  Object.freeze({
+  navEntry({
     id: "governance-audit" as const,
     label: "审计与追溯",
     routeId: "business.review.audit.audit" as const,
     path: "/review-audit/audit",
-    access: Object.freeze({ kind: "project-capability", capability: "review-audit.read" }),
+    access: navAccess({ kind: "project-action", actions: ["read-audit-and-trace"] }),
     icon: "audit" as const,
     modes: Object.freeze(["full"] as const),
     available: true,
@@ -188,14 +203,14 @@ export const navigationForRoute = (routeId: string): WebNavEntryV1 | undefined =
  */
 export const navigationPermission = (
   entry: WebNavEntryV1,
-  capabilities: readonly ModuleCapabilityV1[] | undefined,
+  actions: readonly ActionV1[] | undefined,
   sessionAuthenticated: boolean,
 ): NavigationPermissionStateV1 => {
   if (entry.access.kind === "authenticated-session") {
     return sessionAuthenticated ? "allowed" : "unknown";
   }
-  if (capabilities === undefined) return "unknown";
-  return capabilities.includes(entry.access.capability) ? "allowed" : "denied";
+  if (actions === undefined) return "unknown";
+  return entry.access.actions.every((action) => actions.includes(action)) ? "allowed" : "denied";
 };
 
 const entryPath = (entry: WebNavEntryV1, registry: WebRouteRegistryV1): string =>

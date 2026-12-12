@@ -32,7 +32,7 @@ import {
   ModuleErrorV1Schema,
   KnowledgeReleaseRefV1Schema,
   KnowledgeRevisionRefV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContractReferenceV1,
   type ContentArtifactRefV1,
   type ModuleErrorV1,
@@ -106,7 +106,7 @@ export interface RiskAssessmentEngineFixtureV1 {
   readonly engine: PostgresRiskAssessmentEngine;
   setScoringConfigurationReady(ready: boolean): void;
   setEntryRunPolicy(policy: PostgresRiskAssessmentEngineOptionsV1["entryRunPolicy"]): void;
-  readAuthorization(requestId: string): Promise<AuthorizationContextV1>;
+  readAuthorization(requestId: string): Promise<AuthorizationContextV2>;
   /** C34 风险评估只读分支授权：`risk-assessment.read` 与入口候选 seam 用例使用。 */
   entryReadAuthorization(
     requestId: string,
@@ -114,7 +114,7 @@ export interface RiskAssessmentEngineFixtureV1 {
       readonly spatialScopeRefs?: readonly SpatialScopeRefV1[];
       readonly sourceVersionRefs?: readonly SourceVersionRefV1[];
     },
-  ): Promise<AuthorizationContextV1>;
+  ): Promise<AuthorizationContextV2>;
   readonly projectId: string;
   readonly managerId: string;
   readonly projectRevisionRef: ProjectRevisionRefV1;
@@ -180,7 +180,7 @@ export interface RiskAssessmentEngineFixtureV1 {
       readonly spatialScopeRefs?: readonly SpatialScopeRefV1[];
       readonly sourceVersionRefs?: readonly SourceVersionRefV1[];
     },
-  ): Promise<AuthorizationContextV1>;
+  ): Promise<AuthorizationContextV2>;
   /**
    * 把 C11 与 C25 共同消费的事实接缝整体切换为给定 reader。IP-04 起生产接缝用例用真实
    * owning reader 组合；故障 stub 仍可通过 `restoreStubFactsReader` 复原。
@@ -527,7 +527,7 @@ export const startRiskAssessmentEngineFixture = async (
           branch: "engineering-data.register-source-delivery",
           sourceVersionRefs: [...(input.sourceVersionRefs ?? [])],
         }),
-        requiredCapability: "engineering-data.write",
+        requiredAction: "register-source-and-monitoring",
         artifactId: `c25-${input.artifactId}`,
         artifactKind: "content",
         purposeCode: input.purposeCode,
@@ -640,7 +640,7 @@ export const startRiskAssessmentEngineFixture = async (
           invocationId: `c25-put-${input.artifactId}`,
           branch: "engineering-data.register-source-delivery",
         }),
-        requiredCapability: "engineering-data.write",
+        requiredAction: "register-source-and-monitoring",
         artifactId: `c25-${input.artifactId}`,
         artifactKind: "content",
         purposeCode: input.purposeCode,
@@ -2074,6 +2074,6 @@ const unauthorizedBasisError = (causalRunId: string): ModuleErrorV1 =>
     stageCode: "fixture.basis",
     occurredAt: T0,
     causalRunId,
-    requiredCapability: "knowledge-modeling.read",
+    requiredActions: ["assemble-applicable-rule-set"],
     authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
   });

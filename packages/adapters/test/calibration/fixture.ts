@@ -64,22 +64,22 @@ import {
   type AssessmentBasisReleaseSetReaderV1,
 } from "@riskflow/core/scoring-rules";
 import type { AssessmentInputSnapshotReaderV1 } from "@riskflow/core/risk-assessment/engine";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   ContentArtifactRefV1Schema,
   SpatialScopeRefV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   ModuleErrorV1Schema,
   ReviewDecisionCommandV1Schema,
   ReviewRequestV1Schema,
   WarningResponseRecordCommandV1Schema,
   WarningResponseRecordResultV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type CalibrationSuggestionApprovalProofPortV1,
   type ContentArtifactRefV1,
   type DeviationRecordRefV1,
   type KnowledgeReleaseRefV1,
-  type ModuleCapabilityV1,
   type ProjectRuleExecutionBasisV1,
   type ReviewDecisionRefV1,
   type ReviewTaskRefV1,
@@ -119,12 +119,12 @@ import {
 } from "../../../core/test/risk-assessment/fixture.js";
 
 export const C29_FIXTURE_TIME = "2031-01-01T00:00:00.000Z";
-/** C29 命令分支：与公共 `create-calibration-suggestion` 同属 `warning-response.record` 能力。 */
+/** C29 命令分支：与公共 `create-calibration-suggestion` 同属提交校准建议动作。 */
 const C29_CALIBRATION_BRANCH = "warning-response.create-calibration-suggestion";
-const C29_CALIBRATION_CAPABILITY = "warning-response.record";
+const C29_CALIBRATION_ACTION = "submit-calibration-suggestion";
 /**
- * C04 读取所需的 `knowledge-modeling.read` 由 C19 依据分支签发；C08 结果窄读所需的
- * `agent-task.read` 由 C08 私有分支签发。夹具按精确用途现取，绝不复用上游上下文。
+ * C04 读取所需的组装适用规则集动作由 C19 依据分支签发；C08 结果窄读所需的
+ * 读工程业务事实动作由 C08 私有分支签发。夹具按精确用途现取，绝不复用上游上下文。
  */
 const C29_ARTIFACT_READ_BRANCH = "knowledge-modeling.assessment-basis";
 const C29_START_TASK_BRANCH = "agent-task.start-task";
@@ -271,14 +271,14 @@ export interface CalibrationPostgresFixtureV1 {
   };
 
   /** C29 输入授权：真实 C06 校准分支上下文，能力按调用方实际需要补齐。 */
-  inputAuthorization(commandId: string): Promise<AuthorizationContextV1>;
-  /** 按精确分支与调用标识现取真实 C06 上下文：用于核对单能力收窄结果。 */
-  authorizationFor(branch: string, invocationId: string): Promise<AuthorizationContextV1>;
+  inputAuthorization(commandId: string): Promise<AuthorizationContextV2>;
+  /** 按精确分支与调用标识现取真实 C06 上下文：用于核对单动作收窄结果。 */
+  authorizationFor(branch: string, invocationId: string): Promise<AuthorizationContextV2>;
   /** C34 窄读授权：真实 C06 读分支上下文，空间范围按用例显式给出。 */
   readAuthorization(input: {
     readonly invocationId: string;
     readonly spatialScopeRefs: readonly SpatialScopeRefV1[];
-  }): Promise<AuthorizationContextV1>;
+  }): Promise<AuthorizationContextV2>;
   /** 目标定义上的闭合类型化操作：只改偏差阈值，其余字段取自冻结基准。 */
   operations(threshold: string): readonly CalibrationOperationV1[];
   prepareCommand(input: {
@@ -325,8 +325,8 @@ export interface CalibrationPostgresFixtureV1 {
     };
     readonly reviewTaskRef?: ReviewTaskRefV1;
     readonly kind: "approve-draft-creation" | "reject" | "return-for-revision";
-    readonly requestAuthorization?: AuthorizationContextV1;
-    readonly decideAuthorization?: AuthorizationContextV1;
+    readonly requestAuthorization?: AuthorizationContextV2;
+    readonly decideAuthorization?: AuthorizationContextV2;
   }): Promise<ReviewDecisionRefV1>;
   /** 为另一工程请求并决定复核任务：仅用于跨工程不可枚举用例。 */
   requestAndDecideForeignReview(input: {
@@ -481,12 +481,12 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
     })();
 
     /** 真实 C06 授权按用途与精确 invocationId 现取；同一 invocationId 只签发一次。 */
-    const authorizations = new Map<string, Promise<AuthorizationContextV1>>();
+    const authorizations = new Map<string, Promise<AuthorizationContextV2>>();
     const authorizeFor = (
       branch: string,
       invocationId: string,
       project = projectId,
-    ): Promise<AuthorizationContextV1> => {
+    ): Promise<AuthorizationContextV2> => {
       const key = `${project}\u0000${branch}\u0000${invocationId}`;
       const cached = authorizations.get(key);
       if (cached !== undefined) return cached;
@@ -499,7 +499,7 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
           requestedSpatialScopeRefs: [],
           requestedSourceVersionRefs: [],
         })
-        .then((decision) => AuthorizationContextV1Schema.parse(decision.context));
+        .then((decision) => AuthorizationContextV2Schema.parse(decision.context));
       authorizations.set(key, pending);
       return pending;
     };
@@ -520,7 +520,7 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
         },
         contextRefs: [],
         retryable: false,
-        requiredCapability: C29_CALIBRATION_CAPABILITY,
+        requiredActions: [C29_CALIBRATION_ACTION],
         authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
       });
     const accessSeam = {
@@ -530,15 +530,15 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
         if (denied) throw deniedError();
         if (request.projectId !== projectId) {
           // 跨工程决定用例：另一工程未登记 C06 事实，接缝按请求分支签发等价上下文。
-          const context = AuthorizationContextV1Schema.parse({
-            schemaVersion: "1",
+          const context = AuthorizationContextV2Schema.parse({
+            schemaVersion: "2",
             authorizationContextRef: {
               kind: "authorization-context",
               reference: ref(`c29-foreign-${request.invocationId}`),
             },
             actorId: managerId,
             projectId: request.projectId,
-            grantedCapabilities: [MODULE_BRANCH_CAPABILITY_V1[request.branch]],
+            grantedActions: [...MODULE_BRANCH_ACTION_V1[request.branch]],
             spatialScopeRefs: [...request.requestedSpatialScopeRefs],
             sourceAccessGrantRefs: [],
             authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
@@ -593,8 +593,8 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
 
     const publishArtifact = async (input: {
       readonly commandId: string;
-      readonly authorization: AuthorizationContextV1;
-      readonly requiredCapability: ModuleCapabilityV1;
+      readonly authorization: AuthorizationContextV2;
+      readonly requiredAction: ActionV1;
       readonly artifactId: string;
       readonly artifactKind: "content" | "diagnostic";
       readonly purposeCode: string;
@@ -610,7 +610,7 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
           actorId: input.authorization.actorId,
           issuedAt: C29_FIXTURE_TIME,
           authorization: input.authorization,
-          requiredCapability: input.requiredCapability,
+          requiredAction: input.requiredAction,
           artifactId: input.artifactId,
           artifactKind: input.artifactKind,
           purposeCode: input.purposeCode,
@@ -647,7 +647,7 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
           await publishArtifact({
             commandId: artifactId,
             authorization: basisAuthorization,
-            requiredCapability: "knowledge-modeling.read",
+            requiredAction: "assemble-applicable-rule-set",
             artifactId,
             artifactKind: "content",
             purposeCode: ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1,
@@ -705,7 +705,7 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
         const frozen = frozenSnapshots.get(input.inputSnapshotRef.reference.entityId);
         if (
           input.authorization.projectId !== input.projectId ||
-          !input.authorization.grantedCapabilities.includes("risk-assessment.read") ||
+          !input.authorization.grantedActions.includes("read-project-business-facts") ||
           frozen === undefined ||
           frozen.targetReleaseRef.reference.entityId !==
             input.targetReleaseRef.reference.entityId ||
@@ -720,7 +720,7 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
               code: "AUTHORIZATION_DENIED",
               category: "authorization",
               retryable: false,
-              requiredCapability: "risk-assessment.read",
+              requiredActions: ["read-project-business-facts"],
               authorizationPolicyRef: ref("access-policy"),
             }),
           };
@@ -925,14 +925,16 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
 
     /* ----------------------------------------------------------------- 用例装配 */
 
-    const inputAuthorization = async (commandId: string): Promise<AuthorizationContextV1> => {
+    const inputAuthorization = async (commandId: string): Promise<AuthorizationContextV2> => {
       const base = await authorizeFor(C29_CALIBRATION_BRANCH, commandId);
-      return AuthorizationContextV1Schema.parse({
+      return AuthorizationContextV2Schema.parse({
         ...base,
-        grantedCapabilities: [
-          C29_CALIBRATION_CAPABILITY,
-          "knowledge-modeling.govern",
-          "review-audit.read",
+        grantedActions: [
+          C29_CALIBRATION_ACTION,
+          "submit-rule-and-knowledge-revision",
+          "publish-deactivate-and-rollback",
+          "assemble-applicable-rule-set",
+          "read-audit-and-trace",
         ],
       });
     };
@@ -1037,7 +1039,7 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
         await publishArtifact({
           commandId: `c29-put-${artifactId}`,
           authorization: startAuthorization,
-          requiredCapability: "agent-task.start",
+          requiredAction: "manage-assistant-task",
           artifactId,
           artifactKind,
           purposeCode,
@@ -1140,13 +1142,13 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
     /** C07 复核命令各自需要自己的分支能力：请求方与决定方分别现取真实 C06 授权。 */
     const reviewAuthorization = (
       input: {
-        readonly requestAuthorization?: AuthorizationContextV1;
-        readonly decideAuthorization?: AuthorizationContextV1;
+        readonly requestAuthorization?: AuthorizationContextV2;
+        readonly decideAuthorization?: AuthorizationContextV2;
       },
       suffix: string,
     ): Promise<{
-      readonly request: AuthorizationContextV1;
-      readonly decide: AuthorizationContextV1;
+      readonly request: AuthorizationContextV2;
+      readonly decide: AuthorizationContextV2;
     }> =>
       Promise.all([
         input.requestAuthorization ??
@@ -1161,8 +1163,8 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
       targetRef: { kind: "calibration-suggestion"; reference: VersionReference };
       reviewTaskRef?: ReviewTaskRefV1;
       kind: "approve-draft-creation" | "reject" | "return-for-revision";
-      requestAuthorization?: AuthorizationContextV1;
-      decideAuthorization?: AuthorizationContextV1;
+      requestAuthorization?: AuthorizationContextV2;
+      decideAuthorization?: AuthorizationContextV2;
     }): Promise<ReviewDecisionRefV1> => {
       const authorization = await reviewAuthorization(input, input.suffix);
       const reviewTaskRef =
@@ -1323,7 +1325,7 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
             requestedSpatialScopeRefs: [...input.spatialScopeRefs],
             requestedSourceVersionRefs: [],
           })
-          .then((decision) => AuthorizationContextV1Schema.parse(decision.context)),
+          .then((decision) => AuthorizationContextV2Schema.parse(decision.context)),
       operations,
       prepareCommand,
       prepareInput,
@@ -1335,17 +1337,17 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
           .then((result) => WarningResponseRecordResultV1Schema.parse(result)),
       decideReview,
       requestAndDecideForeignReview: (input) => {
-        // 另一工程未登记 C06 事实：接缝按请求分支签发等价单能力上下文。
-        const foreignAuthorization = (capability: ModuleCapabilityV1, role: string) =>
-          AuthorizationContextV1Schema.parse({
-            schemaVersion: "1",
+        // 另一工程未登记 C06 事实：接缝按请求分支签发等价单动作上下文。
+        const foreignAuthorization = (actions: readonly ActionV1[], role: string) =>
+          AuthorizationContextV2Schema.parse({
+            schemaVersion: "2",
             authorizationContextRef: {
               kind: "authorization-context",
               reference: ref(`c29-foreign-${role}-${input.suffix}`),
             },
             actorId: managerId,
             projectId: input.projectId,
-            grantedCapabilities: [capability],
+            grantedActions: [...actions],
             spatialScopeRefs: [],
             sourceAccessGrantRefs: [],
             authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
@@ -1360,8 +1362,19 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
             reference: ref(`c29-foreign-suggestion-${input.suffix}`),
           },
           kind: input.kind,
-          requestAuthorization: foreignAuthorization("review-audit.request", "request"),
-          decideAuthorization: foreignAuthorization("review-audit.decide", "decide"),
+          requestAuthorization: foreignAuthorization(
+            ["submit-rule-and-knowledge-revision"],
+            "request",
+          ),
+          decideAuthorization: foreignAuthorization(
+            [
+              "accept-identification-results",
+              "accept-or-revise-scoring",
+              "adopt-and-close-response",
+              "approve-calibration",
+            ],
+            "decide",
+          ),
         });
       },
       reviewOutcomeCommand,
@@ -1378,7 +1391,7 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
             actorId: managerId,
             requestedAt: C29_FIXTURE_TIME,
             purposeCode,
-            requiredCapability: "knowledge-modeling.read",
+            requiredAction: "assemble-applicable-rule-set",
             authorization: await authorizeFor(
               C29_ARTIFACT_READ_BRANCH,
               `c29-read-${value.reference.entityId}`,

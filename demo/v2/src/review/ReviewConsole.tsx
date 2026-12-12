@@ -3,11 +3,11 @@
 // 本路由属内部审阅设施：不属于 57 页、不进导航、不出现在截图产物。
 
 import { useMemo, useState } from 'react';
-import { capabilityStateFor } from '../app/capabilities';
+import { actionStateFor } from '../app/actions';
 import {
   PRESET_ROLES,
-  ROLE_LABELS,
-  capabilitiesForRoles,
+  PRESET_ROLE_LABELS,
+  actionsForPresetRoles,
   type PresetRole,
 } from '../app/contract-mirror';
 import { PAGE_STATE_VALUES } from '../app/state';
@@ -144,7 +144,7 @@ function RoleSwitcher({
   onNavigate,
 }: Pick<ReviewConsoleProps, 'roles' | 'rolesInvalid' | 'viewport' | 'safeArea' | 'onNavigate'>) {
   const selected = roles ?? ['project-risk-manager' as PresetRole];
-  const granted = rolesInvalid ? null : capabilitiesForRoles(selected);
+  const granted = rolesInvalid ? null : new Set(actionsForPresetRoles(selected));
   const toggle = (role: PresetRole) => {
     const next = selected.includes(role)
       ? selected.filter((item) => item !== role)
@@ -155,9 +155,9 @@ function RoleSwitcher({
     selected.length === 1 && selected[0] === 'system-administrator' && !rolesInvalid;
   return (
     <section className="rv-section" aria-labelledby="rv-roles">
-      <h2 id="rv-roles">角色切换（五角色，多选取并集）</h2>
+      <h2 id="rv-roles">角色切换（五个历史角色名，多选取并集）</h2>
       <p className="rv-hint">
-        能力集镜像 packages/core 角色策略：分支并集 → 能力位推导，非手写常量。
+        动作集镜像 packages/core 角色策略：历史角色名 → 工程角色 → 动作并集，非手写常量。
         切换写回当前 URL 的 ?roles=，之后打开的页面按并集重算导航可达性。
       </p>
       <div className="rv-role-list" role="group" aria-label="角色选择">
@@ -169,27 +169,27 @@ function RoleSwitcher({
               onChange={() => toggle(role)}
             />
             <span>
-              {ROLE_LABELS[role]} <code className="mono">{role}</code>
+              {PRESET_ROLE_LABELS[role]} <code className="mono">{role}</code>
             </span>
           </label>
         ))}
       </div>
       {rolesInvalid ? (
-        <p className="rv-warning">URL 中含未识别角色，能力集按未知处理（导航显示「权限检查中」）。</p>
+        <p className="rv-warning">URL 中含未识别角色，动作集按未知处理（导航显示「权限检查中」）。</p>
       ) : null}
       {onlySystemAdmin ? (
         <p className="rv-warning">
-          验证点：system-administrator 的分支集为空集——不自动可见任何业务数据（区别于「管理员看全部」），
-          下方导航全部呈现 denied。
+          验证点：system-administrator 不映射任何工程角色——动作并集为空集，
+          不自动可见任何业务数据（区别于「管理员看全部」），下方导航全部呈现 denied。
         </p>
       ) : null}
       <p className="rv-hint">
         当前选择：<code className="mono">{selected.join(', ') || '（空）'}</code>
-        ，能力位 {granted === null ? '未知' : `${granted.size} 个`}。
+        ，动作 {granted === null ? '未知' : `${granted.size} 个`}。
       </p>
       <ul className="rv-nav-preview" aria-label="导航可达性预览">
         {NAVIGATION_ITEMS.map((item) => {
-          const permission = capabilityStateFor(item.requiredCapability, granted);
+          const permission = actionStateFor(item.requiredActions, granted);
           return (
             <li key={item.id} data-state={permission}>
               <span>{item.label}</span>

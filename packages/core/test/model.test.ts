@@ -18,14 +18,14 @@ import {
 } from "../src/model/index.js";
 
 const authorization = {
-  schemaVersion: "1" as const,
+  schemaVersion: "2" as const,
   authorizationContextRef: {
     kind: "authorization-context" as const,
     reference: { entityId: "auth-model", versionId: "v1" },
   },
   actorId: "actor-model",
   projectId: "project-model",
-  grantedCapabilities: ["risk-identification.run" as const],
+  grantedActions: ["start-identification" as const],
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
@@ -41,7 +41,7 @@ const baseRequest = {
   projectId: "project-model",
   actorId: "actor-model",
   authorization,
-  requiredCapability: "risk-identification.run" as const,
+  requiredAction: "start-identification" as const,
   modelDeploymentRef: { entityId: "deployment", versionId: "v1" },
   budgetPolicyRef: { entityId: "budget", versionId: "v1" },
   deadlineAt: "2030-01-01T00:01:00.000Z",
@@ -54,10 +54,10 @@ const materialDecision = MaterialAccessDecisionV1Schema.parse({
   context: {
     ...authorization,
     projectId: "riskflow-system",
-    grantedCapabilities: ["material-library.read"],
+    grantedActions: ["read-source-content-and-originals"],
   },
   ownerScope: { kind: "system" },
-  capability: "material-library.read",
+  action: "read-source-content-and-originals",
   materialIds: ["public-standard"],
 });
 
@@ -67,7 +67,7 @@ const materialEmbeddingRequest = () => ({
   idempotencyKey: "idempotency-material",
   projectId: materialDecision.context.projectId,
   authorization: materialDecision.context,
-  requiredCapability: "material-library.read" as const,
+  requiredAction: "read-source-content-and-originals" as const,
   materialAccessDecisions: [materialDecision],
   texts: ["公共资料"],
   maxInputBytes: 1024,
@@ -127,7 +127,7 @@ describe("model gateway core contract", () => {
   it.each([
     ["project", { projectId: "other-project" }],
     ["actor", { actorId: "other-actor" }],
-    ["capability", { requiredCapability: "risk-assessment.evaluate" }],
+    ["action", { requiredAction: "perform-scoring" }],
   ])("rejects an authorization %s mismatch", (_name, override) => {
     expect(
       StructuredCompletionRequestV1Schema.safeParse({ ...structuredRequest(), ...override })
@@ -140,10 +140,33 @@ describe("model gateway core contract", () => {
       EmbeddingRequestV1Schema.parse(materialEmbeddingRequest()).materialAccessDecisions,
     ).toEqual([materialDecision]);
     const request = materialEmbeddingRequest();
-    const invalid = [
-      { ...request, materialAccessDecisions: undefined },
-      { ...request, materialAccessDecisions: [{ ...materialDecision, materialIds: [] }] },
-      {
+    // 请求层不再按动作无条件要求资料访问决定：资料库内容的资料访问要求由部署侧强制。
+    expect(
+      EmbeddingRequestV1Schema.safeParse({ ...request, materialAccessDecisions: undefined })
+        .success,
+    ).toBe(true);
+    // 决定自身的动作必须被它自己的上下文授予。
+    expect(
+      EmbeddingRequestV1Schema.safeParse({
+        ...request,
+        materialAccessDecisions: [{ ...materialDecision, action: "manage-system" as const }],
+      }).success,
+    ).toBe(false);
+    // 决定自身绑定的工程必须与它自己的上下文一致。
+    expect(
+      EmbeddingRequestV1Schema.safeParse({
+        ...request,
+        materialAccessDecisions: [
+          {
+            ...materialDecision,
+            ownerScope: { kind: "project" as const, projectId: "another-project" },
+          },
+        ],
+      }).success,
+    ).toBe(false);
+    // 请求与资料访问决定必须属于同一 actor。
+    expect(
+      EmbeddingRequestV1Schema.safeParse({
         ...request,
         materialAccessDecisions: [
           {
@@ -151,48 +174,8 @@ describe("model gateway core contract", () => {
             context: { ...materialDecision.context, actorId: "another-actor" },
           },
         ],
-      },
-      {
-        ...request,
-        materialAccessDecisions: [
-          {
-            ...materialDecision,
-            context: {
-              ...materialDecision.context,
-              authorizationContextRef: {
-                ...materialDecision.context.authorizationContextRef,
-                reference: { entityId: "another-context", versionId: "v1" },
-              },
-            },
-          },
-        ],
-      },
-      {
-        ...request,
-        materialAccessDecisions: [
-          {
-            ...materialDecision,
-            capability: "material-library.maintain" as const,
-            context: {
-              ...materialDecision.context,
-              grantedCapabilities: ["material-library.read", "material-library.maintain"],
-            },
-          },
-        ],
-      },
-      {
-        ...request,
-        materialAccessDecisions: [
-          {
-            ...materialDecision,
-            ownerScope: { kind: "project" as const, projectId: "another-project" },
-            context: { ...materialDecision.context, projectId: "another-project" },
-          },
-        ],
-      },
-    ];
-    for (const value of invalid)
-      expect(EmbeddingRequestV1Schema.safeParse(value).success).toBe(false);
+      }).success,
+    ).toBe(false);
   });
 
   it("allows same-actor public source decisions on engineering requests", () => {
@@ -218,7 +201,7 @@ describe("model gateway core contract", () => {
     expect(
       EmbeddingRequestV1Schema.safeParse({
         ...request,
-        requiredCapability: "engineering-data.read",
+        requiredAction: "read-project-business-facts",
       }).success,
     ).toBe(false);
   });
@@ -326,7 +309,7 @@ describe("model gateway core contract", () => {
     });
     const mapped = mapModelGatewayErrorToModuleError(timeout, {
       causalRunId: "run-model",
-      requiredCapability: "risk-identification.run",
+      requiredAction: "start-identification",
       authorizationPolicyRef: authorization.authorizationPolicyRef,
       attempt: 1,
       retryPolicyRef: { entityId: "retry", versionId: "v1" },

@@ -18,6 +18,7 @@ import {
 import { Card } from "../components/Card";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { assessmentPreparationMissingLabel } from "./assessmentShared.js";
+import { permissionLabel, requiredActionsForBranch } from "../shared/actions";
 
 /**
  * 表格边界取行：DataTable 的行类型是弱记录，解码后的条目已由 operations 校验过形状，
@@ -140,25 +141,34 @@ export function RefLink({
 
 /**
  * 写动作门控：`allowed` 渲染传入的控件；`hidden` 完全不渲染；
- * `denied` 与 `business-unavailable` 说明原因后不渲染可提交控件。
+ * `denied` 说明所需动作，`business-unavailable` 给出服务端原因码，两者不混用。
  */
 export function ActionGate({
   actions,
   branch,
   children,
-  deniedReason = "当前角色无该操作权限",
 }: {
   actions: readonly ReadActionView[];
   branch: string;
   children: (availability: "allowed") => ReactNode;
-  deniedReason?: string;
 }) {
   const availability = actionAvailability(actions, branch);
   if (availability === null || availability === "hidden") return null;
-  if (availability !== "allowed") {
+  if (availability === "denied") {
+    const requiredActions = requiredActionsForBranch(branch);
     return (
-      <span className="ar-gated" data-action-availability={availability}>
-        {deniedReason}
+      <span className="ar-gated" data-action-availability="denied">
+        {requiredActions.length === 0
+          ? "当前角色无该操作权限"
+          : `需要动作：${permissionLabel({ kind: "business", actions: requiredActions })}`}
+      </span>
+    );
+  }
+  if (availability === "business-unavailable") {
+    const reasonCode = actions.find((action) => action.branch === branch)?.reasonCode;
+    return (
+      <span className="ar-gated" data-action-availability="business-unavailable">
+        {reasonCode === undefined ? "业务暂不可用" : `业务暂不可用（${reasonCode}）`}
       </span>
     );
   }

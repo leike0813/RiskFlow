@@ -56,6 +56,7 @@ import * as sourceImpactsMigration from "../../src/postgres/migrations/knowledge
 import * as sharedRetrievalMigration from "../../src/postgres/migrations/knowledge-modeling/reorganize-materials-and-governed-project-rules/000073_shared_material_retrieval.js";
 import * as materialQueryBoundsMigration from "../../src/postgres/migrations/knowledge-modeling/reorganize-materials-and-governed-project-rules/000074_material_query_bounds.js";
 import * as workflowGovernanceMigration from "../../src/postgres/migrations/platform/standardize-and-govern-workflows/000075_workflow_governance.js";
+import * as membershipSingleRoleMigration from "../../src/postgres/migrations/platform/unify-authorization-on-actions/000076_membership_single_role.js";
 
 export interface AuthPostgresFixture extends PostgresTestFixture {
   runMigrations(): Promise<void>;
@@ -405,6 +406,13 @@ export const startAuthPostgresFixture = async (): Promise<AuthPostgresFixture> =
         "engineering-data/deliver-structured-document-conversion/000009_structured_document_conversion.ts",
       ),
       structuredDocumentConversionMigration,
+    ],
+    [
+      resolve(
+        base.productionMigrationRoot,
+        "platform/unify-authorization-on-actions/000076_membership_single_role.ts",
+      ),
+      membershipSingleRoleMigration,
     ],
   ]);
   const loadModule = async (filePath: string): Promise<unknown> => {

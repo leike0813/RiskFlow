@@ -128,8 +128,8 @@ const activitiesPayload = z.strictObject({
 });
 
 export const ReviewAuditReadQueryV1Schema = z.discriminatedUnion("kind", [
-  createModuleQuerySchemaV1("task-detail", taskDetailPayload, "review-audit.read"),
-  createModuleQuerySchemaV1("activities", activitiesPayload, "review-audit.read"),
+  createModuleQuerySchemaV1("task-detail", taskDetailPayload, ["read-audit-and-trace"]),
+  createModuleQuerySchemaV1("activities", activitiesPayload, ["read-audit-and-trace"]),
 ]);
 export type ReviewAuditReadQueryV1 = z.infer<typeof ReviewAuditReadQueryV1Schema>;
 

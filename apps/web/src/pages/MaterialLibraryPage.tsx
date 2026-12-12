@@ -806,7 +806,7 @@ function PublicLibraryPartition() {
       <span data-library-entry={entryId}>
         <ConfirmButton
           label={label}
-          requiredPermission={{ kind: "business", capability: "material-library.maintain" }}
+          requiredPermission={{ kind: "business", actions: ["manage-system"] }}
           availability={
             disabled
               ? { kind: "blocked", reasons: [{ code: "input-required" }] }
@@ -1363,7 +1363,7 @@ function PublicLibraryPartition() {
                             scope={projectScope}
                             requiredPermission={{
                               kind: "business",
-                              capability: "knowledge-modeling.govern",
+                              actions: ["submit-rule-and-knowledge-revision"],
                             }}
                             availability={
                               projectScope === undefined
@@ -1482,7 +1482,7 @@ function PublicLibraryPartition() {
         <ConfirmButton
           label="确认导入"
           scope={scope}
-          requiredPermission={{ kind: "business", capability: "material-library.maintain" }}
+          requiredPermission={{ kind: "business", actions: ["manage-system"] }}
           availability={scope && files.length ? { kind: "allowed" } : { kind: "hidden" }}
           intentRevision={JSON.stringify([
             category,
@@ -1788,7 +1788,7 @@ function PublicLibraryPartition() {
                     scope={projectScope}
                     requiredPermission={{
                       kind: "business",
-                      capability: "knowledge-modeling.govern",
+                      actions: ["submit-rule-and-knowledge-revision"],
                     }}
                     availability={
                       projectScope === undefined

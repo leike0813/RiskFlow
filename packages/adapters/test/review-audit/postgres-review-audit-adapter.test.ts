@@ -9,12 +9,12 @@ import {
   type ReviewTaskDetailV1,
 } from "@riskflow/core/review-audit";
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   CalibrationSuggestionApprovalProofQueryV1Schema,
   KnowledgeRevisionApprovalProofQueryV1Schema,
   ReviewDecisionCommandV1Schema,
   ReviewRequestV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type CalibrationSuggestionApprovalProofQueryV1,
   type ContentArtifactRefV1,
   type IdentificationGroupRefV1,
@@ -59,15 +59,22 @@ const target = (
   versionId = "1",
 ): ReviewTargetRefV1 => ({ kind, reference: { entityId, versionId } }) as ReviewTargetRefV1;
 
-const authorizationFor = (projectId: string, actorId = "actor-1"): AuthorizationContextV1 => ({
-  schemaVersion: "1",
+const authorizationFor = (projectId: string, actorId = "actor-1"): AuthorizationContextV2 => ({
+  schemaVersion: "2",
   authorizationContextRef: {
     kind: "authorization-context",
     reference: { entityId: `authorization-${projectId}`, versionId: "1" },
   },
   actorId,
   projectId,
-  grantedCapabilities: ["review-audit.request", "review-audit.decide", "review-audit.read"],
+  grantedActions: [
+    "submit-rule-and-knowledge-revision",
+    "accept-identification-results",
+    "accept-or-revise-scoring",
+    "adopt-and-close-response",
+    "approve-calibration",
+    "read-audit-and-trace",
+  ],
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
@@ -82,7 +89,7 @@ const requestFor = (options: {
   readonly targetEntityId?: string;
   readonly reviewType?: ReviewRequestV1["payload"]["reviewType"];
   readonly targetRef?: ReviewTargetRefV1;
-  readonly authorization?: AuthorizationContextV1;
+  readonly authorization?: AuthorizationContextV2;
   readonly commandId?: string;
   readonly idempotencyKey?: string;
 }): ReviewRequestV1 => {
@@ -133,7 +140,7 @@ const decisionFor = (
   suffix = "decision",
   options: {
     readonly actorId?: string;
-    readonly authorization?: AuthorizationContextV1;
+    readonly authorization?: AuthorizationContextV2;
     readonly commandId?: string;
     readonly knowledgeDecisionKind?: "approve-publication" | "reject" | "return-for-revision";
     readonly calibrationDecisionKind?: "approve-draft-creation" | "reject" | "return-for-revision";
@@ -187,7 +194,7 @@ const decisionFor = (
 const approvalQueryFor = (options: {
   readonly suffix: string;
   readonly projectId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly queryId?: string;
   readonly revisionEntityId: string;
   readonly revisionVersionId?: string;
@@ -222,7 +229,7 @@ const approvalQueryFor = (options: {
 const calibrationApprovalQueryFor = (options: {
   readonly suffix: string;
   readonly projectId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly queryId?: string;
   readonly suggestionEntityId: string;
   readonly suggestionVersionId?: string;
@@ -275,7 +282,7 @@ const reviewAuditCounts = async (fixture: ReviewAuditPostgresFixture, projectId:
   return result.rows[0]!;
 };
 
-const makeAccess = (authorization: AuthorizationContextV1) => {
+const makeAccess = (authorization: AuthorizationContextV2) => {
   const verify = vi.fn(async () => ({
     context: authorization,
     contextRef: authorization.authorizationContextRef,
@@ -286,7 +293,7 @@ const makeAccess = (authorization: AuthorizationContextV1) => {
 
 const adapterFor = (
   fixture: ReviewAuditPostgresFixture,
-  authorization: AuthorizationContextV1,
+  authorization: AuthorizationContextV2,
   verify?: ReturnType<typeof vi.fn>,
 ) => {
   const fake = makeAccess(authorization);
@@ -972,7 +979,7 @@ describe.sequential("PostgreSQL review-audit adapter", () => {
       },
       contextRefs: [],
       retryable: false,
-      requiredCapability: "review-audit.read",
+      requiredActions: ["read-audit-and-trace"],
       authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
     });
     const verify = vi.fn(async () => {
@@ -1003,7 +1010,10 @@ describe.sequential("PostgreSQL review-audit adapter", () => {
       { ...valid, kind: "verify-knowledge-revision-approval" },
       {
         ...valid,
-        authorization: { ...valid.authorization, grantedCapabilities: ["review-audit.request"] },
+        authorization: {
+          ...valid.authorization,
+          grantedActions: ["submit-rule-and-knowledge-revision"],
+        },
       },
       { ...valid, projectId: "project-calibration-approval-auth-other" },
       { ...valid, actorId: "actor-other" },
@@ -1043,7 +1053,7 @@ describe.sequential("PostgreSQL review-audit adapter", () => {
       },
       contextRefs: [],
       retryable: false,
-      requiredCapability: "review-audit.read",
+      requiredActions: ["read-audit-and-trace"],
       authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
     });
     const verify = vi.fn(async () => {
@@ -1074,7 +1084,10 @@ describe.sequential("PostgreSQL review-audit adapter", () => {
       { ...valid, kind: "trace" },
       {
         ...valid,
-        authorization: { ...valid.authorization, grantedCapabilities: ["review-audit.request"] },
+        authorization: {
+          ...valid.authorization,
+          grantedActions: ["submit-rule-and-knowledge-revision"],
+        },
       },
       { ...valid, projectId: "project-approval-auth-other" },
       { ...valid, actorId: "actor-other" },
@@ -1169,7 +1182,7 @@ describe.sequential("PostgreSQL review-audit adapter", () => {
       },
       contextRefs: [],
       retryable: false,
-      requiredCapability: "review-audit.read",
+      requiredActions: ["read-audit-and-trace"],
       authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
     });
     const denyVerify = vi.fn(async () => {
@@ -1476,7 +1489,7 @@ describe.sequential("PostgreSQL review-audit adapter", () => {
       },
       contextRefs: [],
       retryable: false,
-      requiredCapability: "review-audit.read",
+      requiredActions: ["read-audit-and-trace"],
       authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
     });
     const deniedAdapter = adapterFor(
@@ -1652,7 +1665,7 @@ describe.sequential("PostgreSQL review-audit adapter", () => {
       },
       contextRefs: [],
       retryable: false,
-      requiredCapability: "review-audit.read",
+      requiredActions: ["read-audit-and-trace"],
       authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
     });
     const denyVerify = vi.fn(async () => {
@@ -1775,7 +1788,7 @@ describe.sequential("PostgreSQL review-audit adapter", () => {
       },
       contextRefs: [],
       retryable: false,
-      requiredCapability: "review-audit.request",
+      requiredActions: ["submit-rule-and-knowledge-revision"],
       authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
     });
     const verify = vi.fn(async () => {
@@ -1826,6 +1839,8 @@ describe.sequential("PostgreSQL review-audit adapter", () => {
     const managerChangedPassword = "c07-manager-password-changed-v1";
     const reviewerPassword = "c07-reviewer-password-v1";
     const reviewerChangedPassword = "c07-reviewer-password-changed-v1";
+    const operatorPassword = "c07-operator-password-v1";
+    const operatorChangedPassword = "c07-operator-password-changed-v1";
     const projectId = "project-c07-auth";
     const access = createPostgresLocalIdentityAccess({
       ...fixture!.postgres.app,
@@ -1873,8 +1888,19 @@ describe.sequential("PostgreSQL review-audit adapter", () => {
         displayName: "C07 reviewer",
         password: reviewerPassword,
       });
+      const operator = await access.administerIdentity({
+        kind: "create-account",
+        commandId: "c07-auth-create-operator",
+        idempotencyKey: "c07-auth-create-operator",
+        expectedVersion: "none",
+        authorizationContextRef: adminSession.systemAdministrationContextRef!,
+        loginName: "c07operator001",
+        displayName: "C07 operator",
+        password: operatorPassword,
+      });
       const managerAccountId = manager.resultRef.entityId;
       const reviewerAccountId = reviewer.resultRef.entityId;
+      const operatorAccountId = operator.resultRef.entityId;
       await access.administerProject({
         kind: "open-project",
         projectId,
@@ -1904,7 +1930,23 @@ describe.sequential("PostgreSQL review-audit adapter", () => {
         authorizationContextRef: adminSession.systemAdministrationContextRef!,
         membershipId: "c07-membership-reviewer",
         accountId: reviewerAccountId,
-        roles: ["reviewer"],
+        // 复核决定与追溯属项目管理员动作：复核人按新角色模型登记为项目管理员。
+        role: "project-administrator",
+        spatialScopeRefs: [rootScopeRef],
+        status: "active",
+      });
+
+      await access.administerProject({
+        kind: "revise-membership",
+        projectId,
+        commandId: "c07-auth-membership-operator",
+        idempotencyKey: "c07-auth-membership-operator",
+        expectedVersion: "none",
+        authorizationContextRef: adminSession.systemAdministrationContextRef!,
+        membershipId: "c07-membership-operator",
+        accountId: operatorAccountId,
+        // 复核决定与批准证明读取只归项目管理员，operator 不持有该动作。
+        role: "operator",
         spatialScopeRefs: [rootScopeRef],
         status: "active",
       });
@@ -1930,6 +1972,17 @@ describe.sequential("PostgreSQL review-audit adapter", () => {
         kind: "change-password",
         sessionToken: reviewerLogin.sessionToken,
         newPassword: reviewerChangedPassword,
+      });
+      const operatorLogin = await access.login({
+        kind: "login",
+        loginAttemptId: "c07-auth-operator-login",
+        loginName: "c07operator001",
+        password: operatorPassword,
+      });
+      const operatorSession = await access.changePassword({
+        kind: "change-password",
+        sessionToken: operatorLogin.sessionToken,
+        newPassword: operatorChangedPassword,
       });
       const authorize = async (
         invocationId: string,
@@ -2005,9 +2058,9 @@ describe.sequential("PostgreSQL review-audit adapter", () => {
         suffix: "c06-reviewer-request",
         projectId,
         commandId: "c07-auth-reviewer-decide",
-        authorization: AuthorizationContextV1Schema.parse({
+        authorization: AuthorizationContextV2Schema.parse({
           ...reviewerDecisionAccess.context,
-          grantedCapabilities: ["review-audit.request"],
+          grantedActions: ["submit-rule-and-knowledge-revision"],
         }),
       });
       expect(await adapter.requestReview(reviewerRequest)).toMatchObject({
@@ -2116,10 +2169,11 @@ describe.sequential("PostgreSQL review-audit adapter", () => {
         ),
       ).toMatchObject({ kind: "succeeded", result: { kind: "approved" } });
 
+      // 批准证明读取只归项目管理员：operator 成员不持有 read-audit-and-trace 动作。
       await expect(
         authorize(
-          "c07-auth-reviewer-approval",
-          reviewerSession.sessionToken,
+          "c07-auth-operator-approval",
+          operatorSession.sessionToken,
           "review-audit.verify-knowledge-revision-approval",
         ),
       ).rejects.toBeInstanceOf(AccessServiceError);
@@ -2128,16 +2182,16 @@ describe.sequential("PostgreSQL review-audit adapter", () => {
         suffix: "c06-forged-branch",
         projectId,
         commandId: "c07-auth-manager-decide",
-        authorization: AuthorizationContextV1Schema.parse({
+        authorization: AuthorizationContextV2Schema.parse({
           ...managerDecisionAccess.context,
-          grantedCapabilities: ["review-audit.request"],
+          grantedActions: ["submit-rule-and-knowledge-revision"],
         }),
       });
       expect(await adapter.requestReview(forgedBranchRequest)).toMatchObject({
         kind: "failed",
         error: { code: "AUTHORIZATION_DENIED" },
       });
-      const wrongProjectAuthorization = AuthorizationContextV1Schema.parse({
+      const wrongProjectAuthorization = AuthorizationContextV2Schema.parse({
         ...managerTraceAccess.context,
         projectId: "project-c07-wrong",
       });
@@ -2348,7 +2402,12 @@ describe.sequential("PostgreSQL review-audit adapter", () => {
       },
       contextRefs: [],
       retryable: false,
-      requiredCapability: "review-audit.decide",
+      requiredActions: [
+        "accept-identification-results",
+        "accept-or-revise-scoring",
+        "adopt-and-close-response",
+        "approve-calibration",
+      ],
       authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
     });
     const deniedVerify = vi.fn(async () => {
@@ -2402,7 +2461,7 @@ describe.sequential("PostgreSQL review audit read adapter (C35)", () => {
     return fixture;
   };
 
-  const writerFor = (authorization: AuthorizationContextV1): PostgresReviewAuditAdapter =>
+  const writerFor = (authorization: AuthorizationContextV2): PostgresReviewAuditAdapter =>
     new PostgresReviewAuditAdapter({
       db: requireFixture().runtime.db,
       transactionUnit: requireFixture().transactionUnit,
@@ -2411,7 +2470,7 @@ describe.sequential("PostgreSQL review audit read adapter (C35)", () => {
     });
 
   const readAdapterFor = (
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     verify?: ReturnType<typeof vi.fn>,
   ): PostgresReviewAuditRead =>
     new PostgresReviewAuditRead({
@@ -2425,7 +2484,7 @@ describe.sequential("PostgreSQL review audit read adapter (C35)", () => {
 
   const taskDetailQuery = (
     projectId: string,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     reviewTaskRef: ReviewTaskRefV1,
   ): ReviewAuditReadQueryV1 =>
     ReviewAuditReadQueryV1Schema.parse({
@@ -2440,7 +2499,7 @@ describe.sequential("PostgreSQL review audit read adapter (C35)", () => {
 
   const activityQuery = (
     projectId: string,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     payload: Record<string, unknown> = {},
   ): ReviewAuditReadQueryV1 =>
     ReviewAuditReadQueryV1Schema.parse({
@@ -2554,7 +2613,7 @@ describe.sequential("PostgreSQL review audit read adapter (C35)", () => {
       branch: "review-audit.decide-review",
       availability: "allowed",
     });
-    const readOnly = { ...authorization, grantedCapabilities: ["review-audit.read"] };
+    const readOnly = { ...authorization, grantedActions: ["read-audit-and-trace"] };
     const readOnlyDetail = await succeededDetail(
       readAdapterFor(readOnly),
       taskDetailQuery(pending.projectId, readOnly, created.result.reviewTaskRef),
@@ -2630,7 +2689,7 @@ describe.sequential("PostgreSQL review audit read adapter (C35)", () => {
           code: "AUTHORIZATION_DENIED",
           category: "authorization",
           stageCode: "review-audit.ui-read",
-          requiredCapability: "review-audit.read",
+          requiredActions: ["read-audit-and-trace"],
         },
       });
     };
@@ -2663,7 +2722,7 @@ describe.sequential("PostgreSQL review audit read adapter (C35)", () => {
         },
         contextRefs: [],
         retryable: false,
-        requiredCapability: "review-audit.read",
+        requiredActions: ["read-audit-and-trace"],
         authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
       });
     });
@@ -2678,7 +2737,13 @@ describe.sequential("PostgreSQL review audit read adapter (C35)", () => {
     // 冻结上下文不持复核读能力 → 同形关闭。
     const noReadCapability = {
       ...authorization,
-      grantedCapabilities: ["review-audit.request", "review-audit.decide"],
+      grantedActions: [
+        "submit-rule-and-knowledge-revision",
+        "accept-identification-results",
+        "accept-or-revise-scoring",
+        "adopt-and-close-response",
+        "approve-calibration",
+      ],
     };
     expectClosed(
       await reader.read({
@@ -2950,13 +3015,13 @@ describe.sequential("PostgreSQL review audit read adapter (C35)", () => {
     const taskRef = created.result.reviewTaskRef;
 
     // 读者只持单能力复核读上下文；写侧授权不变，读权不等于写权。
-    const readerAuthorization = AuthorizationContextV1Schema.parse({
+    const readerAuthorization = AuthorizationContextV2Schema.parse({
       ...authorization,
       authorizationContextRef: {
         kind: "authorization-context",
         reference: { entityId: `authorization-${authorization.projectId}-read`, versionId: "1" },
       },
-      grantedCapabilities: ["review-audit.read"],
+      grantedActions: ["read-audit-and-trace"],
       spatialScopeRefs: [
         { kind: "spatial-scope", reference: { entityId: "scope-ui", versionId: "1" } },
       ],
@@ -3006,7 +3071,7 @@ describe.sequential("PostgreSQL review audit read adapter (C35)", () => {
     );
     const before = await reviewAuditCounts(requireFixture(), request.projectId);
 
-    const otherSubject = AuthorizationContextV1Schema.parse({
+    const otherSubject = AuthorizationContextV2Schema.parse({
       ...readerAuthorization,
       actorId: "actor-2",
       authorizationContextRef: {
@@ -3014,16 +3079,21 @@ describe.sequential("PostgreSQL review audit read adapter (C35)", () => {
         reference: { entityId: "authorization-ui-checkpoint-actor-2", versionId: "1" },
       },
     });
-    const writeOnly = AuthorizationContextV1Schema.parse({
+    const writeOnly = AuthorizationContextV2Schema.parse({
       ...readerAuthorization,
-      grantedCapabilities: ["review-audit.decide"],
+      grantedActions: [
+        "accept-identification-results",
+        "accept-or-revise-scoring",
+        "adopt-and-close-response",
+        "approve-calibration",
+      ],
     });
-    const extraCapability = AuthorizationContextV1Schema.parse({
+    const extraCapability = AuthorizationContextV2Schema.parse({
       ...readerAuthorization,
-      grantedCapabilities: ["review-audit.read", "review-audit.decide"],
+      grantedActions: ["read-audit-and-trace", "accept-identification-results"],
     });
     const denials: ReadonlyArray<
-      readonly [string, Partial<CheckpointInput>, AuthorizationContextV1]
+      readonly [string, Partial<CheckpointInput>, AuthorizationContextV2]
     > = [
       [
         "错身份版本",
@@ -3084,10 +3154,10 @@ describe.sequential("PostgreSQL review audit read adapter (C35)", () => {
 
     // 受控复验：冻结上下文是已签发的完整授权，当前脱敏或收窄后的复验结果都不替代它。
     const controlledVerify =
-      (context: AuthorizationContextV1, redacted = false): LocalIdentityAccessV1["verify"] =>
+      (context: AuthorizationContextV2, redacted = false): LocalIdentityAccessV1["verify"] =>
       async () =>
         ({ context, redacted }) as Awaited<ReturnType<LocalIdentityAccessV1["verify"]>>;
-    const narrowings: ReadonlyArray<readonly [string, AuthorizationContextV1, boolean]> = [
+    const narrowings: ReadonlyArray<readonly [string, AuthorizationContextV2, boolean]> = [
       ["脱敏复验", readerAuthorization, true],
       ["空间范围收窄", { ...readerAuthorization, spatialScopeRefs: [] }, false],
       ["来源许可收窄", { ...readerAuthorization, sourceAccessGrantRefs: [] }, false],
@@ -3114,7 +3184,7 @@ describe.sequential("PostgreSQL review audit read adapter (C35)", () => {
         },
         contextRefs: [],
         retryable: false,
-        requiredCapability: "review-audit.read",
+        requiredActions: ["read-audit-and-trace"],
         authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
       });
     });

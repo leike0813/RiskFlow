@@ -194,14 +194,14 @@ export class ArtifactStoreLatch implements ArtifactStoreV1 {
 }
 
 export const testAuthorization = {
-  schemaVersion: "1" as const,
+  schemaVersion: "2" as const,
   authorizationContextRef: {
     kind: "authorization-context" as const,
     reference: { entityId: "auth-model", versionId: "v1" },
   },
   actorId: "actor-model",
   projectId: "project-model",
-  grantedCapabilities: ["risk-identification.run" as const],
+  grantedActions: ["start-identification" as const],
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
@@ -237,7 +237,7 @@ export const testRequestBase = {
   projectId: "project-model",
   actorId: "actor-model",
   authorization: testAuthorization,
-  requiredCapability: "risk-identification.run" as const,
+  requiredAction: "start-identification" as const,
   modelDeploymentRef: testDeployment.deploymentRef,
   budgetPolicyRef: { entityId: "budget", versionId: "v1" },
   deadlineAt: "2030-01-01T00:01:00.000Z",

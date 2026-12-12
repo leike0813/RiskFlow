@@ -1,7 +1,7 @@
 /**
  * C24 识别子图运行时（design D-01/D-05/D-07/D-09，IP-15/IP-16）。
  *
- * `start`：解析既有命令、复验 `workflow.start` 与工程/空间/资料授权、校验父运行与准备快照，
+ * `start`：解析既有命令、复验 `workflow.start-run` 分支与工程/空间/资料授权、校验父运行与准备快照，
  * 再以 `(projectId, commandType, idempotencyKey)` 回查首次命令回执：同载荷返回原运行，异载荷
  * 由 C03 事务单元返回不可重试冲突。派生稳定子运行与 thread ID，**不**消费 `inputs-ready`
  * 自主建父运行（父运行身份只来自命令）。
@@ -21,7 +21,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
   ContentArtifactRefV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type IdentificationInputSnapshotRefV1,
   type IdentificationRunResultRefV1,
   type ModuleBranchV1,
@@ -80,13 +80,13 @@ export type {
 /** C05 授权接缝：按精确调用身份复验当前授权，撤销或范围不符即返回 `undefined`。 */
 export interface IdentificationGraphAuthorizationPortV1 {
   verifyCurrent(input: {
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly projectId: string;
     readonly actorId: string;
     readonly invocationId: string;
     readonly branch: ModuleBranchV1;
     readonly requestedAt: string;
-  }): Promise<AuthorizationContextV1 | undefined>;
+  }): Promise<AuthorizationContextV2 | undefined>;
 }
 
 /** 运行时失败：只携带稳定 C24 错误与（可选的）重试时刻。 */
@@ -208,7 +208,7 @@ const recordCommandReceipt = async (input: {
   readonly idempotencyKey: string;
   readonly commandKind: string;
   readonly issuedAt: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly payload: Record<string, JsonValue>;
   readonly resultRef: { readonly kind: "workflow-run"; readonly reference: VersionReference };
   readonly runId: string | undefined;
@@ -344,7 +344,7 @@ export const createIdentificationGraphRuntime = (
   const executionAuthorizationFor = async (command: {
     projectId: string;
     actorId: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     issuedInvocationId: string;
     authorizationBranch: ModuleBranchV1;
     commandId: string;
@@ -391,8 +391,8 @@ export const createIdentificationGraphRuntime = (
     });
     if (
       verified === undefined ||
-      verified.grantedCapabilities.length !== 1 ||
-      verified.grantedCapabilities[0] !== "risk-identification.run"
+      verified.grantedActions.length !== 1 ||
+      verified.grantedActions[0] !== "start-identification"
     )
       throw runFailure({
         stage: "I0",

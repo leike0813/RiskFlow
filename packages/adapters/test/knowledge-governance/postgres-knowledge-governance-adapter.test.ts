@@ -3,11 +3,11 @@ import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   KnowledgeGovernanceCommandV1Schema,
   ReviewRequestV1Schema,
   ReviewDecisionCommandV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type KnowledgeGovernanceCommandV1,
   type KnowledgeReleaseRefV1,
   type ReviewDecisionRefV1,
@@ -91,7 +91,7 @@ const GENERIC_DEFINITION_TYPE = "process-model" as const;
 
 const submitFor = (
   projectId: string,
-  authorization: AuthorizationContextV1,
+  authorization: AuthorizationContextV2,
   suffix: string,
   baseReleaseRef?: {
     kind: "knowledge-release";
@@ -122,7 +122,7 @@ const submitFor = (
 
 const requestReviewFor = (
   projectId: string,
-  authorization: AuthorizationContextV1,
+  authorization: AuthorizationContextV2,
   revisionRef: Extract<
     KnowledgeGovernanceCommandV1,
     { kind: "request-review" }
@@ -145,7 +145,7 @@ const requestReviewFor = (
 
 const publishFor = (
   projectId: string,
-  authorization: AuthorizationContextV1,
+  authorization: AuthorizationContextV2,
   revisionRef: Extract<
     KnowledgeGovernanceCommandV1,
     { kind: "publish-approved-release" }
@@ -170,7 +170,7 @@ const publishFor = (
 
 const decideApproval = (
   projectId: string,
-  authorization: AuthorizationContextV1,
+  authorization: AuthorizationContextV2,
   taskRef: ReviewTaskRefV1,
   decisionKind: "approve-publication" | "reject" = "approve-publication",
   issuedAt = "2030-01-01T00:00:01.000Z",
@@ -361,7 +361,7 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
     const candidateArtifactRef = artifactFor("synthetic-project-rule-set");
     const validationRef = artifactFor("synthetic-project-rule-validation");
     const submissionAuthorization = governanceAuthorizationFor(projectId, actorId);
-    const publicationAuthorization = AuthorizationContextV1Schema.parse({
+    const publicationAuthorization = AuthorizationContextV2Schema.parse({
       ...submissionAuthorization,
       authorizationContextRef: {
         kind: "authorization-context",
@@ -369,21 +369,26 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
       },
     });
     const reviewAuthorization = reviewAuthorizationFor(projectId, actorId);
-    const requestAuthorization = AuthorizationContextV1Schema.parse({
+    const requestAuthorization = AuthorizationContextV2Schema.parse({
       ...reviewAuthorization,
       authorizationContextRef: {
         kind: "authorization-context",
         reference: { entityId: `${projectId}-request`, versionId: "1" },
       },
-      grantedCapabilities: ["review-audit.request"],
+      grantedActions: ["submit-rule-and-knowledge-revision"],
     });
-    const decisionAuthorization = AuthorizationContextV1Schema.parse({
+    const decisionAuthorization = AuthorizationContextV2Schema.parse({
       ...reviewAuthorization,
       authorizationContextRef: {
         kind: "authorization-context",
         reference: { entityId: `${projectId}-decision`, versionId: "1" },
       },
-      grantedCapabilities: ["review-audit.decide"],
+      grantedActions: [
+        "accept-identification-results",
+        "accept-or-revise-scoring",
+        "adopt-and-close-response",
+        "approve-calibration",
+      ],
     });
     const submitCommand = KnowledgeGovernanceCommandV1Schema.parse({
       kind: "submit-revision",
@@ -444,13 +449,13 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
       calibrationSuggestionRefs: [],
       recordedAt: issuedAt,
     });
-    const runAuthorization = AuthorizationContextV1Schema.parse({
+    const runAuthorization = AuthorizationContextV2Schema.parse({
       ...submissionAuthorization,
       authorizationContextRef: {
         kind: "authorization-context",
         reference: { entityId: `${projectId}-run`, versionId: "1" },
       },
-      grantedCapabilities: ["workflow.start"],
+      grantedActions: ["start-assessment"],
     });
     const runRow = WorkflowGraphResultRowV1Schema.parse({
       schemaVersion: "1",
@@ -855,7 +860,7 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
     expect(published).toMatchObject({ kind: "succeeded", result: { kind: "release" } });
     if (published.kind !== "succeeded" || published.result.kind !== "release") return;
 
-    const verifiedAsAgent = AuthorizationContextV1Schema.parse({
+    const verifiedAsAgent = AuthorizationContextV2Schema.parse({
       ...authorization,
       causalRunRef: {
         kind: "workflow-run",
@@ -1059,7 +1064,7 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
         expect(verifiedHuman.context.invocation.kind).toBe("human");
         expect(verifiedAgent.context.invocation.kind).toBe("agent-task");
 
-        const forgedHuman = AuthorizationContextV1Schema.parse({
+        const forgedHuman = AuthorizationContextV2Schema.parse({
           ...agent.context,
           invocation: { kind: "human" },
         });
@@ -1127,7 +1132,7 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
         asOfRecordedAt: string,
       ) =>
         `knowledge-resolve-${sha256CanonicalJson({ requiredTypes, requiredAt, asOfRecordedAt })}`;
-      const resolveWith = (requiredTypes: readonly string[], context: AuthorizationContextV1) =>
+      const resolveWith = (requiredTypes: readonly string[], context: AuthorizationContextV2) =>
         adapter.resolveGovernedReleases({
           projectId,
           requiredDefinitionTypes: requiredTypes,
@@ -1617,7 +1622,7 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
   it("closes the failure before C07 when the structured authorization binding differs", async () => {
     const baseProvider = fixture!.reviewAuthorizationProvider();
     const mutatedProvider = (
-      change: (context: AuthorizationContextV1) => AuthorizationContextV1,
+      change: (context: AuthorizationContextV2) => AuthorizationContextV2,
     ): KnowledgeGovernanceReviewAuthorizationProviderV1 => ({
       authorize: async (input) => change(await baseProvider.authorize(input)),
     });
@@ -1676,14 +1681,14 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
       "wrong-capability",
       mutatedProvider((context) => ({
         ...context,
-        grantedCapabilities: ["review-audit.read"],
+        grantedActions: ["read-audit-and-trace"],
       })),
     );
     await runDenied(
-      "extra-capability",
+      "extra-action",
       mutatedProvider((context) => ({
         ...context,
-        grantedCapabilities: [...context.grantedCapabilities, "review-audit.decide"],
+        grantedActions: [...context.grantedActions, "read-audit-and-trace"],
       })),
     );
     // C16 亲自复验 invocation：provider 返回绑定到另一调用身份的上下文必须关闭失败。

@@ -505,7 +505,7 @@ export const createDeploymentApiPortsV1 = (options) => {
                 projectId: context.projectId,
                 invocationId: `${context.requestId}:review-read`,
                 branch: "review-audit.read",
-                capability: "review-audit.read",
+                actions: ["read-audit-and-trace"],
                 requestedSpatialScopeRefs: context.authorization.spatialScopeRefs,
                 requestedSourceVersionRefs: [],
                 requestedSourceAccessGrantRefs: context.authorization.sourceAccessGrantRefs,

@@ -35,7 +35,7 @@ it("编制图等待恢复沿用原任务，收口只消费已完成草稿", asyn
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
   AgentTaskResultRefV1Schema,
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   ContentArtifactRefV1Schema,
   ProjectRuleDraftRefV1Schema,
   ResumeWorkflowRunCommandV1Schema,
@@ -210,14 +210,14 @@ const makeTask = (latestCandidateVersion = 0): AgentTaskSnapshotV1 => ({
     incrementSchemaRef,
     validationPolicyRef,
     authorization: {
-      schemaVersion: "1",
+      schemaVersion: "2",
       authorizationContextRef: {
         kind: "authorization-context",
         reference: versionRef("authorization-1"),
       },
       actorId: "actor-1",
       projectId: "project-1",
-      grantedCapabilities: ["agent-task.start"],
+      grantedActions: ["manage-assistant-task"],
       spatialScopeRefs: [],
       sourceAccessGrantRefs: [],
       authorizationPolicyRef: versionRef("authorization-policy"),
@@ -232,7 +232,7 @@ const makeTask = (latestCandidateVersion = 0): AgentTaskSnapshotV1 => ({
       },
       actorId: "actor-1",
       projectId: "project-1",
-      grantedCapabilities: ["agent-task.start"],
+      grantedActions: ["manage-assistant-task"],
       spatialScopeRefs: [],
       sourceAccessGrantRefs: [],
       authorizationPolicyRef: versionRef("authorization-policy"),
@@ -774,23 +774,21 @@ const createProjectRuleCompositionWorld = async (
   const sessionId = "rule-session-1";
   const expectedRevision = 4;
   const userRequest = "请按冻结的指标配置补齐盾构掘进评分规则";
-  const authorization = AuthorizationContextV1Schema.parse({
-    schemaVersion: "1",
+  const authorization = AuthorizationContextV2Schema.parse({
+    schemaVersion: "2",
     actorId,
     projectId,
     authorizationContextRef: {
       kind: "authorization-context",
       reference: versionRef("authorization:rule-compilation"),
     },
-    grantedCapabilities: [
-      "knowledge-modeling.read",
-      "knowledge-modeling.govern",
-      "agent-task.read",
-      "agent-task.start",
-      "workflow.start",
-      "workflow.resume",
-      "workflow.cancel",
-      "agent-task.cancel",
+    grantedActions: [
+      "read-project-business-facts",
+      "assemble-applicable-rule-set",
+      "submit-rule-and-knowledge-revision",
+      "publish-deactivate-and-rollback",
+      "manage-assistant-task",
+      "start-assessment",
     ],
     spatialScopeRefs: [],
     sourceAccessGrantRefs: [],
@@ -1157,7 +1155,7 @@ const createProjectRuleCompositionWorld = async (
               authorizationContextRef: taskCommand.authorization.authorizationContextRef,
               projectId,
               actorId,
-              grantedCapabilities: taskCommand.authorization.grantedCapabilities,
+              grantedActions: taskCommand.authorization.grantedActions,
               spatialScopeRefs: taskCommand.authorization.spatialScopeRefs,
               sourceAccessGrantRefs: taskCommand.authorization.sourceAccessGrantRefs,
               authorizationPolicyRef: taskCommand.authorization.authorizationPolicyRef,

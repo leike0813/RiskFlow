@@ -27,7 +27,7 @@ import type {
   DataCleaningResultForSubjectV1,
   DataCleaningPreparationForSubjectV1,
 } from "../cleaning/index.js";
-import type { AuthorizationContextV1 } from "@riskflow/contracts/ports";
+import type { AuthorizationContextV2 } from "@riskflow/contracts/ports";
 import {
   ENGINEERING_WORKSPACE_PAGE_SIZE_DEFAULT_V1,
   SourceSegmentIdV1Schema,
@@ -130,7 +130,7 @@ export interface WorkspaceConversionReaderV1 {
     readonly conversionRef: StructuredDocumentConversionRecordV1["conversionRef"];
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<{ readonly reasonCode: string; readonly sourceSegmentId?: string } | undefined>;
 }
 
@@ -190,7 +190,7 @@ interface WorkspaceAccessV1 extends LocalIdentityAccessV1 {
     scopeId: string,
   ): Promise<SpatialScopeRefV1 | undefined>;
   workspaceVisibility(
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     branch: ModuleBranchV1,
   ): Promise<WorkspaceVisibilityV1>;
 }
@@ -223,7 +223,7 @@ const workspaceError = (
       code,
       category: "authorization",
       retryable: false,
-      requiredCapability: "engineering-data.read",
+      requiredActions: ["read-project-business-facts"],
       authorizationPolicyRef: { entityId: "access-policy", versionId: "3" },
     });
   }

@@ -579,7 +579,7 @@ export class FilesystemArtifactStore implements ArtifactStoreV1 {
       actorId: request.actorId,
       issuedAt: request.requestedAt,
       authorization: request.authorization,
-      requiredCapability: request.requiredCapability,
+      requiredAction: request.requiredAction,
       artifactId: id,
       artifactKind: "diagnostic",
       purposeCode: "artifact-diagnostic",
@@ -792,7 +792,7 @@ export class FilesystemArtifactStore implements ArtifactStoreV1 {
       this.#registry.assertReadable(manifest, {
         projectId: value.projectId,
         purposeCode: value.purposeCode,
-        requiredCapability: value.requiredCapability,
+        requiredAction: value.requiredAction,
         authorization: value.authorization,
         ...(value.materialAccessDecisions === undefined
           ? {}

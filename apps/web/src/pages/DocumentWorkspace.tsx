@@ -458,10 +458,10 @@ function Workspace() {
   );
   const writable =
     base.state.kind === "ready" &&
-    base.state.value.access.capabilities.includes("engineering-data.write");
+    base.state.value.access.actions.includes("register-source-and-monitoring");
   const shareEligible = usePageQuery(async (id, signal) => {
     const access = await C09_CLIENT_V1.readProjectAccessPresentation(id, signal);
-    if (!access.capabilities.includes("knowledge-modeling.govern")) return false;
+    if (!access.actions.includes("submit-rule-and-knowledge-revision")) return false;
     await readMaterialImports({ kind: "list", limit: 1 }, signal);
     return true;
   }, []);
@@ -1132,7 +1132,7 @@ function Workspace() {
           ? { kind: "allowed" }
           : { kind: "unavailable", reason: "context-incomplete" }
       }
-      requiredPermission={{ kind: "business", capability: "engineering-data.write" }}
+      requiredPermission={{ kind: "business", actions: ["register-source-and-monitoring"] }}
       scope={confirmationScope}
       intentRevision={JSON.stringify([
         metadata,
@@ -2468,7 +2468,10 @@ function Workspace() {
                   ? { kind: "allowed" }
                   : { kind: "blocked", reasons: [{ code: "input-required" }] }
               }
-              requiredPermission={{ kind: "business", capability: "knowledge-modeling.govern" }}
+              requiredPermission={{
+                kind: "business",
+                actions: ["submit-rule-and-knowledge-revision", "manage-system"],
+              }}
               scope={confirmationScope}
               intentRevision={`${shareReleaseKey}:${shareName}:${shareText}:${shareVisibility}:${shareAccounts}`}
               createPlan={() => {

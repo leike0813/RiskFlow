@@ -31,6 +31,8 @@ import {
 
 import {
   ProjectAccessPresentationRequestV1Schema,
+  branchActions,
+  grantsBranchActions,
   type LocalIdentityAccessV1,
   type SystemAdministrationPortV1,
 } from "@riskflow/core/access";
@@ -70,14 +72,16 @@ import {
 } from "@riskflow/contracts/engineering-workspace";
 import {
   ProjectionQueryV1Schema,
-  ProjectAccessPresentationV1Schema,
+  ProjectAccessPresentationV2Schema,
   MemberProjectPageV1Schema,
   SourceOriginalQueryV1Schema,
   RunSubscriptionRequestV1Schema,
   WorkflowRunRefV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
+  type ModuleBranchV1,
   type SourceAccessGrantRefV1,
 } from "@riskflow/contracts/ports";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import { IdentifierSchema } from "@riskflow/contracts/common";
 
 import {
@@ -132,6 +136,20 @@ import {
 } from "./http.js";
 import { SsePolicyV1Schema, normalizeSsePolicy, serveSse, type SsePolicyV1 } from "./sse.js";
 import { SystemOperationsQueryRequestV1Schema } from "./operations.js";
+
+/** 边缘复查：调用者必须持有路由条目声明的全部动作，缺一即拒绝。 */
+const holdsAllActions = (
+  grantedActions: readonly ActionV1[],
+  requiredActions: readonly ActionV1[],
+): boolean => requiredActions.every((action) => grantedActions.includes(action));
+
+/** 复查上下文只授予该分支声明的动作：缺一或更宽都按未授权收口。 */
+const grantsExactlyBranchActions = (
+  grantedActions: readonly ActionV1[],
+  branch: ModuleBranchV1,
+): boolean =>
+  grantsBranchActions(grantedActions, branch) &&
+  grantedActions.length === branchActions(branch).length;
 
 const MAX_HTTP_BODY_BYTES = 1_048_576;
 const REQUEST_ID_HEADER = "x-request-id";
@@ -424,7 +442,7 @@ const runBusiness = async (input: {
     });
     if (
       decision.context.projectId !== projectId ||
-      !decision.context.grantedCapabilities.includes(input.entry.requiredCapability)
+      !holdsAllActions(decision.context.grantedActions, input.entry.requiredActions)
     ) {
       throw new HttpTransportError(notFound(input.requestId, input.now));
     }
@@ -476,7 +494,7 @@ const qualityProjectionWithGrants = async (input: {
   readonly ports: ApiPortsV1;
   readonly requestId: string;
   readonly now: Date;
-  readonly decision: { readonly context: AuthorizationContextV1 };
+  readonly decision: { readonly context: AuthorizationContextV2 };
   readonly domainRequest: unknown;
 }): Promise<unknown | undefined> => {
   if (input.entry.branch !== "projection.query") return undefined;
@@ -514,8 +532,7 @@ const qualityProjectionWithGrants = async (input: {
         if (
           context.projectId !== parsed.data.projectId ||
           context.actorId !== input.decision.context.actorId ||
-          context.grantedCapabilities.length !== 1 ||
-          context.grantedCapabilities[0] !== "projection.query" ||
+          !grantsExactlyBranchActions(context.grantedActions, "projection.query") ||
           JSON.stringify(context.spatialScopeRefs) !== JSON.stringify(requestedSpatialScopeRefs) ||
           context.sourceAccessGrantRefs.length === 0
         )
@@ -551,8 +568,7 @@ const qualityProjectionWithGrants = async (input: {
   if (
     current.projectId !== parsed.data.projectId ||
     current.actorId !== input.decision.context.actorId ||
-    current.grantedCapabilities.length !== 1 ||
-    current.grantedCapabilities[0] !== "projection.query" ||
+    !grantsExactlyBranchActions(current.grantedActions, "projection.query") ||
     JSON.stringify(current.spatialScopeRefs) !== JSON.stringify(requestedSpatialScopeRefs)
   )
     throw new HttpTransportError(notFound(input.requestId, input.now));
@@ -1520,7 +1536,7 @@ export const buildApi = (options: BuildApiOptionsV1): FastifyInstance => {
           .code(200)
           .type(HTTP_JSON_MEDIA_TYPE_V1)
           .send(
-            ProjectAccessPresentationV1Schema.parse(await accessPresentation.read(presentation)),
+            ProjectAccessPresentationV2Schema.parse(await accessPresentation.read(presentation)),
           );
       } catch (error) {
         return responseFailure(reply, mapHttpError({ error, requestId, now }));
@@ -1575,7 +1591,7 @@ export const buildApi = (options: BuildApiOptionsV1): FastifyInstance => {
             ...(initialAfterEventId === undefined ? {} : { initialAfterEventId }),
             policy: ssePolicy,
             now: clock,
-            authorize: async (): Promise<AuthorizationContextV1> => {
+            authorize: async (): Promise<AuthorizationContextV2> => {
               const currentToken = cookieToken(request);
               if (currentToken === null)
                 throw new HttpTransportError(invalidRequest(requestId, requestNow(clock)));
@@ -1593,7 +1609,7 @@ export const buildApi = (options: BuildApiOptionsV1): FastifyInstance => {
               });
               if (
                 decision.context.projectId !== projectId ||
-                !decision.context.grantedCapabilities.includes("projection.subscribe")
+                !grantsBranchActions(decision.context.grantedActions, "projection.subscribe")
               ) {
                 throw new HttpTransportError(notFound(requestId, requestNow(clock)));
               }

@@ -3,9 +3,9 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   KnowledgeRetrievalQueryV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type KnowledgeReleaseRefV1,
   type KnowledgeRetrievalQueryV1,
   type KnowledgeRetrievalResultV1,
@@ -183,13 +183,13 @@ const AUTHORIZATION_CONTEXT_REF = {
   reference: { entityId: "authorization-context-1", versionId: "1" },
 };
 
-const makeAuthorization = (spatialScopeId: string): AuthorizationContextV1 =>
-  AuthorizationContextV1Schema.parse({
-    schemaVersion: "1",
+const makeAuthorization = (spatialScopeId: string): AuthorizationContextV2 =>
+  AuthorizationContextV2Schema.parse({
+    schemaVersion: "2",
     authorizationContextRef: AUTHORIZATION_CONTEXT_REF,
     actorId: ACTOR_ID,
     projectId: PROJECT_ID,
-    grantedCapabilities: ["knowledge-modeling.retrieve"],
+    grantedActions: ["start-identification", "read-project-business-facts"],
     spatialScopeRefs: [
       { kind: "spatial-scope", reference: { entityId: spatialScopeId, versionId: "1" } },
     ],
@@ -675,7 +675,7 @@ class StubSourceFacts implements IdentificationKnowledgeReleaseReaderV1 {
   readonly denied = new Set<string>();
   readonly calls: {
     readonly releaseRef: KnowledgeReleaseRefV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }[] = [];
 
   constructor() {
@@ -690,7 +690,7 @@ class StubSourceFacts implements IdentificationKnowledgeReleaseReaderV1 {
 
   async readVisibleEntries(input: {
     releaseRefs: readonly KnowledgeReleaseRefV1[];
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
   }) {
     return input.releaseRefs.flatMap((ref) => {
       this.calls.push({ releaseRef: ref, authorization: input.authorization });
@@ -723,7 +723,7 @@ class StubSourceFacts implements IdentificationKnowledgeReleaseReaderV1 {
         code: "AUTHORIZATION_DENIED",
         category: "authorization",
         retryable: false,
-        requiredCapability: "knowledge-modeling.retrieve",
+        requiredActions: ["read-project-business-facts"],
         authorizationPolicyRef: { entityId: "authorization-policy", versionId: "1" },
       };
       return { kind: "failed" as const, error };
@@ -1250,11 +1250,12 @@ describe("共享公共原文与工程成员的查询服务", () => {
     ]);
     expect(h.state.reads).toBe(2);
   });
-  it.each(["missing-route", "foreign-route", "drifted-source", "building"])(
+  // 共享查询按池登记空路：某一路无命中时该池 bm25Count 为 0 仍是合法正式结果
+  // （见「记录池内空路」用例）。空路导致整体失败由传统路径的 route-empty 断言覆盖。
+  it.each(["foreign-route", "drifted-source", "building"])(
     "%s不能生成正式结果",
     async (scenario) => {
       const h = createSharedHarness();
-      if (scenario === "missing-route") h.state.result.bm25Route = [];
       if (scenario === "foreign-route")
         h.state.result.denseRoute.push({ pointId: "foreign", rank: 3, score: 1 });
       if (scenario === "drifted-source") h.state.result.fused[0]!.payload.contentDigest = HEX_ZERO;
@@ -1409,7 +1410,7 @@ describe("冻结成员从精确工件和当前来源读取", () => {
             authorization: {
               ...authorization,
               projectId: "riskflow-system",
-              grantedCapabilities: ["material-library.read"],
+              grantedActions: ["read-source-content-and-originals"],
             },
             materialAccessDecisions: [],
             parentArtifactRefs: [],
@@ -1583,7 +1584,7 @@ const expectAuthorizationDenied = (result: KnowledgeRetrievalResultV1): DeniedEr
   if (error.code !== "AUTHORIZATION_DENIED") throw new Error("unreachable");
   expect(error.category).toBe("authorization");
   expect(error.retryable).toBe(false);
-  expect(error.requiredCapability).toBe("knowledge-modeling.retrieve");
+  expect(error.requiredActions).toEqual(["start-identification"]);
   return error;
 };
 
@@ -1613,7 +1614,7 @@ const capturedPayload = (harness: HarnessV1) => {
 
 describe("HybridRetrievalService：查询必须精确绑定输入并在当前权限下回查事实", () => {
   it.each([
-    ["missing capability", { grantedCapabilities: ["knowledge-modeling.read"] }],
+    ["missing action", { grantedActions: ["assemble-applicable-rule-set"] }],
     ["foreign project", { projectId: "project-other" }],
     ["foreign actor", { actorId: "actor-other" }],
   ])("denies %s before reading the target", async (_label, override) => {

@@ -30,12 +30,12 @@ import {
   type SourceIngestionBaselineResultV1,
 } from "@riskflow/contracts/engineering-workspace";
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   ContentArtifactRefV1Schema,
   SourceSegmentSetRefV1Schema,
   EngineeringDataCommandV1Schema,
   EngineeringFreezeCommandV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ModuleBranchV1,
   type SourceVersionRefV1,
   ModuleErrorV1Schema,
@@ -43,6 +43,7 @@ import {
   type SpatialScopeRefV1,
   type ContentArtifactRefV1,
 } from "@riskflow/contracts/ports";
+import { MODULE_BRANCH_ACTION_V1 } from "@riskflow/contracts/ports";
 import {
   ArtifactReadRequestV1Schema,
   ArtifactPutCommandV1Schema,
@@ -136,7 +137,7 @@ type RunPreparation = {
 const storedWork = z.record(
   z.string(),
   z.strictObject({
-    authorization: AuthorizationContextV1Schema,
+    authorization: AuthorizationContextV2Schema,
     issuedAt: z.iso.datetime({ offset: true }),
   }),
 );
@@ -336,7 +337,7 @@ export class MonitoringWorkspaceServiceV1 implements MonitoringWorkspacePortV1 {
     branch: ModuleBranchV1,
     scopes: SpatialScopeRefV1[],
     sources: SourceVersionRefV1[],
-    existing?: AuthorizationContextV1,
+    existing?: AuthorizationContextV2,
   ) {
     const resolved = await Promise.all(
       scopes.map((s) =>
@@ -350,12 +351,7 @@ export class MonitoringWorkspaceServiceV1 implements MonitoringWorkspacePortV1 {
       ? await this.options.access.authorizeBusinessAction({
           projectId: r.projectId,
           actorId: r.actorId,
-          capability:
-            branch === "engineering-data.monitoring-snapshot"
-              ? "engineering-data.freeze"
-              : branch === "engineering-data.register-monitoring-batch"
-                ? "engineering-data.write"
-                : "engineering-data.read",
+          actions: [...MODULE_BRANCH_ACTION_V1[branch]],
           branch,
           invocationId,
           requestedSpatialScopeRefs: resolved as SpatialScopeRefV1[],
@@ -432,7 +428,7 @@ export class MonitoringWorkspaceServiceV1 implements MonitoringWorkspacePortV1 {
   async #jsonLd(
     r: Request,
     frozen: FrozenTable,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     artifactRequestId: string,
   ): Promise<StructuredDocumentJsonLdV1> {
     const manifest = await this.options.readManifest(r.projectId, frozen.artifactRef);
@@ -447,9 +443,9 @@ export class MonitoringWorkspaceServiceV1 implements MonitoringWorkspacePortV1 {
         actorId: authorization.actorId,
         requestedAt: r.at,
         purposeCode: manifest.purposeCode,
-        requiredCapability: authorization.grantedCapabilities.includes("engineering-data.write")
-          ? "engineering-data.write"
-          : "engineering-data.read",
+        requiredAction: authorization.grantedActions.includes("register-source-and-monitoring")
+          ? "register-source-and-monitoring"
+          : "read-project-business-facts",
         authorization,
         artifactRef: frozen.artifactRef,
       }),
@@ -471,7 +467,7 @@ export class MonitoringWorkspaceServiceV1 implements MonitoringWorkspacePortV1 {
   async #preparedSources(
     r: Request,
     prepared: MonitoringPreparedImportV1,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
   ): Promise<Map<string, PreparedSource>> {
     const resolved = new Map<string, PreparedSource>();
     for (const source of prepared.sources) {
@@ -1312,7 +1308,7 @@ export class MonitoringWorkspaceServiceV1 implements MonitoringWorkspacePortV1 {
     r: Request,
     group: MonitoringSeriesSetupV1,
     transform: MonitoringMeasurementTransformV1 | undefined,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     idempotencyKey: string,
   ) {
     if (
@@ -1624,7 +1620,7 @@ export class MonitoringWorkspaceServiceV1 implements MonitoringWorkspacePortV1 {
                 actorId: r.actorId,
                 issuedAt: work.issuedAt,
                 authorization: work.authorization,
-                requiredCapability: "engineering-data.write",
+                requiredAction: "register-source-and-monitoring",
                 artifactId: workId,
                 artifactKind: "content",
                 purposeCode: "engineering-data.register-monitoring-batch",

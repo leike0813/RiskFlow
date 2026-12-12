@@ -208,9 +208,9 @@ export function WarningRecordSection({
           label="确认预警"
           availability={availabilityFromBusiness(acknowledgementAvailability, {
             kind: "business",
-            capability: "warning-response.record",
+            actions: ["acknowledge-warning"],
           })}
-          requiredPermission={{ kind: "business", capability: "warning-response.record" }}
+          requiredPermission={{ kind: "business", actions: ["acknowledge-warning"] }}
           scope={scope}
           intentRevision={JSON.stringify([
             selector,

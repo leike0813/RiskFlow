@@ -58,13 +58,7 @@ import {
 import { GovernanceGroupNav } from "../GovernanceGroupNav";
 import "./ops.css";
 
-const PRESET_ROLES = [
-  "system-administrator",
-  "project-risk-manager",
-  "reviewer",
-  "field-responder",
-  "business-viewer",
-];
+const PROJECT_ROLES = ["project-administrator", "operator"] as const;
 
 /** 六项动作的命令标识：同一次意图固定一个，重试沿用，改变字段即换新身份。 */
 let commandSequence = 0;
@@ -120,7 +114,7 @@ type Intent = (
       readonly projectId: string;
       readonly membershipId: string;
       readonly scopeRefs: readonly KindRef[];
-      readonly roles: readonly string[];
+      readonly role: string;
       readonly status: string;
       readonly expectedFacts: readonly string[];
     }
@@ -220,7 +214,7 @@ export default function AccessPage() {
 
   // --- 成员修订草稿 ---
   const [selectedMembershipKey, setSelectedMembershipKey] = useState<string | null>(null);
-  const [draftRoles, setDraftRoles] = useState<readonly string[]>([]);
+  const [draftRole, setDraftRole] = useState<string | null>(null);
   const [draftScopes, setDraftScopes] = useState<readonly string[]>([]);
   const [draftStatus, setDraftStatus] = useState("active");
 
@@ -310,7 +304,7 @@ export default function AccessPage() {
                       membershipId: current.membershipId,
                       expectedVersion: current.expectedVersion,
                       accountId: current.target,
-                      roles: current.roles,
+                      role: current.role,
                       spatialScopeRefs: current.scopeRefs,
                       status: current.status,
                       commandId: current.commandId,
@@ -878,11 +872,8 @@ export default function AccessPage() {
                                                     </div>
                                                   </td>
                                                   <td>
-                                                    {membership.roles
-                                                      .map(
-                                                        (role) => PRESET_ROLE_LABEL[role] ?? role,
-                                                      )
-                                                      .join("、")}
+                                                    {PRESET_ROLE_LABEL[membership.role] ??
+                                                      membership.role}
                                                   </td>
                                                   <td>
                                                     {membership.spatialScopeRefs.length === 0
@@ -909,7 +900,7 @@ export default function AccessPage() {
                                                         setSelectedMembershipKey(
                                                           membership.membershipRef.entityId,
                                                         );
-                                                        setDraftRoles(membership.roles);
+                                                        setDraftRole(membership.role);
                                                         setDraftScopes(
                                                           membership.spatialScopeRefs.map(scopeKey),
                                                         );
@@ -1022,23 +1013,15 @@ export default function AccessPage() {
                                                 role="group"
                                                 aria-label="选择角色"
                                               >
-                                                {PRESET_ROLES.map((role) => (
+                                                {PROJECT_ROLES.map((role) => (
                                                   <button
                                                     key={role}
                                                     type="button"
                                                     className={`op-chip${
-                                                      draftRoles.includes(role)
-                                                        ? " op-chip-active"
-                                                        : ""
+                                                      draftRole === role ? " op-chip-active" : ""
                                                     }`}
-                                                    aria-pressed={draftRoles.includes(role)}
-                                                    onClick={() =>
-                                                      setDraftRoles((previous) =>
-                                                        previous.includes(role)
-                                                          ? previous.filter((item) => item !== role)
-                                                          : [...previous, role],
-                                                      )
-                                                    }
+                                                    aria-pressed={draftRole === role}
+                                                    onClick={() => setDraftRole(role)}
                                                   >
                                                     {PRESET_ROLE_LABEL[role] ?? role}
                                                   </button>
@@ -1101,7 +1084,7 @@ export default function AccessPage() {
                                                 className="op-btn op-btn-primary"
                                                 disabled={
                                                   !can("revise-membership") ||
-                                                  draftRoles.length === 0 ||
+                                                  draftRole === null ||
                                                   draftScopes.length === 0
                                                 }
                                                 onClick={() => {
@@ -1111,6 +1094,7 @@ export default function AccessPage() {
                                                       selectedMembershipKey,
                                                   );
                                                   if (selectedMembership === undefined) return;
+                                                  if (draftRole === null) return;
                                                   const targetAccountId =
                                                     selectedMembership.accountRef.entityId;
                                                   const targetAccount =
@@ -1121,12 +1105,11 @@ export default function AccessPage() {
                                                             targetAccountId,
                                                         )
                                                       : undefined;
-                                                  const previousRoles = selectedMembership.roles
-                                                    .map((role) => PRESET_ROLE_LABEL[role] ?? role)
-                                                    .join("、");
-                                                  const nextRoles = draftRoles
-                                                    .map((role) => PRESET_ROLE_LABEL[role] ?? role)
-                                                    .join("、");
+                                                  const previousRole =
+                                                    PRESET_ROLE_LABEL[selectedMembership.role] ??
+                                                    selectedMembership.role;
+                                                  const nextRole =
+                                                    PRESET_ROLE_LABEL[draftRole] ?? draftRole;
                                                   ask({
                                                     action: "revise-membership",
                                                     commandId: newCommandId("revise-membership"),
@@ -1142,7 +1125,7 @@ export default function AccessPage() {
                                                         ),
                                                       )
                                                       .map((scope) => scope.scopeRef),
-                                                    roles: draftRoles,
+                                                    role: draftRole,
                                                     status: draftStatus,
                                                     summary: {
                                                       action:
@@ -1153,7 +1136,7 @@ export default function AccessPage() {
                                                         targetAccount?.displayName ?? "",
                                                         targetAccount?.loginName ?? "",
                                                       ),
-                                                      impact: `角色由“${previousRoles}”调整为“${nextRoles}”；空间范围由 ${selectedMembership.spatialScopeRefs.length} 个调整为 ${draftScopes.length} 个；状态设为“${
+                                                      impact: `角色由“${previousRole}”调整为“${nextRole}”；空间范围由 ${selectedMembership.spatialScopeRefs.length} 个调整为 ${draftScopes.length} 个；状态设为“${
                                                         MEMBERSHIP_STATUS_LABEL[draftStatus] ??
                                                         draftStatus
                                                       }”。后续访问按新授权判定，历史审计保留。`,
@@ -1162,11 +1145,7 @@ export default function AccessPage() {
                                                       `工程：${selectedProjectId}`,
                                                       `成员：${selectedMembershipKey}`,
                                                       `账号：${targetAccountId}`,
-                                                      `角色：${draftRoles
-                                                        .map(
-                                                          (role) => PRESET_ROLE_LABEL[role] ?? role,
-                                                        )
-                                                        .join("、")}`,
+                                                      `角色：${nextRole}`,
                                                       `空间范围：${draftScopes.length} 个`,
                                                       `状态：${MEMBERSHIP_STATUS_LABEL[draftStatus] ?? draftStatus}`,
                                                       "副作用：该成员后续业务访问按服务端新权限判定；重复提交同一命令标识不重复生效",
@@ -1236,7 +1215,7 @@ export default function AccessPage() {
                       : "",
                     selectedProjectId,
                     selectedMembershipKey,
-                    draftRoles,
+                    draftRole,
                     draftScopes,
                     draftStatus,
                     resetAccountId,

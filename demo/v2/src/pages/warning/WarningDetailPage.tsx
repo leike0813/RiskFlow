@@ -1,4 +1,4 @@
-// P-WR-02 预警详情（骨架 B 详情；branch warning-response.open；能力位 warning-response.read）。
+// P-WR-02 预警详情（骨架 B 详情；branch warning-response.open；所需动作 read-project-business-facts）。
 // 字段分组卡：基本信息 / 触发指标（实际值、阈值、越限方向、证据入口）/ 版本引用 / 追溯链；
 // 底部业务事件时间线；确认动作按 warning-response.acknowledge 三态门控。
 // 七态：input.pageState 经 PageFrame 承载；路由标识未命中 fixture 时落入自然 empty 态。
@@ -74,7 +74,7 @@ export function WarningDetailPage({ input }: { readonly input: RouteRenderInput 
                   <GatedAction
                     label="确认预警"
                     branch="warning-response.acknowledge"
-                    capabilities={input.capabilities}
+                    actions={input.actions}
                   />
                 ) : (
                   <p className="wr-muted" style={{ margin: 0 }}>

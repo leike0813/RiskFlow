@@ -19,7 +19,7 @@ import {
   AssessmentInputSnapshotRefV1Schema,
   AssessmentPreparationSnapshotRefV1Schema,
   AssessmentBasisReleaseSetRefV1Schema,
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   ContentArtifactRefV1Schema,
   IndicatorActualValueSetRefV1Schema,
   KnowledgeReleaseRefV1Schema,
@@ -175,7 +175,7 @@ export const toModuleError = (
         code: "AUTHORIZATION_DENIED",
         category: "authorization",
         retryable: false,
-        requiredCapability: "risk-assessment.read",
+        requiredActions: ["read-project-business-facts"],
         authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
       });
     case "STALE_VERSION":
@@ -256,7 +256,7 @@ export const RiskInputFactsReadRequestV1Schema = z.strictObject({
   requestId: IdentifierSchema,
   idempotencyKey: IdentifierSchema,
   requestedAt: IsoDateTimeSchema,
-  authorization: AuthorizationContextV1Schema,
+  authorization: AuthorizationContextV2Schema,
   riskInput: RiskInputVersionRefV1Schema,
 });
 export type RiskInputFactsReadRequestV1 = z.infer<typeof RiskInputFactsReadRequestV1Schema>;
@@ -557,7 +557,7 @@ export const ForecastRiskStateRequestV1Schema = z.strictObject({
   requestedAt: IsoDateTimeSchema,
   projectId: IdentifierSchema,
   actorId: IdentifierSchema,
-  authorization: AuthorizationContextV1Schema,
+  authorization: AuthorizationContextV2Schema,
   /** 预测所基于的正式评估记录：精确版本，不接受「最新」。 */
   baselineAssessmentRecordRef: RiskAssessmentRecordRefV1Schema,
   /** 冻结的评分依据：与正式评估同一 input snapshot，规则／权重／矩阵不重新解析。 */

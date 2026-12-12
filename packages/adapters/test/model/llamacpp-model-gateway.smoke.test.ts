@@ -72,7 +72,7 @@ describe.skipIf(!enabled)("llama.cpp real-service smoke", () => {
             actorId: common.actorId,
             requestedAt: new Date().toISOString(),
             purposeCode: "model-raw-response",
-            requiredCapability: common.requiredCapability,
+            requiredAction: common.requiredAction,
             authorization: common.authorization,
           }),
         );

@@ -1,5 +1,5 @@
 // P-RS-02 现场处置执行登记表单（骨架 B 详情；branch warning-response.record-execution；
-// 能力位 warning-response.record）。登记字段与证据引用对齐 record-execution /
+// 所需动作 record-execution-and-feedback）。登记字段与证据引用对齐 record-execution /
 // record-feedback 命令 payload；动作级门控：提交执行登记 → warning-response.record-execution，
 // 登记处置反馈 → warning-response.record-feedback。页面顶部展示已登记的执行记录
 // EXE-2026-001，表单用于追加登记。七态经 input.pageState 由 PageFrame 承载。
@@ -130,12 +130,12 @@ export function ExecutionRegisterPage({ input }: { readonly input: RouteRenderIn
                 <GatedAction
                   label="提交执行登记"
                   branch="warning-response.record-execution"
-                  capabilities={input.capabilities}
+                  actions={input.actions}
                 />
                 <GatedAction
                   label="登记处置反馈"
                   branch="warning-response.record-feedback"
-                  capabilities={input.capabilities}
+                  actions={input.actions}
                 />
               </div>
             </div>

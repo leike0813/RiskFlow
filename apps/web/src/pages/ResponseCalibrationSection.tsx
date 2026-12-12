@@ -413,11 +413,11 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
                     : outcomeAvailability === "allowed" && hasDecisionFor("reject")
                       ? "allowed"
                       : "business-unavailable",
-                  { kind: "business", capability: "warning-response.record" },
+                  { kind: "business", actions: ["approve-calibration"] },
                 )}
                 requiredPermission={{
                   kind: "business",
-                  capability: "warning-response.record",
+                  actions: ["approve-calibration"],
                 }}
                 scope={scope}
                 intentRevision={JSON.stringify([contextKey, selectedDecision])}
@@ -446,11 +446,11 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
                     : outcomeAvailability === "allowed" && hasDecisionFor("return-for-revision")
                       ? "allowed"
                       : "business-unavailable",
-                  { kind: "business", capability: "warning-response.record" },
+                  { kind: "business", actions: ["approve-calibration"] },
                 )}
                 requiredPermission={{
                   kind: "business",
-                  capability: "warning-response.record",
+                  actions: ["approve-calibration"],
                 }}
                 scope={scope}
                 intentRevision={JSON.stringify([contextKey, selectedDecision])}
@@ -486,11 +486,11 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
                     : draftAvailability === "allowed" && hasDecisionFor("approve-draft-creation")
                       ? "allowed"
                       : "business-unavailable",
-                  { kind: "business", capability: "warning-response.record" },
+                  { kind: "business", actions: ["approve-calibration"] },
                 )}
                 requiredPermission={{
                   kind: "business",
-                  capability: "warning-response.record",
+                  actions: ["approve-calibration"],
                 }}
                 scope={scope}
                 intentRevision={JSON.stringify([contextKey, selectedDecision])}

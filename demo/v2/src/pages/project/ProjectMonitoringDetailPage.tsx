@@ -1,5 +1,5 @@
 // P-PJ-10 监测序列详情：B 详情骨架。
-// 数据：engineering-data.monitoring-snapshot-query；页面级能力位 engineering-data.read（框架层门控）。
+// 数据：engineering-data.monitoring-snapshot-query；页面级所需动作 read-project-business-facts（框架层门控）。
 // TrendChart 呈现序列趋势（阈值线 + 越限段），样本与批次均呈现双时间（数据时间 / 接入时间）。
 
 import type { RouteRenderInput } from '../../app/routes';

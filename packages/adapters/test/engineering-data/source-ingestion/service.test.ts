@@ -14,13 +14,13 @@ import {
   type SourceWorkspaceMetadataV1,
 } from "@riskflow/contracts/engineering-workspace";
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   type AgentTaskRefV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContentArtifactRefV1,
-  type ModuleCapabilityV1,
   type SpatialScopeRefV1,
 } from "@riskflow/contracts/ports";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import { AuthorizationDecisionV1Schema } from "@riskflow/core/access";
 import { ArtifactPutCommandV1Schema } from "@riskflow/core/artifacts";
 import { SourceIngestionDraftBodyV1Schema } from "@riskflow/core/engineering-data/source-ingestion";
@@ -60,18 +60,18 @@ const policy = SourceIngestionPolicyV1Schema.parse(
 
 const buildAuthorization = (
   actorId: string,
-  capabilities: readonly ModuleCapabilityV1[],
+  actions: readonly ActionV1[],
   project = projectId,
-): AuthorizationContextV1 =>
-  AuthorizationContextV1Schema.parse({
-    schemaVersion: "1",
+): AuthorizationContextV2 =>
+  AuthorizationContextV2Schema.parse({
+    schemaVersion: "2",
     authorizationContextRef: {
       kind: "authorization-context",
       reference: { entityId: `auth-${actorId}-${project}`, versionId: "1" },
     },
     actorId,
     projectId: project,
-    grantedCapabilities: [...capabilities],
+    grantedActions: [...actions],
     spatialScopeRefs: [scopeRef],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
@@ -80,11 +80,11 @@ const buildAuthorization = (
   });
 
 const ownerAuthorization = () =>
-  buildAuthorization("owner-a", ["engineering-data.read", "engineering-data.write"]);
+  buildAuthorization("owner-a", ["read-project-business-facts", "register-source-and-monitoring"]);
 
 interface SessionProfileV1 {
   readonly actorId: string;
-  readonly capabilities: readonly ModuleCapabilityV1[];
+  readonly capabilities: readonly ActionV1[];
   readonly redacted: boolean;
 }
 
@@ -93,21 +93,24 @@ const sessions = new Map<string, SessionProfileV1>([
     "owner-token",
     {
       actorId: "owner-a",
-      capabilities: ["engineering-data.read", "engineering-data.write"],
+      capabilities: ["read-project-business-facts", "register-source-and-monitoring"],
       redacted: false,
     },
   ],
-  ["other-token", { actorId: "owner-b", capabilities: ["engineering-data.read"], redacted: false }],
+  [
+    "other-token",
+    { actorId: "owner-b", capabilities: ["read-project-business-facts"], redacted: false },
+  ],
   [
     "revoked-token",
-    { actorId: "owner-a", capabilities: ["engineering-data.read"], redacted: true },
+    { actorId: "owner-a", capabilities: ["read-project-business-facts"], redacted: true },
   ],
 ]);
 
-const decision = (profile: SessionProfileV1, capability: ModuleCapabilityV1) => {
+const decision = (profile: SessionProfileV1, action: ActionV1) => {
   const context = buildAuthorization(
     profile.actorId,
-    profile.capabilities.includes(capability) ? profile.capabilities : [capability],
+    profile.capabilities.includes(action) ? profile.capabilities : [action],
   );
   return AuthorizationDecisionV1Schema.parse({
     context,
@@ -126,18 +129,18 @@ const access = {
     return decision(
       profile,
       request.branch === "engineering-data.source-catalog"
-        ? "engineering-data.read"
-        : "engineering-data.write",
+        ? "read-project-business-facts"
+        : "register-source-and-monitoring",
     );
   },
   authorizeBusinessAction: async (request: {
     readonly actorId: string;
-    readonly capability: string;
+    readonly actions: readonly ActionV1[];
   }) => {
     const profile =
       [...sessions.values()].find((candidate) => candidate.actorId === request.actorId) ??
       sessions.get("owner-token")!;
-    return decision(profile, "engineering-data.read");
+    return decision(profile, "read-project-business-facts");
   },
 } as unknown as PostgresLocalIdentityAccess;
 
@@ -325,10 +328,10 @@ describe("SourceIngestionServiceV1 PostgreSQL workspace", () => {
         actorId,
         issuedAt: at,
         authorization: buildAuthorization(actorId, [
-          "engineering-data.read",
-          "engineering-data.write",
+          "read-project-business-facts",
+          "register-source-and-monitoring",
         ]),
-        requiredCapability: "engineering-data.write",
+        requiredAction: "register-source-and-monitoring",
         artifactId,
         artifactKind: "content",
         purposeCode,
@@ -903,7 +906,7 @@ describe("SourceIngestionServiceV1 PostgreSQL workspace", () => {
           expectedRevision: analyzed.revision + 1,
           review,
         }),
-        buildAuthorization("owner-a", ["engineering-data.read"]),
+        buildAuthorization("owner-a", ["read-project-business-facts"]),
       )
       .then(
         () => undefined,
@@ -1085,7 +1088,10 @@ describe("SourceIngestionServiceV1 PostgreSQL workspace", () => {
     await expect(
       service.executeAuthorized(
         command({ kind: "analyze", workspaceId, sources: [draft.reference], relatedSources: [] }),
-        buildAuthorization("owner-b", ["engineering-data.read", "engineering-data.write"]),
+        buildAuthorization("owner-b", [
+          "read-project-business-facts",
+          "register-source-and-monitoring",
+        ]),
       ),
     ).rejects.toMatchObject({ code: "ARTIFACT_ACCESS_DENIED" });
     await expect(
@@ -1093,7 +1099,7 @@ describe("SourceIngestionServiceV1 PostgreSQL workspace", () => {
         command({ kind: "analyze", workspaceId, sources: [draft.reference], relatedSources: [] }),
         buildAuthorization(
           "owner-a",
-          ["engineering-data.read", "engineering-data.write"],
+          ["read-project-business-facts", "register-source-and-monitoring"],
           otherProjectId,
         ),
       ),

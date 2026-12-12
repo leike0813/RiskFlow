@@ -113,7 +113,7 @@ export const reprojectRetrievalV1 = async (rawJob) => {
       const decision = await access.authorizeMaterialBusinessAction({
         principal: { sessionToken: session.sessionToken },
         ownerScope: { kind: "system" },
-        capability: "material-library.maintain",
+        action: "manage-system",
         materialIds: [publication.materialId],
         invocationId: job.operationId,
       });

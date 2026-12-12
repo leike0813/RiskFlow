@@ -1,6 +1,6 @@
 // P-RV-05 运行记录（A+C 复合骨架：左运行列表 + 右运行详情）。
 // 骨架：A+C 复合（左 A 列表带类型筛选，右 C 运行区：头部七字段 + 阶段条 + 子任务表 + 结果汇总）。
-// 数据 branch：review-audit.trace；页面级能力位：review-audit.read（框架层门控）。
+// 数据 branch：review-audit.trace；页面级所需动作：read-audit-and-trace（框架层门控）。
 // 覆盖识别（I0–I9）与评估（A0–A9）两类运行；「打开运行详情页」深链回归属域 C 页。
 // 七态：非 ready 态由 PageFrame 承载；empty 态说明「当前没有运行记录」。
 

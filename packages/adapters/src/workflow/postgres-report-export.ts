@@ -14,7 +14,7 @@
 import { sql, type Kysely, type SqlBool } from "kysely";
 
 import type {
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   ContentArtifactRefV1,
   ExportArtifactRefV1,
   ModuleBranchV1,
@@ -27,10 +27,12 @@ import type {
   SpatialScopeRefV1,
 } from "@riskflow/contracts/ports";
 import type { VersionReference } from "@riskflow/contracts/common";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import {
   ContentArtifactRefV1Schema,
   ContractReferenceV1Schema,
   ExportArtifactRefV1Schema,
+  MODULE_BRANCH_ACTION_V1,
   ProjectionExportRequestV1Schema,
   QueryResultRefV1Schema,
 } from "@riskflow/contracts/ports";
@@ -67,7 +69,7 @@ const EXPORT_REQUESTED_ACTION_V1 = "projection.export.requested";
 const EXPORT_GENERATED_ACTION_V1 = "projection.export.generated";
 const REPORT_PURPOSE_CODE_V1 = "riskflow-report";
 const REPORT_MEDIA_TYPE_V1 = "application/json";
-const EXPORT_CAPABILITY_V1 = "projection.export";
+const EXPORT_ACTION_V1 = "export-report";
 /** `readPage` 单页上限；导出按剩余条目预算再收窄。 */
 const PROJECTION_PAGE_LIMIT_V1 = 100;
 /** 工件正文读取的硬上限：策略 `maxBytes` 上限本身即 8MiB。 */
@@ -189,16 +191,14 @@ class ReportExportService {
 
   /** 当前授权复验；无权与异常一律按同形失败收口，不放宽可见性判断。 */
   async #verify(input: {
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly projectId: string;
     readonly invocationId: string;
     readonly branch: ModuleBranchV1;
     readonly requestedAt: string;
-  }): Promise<AuthorizationContextV1 | undefined> {
+  }): Promise<AuthorizationContextV2 | undefined> {
     if (input.authorization.projectId !== input.projectId) return undefined;
-    if (input.authorization.grantedCapabilities.length !== 1) return undefined;
-    const capability = input.authorization.grantedCapabilities[0];
-    if (capability !== EXPORT_CAPABILITY_V1) return undefined;
+    if (!input.authorization.grantedActions.includes(EXPORT_ACTION_V1)) return undefined;
     try {
       const decision = await this.#authorization.verify({
         authorizationContextRef: input.authorization.authorizationContextRef,
@@ -210,11 +210,12 @@ class ReportExportService {
         requestedAt: input.requestedAt,
       });
       const verified = decision.context;
+      const branchActions: readonly ActionV1[] = MODULE_BRANCH_ACTION_V1[input.branch];
       if (
         verified.projectId !== input.projectId ||
         verified.actorId !== input.authorization.actorId ||
-        verified.grantedCapabilities.length !== 1 ||
-        verified.grantedCapabilities[0] !== capability
+        verified.grantedActions.length !== branchActions.length ||
+        !branchActions.every((action) => verified.grantedActions.includes(action))
       ) {
         return undefined;
       }
@@ -263,7 +264,7 @@ class ReportExportService {
       readonly spatialScopeRef?: SpatialScopeRefV1 | undefined;
       readonly recordedAt: string;
     },
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): ReportExportScopeV1 | undefined {
     const revision = ContractReferenceV1Schema.safeParse(registration.targetRef);
     if (!revision.success || revision.data.kind !== "project-revision") return undefined;
@@ -287,7 +288,7 @@ class ReportExportService {
     readonly sourceRef: QueryResultRefV1;
     readonly limit: number;
     readonly cursor: string | undefined;
-    readonly verified: AuthorizationContextV1;
+    readonly verified: AuthorizationContextV2;
     readonly registration: {
       readonly spatialScopeRef?: SpatialScopeRefV1 | undefined;
     };
@@ -331,7 +332,7 @@ class ReportExportService {
     readonly requestedAt: string;
     readonly sourceRef: QueryResultRefV1;
     readonly policy: ReportExportPolicyV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly registration: { readonly spatialScopeRef?: SpatialScopeRefV1 | undefined };
   }): Promise<
     | { readonly ok: true; readonly items: readonly ProjectionResultItemV1[] }
@@ -483,8 +484,8 @@ class ReportExportService {
     readonly invocationId: string;
     readonly requestedAt: string;
     readonly sourceRef: QueryResultRefV1;
-    readonly parent: AuthorizationContextV1;
-  }): Promise<AuthorizationContextV1 | undefined> {
+    readonly parent: AuthorizationContextV2;
+  }): Promise<AuthorizationContextV2 | undefined> {
     const registration = await this.#registrationFor(input.projectId, input.sourceRef);
     if (!registration.ok) return undefined;
     return this.#authorizeResource({
@@ -658,7 +659,7 @@ class ReportExportService {
           issuedAt: registration.recordedAt,
           // 写工件使用原精确导出范围；能力不足或范围不符由 C04 原样拒绝。
           authorization: verified,
-          requiredCapability: EXPORT_CAPABILITY_V1,
+          requiredAction: EXPORT_ACTION_V1,
           artifactId,
           artifactKind: "content",
           purposeCode: REPORT_PURPOSE_CODE_V1,
@@ -787,7 +788,7 @@ class ReportExportService {
       readonly actorId: string;
       readonly queryId: string;
       readonly requestedAt: string;
-      readonly verified: AuthorizationContextV1;
+      readonly verified: AuthorizationContextV2;
     },
   ): Promise<ProjectionReportReadResultV1> {
     const { queryResultRef: sourceRef, exportPolicyRef } = query.payload;
@@ -862,7 +863,7 @@ class ReportExportService {
       readonly actorId: string;
       readonly queryId: string;
       readonly requestedAt: string;
-      readonly verified: AuthorizationContextV1;
+      readonly verified: AuthorizationContextV2;
     },
   ): Promise<ProjectionReportReadResultV1> {
     const completed = await this.#completedExport({
@@ -931,7 +932,7 @@ class ReportExportService {
     readonly requestedAt: string;
     readonly invocationId: string;
     readonly contentRef: ContentArtifactRefV1;
-    readonly verified: AuthorizationContextV1;
+    readonly verified: AuthorizationContextV2;
   }): Promise<{ readonly body: ReportArtifactBodyV1; readonly byteLength: number } | undefined> {
     try {
       const handle = await this.#artifactStore.open(
@@ -946,7 +947,7 @@ class ReportExportService {
           actorId: input.actorId,
           requestedAt: input.requestedAt,
           purposeCode: REPORT_PURPOSE_CODE_V1,
-          requiredCapability: EXPORT_CAPABILITY_V1,
+          requiredAction: EXPORT_ACTION_V1,
           authorization: input.verified,
         }),
       );
@@ -975,7 +976,7 @@ class ReportExportService {
       readonly actorId: string;
       readonly queryId: string;
       readonly requestedAt: string;
-      readonly verified: AuthorizationContextV1;
+      readonly verified: AuthorizationContextV2;
     },
   ): Promise<ProjectionReportReadResultV1> {
     const pageSize = Math.min(

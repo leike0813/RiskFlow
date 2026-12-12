@@ -1,24 +1,25 @@
-// 评估域共享界面件：能力三态动作、版本引用、风险等级徽章、阶段条、字段卡、时间线。
+// 评估域共享界面件：动作三态按钮、版本引用、风险等级徽章、阶段条、字段卡、时间线。
 // 等级与颜色全部数据驱动（来自矩阵版本 fixture 的 levels），不硬编码等级文案。
 
 import type { ReactNode } from 'react';
-import { capabilityStateFor, type CapabilityState } from '../../app/capabilities';
+import { actionStateFor, type ActionState } from '../../app/actions';
+import type { Action } from '../../app/contract-mirror';
 import type { VersionRef } from '../../content/assessment';
 import { matrixLevel } from '../../content/assessment';
 
-/** 动作级能力门控：allowed 可点；denied 置灰并说明所需能力；unknown 显示权限检查中。 */
+/** 动作级门控：allowed 可点；denied 置灰并说明所需动作；unknown 显示权限检查中。 */
 export function CapabilityAction({
-  capabilities,
-  capability,
+  actions,
+  requiredActions,
   href,
   children,
 }: {
-  readonly capabilities: ReadonlySet<string> | null;
-  readonly capability: string;
+  readonly actions: ReadonlySet<Action> | null;
+  readonly requiredActions: readonly Action[];
   readonly href: string;
   readonly children: ReactNode;
 }) {
-  const state: CapabilityState = capabilityStateFor(capability, capabilities);
+  const state: ActionState = actionStateFor(requiredActions, actions);
   if (state === 'allowed') {
     return (
       <a className="ra-action" href={href}>
@@ -36,9 +37,9 @@ export function CapabilityAction({
   return (
     <span className="ra-action ra-action-disabled" aria-disabled="true">
       {children}
-      <span className="visually-hidden">（需要能力 {capability}）</span>
+      <span className="visually-hidden">（需要动作 {requiredActions.join('、')}）</span>
       <span className="ra-action-reason" aria-hidden="true">
-        需要能力 <code>{capability}</code>
+        需要动作 <code>{requiredActions.join('、')}</code>
       </span>
     </span>
   );

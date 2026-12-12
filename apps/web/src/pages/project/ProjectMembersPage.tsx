@@ -47,6 +47,8 @@ import "./ProjectWorkspace.css";
  * 新建与修订授权空间、单来源访问修订；读取失败或对象/工程切换时不保留旧授权状态。
  */
 const ROLE_LABEL: Record<string, string> = {
+  "project-administrator": "项目管理员",
+  operator: "操作员",
   "system-administrator": "系统管理员",
   "project-risk-manager": "工程风险负责人",
   reviewer: "复核人",
@@ -71,10 +73,10 @@ const columns: DataTableColumn[] = [
     render: (row) => <span className="mono">{String(row.accountRef)}</span>,
   },
   {
-    key: "roles",
-    title: "预设角色",
+    key: "role",
+    title: "工程角色",
     width: 200,
-    render: (row) => (row.roles as readonly string[]).join("、"),
+    render: (row) => String(row.role),
   },
   {
     key: "scopes",
@@ -154,7 +156,7 @@ export default function ProjectMembersPage() {
       expectedVersion: pending.expectedVersion,
       membershipId: pending.membershipId,
       accountId: pending.accountId,
-      roles: pending.roles,
+      role: pending.role,
       spatialScopeRefs: pending.spatialScopeRefs,
       status: pending.status,
     });
@@ -167,10 +169,8 @@ export default function ProjectMembersPage() {
     const previous =
       member === undefined
         ? "当前成员授权"
-        : `角色“${member.roles
-            .map((role) => ROLE_LABEL[role] ?? role)
-            .join("、")}”、空间范围 ${member.spatialScopeRefs.length} 个`;
-    const next = `角色“${pending.roles.map((role) => ROLE_LABEL[role] ?? role).join("、")}”、空间范围 ${pending.spatialScopeRefs.length} 个`;
+        : `角色“${ROLE_LABEL[member.role] ?? member.role}”、空间范围 ${member.spatialScopeRefs.length} 个`;
+    const next = `角色“${ROLE_LABEL[pending.role] ?? pending.role}”、空间范围 ${pending.spatialScopeRefs.length} 个`;
     return {
       confirmationId: `confirm-${request.commandId}`,
       operationId: "project-workspace-access.execute",
@@ -179,7 +179,7 @@ export default function ProjectMembersPage() {
       inputVersions: [pending.expectedVersion],
       expectedFacts: [
         `对象：工程成员 ${pending.accountId}`,
-        `预设角色：${pending.roles.map((role) => ROLE_LABEL[role] ?? role).join("、")}`,
+        `工程角色：${ROLE_LABEL[pending.role] ?? pending.role}`,
         `空间范围：${pending.spatialScopeRefs.map((ref) => ref.reference.entityId).join("、")}`,
         `成员状态：${pending.status === "removed" ? "移除" : "有效"}`,
         "预计结果：新请求立即按新的空间范围与角色决定",
@@ -228,7 +228,7 @@ export default function ProjectMembersPage() {
                   rows={items.map((item) => ({
                     displayName: item.displayName,
                     accountRef: item.accountRef.entityId,
-                    roles: item.roles.map((role) => ROLE_LABEL[role] ?? role),
+                    role: ROLE_LABEL[item.role] ?? item.role,
                     scopes: item.spatialScopeRefs.map((ref) => ref.reference.entityId),
                     status: item.status,
                   }))}
@@ -270,7 +270,7 @@ export default function ProjectMembersPage() {
                   membershipRef: item.membershipRef,
                   accountRef: item.accountRef,
                   displayName: item.displayName,
-                  roles: item.roles,
+                  role: item.role,
                   spatialScopeRefs: item.spatialScopeRefs,
                   status: item.status,
                 }))}
@@ -294,14 +294,17 @@ export default function ProjectMembersPage() {
                     ? { kind: "unavailable", reason: "context-incomplete" }
                     : { kind: "allowed" }
                 }
-                requiredPermission={{ kind: "business", capability: "engineering-data.write" }}
+                requiredPermission={{
+                  kind: "business",
+                  actions: ["register-source-and-monitoring"],
+                }}
                 scope={confirmationScope}
                 intentRevision={JSON.stringify([
                   projectId,
                   pending.membershipId,
                   pending.expectedVersion.versionId,
                   pending.accountId,
-                  pending.roles,
+                  pending.role,
                   pending.spatialScopeRefs.map((ref) => [
                     ref.reference.entityId,
                     ref.reference.versionId,
@@ -683,7 +686,7 @@ function SourceAccessEditor({
             ? { kind: "allowed" }
             : { kind: "unavailable", reason: "context-incomplete" }
         }
-        requiredPermission={{ kind: "business", capability: "engineering-data.write" }}
+        requiredPermission={{ kind: "business", actions: ["register-source-and-monitoring"] }}
         scope={confirmationScope}
         intentRevision={JSON.stringify([
           projectId,
@@ -830,7 +833,7 @@ function CreateSpatialScopeForm({
             ? { kind: "allowed" }
             : { kind: "unavailable", reason: "context-incomplete" }
         }
-        requiredPermission={{ kind: "business", capability: "engineering-data.write" }}
+        requiredPermission={{ kind: "business", actions: ["register-source-and-monitoring"] }}
         scope={confirmationScope}
         intentRevision={JSON.stringify([projectId, scopeId, parentScopeId])}
         createPlan={plan}
@@ -1003,7 +1006,7 @@ function ReviseSpatialScopeForm({
             ? { kind: "allowed" }
             : { kind: "unavailable", reason: "context-incomplete" }
         }
-        requiredPermission={{ kind: "business", capability: "engineering-data.write" }}
+        requiredPermission={{ kind: "business", actions: ["register-source-and-monitoring"] }}
         scope={confirmationScope}
         intentRevision={JSON.stringify([
           projectId,

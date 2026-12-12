@@ -1,4 +1,4 @@
-// P-WR-01 预警中心（骨架 A 列表；branch warning-response.open；能力位 warning-response.read）。
+// P-WR-01 预警中心（骨架 A 列表；branch warning-response.open；所需动作 read-project-business-facts）。
 // 等级分布 DonutChart + 处置状态分布 HBarsChart（全量口径）+ 筛选栏 + 主操作区 + 预警表格。
 // 七态：input.pageState 经 PageFrame 承载（强制态 > 门控 > 自然 ready），本组件不读 URL 参数。
 
@@ -190,7 +190,7 @@ export function WarningCenterPage({ input }: { readonly input: RouteRenderInput 
                             <GatedAction
                               label="确认预警"
                               branch="warning-response.acknowledge"
-                              capabilities={input.capabilities}
+                              actions={input.actions}
                             />
                           ) : (
                             <span className="wr-muted">

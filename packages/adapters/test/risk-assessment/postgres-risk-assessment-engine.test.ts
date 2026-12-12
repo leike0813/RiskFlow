@@ -5,14 +5,14 @@ import { sha256CanonicalJson } from "@riskflow/core/persistence";
 import { AccessServiceError } from "@riskflow/core/access";
 import { DomainEventV1Schema } from "@riskflow/contracts/events";
 import {
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   ActualAssessmentProofResultV1Schema,
   AgentTaskRefV1Schema,
   RiskDashboardAssessmentsSourceResultV1Schema,
   type ActualAssessmentProofResultV1,
   type AssessmentInputSnapshotRefV1,
   type AssessmentPreparationSnapshotRefV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type RiskAssessmentReadQueryV1,
   type RiskAssessmentReadResultV1,
   type RiskAssessmentRecordRefV1,
@@ -775,7 +775,7 @@ describe("C25 PostgreSQL risk assessment engine", () => {
           code: "AUTHORIZATION_DENIED",
           category: "authorization",
           retryable: false,
-          requiredCapability: "engineering-data.freeze",
+          requiredActions: ["freeze-identification-and-assessment-input"],
           authorizationPolicyRef: { entityId: "policy", versionId: "1" },
         },
         {
@@ -1942,7 +1942,7 @@ describe("C25 PostgreSQL risk assessment engine", () => {
 
   const proofQuery = (
     queryId: string,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     riskAssessmentRecordRef: RiskAssessmentRecordRefV1,
   ) => ({
     queryId,
@@ -2093,13 +2093,13 @@ describe("C25 PostgreSQL risk assessment engine", () => {
       return {
         category: result.error.category,
         retryable: result.error.retryable,
-        requiredCapability: result.error.requiredCapability,
+        requiredActions: result.error.requiredActions,
       };
     };
     const expected = {
       category: "authorization",
       retryable: false,
-      requiredCapability: "risk-assessment.read",
+      requiredActions: ["read-project-business-facts"],
     };
     expect(shapeOf(hidden)).toEqual(expected);
     expect(shapeOf(unknown)).toEqual(expected);
@@ -2115,11 +2115,7 @@ describe("C25 PostgreSQL risk assessment engine", () => {
     const queryId = "c25-proof-no-capability";
     const authorization = await fixture.readAuthorization(queryId);
     const noCapability = await fixture.engine.verifyActualAssessment(
-      proofQuery(
-        queryId,
-        { ...authorization, grantedCapabilities: ["risk-assessment.evaluate"] },
-        recordRef,
-      ),
+      proofQuery(queryId, { ...authorization, grantedActions: ["perform-scoring"] }, recordRef),
     );
     expect(noCapability).toMatchObject({
       kind: "failed",
@@ -2328,7 +2324,7 @@ describe("C25 PostgreSQL risk assessment engine", () => {
       authorizeDownstream: async (input) => ({
         ...base,
         projectId: input.projectId,
-        grantedCapabilities: [MODULE_BRANCH_CAPABILITY_V1[input.branch]],
+        grantedActions: [...MODULE_BRANCH_ACTION_V1[input.branch]],
       }),
       entryContext: {
         readAuthorizedSourceVersions: async () => ({
@@ -2669,7 +2665,7 @@ describe("C25 PostgreSQL risk assessment engine", () => {
   /** 复用 C25 原读取身份直接调用 C11 来源定位端口。 */
   const locatorQuery = (input: {
     readonly queryId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }) => ({
     queryId: input.queryId,
     projectId: fixture.projectId,
@@ -4136,7 +4132,7 @@ describe("C25 PostgreSQL risk assessment engine", () => {
       .spyOn(fixture.postgres.access, "verify")
       .mockImplementation(async (request) => {
         const decision = await verify(request);
-        return { ...decision, context: { ...decision.context, grantedCapabilities: [] } };
+        return { ...decision, context: { ...decision.context, grantedActions: [] } };
       });
     try {
       expectDashboardDenied(
@@ -4161,7 +4157,7 @@ describe("C25 PostgreSQL risk assessment engine", () => {
         },
         contextRefs: [],
         retryable: false,
-        requiredCapability: "risk-assessment.read",
+        requiredActions: ["read-project-business-facts"],
         authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
       });
     };
@@ -4438,7 +4434,7 @@ describe("C25 Agent 判断评分接入", () => {
     readonly taskId: string;
     readonly contextRef: unknown;
     readonly candidateRef: unknown;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly refs?: ScoringRefsV1;
   }): AgentTaskSnapshotV1 => {
     const refs = input.refs ?? SCORING_REFS;
@@ -4469,7 +4465,7 @@ describe("C25 Agent 判断评分接入", () => {
         authorizationContextRef: input.authorization.authorizationContextRef,
         projectId: fixture.projectId,
         actorId: fixture.managerId,
-        grantedCapabilities: input.authorization.grantedCapabilities,
+        grantedActions: input.authorization.grantedActions,
         spatialScopeRefs: input.authorization.spatialScopeRefs,
         sourceAccessGrantRefs: input.authorization.sourceAccessGrantRefs,
         authorizationPolicyRef: input.authorization.authorizationPolicyRef,

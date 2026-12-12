@@ -10,7 +10,7 @@ import {
   serveSse,
 } from "../src/sse.js";
 import { invalidRequest, mapHttpError } from "../src/http.js";
-import type { AuthorizationContextV1 } from "@riskflow/contracts/ports";
+import type { AuthorizationContextV2 } from "@riskflow/contracts/ports";
 
 const NOW = "2026-01-01T00:00:00.000Z";
 const runRef = { kind: "workflow-run" as const, reference: { entityId: "run", versionId: "1" } };
@@ -20,20 +20,20 @@ const eventRef = (eventId: string) => ({
   eventVersion: 1 as const,
 });
 const authorization = {
-  schemaVersion: "1" as const,
+  schemaVersion: "2" as const,
   authorizationContextRef: {
     kind: "authorization-context" as const,
     reference: { entityId: "context", versionId: "1" },
   },
   actorId: "actor",
   projectId: "project",
-  grantedCapabilities: ["projection.subscribe" as const],
+  grantedActions: ["read-project-business-facts" as const],
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: { entityId: "policy", versionId: "1" },
   decidedAt: NOW,
   invocation: { kind: "human" as const },
-} satisfies AuthorizationContextV1;
+} satisfies AuthorizationContextV2;
 
 class FakeRaw extends EventEmitter {
   destroyed = false;

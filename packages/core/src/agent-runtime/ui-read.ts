@@ -263,12 +263,14 @@ const validationPayload = z.strictObject({
 const launchContextPayload = z.strictObject({ sourceAgentTaskRef: AgentTaskRefV1Schema });
 
 export const AgentTaskReadQueryV1Schema = z.discriminatedUnion("kind", [
-  createModuleQuerySchemaV1("list", listPayload, "agent-task.read"),
-  createModuleQuerySchemaV1("detail", detailPayload, "agent-task.read"),
-  createModuleQuerySchemaV1("actions", targetPagePayload, "agent-task.read"),
-  createModuleQuerySchemaV1("candidates", targetPagePayload, "agent-task.read"),
-  createModuleQuerySchemaV1("validation", validationPayload, "agent-task.read"),
-  createModuleQuerySchemaV1("launch-context", launchContextPayload, "agent-task.read"),
+  createModuleQuerySchemaV1("list", listPayload, ["read-project-business-facts"]),
+  createModuleQuerySchemaV1("detail", detailPayload, ["read-project-business-facts"]),
+  createModuleQuerySchemaV1("actions", targetPagePayload, ["read-project-business-facts"]),
+  createModuleQuerySchemaV1("candidates", targetPagePayload, ["read-project-business-facts"]),
+  createModuleQuerySchemaV1("validation", validationPayload, ["read-project-business-facts"]),
+  createModuleQuerySchemaV1("launch-context", launchContextPayload, [
+    "read-project-business-facts",
+  ]),
 ]);
 export type AgentTaskReadQueryV1 = z.infer<typeof AgentTaskReadQueryV1Schema>;
 

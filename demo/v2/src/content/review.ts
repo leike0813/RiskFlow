@@ -937,7 +937,7 @@ export const AUDIT_ENTRIES: readonly AuditEntryFixture[] = [
     category: 'security',
     sourceType: 'security-audit',
     activityCode: 'security.authorization-rejected',
-    summary: '现场处置员尝试提交复核决定，缺少能力 review-audit.decide，授权校验拒绝',
+    summary: '现场处置员尝试提交复核决定，缺少审批动作 accept-identification-results，授权校验拒绝',
     actorLabel: '现场处置员',
     targetLabel: '复核任务 RVW-002',
     targetHref: '#/review-audit/reviews/RVW-002',

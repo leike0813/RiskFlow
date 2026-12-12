@@ -117,7 +117,7 @@ export interface ReportProjectRuleBasisReaderV1 {
     readonly actorId: string;
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: import("@riskflow/contracts/ports").AuthorizationContextV1;
+    readonly authorization: import("@riskflow/contracts/ports").AuthorizationContextV2;
     readonly factRef: import("@riskflow/contracts/ports").ProjectionReportFactRefV1;
   }): Promise<
     NonNullable<
@@ -180,10 +180,10 @@ const historyPayload = z.strictObject({
 });
 
 export const ProjectionReportReadQueryV1Schema = z.discriminatedUnion("kind", [
-  createModuleQuerySchemaV1("policies", policiesPayload, "projection.export"),
-  createModuleQuerySchemaV1("preview", previewPayload, "projection.export"),
-  createModuleQuerySchemaV1("artifact", artifactPayload, "projection.export"),
-  createModuleQuerySchemaV1("history", historyPayload, "projection.export"),
+  createModuleQuerySchemaV1("policies", policiesPayload, ["export-report"]),
+  createModuleQuerySchemaV1("preview", previewPayload, ["export-report"]),
+  createModuleQuerySchemaV1("artifact", artifactPayload, ["export-report"]),
+  createModuleQuerySchemaV1("history", historyPayload, ["export-report"]),
 ]);
 export type ProjectionReportReadQueryV1 = z.infer<typeof ProjectionReportReadQueryV1Schema>;
 

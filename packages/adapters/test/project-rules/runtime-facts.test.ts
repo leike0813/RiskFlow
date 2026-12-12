@@ -50,7 +50,7 @@ describe("运行事实持久化及实际复核决定", () => {
         actorId: task.envelope.actorId,
         issuedAt: at,
         authorization: task.envelope.authorization,
-        requiredCapability: "agent-task.start",
+        requiredAction: "manage-assistant-task",
         artifactId: id,
         artifactKind: "content",
         purposeCode,
@@ -76,7 +76,7 @@ describe("运行事实持久化及实际复核决定", () => {
       actorId: task.envelope.actorId,
       requestedAt: at,
       authorization: task.envelope.authorization,
-      requiredCapability: "agent-task.start",
+      requiredAction: "manage-assistant-task",
       artifactRef,
       purposeCode: "knowledge-modeling.rule-runtime-facts",
     });

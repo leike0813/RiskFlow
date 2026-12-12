@@ -12,12 +12,12 @@ import type { Kysely, Transaction, SqlBool } from "kysely";
 import { sql } from "kysely";
 
 import type { VersionReference } from "@riskflow/contracts/common";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import type {
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   ContentArtifactRefV1,
   ContractReferenceV1,
   ModuleBranchV1,
-  ModuleCapabilityV1,
   ModuleErrorV1,
   ResponseWorkflowBindingProofPortV1,
   ResponseWorkflowBindingProofQueryV1,
@@ -33,8 +33,9 @@ import type {
   WaitingRefV1,
 } from "@riskflow/contracts/ports";
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   ContractReferenceV1Schema,
+  MODULE_BRANCH_ACTION_V1,
   ModuleErrorV1Schema,
   ReviewTaskRefV1Schema,
   WaitingRefV1Schema,
@@ -132,21 +133,30 @@ export const WORKFLOW_GRAPH_BODY_PURPOSE_CODE_V1 = {
 export type WorkflowGraphBodyKindV1 = keyof typeof WORKFLOW_GRAPH_BODY_PURPOSE_CODE_V1;
 
 /**
- * design D-07：C30 不新增 capability，只复用既有 `workflow.*`、`projection.query` 与领域分支。
- * 复验分支由授权实际持有的 capability 唯一决定；未列出的 capability 一律拒绝。
+ * design D-07：C30 不新增动作，只复用既有工作流、投影读与领域分支声明的动作。
+ * 动作合并后多个分支可声明同一动作集合，复验分支按授权实际持有的动作集合在本表内取首个
+ * 完全一致的分支；未列出的动作集合一律拒绝。
  */
-const BRANCH_BY_CAPABILITY_V1: Partial<Record<ModuleCapabilityV1, ModuleBranchV1>> = {
-  "workflow.start": "workflow.start-run",
-  "workflow.resume": "workflow.resume-run",
-  "workflow.cancel": "workflow.cancel-run",
-  "projection.query": "projection.query",
-  "risk-assessment.prepare": "risk-assessment.initial",
-  "risk-assessment.evaluate": "risk-assessment.evaluate",
-  "warning-response.record": "warning-response.open",
-  "warning-response.recommend": "warning-response.create-candidate",
-  "review-audit.request": "review-audit.request-review",
-  "agent-task.start": "agent-task.start-task",
-};
+const WORKFLOW_BRANCHES_V1 = [
+  "workflow.start-run",
+  "workflow.resume-run",
+  "workflow.cancel-run",
+  "projection.query",
+  "risk-assessment.initial",
+  "risk-assessment.evaluate",
+  "warning-response.open",
+  "warning-response.create-candidate",
+  "review-audit.request-review",
+  "agent-task.start-task",
+] as const satisfies readonly ModuleBranchV1[];
+
+const branchForActions = (actions: readonly ActionV1[]): ModuleBranchV1 | undefined =>
+  WORKFLOW_BRANCHES_V1.find((branch) => {
+    const declared = MODULE_BRANCH_ACTION_V1[branch];
+    return (
+      declared.length === actions.length && declared.every((action) => actions.includes(action))
+    );
+  });
 
 /** 受保护读写的调用身份：签发方必须用同一函数派生，否则复验按拒绝收口（fail closed）。 */
 export const workflowGraphReadInvocationIdV1 = workflowGraphInvocationIdV1;
@@ -423,7 +433,7 @@ interface WorkflowEventReadV1 {
   readonly actorId: string;
   readonly invocationId: string;
   readonly requestedAt: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
 }
 
 export interface PostgresWorkflowAdapterV1 {
@@ -472,7 +482,7 @@ export interface PostgresWorkflowAdapterV1 {
     readonly actorId: string;
     readonly invocationId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly runRef: WorkflowRunRefV1;
     readonly waitingRef: WaitingRefV1;
   }): Promise<boolean>;
@@ -481,7 +491,7 @@ export interface PostgresWorkflowAdapterV1 {
     readonly actorId: string;
     readonly invocationId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly runRef: WorkflowRunRefV1;
     readonly reference: ContractReferenceV1;
   }): Promise<boolean>;
@@ -511,7 +521,7 @@ const bindingProofError = (input: {
     | "BUSINESS_BLOCKED";
   readonly causalRunId: string;
   readonly occurredAt: string;
-  readonly requiredCapability: ModuleCapabilityV1;
+  readonly requiredActions: readonly ActionV1[];
   readonly detailCode: string;
   readonly stageCode?: string;
 }): ModuleErrorV1 => {
@@ -540,7 +550,7 @@ const bindingProofError = (input: {
         code: input.code,
         category: "authorization",
         retryable: false,
-        requiredCapability: input.requiredCapability,
+        requiredActions: [...input.requiredActions],
         authorizationPolicyRef: ACCESS_POLICY_REF_V1,
       });
     case "TERMINAL_FAILURE":
@@ -614,21 +624,19 @@ class WorkflowGraphPersistence {
    */
   async verifyAuthorization(
     input: {
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
       readonly projectId: string;
       readonly actorId: string;
       readonly invocationId: string;
       readonly requestedAt?: string;
     },
     rejectRedacted = false,
-  ): Promise<AuthorizationContextV1 | undefined> {
+  ): Promise<AuthorizationContextV2 | undefined> {
     if (input.authorization.projectId !== input.projectId) return undefined;
     if (input.authorization.actorId !== input.actorId) return undefined;
-    if (input.authorization.grantedCapabilities.length !== 1) return undefined;
-    const capability = input.authorization.grantedCapabilities[0];
-    if (capability === undefined) return undefined;
-    const branch = BRANCH_BY_CAPABILITY_V1[capability];
+    const branch = branchForActions(input.authorization.grantedActions);
     if (branch === undefined) return undefined;
+    const actions = [...MODULE_BRANCH_ACTION_V1[branch]];
     try {
       const decision = await this.#authorization.verify({
         authorizationContextRef: input.authorization.authorizationContextRef,
@@ -639,13 +647,12 @@ class WorkflowGraphPersistence {
         requestedSourceVersionRefs: [],
         requestedAt: input.requestedAt ?? this.#now().toISOString(),
       });
-      const verified = AuthorizationContextV1Schema.safeParse(decision.context);
+      const verified = AuthorizationContextV2Schema.safeParse(decision.context);
       if (!verified.success || (rejectRedacted && decision.redacted)) return undefined;
       if (
         verified.data.projectId !== input.projectId ||
         verified.data.actorId !== input.actorId ||
-        verified.data.grantedCapabilities.length !== 1 ||
-        verified.data.grantedCapabilities[0] !== capability
+        !actions.every((action) => verified.data.grantedActions.includes(action))
       ) {
         return undefined;
       }
@@ -871,7 +878,7 @@ class WorkflowGraphPersistence {
     return row !== undefined;
   }
 
-  async #eventAuthorization(input: WorkflowEventReadV1): Promise<AuthorizationContextV1> {
+  async #eventAuthorization(input: WorkflowEventReadV1): Promise<AuthorizationContextV2> {
     const verified = await this.verifyAuthorization(input, true);
     if (
       verified === undefined ||
@@ -884,7 +891,7 @@ class WorkflowGraphPersistence {
   async #eventState(
     input: WorkflowEventReadV1,
     runRef: WorkflowRunRefV1,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<WorkflowGraphRunStateV1 | undefined> {
     const row = await this.#db
       .selectFrom(RESULTS_TABLE)
@@ -923,7 +930,7 @@ class WorkflowGraphPersistence {
         requestedAt: input.requestedAt,
         artifactRef: parsed.artifactRef,
         purposeCode: WORKFLOW_GRAPH_BODY_PURPOSE_CODE_V1["run-state"],
-        requiredCapability: verified.grantedCapabilities[0],
+        requiredAction: verified.grantedActions[0],
         authorization: verified,
       }),
       MAX_BODY_BYTES_V1,
@@ -1213,7 +1220,7 @@ class WorkflowGraphPersistence {
         requestedAt: input.requestedAt,
         artifactRef: row.artifactRef,
         purposeCode: WORKFLOW_GRAPH_BODY_PURPOSE_CODE_V1["run-result"],
-        requiredCapability: verified.grantedCapabilities[0],
+        requiredAction: verified.grantedActions[0],
         authorization: verified,
       }),
       MAX_BODY_BYTES_V1,
@@ -1349,7 +1356,7 @@ class WorkflowGraphPersistence {
     readonly actorId: string;
     readonly requestedAt: string;
     readonly invocationId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<
     | {
         readonly row: WorkflowGraphResultRowV1 & { readonly resultKind: "run-state" };
@@ -1424,7 +1431,7 @@ class WorkflowGraphPersistence {
     readonly projectId: string;
     readonly runId: string;
     readonly requestedAt: string;
-    readonly verified: AuthorizationContextV1;
+    readonly verified: AuthorizationContextV2;
   }): Promise<
     | {
         readonly row: WorkflowGraphResultRowV1 & { readonly resultKind: "run-state" };
@@ -1496,20 +1503,20 @@ class WorkflowGraphPersistence {
           code: "UNSUPPORTED_CONTRACT",
           causalRunId: "workflow-binding-proof",
           occurredAt,
-          requiredCapability: "workflow.start",
+          requiredActions: ["start-assessment"],
           detailCode: "query-invalid",
         }),
       };
     }
     const valid = parsed.data;
     const runId = valid.payload.workflowRunRef.reference.entityId;
-    const denied = (detailCode: string, capability: ModuleCapabilityV1) => ({
+    const denied = (detailCode: string, requiredActions: readonly ActionV1[]) => ({
       kind: "failed" as const,
       error: bindingProofError({
         code: "AUTHORIZATION_DENIED",
         causalRunId: runId,
         occurredAt,
-        requiredCapability: capability,
+        requiredActions: [...requiredActions],
         detailCode,
       }),
     });
@@ -1523,8 +1530,8 @@ class WorkflowGraphPersistence {
         invocationId: valid.queryId,
         requestedAt: valid.requestedAt,
       });
-      const requiredCapability = verified?.grantedCapabilities[0] ?? "workflow.start";
-      if (verified === undefined) return denied("binding-proof-denied", requiredCapability);
+      const requiredActions = verified?.grantedActions ?? ["start-assessment"];
+      if (verified === undefined) return denied("binding-proof-denied", requiredActions);
 
       // 先由同一 C04 窄读证明工程、空间和来源覆盖，再组合本运行登记事实。
       const latest = await this.#latestRunStateWith({
@@ -1533,14 +1540,14 @@ class WorkflowGraphPersistence {
         requestedAt: valid.requestedAt,
         verified,
       });
-      if (latest === undefined) return denied("binding-not-established", requiredCapability);
+      if (latest === undefined) return denied("binding-not-established", requiredActions);
       const scoped = await this.listRunRows({
         projectId: valid.projectId,
         runId,
         limit: DEFAULT_ROW_LIMIT_V1 + 1,
       });
       if (scoped.length > DEFAULT_ROW_LIMIT_V1)
-        return denied("binding-not-established", requiredCapability);
+        return denied("binding-not-established", requiredActions);
       const humanDecisionWaitings = scoped.filter(
         (row) => row.resultKind === "waiting" && row.waitingRef?.kind === "human-decision",
       );
@@ -1567,7 +1574,7 @@ class WorkflowGraphPersistence {
         scoped.every((row) => row.resultKind !== "run-state") ||
         !recommendationMatches
       ) {
-        return denied("binding-not-established", requiredCapability);
+        return denied("binding-not-established", requiredActions);
       }
 
       // 等待行与运行状态行同事务写入：运行状态行在而正文不可读，或正文自称的工程/运行/版本与
@@ -1584,7 +1591,7 @@ class WorkflowGraphPersistence {
             code: "TERMINAL_FAILURE",
             causalRunId: runId,
             occurredAt,
-            requiredCapability,
+            requiredActions,
             detailCode: "run-state-unreadable",
           }),
         };
@@ -1627,7 +1634,7 @@ class WorkflowGraphPersistence {
           code: "TERMINAL_FAILURE",
           causalRunId: runId,
           occurredAt,
-          requiredCapability: "workflow.start",
+          requiredActions: ["start-assessment"],
           detailCode: "binding-facts-inconsistent",
         }),
       };
@@ -1653,7 +1660,7 @@ class WorkflowGraphPersistence {
           code,
           causalRunId: runId,
           occurredAt,
-          requiredCapability: "workflow.start",
+          requiredActions: ["start-assessment"],
           detailCode,
           stageCode: "workflow.run-completion-proof",
         }),
@@ -1759,7 +1766,7 @@ class WorkflowGraphPersistence {
     readonly projectId: string;
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly assessmentRecordRefs: readonly RiskAssessmentRecordRefV1[];
   }): Promise<
     | { readonly kind: "succeeded"; readonly entries: readonly AssessmentEntryMetadataV1[] }
@@ -1772,7 +1779,7 @@ class WorkflowGraphPersistence {
         code: "BUSINESS_BLOCKED",
         causalRunId: "c30-assessment-entries",
         occurredAt,
-        requiredCapability: "projection.query",
+        requiredActions: ["read-project-business-facts"],
         detailCode,
         stageCode: "workflow.assessment-entries-read",
       }),
@@ -1783,7 +1790,7 @@ class WorkflowGraphPersistence {
         code: "AUTHORIZATION_DENIED",
         causalRunId: "c30-assessment-entries",
         occurredAt,
-        requiredCapability: "projection.query",
+        requiredActions: ["read-project-business-facts"],
         detailCode: "assessment-entries-denied",
         stageCode: "workflow.assessment-entries-read",
       }),
@@ -1957,7 +1964,7 @@ class WorkflowGraphPersistence {
       readonly projectId: string;
       readonly actorId: string;
       readonly requestedAt: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
       readonly assessmentRunRef?: WorkflowRunRefV1;
       readonly resultCursor?: string;
       readonly reviewTaskCursor?: string;
@@ -1977,7 +1984,7 @@ class WorkflowGraphPersistence {
         code: "BUSINESS_BLOCKED",
         causalRunId: runId,
         occurredAt,
-        requiredCapability: "projection.query",
+        requiredActions: ["read-project-business-facts"],
         detailCode,
         stageCode: RUN_READ_STAGE_CODE_V1,
       }),
@@ -1988,7 +1995,7 @@ class WorkflowGraphPersistence {
         code: "AUTHORIZATION_DENIED",
         causalRunId: runId,
         occurredAt,
-        requiredCapability: "projection.query",
+        requiredActions: ["read-project-business-facts"],
         detailCode: "assessment-run-denied",
         stageCode: RUN_READ_STAGE_CODE_V1,
       }),
@@ -2114,7 +2121,7 @@ class WorkflowGraphPersistence {
           code: "TRANSIENT_FAILURE",
           causalRunId: runId,
           occurredAt,
-          requiredCapability: "projection.query",
+          requiredActions: ["read-project-business-facts"],
           detailCode: "assessment-run-read-unavailable",
           stageCode: RUN_READ_STAGE_CODE_V1,
         }),
@@ -2198,7 +2205,7 @@ class WorkflowGraphPersistence {
     readonly parentRunRef: WorkflowRunRefV1;
     readonly parentState: WorkflowGraphRunStateV1;
     readonly requested: WorkflowRunRefV1 | undefined;
-    readonly verified: AuthorizationContextV1;
+    readonly verified: AuthorizationContextV2;
     readonly requestedAt: string;
   }): Promise<
     | { readonly kind: "denied" }
@@ -2454,7 +2461,7 @@ class WorkflowGraphPersistence {
     readonly artifactId: string;
     readonly body: WorkflowGraphArtifactBodyV1;
     readonly invocationId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<ContentArtifactRefV1> {
     const body = WorkflowGraphArtifactBodyV1Schema.parse(input.body);
     const verified = await this.verifyAuthorization({
@@ -2467,9 +2474,9 @@ class WorkflowGraphPersistence {
       requestedAt: input.issuedAt,
     });
     if (verified === undefined) throw new WorkflowGraphDeniedErrorV1("body-write-denied");
-    const requiredCapability = verified.grantedCapabilities[0];
-    if (requiredCapability === undefined) {
-      throw new WorkflowGraphDeniedErrorV1("body-write-capability-not-granted");
+    const requiredAction = verified.grantedActions[0];
+    if (requiredAction === undefined) {
+      throw new WorkflowGraphDeniedErrorV1("body-write-action-not-granted");
     }
     const writeIdentity = sha256CanonicalJson({ ...input, body, authorization: verified });
     const storageCommandId = `${input.commandId}:${writeIdentity}`;
@@ -2482,7 +2489,7 @@ class WorkflowGraphPersistence {
         actorId: input.actorId,
         issuedAt: input.issuedAt,
         authorization: verified,
-        requiredCapability,
+        requiredAction,
         artifactId: `${input.artifactId}:${writeIdentity}`,
         artifactKind: "content",
         purposeCode: WORKFLOW_GRAPH_BODY_PURPOSE_CODE_V1[body.bodyKind],
@@ -2517,7 +2524,7 @@ class WorkflowGraphPersistence {
     readonly actorId: string;
     readonly requestedAt: string;
     readonly invocationId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<WorkflowGraphArtifactBodyV1 | undefined> {
     if (
       input.authorization.projectId !== input.projectId ||
@@ -2532,10 +2539,10 @@ class WorkflowGraphPersistence {
     readonly artifactRef: ContentArtifactRefV1;
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<WorkflowGraphArtifactBodyV1 | undefined> {
-    const requiredCapability = input.authorization.grantedCapabilities[0];
-    if (requiredCapability === undefined) return undefined;
+    const requiredAction = input.authorization.grantedActions[0];
+    if (requiredAction === undefined) return undefined;
     for (const purposeCode of Object.values(WORKFLOW_GRAPH_BODY_PURPOSE_CODE_V1)) {
       try {
         const handle = await this.#artifactStore.open(
@@ -2548,7 +2555,7 @@ class WorkflowGraphPersistence {
             actorId: input.actorId,
             requestedAt: input.requestedAt,
             purposeCode,
-            requiredCapability,
+            requiredAction,
             authorization: input.authorization,
           }),
         );

@@ -12,6 +12,7 @@ import {
 import {
   ACCESS_POLICY_REF_V1,
   AccessServiceError,
+  grantsBranchActions,
   type LocalIdentityAccessV1,
   MaterialAccessDecisionV1Schema,
   type MaterialAccessDecisionV1,
@@ -42,7 +43,7 @@ import {
   type TransactionUnitV1,
 } from "@riskflow/core/persistence";
 import {
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   AuthorizationContextRefV1Schema,
   CalibrationSuggestionApprovalProofQueryV1Schema,
   CalibrationSuggestionApprovalProofResultV1Schema,
@@ -64,7 +65,7 @@ import {
   ValidationSnapshotRefV1Schema,
   EvidenceSnapshotRefV1Schema,
   WorkflowRunRefV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type AuthorizationContextRefV1,
   type CalibrationSuggestionApprovalProofPortV1,
   type CalibrationSuggestionApprovalProofQueryV1,
@@ -186,10 +187,10 @@ type ReviewAuditDatabase = PostgresDatabase & {
 };
 type ReviewTransaction = Transaction<ReviewAuditDatabase>;
 type ReviewWriteRequestV1 = Omit<ReviewRequestV1, "authorization"> & {
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
 };
 type ReviewWriteDecisionV1 = Omit<ReviewDecisionCommandV1, "authorization"> & {
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
 };
 
 const asReviewTransaction = (context: TransactionContextV1): ReviewTransaction =>
@@ -440,7 +441,7 @@ const moduleError = (
       code: value.code,
       category: "authorization",
       retryable: false,
-      requiredCapability: MODULE_BRANCH_CAPABILITY_V1[value.branch],
+      requiredActions: [...MODULE_BRANCH_ACTION_V1[value.branch]],
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
     };
   }
@@ -534,7 +535,7 @@ const reviewReadDenied = (occurredAt: string): AccessServiceError =>
     },
     contextRefs: [],
     retryable: false,
-    requiredCapability: "review-audit.read",
+    requiredActions: ["read-audit-and-trace"],
     authorizationPolicyRef: ACCESS_POLICY_REF_V1,
   });
 
@@ -786,8 +787,8 @@ export class PostgresReviewAuditAdapter
       validationSnapshotRef: ContractReferenceV1;
       evidenceSnapshotRef: ContractReferenceV1;
       reviewPolicyRef: { entityId: string; versionId: string };
-      requestAuthorization: AuthorizationContextV1;
-      decisionAuthorization: AuthorizationContextV1;
+      requestAuthorization: AuthorizationContextV2;
+      decisionAuthorization: AuthorizationContextV2;
     },
   ) {
     for (const [authorization, branch] of [
@@ -895,7 +896,7 @@ export class PostgresReviewAuditAdapter
     const access = MaterialAccessDecisionV1Schema.parse(input.access);
     if (
       access.ownerScope.kind !== "system" ||
-      access.capability !== "material-library.maintain" ||
+      access.action !== "manage-system" ||
       access.context.invocation.kind !== "human" ||
       !(await this.#materialAccess?.verifyMaterialAccessDecision(access, input.commandId))
     )
@@ -1229,7 +1230,7 @@ export class PostgresReviewAuditAdapter
     readonly projectId: string;
     readonly relationRef: RuleConflictRefV1;
     readonly reviewTaskRef: ReviewTaskRefV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly invocationId: string;
     readonly requestedAt: string;
   }): Promise<RuleConflictDecisionReadV1> {
@@ -1338,7 +1339,7 @@ export class PostgresReviewAuditAdapter
     readonly projectId: string;
     readonly groupRef: IdentificationGroupRefV1;
     readonly reviewTaskRef: ReviewTaskRefV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly invocationId: string;
     readonly requestedAt: string;
   }): Promise<IdentificationGroupDecisionReadV1> {
@@ -1450,7 +1451,7 @@ export class PostgresReviewAuditAdapter
   async readPendingIdentificationReview(input: {
     readonly projectId: string;
     readonly reviewTaskRef: ReviewTaskRefV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly idempotencyKey: string;
     readonly invocationId: string;
     readonly requestedAt: string;
@@ -1579,7 +1580,7 @@ export class PostgresReviewAuditAdapter
     readonly actorId: string;
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly reviewTaskRef: ReviewTaskRefV1;
     readonly candidateRef: ContentArtifactRefV1;
   }) {
@@ -1641,7 +1642,7 @@ export class PostgresReviewAuditAdapter
     if (
       input.projectId !== input.authorization.projectId ||
       input.actorId !== input.authorization.actorId ||
-      !input.authorization.grantedCapabilities.includes("review-audit.read")
+      !grantsBranchActions(input.authorization.grantedActions, "review-audit.read")
     ) {
       throw reviewReadDenied(input.requestedAt);
     }
@@ -1838,7 +1839,7 @@ export class PostgresReviewAuditAdapter
   }
 
   async #verify(
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     projectId: string,
     invocationId: string,
     branch: ModuleBranchV1,

@@ -1,10 +1,10 @@
 // P-WR-03 预警处置任务列表（骨架 A 列表；branch warning-response.acknowledge；
-// 能力位 warning-response.read）。筛选栏 + 主操作区 + 任务表格（状态机当前态与确认人）。
+// 所需动作 read-project-business-facts）。筛选栏 + 主操作区 + 任务表格（状态机当前态与确认人）。
 // 七态：input.pageState 经 PageFrame 承载，本组件不读 URL 参数。
 
 import { useState } from 'react';
 import type { RouteRenderInput } from '../../app/routes';
-import { ROLE_LABELS } from '../../app/contract-mirror';
+import { PRESET_ROLE_LABELS } from '../../app/contract-mirror';
 import {
   SHELL_PROCESS_OPTIONS,
   SHELL_PROJECT_OPTIONS,
@@ -101,7 +101,7 @@ export function WarningTaskListPage({ input }: { readonly input: RouteRenderInpu
                       <td>
                         <StatusChip label={taskStatusById(task.status).label} />
                       </td>
-                      <td>{ROLE_LABELS[task.ownerRole]}</td>
+                      <td>{PRESET_ROLE_LABELS[task.ownerRole]}</td>
                       <td>
                         {task.acknowledgedBy === null ? (
                           <span className="wr-muted">待确认</span>

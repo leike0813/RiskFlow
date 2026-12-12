@@ -403,11 +403,11 @@ export default function WarningTaskPage() {
                         tone="danger"
                         availability={availabilityFromBusiness(closeAvailability, {
                           kind: "business",
-                          capability: "warning-response.record",
+                          actions: ["adopt-and-close-response"],
                         })}
                         requiredPermission={{
                           kind: "business",
-                          capability: "warning-response.record",
+                          actions: ["adopt-and-close-response"],
                         }}
                         createPlan={() => closePlan(value.taskRef)}
                         submit={async (plan) => {

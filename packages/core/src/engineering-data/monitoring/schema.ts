@@ -12,7 +12,7 @@ import {
 } from "@riskflow/contracts/common";
 import {
   AuthorizationContextRefV1Schema,
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   ContentArtifactRefV1Schema,
   MonitoringBatchRefV1Schema,
   MonitoringSeriesRefV1Schema,
@@ -26,7 +26,7 @@ import {
   SpatialScopeRefV1Schema,
   StructuredDocumentConversionRefV1Schema,
   ModuleErrorV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type SourceIngestionWorkspaceRefV1,
 } from "@riskflow/contracts/ports";
 import {
@@ -226,7 +226,7 @@ export type MonitoringPreparedImportV1 = z.infer<typeof MonitoringPreparedImport
 export interface MonitoringPreparedImportReadRequestV1 {
   readonly projectId: string;
   readonly actorId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly workspaceRef: SourceIngestionWorkspaceRefV1;
 }
 export type MonitoringPreparedImportReadResultV1 = MonitoringPreparedImportV1 | undefined;
@@ -694,7 +694,7 @@ const commandBase = {
   projectId: IdentifierSchema,
   actorId: IdentifierSchema,
   issuedAt: IsoDateTimeSchema,
-  authorization: AuthorizationContextV1Schema,
+  authorization: AuthorizationContextV2Schema,
 };
 
 export const ReviseMonitoringSeriesCommandV1Schema = z
@@ -770,7 +770,7 @@ export const ResolveMonitoringSnapshotQueryV1Schema = z.strictObject({
   projectId: IdentifierSchema,
   actorId: IdentifierSchema,
   requestedAt: IsoDateTimeSchema,
-  authorization: AuthorizationContextV1Schema,
+  authorization: AuthorizationContextV2Schema,
 });
 export type ResolveMonitoringSnapshotQueryV1 = z.infer<
   typeof ResolveMonitoringSnapshotQueryV1Schema
@@ -782,7 +782,7 @@ export const ReadMonitoringSeriesRevisionQueryV1Schema = z
     projectId: IdentifierSchema,
     actorId: IdentifierSchema,
     requestedAt: IsoDateTimeSchema,
-    authorization: AuthorizationContextV1Schema,
+    authorization: AuthorizationContextV2Schema,
     monitoringSeriesRef: MonitoringSeriesRefV1Schema,
   })
   .superRefine((query, context) => {
@@ -800,10 +800,10 @@ export const ReadMonitoringSeriesRevisionQueryV1Schema = z
         message: "query actor does not match authorization context",
       });
     }
-    if (!query.authorization.grantedCapabilities.includes("engineering-data.read")) {
+    if (!query.authorization.grantedActions.includes("read-project-business-facts")) {
       context.addIssue({
         code: "custom",
-        path: ["authorization", "grantedCapabilities"],
+        path: ["authorization", "grantedActions"],
         message: "required capability is not granted",
       });
     }

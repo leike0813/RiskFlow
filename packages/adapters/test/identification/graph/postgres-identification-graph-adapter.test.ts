@@ -29,13 +29,13 @@ import type {
   AtomicCommitV1,
 } from "@riskflow/core/persistence";
 import { authorizationScopeDigest } from "@riskflow/core/retrieval";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   IdentificationPlanCommandV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContractReferenceV1,
   type ModuleBranchV1,
-  type ModuleCapabilityV1,
 } from "@riskflow/contracts/ports";
 import {
   IdentificationGraphStateV1Schema,
@@ -81,12 +81,12 @@ const refOf = <const T extends string>(kind: T, entityId: string, versionId = "v
   ({ kind, reference: { entityId, versionId } }) as const;
 
 const registrationScopeDigest = authorizationScopeDigest(
-  AuthorizationContextV1Schema.parse({
-    schemaVersion: "1",
+  AuthorizationContextV2Schema.parse({
+    schemaVersion: "2",
     authorizationContextRef: refOf("authorization-context", "authorization-c24"),
     actorId: ACTOR_ID,
     projectId: PROJECT_ID,
-    grantedCapabilities: ["risk-identification.run"],
+    grantedActions: ["start-identification"],
     spatialScopeRefs: SCOPES,
     sourceAccessGrantRefs: SOURCE_GRANTS,
     authorizationPolicyRef: plainRef("authorization-policy"),
@@ -333,10 +333,10 @@ const graphState = (kit: ReferenceKitV1, overrides: Partial<IdentificationGraphS
  * “每个受保护读写前都复验当前授权”可被观察。真实撤销语义由 `test/auth` 套件覆盖。
  */
 interface IssuedGraphAccessV1 {
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly invocationId: string;
   readonly branch: ModuleBranchV1;
-  readonly capability: ModuleCapabilityV1;
+  readonly action: ActionV1;
 }
 
 interface GraphAccessControllerV1 {
@@ -350,7 +350,7 @@ interface GraphAccessControllerV1 {
   issue(input: {
     readonly invocationId: string;
     readonly branch: ModuleBranchV1;
-    readonly capability: ModuleCapabilityV1;
+    readonly action: ActionV1;
     readonly projectId?: string;
     readonly actorId?: string;
   }): IssuedGraphAccessV1;
@@ -372,7 +372,7 @@ const createGraphAccess = (): GraphAccessControllerV1 => {
       occurredAt: TIMESTAMP,
       diagnosticRef: refOf("audit-trail", `access-diagnostic:${stage}`),
       contextRefs: [],
-      requiredCapability: "risk-identification.run",
+      requiredActions: ["start-identification"],
       authorizationPolicyRef: plainRef("authorization-policy"),
     });
   };
@@ -399,12 +399,12 @@ const createGraphAccess = (): GraphAccessControllerV1 => {
     issue: (input) => {
       const entityId = `authorization-c24:${input.branch}:${input.invocationId}`;
       const access: IssuedGraphAccessV1 = {
-        authorization: AuthorizationContextV1Schema.parse({
-          schemaVersion: "1",
+        authorization: AuthorizationContextV2Schema.parse({
+          schemaVersion: "2",
           authorizationContextRef: refOf("authorization-context", entityId),
           actorId: input.actorId ?? ACTOR_ID,
           projectId: input.projectId ?? PROJECT_ID,
-          grantedCapabilities: [input.capability],
+          grantedActions: [input.action],
           spatialScopeRefs: [...SCOPES],
           sourceAccessGrantRefs: [...SOURCE_GRANTS],
           authorizationPolicyRef: plainRef("authorization-policy"),
@@ -413,7 +413,7 @@ const createGraphAccess = (): GraphAccessControllerV1 => {
         }),
         invocationId: input.invocationId,
         branch: input.branch,
-        capability: input.capability,
+        action: input.action,
       };
       issued.set(entityId, access);
       return access;
@@ -423,18 +423,19 @@ const createGraphAccess = (): GraphAccessControllerV1 => {
         calls.push({ invocationId: request.invocationId, branch: request.branch });
         if (revoked) denied("verify.current", "SESSION_REVOKED");
         const stored = issued.get(request.authorizationContextRef.reference.entityId);
+        // 生产复验按请求分支重新判权，不比对存储上下文的分支标识；
+        // 绑定条件是同一签发身份（invocationId）与同一工程。
         if (
           stored === undefined ||
           stored.invocationId !== request.invocationId ||
-          stored.branch !== request.branch ||
           stored.authorization.projectId !== request.projectId
         ) {
           denied("verify.binding", "AUTHORIZATION_DENIED");
         }
         return {
-          context: AuthorizationContextV1Schema.parse({
+          context: AuthorizationContextV2Schema.parse({
             ...stored.authorization,
-            grantedCapabilities: [stored.capability],
+            grantedActions: [stored.action],
             spatialScopeRefs: scopeNarrowed ? [] : [...SCOPES],
             sourceAccessGrantRefs: sourceNarrowed ? [] : [...SOURCE_GRANTS],
           }),
@@ -679,7 +680,7 @@ const putBodyAs = (
       targetId: input.artifactId,
     }),
     branch: "risk-identification.plan",
-    capability: "risk-identification.run",
+    action: "start-identification",
     projectId,
     actorId,
   });
@@ -793,7 +794,7 @@ const workPlanAuthorization = (
   fixture: IdentificationGraphTestFixture,
   ref: { readonly reference: { readonly entityId: string; readonly versionId: string } },
   projectId = PROJECT_ID,
-): AuthorizationContextV1 =>
+): AuthorizationContextV2 =>
   fixture.access.issue({
     invocationId: identificationGraphReadInvocationIdV1({
       operation: "work-plan",
@@ -801,7 +802,7 @@ const workPlanAuthorization = (
       targetId: `${ref.reference.entityId}@${ref.reference.versionId}`,
     }),
     branch: "risk-identification.merge-run-candidates",
-    capability: "risk-identification.finalize",
+    action: "start-identification",
     projectId,
   }).authorization;
 
@@ -814,7 +815,7 @@ const contextAuthorization = (fixture: IdentificationGraphTestFixture, queryId: 
   fixture.access.issue({
     invocationId: queryId,
     branch: "knowledge-modeling.relationship-context",
-    capability: "knowledge-modeling.retrieve",
+    action: "start-identification",
   }).authorization;
 
 const reconcileAuthorization = (
@@ -829,7 +830,7 @@ const reconcileAuthorization = (
       targetId: runId,
     }),
     branch: "risk-identification.plan",
-    capability: "risk-identification.run",
+    action: "start-identification",
     projectId,
   }).authorization;
 
@@ -845,7 +846,7 @@ const registrationRead = (
   authorization: fixture.access.issue({
     invocationId: identificationGraphReadInvocationIdV1({ operation, projectId, targetId }),
     branch: "risk-identification.plan",
-    capability: "risk-identification.run",
+    action: "start-identification",
     projectId,
     actorId,
   }).authorization,
@@ -1003,7 +1004,7 @@ describe("PostgreSQL identification graph persistence", () => {
           targetId: artifactId,
         }),
         branch: "risk-identification.plan",
-        capability: "risk-identification.run",
+        action: "start-identification",
         projectId: PROJECT_ID,
         actorId: ACTOR_ID,
       }).authorization,
@@ -1057,7 +1058,7 @@ describe("PostgreSQL identification graph persistence", () => {
     const authorization = fx.access.issue({
       invocationId: commandId,
       branch: "risk-identification.plan",
-      capability: "risk-identification.run",
+      action: "start-identification",
     }).authorization;
     const command = IdentificationPlanCommandV1Schema.parse({
       kind: "plan",
@@ -1473,7 +1474,7 @@ describe("PostgreSQL identification graph persistence", () => {
           targetId: newerVersionRow.resultVersionId,
         }),
         branch: "risk-identification.plan",
-        capability: "risk-identification.run",
+        action: "start-identification",
       }).authorization.authorizationContextRef,
     });
 
@@ -1661,7 +1662,7 @@ describe("PostgreSQL identification graph persistence", () => {
     const authorization = fixture!.access.issue({
       invocationId,
       branch: "risk-identification.plan",
-      capability: "risk-identification.run",
+      action: "start-identification",
     }).authorization;
     const input = {
       projectId: PROJECT_ID,
@@ -1783,7 +1784,7 @@ describe("PostgreSQL identification graph persistence", () => {
     const authorization = fixture!.access.issue({
       invocationId,
       branch: "risk-identification.plan",
-      capability: "risk-identification.run",
+      action: "start-identification",
     }).authorization;
     const input = {
       projectId: PROJECT_ID,
@@ -1862,7 +1863,7 @@ describe("PostgreSQL identification graph persistence", () => {
     const unlisted = fixture!.access.issue({
       invocationId: "c24-query-unlisted",
       branch: "engineering-data.source-segments",
-      capability: "engineering-data.read",
+      action: "read-source-content-and-originals",
     }).authorization;
     expect(
       await fixture!.adapter.contextInputReader.readExact({
@@ -1879,7 +1880,7 @@ describe("PostgreSQL identification graph persistence", () => {
     const foreignProject = fixture!.access.issue({
       invocationId: "c24-query-foreign-project",
       branch: "knowledge-modeling.relationship-context",
-      capability: "knowledge-modeling.retrieve",
+      action: "start-identification",
       projectId: OTHER_PROJECT_ID,
     }).authorization;
     expect(
@@ -1934,6 +1935,7 @@ describe("PostgreSQL identification graph persistence", () => {
           nodeId: "node-1",
           spatialScopeRefs: [...SCOPES],
           sourceVersionRefs: [WORK_ITEM_SOURCE_VERSION_REF],
+          sourceSegmentSetRefs: [refOf("source-segment-set", "source-segment-set-c24")],
           frozenQueryText: FROZEN_QUERY_TEXT,
         },
       },
@@ -1979,7 +1981,7 @@ describe("PostgreSQL identification graph persistence", () => {
           targetId: `${plan.inputSnapshotRef.reference.entityId}@${plan.inputSnapshotRef.reference.versionId}`,
         }),
         branch: "risk-identification.plan",
-        capability: "risk-identification.run",
+        action: "start-identification",
       }).authorization,
     });
     expect(inputSnapshotRead).toEqual(inputSnapshot());
@@ -2014,6 +2016,7 @@ describe("PostgreSQL identification graph persistence", () => {
           nodeId: "node-1",
           spatialScopeRefs: [...SCOPES],
           sourceVersionRefs: [WORK_ITEM_SOURCE_VERSION_REF],
+          sourceSegmentSetRefs: [refOf("source-segment-set", "source-segment-set-c24")],
           frozenQueryText: FROZEN_QUERY_TEXT,
         },
       },
@@ -2056,7 +2059,7 @@ describe("PostgreSQL identification graph persistence", () => {
             targetId: `${v2Plan.inputSnapshotRef.reference.entityId}@${v2Plan.inputSnapshotRef.reference.versionId}`,
           }),
           branch: "risk-identification.plan",
-          capability: "risk-identification.run",
+          action: "start-identification",
         }).authorization,
       }),
     ).toEqual(v2Snapshot);
@@ -2167,9 +2170,9 @@ describe("PostgreSQL identification graph persistence", () => {
           authorization: fixture!.access.issue({
             invocationId: factCommandId,
             branch: "risk-identification.plan",
-            capability: "risk-identification.run",
+            action: "start-identification",
           }).authorization,
-          requiredCapability: "risk-identification.run",
+          requiredAction: "start-identification",
           parentArtifactRefs: [],
           evidenceReferences: [],
           additionalSpatialScopeRefs: [],
@@ -2210,7 +2213,7 @@ describe("PostgreSQL identification graph persistence", () => {
           targetId,
         }),
         branch: "risk-identification.run-read",
-        capability: "risk-identification.read",
+        action: "read-project-business-facts",
       }).authorization;
     const input = {
       projectId: PROJECT_ID,
@@ -2284,7 +2287,7 @@ describe("PostgreSQL identification graph persistence", () => {
           targetId: `${kit.runResultRef.reference.entityId}:${kit.runResultRef.reference.versionId}`,
         }),
         branch: "risk-identification.plan",
-        capability: "risk-identification.run",
+        action: "start-identification",
         projectId,
         actorId,
       }).authorization;
@@ -2381,7 +2384,7 @@ describe("PostgreSQL identification graph persistence", () => {
               targetId: `${mismatchedKit.runResultRef.reference.entityId}:${mismatchedKit.runResultRef.reference.versionId}`,
             }),
             branch: "risk-identification.plan",
-            capability: "risk-identification.run",
+            action: "start-identification",
           }).authorization,
         })
       ).kind,
@@ -2442,7 +2445,7 @@ describe("PostgreSQL identification graph persistence", () => {
         targetId: `${kit.stageResultRef.reference.entityId}@${kit.stageResultRef.reference.versionId}`,
       }),
       branch: "risk-identification.plan",
-      capability: "risk-identification.run",
+      action: "start-identification",
     }).authorization;
     expect(
       await fixture!.adapter.readStageResultBody({

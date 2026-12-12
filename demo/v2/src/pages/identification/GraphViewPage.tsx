@@ -1,6 +1,6 @@
 // P-RI-07 工序风险关联图谱（B 详情骨架 + 图谱画布叠加形态）。
 // 骨架：B 详情；图谱画布全宽呈现，数据全部来自 fixture（seed 固定，评审可复现）。
-// 数据 branch：knowledge-modeling.relationship-context；页面级能力位：risk-identification.read。
+// 数据 branch：knowledge-modeling.relationship-context；页面级所需动作：read-project-business-facts。
 // tone 'risk' 的边必须带 label（识别产出等级依据入图例）；风险色只经
 // GraphView 的 riskLevel 通道进入，页面不拼风险色样式。
 // 七态：非 ready 态由 PageFrame 承载；empty 态说明「暂无关联数据」。

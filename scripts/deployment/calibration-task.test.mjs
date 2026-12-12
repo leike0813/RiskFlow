@@ -33,12 +33,13 @@ const taskRef = {
   incrementSchemaRef: ref("increment"),
   validationPolicyRef: ref("validation"),
 };
+// 授权上下文按当前契约签发动作：校准任务运行者只持有「管理助手任务」这一个动作。
 const authorization = {
-  schemaVersion: "1",
+  schemaVersion: "2",
   authorizationContextRef: { kind: "authorization-context", reference: ref("auth") },
   actorId: "operator",
   projectId: "project",
-  grantedCapabilities: ["agent-task.start"],
+  grantedActions: ["manage-assistant-task"],
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: ref("auth-policy"),
@@ -50,7 +51,7 @@ const frozenAuthorization = {
   authorizationContextRef: authorization.authorizationContextRef,
   projectId: authorization.projectId,
   actorId: authorization.actorId,
-  grantedCapabilities: authorization.grantedCapabilities,
+  grantedActions: authorization.grantedActions,
   spatialScopeRefs: authorization.spatialScopeRefs,
   sourceAccessGrantRefs: authorization.sourceAccessGrantRefs,
   authorizationPolicyRef: authorization.authorizationPolicyRef,
@@ -401,7 +402,7 @@ describe("deployment calibration task port", () => {
     expect(fixture.putCalls[0].command.mediaType).toBe(
       "application/vnd.riskflow.agent-validation+json",
     );
-    expect(fixture.accessCalls[0].requiredCapability).toBe("agent-task.start");
+    expect(fixture.accessCalls[0].requiredActions).toEqual(["manage-assistant-task"]);
   });
 
   it("拒绝候选任务绑定错误或快照摘要漂移", async () => {

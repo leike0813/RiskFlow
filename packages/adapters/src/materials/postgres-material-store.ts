@@ -49,6 +49,7 @@ import {
 } from "@riskflow/core/materials";
 import {
   AccessServiceError,
+  grantsBranchActions,
   MaterialAccessDecisionV1Schema,
   type MaterialAuthorizationPortV1,
   type MaterialAccessDecisionV1,
@@ -82,7 +83,7 @@ import {
   SpatialScopeRefV1Schema,
   ContentArtifactRefV1Schema,
   KnowledgeReleaseRefV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContractReferenceV1,
   type SourceVersionRefV1,
   type StructuredDocumentConversionCommandV1,
@@ -1233,7 +1234,7 @@ export class PostgresMaterialDerivedSharingStoreV1 implements MaterialDerivedSha
       input.sourceAuthorization.projectId !== action.sourceProjectId ||
       input.sourceAuthorization.actorId !== actorId ||
       input.publicAccess.ownerScope.kind !== "system" ||
-      input.publicAccess.capability !== "material-library.maintain" ||
+      input.publicAccess.action !== "manage-system" ||
       !(await this.options.access.verifyMaterialAccessDecision(
         input.publicAccess,
         command.commandId,
@@ -1261,7 +1262,7 @@ export class PostgresMaterialDerivedSharingStoreV1 implements MaterialDerivedSha
       projectId: action.sourceProjectId,
       invocationId: `${command.commandId}:read-source`,
       branch: "knowledge-modeling.governance-read",
-      capability: "knowledge-modeling.read",
+      actions: ["read-project-business-facts"],
       requestedSpatialScopeRefs: manifest.access.spatialScopeRefs,
       requestedSourceAccessGrantRefs: manifest.access.sourceAccessGrantRefs,
       requestedSourceVersionRefs: [],
@@ -1278,7 +1279,7 @@ export class PostgresMaterialDerivedSharingStoreV1 implements MaterialDerivedSha
         requestedAt: this.#now(),
         artifactRef: action.artifactRef,
         purposeCode: manifest.purposeCode,
-        requiredCapability: "knowledge-modeling.read",
+        requiredAction: "read-project-business-facts",
       }),
     );
     void opened.completed.catch(() => undefined);
@@ -1316,7 +1317,7 @@ export class PostgresMaterialDerivedSharingStoreV1 implements MaterialDerivedSha
           requestedAt: this.#now(),
           artifactRef: ContentArtifactRefV1Schema.parse(pending.reason_ref),
           purposeCode: "materials.derived-sharing-source",
-          requiredCapability: "knowledge-modeling.read",
+          requiredAction: "read-project-business-facts",
         }),
       );
       void handle.completed.catch(() => undefined);
@@ -1351,7 +1352,7 @@ export class PostgresMaterialDerivedSharingStoreV1 implements MaterialDerivedSha
         actorId,
         issuedAt: command.issuedAt,
         authorization: sourceRead.context,
-        requiredCapability: "knowledge-modeling.read",
+        requiredAction: "read-project-business-facts",
         artifactId: `shared-source:${materialId}`,
         artifactKind: "content",
         purposeCode: "materials.derived-sharing-source",
@@ -1424,7 +1425,7 @@ export class PostgresMaterialDerivedSharingStoreV1 implements MaterialDerivedSha
         projectId: SYSTEM_NAMESPACE,
         actorId,
         authorization: publicAccess.context,
-        requiredCapability: "material-library.maintain",
+        requiredAction: "manage-system",
         materialAccessDecisions: [publicAccess],
         artifactId: `shared-text:${materialId}`,
         artifactKind: "content",
@@ -1492,7 +1493,7 @@ export class PostgresMaterialDerivedSharingStoreV1 implements MaterialDerivedSha
         projectId: SYSTEM_NAMESPACE,
         actorId,
         authorization: linkAccess.context,
-        requiredCapability: "material-library.maintain",
+        requiredAction: "manage-system",
         materialAccessDecisions: [linkAccess],
         artifactId: `shared-source-link:${materialId}`,
         artifactKind: "content",
@@ -1612,7 +1613,7 @@ export class PostgresMaterialDerivedSharingStoreV1 implements MaterialDerivedSha
         materialAccessDecisions: [access],
         artifactRef: reference,
         requestedAt: this.#now(),
-        requiredCapability: "material-library.maintain",
+        requiredAction: "manage-system",
         purposeCode: "materials.derived-sharing-link",
       }),
     );
@@ -1650,7 +1651,7 @@ export class PostgresMaterialDerivedSharingStoreV1 implements MaterialDerivedSha
     return this.options.access.authorizeMaterialBusinessAction({
       principal: { actorId },
       ownerScope: { kind: "system" },
-      capability: "material-library.maintain",
+      action: "manage-system",
       materialIds: [materialId],
       invocationId,
       requestedArtifactRefs,
@@ -1705,7 +1706,7 @@ export class PostgresMaterialCatalogWriterV1 implements MaterialCatalogWriteStor
     const access = MaterialAccessDecisionV1Schema.parse(suppliedAccess);
     const action = command.action;
     if (
-      access.capability !== "material-library.maintain" ||
+      access.action !== "manage-system" ||
       (action.kind !== "create-material" && !access.materialIds.includes(action.materialId)) ||
       !(await this.options.access.verifyMaterialAccessDecision(access, command.commandId))
     )
@@ -1814,7 +1815,7 @@ export class PostgresMaterialCatalogWriterV1 implements MaterialCatalogWriteStor
                   artifactRef: action.artifactRef,
                   projectId: namespace,
                   purposeCode: "engineering-data.register-source-delivery",
-                  requiredCapability: access.capability,
+                  requiredAction: access.action,
                   authorization: access.context,
                   materialAccessDecisions: [access],
                 });
@@ -2186,7 +2187,7 @@ export class PostgresMaterialPublicationWriterV1 implements MaterialPublicationW
     if (
       (action.kind !== "publish" && action.kind !== "withdraw") ||
       access.ownerScope.kind !== "system" ||
-      access.capability !== "material-library.maintain" ||
+      access.action !== "manage-system" ||
       !access.materialIds.includes(action.materialId) ||
       !(await this.options.access.verifyMaterialAccessDecision(access, command.commandId))
     )
@@ -2215,7 +2216,7 @@ export class PostgresMaterialPublicationWriterV1 implements MaterialPublicationW
         access = await this.options.access.authorizeMaterialBusinessAction({
           principal: { actorId },
           ownerScope: { kind: "system" },
-          capability: "material-library.maintain",
+          action: "manage-system",
           materialIds,
           invocationId: `${command.commandId}:package-source`,
         });
@@ -2242,7 +2243,7 @@ export class PostgresMaterialPublicationWriterV1 implements MaterialPublicationW
           actorId,
           issuedAt: command.issuedAt,
           authorization: access.context,
-          requiredCapability: "material-library.maintain",
+          requiredAction: "manage-system",
           materialAccessDecisions: [access],
           artifactId: `material-publication:${command.commandId}`,
           artifactKind: "content",
@@ -2334,7 +2335,7 @@ export class PostgresMaterialPublicationWriterV1 implements MaterialPublicationW
               artifactRef: candidate,
               projectId: SYSTEM_NAMESPACE,
               purposeCode: "materials.publication-candidate",
-              requiredCapability: "material-library.maintain",
+              requiredAction: "manage-system",
               authorization: access.context,
               materialAccessDecisions: [access],
             });
@@ -2473,7 +2474,7 @@ export class PostgresProjectMaterialAdoptionStoreV1 implements ProjectMaterialAd
 
   async readAdoptions(input: {
     projectId: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     after?: string;
     limit: number;
   }) {
@@ -2521,7 +2522,7 @@ export class PostgresProjectMaterialAdoptionStoreV1 implements ProjectMaterialAd
     if (
       authorization.projectId !== projectId ||
       authorization.invocation.kind !== "human" ||
-      !authorization.grantedCapabilities.includes("knowledge-modeling.govern")
+      !grantsBranchActions(authorization.grantedActions, "knowledge-modeling.submit-revision")
     )
       throw new MaterialError("AUTHORIZATION_DENIED");
     const previous =
@@ -2696,7 +2697,7 @@ export class PostgresProjectMaterialAdoptionStoreV1 implements ProjectMaterialAd
       decision.redacted ||
       decision.context.actorId !== input.authorization.actorId ||
       decision.context.projectId !== input.projectId ||
-      !decision.context.grantedCapabilities.includes("knowledge-modeling.govern")
+      !grantsBranchActions(decision.context.grantedActions, "knowledge-modeling.submit-revision")
     )
       throw new MaterialError("AUTHORIZATION_DENIED");
   }
@@ -2723,7 +2724,7 @@ export class PostgresProjectMaterialAdoptionStoreV1 implements ProjectMaterialAd
     if (
       materialAccess === undefined ||
       materialAccess.ownerScope.kind !== "system" ||
-      materialAccess.capability !== "material-library.read" ||
+      materialAccess.action !== "read-source-content-and-originals" ||
       materialAccess.context.actorId !== input.authorization.actorId ||
       !materialAccess.materialIds.includes(item.materialId) ||
       !materialAccess.artifactRefs.some(

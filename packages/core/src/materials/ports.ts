@@ -26,7 +26,7 @@ import type {
   AtomicCommitV1,
 } from "../persistence/index.js";
 import type {
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   KnowledgeReleaseRefV1,
   ContentArtifactRefV1,
 } from "@riskflow/contracts/ports";
@@ -129,7 +129,7 @@ export interface MaterialPublicationLookupV1 extends MaterialPublicationReaderV1
 export interface ProjectMaterialAdoptionStoreV1 {
   readAdoptions?(input: {
     readonly projectId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly after?: string;
     readonly limit: number;
   }): Promise<readonly ProjectMaterialAdoptionV1[]>;
@@ -141,7 +141,7 @@ export interface ProjectMaterialAdoptionStoreV1 {
   executeAdoption(input: {
     readonly projectId: string;
     readonly command: ProjectMaterialAdoptionCommandV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly materialAccess?: MaterialAccessDecisionV1;
   }): Promise<AtomicCommitReceiptV1>;
 }
@@ -174,7 +174,7 @@ export interface MaterialDerivedSharingPortV1 {
 export interface MaterialDerivedSharingStoreV1 {
   executeSharing(input: {
     readonly command: MaterialDerivedSharingCommandV1;
-    readonly sourceAuthorization: AuthorizationContextV1;
+    readonly sourceAuthorization: AuthorizationContextV2;
     readonly publicAccess: MaterialAccessDecisionV1;
   }): Promise<AtomicCommitReceiptV1>;
 }

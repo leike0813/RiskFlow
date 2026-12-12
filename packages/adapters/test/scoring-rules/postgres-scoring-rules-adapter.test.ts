@@ -7,7 +7,7 @@ import {
   RuleConflictRefV1Schema,
   type AgentTaskRefV1,
   type AssessmentBasisReleaseSetRefV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContentArtifactRefV1,
   type KnowledgeReleaseRefV1,
   type KnowledgeRevisionRefV1,
@@ -428,7 +428,7 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
 
   const basisReadInput = (input: {
     readonly requestId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly assessmentBasisReleaseSetRef: AssessmentBasisReleaseSetRefV1;
   }) => ({
     requestId: input.requestId,
@@ -438,7 +438,7 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
     assessmentBasisReleaseSetRef: input.assessmentBasisReleaseSetRef,
   });
 
-  const basisAuthorization = (projectId: string, entityId: string): AuthorizationContextV1 =>
+  const basisAuthorization = (projectId: string, entityId: string): AuthorizationContextV2 =>
     requireFixture().authorize({
       projectId,
       actorId: authoringActor,
@@ -1605,7 +1605,7 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
       expect(first.error.code).toBe("AUTHORIZATION_DENIED");
       expect(second.error.code).toBe("AUTHORIZATION_DENIED");
       expect(first.error.retryable).toBe(false);
-      expect(first.error.requiredCapability).toBe(second.error.requiredCapability);
+      expect(first.error.requiredActions).toEqual(second.error.requiredActions);
       expect(JSON.stringify(first)).not.toContain("scoringRuleMembers");
       expect(JSON.stringify(first)).not.toContain("releaseRef");
     }
@@ -1704,7 +1704,7 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
         contextRefs: [],
         code: "AUTHORIZATION_DENIED",
         retryable: false,
-        requiredCapability: "knowledge-modeling.read",
+        requiredActions: ["assemble-applicable-rule-set"],
         authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
       }),
     );
@@ -1738,10 +1738,7 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
         requestId: reorderedRequestId,
         authorization: {
           ...reorderedAuthorization,
-          grantedCapabilities: [
-            "engineering-data.read",
-            ...reorderedAuthorization.grantedCapabilities,
-          ],
+          grantedActions: ["read-project-business-facts", ...reorderedAuthorization.grantedActions],
         },
         assessmentBasisReleaseSetRef: chain!.basisReleaseSetRef,
       }),

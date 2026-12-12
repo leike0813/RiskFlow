@@ -1,4 +1,4 @@
-// P-AG-02 Agent 全屏工作台（AG 骨架；branch agent-task.start-task；能力位 agent-task.read）。
+// P-AG-02 Agent 全屏工作台（AG 骨架；branch agent-task.start-task；所需动作 read-project-business-facts）。
 // 与停靠栏共用 AG 骨架：会话任务列表（任务类型 / 状态 / 预算消耗）+ 任务摘要头部 +
 // 消息流 + 输入与待确认命令区，全屏形态增加任务列表与五类必经内嵌任务说明。
 // 七态：input.pageState 经 PageFrame 承载；无任务时落入自然 empty 态。
@@ -87,8 +87,8 @@ export function AgentWorkbenchPage({ input }: { readonly input: RouteRenderInput
 
           {activeTask === undefined ? null : <TaskSummaryHeader task={activeTask} />}
           <MessageFlow messages={AGENT_SESSION_MESSAGES} taskHref={AGENT_LINKS.taskDetail} />
-          <PendingCommandCard commands={PENDING_COMMANDS} capabilities={input.capabilities} />
-          <InputArea capabilities={input.capabilities} />
+          <PendingCommandCard commands={PENDING_COMMANDS} actions={input.actions} />
+          <InputArea actions={input.actions} />
         </div>
       }
     />

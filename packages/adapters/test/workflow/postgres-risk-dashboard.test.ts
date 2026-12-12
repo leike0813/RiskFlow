@@ -8,13 +8,14 @@ import { performance } from "node:perf_hooks";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
+  MODULE_BRANCH_ACTION_V1,
   ModuleErrorV1Schema,
   ReviewRequestV1Schema,
   RiskDashboardReadQueryV1Schema,
   RiskDashboardReadResultV1Schema,
   RiskDashboardRiskRecordsSourceRequestV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ModuleErrorV1,
   type RiskDashboardAssessmentsSourceV1,
   type RiskDashboardReadPortV1,
@@ -163,7 +164,7 @@ interface DashboardFixtureV1 {
     },
   ): Promise<RiskDashboardReadResultV1>;
   rowCounts(): Promise<Record<string, number>>;
-  entryAuthorization(queryId: string): Promise<AuthorizationContextV1>;
+  entryAuthorization(queryId: string): Promise<AuthorizationContextV2>;
   seedRiskRecordBatch(
     specs: readonly RiskRecordSeedV1[],
     occurredAt: string,
@@ -183,12 +184,12 @@ const startDashboardFixture = async (): Promise<DashboardFixtureV1> => {
     const clock = (): Date => new Date(DASHBOARD_REQUESTED_AT);
     const scopeEntityId = c25.accessRootScopeRef.reference.entityId;
 
-    const seedContext = AuthorizationContextV1Schema.parse({
-      schemaVersion: "1",
+    const seedContext = AuthorizationContextV2Schema.parse({
+      schemaVersion: "2",
       authorizationContextRef: refOf("authorization-context", "dashboard-seed-context"),
       actorId: managerId,
       projectId,
-      grantedCapabilities: ["risk-identification.read"],
+      grantedActions: ["read-project-business-facts"],
       spatialScopeRefs: [c25.accessRootScopeRef],
       sourceAccessGrantRefs: [],
       authorizationPolicyRef: { entityId: "access-policy", versionId: "v3" },
@@ -379,7 +380,7 @@ const startDashboardFixture = async (): Promise<DashboardFixtureV1> => {
     const reviewDecision = await c25.postgres.access.authorizeBusinessAction({
       actorId: managerId,
       projectId,
-      capability: "review-audit.request",
+      actions: [...MODULE_BRANCH_ACTION_V1["review-audit.request-review"]],
       branch: "review-audit.request-review",
       invocationId: "dashboard-review-request",
       requestedSpatialScopeRefs: [],
@@ -449,7 +450,7 @@ const startDashboardFixture = async (): Promise<DashboardFixtureV1> => {
       if (!revoked) return decision;
       return {
         ...decision,
-        context: { ...decision.context, grantedCapabilities: ["projection.query"] },
+        context: { ...decision.context, grantedActions: [] },
       };
     };
     const createService = (overrides: Partial<RiskDashboardSourcesV1> = {}) =>
@@ -477,11 +478,11 @@ const startDashboardFixture = async (): Promise<DashboardFixtureV1> => {
     });
 
     let queryCount = 0;
-    const entryAuthorization = async (queryId: string): Promise<AuthorizationContextV1> => {
+    const entryAuthorization = async (queryId: string): Promise<AuthorizationContextV2> => {
       const decision = await c25.postgres.access.authorizeBusinessAction({
         actorId: managerId,
         projectId,
-        capability: "projection.query",
+        actions: [...MODULE_BRANCH_ACTION_V1["projection.dashboard-read"]],
         branch: "projection.dashboard-read",
         invocationId: queryId,
         requestedSpatialScopeRefs: [],
@@ -516,7 +517,7 @@ const startDashboardFixture = async (): Promise<DashboardFixtureV1> => {
       const decision = await c25.postgres.access.authorizeBusinessAction({
         actorId: managerId,
         projectId,
-        capability: "risk-identification.read",
+        actions: [...MODULE_BRANCH_ACTION_V1["risk-identification.record-catalog"]],
         branch: "risk-identification.record-catalog",
         invocationId: queryId,
         requestedSpatialScopeRefs: [],

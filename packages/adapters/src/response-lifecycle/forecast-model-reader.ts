@@ -1,4 +1,5 @@
-import type { AuthorizationContextV1 } from "@riskflow/contracts/ports";
+import type { AuthorizationContextV2 } from "@riskflow/contracts/ports";
+import { MODULE_BRANCH_ACTION_V1 } from "@riskflow/contracts/ports";
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
   ArtifactReadRequestV1Schema,
@@ -15,6 +16,10 @@ import {
   type EffectForecastModelArtifactV1,
 } from "@riskflow/core/response-lifecycle";
 
+/** 预测执行按 `knowledge-modeling.assessment-basis` 分支签发上下文，工件读按该分支声明的动作复验。 */
+const FORECAST_MODEL_READ_ACTION_V1 =
+  MODULE_BRANCH_ACTION_V1["knowledge-modeling.assessment-basis"][0];
+
 /**
  * 模型工件读取端口（design D-07）。
  *
@@ -23,7 +28,7 @@ import {
  */
 export interface EffectForecastModelReadRequestV1 {
   readonly invocationId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly modelRef: VersionReference;
   readonly maxBytes: number;
 }
@@ -81,7 +86,7 @@ export const createEffectForecastModelReaderV1 = (
         }
         throw mapArtifactErrorToModuleError(error, {
           causalRunId: request.invocationId,
-          requiredCapability: "knowledge-modeling.read",
+          requiredAction: FORECAST_MODEL_READ_ACTION_V1,
           authorizationPolicyRef: request.authorization.authorizationPolicyRef,
           targetRef,
           schemaVersion: "1",
@@ -99,7 +104,7 @@ export const createEffectForecastModelReaderV1 = (
             actorId: request.authorization.actorId,
             requestedAt: request.authorization.decidedAt,
             purposeCode: EFFECT_FORECAST_MODEL_PURPOSE_CODE_V1,
-            requiredCapability: "knowledge-modeling.read",
+            requiredAction: FORECAST_MODEL_READ_ACTION_V1,
             authorization: request.authorization,
           }),
         );

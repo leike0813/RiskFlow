@@ -1,11 +1,12 @@
 // 预警域页内共用件：动作三态门控、等级/状态 chip、版本引用行、业务事件时间线。
-// 动作能力位取该动作对应 branch 在 contract-mirror 的映射（PAGE-GUIDE §4）。
+// 所需动作取该动作对应 branch 在 contract-mirror 的映射（PAGE-GUIDE §4）。
 
 import type { ReactNode } from 'react';
-import { capabilityStateFor } from '../../app/capabilities';
+import { actionStateFor } from '../../app/actions';
 import {
-  BRANCH_CAPABILITY,
+  actionsForBranch,
   versionedRef,
+  type Action,
   type ModuleBranch,
 } from '../../app/contract-mirror';
 import {
@@ -17,16 +18,16 @@ import {
 export function GatedAction({
   label,
   branch,
-  capabilities,
+  actions,
   href,
 }: {
   readonly label: string;
   readonly branch: ModuleBranch;
-  readonly capabilities: ReadonlySet<string> | null;
+  readonly actions: ReadonlySet<Action> | null;
   readonly href?: string;
 }) {
-  const required = BRANCH_CAPABILITY[branch];
-  const state = capabilityStateFor(required, capabilities);
+  const required = actionsForBranch(branch);
+  const state = actionStateFor(required, actions);
   if (state === 'unknown') {
     return (
       <button type="button" className="wr-btn" disabled>
@@ -38,7 +39,7 @@ export function GatedAction({
     return (
       <button type="button" className="wr-btn" disabled aria-disabled="true">
         {label}
-        <span className="visually-hidden">需要能力 {required}</span>
+        <span className="visually-hidden">需要动作 {required.join('、')}</span>
       </button>
     );
   }

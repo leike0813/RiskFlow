@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { MODULE_BRANCH_ACTION_V1 } from "../../packages/contracts/dist/ports/index.js";
 import {
   fixture as factFixture,
   taskFixture as factTaskFixture,
@@ -191,11 +192,10 @@ it("RA事实任务固定自身风险输入，同任务部分事实接纳及来�
     checkRuntimeSources: async () => ({ ready: true }),
     readRuntimeReadiness: async () => ({ contexts: [{ ready: true }] }),
   };
+  // 下游签发按分支声明的动作给出，测试替身与真实适配器保持同一口径。
   const authorize = async ({ branch }) => ({
     ...task.envelope.authorization,
-    grantedCapabilities: [
-      branch === "agent-task.start-task" ? "agent-task.start" : "knowledge-modeling.read",
-    ],
+    grantedActions: [...MODULE_BRANCH_ACTION_V1[branch]],
   });
   const input = {
     projectId: task.envelope.projectId,
@@ -349,11 +349,11 @@ it("C25规则冻结只取实际空间及原C19成员，缺配置不回退", asyn
   const scoringRelease = ref("knowledge-release", "scoring-release");
   const memberRef = reference("scoring-member");
   const authorization = {
-    schemaVersion: "1",
+    schemaVersion: "2",
     authorizationContextRef: ref("authorization-context", "auth"),
     projectId: "project-a",
     actorId: "operator",
-    grantedCapabilities: ["knowledge-modeling.read"],
+    grantedActions: ["read-project-business-facts"],
     spatialScopeRefs: [permissionScope],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: reference("auth-policy"),
@@ -797,14 +797,14 @@ const runForAgentTask = (frozenRefs = []) => {
     frozenRefs,
     spatialScopeRef: scope,
     authorization: {
-      schemaVersion: "1",
+      schemaVersion: "2",
       authorizationContextRef: {
         kind: "authorization-context",
         reference: reference("authorization-a"),
       },
       projectId: "project-a",
       actorId: "actor-1",
-      grantedCapabilities: ["agent-task.start", "warning-response.recommend"],
+      grantedActions: ["manage-assistant-task", "propose-response-recommendation"],
       spatialScopeRefs: [scope],
       sourceAccessGrantRefs: [],
       authorizationPolicyRef: reference("authorization-policy"),
@@ -1040,14 +1040,14 @@ describe("评估运行策略按工程精确解析", () => {
 
 describe("C25 预测与校准策略按冻结依据精确解析", () => {
   const authorizationFor = async ({ projectId, actorId, invocationId, decidedAt }) => ({
-    schemaVersion: "1",
+    schemaVersion: "2",
     authorizationContextRef: {
       kind: "authorization-context",
       reference: reference(`auth:${invocationId}`),
     },
     projectId,
     actorId,
-    grantedCapabilities: ["knowledge-modeling.read"],
+    grantedActions: [...MODULE_BRANCH_ACTION_V1["knowledge-modeling.assessment-basis"]],
     spatialScopeRefs: [],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: reference("auth-policy"),
@@ -1162,7 +1162,7 @@ describe("C25 预测与校准策略按冻结依据精确解析", () => {
     expect(reads).toHaveLength(3);
     for (const request of reads) {
       expect(request.requestId).toBe(request.idempotencyKey);
-      expect(request.authorization.grantedCapabilities).toContain("knowledge-modeling.read");
+      expect(request.authorization.grantedActions).toContain("assemble-applicable-rule-set");
     }
     expect(reads[0].requestId).not.toBe(reads[1].requestId);
     expect(reads[0].requestId).toBe(reads[2].requestId);
@@ -1513,7 +1513,7 @@ describe("C27/C29 生产 Agent provider", () => {
             kind: "authorization-context",
             reference: reference("authorization-" + String(grants.length + 1)),
           },
-          grantedCapabilities: ["agent-task.start"],
+          grantedActions: [...MODULE_BRANCH_ACTION_V1["agent-task.start-task"]],
         };
         grants.push(grant);
         return grant;
@@ -1701,7 +1701,7 @@ describe("C27/C29 生产 Agent provider", () => {
       resolveProject: (projectId) => projects.get(projectId),
       authorizeDownstream: async () => ({
         ...input.run.authorization,
-        grantedCapabilities: ["agent-task.start"],
+        grantedActions: [...MODULE_BRANCH_ACTION_V1["agent-task.start-task"]],
       }),
       siteBindings: [],
       siteContextReader: { read: vi.fn() },
@@ -1753,7 +1753,10 @@ describe("C27/C29 生产 Agent provider", () => {
         projectId === "project-a" ? updatedProject : projects.get(projectId),
       authorizeDownstream: async (request) => {
         authorizations.push(request);
-        return { ...input.run.authorization, grantedCapabilities: ["agent-task.start"] };
+        return {
+          ...input.run.authorization,
+          grantedActions: [...MODULE_BRANCH_ACTION_V1["agent-task.start-task"]],
+        };
       },
       siteBindings: [],
       siteContextReader: { read: vi.fn() },
@@ -1825,7 +1828,7 @@ describe("C27/C29 生产 Agent provider", () => {
       resolveProject: (projectId) => projects.get(projectId),
       authorizeDownstream: async () => ({
         ...input.run.authorization,
-        grantedCapabilities: ["agent-task.start"],
+        grantedActions: [...MODULE_BRANCH_ACTION_V1["agent-task.start-task"]],
       }),
       siteBindings: [],
       siteContextReader: { read: vi.fn() },
@@ -1866,7 +1869,7 @@ describe("C27/C29 生产 Agent provider", () => {
       resolveProject: (projectId) => projects.get(projectId),
       authorizeDownstream: async () => ({
         ...recommendationInput.run.authorization,
-        grantedCapabilities: ["agent-task.start"],
+        grantedActions: [...MODULE_BRANCH_ACTION_V1["agent-task.start-task"]],
       }),
       siteBindings: [],
       siteContextReader: { read: vi.fn() },
@@ -1921,7 +1924,7 @@ describe("C27/C29 生产 Agent provider", () => {
         calibrationAuthorizations.push(request);
         return {
           ...calibrationInput.run.authorization,
-          grantedCapabilities: ["agent-task.start"],
+          grantedActions: [...MODULE_BRANCH_ACTION_V1["agent-task.start-task"]],
         };
       },
     });
@@ -2020,7 +2023,7 @@ describe("C27/C29 生产 Agent provider", () => {
     const currentAuthorization = {
       ...run.authorization,
       decidedAt: "2026-10-11T01:00:00.000Z",
-      grantedCapabilities: ["warning-response.recommend"],
+      grantedActions: [...MODULE_BRANCH_ACTION_V1["warning-response.validate-and-record"]],
     };
     const authorize = vi.fn(async () => currentAuthorization);
     const siteContextReader = {
@@ -2076,10 +2079,11 @@ describe("C28 措施发布读取经 C19 正式成员确认", () => {
     requestId: "command-a:measure-releases",
     requestedAt: "2026-10-11T00:00:00.000Z",
     authorization: {
-      schemaVersion: "1",
+      // 调用方上下文只承载主体与工程；措施库读取的实际判权发生在下游签发接缝。
+      schemaVersion: "2",
       projectId: "project-a",
       actorId: "actor-1",
-      grantedCapabilities: ["warning-response.execute"],
+      grantedActions: [...MODULE_BRANCH_ACTION_V1["knowledge-modeling.assessment-basis"]],
       spatialScopeRefs: [],
       decidedAt: "2026-10-11T00:00:00.000Z",
     },
@@ -2087,14 +2091,15 @@ describe("C28 措施发布读取经 C19 正式成员确认", () => {
   });
 
   const downstreamAuthorization = (request) => ({
-    schemaVersion: "1",
+    // 下游按 knowledge-modeling.assessment-basis 分支签发，授予动作与分支声明完全一致。
+    schemaVersion: "2",
     authorizationContextRef: {
       kind: "authorization-context",
       reference: reference(`auth:${request.invocationId}`),
     },
     projectId: request.projectId,
     actorId: request.actorId,
-    grantedCapabilities: ["knowledge-modeling.read"],
+    grantedActions: [...MODULE_BRANCH_ACTION_V1["knowledge-modeling.assessment-basis"]],
     spatialScopeRefs: [],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: reference("auth-policy"),
@@ -2150,7 +2155,8 @@ describe("C28 措施发布读取经 C19 正式成员确认", () => {
     const provider = providerFor({
       authorize: async (request) => ({
         ...downstreamAuthorization(request),
-        grantedCapabilities: ["knowledge-modeling.govern"],
+        // 下游未持有 assemble-applicable-rule-set，整批拒绝。
+        grantedActions: ["read-project-business-facts"],
       }),
       read: async () => ({ body: { definitionType: "measure-library" } }),
     });

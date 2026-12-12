@@ -1,9 +1,9 @@
 // 运营设施域（P-OP-01～P-OP-05）fixtures。
 // 字段形状以 packages/contracts 与 packages/core 的 access schema 为准：
 // - 账号状态 LocalAccountStatusV1（active/disabled）、工程访问状态
-//   ProjectAccessStatusV1（active/suspended）、五预设角色 PresetRoleV1：
+//   ProjectAccessStatusV1（active/suspended）、五个历史角色名 PresetRoleV1：
 //   packages/core/src/access/schema.ts:32-48；
-// - 系统管理六动作 kind：SYSTEM_ACCESS_ACTIONS_V1
+// - 系统管理七动作 kind：SYSTEM_ACCESS_ACTIONS_V1
 //   （packages/core/src/access/policy.ts:42-49）；命令身份字段
 //   commandId / idempotencyKey / expectedVersion / authorizationContextRef
 //   见 packages/core/src/access/schema.ts:113-118；
@@ -48,7 +48,7 @@ export const PROJECT_ACCESS_STATUS_LABELS: Readonly<Record<ProjectAccessStatus, 
   suspended: '已暂停',
 };
 
-/** 系统管理动作中文标签；动作名严格取 contract-mirror SYSTEM_ACCESS_ACTIONS 六项。 */
+/** 系统管理动作中文标签；动作名严格取 contract-mirror SYSTEM_ACCESS_ACTIONS 七项。 */
 export const SYSTEM_ACCESS_ACTION_LABELS: Readonly<Record<string, string>> = {
   'create-account': '创建账号',
   'disable-account': '停用账号',
@@ -56,6 +56,7 @@ export const SYSTEM_ACCESS_ACTION_LABELS: Readonly<Record<string, string>> = {
   'open-project': '开通工程',
   'suspend-project': '暂停工程',
   'revise-membership': '修订成员',
+  'revise-material-library-grant': '修订资料库授权',
 };
 
 export interface LocalAccountView {
@@ -181,7 +182,7 @@ export const PROJECT_ACCESS_LIST: readonly ProjectAccessView[] = [
 /** 访问命令台账条目：命令身份字段对齐 access/schema.ts commandIdentity。 */
 export interface AccessCommandLogEntry {
   readonly commandId: string;
-  /** 六动作之一（SYSTEM_ACCESS_ACTIONS）。 */
+  /** 七动作之一（SYSTEM_ACCESS_ACTIONS）。 */
   readonly action: string;
   readonly idempotencyKey: string;
   readonly targetLabel: string;

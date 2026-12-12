@@ -1,6 +1,6 @@
 // P-RI-06 标准化风险记录详情（B 详情骨架）。
 // 骨架：B 详情（标题区 + 字段分组卡 + 底部业务事件时间线）。
-// 数据 branch：risk-identification.merge-run-candidates；页面级能力位：risk-identification.read。
+// 数据 branch：risk-identification.merge-run-candidates；页面级所需动作：read-project-business-facts。
 // 本页只呈现识别事实（风险要素、三元组、置信度、证据、版本与审计）；
 // 预警与处置内容沿追溯链深链到预警处置任务（P-WR-04）与处置建议（P-RS-01）。
 // 七态：非 ready 态由 PageFrame 承载；路由参数未命中时给出自然「未找到」卡片。

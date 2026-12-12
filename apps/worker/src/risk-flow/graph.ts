@@ -25,7 +25,7 @@ import {
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
   ContentArtifactRefV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type AgentTaskResultRefV1,
   type AgentTaskRefV1,
   type ReviewDecisionRefV1,
@@ -130,7 +130,7 @@ export interface RiskSpatialPairingResolverV1 {
     readonly pairings: readonly RiskFlowAssessmentPairingV1[];
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<SpatialScopeRefV1 | undefined>;
 }
 
@@ -140,7 +140,7 @@ export interface RiskFlowRetryPolicyReaderV1 {
     readonly projectId: string;
     readonly retryPolicyRef: VersionReference;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<{ readonly maxAttempts: number; readonly backoffMs: number } | undefined>;
 }
 
@@ -172,7 +172,7 @@ export interface RiskFlowGraphPortsV1 {
 export interface RiskFlowGraphRunContextV1 {
   readonly projectId: string;
   readonly actorId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly commandId: string;
   /**
    * `authorization` 实际签发时的模块分支：父运行由启动命令推进时是 `workflow.start-run`，

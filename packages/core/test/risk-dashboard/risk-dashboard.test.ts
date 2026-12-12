@@ -8,9 +8,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   RiskDashboardReadQueryV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ModuleErrorV1,
   type RiskDashboardAssessmentsSourceResultV1,
   type RiskDashboardDocumentsSourceResultV1,
@@ -31,25 +31,21 @@ const TIMESTAMP = "2030-01-01T00:00:00.000Z";
 const authorizationFor = (
   projectId: string,
   actorId = "actor-1",
-  capabilities: readonly string[] = [
-    // 入口资格：仪表盘分支复用既有投影读能力（design D-03）。
-    "projection.query",
-    "risk-identification.read",
-    "risk-assessment.read",
-    "warning-response.read",
-    "review-audit.read",
-    "engineering-data.read",
+  grantedActions: readonly string[] = [
+    // 入口与多数来源复用读工程业务事实动作；复核来源另需读审计与追溯动作。
+    "read-project-business-facts",
+    "read-audit-and-trace",
   ],
-): AuthorizationContextV1 =>
-  AuthorizationContextV1Schema.parse({
-    schemaVersion: "1",
+): AuthorizationContextV2 =>
+  AuthorizationContextV2Schema.parse({
+    schemaVersion: "2",
     authorizationContextRef: {
       kind: "authorization-context",
       reference: { entityId: `auth-${projectId}`, versionId: "1" },
     },
     actorId,
     projectId,
-    grantedCapabilities: capabilities,
+    grantedActions,
     spatialScopeRefs: [],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: { entityId: "access-policy", versionId: "v3" },
@@ -72,12 +68,12 @@ const queryFor = (
     payload,
   });
 
-const deniedError = (capability: string): ModuleErrorV1 =>
+const deniedError = (action: string): ModuleErrorV1 =>
   ({
     code: "AUTHORIZATION_DENIED",
     category: "authorization",
     retryable: false,
-    requiredCapability: capability,
+    requiredActions: [action],
     authorizationPolicyRef: { entityId: "access-policy", versionId: "v3" },
     stageCode: "risk-dashboard.source-authorization",
     occurredAt: TIMESTAMP,
@@ -140,7 +136,7 @@ const sourcesFor = (stub: SourceStubV1): RiskDashboardSourcesV1 => {
         return (
           stub.riskRecords ?? {
             kind: "failed",
-            error: deniedError("risk-identification.read"),
+            error: deniedError("read-project-business-facts"),
           }
         );
       },
@@ -151,7 +147,7 @@ const sourcesFor = (stub: SourceStubV1): RiskDashboardSourcesV1 => {
         return (
           stub.assessments ?? {
             kind: "failed",
-            error: deniedError("risk-assessment.read"),
+            error: deniedError("read-project-business-facts"),
           }
         );
       },
@@ -162,7 +158,7 @@ const sourcesFor = (stub: SourceStubV1): RiskDashboardSourcesV1 => {
         return (
           stub.warnings ?? {
             kind: "failed",
-            error: deniedError("warning-response.read"),
+            error: deniedError("read-project-business-facts"),
           }
         );
       },
@@ -173,7 +169,7 @@ const sourcesFor = (stub: SourceStubV1): RiskDashboardSourcesV1 => {
         return (
           stub.reviews ?? {
             kind: "failed",
-            error: deniedError("review-audit.read"),
+            error: deniedError("read-audit-and-trace"),
           }
         );
       },
@@ -184,7 +180,7 @@ const sourcesFor = (stub: SourceStubV1): RiskDashboardSourcesV1 => {
         return (
           stub.documents ?? {
             kind: "failed",
-            error: deniedError("engineering-data.read"),
+            error: deniedError("read-project-business-facts"),
           }
         );
       },
@@ -195,7 +191,7 @@ const sourcesFor = (stub: SourceStubV1): RiskDashboardSourcesV1 => {
         return (
           stub.monitoring ?? {
             kind: "failed",
-            error: deniedError("engineering-data.read"),
+            error: deniedError("read-project-business-facts"),
           }
         );
       },
@@ -203,16 +199,16 @@ const sourcesFor = (stub: SourceStubV1): RiskDashboardSourcesV1 => {
   };
 };
 
-/** 授权决策：只授予请求里列出的能力位；未列出的来源按拒权收口。 */
+/** 授权决策：只授予请求里列出的动作；未覆盖来源声明动作的来源按拒权收口。 */
 const authorizerFor = (
   projectId: string,
-  capabilities: readonly string[],
+  grantedActions: readonly string[],
 ): ((input: {
-  readonly capability: string;
+  readonly actions: readonly string[];
   readonly branch: string;
-}) => Promise<{ readonly context: AuthorizationContextV1 }>) => {
+}) => Promise<{ readonly context: AuthorizationContextV2 }>) => {
   return async (input) => {
-    if (!capabilities.includes(input.capability)) {
+    if (!input.actions.every((action) => grantedActions.includes(action))) {
       // 无权按 C06 的授权失败形状抛出；技术故障是另一种异常，不得混成拒权。
       throw new AccessServiceError({
         code: "AUTHORIZATION_DENIED",
@@ -224,27 +220,20 @@ const authorizerFor = (
         },
         contextRefs: [],
         retryable: false,
-        requiredCapability: "projection.query",
+        requiredActions: ["read-project-business-facts"],
         authorizationPolicyRef: { entityId: "access-policy", versionId: "v3" },
       });
     }
-    return { context: authorizationFor(projectId, "actor-1", capabilities) };
+    return { context: authorizationFor(projectId, "actor-1", grantedActions) };
   };
 };
 
-const ALL_CAPABILITIES = [
-  "projection.query",
-  "risk-identification.read",
-  "risk-assessment.read",
-  "warning-response.read",
-  "review-audit.read",
-  "engineering-data.read",
-] as const;
+const ALL_ACTIONS = ["read-project-business-facts", "read-audit-and-trace"] as const;
 
-const serviceFor = (stub: SourceStubV1, capabilities: readonly string[] = ALL_CAPABILITIES) =>
+const serviceFor = (stub: SourceStubV1, grantedActions: readonly string[] = ALL_ACTIONS) =>
   createRiskDashboardReadService({
     sources: sourcesFor(stub),
-    authorizeBusinessAction: authorizerFor("project-1", capabilities) as never,
+    authorizeBusinessAction: authorizerFor("project-1", grantedActions) as never,
     now: () => new Date("2030-01-01T00:00:00.000Z"),
   });
 
@@ -380,15 +369,16 @@ describe("risk dashboard aggregation service (CH-3)", () => {
     expect(result.result.summaries.riskRecords.kind).toBe("failed");
   });
 
-  it("入口能力不含来源能力时，来源各自拒权而不是整页失败", async () => {
-    const service = serviceFor({}, ["engineering-data.read"]);
+  it("入口动作不含来源另需动作时，来源各自拒权而不是整页失败", async () => {
+    // 只授予读工程业务事实动作：复核来源另需读审计与追溯动作，单独拒权。
+    const service = serviceFor({}, ["read-project-business-facts"]);
     const result = await service.read(queryFor("project-1"));
     if (result.kind !== "succeeded") throw new TypeError("dashboard read failed");
-    expect(result.result.summaries.riskRecords.kind).toBe("failed");
-    if (result.result.summaries.riskRecords.kind !== "failed") {
-      throw new TypeError("risk records summary missing");
+    expect(result.result.summaries.reviews.kind).toBe("failed");
+    if (result.result.summaries.reviews.kind !== "failed") {
+      throw new TypeError("reviews summary missing");
     }
-    expect(result.result.summaries.riskRecords.error.code).toBe("AUTHORIZATION_DENIED");
+    expect(result.result.summaries.reviews.error.code).toBe("AUTHORIZATION_DENIED");
     // 拒权来源不参与合并，也不阻断续页。
     expect(result.result.timeline.nextCursor).toBeUndefined();
     expect(result.result.timeline.retryCursor).toBeUndefined();

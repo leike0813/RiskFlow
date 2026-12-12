@@ -1,6 +1,6 @@
 // P-PJ-08 接入任务列表/详情：A+C 复合骨架（左 2fr 列表，右 3fr 运行区）。
 // 数据：engineering-data.register-monitoring-batch 所属接入通路；
-// 页面级能力位 engineering-data.read（框架层门控）。
+// 页面级所需动作 read-project-business-facts（框架层门控）。
 // 运行区：运行头部七字段 + 阶段条 + 子任务表 + 结果汇总。
 
 import { useState } from 'react';

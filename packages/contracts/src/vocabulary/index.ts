@@ -213,6 +213,10 @@ export const SPATIAL_ACCESS_STATUS_V1_VALUES = ["active", "inactive"] as const;
 export const SpatialAccessStatusV1Schema = z.enum(SPATIAL_ACCESS_STATUS_V1_VALUES);
 export type SpatialAccessStatusV1 = z.infer<typeof SpatialAccessStatusV1Schema>;
 
+/**
+ * 历史角色名：只用于解析历史成员修订与历史授权快照，新写入不再接受。
+ * 当前判权只读下面的「角色 → 动作」平表（core/access/policy.ts）。
+ */
 export const PRESET_ROLE_V1_VALUES = [
   "system-administrator",
   "project-risk-manager",
@@ -222,6 +226,82 @@ export const PRESET_ROLE_V1_VALUES = [
 ] as const;
 export const PresetRoleV1Schema = z.enum(PRESET_ROLE_V1_VALUES);
 export type PresetRoleV1 = z.infer<typeof PresetRoleV1Schema>;
+
+/** 工程级角色：一个工程成员只担任其中一个。 */
+export const PROJECT_ROLE_V1_VALUES = ["project-administrator", "operator"] as const;
+export const ProjectRoleV1Schema = z.enum(PROJECT_ROLE_V1_VALUES);
+export type ProjectRoleV1 = z.infer<typeof ProjectRoleV1Schema>;
+
+/**
+ * 系统级授予：账号行上的 `business.local_accounts.system_administrator`，
+ * 不是工程角色，也不因该授予获得任何工程业务动作。
+ */
+export const SYSTEM_ACCESS_GRANT_V1 = "system-administrator" as const;
+export type SystemAccessGrantV1 = typeof SYSTEM_ACCESS_GRANT_V1;
+
+/** 动作是业务命令与读面的唯一命名与判权单位；一个面可属多个动作。 */
+export const ACTION_V1_VALUES = [
+  "register-source-and-monitoring",
+  "freeze-identification-and-assessment-input",
+  "start-identification",
+  "start-assessment",
+  "perform-scoring",
+  "propose-response-recommendation",
+  "record-execution-and-feedback",
+  "submit-calibration-suggestion",
+  "supplement-site-facts-and-corrections",
+  "read-project-business-facts",
+  "read-source-content-and-originals",
+  "export-report",
+  "manage-assistant-task",
+  "confirm-assistant-command",
+  "accept-identification-results",
+  "accept-or-revise-scoring",
+  "acknowledge-warning",
+  "adopt-and-close-response",
+  "approve-calibration",
+  "submit-rule-and-knowledge-revision",
+  "publish-deactivate-and-rollback",
+  "assemble-applicable-rule-set",
+  "read-audit-and-trace",
+  "manage-project",
+  "manage-system",
+  "govern-system-knowledge",
+  "manage-assistant-session",
+] as const;
+export const ActionV1Schema = z.enum(ACTION_V1_VALUES);
+export type ActionV1 = z.infer<typeof ActionV1Schema>;
+
+/** 动作展示名：无权态据此说明所需动作。 */
+export const ACTION_V1_DISPLAY_NAMES: Readonly<Record<ActionV1, string>> = Object.freeze({
+  "register-source-and-monitoring": "登记资料与监测",
+  "freeze-identification-and-assessment-input": "冻结识别与评估输入",
+  "start-identification": "启动识别",
+  "start-assessment": "发起评估",
+  "perform-scoring": "执行评分",
+  "propose-response-recommendation": "提出处置建议",
+  "record-execution-and-feedback": "登记执行与反馈",
+  "submit-calibration-suggestion": "提交校准建议",
+  "supplement-site-facts-and-corrections": "补充现场事实与修正",
+  "read-project-business-facts": "读工程业务事实",
+  "read-source-content-and-originals": "读资料正文与原件",
+  "export-report": "导出报告",
+  "manage-assistant-task": "发起、继续与取消助手任务",
+  "confirm-assistant-command": "确认助手写命令",
+  "accept-identification-results": "验收识别结果",
+  "accept-or-revise-scoring": "接受或改判评分",
+  "acknowledge-warning": "确认预警",
+  "adopt-and-close-response": "采纳与关闭处置",
+  "approve-calibration": "批准校准",
+  "submit-rule-and-knowledge-revision": "提交规则与知识修订",
+  "publish-deactivate-and-rollback": "发布、停用与回滚",
+  "assemble-applicable-rule-set": "组装适用规则集",
+  "read-audit-and-trace": "读审计与追溯",
+  "manage-project": "工程管理",
+  "manage-system": "系统管理",
+  "govern-system-knowledge": "系统级知识治理",
+  "manage-assistant-session": "发起、继续与结束助手会话",
+});
 
 export const SOURCE_VISIBILITY_V1_VALUES = ["project-shared", "restricted"] as const;
 export const SourceVisibilityV1Schema = z.enum(SOURCE_VISIBILITY_V1_VALUES);

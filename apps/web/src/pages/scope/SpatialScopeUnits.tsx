@@ -932,7 +932,7 @@ function SpatialRevision({
                     reason: "context-incomplete",
                   }
             }
-            requiredPermission={{ kind: "business", capability: "engineering-data.write" }}
+            requiredPermission={{ kind: "business", actions: ["register-source-and-monitoring"] }}
             scope={confirmationScope}
             intentRevision={JSON.stringify([
               scopeId,

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { AuthorizationContextV1 } from "@riskflow/contracts/ports";
+import type { AuthorizationContextV2 } from "@riskflow/contracts/ports";
 
 import {
   AgentRuntimeError,
@@ -194,7 +194,7 @@ const makeStore = (task: AgentTaskSnapshotV1) => {
 
 const setup = async (options: {
   readonly script: (candidateSetRef: ArtifactRefV1) => readonly unknown[];
-  readonly verifyCurrent?: () => Promise<AuthorizationContextV1>;
+  readonly verifyCurrent?: () => Promise<AuthorizationContextV2>;
 }) => {
   const harness = makeServiceHarness(
     options.verifyCurrent === undefined ? {} : { verifyCurrent: options.verifyCurrent as never },
@@ -273,15 +273,23 @@ describe("C21 retrieval review model step", () => {
     };
     expect(step.outputSchema.safeParse(resupplement).success).toBe(true);
     expect(step.outputSchema.safeParse({ ...resupplement, pool: "reference" }).success).toBe(false);
-    const pooled = await renderRetrievalReviewModelStep({
-      ...stepOptions,
-      loadModelInput: async () => ({
-        ...modelInput,
-        candidateSet: { ...modelInput.candidateSet, poolLimits: { standard: 1, mechanism: 1, reference: 1 } },
-      }),
-    }, task);
+    const pooled = await renderRetrievalReviewModelStep(
+      {
+        ...stepOptions,
+        loadModelInput: async () => ({
+          ...modelInput,
+          candidateSet: {
+            ...modelInput.candidateSet,
+            poolLimits: { standard: 1, mechanism: 1, reference: 1 },
+          },
+        }),
+      },
+      task,
+    );
     expect(pooled.outputSchema.safeParse(resupplement).success).toBe(false);
-    expect(pooled.outputSchema.safeParse({ ...resupplement, pool: "reference" }).success).toBe(true);
+    expect(pooled.outputSchema.safeParse({ ...resupplement, pool: "reference" }).success).toBe(
+      true,
+    );
     expect(step.maxOutputTokens).toBe(policy.modelMaxOutputTokens);
     expect(step.domainTool).toBeUndefined();
     expect(step.messages).toHaveLength(2);

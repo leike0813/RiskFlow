@@ -16,7 +16,7 @@ import {
   type ApiPortsV1,
   type HttpAccessLogEntryV1,
 } from "../src/index.js";
-import { MODULE_BRANCH_CAPABILITY_V1 } from "@riskflow/contracts/ports";
+import { MODULE_BRANCH_ACTION_V1 } from "@riskflow/contracts/ports";
 import type {
   ApplicableRuleSetAssemblyPortV1,
   EngineeringDataPortV1,
@@ -535,7 +535,7 @@ describe("正式资料与监测交付HTTP", () => {
       expect(received[0]).toMatchObject({
         projectId: "project",
         actorId: "actor",
-        authorization: { grantedCapabilities: ["engineering-data.write"] },
+        authorization: { grantedActions: ["register-source-and-monitoring"] },
         delivery: { sourceRef: receipt.sourceRef },
       });
       const sourceRef = {
@@ -602,7 +602,7 @@ describe("正式资料与监测交付HTTP", () => {
         deliveryId: "delivery",
         projectId: "project",
         actorId: "actor",
-        authorization: { grantedCapabilities: ["engineering-data.read"] },
+        authorization: { grantedActions: ["read-project-business-facts"] },
       });
       expect(branches).toContain("engineering-data.monitoring-snapshot-query");
       expect(
@@ -736,7 +736,9 @@ describe("运行事实HTTP接线", () => {
             };
           },
           async revise(context, command) {
-            expect(context.authorization.grantedCapabilities).toContain("review-audit.decide");
+            expect(context.authorization.grantedActions).toEqual(
+              expect.arrayContaining(MODULE_BRANCH_ACTION_V1["review-audit.decide-review"]),
+            );
             expect(command.replacements).toHaveLength(1);
             return {
               revisionRef: data.candidate.manifestRef,
@@ -962,14 +964,14 @@ const accessStub = (onAuthorize?: (branch: string) => void): LocalIdentityAccess
     onAuthorize?.(request.branch);
     return {
       context: {
-        schemaVersion: "1",
+        schemaVersion: "2",
         authorizationContextRef: {
           kind: "authorization-context",
           reference: { entityId: "context", versionId: "1" },
         },
         actorId: "actor",
         projectId: request.projectId,
-        grantedCapabilities: [MODULE_BRANCH_CAPABILITY_V1[request.branch]],
+        grantedActions: [...MODULE_BRANCH_ACTION_V1[request.branch]],
         spatialScopeRefs: [scope],
         sourceAccessGrantRefs: [],
         authorizationPolicyRef: { entityId: "policy", versionId: "1" },
@@ -1540,8 +1542,8 @@ describe("C09 HTTP shell", () => {
     expect(response.statusCode).toBe(200);
     expect(seen?.projectId).toBe("project");
     expect(seen?.actorId).toBe("actor");
-    expect((seen?.authorization as { grantedCapabilities: string[] }).grantedCapabilities).toEqual([
-      "engineering-data.write",
+    expect((seen?.authorization as { grantedActions: string[] }).grantedActions).toEqual([
+      "register-source-and-monitoring",
     ]);
     expect(response.json().kind).toBe("succeeded");
     await app.close();
@@ -2087,7 +2089,7 @@ describe("C09 HTTP shell", () => {
     expect(recorded[0]?.authorization).toMatchObject({
       projectId: "project",
       actorId: "actor",
-      grantedCapabilities: ["warning-response.record"],
+      grantedActions: ["acknowledge-warning"],
     });
     expect(response.json()).toEqual({
       kind: "succeeded",
@@ -2140,7 +2142,7 @@ describe("C09 HTTP shell", () => {
       path: "/api/v1/projects/:projectId/commands/warning-response.acknowledge",
       domainKind: "acknowledge",
       portKey: "warningResponse",
-      requiredCapability: "warning-response.record",
+      requiredActions: ["acknowledge-warning"],
     });
     const openapi = await app.inject({ method: "GET", url: "/api/v1/openapi.json" });
     const document = openapi.json() as { paths: Record<string, unknown> };
@@ -2247,7 +2249,7 @@ describe("C09 HTTP shell", () => {
       path: "/api/v1/projects/:projectId/commands/warning-response.close-task",
       domainKind: "close-task",
       portKey: "warningResponse",
-      requiredCapability: "warning-response.record",
+      requiredActions: ["adopt-and-close-response"],
     });
     const openapi = await app.inject({ method: "GET", url: "/api/v1/openapi.json" });
     const document = openapi.json() as { paths: Record<string, unknown> };
@@ -2345,7 +2347,7 @@ describe("C09 HTTP shell", () => {
     expect(humanCommands[3]?.payload).toEqual(feedbackPayload);
     expect(humanCommands[0]).toMatchObject({ projectId: "project", actorId: "actor" });
     expect(humanCommands[0]?.authorization).toMatchObject({
-      grantedCapabilities: ["warning-response.record"],
+      grantedActions: ["adopt-and-close-response"],
     });
     expect(legacyCommands).toHaveLength(0);
     expect(authorizedBranches).toEqual([
@@ -2448,39 +2450,39 @@ describe("C09 HTTP shell", () => {
         entry.branch,
         entry.domainKind,
         entry.portKey,
-        entry.requiredCapability,
+        entry.requiredActions,
       ]),
     ).toEqual([
-      ["warning-response.acknowledge", "acknowledge", "warningResponse", "warning-response.record"],
+      ["warning-response.acknowledge", "acknowledge", "warningResponse", ["acknowledge-warning"]],
       [
         "warning-response.calculate-deviation",
         "calculate-deviation",
         "warningResponse",
-        "warning-response.record",
+        ["record-execution-and-feedback"],
       ],
       [
         "warning-response.create-calibration-suggestion",
         "create-calibration-suggestion",
         "warningResponse",
-        "warning-response.record",
+        ["submit-calibration-suggestion"],
       ],
       [
         "warning-response.adopt-recommendation",
         "adopt-recommendation",
         "humanDecisionFeedback",
-        "warning-response.record",
+        ["adopt-and-close-response"],
       ],
       [
         "warning-response.record-execution",
         "record-execution",
         "humanDecisionFeedback",
-        "warning-response.record",
+        ["record-execution-and-feedback"],
       ],
       [
         "warning-response.record-feedback",
         "record-feedback",
         "humanDecisionFeedback",
-        "warning-response.record",
+        ["record-execution-and-feedback"],
       ],
     ]);
     await humanOnly.close();
@@ -2494,7 +2496,7 @@ describe("C09 HTTP shell", () => {
         const decision = await baseAccess.authorize(request);
         return {
           ...decision,
-          context: { ...decision.context, grantedCapabilities: ["projection.query"] },
+          context: { ...decision.context, grantedActions: ["read-project-business-facts"] },
         };
       },
     };
@@ -2988,7 +2990,7 @@ describe("C32 read surface routes", () => {
               code: "AUTHORIZATION_DENIED",
               category: "authorization",
               retryable: false,
-              requiredCapability: "projection.query",
+              requiredActions: ["read-project-business-facts"],
               authorizationPolicyRef: { entityId: "policy", versionId: "1" },
               stageCode: "projection.result-read",
               occurredAt: NOW,
@@ -3306,7 +3308,7 @@ describe("C33 read surface routes", () => {
               code: "AUTHORIZATION_DENIED",
               category: "authorization",
               retryable: false,
-              requiredCapability: "risk-identification.read",
+              requiredActions: ["read-project-business-facts"],
               authorizationPolicyRef: { entityId: "policy", versionId: "1" },
               stageCode: "risk-identification.record-read",
               occurredAt: NOW,
@@ -3829,7 +3831,7 @@ describe("C35 有界窄读与系统面路由", () => {
             contextRefs: [],
             code: "AUTHORIZATION_DENIED",
             retryable: false,
-            requiredCapability: "agent-task.read",
+            requiredActions: ["read-project-business-facts"],
             authorizationPolicyRef: { entityId: "policy", versionId: "1" },
           },
         };
@@ -4286,7 +4288,7 @@ describe("C19 applicable-rule-set assembly route", () => {
         const decision = await baseAccess.authorize(request);
         return {
           ...decision,
-          context: { ...decision.context, grantedCapabilities: ["knowledge-modeling.read"] },
+          context: { ...decision.context, grantedActions: ["read-project-business-facts"] },
         };
       },
     };
@@ -4345,9 +4347,9 @@ describe("CH-2 当前工程入口能力呈现路由", () => {
       ports: {
         projectAccessPresentation: {
           read: async () => ({
-            schemaVersion: "1",
+            schemaVersion: "2",
             projectId: "project-a",
-            capabilities: [],
+            actions: [],
             authorizationPolicyRef: { entityId: "policy", versionId: "1" },
           }),
           list: async (request) => {
@@ -4387,10 +4389,10 @@ describe("CH-2 当前工程入口能力呈现路由", () => {
     expect(calls).toHaveLength(1);
     await app.close();
   });
-  const presentation = (capabilities: string[] = ["review-todo.read"]) => ({
-    schemaVersion: "1" as const,
+  const presentation = (actions: string[] = ["read-project-business-facts"]) => ({
+    schemaVersion: "2" as const,
     projectId: "project-a",
-    capabilities,
+    actions,
     authorizationPolicyRef: { entityId: "access-policy", versionId: "v2" },
   });
   const presentationApp = (
@@ -4421,8 +4423,8 @@ describe("CH-2 当前工程入口能力呈现路由", () => {
     expect(response.headers["cache-control"]).toBe("no-store");
     const body = response.json() as Record<string, unknown>;
     expect(Object.keys(body).sort()).toEqual([
+      "actions",
       "authorizationPolicyRef",
-      "capabilities",
       "projectId",
       "schemaVersion",
     ]);
@@ -4459,7 +4461,7 @@ describe("CH-2 当前工程入口能力呈现路由", () => {
     // 未登记查询参数按契约失败：客户端不得借查询串声明 actor、角色或能力。
     const forged = await app.inject({
       method: "GET",
-      url: "/api/v1/projects/project-a/access?actorId=someone&capabilities=review-todo.read",
+      url: "/api/v1/projects/project-a/access?actorId=someone&actions=read-project-business-facts",
       headers: { origin: ORIGIN, cookie: `${HTTP_COOKIE_NAME_V1}=opaque-token` },
     });
     expect(forged.statusCode).toBe(400);
@@ -4518,7 +4520,7 @@ describe("CH-2 当前工程入口能力呈现路由", () => {
           retryable: false,
           stage: "project-access.read",
           occurredAt: NOW,
-          requiredCapability: "review-todo.read",
+          requiredActions: ["read-project-business-facts"],
           authorizationPolicyRef: { entityId: "access-policy", versionId: "v2" },
           diagnosticRef: {
             kind: "diagnostic-artifact",
@@ -4687,7 +4689,7 @@ describe("CH-4 工程工作区专用接缝", () => {
           expectedVersion: { entityId: "membership", versionId: "1" },
           membershipId: "membership",
           accountId: "account",
-          roles: ["reviewer"],
+          role: "operator",
           spatialScopeRefs: [scope],
           status: "active",
         },

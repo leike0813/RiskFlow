@@ -668,7 +668,7 @@ describe("C29 校准领域规则", () => {
           targetRef,
         },
         "run-1",
-        "warning-response.record",
+        "approve-calibration",
       ),
     ).toMatchObject({ code: "AUTHORIZATION_DENIED", category: "authorization", retryable: false });
     expect(
@@ -679,7 +679,7 @@ describe("C29 校准领域规则", () => {
           targetRef,
         },
         "run-1",
-        "warning-response.record",
+        "approve-calibration",
       ),
     ).toMatchObject({ code: "STALE_VERSION", category: "concurrency" });
     expect(
@@ -690,7 +690,7 @@ describe("C29 校准领域规则", () => {
           targetRef,
         },
         "run-1",
-        "warning-response.record",
+        "approve-calibration",
       ),
     ).toMatchObject({
       code: "BUSINESS_BLOCKED",
@@ -701,7 +701,7 @@ describe("C29 校准领域规则", () => {
     const degraded = toCalibrationModuleError(
       { code: "TERMINAL_FAILURE", reasonCode: "calibration-contract-drift", targetRef },
       "run-1",
-      "warning-response.record",
+      "approve-calibration",
     );
     expect(degraded).toMatchObject({ code: "TERMINAL_FAILURE", retryable: false });
 

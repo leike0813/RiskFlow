@@ -1,11 +1,11 @@
 // P-RV-03 识别复核·修正并通过（E 复核骨架）。
 // 骨架：E 复核（候选字段卡 + 字段级修正 diff + 决定记录 + 历史决定区）。
-// 数据 branch：review-audit.decide-review；页面级能力位：review-audit.decide（框架层门控）。
-// 动作级：「提交修正并通过」需 review-audit.decide；决定种类为
+// 数据 branch：review-audit.decide-review；页面级所需动作：四项审批动作（框架层门控）。
+// 动作级：「提交修正并通过」需四项审批动作；决定种类为
 // ReviewDecisionV1 的 approve-revised-candidate，携带修正候选集版本引用。
 // 七态：非 ready 态由 PageFrame 承载；路由参数未命中或非识别复核任务时给出自然提示卡片。
 
-import { BRANCH_CAPABILITY } from '../../app/contract-mirror';
+import { actionsForBranch, type Action } from '../../app/contract-mirror';
 import type { RouteRenderInput } from '../../app/routes';
 import { PageFrame } from '../../shared/PageFrame';
 import {
@@ -27,7 +27,7 @@ import {
   VersionedRefText,
 } from './widgets';
 
-const DECIDE_CAPABILITY = BRANCH_CAPABILITY['review-audit.decide-review'];
+const DECIDE_ACTIONS = actionsForBranch('review-audit.decide-review');
 
 function CandidateCard({ candidate }: { readonly candidate: IdentificationReviewCandidate }) {
   const record = candidate.candidate;
@@ -87,11 +87,11 @@ function CandidateCard({ candidate }: { readonly candidate: IdentificationReview
 function IdentificationReviewContent({
   task,
   candidate,
-  capabilities,
+  actions,
 }: {
   readonly task: ReviewTaskFixture;
   readonly candidate: IdentificationReviewCandidate;
-  readonly capabilities: ReadonlySet<string> | null;
+  readonly actions: ReadonlySet<Action> | null;
 }) {
   const history = decisionsForTarget(task.targetRef.reference.entityId);
   return (
@@ -148,7 +148,7 @@ function IdentificationReviewContent({
               <a className="rv-btn" href={LINKS.reviewDetail(task.reviewTaskId)}>
                 返回复核详情
               </a>
-              <CapabilityGate capabilities={capabilities} capability={DECIDE_CAPABILITY} primary>
+              <CapabilityGate actions={actions} requiredActions={DECIDE_ACTIONS} primary>
                 提交修正并通过
               </CapabilityGate>
             </div>
@@ -223,7 +223,7 @@ export function IdentificationReviewPage({ input }: { readonly input: RouteRende
           <IdentificationReviewContent
             task={task}
             candidate={candidate}
-            capabilities={input.capabilities}
+            actions={input.actions}
           />
         )
       }

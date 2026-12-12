@@ -18,16 +18,16 @@ import { AgentTaskDefinitionRegistry } from "@riskflow/core/agent-runtime";
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
   StartAgentTaskCommandV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type StartAgentTaskResultV1,
 } from "@riskflow/contracts/ports";
 
 const START_BRANCH = "agent-task.start-task" as const;
-const START_CAPABILITY = "agent-task.start" as const;
+const START_ACTION = "manage-assistant-task" as const;
 
 /**
  * C06 认可的受信调用来源：请求作用域内的 `human-session`，或携带 C06 已签发父上下文与
- * 同一 causal run 的 `system` 调用。组合根不接受自造的 `AuthorizationContextV1`。
+ * 同一 causal run 的 `system` 调用。组合根不接受自造的 `AuthorizationContextV2`。
  */
 export type DataCleaningStartAuthorizationSourceV1 =
   | { readonly kind: "human-session"; readonly sessionToken: string }
@@ -35,7 +35,7 @@ export type DataCleaningStartAuthorizationSourceV1 =
       readonly kind: "system";
       readonly systemActorId: string;
       readonly reasonCode: string;
-      readonly parentContext: AuthorizationContextV1;
+      readonly parentContext: AuthorizationContextV2;
       readonly causalRunRef: {
         readonly kind: "workflow-run";
         readonly reference: VersionReference;
@@ -52,7 +52,7 @@ export interface PostgresDataCleaningCompositionOptionsV1 {
   >;
   /**
    * 服务端受信调用来源解析器。它只能返回 C06 已支持的调用来源，不得直接返回授权上下文，
-   * 也不得复制冻结命令的 `engineering-data.freeze` 上下文。
+   * 也不得复制冻结输入命令签发的上下文。
    */
   readonly resolveStartAuthorizationInvocation: (
     request: DataCleaningAgentTaskStartRequestV1,
@@ -68,7 +68,7 @@ export interface PostgresDataCleaningCompositionV1 {
   readonly store: PostgresDataCleaningStore;
   readonly agentTaskAdapter: PostgresAgentTaskAdapter;
   readonly registry: AgentTaskDefinitionRegistry;
-  /** store 实际使用的启动接缝：经 C06 签发 `agent-task.start` 上下文后调用同一 C08 adapter。 */
+  /** store 实际使用的启动接缝：经 C06 签发助手任务管理动作的上下文后调用同一 C08 adapter。 */
   readonly startCleaningTask: (
     request: DataCleaningAgentTaskStartRequestV1,
   ) => Promise<StartAgentTaskResultV1>;
@@ -86,7 +86,7 @@ const startDenial = (stage: string): AccessServiceError =>
         reference: { entityId: "data-cleaning-start-authorization", versionId: "v1" },
       },
       contextRefs: [],
-      requiredCapability: START_CAPABILITY,
+      requiredActions: [START_ACTION],
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
     }),
   );
@@ -94,7 +94,7 @@ const startDenial = (stage: string): AccessServiceError =>
 /**
  * C15 唯一生产组合根：组装清洗 store、C15 任务定义注册表与 C08 `PostgresAgentTaskAdapter`，
  * 让 store 提交的无授权启动草案经 C06 的 `agent-task.start-task` exact branch 取得唯一
- * `agent-task.start` 上下文，再由同一个注入 C06 verifier 的 adapter 创建任务。
+ * 助手任务管理动作的上下文，再由同一个注入 C06 verifier 的 adapter 创建任务。
  */
 export const createPostgresDataCleaningComposition = (
   options: PostgresDataCleaningCompositionOptionsV1,
@@ -147,8 +147,8 @@ export const createPostgresDataCleaningComposition = (
     if (
       context.actorId !== draft.actorId ||
       context.projectId !== draft.projectId ||
-      context.grantedCapabilities.length !== 1 ||
-      !context.grantedCapabilities.includes(START_CAPABILITY)
+      context.grantedActions.length !== 1 ||
+      !context.grantedActions.includes(START_ACTION)
     ) {
       throw startDenial("data-cleaning.start-authorization.binding");
     }

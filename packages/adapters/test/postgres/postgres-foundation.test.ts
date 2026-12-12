@@ -96,6 +96,7 @@ import * as sourceImpactsMigration from "../../src/postgres/migrations/knowledge
 import * as sharedRetrievalMigration from "../../src/postgres/migrations/knowledge-modeling/reorganize-materials-and-governed-project-rules/000073_shared_material_retrieval.js";
 import * as materialQueryBoundsMigration from "../../src/postgres/migrations/knowledge-modeling/reorganize-materials-and-governed-project-rules/000074_material_query_bounds.js";
 import * as workflowGovernanceMigration from "../../src/postgres/migrations/platform/standardize-and-govern-workflows/000075_workflow_governance.js";
+import * as membershipSingleRoleMigration from "../../src/postgres/migrations/platform/unify-authorization-on-actions/000076_membership_single_role.js";
 
 import * as fixtureMigration from "./fixtures/migrations/platform/deliver-postgresql-outbox-and-checkpoint-foundation/900001_fixture_fact.js";
 import * as agentTaskFixtureMigration from "./fixtures/migrations/agent-task/deliver-unified-bounded-agent-runtime/900002_agent_task_fixture.js";
@@ -721,6 +722,13 @@ const testMigrationManifest = [
         "standardize-and-govern-workflows",
         "workflow_governance",
         workflowGovernanceMigration,
+      ],
+      [
+        76,
+        "platform",
+        "unify-authorization-on-actions",
+        "membership_single_role",
+        membershipSingleRoleMigration,
       ],
     ] as const
   ).map(([sequence, domain, change, name, module]) => ({
@@ -2068,11 +2076,11 @@ describe("PostgreSQL foundation", () => {
       threadId,
       runRef: graphState.runRef,
       authorization: {
-        schemaVersion: "1",
+        schemaVersion: "2",
         authorizationContextRef: authorizationContextRef(stateSuffix),
         actorId,
         projectId,
-        grantedCapabilities: ["risk-assessment.read"],
+        grantedActions: ["read-project-business-facts"],
         spatialScopeRefs: [],
         sourceAccessGrantRefs: [],
         authorizationPolicyRef: { entityId: "riskflow-policy", versionId: "v1" },

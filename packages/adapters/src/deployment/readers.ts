@@ -1,5 +1,5 @@
 import type { VersionReference } from "@riskflow/contracts/common";
-import type { AuthorizationContextV1 } from "@riskflow/contracts/ports";
+import type { AuthorizationContextV2 } from "@riskflow/contracts/ports";
 import type { ArtifactStoreV1 } from "@riskflow/core/artifacts";
 import {
   RecommendationSiteContextV1Schema,
@@ -92,7 +92,7 @@ export interface DeploymentConfigurationMemberSourceV1 {
   /** 通过 C04 读取成员正文并完整消费 completed。 */
   openArtifact(input: {
     readonly artifactRef: { readonly entityId: string; readonly versionId: string };
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<{ readonly body: unknown; readonly sha256: string } | undefined>;
 }
 
@@ -114,7 +114,7 @@ export interface DeploymentAcceptanceRouteReaderV1 {
   readRoutes(input: {
     readonly projectId: string;
     readonly artifactRef: { readonly entityId: string; readonly versionId: string };
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<unknown | undefined>;
 }
 
@@ -150,7 +150,7 @@ export const createDeploymentSiteContextReaderV1 = (input: {
   read(input: {
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly siteContextRef: VersionReference;
   }): Promise<RecommendationSiteContextV1 | undefined>;
 } => {
@@ -176,7 +176,7 @@ export const createDeploymentSiteContextReaderV1 = (input: {
         actorId: request.authorization.actorId,
         requestedAt: request.requestedAt,
         purposeCode: "recommendation-site-context",
-        requiredCapability: "warning-response.recommend",
+        requiredAction: "propose-response-recommendation",
         authorization: request.authorization,
       });
       const parsed = RecommendationSiteContextV1Schema.safeParse(
@@ -213,7 +213,7 @@ export const createDeploymentAcceptanceRouteReaderV1 = (input: {
       actorId: request.authorization.actorId,
       requestedAt: new Date().toISOString(),
       purposeCode: "identification-acceptance-route-set",
-      requiredCapability: "risk-identification.read",
+      requiredAction: "read-project-business-facts",
       authorization: request.authorization,
     });
     return input.parseRoutes(await readBoundedArtifactJson(handle));
@@ -229,7 +229,7 @@ export interface DeploymentSpatialPairingReaderV1 {
     readonly projectId: string;
     readonly riskRecordId: string;
     readonly requestedPairingRef: VersionReference;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<{ entityId: string; versionId: string } | undefined>;
 }
 
@@ -238,7 +238,7 @@ export interface DeploymentSpatialPairingSourceV1 {
   listRecordScopes(input: {
     readonly projectId: string;
     readonly riskRecordId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<readonly { readonly entityId: string; readonly versionId: string }[] | undefined>;
 }
 

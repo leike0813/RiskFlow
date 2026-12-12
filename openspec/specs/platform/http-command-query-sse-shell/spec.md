@@ -64,17 +64,17 @@
 
 ### Requirement: 授权上下文必须由服务端逐请求签发
 
-每个受保护命令、查询和 SSE 连接 MUST 从会话 Cookie、路径中的目标工程、闭合 branch 以及已声明的空间/资料引用构造 C06 人类授权请求。系统 MUST 以 strict HTTP Schema 拒绝客户端提供的 actor、capability、`AuthorizationContextV1`、授权引用或工程外 scope/source grant，由 C06 `authorize` 返回当前最小上下文后再组装 C02 请求；所属 port 仍 MUST 在副作用或正文读取前按 C06 `verify` 语义复验。授权失败与目标不存在对无权调用方 MUST 不可区分。（横切 RI-S14、RI-S61～RI-S65；RA-S4～RA-S7）
+每个受保护命令、查询和 SSE 连接 MUST 从会话 Cookie、路径中的目标工程、闭合 branch 以及已声明的空间/资料引用构造 C06 人类授权请求。系统 MUST 以 strict HTTP Schema 拒绝客户端提供的 actor、动作、`AuthorizationContextV1` 或 `AuthorizationContextV2`、授权引用或工程外 scope/source grant，由 C06 `authorize` 返回当前最小上下文后再组装 C02 请求；所属 port 仍 MUST 在副作用或正文读取前按 C06 `verify` 语义复验。授权失败与目标不存在对无权调用方 MUST 不可区分。（横切 RI-S14、RI-S61～RI-S65；RA-S4～RA-S7）
 
 #### Scenario: 当前工程成员取得最小授权
 
-- **WHEN** 活跃会话在目标工程、空间和资料范围内具备该 route 对应 branch 能力
-- **THEN** 系统使用 C06 返回的 actor、工程、单一所需 capability、空间、资料 grant 和策略版本组装请求
+- **WHEN** 活跃会话在目标工程、空间和资料范围内具备该 route 对应 branch 所属动作
+- **THEN** 系统使用 C06 返回的 actor、工程、单一所需动作、空间、资料 grant 和策略版本组装请求
 - **AND** 版本、证据与审计引用原样传给所属 port
 
 #### Scenario: 客户端伪造授权字段
 
-- **WHEN** 客户端提交额外 capability、其它 actor、其它工程空间、资料 grant 或完整授权上下文
+- **WHEN** 客户端提交额外动作、其它 actor、其它工程空间、资料 grant 或完整授权上下文
 - **THEN** strict HTTP Schema 拒绝整个伪造字段集合，且这些值不参与访问决定
 - **AND** 系统只使用 C06 从当前事实签发的最小上下文
 
@@ -152,7 +152,7 @@
 
 #### Scenario: 从头订阅运行事件
 
-- **WHEN** 已获 `projection.subscribe` 授权的调用方订阅一个运行且未提供游标
+- **WHEN** 已获该分支所属「读工程业务事实」动作授权的调用方订阅一个运行且未提供游标
 - **THEN** 系统按耐久顺序发送当前可见事件引用并继续等待后续事件
 - **AND** 每个业务帧的 SSE `id` 等于其领域 `eventId`
 
@@ -308,7 +308,7 @@ HTTP 请求 MUST 只接受既有 v1 命令传输信封字段及 `{ warningRecord
 
 #### Scenario: 路由登记、授权能力和 OpenAPI 保持同源
 - **WHEN** 验证者检查运行时路由清单、活动 port 路由、branch-capability 映射与生成的 OpenAPI
-- **THEN** `warning-response.acknowledge` 仅出现为既有 v1 command 路径，绑定 `acknowledge` domain kind、`warning-response.record` 能力和预警处置 `record` 方法
+- **THEN** `warning-response.acknowledge` 仅出现为既有 v1 command 路径，绑定 `acknowledge` domain kind、「确认预警」动作和预警处置 `record` 方法
 - **AND** 不存在只在文档、只在运行时或绕过闭合路由清单的确认入口
 - **AND** 路由所需能力 MUST 从 `warning-response.acknowledge` 的公共 branch-capability 映射取得，不得增加专用 handler、第二套路由表或平行确认入口
 
@@ -320,13 +320,13 @@ HTTP 请求 MUST 只接受既有 v1 命令传输信封字段及 `{ warningRecord
 
 ### Requirement: C32 只读查询分支必须登记在闭合路由清单
 
-系统 MUST 在既有闭合业务路由清单中以 `POST /api/v1/projects/:projectId/queries/<branch>` 形态登记七条只读 query branch，每条 MUST 映射到精确请求 Schema、结果 Schema、唯一 port 方法和既有能力位，不得新增能力枚举值。运行时注册与 OpenAPI MUST 继续由同一活动路由元数据派生；对应端口未注入时该 branch MUST 不激活且不出现于 OpenAPI。（横切 RI-S1～RI-S6；RA-S1～RA-S7）
+系统 MUST 在既有闭合业务路由清单中以 `POST /api/v1/projects/:projectId/queries/<branch>` 形态登记七条只读 query branch，每条 MUST 映射到精确请求 Schema、结果 Schema、唯一 port 方法和既有动作，不得新增动作枚举值。运行时注册与 OpenAPI MUST 继续由同一活动路由元数据派生；对应端口未注入时该 branch MUST 不激活且不出现于 OpenAPI。（横切 RI-S1～RI-S6；RA-S1～RA-S7）
 
 #### Scenario: 路由目录、能力映射与 OpenAPI 一致
 
 - **WHEN** 验证者检查活动路由清单、branch-capability 映射与生成的 OpenAPI
-- **THEN** 七条 branch 的路径、请求/结果 Schema、能力位与激活状态三者一致，不存在清单外查询入口
-- **AND** 七条 branch 精确为 `engineering-data.context-read`、`engineering-data.source-catalog`、`engineering-data.monitoring-catalog`、`engineering-data.read-result`、`knowledge-modeling.governance-read`、`knowledge-modeling.retrieval-result`、`projection.result-read`，能力位只取 `engineering-data.read`、`knowledge-modeling.read`、`knowledge-modeling.retrieve`、`projection.query`
+- **THEN** 七条 branch 的路径、请求/结果 Schema、动作与激活状态三者一致，不存在清单外查询入口
+- **AND** 七条 branch 精确为 `engineering-data.context-read`、`engineering-data.source-catalog`、`engineering-data.monitoring-catalog`、`engineering-data.read-result`、`knowledge-modeling.governance-read`、`knowledge-modeling.retrieval-result`、`projection.result-read`，动作只取「读工程业务事实」
 
 #### Scenario: 端口未注入时 branch 不激活
 
@@ -349,12 +349,12 @@ HTTP 请求 MUST 只接受既有 v1 命令传输信封字段及 `{ warningRecord
 
 ### Requirement: C33 只读查询分支必须登记在闭合路由清单
 
-系统 MUST 在既有闭合业务路由清单中以 `POST /api/v1/projects/:projectId/queries/<branch>` 形态登记五条只读 query branch：`risk-identification.run-list`、`risk-identification.run-read`、`risk-identification.record-catalog`、`risk-identification.record-read`、`review-audit.queue-read`。每条 branch MUST 映射到精确请求 Schema、结果 Schema、唯一 port 方法和既有能力位（`risk-identification.read`、`review-audit.read`），不得新增能力枚举值。运行时注册与 OpenAPI MUST 继续由同一活动路由元数据派生；对应端口未注入时该 branch MUST 不激活且不出现于 OpenAPI。（RI-S5～RI-S6）
+系统 MUST 在既有闭合业务路由清单中以 `POST /api/v1/projects/:projectId/queries/<branch>` 形态登记五条只读 query branch：`risk-identification.run-list`、`risk-identification.run-read`、`risk-identification.record-catalog`、`risk-identification.record-read`、`review-audit.queue-read`。每条 branch MUST 映射到精确请求 Schema、结果 Schema、唯一 port 方法和既有动作（「读工程业务事实」、「读审计与追溯」），不得新增动作枚举值。运行时注册与 OpenAPI MUST 继续由同一活动路由元数据派生；对应端口未注入时该 branch MUST 不激活且不出现于 OpenAPI。（RI-S5～RI-S6）
 
 #### Scenario: 路由目录、能力映射与 OpenAPI 一致
 
 - **WHEN** 验证者检查活动路由清单、branch-capability 映射与生成的 OpenAPI
-- **THEN** 五条 branch 的路径、请求/结果 Schema、能力位与激活状态三者一致，不存在清单外查询入口
+- **THEN** 五条 branch 的路径、请求/结果 Schema、动作与激活状态三者一致，不存在清单外查询入口
 
 #### Scenario: 端口未注入时 branch 不激活
 
@@ -363,7 +363,7 @@ HTTP 请求 MUST 只接受既有 v1 命令传输信封字段及 `{ warningRecord
 
 ### Requirement: C33 只读分支必须复用既有传输信封与失败形态
 
-C33 五条只读 branch MUST 使用既有 v1 查询信封（schemaVersion、requestedSpatialScopeRefs、requestedSourceVersionRefs、queryId、requestedAt、strict payload）和原路由/能力映射。运行与风险详情允许精确对象引用或无版本实体身份的互斥选择，其身份解析仅限识别所属对象，不开放任意 kind/路径/SQL/工件读取；成功继续使用所属公共结果并保全精确版本与已登记头部。操作者、工程和授权由安全 Cookie、路径工程及闭合 branch 在服务端组装，客户端不得提供主体、能力或授权。所有者从登记恢复完整目标空间与来源，客户端选择器不是授权或补齐历史范围的前置。失败继续沿 `HttpErrorV1`，无权与不存在保持同形，不新增错误码或第二套信封。运行时与 OpenAPI MUST 消费同一严格输入/结果 Schema，正式部署和浏览器组合使用真实所属读实例；原五条 branch 激活规则不变，不增分支、角色或能力。（RI-S14、RI-S5～RI-S6）
+C33 五条只读 branch MUST 使用既有 v1 查询信封（schemaVersion、requestedSpatialScopeRefs、requestedSourceVersionRefs、queryId、requestedAt、strict payload）和原路由/动作映射。运行与风险详情允许精确对象引用或无版本实体身份的互斥选择，其身份解析仅限识别所属对象，不开放任意 kind/路径/SQL/工件读取；成功继续使用所属公共结果并保全精确版本与已登记头部。操作者、工程和授权由安全 Cookie、路径工程及闭合 branch 在服务端组装，客户端不得提供主体、动作或授权。所有者从登记恢复完整目标空间与来源，客户端选择器不是授权或补齐历史范围的前置。失败继续沿 `HttpErrorV1`，无权与不存在保持同形，不新增错误码或第二套信封。运行时与 OpenAPI MUST 消费同一严格输入/结果 Schema，正式部署和浏览器组合使用真实所属读实例；原五条 branch 激活规则不变，不增分支、角色或动作。（RI-S14、RI-S5～RI-S6）
 
 记录详情的 `riskMechanismContext` MUST 与风险正文一同通过共享 strict 结果 Schema 传输，ready 携精确知识发布引用，unavailable 携原安全 ModuleError；局部上下文失败不把已成功的正文 HTTP 响应改成整页失败。精确机理正文仍由原知识读面授权，不新增 HTTP 路由或客户端授权字段。
 
@@ -409,7 +409,7 @@ C33 五条只读 branch MUST 使用既有 v1 查询信封（schemaVersion、requ
 
 ### Requirement: C34 只读分支必须进入唯一 HTTP 路由目录
 
-系统 MUST 登记 `POST /api/v1/projects/:projectId/queries/risk-assessment.read` 与 `POST /api/v1/projects/:projectId/queries/warning-response.read`，分别映射独立只读端口、strict 请求/结果与既有同名能力。运行路由与 OpenAPI MUST 从同一目录派生，未注入端口时不激活。客户端只提交既有查询传输信封及闭合 payload，工程/主体/授权由服务端组装；不增加能力枚举、错误码、通用执行入口或传输信封。（RA-S1～RA-S7）
+系统 MUST 登记 `POST /api/v1/projects/:projectId/queries/risk-assessment.read` 与 `POST /api/v1/projects/:projectId/queries/warning-response.read`，分别映射独立只读端口、strict 请求/结果与既有同名分支所属动作。运行路由与 OpenAPI MUST 从同一目录派生，未注入端口时不激活。客户端只提交既有查询传输信封及闭合 payload，工程/主体/授权由服务端组装；不增加动作枚举、错误码、通用执行入口或传输信封。（RA-S1～RA-S7）
 
 处置子记录定位 MUST 作为原 `warning-response.read` 内的闭合只读操作公开；请求只接受已声明种类的精确对象与可选任务引用，版本缺省仅沿已有对象自身版本解析。HTTP 不自行反查跨域数据、不接收任意 kind／路径／SQL，不把来源权限或任务存在性错误变成独立成功。正式部署与浏览器宿主 MUST 注入同一所属读实现。
 
@@ -429,7 +429,7 @@ C33 五条只读 branch MUST 使用既有 v1 查询信封（schemaVersion、requ
 
 ### Requirement: C34 校准治理命令必须复用唯一命令路由目录
 
-系统 MUST 登记 `warning-response.calibration-review-outcome` 与 `warning-response.calibration-governance-draft` 两条命令分支，映射独立校准治理端口与既有 `warning-response.record` 能力。端口未注入时路由与 OpenAPI 不激活；客户端只提交既有命令信封和精确建议/决定载荷，服务端签发单分支授权，领域所属模块分别核对下游权限与真实决定。（RA-S7）
+系统 MUST 登记 `warning-response.calibration-review-outcome` 与 `warning-response.calibration-governance-draft` 两条命令分支，映射独立校准治理端口与既有「批准校准」动作。端口未注入时路由与 OpenAPI 不激活；客户端只提交既有命令信封和精确建议/决定载荷，服务端签发单分支授权，领域所属模块分别核对下游权限与真实决定。（RA-S7）
 
 #### Scenario: 目录与单分支签发一致
 - **WHEN** 两条命令经真实会话请求
@@ -443,7 +443,7 @@ C33 五条只读 branch MUST 使用既有 v1 查询信封（schemaVersion、requ
 
 ### Requirement: C35 业务窄读必须进入唯一闭合路由目录
 
-系统 MUST 登记 `agent-task.read`、`review-audit.read`、`projection.report-read` 三条版本化查询分支，分别绑定任务窄读、复核活动窄读和报告窄读端口，复用既有 `agent-task.read`、`review-audit.read`、`projection.export` 能力。运行时和 OpenAPI MUST 同源，端口未注入时均不激活。请求使用既有 strict 查询信封，由服务端拥有主体、工程与授权；不得提供 SQL、patch、任意文件/工件/URL 或通用调用入口。
+系统 MUST 登记 `agent-task.read`、`review-audit.read`、`projection.report-read` 三条版本化查询分支，分别绑定任务窄读、复核活动窄读和报告窄读端口，复用既有「读工程业务事实」、「读审计与追溯」、「导出报告」动作。运行时和 OpenAPI MUST 同源，端口未注入时均不激活。请求使用既有 strict 查询信封，由服务端拥有主体、工程与授权；不得提供 SQL、patch、任意文件/工件/URL 或通用调用入口。
 
 #### Scenario: 注入与路由文档同源
 - **WHEN** API 注入或不注入某个 C35 只读端口
@@ -455,7 +455,7 @@ C33 五条只读 branch MUST 使用既有 v1 查询信封（schemaVersion、requ
 
 ### Requirement: C35 管理与健康路由必须保持系统授权和业务授权分离
 
-系统 MUST 在同一系统路由目录登记 Cookie 管理身份读取、strict 管理目录/命令和有界健康快照入口。管理请求不能接受 actor、角色、管理授权引用或自造能力；服务端以当前会话调用 C06 系统管理证明，再分派原管理端口。健康和部署元数据仅允许当前管理员且使用显式注入的安全提供者，不启动探测循环、任意远程请求或 shell。所有响应禁止缓存，未注入能力不出现在 OpenAPI。
+系统 MUST 在同一系统路由目录登记 Cookie 管理身份读取、strict 管理目录/命令和有界健康快照入口。管理请求不能接受 actor、角色、管理授权引用或自造动作；服务端以当前会话调用 C06 系统管理证明，再分派原管理端口。健康和部署元数据仅允许当前管理员且使用显式注入的安全提供者，不启动探测循环、任意远程请求或 shell。所有响应禁止缓存，未注入能力不出现在 OpenAPI。
 
 #### Scenario: 原管理命令真实执行
 - **WHEN** 当前管理员提交合法命令、预期版本和幂等身份
@@ -486,7 +486,7 @@ HTTP MUST 沿用当前会话、闭合路由和原请求信封。精确查询及�
 
 ### Requirement: 恢复命令支持显式识别准备引用
 
-HTTP MUST 在现有workflow.resume-run命令中按共享strict Schema接收identification-preparation-ready原因及精确identificationPreparationSnapshotRef，保留workflowRunRef、expectedStateVersion、当前会话、workflow.resume能力及原模块结果。不得接收客户端主体/授权、准备正文、替换来源或父因果字段。
+HTTP MUST 在现有workflow.resume-run命令中按共享strict Schema接收identification-preparation-ready原因及精确identificationPreparationSnapshotRef，保留workflowRunRef、expectedStateVersion、当前会话、「发起、继续与取消助手任务」动作及原模块结果。不得接收客户端主体/授权、准备正文、替换来源或父因果字段。
 
 #### Scenario: 恢复原因进入原工作流端口
 
@@ -500,7 +500,7 @@ HTTP MUST 在现有workflow.resume-run命令中按共享strict Schema接收ident
 
 ### Requirement: 完成准备命令只接收精确任务引用
 
-HTTP MUST 提供engineering-data.complete-identification-preparation命令，strict payload仅完整agentTaskRef，沿原commandId、幂等身份、当前真实会话及engineering-data.freeze能力校验，交给既有EngineeringDataPortV1.freeze。不得由客户端注入主体、授权、清单/结果、策略或父运行；成功继续使用identification-preparation结果形状。
+HTTP MUST 提供engineering-data.complete-identification-preparation命令，strict payload仅完整agentTaskRef，沿原commandId、幂等身份、当前真实会话及「冻结识别与评估输入」动作校验，交给既有EngineeringDataPortV1.freeze。不得由客户端注入主体、授权、清单/结果、策略或父运行；成功继续使用identification-preparation结果形状。
 
 #### Scenario: 合法完成命令路由
 
@@ -523,7 +523,7 @@ HTTP MUST 提供engineering-data.complete-identification-preparation命令，str
 
 ### Requirement: 资料原件HTTP必须具有独立受权二进制通路
 
-系统 MUST 提供精确sourceVersionRef的JSON元数据查询及同源GET原件路径，复用当前会话和engineering-data.read能力。成功二进制响应 MUST 在当前业务入口检查后按C04受控字节流发送，使用正确媒体/长度、安全文件名、no-store及nosniff，受版本化并发/暂存/字节/时间预算控制。不得以通用工件、路径、外链或Range绕过校验。
+系统 MUST 提供精确sourceVersionRef的JSON元数据查询及同源GET原件路径，复用当前会话和「读资料正文与原件」动作。成功二进制响应 MUST 在当前业务入口检查后按C04受控字节流发送，使用正确媒体/长度、安全文件名、no-store及nosniff，受版本化并发/暂存/字节/时间预算控制。不得以通用工件、路径、外链或Range绕过校验。
 
 #### Scenario: 原件预览与保存
 
@@ -534,20 +534,6 @@ HTTP MUST 提供engineering-data.complete-identification-preparation命令，str
 
 - **WHEN** 读取开始前撤权、I/O失败、超限或客户端断连
 - **THEN** 不提供伪成功正文，清理该请求暂存，保留正确错误与原预算
-
-### Requirement: HT-R1 工程入口能力呈现必须与会话及业务授权分离
-
-系统 MUST 通过同源、安全 Cookie 保护的独立只读入口提供 `platform/local-identity-project-authorization` 定义的当前工程能力呈现。请求只能指定工程，不接受 actor、角色、能力、授权上下文或来源集合；响应只含版本、工程、能力枚举与策略引用，不签发授权凭据。原会话自省形状、领域查询、SSE 与管理身份接口保持不变；目标能力呈现未注入时不得以空能力成功或静态角色镜像代替。浏览器只能把结果用于入口呈现，正式请求沿原分支当前授权。（RI-S14；RA-S1～RA-S7）
-
-#### Scenario: HT-S01 Cookie 工程能力请求
-
-- **WHEN** 当前有效工程成员通过合法工程路径读取自身入口能力
-- **THEN** 响应按共享严格 Schema 校验，不含 token、授权上下文或来源权限，原会话自省仍为原形状
-
-#### Scenario: HT-S02 伪造输入及不可用接缝
-
-- **WHEN** 请求试图提供 actor／角色／能力字段、跨工程身份，或能力接缝不可用
-- **THEN** 分别按原边界返回契约错误、授权拒绝或技术不可用，不执行领域查询、不返回假空集合
 
 ### Requirement: PJ-H-R1 工程工作区接缝必须闭合且正式装配
 
@@ -570,7 +556,7 @@ HTTP MUST 提供engineering-data.complete-identification-preparation命令，str
 
 ### Requirement: WR-H-R1 任务关闭必须进入唯一正式命令目录
 
-系统 MUST 在唯一闭合目录登记 `POST /api/v1/projects/:projectId/commands/warning-response.close-task`，绑定公共 `close-task` 分支、既有 `warning-response.record` 能力、预警处置记录端口及 strict 请求／结果 Schema。运行时路由、Web 分支与 OpenAPI MUST 同源；端口未注入时不可伪装为可用。Cookie、同源、请求大小、当前工程／空间／来源授权、安全错误、命令身份及幂等语义沿既有边界。HTTP 只分派领域关闭，不自行改状态或创造解除事实。（RA-S7）
+系统 MUST 在唯一闭合目录登记 `POST /api/v1/projects/:projectId/commands/warning-response.close-task`，绑定公共 `close-task` 分支、既有「采纳与关闭处置」动作、预警处置记录端口及 strict 请求／结果 Schema。运行时路由、Web 分支与 OpenAPI MUST 同源；端口未注入时不可伪装为可用。Cookie、同源、请求大小、当前工程／空间／来源授权、安全错误、命令身份及幂等语义沿既有边界。HTTP 只分派领域关闭，不自行改状态或创造解除事实。（RA-S7）
 
 #### Scenario: WR-H-S02 正式关闭与安全重试
 - **WHEN** 当前有权会话向关闭路由提交原命令信封和合法精确任务／原因，或响应丢失后原样重试
@@ -584,7 +570,7 @@ HTTP MUST 提供engineering-data.complete-identification-preparation命令，str
 
 ### Requirement: SD-H1 搜索与待办必须正式接入唯一 HTTP 目录
 
-系统 MUST 在唯一闭合目录登记 `POST /api/v1/projects/:projectId/queries/projection.search` 和 `POST /api/v1/projects/:projectId/queries/review-todo.read`，分别绑定搜索与待办专用只读端口、公共 strict 请求／结果以及既有 `projection.query`、`review-todo.read` 能力。运行路由与 OpenAPI MUST 同源，端口未注入时不激活；正式部署、浏览器宿主与客户端须同版接通，缺实现不返回成功空数组。原查询信封、Cookie、同源、服务端主体／工程／授权、安全错误和请求资源边界保持；来源授权不能用入口能力代替。不得接收 actor、授权、SQL、开放字段袋、任意路径／工件／URL 或通过搜索执行写命令。（RI-S14；RI-S6；RA-S1～RA-S7）
+系统 MUST 在唯一闭合目录登记 `POST /api/v1/projects/:projectId/queries/projection.search` 和 `POST /api/v1/projects/:projectId/queries/review-todo.read`，分别绑定搜索与待办专用只读端口、公共 strict 请求／结果以及既有「读工程业务事实」动作。运行路由与 OpenAPI MUST 同源，端口未注入时不激活；正式部署、浏览器宿主与客户端须同版接通，缺实现不返回成功空数组。原查询信封、Cookie、同源、服务端主体／工程／授权、安全错误和请求资源边界保持；来源授权不能用入口动作代替。不得接收 actor、授权、SQL、开放字段袋、任意路径／工件／URL 或通过搜索执行写命令。（RI-S14；RI-S6；RA-S1～RA-S7）
 
 #### Scenario: SD-H-S01 正式 Cookie 查询与 OpenAPI
 - **WHEN** 当前会话通过两个已装配的合法入口读取搜索或待办
@@ -732,3 +718,19 @@ HTTP MUST 提供engineering-data.complete-identification-preparation命令，str
 - **WHEN** 用户提交新会话或来源修订的选择，或同一命令因响应丢失被重投
 - **THEN** 唯一选择 Schema MUST 只含 `scopes:ProjectRuleScopeV1[]`、`selectedReferenceMaterialIds:string[]` 与可选 `userSupplements:{sourceId,content}[]`；服务端按实际工程、工序、资料、当前适用性/发布/部署事实形成冻结清单；请求中的目录修订、授权、工件引用或部署策略被拒绝；必需事实或采用规范不完整、来源失效、跨工程/撤权/错空间或目录变化返回稳定业务错误
 - **AND** 同键重投返回首次会话与冻结清单，不重新采集覆盖；成功只在 commit 回执后成立，随后由原 compile-revision 启动真实 run
+
+### Requirement: HT-R1 工程入口动作呈现必须与会话及业务授权分离
+
+系统 MUST 通过同源、安全 Cookie 保护的独立只读入口提供 `platform/local-identity-project-authorization` 定义的当前工程动作呈现。请求只能指定工程，不接受 actor、角色、动作、授权上下文或来源集合；响应只含版本、工程、动作清单与策略引用，不签发授权凭据。原会话自省形状、领域查询、SSE 与管理身份接口保持不变；目标动作呈现未注入时不得以空动作清单成功或静态角色镜像代替。浏览器只能把结果用于入口呈现，正式请求沿原分支所属动作的当前授权。（RI-S14；RA-S1～RA-S7）
+
+#### Scenario: 动作呈现只含入口资格
+
+- **WHEN** 有效会话请求指定工程的动作呈现
+- **THEN** 响应按共享严格 Schema 校验，只含动作清单与策略引用，不含 token、授权上下文或来源权限
+- **AND** 原会话自省仍为原形状
+
+#### Scenario: 未注入时不得伪造
+
+- **WHEN** 动作呈现端口未注入
+- **THEN** 该入口不激活且不出现在 OpenAPI
+- **AND** 客户端不得以空动作清单或静态角色镜像代替

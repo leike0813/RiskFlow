@@ -42,8 +42,8 @@ import {
   AssessmentEvaluationSuccessV1Schema,
   AssessmentInputSnapshotRefV1Schema,
   AssessmentPreparationSnapshotRefV1Schema,
-  AuthorizationContextV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
+  AuthorizationContextV2Schema,
+  MODULE_BRANCH_ACTION_V1,
   ModuleErrorV1Schema,
   type HumanDecisionProofPortV1,
   MonitoringSnapshotRefV1Schema,
@@ -61,7 +61,7 @@ import {
   StandardizedRiskRecordRefV1Schema,
   type AssessmentEvaluationCommandV1,
   type AssessmentPreparationCommandV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContractReferenceV1,
   type EngineeringDataPortV1,
   type EngineeringFreezeCommandV1,
@@ -78,6 +78,7 @@ import {
   type WorkflowEntryModeV1,
   type WorkflowRunRefV1,
 } from "@riskflow/contracts/ports";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import {
   StandardizedRiskRecordEnvelopeSchema,
   type StandardizedRiskRecordEnvelope,
@@ -196,12 +197,12 @@ const PROCESS_NODE_ID = "node-current";
 const SOURCE_SEGMENT_ID = `segment-${PROCESS_NODE_ID}`;
 const MECHANISM_ENTRY_ID = `mechanism-${PROCESS_NODE_ID}`;
 
-const AUTHORIZATION = AuthorizationContextV1Schema.parse({
-  schemaVersion: "1",
+const AUTHORIZATION = AuthorizationContextV2Schema.parse({
+  schemaVersion: "2",
   authorizationContextRef: AUTHORIZATION_CONTEXT_REF,
   actorId: ACTOR_ID,
   projectId: PROJECT_ID,
-  grantedCapabilities: ["workflow.start"],
+  grantedActions: ["start-assessment"],
   spatialScopeRefs: [SPATIAL_SCOPE_REF],
   sourceAccessGrantRefs: [SOURCE_ACCESS_GRANT_REF],
   authorizationPolicyRef: versionRef("authorization-policy"),
@@ -210,14 +211,14 @@ const AUTHORIZATION = AuthorizationContextV1Schema.parse({
 });
 
 /** 追溯读授权：C22 只读追溯接缝只复用 `projection.query` 分支（design D-06）。 */
-const TRACE_AUTHORIZATION = AuthorizationContextV1Schema.parse({
+const TRACE_AUTHORIZATION = AuthorizationContextV2Schema.parse({
   ...AUTHORIZATION,
   authorizationContextRef: refOf(
     "authorization-context",
     `authorization-context:${PROJECT_ID}:trace`,
     digest("trace-authorization"),
   ),
-  grantedCapabilities: ["projection.query"],
+  grantedActions: ["read-project-business-facts"],
 });
 
 /**
@@ -228,20 +229,20 @@ const createAccess = () => {
   const calls: { readonly invocationId: string; readonly branch: ModuleBranchV1 }[] = [];
   let revoked = false;
   const contextFor = (
-    capability: AuthorizationContextV1["grantedCapabilities"][number],
-    authorizationContextRef: AuthorizationContextV1["authorizationContextRef"],
-  ): AuthorizationContextV1 =>
-    AuthorizationContextV1Schema.parse({
+    actions: readonly ActionV1[],
+    authorizationContextRef: AuthorizationContextV2["authorizationContextRef"],
+  ): AuthorizationContextV2 =>
+    AuthorizationContextV2Schema.parse({
       ...AUTHORIZATION,
       authorizationContextRef,
-      grantedCapabilities: [capability],
+      grantedActions: [...actions],
     });
   return {
     port: {
       async authorizeBusinessAction(input) {
         if (revoked) throw new Error("access revoked");
         const context = contextFor(
-          input.capability,
+          input.actions,
           input.authorizationContextRef ?? AUTHORIZATION.authorizationContextRef,
         );
         return { context, contextRef: context.authorizationContextRef, redacted: false };
@@ -256,13 +257,13 @@ const createAccess = () => {
             occurredAt: TIMESTAMP,
             diagnosticRef: refOf("diagnostic-artifact", "c30-access-diagnostic"),
             contextRefs: [],
-            requiredCapability: MODULE_BRANCH_CAPABILITY_V1[requestInput.branch],
+            requiredActions: [...MODULE_BRANCH_ACTION_V1[requestInput.branch]],
             authorizationPolicyRef: versionRef("authorization-policy"),
           });
         }
         return {
           context: contextFor(
-            MODULE_BRANCH_CAPABILITY_V1[requestInput.branch],
+            MODULE_BRANCH_ACTION_V1[requestInput.branch],
             requestInput.authorizationContextRef,
           ),
           contextRef: requestInput.authorizationContextRef,
@@ -272,16 +273,16 @@ const createAccess = () => {
     } satisfies Pick<PostgresLocalIdentityAccess, "verify" | "authorizeBusinessAction">,
     runtimeAuthorization: {
       async verifyCurrent(input: {
-        readonly authorization: AuthorizationContextV1;
+        readonly authorization: AuthorizationContextV2;
         readonly projectId: string;
         readonly actorId: string;
         readonly invocationId: string;
         readonly branch: ModuleBranchV1;
         readonly requestedAt: string;
-      }): Promise<AuthorizationContextV1 | undefined> {
+      }): Promise<AuthorizationContextV2 | undefined> {
         calls.push({ invocationId: input.invocationId, branch: input.branch });
         if (revoked) return undefined;
-        const parsed = AuthorizationContextV1Schema.safeParse(input.authorization);
+        const parsed = AuthorizationContextV2Schema.safeParse(input.authorization);
         return parsed.success ? parsed.data : undefined;
       },
     },
@@ -481,9 +482,9 @@ const createPortDoubles = (world: AcceptanceWorldV1): AssessmentPortDoublesV1 =>
   // 并记录签发请求，使验收能断言「下游动作用的是另签上下文而不是运行上下文」。
   authorizeDownstream: async (request) => {
     world.calls.authorizeDownstream.push(request);
-    return AuthorizationContextV1Schema.parse({
+    return AuthorizationContextV2Schema.parse({
       ...AUTHORIZATION,
-      grantedCapabilities: ["engineering-data.freeze"],
+      grantedActions: ["freeze-identification-and-assessment-input"],
     });
   },
   engineeringData: {

@@ -4,7 +4,7 @@ import {
   type ReviewRequestV1,
   type ReviewTaskRefV1,
   type ReviewTargetRefV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
 } from "@riskflow/contracts/ports";
 import { IsoDateTimeSchema, IdentifierSchema } from "@riskflow/contracts/common";
 
@@ -50,7 +50,7 @@ export const reviewTaskIdentityKey = (input: {
 
 export const createPendingReviewTask = (input: {
   readonly request: Omit<ReviewRequestV1, "authorization"> & {
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   };
   readonly reviewTaskRef: ReviewTaskRefV1;
   readonly requestedAt: string;

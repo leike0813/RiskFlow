@@ -136,7 +136,7 @@ export const createDeploymentMaterialsV1 = ({ foundation, secrets, now }) => {
         actorId,
         invocationId: requestId,
         branch: "engineering-data.monitoring-catalog",
-        capability: "engineering-data.read",
+        actions: ["read-project-business-facts"],
         requestedSpatialScopeRefs: [],
         requestedSourceVersionRefs: [],
       });

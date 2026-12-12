@@ -183,7 +183,7 @@ describe("C10 路由、上下文与动作原语", () => {
       section: "projects",
       regions: [{ key: "detail", kind: "detail" }],
       contextRequirement: "project",
-      requiredViewCapability: "engineering-data.read",
+      requiredViewActions: ["read-project-business-facts"],
       render: () => null,
     } as const;
     const registry = createWebRouteRegistry([contribution]);
@@ -404,17 +404,17 @@ describe("C10 路由、上下文与动作原语", () => {
 
   it("能力未知与确实无权必须可区分，切工程时旧能力不复活", () => {
     const overview = WEB_NAV_ENTRIES_V1.find((entry) => entry.id === "workbench")!;
-    if (overview.access.kind !== "project-capability") {
-      throw new Error("overview navigation must use project capability");
+    if (overview.access.kind !== "project-action") {
+      throw new Error("overview navigation must use project action");
     }
     // 未注入／检查中／技术故障三种「未知」都不得解释为无权，也不得解释为有全部能力。
     expect(navigationPermission(overview, undefined, true)).toBe("unknown");
-    expect(navigationPermission(overview, [overview.access.capability], true)).toBe("allowed");
+    expect(navigationPermission(overview, overview.access.actions, true)).toBe("allowed");
     // 真实空集合才是被服务端确认的「当前没有入口权」。
     expect(navigationPermission(overview, [], true)).toBe("denied");
     // 工程能力位仍来自真实集合；公共资料入口只要求有效登录会话。
     expect(
-      WEB_NAV_ENTRIES_V1.filter((item) => item.access.kind === "project-capability").every(
+      WEB_NAV_ENTRIES_V1.filter((item) => item.access.kind === "project-action").every(
         (item) => navigationPermission(item, [], true) === "denied",
       ),
     ).toBe(true);
@@ -446,7 +446,10 @@ describe("C10 路由、上下文与动作原语", () => {
 
   it("separates unknown, forbidden, blocked and unavailable actions", () => {
     const common = {
-      requiredPermission: { kind: "business", capability: "projection.query" } as const,
+      requiredPermission: {
+        kind: "business",
+        actions: ["read-project-business-facts"],
+      } as const,
       permission: "allowed" as const,
       business: { kind: "allowed" as const },
       route: "available" as const,
@@ -457,7 +460,7 @@ describe("C10 路由、上下文与动作原语", () => {
     });
     expect(deriveActionAvailability({ ...common, permission: "denied" })).toEqual({
       kind: "forbidden",
-      requiredPermission: { kind: "business", capability: "projection.query" },
+      requiredPermission: { kind: "business", actions: ["read-project-business-facts"] },
     });
     // hidden 优先于一切：调用方声明目标不可披露时不留任何痕迹。
     expect(deriveActionAvailability({ ...common, permission: "hidden" })).toEqual({
@@ -559,7 +562,7 @@ describe("C37 旧前缀别名与质量子路径", () => {
         section: "projects",
         regions: [{ key: "detail", kind: "detail" }],
         contextRequirement: "project",
-        requiredViewCapability: null,
+        requiredViewActions: null,
         render: null,
       },
     ]);
@@ -744,7 +747,7 @@ describe("C37 旧前缀别名与质量子路径", () => {
         section: "assessment",
         regions: [{ key: "list", kind: "list" }],
         contextRequirement: "project",
-        requiredViewCapability: null,
+        requiredViewActions: null,
         render: null,
       },
     ]);

@@ -1,7 +1,7 @@
 // P-RA-07 重新评估历史（A 列表骨架）。
 // 骨架：A 列表（上下文副标题 + 筛选栏 + 独立主操作区 + 表格）。
-// 数据 branch：risk-assessment.reassessment；页面级能力位：risk-assessment.read。
-// 动作级：「发起重新评估」需 risk-assessment.prepare（branch risk-assessment.reassessment 映射）。
+// 数据 branch：risk-assessment.reassessment；页面级所需动作：read-project-business-facts。
+// 动作级：「发起重新评估」需 start-assessment（branch risk-assessment.reassessment 映射）。
 // 七态：非 ready 态由 PageFrame 承载；empty 态说明「暂无重新评估记录」。
 
 import { useState } from 'react';
@@ -63,8 +63,8 @@ export function ReassessmentsPage({ input }: { readonly input: RouteRenderInput 
             </div>
             <div className="ra-actions">
               <CapabilityAction
-                capabilities={input.capabilities}
-                capability="risk-assessment.prepare"
+                actions={input.actions}
+                requiredActions={['start-assessment']}
                 href={LINKS.assessmentStart}
               >
                 发起重新评估

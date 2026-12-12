@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { DomainEventV1Schema, type DomainEventV1 } from "@riskflow/contracts/events";
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   KnowledgeRetrievalQueryV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
 } from "@riskflow/contracts/ports";
 import { VersionReferenceSchema } from "@riskflow/contracts/common";
 import type { ArtifactStoreV1 } from "@riskflow/core/artifacts";
@@ -42,15 +42,15 @@ import { createHybridRetrievalProjectionComposition } from "../../src/retrieval/
 const PROJECT_ID = "project-c20";
 const TIMESTAMP = "2030-01-01T00:00:00.000Z";
 
-const authorization: AuthorizationContextV1 = AuthorizationContextV1Schema.parse({
-  schemaVersion: "1",
+const authorization: AuthorizationContextV2 = AuthorizationContextV2Schema.parse({
+  schemaVersion: "2",
   authorizationContextRef: {
     kind: "authorization-context",
     reference: { entityId: "authorization-c20", versionId: "1" },
   },
   actorId: "actor-c20",
   projectId: PROJECT_ID,
-  grantedCapabilities: ["knowledge-modeling.read", "knowledge-modeling.retrieve"],
+  grantedActions: ["read-project-business-facts", "start-identification"],
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },

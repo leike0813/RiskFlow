@@ -541,7 +541,7 @@ test("成员修订保留真实空间范围并按精确版本真实提交", async
     );
   expect(selectedScopes).toEqual(originalScope.split("、"));
 
-  await page.locator("#pjwf-roles").selectOption(["business-viewer", "reviewer"]);
+  await page.locator("#pjwf-role").selectOption("project-administrator");
   await page.getByRole("button", { name: "提交成员修订", exact: true }).click();
   await page.getByRole("button", { name: "确认提交成员修订", exact: true }).click();
   await expect(dialog(page)).toBeVisible();
@@ -552,7 +552,7 @@ test("成员修订保留真实空间范围并按精确版本真实提交", async
   expect(result.kind).toBe("membership");
   expect(result.resultRef.entityId).toBe(viewerMembership);
 
-  await expect(row).toContainText("复核人", { timeout: 30_000 });
+  await expect(row).toContainText("项目管理员", { timeout: 30_000 });
   expect(await scopeCell.innerText()).toBe(originalScope);
 
   // 正式成员目录读回：角色与空间范围来自新成员版本，原空间范围没有被改写。
@@ -563,7 +563,7 @@ test("成员修订保留真实空间范围并按精确版本真实提交", async
   expect(updatedMembership.membershipRef.versionId).not.toBe(
     originalMembership.membershipRef.versionId,
   );
-  expect([...updatedMembership.roles].sort()).toEqual(["business-viewer", "reviewer"]);
+  expect(updatedMembership.role).toBe("project-administrator");
   expect(updatedMembership.status).toBe("active");
   expect(updatedMembership.spatialScopeRefs.map((ref) => ref.reference.entityId).sort()).toEqual(
     [...originalScope.split("、")].sort(),

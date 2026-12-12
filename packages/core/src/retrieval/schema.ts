@@ -9,7 +9,7 @@ import {
 } from "@riskflow/contracts/common";
 import {
   AuthorizationContextRefV1Schema,
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   ContentArtifactRefV1Schema,
   ContractReferenceV1Schema,
   KnowledgeQueryResultRefV1Schema,
@@ -19,7 +19,7 @@ import {
   RetrievalPriorityPoolV1Schema,
   RetrievalPoolSummaryV1Schema,
   type AuthorizationContextRefV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContentArtifactRefV1,
   type KnowledgeQueryResultRefV1,
   type KnowledgeReleaseRefV1,
@@ -511,7 +511,7 @@ export const HybridRetrievalQueryInputV1Schema = z.strictObject({
   queryText: z.string().min(1),
   authorizationScopeDigest: sha256Schema,
   authorizationContextRef: AuthorizationContextRefV1Schema,
-  authorization: AuthorizationContextV1Schema,
+  authorization: AuthorizationContextV2Schema,
 });
 export type HybridRetrievalQueryInputV1 = z.infer<typeof HybridRetrievalQueryInputV1Schema>;
 
@@ -906,7 +906,7 @@ export type HybridRetrievalAcceptanceMeasurementsV1 = z.infer<
 
 export type {
   AuthorizationContextRefV1,
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   ContentArtifactRefV1,
   KnowledgeQueryResultRefV1,
   KnowledgeReleaseRefV1,

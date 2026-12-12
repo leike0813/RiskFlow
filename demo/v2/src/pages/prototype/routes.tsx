@@ -12,7 +12,7 @@ export const PROTOTYPE_ROUTES: readonly RouteContribution[] = [
     section: null,
     shellKind: 'custom',
     contextRequirement: 'project',
-    requiredViewCapability: null,
+    requiredViewActions: null,
     render: (): ReactNode => <PrototypeHost />,
   },
 ];

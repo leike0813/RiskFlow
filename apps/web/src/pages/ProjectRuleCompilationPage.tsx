@@ -267,7 +267,7 @@ function CompilationChat({
     <ConfirmButton
       label={label}
       scope={scope}
-      requiredPermission={{ kind: "business", capability: "knowledge-modeling.govern" }}
+      requiredPermission={{ kind: "business", actions: ["submit-rule-and-knowledge-revision"] }}
       availability={
         scope && feedback.trim()
           ? { kind: "allowed" }
@@ -2156,7 +2156,10 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                 <ConfirmButton
                   label="确认来源选择"
                   scope={confirmationScope}
-                  requiredPermission={{ kind: "business", capability: "knowledge-modeling.govern" }}
+                  requiredPermission={{
+                    kind: "business",
+                    actions: ["submit-rule-and-knowledge-revision"],
+                  }}
                   availability={
                     confirmationScope &&
                     value.processModelReleaseRef &&
@@ -2303,7 +2306,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
         <ConfirmButton
           label="确认发布"
           scope={confirmationScope}
-          requiredPermission={{ kind: "business", capability: "knowledge-modeling.govern" }}
+          requiredPermission={{ kind: "business", actions: ["publish-deactivate-and-rollback"] }}
           availability={
             confirmationScope &&
             session &&

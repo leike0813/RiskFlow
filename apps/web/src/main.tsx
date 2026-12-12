@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, useLocation, useNavigate } from "react-router-dom";
 
-import type { ModuleCapabilityV1, ProjectRevisionRefV1 } from "@riskflow/contracts/ports";
+import type { ProjectRevisionRefV1 } from "@riskflow/contracts/ports";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 
 import {
   C09HttpError,
@@ -125,18 +126,18 @@ const sessionFromRestoreFailure = (error: unknown): SessionStateV1 =>
 const AUTH_GENERATION_REVISION = INITIAL_WEB_CONTEXT_V1.revision;
 
 /**
- * 当前工程入口能力（CH-2 design D-08）。
+ * 当前工程入口动作（CH-2 design D-08）。
  *
- * 短生命周期三态：只有 `ready` 才把能力集合交给壳层，`failed` 显式给出安全原因与重试。
- * 能力未知绝不当成空集合或管理员身份：壳层据此呈现接缝不可用，原合法深链仍由服务端判权。
+ * 短生命周期三态：只有 `ready` 才把动作清单交给壳层，`failed` 显式给出安全原因与重试。
+ * 动作未知绝不当成空集合或管理员身份：壳层据此呈现接缝不可用，原合法深链仍由服务端判权。
  */
-type ProjectCapabilitiesV1 =
+type ProjectActionsV1 =
   | { readonly kind: "unavailable" }
   | { readonly kind: "checking" }
-  | { readonly kind: "ready"; readonly capabilities: readonly ModuleCapabilityV1[] }
+  | { readonly kind: "ready"; readonly actions: readonly ActionV1[] }
   | { readonly kind: "failed"; readonly error: SafeHttpErrorV1 };
 
-const NO_PROJECT_CAPABILITIES_V1: ProjectCapabilitiesV1 = Object.freeze({ kind: "unavailable" });
+const NO_PROJECT_ACTIONS_V1: ProjectActionsV1 = Object.freeze({ kind: "unavailable" });
 
 /**
  * 范围条两个选择器的选项来源（S09 D-03）。
@@ -329,14 +330,14 @@ const AppRoot = (): ReactNode => {
     ) : undefined;
 
   /**
-   * 当前工程入口能力读取（CH-2 design D-08）。
+   * 当前工程入口动作读取（CH-2 design D-08）。
    *
    * 只在正式会话且已选择工程时发起：会话身份、工程与 context revision 任一变化即中止
    * 在途并重新发起，读取单在途，迟到响应被丢弃，因此切工程或注销都不会复活旧工程能力。
    * 失败保留可重试故障而不是伪空集合——能力未知与确实没有入口权必须可区分；只有
    * `ready` 才把集合交给 `App`，壳层据此判断页面门禁与停靠贡献。
    */
-  const capabilityScope =
+  const actionScope =
     session.kind === "authenticated" && webContext.projectId !== null
       ? JSON.stringify([
           session.metadata.sessionRef,
@@ -345,60 +346,56 @@ const AppRoot = (): ReactNode => {
           webContext.revision,
         ])
       : null;
-  const [capabilitySnapshot, setCapabilitySnapshot] = useState<{
+  const [actionSnapshot, setActionSnapshot] = useState<{
     scope: string | null;
-    value: ProjectCapabilitiesV1;
-  }>({ scope: null, value: NO_PROJECT_CAPABILITIES_V1 });
-  const capabilities =
-    capabilitySnapshot.scope === capabilityScope
-      ? capabilitySnapshot.value
-      : NO_PROJECT_CAPABILITIES_V1;
-  const refreshCapabilities = useRef<() => void>(() => undefined);
-  const capabilityProjectId = webContext.projectId;
+    value: ProjectActionsV1;
+  }>({ scope: null, value: NO_PROJECT_ACTIONS_V1 });
+  const projectActions =
+    actionSnapshot.scope === actionScope ? actionSnapshot.value : NO_PROJECT_ACTIONS_V1;
+  const refreshActions = useRef<() => void>(() => undefined);
+  const actionProjectId = webContext.projectId;
   useEffect(() => {
-    if (capabilityScope === null || capabilityProjectId === null) {
-      refreshCapabilities.current = () => undefined;
-      setCapabilitySnapshot({ scope: null, value: NO_PROJECT_CAPABILITIES_V1 });
+    if (actionScope === null || actionProjectId === null) {
+      refreshActions.current = () => undefined;
+      setActionSnapshot({ scope: null, value: NO_PROJECT_ACTIONS_V1 });
       return;
     }
-    setCapabilitySnapshot((current) =>
-      current.scope === capabilityScope
-        ? current
-        : { scope: capabilityScope, value: { kind: "checking" } },
+    setActionSnapshot((current) =>
+      current.scope === actionScope ? current : { scope: actionScope, value: { kind: "checking" } },
     );
     const controller = new AbortController();
     let inFlight = false;
     const refresh = (): void => {
       if (inFlight || controller.signal.aborted) return;
       inFlight = true;
-      void client.readProjectAccessPresentation(capabilityProjectId, controller.signal).then(
+      void client.readProjectAccessPresentation(actionProjectId, controller.signal).then(
         (presentation) => {
           inFlight = false;
           if (!controller.signal.aborted)
-            setCapabilitySnapshot({
-              scope: capabilityScope,
-              value: { kind: "ready", capabilities: presentation.capabilities },
+            setActionSnapshot({
+              scope: actionScope,
+              value: { kind: "ready", actions: presentation.actions },
             });
         },
         (error: unknown) => {
           inFlight = false;
           if (!controller.signal.aborted)
-            setCapabilitySnapshot({
-              scope: capabilityScope,
+            setActionSnapshot({
+              scope: actionScope,
               value: { kind: "failed", error: safeHttpErrorOf(error) },
             });
         },
       );
     };
-    refreshCapabilities.current = refresh;
+    refreshActions.current = refresh;
     refresh();
     window.addEventListener("focus", refresh);
     return () => {
       controller.abort();
       window.removeEventListener("focus", refresh);
     };
-  }, [capabilityScope, capabilityProjectId]);
-  useEffect(() => refreshCapabilities.current(), [pathname, search]);
+  }, [actionScope, actionProjectId]);
+  useEffect(() => refreshActions.current(), [pathname, search]);
   /**
    * CH-9 D-10：当前会话的系统管理资格。
    *
@@ -501,26 +498,25 @@ const AppRoot = (): ReactNode => {
             search={search}
             canReadBusiness={session.kind === "authenticated"}
             canUseAgentTask={
-              capabilities.kind === "ready" && capabilities.capabilities.includes("agent-task.read")
+              projectActions.kind === "ready" &&
+              projectActions.actions.includes("read-project-business-facts")
             }
           >
             <AppWithScopeOptions
               session={session}
               context={webContext}
               registry={registry}
-              // 能力未知（未注入、检查中或技术故障）都不下发集合：壳层据此呈现
+              // 动作未知（未注入、检查中或技术故障）都不下发清单：壳层据此呈现
               // 接缝不可用，而不是把未知当成无权或管理员。
-              {...(capabilities.kind === "ready"
-                ? { capabilities: capabilities.capabilities }
-                : {})}
+              {...(projectActions.kind === "ready" ? { actions: projectActions.actions } : {})}
               // 系统管理入口只按服务端身份事实呈现；资格未知时不显示管理入口。
               {...(systemAdministrator === undefined ? {} : { systemAdministrator })}
               // 技术故障带安全原因与重试；停靠页签据此保留已获准位置而非解释为零事项。
-              capabilityFailure={
-                capabilities.kind === "failed"
+              actionFailure={
+                projectActions.kind === "failed"
                   ? {
-                      error: capabilities.error,
-                      retry: () => refreshCapabilities.current(),
+                      error: projectActions.error,
+                      retry: () => refreshActions.current(),
                     }
                   : undefined
               }
@@ -607,7 +603,13 @@ const EngineeringGate = ({
         const code = error instanceof C09HttpError ? error.error.code : "TERMINAL_FAILURE";
         setState(
           code === "NOT_FOUND" || code === "AUTHENTICATION_REQUIRED"
-            ? { kind: "forbidden", requiredCapability: "engineering-data.read" }
+            ? {
+                kind: "forbidden",
+                requiredActions: [
+                  "read-project-business-facts",
+                  "read-source-content-and-originals",
+                ],
+              }
             : { kind: "error", error: makeSafeHttpError({ code, retryable: false }) },
         );
       },

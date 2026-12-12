@@ -151,7 +151,7 @@ test("无资料授权时证据抽屉呈现固定脱敏提示", async ({ page }) 
   ).toBeVisible();
 });
 
-test("检索结果深链呈现关系上下文；viewer 无检索读取权限", async ({ page }) => {
+test("检索结果深链呈现关系上下文且不提供临时检索入口", async ({ page }) => {
   const deepLink = `/knowledge/retrieval-result?project=${server.projectId}&result=${encodeURIComponent(
     server.relationshipResult.entityId,
   )}&version=${encodeURIComponent(server.relationshipResult.versionId)}`;
@@ -163,12 +163,17 @@ test("检索结果深链呈现关系上下文；viewer 无检索读取权限", a
   await expect(page.getByRole("textbox")).toHaveCount(0);
 });
 
-test("viewer 无检索读取权限时呈现权限骨架", async ({ page }) => {
+test("非发起账号读取他人检索结果呈现权限骨架", async ({ page }) => {
   const deepLink = `/knowledge/retrieval-result?project=${server.projectId}&result=${encodeURIComponent(
     server.relationshipResult.entityId,
   )}&version=${encodeURIComponent(server.relationshipResult.versionId)}`;
+  // 新角色平表下两种工程角色都持有读工程业务事实，检索结果不再能按角色关闭；
+  // 关系结果按发起主体绑定：同一工程内另一账号即使持有全部读动作，也读不到他人发起的
+  // 检索结果，页面按权限骨架呈现且不披露任何关系内容。
   await login(page, server.viewerLogin, deepLink);
   await expect(page.getByText("无权访问该检索结果，或结果引用不存在")).toBeVisible();
+  await expect(page.getByText("MEC-VDS-017")).toHaveCount(0);
+  await expect(page.getByText("MEC-VDS-018")).toHaveCount(0);
 });
 
 test("处置角色已获知识读面、可读取机理条目", async ({ page }) => {
@@ -179,12 +184,13 @@ test("处置角色已获知识读面、可读取机理条目", async ({ page }) 
   await expect(page.getByText("MEC-VDS-017").first()).toBeVisible();
 });
 
-test("viewer 可查看知识治理页但不具备追溯投影权限", async ({ page }) => {
-  await login(page, server.viewerLogin, `/knowledge/mechanisms?project=${server.projectId}`);
+test("操作员可查看知识治理页但不具备追溯投影读取权限", async ({ page }) => {
+  // 追溯投影按读审计与追溯判权，只属项目管理员；操作员仍可读治理页正文。
+  await login(page, server.responderLogin, `/knowledge/mechanisms?project=${server.projectId}`);
   await expect(page.getByText("MEC-VDS-017").first()).toBeVisible();
   await expect(page.getByText("关联对象").first()).toBeVisible();
   await expect(
-    page.getByText(/暂无关联对象|当前角色不具备追溯投影的读取权限/).first(),
+    page.getByText(/暂无关联对象|当前角色不具备追溯投影的读取权限|无法查看关联内容/).first(),
   ).toBeVisible();
 });
 

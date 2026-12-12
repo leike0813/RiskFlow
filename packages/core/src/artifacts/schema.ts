@@ -1,12 +1,12 @@
+import { ActionV1Schema } from "@riskflow/contracts/vocabulary";
 import { z } from "zod";
 
 import {
   AuthorizationContextRefV1Schema,
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   AuditTrailRefV1Schema,
   ContentArtifactRefV1Schema,
   DiagnosticArtifactRefV1Schema,
-  ModuleCapabilityV1Schema,
   SourceAccessGrantRefV1Schema,
   SpatialScopeRefV1Schema,
   ContractReferenceV1Schema,
@@ -156,8 +156,8 @@ export const ArtifactPutCommandV1Schema = z
     projectId: IdentifierSchema,
     actorId: IdentifierSchema,
     issuedAt: IsoDateTimeSchema,
-    authorization: AuthorizationContextV1Schema,
-    requiredCapability: ModuleCapabilityV1Schema,
+    authorization: AuthorizationContextV2Schema,
+    requiredAction: ActionV1Schema,
     artifactId: IdentifierSchema,
     artifactKind: ArtifactKindV1Schema,
     purposeCode: IdentifierSchema,
@@ -185,32 +185,15 @@ export const ArtifactPutCommandV1Schema = z
         message: "actor does not match authorization",
       });
     }
-    if (!command.authorization.grantedCapabilities.includes(command.requiredCapability)) {
+    if (!command.authorization.grantedActions.includes(command.requiredAction)) {
       context.addIssue({
         code: "custom",
-        path: ["requiredCapability"],
+        path: ["requiredAction"],
         message: "required capability is not granted",
       });
     }
-    if (
-      command.requiredCapability.startsWith("material-library.") &&
-      !command.materialAccessDecisions?.some(
-        (decision) =>
-          decision.capability === command.requiredCapability &&
-          decision.materialIds.length > 0 &&
-          decision.context.actorId === command.actorId &&
-          decision.context.authorizationContextRef.reference.entityId ===
-            command.authorization.authorizationContextRef.reference.entityId &&
-          decision.context.authorizationContextRef.reference.versionId ===
-            command.authorization.authorizationContextRef.reference.versionId,
-      )
-    ) {
-      context.addIssue({
-        code: "custom",
-        path: ["materialAccessDecisions"],
-        message: "material access decision is required",
-      });
-    }
+    // 资料库工件的资料访问决定由登记处按 manifest 的 materialAccessRequirements 强制；
+    // 请求级不再按动作无条件要求，工程资料工件（无资料访问要求）不受此约束。
     const scopeKeys = new Set(command.authorization.spatialScopeRefs.map(referenceKey));
     for (const scope of command.additionalSpatialScopeRefs) {
       if (!scopeKeys.has(referenceKey(scope))) {
@@ -299,8 +282,8 @@ export const ArtifactReadRequestV1Schema = z
     actorId: IdentifierSchema,
     requestedAt: IsoDateTimeSchema,
     purposeCode: IdentifierSchema,
-    requiredCapability: ModuleCapabilityV1Schema,
-    authorization: AuthorizationContextV1Schema,
+    requiredAction: ActionV1Schema,
+    authorization: AuthorizationContextV2Schema,
     materialAccessDecisions: z.array(MaterialAccessDecisionV1Schema).min(1).max(256).optional(),
   })
   .superRefine((request, context) => {
@@ -318,10 +301,10 @@ export const ArtifactReadRequestV1Schema = z
         message: "actor does not match authorization",
       });
     }
-    if (!request.authorization.grantedCapabilities.includes(request.requiredCapability)) {
+    if (!request.authorization.grantedActions.includes(request.requiredAction)) {
       context.addIssue({
         code: "custom",
-        path: ["requiredCapability"],
+        path: ["requiredAction"],
         message: "required capability is not granted",
       });
     }
@@ -344,8 +327,8 @@ export const ArtifactReferenceCheckRequestV1Schema = z
     artifactRef: ArtifactRefV1Schema,
     projectId: IdentifierSchema,
     purposeCode: IdentifierSchema,
-    requiredCapability: ModuleCapabilityV1Schema,
-    authorization: AuthorizationContextV1Schema,
+    requiredAction: ActionV1Schema,
+    authorization: AuthorizationContextV2Schema,
     materialAccessDecisions: z.array(MaterialAccessDecisionV1Schema).min(1).max(256).optional(),
   })
   .superRefine((request, context) => {
@@ -356,10 +339,10 @@ export const ArtifactReferenceCheckRequestV1Schema = z
         message: "project does not match authorization",
       });
     }
-    if (!request.authorization.grantedCapabilities.includes(request.requiredCapability)) {
+    if (!request.authorization.grantedActions.includes(request.requiredAction)) {
       context.addIssue({
         code: "custom",
-        path: ["requiredCapability"],
+        path: ["requiredAction"],
         message: "required capability is not granted",
       });
     }
@@ -383,8 +366,8 @@ export const ArtifactHashManifestCommandV1Schema = z
     idempotencyKey: IdentifierSchema,
     projectId: IdentifierSchema,
     actorId: IdentifierSchema,
-    authorization: AuthorizationContextV1Schema,
-    requiredCapability: ModuleCapabilityV1Schema,
+    authorization: AuthorizationContextV2Schema,
+    requiredAction: ActionV1Schema,
     manifestId: IdentifierSchema,
     backupBatchRef: VersionReferenceSchema,
     databaseSnapshotRef: VersionReferenceSchema,
@@ -408,10 +391,10 @@ export const ArtifactHashManifestCommandV1Schema = z
         message: "actor does not match authorization",
       });
     }
-    if (!command.authorization.grantedCapabilities.includes(command.requiredCapability)) {
+    if (!command.authorization.grantedActions.includes(command.requiredAction)) {
       context.addIssue({
         code: "custom",
-        path: ["requiredCapability"],
+        path: ["requiredAction"],
         message: "required capability is not granted",
       });
     }
@@ -473,8 +456,8 @@ export const ArtifactReconcileRequestV1Schema = z
     runId: IdentifierSchema,
     projectId: IdentifierSchema,
     mode: ArtifactReconcileModeV1Schema,
-    authorization: AuthorizationContextV1Schema,
-    requiredCapability: ModuleCapabilityV1Schema,
+    authorization: AuthorizationContextV2Schema,
+    requiredAction: ActionV1Schema,
     policyRef: VersionReferenceSchema,
     hashManifestRef: ArtifactRefV1Schema,
     databaseSnapshotRef: VersionReferenceSchema,
@@ -488,10 +471,10 @@ export const ArtifactReconcileRequestV1Schema = z
         message: "project does not match authorization",
       });
     }
-    if (!request.authorization.grantedCapabilities.includes(request.requiredCapability)) {
+    if (!request.authorization.grantedActions.includes(request.requiredAction)) {
       context.addIssue({
         code: "custom",
-        path: ["requiredCapability"],
+        path: ["requiredAction"],
         message: "required capability is not granted",
       });
     }
@@ -654,8 +637,8 @@ export const ArtifactSweepCommandV1Schema = z
     idempotencyKey: IdentifierSchema,
     projectId: IdentifierSchema,
     actorId: IdentifierSchema,
-    authorization: AuthorizationContextV1Schema,
-    requiredCapability: ModuleCapabilityV1Schema,
+    authorization: AuthorizationContextV2Schema,
+    requiredAction: ActionV1Schema,
     policyRef: VersionReferenceSchema,
     dryRun: z.boolean().default(true),
   })
@@ -674,10 +657,10 @@ export const ArtifactSweepCommandV1Schema = z
         message: "actor does not match authorization",
       });
     }
-    if (!command.authorization.grantedCapabilities.includes(command.requiredCapability)) {
+    if (!command.authorization.grantedActions.includes(command.requiredAction)) {
       context.addIssue({
         code: "custom",
-        path: ["requiredCapability"],
+        path: ["requiredAction"],
         message: "required capability is not granted",
       });
     }
@@ -783,7 +766,7 @@ export const makeArtifactError = (
 
 export interface ArtifactModuleErrorContextV1 {
   causalRunId: string;
-  requiredCapability: z.infer<typeof ModuleCapabilityV1Schema>;
+  requiredAction: z.infer<typeof ActionV1Schema>;
   authorizationPolicyRef: z.infer<typeof VersionReferenceSchema>;
   attempt?: number;
   retryPolicyRef?: z.infer<typeof VersionReferenceSchema>;
@@ -808,7 +791,7 @@ export const mapArtifactErrorToModuleError = (
       code: "AUTHORIZATION_DENIED",
       category: "authorization",
       retryable: false,
-      requiredCapability: context.requiredCapability,
+      requiredActions: [context.requiredAction],
       authorizationPolicyRef: context.authorizationPolicyRef,
     };
   }

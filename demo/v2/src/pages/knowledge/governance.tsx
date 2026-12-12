@@ -1,14 +1,15 @@
 // 知识域 D 治理骨架共享视图（P-KM-01～P-KM-08 共用）。
 // 布局按 PAGE-GUIDE §2：左为对象列表（审核状态筛选 chips），
 // 右为对象详情 + 修订表单（字段 diff + 提交说明）+ 版本列表（版本 diff 入口）。
-// 治理动作按 input.capabilities 三态渲染（allowed / denied / unknown），
-// 动作能力位由 branch 在 contract-mirror 的映射取得，不发明动作名。
+// 治理动作按 input.actions 三态渲染（allowed / denied / unknown），
+// 所需动作由 branch 在 contract-mirror 的映射取得，不发明动作名。
 
 import { useState, type ReactNode } from 'react';
-import { capabilityStateFor } from '../../app/capabilities';
+import { actionStateFor } from '../../app/actions';
 import {
-  BRANCH_CAPABILITY,
+  actionsForBranch,
   versionedRef,
+  type Action,
   type ModuleBranch,
 } from '../../app/contract-mirror';
 import type { RouteRenderInput } from '../../app/routes';
@@ -60,12 +61,12 @@ const GOVERN_ACTIONS: readonly GovernAction[] = [
   { key: 'rollback', label: '回滚为新版本', branch: 'knowledge-modeling.rollback-by-new-release' },
 ];
 
-function GovernActions({ capabilities }: { readonly capabilities: ReadonlySet<string> | null }) {
+function GovernActions({ actions }: { readonly actions: ReadonlySet<Action> | null }) {
   return (
     <div className="km-actions" role="group" aria-label="治理动作">
       {GOVERN_ACTIONS.map((action) => {
-        const capability = BRANCH_CAPABILITY[action.branch];
-        const state = capabilityStateFor(capability, capabilities);
+        const required = actionsForBranch(action.branch);
+        const state = actionStateFor(required, actions);
         if (state === 'allowed') {
           return (
             <button key={action.key} type="button" className="km-btn">
@@ -83,7 +84,7 @@ function GovernActions({ capabilities }: { readonly capabilities: ReadonlySet<st
         return (
           <button key={action.key} type="button" className="km-btn" disabled aria-disabled="true">
             {action.label}
-            <span className="visually-hidden">需要能力 {capability}</span>
+            <span className="visually-hidden">需要动作 {required.join('、')}</span>
           </button>
         );
       })}
@@ -119,10 +120,10 @@ function DiffTable({ diffs }: { readonly diffs: readonly FieldDiff[] }) {
 
 function RevisionPanel<TDetail>({
   object,
-  capabilities,
+  actions,
 }: {
   readonly object: KnowledgeObject<TDetail>;
-  readonly capabilities: ReadonlySet<string> | null;
+  readonly actions: ReadonlySet<Action> | null;
 }) {
   const draft = object.versions.find((version) => version.lifecycle === 'draft') ?? null;
   return (
@@ -143,7 +144,7 @@ function RevisionPanel<TDetail>({
           </label>
         </>
       )}
-      <GovernActions capabilities={capabilities} />
+      <GovernActions actions={actions} />
     </section>
   );
 }
@@ -313,7 +314,7 @@ export function GovernanceView<TDetail>({
                   </p>
                 </header>
                 {renderDetail(selected)}
-                <RevisionPanel object={selected} capabilities={input.capabilities} />
+                <RevisionPanel object={selected} actions={input.actions} />
                 <VersionList versions={selected.versions} />
               </>
             )}

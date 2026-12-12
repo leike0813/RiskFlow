@@ -12,8 +12,8 @@ import {
 } from "@riskflow/core/assessment-config";
 import type { LocalIdentityAccessV1 } from "@riskflow/core/access";
 import {
-  MODULE_BRANCH_CAPABILITY_V1,
-  type AuthorizationContextV1,
+  MODULE_BRANCH_ACTION_V1,
+  type AuthorizationContextV2,
   type ContentArtifactRefV1,
   type ModuleBranchV1,
 } from "@riskflow/contracts/ports";
@@ -43,17 +43,17 @@ export const ASSESSMENT_CONFIGURATION_TEST_TIMESTAMP = GOVERNANCE_TEST_TIMESTAMP
 export const contextFor = (
   projectId: string,
   actorId: string,
-  grantedCapabilities: AuthorizationContextV1["grantedCapabilities"],
-  invocation: AuthorizationContextV1["invocation"] = { kind: "human" },
-): AuthorizationContextV1 => ({
-  schemaVersion: "1",
+  grantedActions: AuthorizationContextV2["grantedActions"],
+  invocation: AuthorizationContextV2["invocation"] = { kind: "human" },
+): AuthorizationContextV2 => ({
+  schemaVersion: "2",
   authorizationContextRef: {
     kind: "authorization-context",
     reference: { entityId: `authorization-${projectId}-${actorId}`, versionId: "1" },
   },
   actorId,
   projectId,
-  grantedCapabilities,
+  grantedActions,
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
@@ -62,7 +62,7 @@ export const contextFor = (
 });
 
 export const readAuthorizationFor = (projectId: string, actorId = "reader-1") =>
-  contextFor(projectId, actorId, ["knowledge-modeling.read"]);
+  contextFor(projectId, actorId, ["assemble-applicable-rule-set", "read-project-business-facts"]);
 
 export interface PutAssessmentConfigurationDocumentOptionsV1 {
   readonly projectId?: string;
@@ -82,7 +82,7 @@ export interface AssessmentConfigurationPostgresFixtureV1 {
   readonly reviewAudit: PostgresReviewAuditAdapter;
   readonly governance: PostgresKnowledgeGovernanceAdapter;
   readonly configuration: PostgresAssessmentConfigurationAdapter;
-  setVerifiedContext(context: AuthorizationContextV1): void;
+  setVerifiedContext(context: AuthorizationContextV2): void;
   /** Upload one configuration document and return its exact C04 reference. */
   putDocument(
     document: AssessmentConfigurationDocumentV1,
@@ -97,12 +97,12 @@ export const startAssessmentConfigurationFixture =
     const rootDirectory = await mkdtemp(join(tmpdir(), "riskflow-c18-configuration-"));
     const policy = artifactPolicy();
     let counter = 0;
-    const verifiedContexts = new Map<string, AuthorizationContextV1>();
-    const contextKey = (context: AuthorizationContextV1["authorizationContextRef"]) =>
+    const verifiedContexts = new Map<string, AuthorizationContextV2>();
+    const contextKey = (context: AuthorizationContextV2["authorizationContextRef"]) =>
       `${context.reference.entityId}:${context.reference.versionId}`;
     const verify = vi.fn(
       async (request: {
-        authorizationContextRef: AuthorizationContextV1["authorizationContextRef"];
+        authorizationContextRef: AuthorizationContextV2["authorizationContextRef"];
         projectId: string;
         branch?: ModuleBranchV1;
       }) => {
@@ -114,8 +114,8 @@ export const startAssessmentConfigurationFixture =
               request.projectId,
               governanceAuthorizationFor(request.projectId).actorId,
               request.branch === undefined
-                ? governanceAuthorizationFor(request.projectId).grantedCapabilities
-                : [MODULE_BRANCH_CAPABILITY_V1[request.branch]],
+                ? governanceAuthorizationFor(request.projectId).grantedActions
+                : [...MODULE_BRANCH_ACTION_V1[request.branch]],
             ),
             authorizationContextRef: request.authorizationContextRef,
           });
@@ -195,8 +195,12 @@ export const startAssessmentConfigurationFixture =
               projectId,
               actorId,
               issuedAt: ASSESSMENT_CONFIGURATION_TEST_TIMESTAMP,
-              authorization: contextFor(projectId, actorId, ["knowledge-modeling.govern"]),
-              requiredCapability: "knowledge-modeling.govern",
+              authorization: contextFor(projectId, actorId, [
+                "submit-rule-and-knowledge-revision",
+                "publish-deactivate-and-rollback",
+                "assemble-applicable-rule-set",
+              ]),
+              requiredAction: "submit-rule-and-knowledge-revision",
               artifactId: options?.artifactId ?? `assessment-configuration-${counter}`,
               artifactKind: "content",
               purposeCode: ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1,

@@ -149,7 +149,7 @@ export const createDeploymentGovernancePreparationV1 = ({
         actorId: task.envelope.actorId,
         issuedAt: task.envelope.createdAt,
         authorization: task.envelope.authorization,
-        requiredCapability: task.envelope.authorization.grantedCapabilities[0],
+        requiredAction: task.envelope.authorization.grantedActions[0],
         artifactKind: "content",
         purposeCode,
         mediaType: "application/json",

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 
 import type { VersionReference } from "@riskflow/contracts/common";
-import type { AuthorizationContextV1 } from "@riskflow/contracts/ports";
+import type { AuthorizationContextV2 } from "@riskflow/contracts/ports";
 import type { ArtifactStoreV1 } from "@riskflow/core/artifacts";
 import { ArtifactPutCommandV1Schema, type ArtifactPutCommandV1 } from "@riskflow/core/artifacts";
 import {
@@ -63,16 +63,16 @@ const RAW_RESPONSE = {
   reference: versionRef("raw-response"),
 };
 
-const authorization = (): AuthorizationContextV1 =>
+const authorization = (): AuthorizationContextV2 =>
   ({
-    schemaVersion: "1",
+    schemaVersion: "2",
     authorizationContextRef: {
       kind: "authorization-context",
       reference: versionRef("authorization-context-c22"),
     },
     actorId: ACTOR,
     projectId: PROJECT,
-    grantedCapabilities: ["risk-identification.run"],
+    grantedActions: ["start-identification"],
     spatialScopeRefs: [{ kind: "spatial-scope", reference: versionRef("spatial-scope") }],
     sourceAccessGrantRefs: [
       { kind: "source-access-grant", reference: versionRef("source-access-grant") },
@@ -81,7 +81,7 @@ const authorization = (): AuthorizationContextV1 =>
     decidedAt: TIMESTAMP,
     invocation: { kind: "system", systemActorId: ACTOR, reasonCode: "c22-worker-test" },
     causalRunRef: { kind: "workflow-run", reference: versionRef("workflow-run") },
-  }) as AuthorizationContextV1;
+  }) as AuthorizationContextV2;
 
 /** 合成五项 C21 上下文：五组依据齐全，正文只出现在 C04，运行时只投影这五项。 */
 const modelContext = (): ModelContextPayloadV1 =>
@@ -618,7 +618,7 @@ describe("C22 RI-S57 model runtime", () => {
     expect(request.projectId).toBe(PROJECT);
     expect(request.actorId).toBe(ACTOR);
     expect(request.authorization).toEqual(authorization());
-    expect(request.requiredCapability).toBe("risk-identification.run");
+    expect(request.requiredAction).toBe("start-identification");
     expect(request.modelDeploymentRef).toEqual(MODEL_DEPLOYMENT);
     expect(request.promptTemplateRef).toEqual(PROMPT_TEMPLATE);
     expect(request.outputSchemaRef).toEqual(OUTPUT_SCHEMA);
@@ -931,7 +931,7 @@ describe("C22 RI-S57 model runtime", () => {
         texts,
         authorization: {
           ...authorization(),
-          grantedCapabilities: ["risk-identification.finalize"],
+          grantedActions: ["start-identification"],
         },
       };
       const outcome = await runtime.embedRiskEvents(embeddingRequest);
@@ -940,10 +940,12 @@ describe("C22 RI-S57 model runtime", () => {
       expect(requests[0]!.texts).toEqual(texts);
       expect(requests[0]!.parentArtifactRefs).toEqual(parents);
       expect(requests[0]!.modelDeploymentRef).toEqual(EMBEDDING_DEPLOYMENT);
-      expect(requests[0]!.requiredCapability).toBe("risk-identification.finalize");
+      expect(requests[0]!.requiredAction).toBe("start-identification");
       expect(
-        EmbeddingRequestV1Schema.safeParse({ ...requests[0]!, authorization: authorization() })
-          .success,
+        EmbeddingRequestV1Schema.safeParse({
+          ...requests[0]!,
+          authorization: { ...authorization(), grantedActions: ["read-project-business-facts"] },
+        }).success,
       ).toBe(false);
       expect(requests[0]!.maxBatchItems).toBeLessThanOrEqual(4096);
       expect(requests[0]!.maxInputBytes).toBeGreaterThan(0);
@@ -963,7 +965,7 @@ describe("C22 RI-S57 model runtime", () => {
       );
       expect(put.command.artifactKind).toBe("content");
       expect(put.command.mediaType).toBe("application/json");
-      expect(put.command.requiredCapability).toBe("risk-identification.finalize");
+      expect(put.command.requiredAction).toBe("start-identification");
       expect(put.command.artifactId).toBe(
         `${embeddingRequest.invocationId}:risk-candidate-risk-event-vector`,
       );
@@ -1005,7 +1007,7 @@ describe("C22 RI-S57 model runtime", () => {
         texts: ["扩径期间掌子面失稳"],
         authorization: {
           ...authorization(),
-          grantedCapabilities: ["risk-identification.finalize"],
+          grantedActions: ["start-identification"],
         },
       });
 
@@ -1015,7 +1017,7 @@ describe("C22 RI-S57 model runtime", () => {
         code: code === "MODEL_AUTHORIZATION_DENIED" ? "AUTHORIZATION_DENIED" : "TERMINAL_FAILURE",
         stageCode: "model.embedding.dimensions",
         ...(code === "MODEL_AUTHORIZATION_DENIED"
-          ? { requiredCapability: "risk-identification.finalize" }
+          ? { requiredActions: ["start-identification"] }
           : { diagnosticRef: RAW_RESPONSE }),
       });
       expect(artifactStore.puts).toHaveLength(0);

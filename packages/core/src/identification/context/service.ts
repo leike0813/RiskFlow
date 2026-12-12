@@ -11,7 +11,7 @@ import {
   ModuleErrorV1Schema,
   type AgentTaskRefV1,
   type AgentTaskResultRefV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContractReferenceV1,
   type KnowledgeQueryResultRefV1,
   type KnowledgeReleaseRefV1,
@@ -173,7 +173,7 @@ const authorizationDenied = (input: {
     code: "AUTHORIZATION_DENIED",
     category: "authorization",
     retryable: false,
-    requiredCapability: "knowledge-modeling.retrieve",
+    requiredActions: ["start-identification"],
     authorizationPolicyRef: input.policyRef,
   });
 
@@ -332,7 +332,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
     snapshot: PersistedIdentificationInputSnapshot;
     inputSnapshotRef: IdentificationInputSnapshotRefV1;
     projectRuleSupplementRef: ContentArtifactRefV1 | undefined;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     requestId: string;
   }): Promise<PersistedIdentificationInputSnapshot> {
     if (!input.projectRuleSupplementRef) return input.snapshot;
@@ -430,7 +430,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
     const retrievalRef =
       "retrievalArtifactSetRef" in input ? input.retrievalArtifactSetRef : undefined;
     const invocationId = `${(contextRef ?? retrievalRef)!.reference.entityId}:model-context-read`;
-    let authorization: AuthorizationContextV1;
+    let authorization: AuthorizationContextV2;
     try {
       authorization = await options.authorization.issueReadContext({
         ...input,
@@ -953,14 +953,14 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
   }
 
   #hasRetrieveCapability(
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     projectId: string,
     actorId: string,
   ): boolean {
     return (
       authorization.projectId === projectId &&
       authorization.actorId === actorId &&
-      authorization.grantedCapabilities.includes("knowledge-modeling.retrieve")
+      authorization.grantedActions.includes("start-identification")
     );
   }
 
@@ -984,7 +984,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
     readonly queryId: string;
     readonly requestedAt: string;
     readonly nodeId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly snapshot: import("@riskflow/contracts/workflows").PersistedIdentificationInputSnapshot;
   }): Promise<
     | {
@@ -1236,7 +1236,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
     readonly row: IdentificationContextResultRowV1;
     readonly parentArtifactRefs?: readonly ArtifactRefV1[];
     readonly occurredAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly artifactId: string;
     readonly purposeCode: string;
     readonly value: unknown;
@@ -1335,12 +1335,12 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
     readonly actorId: string;
     readonly issuedAt: string;
     readonly purposeCode: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly value: unknown;
     readonly commandId: string;
   }): Promise<ArtifactRefV1> {
-    const requiredCapability = input.authorization.grantedCapabilities[0];
-    if (requiredCapability === undefined) {
+    const requiredAction = input.authorization.grantedActions[0];
+    if (requiredAction === undefined) {
       throw new IdentificationContextError(
         authorizationDenied({
           causalRunId: input.artifactId,
@@ -1358,7 +1358,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         actorId: input.actorId,
         issuedAt: input.issuedAt,
         authorization: input.authorization,
-        requiredCapability,
+        requiredAction,
         artifactId: input.artifactId,
         artifactKind: "content",
         purposeCode: input.purposeCode,
@@ -1381,11 +1381,11 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
     readonly actorId: string;
     readonly requestedAt: string;
     readonly purposeCode: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<unknown> {
     const readId = `c21-read-${randomUUID()}`;
-    const requiredCapability = input.authorization.grantedCapabilities[0];
-    if (requiredCapability === undefined) {
+    const requiredAction = input.authorization.grantedActions[0];
+    if (requiredAction === undefined) {
       throw new IdentificationContextError(
         authorizationDenied({
           causalRunId: input.artifactRef.reference.entityId,
@@ -1403,7 +1403,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       actorId: input.actorId,
       requestedAt: input.requestedAt,
       purposeCode: input.purposeCode,
-      requiredCapability,
+      requiredAction,
       authorization: input.authorization,
     });
     const chunks: Uint8Array[] = [];
@@ -1632,7 +1632,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
     readonly projectId: string;
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly inputSnapshotRef: PrepareRetrievalReviewInputV1["inputSnapshotRef"];
     readonly workItemRef: PrepareRetrievalReviewInputV1["workItemRef"];
     readonly retrievalPolicyRef: VersionReference;
@@ -1681,7 +1681,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
     readonly requestedAt: string;
     readonly queryId: string;
     readonly expectedQueryResultRef?: KnowledgeQueryResultRefV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<OfficialHybridResultV1> {
     const options = this.#options;
     const authorization = await options.authorization.issueReadContext({
@@ -1758,7 +1758,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
     actorId: string;
     queryId: string;
     requestedAt: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     refs: HybridRetrievalInputRefsV1;
     frozenWorkItem?: boolean;
   }) {
@@ -1783,7 +1783,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
     projectId: string;
     actorId: string;
     requestedAt: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     queryId: string;
     source: Extract<RetrievalMemberSourceV2, { kind: "knowledge-entry" }>;
   }) {
@@ -1818,7 +1818,7 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
     readonly projectId: string;
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly originQueryResultRef: KnowledgeQueryResultRefV1;
     readonly origin: "baseline" | "resupplement";
     readonly payload: PersistedHybridRetrievalResultPayload;
@@ -3539,11 +3539,11 @@ export interface PrepareRetrievalReviewInputV1 {
     readonly kind: "identification-work-item";
     readonly reference: VersionReference;
   };
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
 }
 
 export interface PrepareRetrievalReviewResultV1 {
-  readonly taskAuthorization: AuthorizationContextV1;
+  readonly taskAuthorization: AuthorizationContextV2;
   readonly candidateSetRef: ArtifactRefV1;
   readonly candidateSet: PersistedRetrievalReviewCandidateSet;
   readonly baselineQueryResultRef: KnowledgeQueryResultRefV1;
@@ -3561,7 +3561,7 @@ export interface AssembleModelContextInputV1 {
     readonly kind: "identification-work-item";
     readonly reference: VersionReference;
   };
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
 }
 
 export interface AssembleModelContextResultV1 {

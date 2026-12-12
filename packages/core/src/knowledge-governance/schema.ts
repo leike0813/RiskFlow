@@ -5,7 +5,7 @@ import {
   AuthorizationContextRefV1Schema,
   AssessmentPreparationSnapshotRefV1Schema,
   IdentificationPreparationSnapshotRefV1Schema,
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   ContentArtifactRefV1Schema,
   ContractReferenceV1Schema,
   KnowledgeDefinitionTypeV1Schema,
@@ -324,7 +324,7 @@ export const ResolveGovernedReleasesRequestV1Schema = z.strictObject({
   requiredDefinitionTypes: uniqueDefinitionTypes,
   requiredAt: IsoDateTimeSchema,
   asOfRecordedAt: IsoDateTimeSchema,
-  authorization: AuthorizationContextV1Schema,
+  authorization: AuthorizationContextV2Schema,
   contextRef: ContractReferenceV1Schema.optional(),
 });
 export type ResolveGovernedReleasesRequestV1 = z.infer<

@@ -35,7 +35,7 @@ import {
 } from "../../../packages/core/dist/scoring-rules/index.js";
 
 const MAX_ARTIFACT_BYTES = 1024 * 1024;
-const RUNNER_CAPABILITY = "agent-task.start";
+const RUNNER_ACTION = "manage-assistant-task";
 // C29 的输入与 C08 校验用途码是私有常量；沿用其既有 C04 协议值。
 const INPUT_PURPOSE = "warning-response.calibration-input-snapshot";
 const INPUT_MEDIA_TYPE = "application/vnd.riskflow.calibration-input+json";
@@ -72,7 +72,7 @@ const readJson = async ({
     actorId,
     requestedAt,
     purposeCode,
-    requiredCapability: RUNNER_CAPABILITY,
+    requiredAction: RUNNER_ACTION,
     authorization,
   });
   const completed = handle.completed.then(
@@ -148,7 +148,7 @@ export const createDeploymentCalibrationTaskPortV1 = ({ artifactStore, access, p
       !sameTypedRef(task.state.agentTaskRef, envelope.agentTaskRef) ||
       envelope.projectId !== envelope.authorization.projectId ||
       envelope.actorId !== envelope.authorization.actorId ||
-      !envelope.authorization.grantedCapabilities.includes(RUNNER_CAPABILITY) ||
+      !envelope.authorization.grantedActions.includes(RUNNER_ACTION) ||
       !sameRef(task.budgetPolicy.policyRef, envelope.budgetPolicyRef) ||
       !sameRef(task.budgetPolicy.modelDeploymentRef, envelope.modelDeploymentRef) ||
       !sameRef(task.budgetPolicy.promptTemplateRef, envelope.promptTemplateRef) ||
@@ -161,7 +161,7 @@ export const createDeploymentCalibrationTaskPortV1 = ({ artifactStore, access, p
       authorizationContextRef: envelope.authorization.authorizationContextRef,
       projectId: envelope.projectId,
       actorId: envelope.actorId,
-      requiredCapability: RUNNER_CAPABILITY,
+      requiredActions: [RUNNER_ACTION],
       requestedSpatialScopeRefs: envelope.authorization.spatialScopeRefs,
       requestedSourceVersionRefs: [],
       requestedAt,
@@ -171,8 +171,8 @@ export const createDeploymentCalibrationTaskPortV1 = ({ artifactStore, access, p
       authorizationDecision.redacted === true ||
       authorization.projectId !== envelope.projectId ||
       authorization.actorId !== envelope.actorId ||
-      authorization.grantedCapabilities.length !== 1 ||
-      !authorization.grantedCapabilities.includes(RUNNER_CAPABILITY) ||
+      authorization.grantedActions.length !== 1 ||
+      !authorization.grantedActions.includes(RUNNER_ACTION) ||
       canonicalJson(authorization.spatialScopeRefs) !==
         canonicalJson(envelope.authorization.spatialScopeRefs)
     )
@@ -291,7 +291,7 @@ export const createDeploymentCalibrationTaskPortV1 = ({ artifactStore, access, p
             actorId: envelope.actorId,
             issuedAt: envelope.createdAt,
             authorization,
-            requiredCapability: RUNNER_CAPABILITY,
+            requiredAction: RUNNER_ACTION,
             artifactId,
             artifactKind: "content",
             purposeCode: VALIDATION_PURPOSE,

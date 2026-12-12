@@ -15,8 +15,8 @@ import {
   type ReviewAuditPostgresFixture,
 } from "../review-audit/fixture.js";
 import {
-  MODULE_BRANCH_CAPABILITY_V1,
-  type AuthorizationContextV1,
+  MODULE_BRANCH_ACTION_V1,
+  type AuthorizationContextV2,
   type ModuleBranchV1,
 } from "@riskflow/contracts/ports";
 import {
@@ -33,17 +33,17 @@ export const GOVERNANCE_TEST_TIMESTAMP = "2030-01-01T00:00:00.000Z";
 const contextFor = (
   projectId: string,
   actorId: string,
-  grantedCapabilities: AuthorizationContextV1["grantedCapabilities"],
-  invocation: AuthorizationContextV1["invocation"] = { kind: "human" },
-): AuthorizationContextV1 => ({
-  schemaVersion: "1",
+  grantedActions: AuthorizationContextV2["grantedActions"],
+  invocation: AuthorizationContextV2["invocation"] = { kind: "human" },
+): AuthorizationContextV2 => ({
+  schemaVersion: "2",
   authorizationContextRef: {
     kind: "authorization-context",
     reference: { entityId: `authorization-${projectId}-${actorId}`, versionId: "1" },
   },
   actorId,
   projectId,
-  grantedCapabilities,
+  grantedActions,
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
@@ -52,28 +52,35 @@ const contextFor = (
 });
 
 export const governanceAuthorizationFor = (projectId: string, actorId = "manager-1") =>
-  contextFor(projectId, actorId, ["knowledge-modeling.govern"]);
+  contextFor(projectId, actorId, [
+    "submit-rule-and-knowledge-revision",
+    "publish-deactivate-and-rollback",
+    "assemble-applicable-rule-set",
+  ]);
 
 export const reviewAuthorizationFor = (projectId: string, actorId = "manager-1") =>
   contextFor(projectId, actorId, [
-    "review-audit.request",
-    "review-audit.read",
-    "review-audit.decide",
+    "submit-rule-and-knowledge-revision",
+    "read-audit-and-trace",
+    "accept-identification-results",
+    "accept-or-revise-scoring",
+    "adopt-and-close-response",
+    "approve-calibration",
   ]);
 
 /**
- * D-11：C16→C07 结构化授权 provider。它只按请求中的精确分支签发唯一能力，不改写
+ * D-11：C16→C07 结构化授权 provider。它只按请求中的精确分支签发唯一动作，不改写
  * invocationId、工程或 actor；每个 invocation 使用独立上下文引用，模拟 C06「一调用一绑定」。
  */
 export const reviewAuthorizationProviderFor = (options?: {
   readonly register?: (
-    context: AuthorizationContextV1,
+    context: AuthorizationContextV2,
     input: KnowledgeGovernanceReviewAuthorizationRequestV1,
   ) => void;
 }): KnowledgeGovernanceReviewAuthorizationProviderV1 => ({
   authorize: async (input) => {
     const context = contextFor(input.projectId, input.actorId, [
-      MODULE_BRANCH_CAPABILITY_V1[input.branch],
+      ...MODULE_BRANCH_ACTION_V1[input.branch],
     ]);
     const bound = {
       ...context,
@@ -94,7 +101,7 @@ export interface KnowledgeGovernancePostgresFixture {
   readonly access: LocalIdentityAccessV1;
   readonly reviewAudit: PostgresReviewAuditAdapter;
   readonly adapter: PostgresKnowledgeGovernanceAdapter;
-  setVerifiedContext(context: AuthorizationContextV1): void;
+  setVerifiedContext(context: AuthorizationContextV2): void;
   /** 与夹具 C06 替身共享绑定表的复核授权 provider：复验按精确 invocation 生效。 */
   reviewAuthorizationProvider(): KnowledgeGovernanceReviewAuthorizationProviderV1;
   close(): Promise<void>;
@@ -106,14 +113,14 @@ export const startKnowledgeGovernanceFixture = async (options?: {
   readonly identificationKnowledgePolicy?: IdentificationKnowledgeGovernancePolicyV1;
 }): Promise<KnowledgeGovernancePostgresFixture> => {
   const base = await startReviewAuditFixture();
-  const verifiedContexts = new Map<string, AuthorizationContextV1>();
+  const verifiedContexts = new Map<string, AuthorizationContextV2>();
   /** 一份上下文引用只绑定一个 invocation：与 C06 的精确复验语义一致。 */
   const boundInvocations = new Map<string, string>();
-  const contextKey = (context: AuthorizationContextV1["authorizationContextRef"]) =>
+  const contextKey = (context: AuthorizationContextV2["authorizationContextRef"]) =>
     `${context.reference.entityId}:${context.reference.versionId}`;
   const verify = vi.fn(
     async (request: {
-      authorizationContextRef: AuthorizationContextV1["authorizationContextRef"];
+      authorizationContextRef: AuthorizationContextV2["authorizationContextRef"];
       projectId: string;
       invocationId?: string;
       branch?: ModuleBranchV1;
@@ -132,10 +139,10 @@ export const startKnowledgeGovernanceFixture = async (options?: {
               reference: { entityId: "c16-invocation-binding", versionId: "1" },
             },
             contextRefs: [],
-            requiredCapability:
+            requiredActions:
               request.branch === undefined
-                ? "review-audit.request"
-                : MODULE_BRANCH_CAPABILITY_V1[request.branch],
+                ? ["submit-rule-and-knowledge-revision"]
+                : [...MODULE_BRANCH_ACTION_V1[request.branch]],
             authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
           }),
         );
@@ -160,7 +167,7 @@ export const startKnowledgeGovernanceFixture = async (options?: {
   const reviewAudit = new PostgresReviewAuditAdapter(reviewAuditOptions);
   /** provider 签发的上下文同时进入 C06 替身的结果表与 invocation 绑定表。 */
   const registerReviewContext = (
-    context: AuthorizationContextV1,
+    context: AuthorizationContextV2,
     input: KnowledgeGovernanceReviewAuthorizationRequestV1,
   ): void => {
     verifiedContexts.set(contextKey(context.authorizationContextRef), context);

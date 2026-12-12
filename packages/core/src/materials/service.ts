@@ -45,7 +45,7 @@ export class MaterialDerivedSharingServiceV1 implements MaterialDerivedSharingPo
     const publicAccess = await this.access.authorizeMaterialBusinessAction({
       principal: { sessionToken: input.sessionToken },
       ownerScope: { kind: "system" },
-      capability: "material-library.maintain",
+      action: "manage-system",
       materialIds: [],
       invocationId: `${command.commandId}:public`,
     });
@@ -135,7 +135,7 @@ export class MaterialPublicationServiceV1 {
     const decision = await this.access.authorizeMaterialBusinessAction({
       principal: request.principal,
       ownerScope: item.ownerScope,
-      capability: "material-library.maintain",
+      action: "manage-system",
       materialIds: [item.materialId],
       invocationId: parsed.commandId,
     });
@@ -219,7 +219,7 @@ export class MaterialReaderV1 {
     const access = await this.access.authorizeMaterialBusinessAction({
       principal: request.principal,
       ownerScope: original.ownerScope,
-      capability: "material-library.read",
+      action: "read-source-content-and-originals",
       materialIds: [original.materialId],
       requestedArtifactRefs: [
         original.artifactRef,
@@ -249,7 +249,7 @@ export class MaterialCatalogServiceV1 {
     const decision = await this.access.authorizeMaterialBusinessAction({
       principal: request.principal,
       ownerScope: request.ownerScope,
-      capability: "material-library.maintain",
+      action: "manage-system",
       materialIds: command.action.kind === "create-material" ? [] : [command.action.materialId],
       ...((command.action.kind === "create-material" ||
         command.action.kind === "revise-placement") &&
@@ -278,7 +278,7 @@ export class MaterialCatalogReaderV1 {
     await this.access.authorizeMaterialBusinessAction({
       principal: request.principal,
       ownerScope: request.ownerScope,
-      capability: "material-library.read",
+      action: "read-source-content-and-originals",
       materialIds: [],
       invocationId: `${request.invocationId}:catalog`,
     });
@@ -289,7 +289,7 @@ export class MaterialCatalogReaderV1 {
         await this.access.authorizeMaterialBusinessAction({
           principal: request.principal,
           ownerScope: request.ownerScope,
-          capability: "material-library.read",
+          action: "read-source-content-and-originals",
           materialIds: [entry.item.materialId],
           requestedArtifactRefs: entry.original === undefined ? [] : [entry.original.artifactRef],
           invocationId: `${request.invocationId}:${entry.item.materialId}`,
@@ -422,7 +422,7 @@ export class ProjectMaterialAdoptionServiceV1 {
       materialAccess = await this.access.authorizeMaterialBusinessAction({
         principal: { sessionToken: input.sessionToken },
         ownerScope: { kind: "system" },
-        capability: "material-library.read",
+        action: "read-source-content-and-originals",
         materialIds: [publication.materialId],
         requestedArtifactRefs: [
           ...(original === undefined ? [] : [original.artifactRef]),

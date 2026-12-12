@@ -583,7 +583,8 @@ describe("source document maintenance reads", () => {
       parseResultRef,
       limit: 1,
     });
-    expect(calls[0]!.authorization.grantedCapabilities).toContain("knowledge-modeling.read");
+    // 规则使用读走「知识治理只读」分支，该分支声明「读工程业务事实」。
+    expect(calls[0]!.authorization.grantedActions).toContain("read-project-business-facts");
     if (firstUsage.result.nextCursor === undefined) throw new Error("expected a paged rule usage");
     const encoded = JSON.parse(
       Buffer.from(firstUsage.result.nextCursor, "base64url").toString("utf8"),

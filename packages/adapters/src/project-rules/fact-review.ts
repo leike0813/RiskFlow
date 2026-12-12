@@ -10,7 +10,11 @@ import {
   type RuleRuntimeFactManifestV1,
   type RuleFactReviewTargetV1,
 } from "@riskflow/contracts/project-rules";
-import { ContentArtifactRefV1Schema, type ContentArtifactRefV1 } from "@riskflow/contracts/ports";
+import {
+  ContentArtifactRefV1Schema,
+  MODULE_BRANCH_ACTION_V1,
+  type ContentArtifactRefV1,
+} from "@riskflow/contracts/ports";
 import {
   createRuleFactReviewServiceV1,
   requireRuleFactReview,
@@ -27,7 +31,7 @@ import type {
 } from "@riskflow/core/persistence";
 import type { AgentTaskStoreV1 } from "@riskflow/core/agent-runtime";
 import type { ReviewAuditReadPortV1 } from "@riskflow/core/review-audit";
-import type { LocalIdentityAccessV1 } from "@riskflow/core/access";
+import { grantsBranchActions, type LocalIdentityAccessV1 } from "@riskflow/core/access";
 import type { PostgresDatabase } from "../postgres/types.js";
 
 const PURPOSE = "knowledge-modeling.rule-fact-revision";
@@ -56,11 +60,10 @@ export const createRuleFactReviewAdapterV1 = (options: {
     context: RuleFactReviewContextV1,
     branch: "review-audit.read" | "review-audit.decide-review" | "agent-task.read",
   ) => {
-    const capability = branch === "review-audit.decide-review" ? "review-audit.decide" : branch;
     if (
       context.projectId !== context.authorization.projectId ||
       context.actorId !== context.authorization.actorId ||
-      !context.authorization.grantedCapabilities.includes(capability)
+      !grantsBranchActions(context.authorization.grantedActions, branch)
     )
       throw new RuleFactReviewError("AUTHORIZATION_DENIED", "RULE_FACT_ACCESS_DENIED");
     await options.access.verify({
@@ -79,8 +82,8 @@ export const createRuleFactReviewAdapterV1 = (options: {
     purposeCode: string,
   ) => {
     const requestId = `${context.requestId}:${randomUUID()}`;
-    const capability = context.authorization.grantedCapabilities[0];
-    requireRuleFactReview(capability, "RULE_FACT_AUTHORIZATION_REQUIRED");
+    const action = context.authorization.grantedActions[0];
+    requireRuleFactReview(action, "RULE_FACT_AUTHORIZATION_REQUIRED");
     const handle = await options.artifacts.open({
       schemaVersion: "1",
       requestId,
@@ -90,7 +93,7 @@ export const createRuleFactReviewAdapterV1 = (options: {
       actorId: context.actorId,
       requestedAt: context.requestedAt,
       purposeCode,
-      requiredCapability: capability,
+      requiredAction: action,
       authorization: context.authorization,
     });
     const chunks: Uint8Array[] = [];
@@ -146,7 +149,7 @@ export const createRuleFactReviewAdapterV1 = (options: {
     let partialResultRef: ContentArtifactRefV1 | undefined;
     let resultRef: ContentArtifactRefV1 | undefined;
     if (target.kind === "review") {
-      const reader = context.authorization.grantedCapabilities.includes("review-audit.read")
+      const reader = grantsBranchActions(context.authorization.grantedActions, "review-audit.read")
         ? context
         : await options.authorizeReviewRead(context);
       await verify(reader, "review-audit.read");
@@ -279,7 +282,7 @@ export const createRuleFactReviewAdapterV1 = (options: {
             actorId: context.actorId,
             issuedAt: command.issuedAt,
             authorization: context.authorization,
-            requiredCapability: "review-audit.decide",
+            requiredAction: MODULE_BRANCH_ACTION_V1["review-audit.decide-review"][0],
             artifactKind: "content",
             purposeCode,
             mediaType: "application/json",

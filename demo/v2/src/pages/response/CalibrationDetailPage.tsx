@@ -1,5 +1,5 @@
 // P-RS-05 校准建议详情（骨架 B 详情；branch warning-response.create-calibration-suggestion；
-// 能力位 warning-response.read）。校准建议是校准 Agent 任务候选经确定性校验后的产物：
+// 所需动作 read-project-business-facts）。校准建议是校准 Agent 任务候选经确定性校验后的产物：
 // 页面呈现来源偏差、建议内容与目标知识版本、Agent 任务来源（模型 / 提示模板 / 工具与
 // 预算策略版本）、校验结果，以及人工确认入口（校准生效必须人工确认；复核批准仅创建
 // 知识修订草稿，正式发布走知识治理）。动作级门控：复核决定 → review-audit.decide-review。
@@ -146,7 +146,7 @@ function CalibrationContent({
           <GatedAction
             label="前往复核决定"
             branch="review-audit.decide-review"
-            capabilities={input.capabilities}
+            actions={input.actions}
             href={LINKS.reviewTask(suggestion.reviewTaskRef.entityId)}
           />
         </div>

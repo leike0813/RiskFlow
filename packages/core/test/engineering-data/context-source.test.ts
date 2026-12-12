@@ -25,14 +25,14 @@ const scopeRef = {
   reference: { entityId: "scope-1", versionId: "1" },
 };
 const authorization = {
-  schemaVersion: "1" as const,
+  schemaVersion: "2" as const,
   authorizationContextRef: {
     kind: "authorization-context" as const,
     reference: { entityId: "auth-1", versionId: "1" },
   },
   actorId: "account-1",
   projectId,
-  grantedCapabilities: ["engineering-data.write" as const],
+  grantedActions: ["register-source-and-monitoring" as const],
   spatialScopeRefs: [scopeRef],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
@@ -230,7 +230,7 @@ describe("engineering context and source registry core", () => {
       requestedAt: "2030-01-01T00:00:00.000Z",
       authorization: {
         ...authorization,
-        grantedCapabilities: ["engineering-data.read" as const],
+        grantedActions: ["read-source-content-and-originals" as const],
         sourceAccessGrantRefs: [sourceVersion.sourceAccessGrantRef!],
       },
       sourceVersionRef: sourceVersion.sourceVersionRef,
@@ -253,7 +253,7 @@ describe("engineering context and source registry core", () => {
         queryId: "source-processing-input-no-body",
         authorization: {
           ...query.authorization,
-          grantedCapabilities: ["engineering-data.freeze" as const],
+          grantedActions: ["freeze-identification-and-assessment-input" as const],
         },
       }),
     ).toMatchObject({ kind: "failed", error: { code: "AUTHORIZATION_DENIED" } });
@@ -566,7 +566,7 @@ describe("engineering data read query schemas", () => {
           code: "AUTHORIZATION_DENIED",
           category: "authorization",
           retryable: false,
-          requiredCapability: "engineering-data.read",
+          requiredActions: ["read-source-content-and-originals"],
           authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
           stageCode: "engineering-data.context-source",
           occurredAt: recordedAt,

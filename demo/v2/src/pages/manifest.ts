@@ -2,6 +2,7 @@
 // 本模块只做类型化访问与派生映射，不复制数据。
 
 import data from '../../docs/page-manifest.json';
+import type { Action } from '../app/contract-mirror';
 import type { ContextRequirement, NavigationId, ShellKind } from '../app/routes';
 import type { SkeletonKind } from '../shell/skeletons/skeletons';
 
@@ -27,10 +28,10 @@ export interface PageManifestEntry {
   readonly domain: PageDomain;
   readonly skeleton: SkeletonKind;
   readonly change: string;
-  /** 数据来源 branch（53 个取值之一）；设施域（ops）页面无业务 branch，为 null。 */
+  /** 数据来源 branch（84 个取值之一）；设施域（ops）页面无业务 branch，为 null。 */
   readonly branch: string | null;
-  /** 页面级查看能力位（29 个取值之一）；无门控页面为 null。 */
-  readonly capability: string | null;
+  /** 页面级查看所需动作（27 个取值之一）；无门控页面为 null。 */
+  readonly requiredActions: readonly Action[] | null;
 }
 
 export const PAGES: readonly PageManifestEntry[] = data.pages as readonly PageManifestEntry[];

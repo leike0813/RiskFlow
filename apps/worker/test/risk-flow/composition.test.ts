@@ -15,11 +15,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { AccessServiceError, type LocalIdentityAccessV1 } from "@riskflow/core/access";
 import type { ArtifactStorePolicyV1 } from "@riskflow/core/artifacts";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import type { TransactionUnitV1 } from "@riskflow/core/persistence";
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   ModuleErrorV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type HumanDecisionProofPortV1,
   type HumanDecisionProofQueryV1,
   type ModuleBranchV1,
@@ -127,16 +128,16 @@ const ARTIFACT_POLICY: ArtifactStorePolicyV1 = {
   maintenanceBatchSize: 250,
 };
 
-const authorizationFor = (capability: string): AuthorizationContextV1 =>
-  AuthorizationContextV1Schema.parse({
-    schemaVersion: "1",
+const authorizationFor = (action: ActionV1): AuthorizationContextV2 =>
+  AuthorizationContextV2Schema.parse({
+    schemaVersion: "2",
     authorizationContextRef: {
       kind: "authorization-context",
-      reference: { entityId: `authorization:${capability}`, versionId: "v1" },
+      reference: { entityId: `authorization:${action}`, versionId: "v1" },
     },
     actorId: ACTOR_ID,
     projectId: PROJECT_ID,
-    grantedCapabilities: [capability],
+    grantedActions: [action],
     spatialScopeRefs: [SPACE_REF],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: { entityId: "authorization-policy", versionId: "v1" },
@@ -144,20 +145,20 @@ const authorizationFor = (capability: string): AuthorizationContextV1 =>
     invocation: { kind: "human" },
   });
 
-/** 分支 → 能力（`MODULE_BRANCH_CAPABILITY_V1` 的逆映射）：复验替身按请求分支回填能力。 */
-const CAPABILITY_BY_BRANCH: Readonly<Record<string, string>> = {
-  "workflow.start-run": "workflow.start",
-  "workflow.resume-run": "workflow.resume",
-  "workflow.cancel-run": "workflow.cancel",
+/** 分支 → 动作（`MODULE_BRANCH_ACTION_V1` 的逆映射）：复验替身按请求分支回填动作。 */
+const ACTIONS_BY_BRANCH: Readonly<Record<string, readonly ActionV1[]>> = {
+  "workflow.start-run": ["start-assessment"],
+  "workflow.resume-run": ["manage-assistant-task"],
+  "workflow.cancel-run": ["manage-assistant-task"],
 };
 
 /** C05 复验替身（适配器侧）：只按签发身份放行，撤销后一律拒绝。 */
-const createAccessStub = (authorization: AuthorizationContextV1) => {
+const createAccessStub = (authorization: AuthorizationContextV2) => {
   let revoked = false;
   const port: Pick<LocalIdentityAccessV1, "verify"> = {
     verify: async (input) => {
-      const capability = CAPABILITY_BY_BRANCH[input.branch];
-      if (revoked || capability === undefined) {
+      const actions = ACTIONS_BY_BRANCH[input.branch];
+      if (revoked || actions === undefined) {
         throw new AccessServiceError({
           code: "AUTHORIZATION_DENIED",
           retryable: false,
@@ -168,14 +169,14 @@ const createAccessStub = (authorization: AuthorizationContextV1) => {
             reference: { entityId: "access-diagnostic", versionId: "1" },
           },
           contextRefs: [],
-          requiredCapability: "workflow.start",
+          requiredActions: ["start-assessment"],
           authorizationPolicyRef: { entityId: "authorization-policy", versionId: "v1" },
         });
       }
       return {
-        context: AuthorizationContextV1Schema.parse({
+        context: AuthorizationContextV2Schema.parse({
           ...authorization,
-          grantedCapabilities: [capability],
+          grantedActions: [...actions],
           authorizationContextRef: input.authorizationContextRef,
         }),
       } as Awaited<ReturnType<LocalIdentityAccessV1["verify"]>>;
@@ -223,7 +224,7 @@ const createHumanDecisionProofStub = (): HumanDecisionProofStubV1 => {
 /** C05 复验替身（运行入口）：撤销返回 `undefined`，否则回填原授权。 */
 const runtimeAuthorizationPort = {
   verifyCurrent: async (input: {
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly branch: ModuleBranchV1;
   }) => input.authorization,
 };
@@ -238,7 +239,7 @@ const startCommandFor = (input: {
   projectId: PROJECT_ID,
   actorId: ACTOR_ID,
   issuedAt: TIMESTAMP,
-  authorization: authorizationFor("workflow.start"),
+  authorization: authorizationFor("start-assessment"),
   payload: input.payload,
 });
 
@@ -308,7 +309,7 @@ const startFixture = async (): Promise<CompositionFixtureV1> => {
     const checkpointer = await setupPostgresCheckpointer({
       ...postgres.checkpointer,
     });
-    const access = createAccessStub(authorizationFor("workflow.start"));
+    const access = createAccessStub(authorizationFor("start-assessment"));
     const humanDecisionProof = createHumanDecisionProofStub();
     // 识别/评估子运行面与配对解析在构造期闭合用例中不会被调用；被调用即说明组合根接错端口。
     const unexpected = async (): Promise<never> => {
@@ -483,7 +484,7 @@ describe("C30 父运行生产组合根（真实 PostgreSQL 接线）", () => {
       actorId: ACTOR_ID,
       requestedAt: TIMESTAMP,
       invocationId: "risk-flow-cursor-read",
-      authorization: authorizationFor("workflow.start"),
+      authorization: authorizationFor("start-assessment"),
     });
     expect(latest?.state.status).toBe("waiting");
     expect(latest?.state.graphVersion).toEqual(GRAPH_VERSION);
@@ -595,7 +596,7 @@ describe("C30 父运行生产组合根（真实 PostgreSQL 接线）", () => {
       actorId: ACTOR_ID,
       requestedAt: TIMESTAMP,
       invocationId: "risk-flow-cursor-read",
-      authorization: authorizationFor("workflow.start"),
+      authorization: authorizationFor("start-assessment"),
     });
     expect(latest?.state.status).toBe("waiting");
     expect(latest?.state.stage).toBe("identification");
@@ -685,7 +686,7 @@ describe("C30 父运行生产组合根（真实 PostgreSQL 接线）", () => {
       actorId: ACTOR_ID,
       requestedAt: TIMESTAMP,
       invocationId: "risk-flow-cursor-read",
-      authorization: authorizationFor("workflow.start"),
+      authorization: authorizationFor("start-assessment"),
     });
     expect(latest?.state.status).toBe("waiting");
     // 等待结果交出的等待点状态版本就是本运行已登记的运行状态版本，且与运行登记摘要不同：
@@ -703,7 +704,7 @@ describe("C30 父运行生产组合根（真实 PostgreSQL 接线）", () => {
       projectId: PROJECT_ID,
       actorId: ACTOR_ID,
       issuedAt: TIMESTAMP,
-      authorization: authorizationFor("workflow.resume"),
+      authorization: authorizationFor("manage-assistant-task"),
       payload: {
         workflowRunRef: runRef,
         expectedStateVersion: latest?.state.runVersionId ?? "",
@@ -729,7 +730,7 @@ describe("C30 父运行生产组合根（真实 PostgreSQL 接线）", () => {
       actorId: ACTOR_ID,
       requestedAt: TIMESTAMP,
       invocationId: "risk-flow-cursor-read",
-      authorization: authorizationFor("workflow.resume"),
+      authorization: authorizationFor("manage-assistant-task"),
     });
     expect(afterDenied?.state.status).toBe("waiting");
     // 提交陈旧等待点版本仍按并发失败拒绝，运行不推进、零补写（drift design D-05：断言未放宽）。
@@ -740,7 +741,7 @@ describe("C30 父运行生产组合根（真实 PostgreSQL 接线）", () => {
       projectId: PROJECT_ID,
       actorId: ACTOR_ID,
       issuedAt: TIMESTAMP,
-      authorization: authorizationFor("workflow.resume"),
+      authorization: authorizationFor("manage-assistant-task"),
       payload: {
         workflowRunRef: runRef,
         expectedStateVersion: `${latest?.state.runVersionId ?? ""}:stale`,
@@ -759,7 +760,7 @@ describe("C30 父运行生产组合根（真实 PostgreSQL 接线）", () => {
           actorId: ACTOR_ID,
           requestedAt: TIMESTAMP,
           invocationId: "risk-flow-cursor-read",
-          authorization: authorizationFor("workflow.resume"),
+          authorization: authorizationFor("manage-assistant-task"),
         })
       )?.state.runVersionId,
     ).toBe(latest?.state.runVersionId);

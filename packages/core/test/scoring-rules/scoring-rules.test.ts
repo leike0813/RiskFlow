@@ -2019,14 +2019,14 @@ describe("C19 结构化评分规则与适用规则集", () => {
         idempotencyKey: "idempotency-1",
         requestedAt: "2030-01-01T00:00:00.000Z",
         authorization: {
-          schemaVersion: "1",
+          schemaVersion: "2",
           authorizationContextRef: {
             kind: "authorization-context",
             reference: { entityId: "authorization-context-1", versionId: "1" },
           },
           actorId: "actor-1",
           projectId: "project-1",
-          grantedCapabilities: ["knowledge-modeling.read"],
+          grantedActions: ["assemble-applicable-rule-set"],
           spatialScopeRefs: [],
           sourceAccessGrantRefs: [],
           authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
@@ -2044,7 +2044,7 @@ describe("C19 结构化评分规则与适用规则集", () => {
           ...requestPayload,
           authorization: {
             ...requestPayload.authorization,
-            grantedCapabilities: ["knowledge-modeling.govern"],
+            grantedActions: ["submit-rule-and-knowledge-revision"],
           },
         }).success,
       ).toBe(true);
@@ -2102,7 +2102,7 @@ describe("C19 结构化评分规则与适用规则集", () => {
         stageCode: "scoring-rules.authorization_denied",
         occurredAt: "2030-01-01T00:00:00.000Z",
         causalRunId: "request-1",
-        requiredCapability: "knowledge-modeling.read",
+        requiredActions: ["assemble-applicable-rule-set"],
         authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
       };
       expect(

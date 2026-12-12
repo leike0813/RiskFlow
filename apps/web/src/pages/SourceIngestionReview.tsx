@@ -1813,7 +1813,7 @@ export function SourceIngestionReview({
                       availability={availability}
                       requiredPermission={{
                         kind: "business",
-                        capability: "engineering-data.write",
+                        actions: ["register-source-and-monitoring"],
                       }}
                       createPlan={createConfirmPlan}
                       submit={submitConfirm}

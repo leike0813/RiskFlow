@@ -25,6 +25,8 @@ import type {
   StandardizedRiskRecordStoreV1,
 } from "@riskflow/core/identification/candidate-finalization";
 import type { IdentificationGraphRegistrationStoreV1 } from "@riskflow/core/identification/graph";
+import { grantsBranchActions } from "@riskflow/core/access";
+import { MODULE_BRANCH_ACTION_V1 } from "@riskflow/contracts/ports";
 import {
   ResolveEngineeringDataReadQueryV1Schema,
   type EngineeringDataReadResolutionResultV1,
@@ -56,7 +58,7 @@ import {
   ContentArtifactRefV1Schema,
   EngineeringDataQueryV1Schema,
   QualityEvaluationSummaryV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContentArtifactRefV1,
   type EngineeringDataQueryV1,
   type EngineeringDataReadResultV1,
@@ -190,7 +192,7 @@ export class PostgresQualityEvaluationAdapter
     readonly artifactRef: ContentArtifactRefV1;
     readonly purposeCode: string;
     readonly expectedMediaType: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly requestId: string;
     readonly requestedAt: string;
   }): Promise<
@@ -212,7 +214,7 @@ export class PostgresQualityEvaluationAdapter
           actorId: input.authorization.actorId,
           requestedAt: input.requestedAt,
           purposeCode: input.purposeCode,
-          requiredCapability: "projection.export",
+          requiredAction: "export-report",
           authorization: input.authorization,
         }),
       );
@@ -324,8 +326,8 @@ export class PostgresQualityEvaluationAdapter
       });
       return context.projectId === input.projectId &&
         context.actorId === input.actorId &&
-        context.grantedCapabilities.length === 1 &&
-        context.grantedCapabilities[0] === "risk-identification.run"
+        context.grantedActions.length === MODULE_BRANCH_ACTION_V1[branch].length &&
+        grantsBranchActions(context.grantedActions, branch)
         ? context
         : undefined;
     };
@@ -469,7 +471,7 @@ export class PostgresQualityEvaluationAdapter
     readonly sampleId: string;
     readonly requiredEvidenceRefs: readonly EvidenceReference[];
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<QualityRequiredSegmentProofOutcomeV1> {
     const refs = input.requiredEvidenceRefs;
     if (refs.length === 0 || refs.length > QUALITY_REQUIRED_EVIDENCE_BATCH_SIZE_V1) {
@@ -478,7 +480,7 @@ export class PostgresQualityEvaluationAdapter
     if (
       input.projectId !== input.authorization.projectId ||
       input.actorId !== input.authorization.actorId ||
-      !input.authorization.grantedCapabilities.includes("engineering-data.read")
+      !grantsBranchActions(input.authorization.grantedActions, "engineering-data.evidence-access")
     ) {
       return requiredSegmentFailure("AUTHORIZATION_DENIED");
     }
@@ -576,7 +578,7 @@ export class PostgresQualityEvaluationAdapter
   }
 
   async putReportArtifact(input: {
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly commandId: string;
     readonly idempotencyKey: string;
     readonly issuedAt: string;
@@ -596,7 +598,7 @@ export class PostgresQualityEvaluationAdapter
           actorId: input.authorization.actorId,
           issuedAt: input.issuedAt,
           authorization: input.authorization,
-          requiredCapability: "projection.export",
+          requiredAction: "export-report",
           artifactId: input.reportArtifactId,
           artifactKind: "content",
           purposeCode: QUALITY_EVALUATION_REPORT_PURPOSE_CODE_V1,
@@ -623,7 +625,7 @@ export class PostgresQualityEvaluationAdapter
   }
 
   async appendReportIndex(input: {
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly commandId: string;
     readonly idempotencyKey: string;
     readonly issuedAt: string;
@@ -675,7 +677,7 @@ export class PostgresQualityEvaluationAdapter
             artifactRef: input.reportArtifactRef,
             projectId: input.authorization.projectId,
             purposeCode: QUALITY_EVALUATION_REPORT_PURPOSE_CODE_V1,
-            requiredCapability: "projection.export",
+            requiredAction: "export-report",
             authorization: input.authorization,
           }),
         );

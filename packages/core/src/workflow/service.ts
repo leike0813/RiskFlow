@@ -7,7 +7,7 @@ import type { VersionReference } from "@riskflow/contracts/common";
 import type { AssessmentEntrySnapshotRefV1 } from "@riskflow/contracts/workflows";
 import type {
   ApplicabilityMetadataSnapshotRefV1,
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   ContentArtifactRefV1,
   ContractReferenceV1,
   ModuleErrorV1,
@@ -65,7 +65,7 @@ export interface WorkflowGraphRegistrationStoreV1 {
     readonly actorId: string;
     readonly requestedAt: string;
     readonly invocationId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<AssessmentEntrySnapshotRefV1 | undefined>;
   assertCurrentRunVersion(
     input: {
@@ -102,7 +102,7 @@ export interface WorkflowGraphRegistrationStoreV1 {
      * 运行版本断言随之失效（与 `readBody`/`putBody` 同一要求）。
      */
     readonly invocationId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<
     | {
         readonly row: WorkflowGraphResultRowV1 & { readonly resultKind: "run-state" };
@@ -144,7 +144,7 @@ export interface WorkflowGraphBodyPortV1 {
      * 换取上下文，派生身份会让复验必然拒结。必填，不提供可选分支（与 `readBody` 同一要求）。
      */
     readonly invocationId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<ContentArtifactRefV1>;
   readBody(input: {
     readonly projectId: string;
@@ -153,7 +153,7 @@ export interface WorkflowGraphBodyPortV1 {
     readonly requestedAt: string;
     /** 本次业务读取的访问关联编号。 */
     readonly invocationId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<WorkflowGraphArtifactBodyV1 | undefined>;
 }
 
@@ -190,7 +190,7 @@ export interface AssessmentEntriesReadPortV1 {
     readonly projectId: string;
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly assessmentRecordRefs: readonly RiskAssessmentRecordRefV1[];
   }): Promise<
     | { readonly kind: "succeeded"; readonly entries: readonly AssessmentEntryMetadataV1[] }
@@ -224,7 +224,7 @@ export interface AssessmentRunReadPortV1 {
       readonly projectId: string;
       readonly actorId: string;
       readonly requestedAt: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
       readonly assessmentRunRef?: WorkflowRunRefV1;
       readonly resultCursor?: string;
       readonly reviewTaskCursor?: string;
@@ -242,7 +242,7 @@ export interface AssessmentRunReadPortV1 {
 export interface WorkflowGraphRunCommandV1 {
   readonly projectId: string;
   readonly actorId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly commandId: string;
   /**
    * 已签发的调用身份：`authorization` 实际签发时的 `invocationId`。

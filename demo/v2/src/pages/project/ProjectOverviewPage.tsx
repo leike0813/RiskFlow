@@ -1,5 +1,5 @@
 // P-PJ-01 工程概览：B 详情骨架 + KPI 横条网格形态。
-// 数据：projection.query（只读投影）；页面级能力位 projection.query（框架层门控）。
+// 数据：projection.query（只读投影）；页面级所需动作 read-project-business-facts（框架层门控）。
 
 import type { RouteRenderInput } from '../../app/routes';
 import {

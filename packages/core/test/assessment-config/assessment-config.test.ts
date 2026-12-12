@@ -1006,14 +1006,14 @@ const transactionUnitFixture = (
 describe("bounded artifact read and immutable set resolution", () => {
   const set = makeAssessmentConfigurationFixtureSet();
   const authorization = {
-    schemaVersion: "1",
+    schemaVersion: "2",
     authorizationContextRef: {
       kind: "authorization-context",
       reference: { entityId: "authorization-read", versionId: "1" },
     },
     actorId: "reader-1",
     projectId: set.projectId,
-    grantedCapabilities: ["knowledge-modeling.read", "knowledge-modeling.govern"],
+    grantedActions: ["assemble-applicable-rule-set", "submit-rule-and-knowledge-revision"],
     spatialScopeRefs: [],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
@@ -1044,7 +1044,7 @@ describe("bounded artifact read and immutable set resolution", () => {
     requestId: `read-${definitionType}`,
     idempotencyKey: `read-${definitionType}`,
     requestedAt: "2030-01-01T00:00:01.000Z",
-    requiredCapability: "knowledge-modeling.read" as const,
+    requiredAction: "assemble-applicable-rule-set" as const,
     authorization: {
       ...authorization,
       projectId: overrides.authorizationProjectId ?? set.projectId,
@@ -1332,7 +1332,7 @@ describe("bounded artifact read and immutable set resolution", () => {
     await expect(
       resolver.resolveConfigurationSet({
         ...resolveRequest("capability-less"),
-        authorization: { ...authorization, grantedCapabilities: ["knowledge-modeling.govern"] },
+        authorization: { ...authorization, grantedActions: ["submit-rule-and-knowledge-revision"] },
       }),
     ).rejects.toMatchObject({
       failure: {

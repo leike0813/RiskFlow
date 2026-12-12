@@ -218,7 +218,7 @@ describe("同屏全链路追溯检查器", () => {
         <InspectorPanel
           subject={detail.riskRecordRef}
           chain={[]}
-          state={{ kind: "forbidden", requiredCapability: "risk-identification.read" }}
+          state={{ kind: "forbidden", requiredActions: ["read-project-business-facts"] }}
         />
       </>,
     );

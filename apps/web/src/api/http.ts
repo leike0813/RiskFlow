@@ -1,13 +1,13 @@
 import {
   AuthorizationContextRefV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
-  ProjectAccessPresentationV1Schema,
+  MODULE_BRANCH_ACTION_V1,
+  ProjectAccessPresentationV2Schema,
 } from "@riskflow/contracts/ports";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import { IsoDateTimeSchema, VersionReferenceSchema } from "@riskflow/contracts/common";
 import type {
   AuthorizationContextRefV1,
   ModuleBranchV1,
-  ModuleCapabilityV1,
   SourceVersionRefV1,
   SpatialScopeRefV1,
 } from "@riskflow/contracts/ports";
@@ -56,22 +56,22 @@ export type SessionReferenceV1 = Readonly<{
 }>;
 
 /**
- * 当前工程入口能力呈现视图（CH-2 design D-07）。
+ * 当前工程入口动作呈现视图（CH-2 design D-07）。
  *
  * 只承载界面入口资格：既不是授权上下文，也不能证明任何对象或来源可读。
- * 能力集合来自服务端当前成员事实，客户端不构造角色镜像。
+ * 动作清单来自服务端当前成员事实，客户端不构造角色镜像。
  */
 export type ProjectAccessPresentationViewV1 = Readonly<{
   projectId: string;
-  capabilities: readonly ModuleCapabilityV1[];
+  actions: readonly ActionV1[];
 }>;
 
 const decodeProjectAccessPresentation = (value: unknown): ProjectAccessPresentationViewV1 => {
-  const parsed = ProjectAccessPresentationV1Schema.safeParse(value);
+  const parsed = ProjectAccessPresentationV2Schema.safeParse(value);
   if (!parsed.success) throw new Error("invalid project access presentation");
   return Object.freeze({
     projectId: parsed.data.projectId,
-    capabilities: Object.freeze([...parsed.data.capabilities]),
+    actions: Object.freeze([...parsed.data.actions]),
   });
 };
 
@@ -131,7 +131,8 @@ export type C09OperationV1<TRequest, TResult> = Readonly<{
   method: "POST" | "GET";
   path: C09PathTemplateV1;
   branch: ModuleBranchV1 | null;
-  requiredCapability: ModuleCapabilityV1 | null;
+  /** 本操作声明的动作：调用者必须持有全部，缺一即拒绝；会话操作不声明。 */
+  requiredActions: readonly ActionV1[] | null;
   encode: (request: TRequest) => unknown;
   decode: (response: unknown) => TResult;
 }>;
@@ -322,7 +323,7 @@ const sessionOperation = <TRequest, TResult>(input: {
     method: input.method,
     path: input.path,
     branch: null,
-    requiredCapability: null,
+    requiredActions: null,
     encode: input.encode,
     decode: input.decode,
   });
@@ -425,6 +426,10 @@ const C09_INTROSPECT_OPERATION_V1 = C09_SESSION_OPERATIONS_V1[3] as C09Operation
   SessionMetadataViewV1
 >;
 
+/** 分支声明的动作与操作描述符声明的动作必须逐项一致。 */
+const sameActions = (left: readonly ActionV1[], right: readonly ActionV1[]): boolean =>
+  left.length === right.length && left.every((action, index) => action === right[index]);
+
 const expectedProjectPath = (mode: "command" | "query", branch: ModuleBranchV1): string =>
   `/api/v1/projects/:projectId/${mode === "command" ? "commands" : "queries"}/${branch}`;
 
@@ -443,7 +448,7 @@ const assertOperation = (operation: AnyC09OperationV1): void => {
   if (operation.mode === "session") {
     if (
       operation.branch !== null ||
-      operation.requiredCapability !== null ||
+      operation.requiredActions !== null ||
       !C09_SYSTEM_ROUTE_CATALOG_V1.some(
         (entry) => entry.kind !== "sse" && entry.path === operation.path,
       )
@@ -457,8 +462,9 @@ const assertOperation = (operation: AnyC09OperationV1): void => {
   if (operation.method !== "POST") throw new Error("invalid C09 operation method");
   if (
     operation.branch === null ||
-    !Object.hasOwn(MODULE_BRANCH_CAPABILITY_V1, operation.branch) ||
-    MODULE_BRANCH_CAPABILITY_V1[operation.branch] !== operation.requiredCapability ||
+    !Object.hasOwn(MODULE_BRANCH_ACTION_V1, operation.branch) ||
+    operation.requiredActions === null ||
+    !sameActions(MODULE_BRANCH_ACTION_V1[operation.branch], operation.requiredActions) ||
     operation.path !== expectedProjectPath(operation.mode, operation.branch)
   )
     throw new Error("invalid C09 project operation");
@@ -477,7 +483,7 @@ export const createC09Operation = <TRequest, TResult>(input: {
     method: "POST" as const,
     path: expectedProjectPath(input.mode, input.branch),
     branch: input.branch,
-    requiredCapability: MODULE_BRANCH_CAPABILITY_V1[input.branch],
+    requiredActions: MODULE_BRANCH_ACTION_V1[input.branch],
     encode: input.encode,
     decode: input.decode,
   });

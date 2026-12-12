@@ -1,14 +1,14 @@
 // P-RV-06 版本与操作审计（A 列表骨架）。
 // 骨架：A 列表（上下文副标题 + 筛选栏 + 独立主操作区（右上）+ 表格）。
 // 数据 branch：review-audit.verify-knowledge-revision-approval；
-// 页面级能力位：review-audit.read（框架层门控）。
-// 动作级：「导出审计记录」需 projection.export（branch projection.export 映射）。
+// 页面级所需动作：read-audit-and-trace（框架层门控）。
+// 动作级：「导出审计记录」需 export-report（branch projection.export 映射）。
 // 审计日志是合同交付物：规则冲突 / 适用性筛除 / 人工审核 / 版本发布与回滚 /
 // 授权校验条目全部呈现，不可省略。
 // 七态：非 ready 态由 PageFrame 承载；empty 态说明「当前没有审计条目」。
 
 import { useState } from 'react';
-import { BRANCH_CAPABILITY } from '../../app/contract-mirror';
+import { actionsForBranch } from '../../app/contract-mirror';
 import type { RouteRenderInput } from '../../app/routes';
 import { PageFrame } from '../../shared/PageFrame';
 import {
@@ -20,7 +20,7 @@ import {
 } from '../../content/review';
 import { CapabilityGate, StatusBadge } from './widgets';
 
-const EXPORT_CAPABILITY = BRANCH_CAPABILITY['projection.export'];
+const EXPORT_ACTIONS = actionsForBranch('projection.export');
 
 const CATEGORY_FILTER_OPTIONS: readonly { readonly key: AuditCategory | 'all'; readonly label: string }[] = [
   { key: 'all', label: '全部类别' },
@@ -72,7 +72,7 @@ export function AuditLogPage({ input }: { readonly input: RouteRenderInput }) {
                 </button>
               ))}
             </div>
-            <CapabilityGate capabilities={input.capabilities} capability={EXPORT_CAPABILITY}>
+            <CapabilityGate actions={input.actions} requiredActions={EXPORT_ACTIONS}>
               导出审计记录
             </CapabilityGate>
           </div>

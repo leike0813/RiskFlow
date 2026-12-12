@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 
 import { sql, type ColumnType, type Kysely, type Selectable, type Transaction } from "kysely";
 
@@ -77,10 +78,10 @@ import {
   KnowledgeRevisionRefV1Schema,
   KnowledgeReleaseRefV1Schema,
   KnowledgeGovernanceResultV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   ReviewRequestV1Schema,
   ReviewTaskRefV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContractReferenceV1,
   type KnowledgeGovernanceCommandV1,
   type KnowledgeGovernanceResultForCommandV1,
@@ -403,7 +404,7 @@ const moduleError = (
       code: value.code,
       category: "authorization",
       retryable: false,
-      requiredCapability: MODULE_BRANCH_CAPABILITY_V1[value.branch],
+      requiredActions: [...MODULE_BRANCH_ACTION_V1[value.branch]],
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
     };
   }
@@ -635,19 +636,19 @@ export type KnowledgeGovernanceReviewAuthorizationRequestV1 =
 export interface KnowledgeGovernanceReviewAuthorizationProviderV1 {
   authorize(
     input: KnowledgeGovernanceReviewAuthorizationRequestV1,
-  ): Promise<AuthorizationContextV1>;
+  ): Promise<AuthorizationContextV2>;
 }
 
-/** D-11：复核上下文必须绑定请求的工程、actor 且只携带该分支的唯一能力。 */
+/** D-11：复核上下文必须绑定请求的工程、actor 且只携带该分支声明的动作，不得多带。 */
 const reviewContextMatches = (
-  context: AuthorizationContextV1,
+  context: AuthorizationContextV2,
   request: KnowledgeGovernanceReviewAuthorizationRequestV1,
-  requiredCapability: "review-audit.request" | "review-audit.read",
+  requiredActions: readonly ActionV1[],
 ): boolean =>
   context.projectId === request.projectId &&
   context.actorId === request.actorId &&
-  context.grantedCapabilities.length === 1 &&
-  context.grantedCapabilities[0] === requiredCapability;
+  context.grantedActions.length === requiredActions.length &&
+  requiredActions.every((action) => context.grantedActions.includes(action));
 
 export interface PostgresKnowledgeGovernanceAdapterOptionsV1 {
   readonly db: Kysely<PostgresDatabase>;
@@ -684,7 +685,7 @@ export interface DerivedKnowledgeReleaseInput {
   readonly idempotencyKey: string;
   readonly issuedAt: string;
   readonly effectiveFrom: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly definitionType: "retrieval-evidence-base" | "applicable-rule-set";
   readonly candidateArtifactRef: ContentArtifactRefV1;
   readonly evidenceReferences: KnowledgeRevisionV1["evidenceReferences"];
@@ -739,7 +740,7 @@ export class PostgresKnowledgeGovernanceAdapter {
     requestId: string;
     definitionType: "process-model" | "project-rule-set" | "structured-scoring-rule";
     subjectKey: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
   }) {
     await this.#verifyAuthorization(
       input.authorization,
@@ -770,7 +771,7 @@ export class PostgresKnowledgeGovernanceAdapter {
     definitionType: "project-rule-set" | "structured-scoring-rule";
     subjectKey: string;
     releaseRef?: KnowledgeReleaseRefV1;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     branch: "knowledge-modeling.governance-read" | "knowledge-modeling.submit-revision";
     context?: TransactionContextV1;
   }) {
@@ -921,9 +922,9 @@ export class PostgresKnowledgeGovernanceAdapter {
     context: TransactionContextV1,
     input: {
       submitCommand: Extract<KnowledgeGovernanceCommandV1, { kind: "submit-revision" }>;
-      publicationAuthorization: AuthorizationContextV1;
-      requestAuthorization: AuthorizationContextV1;
-      decisionAuthorization: AuthorizationContextV1;
+      publicationAuthorization: AuthorizationContextV2;
+      requestAuthorization: AuthorizationContextV2;
+      decisionAuthorization: AuthorizationContextV2;
       workflowRunRef: import("@riskflow/contracts/ports").WorkflowRunRefV1;
       validationRef: ContentArtifactRefV1;
       auditEntryId: string;
@@ -1350,7 +1351,7 @@ export class PostgresKnowledgeGovernanceAdapter {
       command.projectId !== SYSTEM_NAMESPACE ||
       command.issuedAt === undefined ||
       access.ownerScope.kind !== "system" ||
-      access.capability !== "material-library.maintain" ||
+      access.action !== "manage-system" ||
       !access.materialIds.includes(materialId) ||
       access.context.actorId !== command.actorRef ||
       access.context.invocation.kind !== "human" ||
@@ -1622,7 +1623,7 @@ export class PostgresKnowledgeGovernanceAdapter {
     readonly requiredDefinitionTypes: readonly string[];
     readonly requiredAt: string;
     readonly asOfRecordedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly contextRef?: ContractReferenceV1;
   }) {
     const parsed = ResolveGovernedReleasesRequestV1Schema.safeParse(input);
@@ -2206,7 +2207,7 @@ export class PostgresKnowledgeGovernanceAdapter {
             reviewAttemptId,
             revisionRef: link.revisionRef,
           },
-          "review-audit.request",
+          MODULE_BRANCH_ACTION_V1["review-audit.request-review"],
         );
         if (reviewAuthorization === undefined) {
           return {
@@ -2355,7 +2356,7 @@ export class PostgresKnowledgeGovernanceAdapter {
               revisionRef: command.payload.revisionRef,
               reviewDecisionRef: command.payload.reviewDecisionRef,
             },
-            "review-audit.read",
+            MODULE_BRANCH_ACTION_V1["review-audit.verify-knowledge-revision-approval"],
           );
       if (approvalAuthorization === undefined && !batch?.approval) {
         return {
@@ -2781,7 +2782,7 @@ export class PostgresKnowledgeGovernanceAdapter {
           revisionRef: historical.revisionRef,
           reviewDecisionRef: command.payload.reviewDecisionRef,
         },
-        "review-audit.read",
+        MODULE_BRANCH_ACTION_V1["review-audit.read"],
       );
       if (approvalAuthorization === undefined) {
         return {
@@ -3054,11 +3055,11 @@ export class PostgresKnowledgeGovernanceAdapter {
   }
 
   async #verifyAuthorization(
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     projectId: string,
     invocationId: string,
     branch: ModuleBranchV1,
-  ): Promise<AuthorizationContextV1> {
+  ): Promise<AuthorizationContextV2> {
     const decision = await this.#access.verify({
       authorizationContextRef: authorization.authorizationContextRef,
       invocationId,
@@ -3072,18 +3073,18 @@ export class PostgresKnowledgeGovernanceAdapter {
   }
 
   /**
-   * D-11：provider 缺失即关闭失败；provider 返回的上下文必须绑定请求的工程/actor 与该分支的
-   * 唯一能力，C16 再用精确 `invocationId`、`branch`、工程与空 scope 向 C06 亲自复验，
+   * D-11：provider 缺失即关闭失败；provider 返回的上下文必须绑定请求的工程/actor 且只携带
+   * 该分支声明的动作，C16 再用精确 `invocationId`、`branch`、工程与空 scope 向 C06 亲自复验，
    * 两步都通过才交给 C07，不允许用 C07 兜底或回退命令 authorization。
    */
   async #reviewAuthorization(
     request: KnowledgeGovernanceReviewAuthorizationRequestV1,
-    requiredCapability: "review-audit.request" | "review-audit.read",
-  ): Promise<AuthorizationContextV1 | undefined> {
+    requiredActions: readonly ActionV1[],
+  ): Promise<AuthorizationContextV2 | undefined> {
     const provider = this.#reviewAuthorizationProvider;
     if (provider === undefined) return undefined;
     const context = await provider.authorize(request);
-    if (!reviewContextMatches(context, request, requiredCapability)) return undefined;
+    if (!reviewContextMatches(context, request, requiredActions)) return undefined;
     const decision = await this.#access.verify({
       authorizationContextRef: context.authorizationContextRef,
       invocationId: request.invocationId,
@@ -3094,13 +3095,13 @@ export class PostgresKnowledgeGovernanceAdapter {
       requestedAt: request.requestedAt,
     });
     const verified = decision.context;
-    if (!reviewContextMatches(verified, request, requiredCapability)) return undefined;
+    if (!reviewContextMatches(verified, request, requiredActions)) return undefined;
     return verified;
   }
 
   async #prepareAssessmentConfiguration(
     command: Extract<KnowledgeGovernanceCommandV1, { kind: "submit-revision" }>,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
   ): Promise<PreparedAssessmentConfigurationV1 | undefined> {
     if (!isAssessmentConfigurationDefinitionTypeV1(command.payload.definitionType)) {
       return undefined;
@@ -3140,7 +3141,7 @@ export class PostgresKnowledgeGovernanceAdapter {
   async #assertAssessmentConfigurationMetadata(
     command: KnowledgeGovernanceCommandV1,
     revision: KnowledgeRevisionV1,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
   ): Promise<void> {
     if (!isAssessmentConfigurationDefinitionTypeV1(revision.definitionType)) return;
     const policy = this.#assessmentConfigurationPolicy;
@@ -3253,7 +3254,7 @@ export class PostgresKnowledgeGovernanceAdapter {
 
   async #prepareScoringRuleRevision(
     command: Extract<KnowledgeGovernanceCommandV1, { kind: "submit-revision" }>,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
   ): Promise<PreparedScoringRuleV1 | undefined> {
     if (!isScoringRulesDefinitionTypeV1(command.payload.definitionType)) return undefined;
     const policy = this.#scoringRulesPolicy;
@@ -3294,7 +3295,7 @@ export class PostgresKnowledgeGovernanceAdapter {
   async #assertScoringRuleMetadata(
     command: KnowledgeGovernanceCommandV1,
     revision: KnowledgeRevisionV1,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
   ): Promise<void> {
     if (!isScoringRulesDefinitionTypeV1(revision.definitionType)) return;
     const policy = this.#scoringRulesPolicy;
@@ -3323,7 +3324,7 @@ export class PostgresKnowledgeGovernanceAdapter {
         KnowledgeGovernanceCommandV1,
         { kind: "publish-approved-release" | "rollback-by-new-release" }
       >;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
       readonly atomic: AtomicCommandV1;
       readonly revision: KnowledgeRevisionV1;
       readonly releaseRef: KnowledgeReleaseRefV1;

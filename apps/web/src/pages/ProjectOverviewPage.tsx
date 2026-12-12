@@ -75,6 +75,8 @@ const SPATIAL_STATUS_LABEL: Record<string, string> = {
 };
 
 const ROLE_LABEL: Record<string, string> = {
+  "project-administrator": "项目管理员",
+  operator: "操作员",
   "system-administrator": "系统管理员",
   "project-risk-manager": "工程风险负责人",
   reviewer: "复核人",
@@ -269,7 +271,7 @@ export default function ProjectOverviewPage() {
   ];
   const memberColumns: DataTableColumn[] = [
     { key: "displayName", title: "成员", render: (row) => String(row.displayName) },
-    { key: "roles", title: "预设角色", width: 220, render: (row) => String(row.roles) },
+    { key: "role", title: "工程角色", width: 220, render: (row) => String(row.role) },
     { key: "scopes", title: "授权区段", width: 220, render: (row) => String(row.scopes) },
     { key: "status", title: "状态", width: 90, render: (row) => String(row.status) },
   ];
@@ -494,7 +496,7 @@ export default function ProjectOverviewPage() {
                       columns={memberColumns}
                       rows={items.map((member) => ({
                         displayName: member.displayName,
-                        roles: member.roles.map((role) => ROLE_LABEL[role] ?? role).join("、"),
+                        role: ROLE_LABEL[member.role] ?? member.role,
                         scopes:
                           member.spatialScopeRefs.length === 0
                             ? "工程级"

@@ -130,7 +130,7 @@ const RESULT_PURPOSE = "engineering-data.data-cleaning-result";
 const PREPARATION_BRANCH = "engineering-data.identification-preparation" as const;
 const EVIDENCE_ACCESS_BRANCH = "engineering-data.evidence-access" as const;
 const MONITORING_BRANCH = "engineering-data.monitoring-snapshot" as const;
-const FREEZE_CAPABILITY = "engineering-data.freeze" as const;
+const FREEZE_ACTION = "freeze-identification-and-assessment-input" as const;
 const MAX_MANIFEST_BYTES = 1_048_576;
 
 const tableImageLookup = (document: StructuredDocumentJsonLdV1) => {
@@ -368,14 +368,14 @@ const sameVersion = (left: VersionReference, right: VersionReference): boolean =
   left.entityId === right.entityId && left.versionId === right.versionId;
 
 /**
- * C04 工件读写只接受调用方上下文自带的能力。C06 每个上下文只签发一个 capability：冻结准备
- * 用 `engineering-data.freeze`，任务读写用 C06 为 `agent-task.start-task` 签发的
- * `agent-task.start`，因此这里不能再写死冻结能力。
+ * C04 工件读写只接受调用方上下文自带的动作。C06 每个上下文只签发一个动作：冻结准备
+ * 用「冻结识别与评估输入」，任务读写用 C06 为 `agent-task.start-task` 签发的
+ * 「发起、继续与取消助手任务」，因此这里不能再写死冻结动作。
  */
-const authorizedCapability = (
+const authorizedAction = (
   authorization: EngineeringFreezeCommandV1["authorization"],
-): EngineeringFreezeCommandV1["authorization"]["grantedCapabilities"][number] =>
-  authorization.grantedCapabilities[0]!;
+): EngineeringFreezeCommandV1["authorization"]["grantedActions"][number] =>
+  authorization.grantedActions[0]!;
 
 const artifactSortKey = (value: {
   kind: string;
@@ -433,7 +433,7 @@ const moduleError = (
       code,
       category: "authorization",
       retryable: false,
-      requiredCapability: FREEZE_CAPABILITY,
+      requiredActions: [FREEZE_ACTION],
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
       ...extras,
     };
@@ -1424,7 +1424,7 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
           actorId: input.actorId,
           requestedAt: input.requestedAt,
           purposeCode: RESULT_PURPOSE,
-          requiredCapability: authorizedCapability(authorization),
+          requiredAction: authorizedAction(authorization),
           authorization,
         }),
         MAX_MANIFEST_BYTES,
@@ -1813,7 +1813,7 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
             artifactRef: decisionArtifactRef,
             projectId: context.projectId,
             purposeCode: DECISION_PURPOSE,
-            requiredCapability: authorizedCapability(context.authorization),
+            requiredAction: authorizedAction(context.authorization),
             authorization: context.authorization,
           });
         }
@@ -2608,7 +2608,7 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
         actorId: context.actorId,
         issuedAt: context.issuedAt,
         authorization: context.authorization,
-        requiredCapability: authorizedCapability(context.authorization),
+        requiredAction: authorizedAction(context.authorization),
         artifactId: spec.artifactId,
         artifactKind: spec.artifactKind,
         purposeCode: spec.purposeCode,
@@ -2661,7 +2661,7 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
         actorId: authorization.actorId,
         requestedAt: authorization.decidedAt,
         purposeCode,
-        requiredCapability: authorizedCapability(authorization),
+        requiredAction: authorizedAction(authorization),
         authorization,
       }),
     );

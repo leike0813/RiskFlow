@@ -6,7 +6,7 @@ import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   type ModuleErrorV1,
   type ProjectRuleExecutionBasisV1,
 } from "@riskflow/contracts/ports";
@@ -459,9 +459,9 @@ describe.sequential("PostgreSQL calibration adapter", () => {
       requestId: "c29-prepare-denied",
       deviationFactRef: fact.deviationFactRef,
     });
-    const ungranted = AuthorizationContextV1Schema.parse({
+    const ungranted = AuthorizationContextV2Schema.parse({
       ...command.authorization,
-      grantedCapabilities: ["knowledge-modeling.read"],
+      grantedActions: ["assemble-applicable-rule-set"],
     });
     const readsBefore = fixture!.deviationFacts.readCalls.length;
     const result = await fixture!.calibration.prepareInput({
@@ -483,7 +483,7 @@ describe.sequential("PostgreSQL calibration adapter", () => {
       "warning-response.calculate-deviation",
       "c29-narrowing-probe",
     );
-    expect(narrowed.grantedCapabilities).toEqual(["warning-response.record"]);
+    expect(narrowed.grantedActions).toEqual(["record-execution-and-feedback"]);
     expect(narrowed.projectId).toBe(fixture!.projectId);
   });
 

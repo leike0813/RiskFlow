@@ -1,6 +1,6 @@
 // P-PJ-02 工程开通与业务上下文表单：B 详情骨架（表单形态）。
 // 数据：engineering-data.register-source-delivery 所属工程数据写通路；
-// 页面级能力位 engineering-data.write（框架层门控），提交动作同位门控。
+// 页面级所需动作 register-source-and-monitoring（框架层门控），提交动作同位门控。
 // 表单字段对齐 EngineeringContextRevisionCommandV1（kind: project）与 open-project 命令形状。
 
 import type { RouteRenderInput } from '../../app/routes';
@@ -77,8 +77,8 @@ function OpeningForm({ input }: { readonly input: RouteRenderInput }) {
       </section>
       <div className="pj-actions">
         <GatedAction
-          capability="engineering-data.write"
-          capabilities={input.capabilities}
+          requiredActions={['register-source-and-monitoring']}
+          actions={input.actions}
           label="开通工程并登记业务上下文"
           primary
         />

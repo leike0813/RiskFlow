@@ -1,5 +1,5 @@
 import type {
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   EvidenceSnapshotRefV1,
   IdentificationGroupRefV1,
   ReviewAuditPortV1,
@@ -41,7 +41,7 @@ export interface IdentificationPendingReviewReaderV1 {
   readPendingIdentificationReview(input: {
     readonly projectId: string;
     readonly reviewTaskRef: ReviewTaskRefV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly idempotencyKey: string;
     readonly invocationId: string;
     readonly requestedAt: string;

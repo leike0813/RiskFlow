@@ -1,7 +1,8 @@
 // P-PJ-03 空间区段与上下文修订：D 治理骨架。
 // 左：空间区段对象列表（业务状态筛选 chips）；右：修订表单（字段 diff + 提交说明）+ 版本列表。
-// 动作名只取 PROJECT_MANAGER_ACCESS_ACTIONS：create-spatial-scope / revise-spatial-scope。
-// 页面级能力位 engineering-data.write（框架层门控）；动作级同位门控。
+// 按钮上的动作码是 access 模块命令名：create-spatial-scope / revise-spatial-scope，
+// 不在 27 个判权动作内；动作级门控沿用 register-source-and-monitoring（见 GAP-015）。
+// 页面级所需动作 register-source-and-monitoring（框架层门控）；动作级同位门控。
 
 import { useState } from 'react';
 import type { RouteRenderInput } from '../../app/routes';
@@ -132,15 +133,15 @@ function RevisionForm({
       </div>
       <div className="pj-actions" style={{ marginTop: 'var(--space-3)' }}>
         <GatedAction
-          capability="engineering-data.write"
-          capabilities={input.capabilities}
+          requiredActions={['register-source-and-monitoring']}
+          actions={input.actions}
           label="提交区段修订"
           actionCode="revise-spatial-scope"
           primary
         />
         <GatedAction
-          capability="engineering-data.write"
-          capabilities={input.capabilities}
+          requiredActions={['register-source-and-monitoring']}
+          actions={input.actions}
           label="新建空间区段"
           actionCode="create-spatial-scope"
         />

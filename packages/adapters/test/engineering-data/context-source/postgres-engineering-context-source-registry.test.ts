@@ -14,7 +14,7 @@ import type {
   AssessmentEntryContextReadQueryV1,
   AssessmentEntryContextReadResultV1,
   AuthorizationContextRefV1,
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   ContentArtifactRefV1,
   EngineeringDataApplyResultV1,
   EngineeringDataCommandV1,
@@ -28,6 +28,7 @@ import type {
 } from "@riskflow/contracts/ports";
 import {
   RiskInputVersionRefV1Schema,
+  SourceVersionRefV1Schema,
   SpatialScopeRefV1Schema,
   StandardizedRiskRecordRefV1Schema,
   StructuredDocumentConversionCommandV1Schema,
@@ -56,14 +57,14 @@ const scopeRef = {
   reference: { entityId: "scope-1", versionId: "1" },
 };
 const authorization = {
-  schemaVersion: "1" as const,
+  schemaVersion: "2" as const,
   authorizationContextRef: {
     kind: "authorization-context" as const,
     reference: { entityId: "auth-1", versionId: "1" },
   },
   actorId: "account-1",
   projectId,
-  grantedCapabilities: ["engineering-data.write" as const],
+  grantedActions: ["register-source-and-monitoring" as const],
   spatialScopeRefs: [scopeRef],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
@@ -103,7 +104,7 @@ describe("C11 PostgreSQL context/source registry", () => {
             | "engineering-data.context-read",
           // 原件读取仍使用已有工程读能力。
           requestedSpatialScopeRefs?: readonly SpatialScopeRefV1[],
-        ): Promise<AuthorizationContextV1>;
+        ): Promise<AuthorizationContextV2>;
       }
     | undefined;
 
@@ -151,7 +152,7 @@ describe("C11 PostgreSQL context/source registry", () => {
           actorId: state.managerId,
           issuedAt: now,
           authorization,
-          requiredCapability: "engineering-data.write",
+          requiredAction: "register-source-and-monitoring",
           artifactId: `c11-${id}`,
           artifactKind: "content",
           purposeCode: "engineering-data.register-source-delivery",
@@ -215,7 +216,7 @@ describe("C11 PostgreSQL context/source registry", () => {
     owner: { readonly projectId: string; readonly managerId: string },
     artifactId: string,
     content: string,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
   ) =>
     fixture.artifactStore.put(
       ArtifactPutCommandV1Schema.parse({
@@ -226,7 +227,7 @@ describe("C11 PostgreSQL context/source registry", () => {
         actorId: owner.managerId,
         issuedAt: "2030-01-01T00:00:00.000Z",
         authorization,
-        requiredCapability: "engineering-data.write",
+        requiredAction: "register-source-and-monitoring",
         artifactId: `c11-${artifactId}`,
         artifactKind: "content",
         purposeCode: "engineering-data.register-external-risk-event",
@@ -245,7 +246,7 @@ describe("C11 PostgreSQL context/source registry", () => {
     state: NonNullable<typeof e2eState>,
     input: {
       readonly suffix: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
       readonly eventArtifactRef: ContentArtifactRefV1;
       readonly sourceVersionRef: SourceVersionRefV1;
       readonly sourceSegmentId: string;
@@ -536,7 +537,7 @@ describe("C11 PostgreSQL context/source registry", () => {
       issuedAt: "2030-01-01T00:00:00.000Z",
       authorization: {
         ...authorization,
-        grantedCapabilities: ["engineering-data.freeze" as const],
+        grantedActions: ["freeze-identification-and-assessment-input" as const],
       },
       kind: "monitoring-snapshot" as const,
       payload: {
@@ -558,7 +559,10 @@ describe("C11 PostgreSQL context/source registry", () => {
       projectId,
       actorId: "account-1",
       requestedAt: "2030-01-01T00:00:00.000Z",
-      authorization: { ...authorization, grantedCapabilities: ["engineering-data.read" as const] },
+      authorization: {
+        ...authorization,
+        grantedActions: ["read-source-content-and-originals" as const],
+      },
       kind: "source-segments" as const,
       payload: {
         sourceSegmentSetRef: {
@@ -570,6 +574,11 @@ describe("C11 PostgreSQL context/source registry", () => {
     const unownedQuery = {
       ...query,
       queryId: "monitoring-snapshot-query",
+      // 监测快照读分支声明「读工程业务事实」；未安装该分支的适配器按契约不支持收口。
+      authorization: {
+        ...query.authorization,
+        grantedActions: ["read-project-business-facts" as const],
+      },
       kind: "monitoring-snapshot" as const,
       payload: {
         monitoringSnapshotRef: {
@@ -797,7 +806,7 @@ describe("C11 PostgreSQL context/source registry", () => {
           actorId: manager.resultRef.entityId,
           issuedAt: now,
           authorization: sourceAuthorization,
-          requiredCapability: "engineering-data.write",
+          requiredAction: "register-source-and-monitoring",
           artifactId: `c11-${id}`,
           artifactKind: "content",
           purposeCode: "engineering-data.register-source-delivery",
@@ -2351,13 +2360,13 @@ describe("C11 PostgreSQL context/source registry", () => {
         | "engineering-data.evidence-access"
         | "engineering-data.source-segments" = "engineering-data.register-source-delivery",
       sourceRefs: readonly SourceVersionRefV1[] = [],
-    ): Promise<AuthorizationContextV1> => ({
+    ): Promise<AuthorizationContextV2> => ({
       ...(await state.authorize(invocationId, sourceRefs, branch)),
       actorId: forgedActorId,
     });
     const putArtifact = async (
       suffix: string,
-      authorizationContext: AuthorizationContextV1,
+      authorizationContext: AuthorizationContextV2,
       content: string,
       mediaType: string,
     ) =>
@@ -2370,7 +2379,7 @@ describe("C11 PostgreSQL context/source registry", () => {
           actorId: state.managerId,
           issuedAt: timestamp,
           authorization: authorizationContext,
-          requiredCapability: "engineering-data.write",
+          requiredAction: "register-source-and-monitoring",
           artifactId: `c11-binding-${suffix}`,
           artifactKind: "content",
           purposeCode: "engineering-data.register-source-delivery",
@@ -3409,7 +3418,7 @@ describe("C11 PostgreSQL context/source registry", () => {
         string,
         {
           kind: string;
-          error?: { code: string; category: string; requiredCapability?: string };
+          error?: { code: string; category: string; requiredActions?: readonly string[] };
         },
       ]
     > = [
@@ -3454,7 +3463,7 @@ describe("C11 PostgreSQL context/source registry", () => {
           ...segmentsQueryBase,
           authorization: {
             ...authorization,
-            grantedCapabilities: ["engineering-data.write" as const],
+            grantedActions: ["register-source-and-monitoring" as const],
           },
         }),
       ],
@@ -3523,10 +3532,17 @@ describe("C11 PostgreSQL context/source registry", () => {
       new Set(
         results.map(
           ([, result]) =>
-            `${result.error?.code}/${result.error?.category}/${result.error?.requiredCapability}`,
+            `${result.error?.code}/${result.error?.category}/${result.error?.requiredActions?.join(",")}`,
         ),
       ),
-    ).toEqual(new Set(["AUTHORIZATION_DENIED/authorization/engineering-data.read"]));
+      // 拒绝明细按各自分支声明的动作给出：完全未持有读动作时是读面动作，
+      // 分支内不可解析的目标是该分支声明的来源读动作。
+    ).toEqual(
+      new Set([
+        "AUTHORIZATION_DENIED/authorization/read-project-business-facts",
+        "AUTHORIZATION_DENIED/authorization/read-source-content-and-originals",
+      ]),
+    );
     for (const deniedQueryId of [queryId, evidenceQueryId]) {
       const deniedRows = await fixture.postgres.adminPool.query<{ count: string }>(
         "SELECT count(*)::text AS count FROM business.engineering_data_read_query_results WHERE query_result_id LIKE $1",
@@ -3846,7 +3862,7 @@ describe("C11 PostgreSQL context/source registry", () => {
           code: outside.kind === "failed" ? outside.error.code : "",
           category: outside.kind === "failed" ? outside.error.category : "",
           stageCode: outside.kind === "failed" ? outside.error.stageCode : "",
-          requiredCapability: outside.kind === "failed" ? outside.error.requiredCapability : "",
+          requiredActions: outside.kind === "failed" ? outside.error.requiredActions : [],
           retryable: false,
         },
       });
@@ -3886,16 +3902,21 @@ describe("C11 PostgreSQL context/source registry", () => {
       for (const item of result.result.items) {
         const row = byRef.get(JSON.stringify(item.riskInput));
         if (row === undefined) throw new Error("the catalog returned an unregistered event");
-        const query = await entryQuery({
-          operation: "external-event-catalog",
-          suffix: `rule-target:${item.riskInput.reference.entityId}`,
-          spatialScopeRef: eventScopeRef,
-        });
+        // 规则对象核验端口按评估下游的来源事实分支复验：调用方必须持有该分支签发的
+        // 上下文（生产由评估引擎按准备绑定另行签发），目录入口分支的上下文不适用。
+        // 来源按事件已登记版本签发；空间按 C06 入口空间签发，端口内按 entityId 归一到
+        // 获准空间后复验——事件登记的是业务空间修订，不能直接用于签发授权。
+        const targetRequestId = `c34-rule-target-read:${item.riskInput.reference.entityId}`;
         const targetRead = {
-          requestId: query.queryId,
-          idempotencyKey: query.queryId,
-          requestedAt: query.requestedAt,
-          authorization: query.authorization,
+          requestId: targetRequestId,
+          idempotencyKey: targetRequestId,
+          requestedAt: readDate,
+          authorization: await state.authorize(
+            targetRequestId,
+            SourceVersionRefV1Schema.array().parse(row.source_version_refs),
+            "engineering-data.evidence-access",
+            [state.accessRootScopeRef],
+          ),
           riskInput: item.riskInput,
         };
         expect(await fixture.registry.readExternalRiskEventScopes(targetRead)).toEqual({
@@ -4122,7 +4143,7 @@ describe("C11 PostgreSQL context/source registry", () => {
             "engineering-data.context-read",
             [input.authorizationScope ?? input.scope.access],
           );
-          expect(authorization.grantedCapabilities).toEqual(["engineering-data.read"]);
+          expect(authorization.grantedActions).toEqual(["read-project-business-facts"]);
           return fixture.registry.freezeApplicabilitySnapshot({
             commandId: input.commandId,
             idempotencyKey: input.idempotencyKey ?? input.commandId,
@@ -4189,7 +4210,7 @@ describe("C11 PostgreSQL context/source registry", () => {
           kind: "failed",
           error: {
             code: "AUTHORIZATION_DENIED",
-            requiredCapability: "engineering-data.read",
+            requiredActions: ["read-project-business-facts"],
           },
         });
 
@@ -5059,7 +5080,7 @@ describe("C11 PostgreSQL context/source registry", () => {
           actorId: manager.resultRef.entityId,
           issuedAt: now,
           authorization: sourceAuthorization,
-          requiredCapability: sourceAuthorization.grantedCapabilities[0]!,
+          requiredAction: sourceAuthorization.grantedActions[0]!,
           artifactId: "c25-basis-source",
           artifactKind: "content",
           purposeCode: "engineering-data.register-source-delivery",
@@ -5082,7 +5103,7 @@ describe("C11 PostgreSQL context/source registry", () => {
           actorId: manager.resultRef.entityId,
           issuedAt: now,
           authorization: sourceAuthorization,
-          requiredCapability: sourceAuthorization.grantedCapabilities[0]!,
+          requiredAction: sourceAuthorization.grantedActions[0]!,
           artifactId: "c25-basis-source-metadata",
           artifactKind: "content",
           purposeCode: "engineering-data.register-source-delivery",
@@ -5154,7 +5175,7 @@ describe("C11 PostgreSQL context/source registry", () => {
       },
     ) => ({
       readRiskInputFacts: async (input: {
-        readonly authorization: AuthorizationContextV1;
+        readonly authorization: AuthorizationContextV2;
         readonly riskInput: {
           readonly kind: string;
           readonly reference: { readonly entityId: string; readonly versionId: string };
@@ -5851,7 +5872,7 @@ describe("C11 PostgreSQL context/source registry", () => {
               actorId: state.managerId,
               issuedAt: now,
               authorization,
-              requiredCapability: "engineering-data.write",
+              requiredAction: "register-source-and-monitoring",
               artifactId: `ip04-${artifactId}`,
               artifactKind: "content",
               purposeCode: "engineering-data.register-source-delivery",
@@ -6179,7 +6200,7 @@ describe("C11 PostgreSQL context/source registry", () => {
           authorizationContextRef: management.authorizationContextRef,
           membershipId: "source-owner",
           accountId: "c25-admin-account",
-          roles: ["business-viewer"],
+          role: "operator",
           spatialScopeRefs: [state.accessRootScopeRef],
           status: "active",
         });

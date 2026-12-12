@@ -146,9 +146,9 @@ function RuleFactTaskActions({
           scope={scope}
           availability={availabilityFromBusiness(
             partial && !text.trim() ? "business-unavailable" : availability,
-            { kind: "business", capability: "agent-task.resume" },
+            { kind: "business", actions: ["manage-assistant-task"] },
           )}
-          requiredPermission={{ kind: "business", capability: "agent-task.resume" }}
+          requiredPermission={{ kind: "business", actions: ["manage-assistant-task"] }}
           intentRevision={JSON.stringify([taskRef, current.summary.taskVersion, wait, text])}
           createPlan={() => {
             if (!scope || scope.kind !== "project") throw clientError("CONTRACT_INVALID");
@@ -317,10 +317,10 @@ export function RuleFactRunContinuation({
           <ConfirmButton<PreparedCommandV1>
             label="接纳事实并继续"
             scope={scope}
-            requiredPermission={{ kind: "business", capability: "workflow.resume" }}
+            requiredPermission={{ kind: "business", actions: ["manage-assistant-task"] }}
             availability={availabilityFromBusiness(selection.availability, {
               kind: "business",
-              capability: "workflow.resume",
+              actions: ["manage-assistant-task"],
             })}
             intentRevision={`${selection.version}:${selection.factRef.reference.versionId}`}
             createPlan={() => {

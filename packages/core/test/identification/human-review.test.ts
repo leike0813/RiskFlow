@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
   ModuleErrorV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type IdentificationCandidateSetRefV1,
   type IdentificationGroupRefV1,
   type ReviewDecisionCommandV1,
@@ -100,12 +100,17 @@ const reviewDecisionRef = {
   reference: versionRef("review-decision-1"),
 };
 
-const authorization = (): AuthorizationContextV1 => ({
-  schemaVersion: "1",
+const authorization = (): AuthorizationContextV2 => ({
+  schemaVersion: "2",
   authorizationContextRef,
   actorId: ACTOR,
   projectId: PROJECT,
-  grantedCapabilities: ["review-audit.decide"],
+  grantedActions: [
+    "accept-identification-results",
+    "accept-or-revise-scoring",
+    "adopt-and-close-response",
+    "approve-calibration",
+  ],
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: versionRef("access-policy"),
@@ -322,7 +327,12 @@ describe("C23 单项复核决定", () => {
     expect(error?.code).toBe(code);
     expect(harness.calls.decisions).toBe(0);
     if (code === "AUTHORIZATION_DENIED") {
-      expect(error?.requiredCapability).toBe("review-audit.decide");
+      expect(error?.requiredActions).toEqual([
+        "accept-identification-results",
+        "accept-or-revise-scoring",
+        "adopt-and-close-response",
+        "approve-calibration",
+      ]);
     }
     if (code === "STALE_VERSION") {
       expect(error?.targetRef).toEqual(reviewTaskRef);

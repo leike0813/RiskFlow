@@ -1,5 +1,5 @@
 // P-PJ-06 资料登记表单：B 详情骨架（表单形态）。
-// 数据：engineering-data.register-source-delivery；页面级能力位 engineering-data.write（框架层门控）。
+// 数据：engineering-data.register-source-delivery；页面级所需动作 register-source-and-monitoring（框架层门控）。
 // 表单字段对齐 RegisterSourceDeliveryPayloadV1 与 SourceDeliveryMetadataEnvelopeV1。
 
 import { useState } from 'react';
@@ -139,8 +139,8 @@ function RegisterForm({ input }: { readonly input: RouteRenderInput }) {
       </section>
       <div className="pj-actions">
         <GatedAction
-          capability="engineering-data.write"
-          capabilities={input.capabilities}
+          requiredActions={['register-source-and-monitoring']}
+          actions={input.actions}
           label="提交登记"
           primary
         />

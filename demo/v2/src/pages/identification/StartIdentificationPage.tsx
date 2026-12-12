@@ -1,7 +1,7 @@
 // P-RI-02 启动识别向导（B 详情骨架）。
 // 骨架：B 详情（标题区 + 字段分组卡 + 底部业务事件时间线）。
-// 数据 branch：risk-identification.plan；页面级能力位：risk-identification.run（框架层门控）。
-// 动作级：「提交并启动识别」需 risk-identification.run。
+// 数据 branch：risk-identification.plan；页面级所需动作：start-identification（框架层门控）。
+// 动作级：「提交并启动识别」需 start-identification。
 // 七态：非 ready 态由 PageFrame 承载；向导始终有可用识别范围，empty 态给提示文案。
 
 import type { RouteRenderInput } from '../../app/routes';
@@ -105,8 +105,8 @@ export function StartIdentificationPage({ input }: { readonly input: RouteRender
 
           <div className="ri-form-footer">
             <CapabilityAction
-              capabilities={input.capabilities}
-              capability="risk-identification.run"
+              actions={input.actions}
+              requiredActions={['start-identification']}
               href={LINKS.identificationRun('RUN-20260827-001')}
             >
               提交并启动识别

@@ -17,9 +17,9 @@ import {
   type IdentificationKnowledgeValidationPolicyV1,
 } from "@riskflow/core/identification-knowledge";
 import {
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   KnowledgeResolutionResultV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type EngineeringDataQueryV1,
 } from "@riskflow/contracts/ports";
 import { IdentificationPreparationSnapshotV1Schema } from "@riskflow/contracts/workflows";
@@ -37,7 +37,7 @@ const PROJECT_ID = "project-c17-composition";
 const ACTOR_ID = "account-c17-author";
 const SESSION_TOKEN = "c17-author-session-token";
 const EVIDENCE_ACCESS_BRANCH = "engineering-data.evidence-access";
-const EVIDENCE_ACCESS_CAPABILITY = "engineering-data.read" as const;
+const EVIDENCE_ACCESS_ACTION = "read-source-content-and-originals" as const;
 
 const ref = (entityId: string, versionId = "1"): VersionReference => ({ entityId, versionId });
 
@@ -151,17 +151,17 @@ const unusedEntryPoint = async (): Promise<never> => {
   throw new Error("the C17 composition test does not use this C06 entry point");
 };
 
-const issuedContext = (request: AuthorizationRequestV1): AuthorizationContextV1 => {
+const issuedContext = (request: AuthorizationRequestV1): AuthorizationContextV2 => {
   const parent = "parentContext" in request ? request.parentContext : undefined;
   return {
-    schemaVersion: "1",
+    schemaVersion: "2",
     authorizationContextRef: {
       kind: "authorization-context",
       reference: ref(`context:${request.invocationId}`),
     },
     actorId: parent?.actorId ?? ACTOR_ID,
     projectId: request.projectId,
-    grantedCapabilities: [MODULE_BRANCH_CAPABILITY_V1[request.branch]],
+    grantedActions: [...MODULE_BRANCH_ACTION_V1[request.branch]],
     spatialScopeRefs: [...(request.requestedSpatialScopeRefs ?? [])],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: ACCESS_POLICY_REF_V1,
@@ -182,7 +182,7 @@ const accessDenial = (): AccessServiceError =>
         reference: ref("access-authorization_denied", "v1"),
       },
       contextRefs: [],
-      requiredCapability: EVIDENCE_ACCESS_CAPABILITY,
+      requiredActions: [EVIDENCE_ACCESS_ACTION],
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
     }),
   );
@@ -205,7 +205,7 @@ const startHarness = (behavior: {
   ) =>
     | IdentificationKnowledgeAuthorizationSourceV1
     | Promise<IdentificationKnowledgeAuthorizationSourceV1>;
-  readonly authorize: (request: AuthorizationRequestV1) => AuthorizationContextV1;
+  readonly authorize: (request: AuthorizationRequestV1) => AuthorizationContextV2;
   readonly preparationReadResult?: { readonly kind: "error"; readonly error: unknown } | undefined;
   readonly manifest?: typeof manifest;
   /** IP-11：C19 assessment-basis delegate 替身；省略时注入不会被调用的哨兵。 */
@@ -216,7 +216,7 @@ const startHarness = (behavior: {
   >;
   readonly verify?: (
     request: Parameters<LocalIdentityAccessV1["verify"]>[0],
-  ) => AuthorizationContextV1;
+  ) => AuthorizationContextV2;
 }): CompositionHarnessV1 => {
   const authorizeRequests: AuthorizationRequestV1[] = [];
   const verifyRequests: Parameters<LocalIdentityAccessV1["verify"]>[0][] = [];
@@ -224,7 +224,7 @@ const startHarness = (behavior: {
   const engineeringDataCalls: string[] = [];
   const artifactReads: string[] = [];
   const governedReleaseReads: string[] = [];
-  let issued: AuthorizationContextV1 | undefined;
+  let issued: AuthorizationContextV2 | undefined;
   const access = {
     ...(Object.fromEntries(
       ["administerIdentity", "administerProject", "login", "changePassword", "logout"].map(
@@ -363,15 +363,15 @@ const humanSource = (): IdentificationKnowledgeAuthorizationSourceV1 => ({
 });
 
 /** 调用方提交解析命令时自带的 C06 上下文；能力必须匹配 identification-basis 分支。 */
-const commandAuthorization = (commandId: string): AuthorizationContextV1 => ({
-  schemaVersion: "1",
+const commandAuthorization = (commandId: string): AuthorizationContextV2 => ({
+  schemaVersion: "2",
   authorizationContextRef: {
     kind: "authorization-context",
     reference: ref(`context:${commandId}`),
   },
   actorId: ACTOR_ID,
   projectId: PROJECT_ID,
-  grantedCapabilities: ["knowledge-modeling.read"],
+  grantedActions: ["assemble-applicable-rule-set"],
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: ACCESS_POLICY_REF_V1,
@@ -412,14 +412,14 @@ const identificationTask = {
     incrementSchemaRef: policy.agent.incrementSchemaRef,
     validationPolicyRef: policy.agent.validationPolicyRef,
     authorization: {
-      schemaVersion: "1",
+      schemaVersion: "2",
       authorizationContextRef: {
         kind: "authorization-context",
         reference: ref("context:start-task"),
       },
       actorId: ACTOR_ID,
       projectId: PROJECT_ID,
-      grantedCapabilities: ["agent-task.start"],
+      grantedActions: ["manage-assistant-task"],
       spatialScopeRefs: [],
       sourceAccessGrantRefs: [],
       authorizationPolicyRef: ref("access-policy", "v1"),
@@ -434,7 +434,7 @@ const identificationTask = {
       },
       actorId: ACTOR_ID,
       projectId: PROJECT_ID,
-      grantedCapabilities: ["agent-task.start"],
+      grantedActions: ["manage-assistant-task"],
       spatialScopeRefs: [],
       sourceAccessGrantRefs: [],
       authorizationPolicyRef: ref("access-policy", "v1"),
@@ -583,12 +583,12 @@ describe("C17 worker identification knowledge composition root", () => {
       verify: (request) => ({
         ...commandAuthorization(request.invocationId),
         authorizationContextRef: request.authorizationContextRef,
-        grantedCapabilities: [MODULE_BRANCH_CAPABILITY_V1[request.branch]],
+        grantedActions: [...MODULE_BRANCH_ACTION_V1[request.branch]],
       }),
     });
     const authorization = {
       ...commandAuthorization("c17-governed-releases"),
-      grantedCapabilities: [MODULE_BRANCH_CAPABILITY_V1["knowledge-modeling.assessment-basis"]],
+      grantedActions: ["assemble-applicable-rule-set"],
     };
 
     const result = await harness.composition.governedReleases.resolveGovernedReleases({
@@ -622,7 +622,7 @@ describe("C17 worker identification knowledge composition root", () => {
     });
     const authorization = {
       ...commandAuthorization("c17-governed-releases-denied"),
-      grantedCapabilities: [MODULE_BRANCH_CAPABILITY_V1["knowledge-modeling.assessment-basis"]],
+      grantedActions: ["assemble-applicable-rule-set"],
     };
 
     const result = await harness.composition.governedReleases.resolveGovernedReleases({
@@ -897,9 +897,9 @@ describe("C17 worker identification knowledge composition root", () => {
       kind: "knowledge-release" as const,
       reference: ref("release:process-model"),
     };
-    const parentContext: AuthorizationContextV1 = {
+    const parentContext: AuthorizationContextV2 = {
       ...commandAuthorization("agent-parent"),
-      grantedCapabilities: ["knowledge-modeling.read"],
+      grantedActions: ["read-project-business-facts"],
       invocation: {
         kind: "agent-task",
         agentTaskRef: identificationTask.envelope.agentTaskRef,
@@ -921,7 +921,7 @@ describe("C17 worker identification knowledge composition root", () => {
       }),
       authorize: (request) => ({
         ...issuedContext(request),
-        grantedCapabilities: [MODULE_BRANCH_CAPABILITY_V1[request.branch]],
+        grantedActions: [...MODULE_BRANCH_ACTION_V1[request.branch]],
       }),
     });
     const [sliceTool, baselineTool] = harness.composition.adapter.createTaskDefinition().tools;

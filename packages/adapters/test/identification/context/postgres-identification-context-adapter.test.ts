@@ -31,11 +31,11 @@ import {
   type HybridRetrievalResultPayloadV1,
 } from "@riskflow/core/retrieval";
 import {
-  AuthorizationContextV1Schema,
-  type AuthorizationContextV1,
+  AuthorizationContextV2Schema,
+  type AuthorizationContextV2,
   type KnowledgeQueryResultRefV1,
-  type ModuleCapabilityV1,
 } from "@riskflow/contracts/ports";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 
 import { createFilesystemArtifactStore } from "../../../src/artifacts/filesystem-artifact-store.js";
 import { PostgresArtifactRegistry } from "../../../src/artifacts/postgres-artifact-registry.js";
@@ -353,15 +353,17 @@ const hybridAuthorization = (
   overrides: {
     readonly projectId?: string;
     readonly actorId?: string;
-    readonly capabilities?: readonly ModuleCapabilityV1[];
+    readonly actions?: readonly ActionV1[];
   } = {},
-): AuthorizationContextV1 =>
-  AuthorizationContextV1Schema.parse({
-    schemaVersion: "1",
+): AuthorizationContextV2 =>
+  AuthorizationContextV2Schema.parse({
+    schemaVersion: "2",
     authorizationContextRef: refOf("authorization-context", "authorization-hybrid"),
     actorId: overrides.actorId ?? ACTOR_ID,
     projectId: overrides.projectId ?? PROJECT_ID,
-    grantedCapabilities: [...(overrides.capabilities ?? ["knowledge-modeling.retrieve"])],
+    grantedActions: [
+      ...(overrides.actions ?? ["start-identification", "read-project-business-facts"]),
+    ],
     spatialScopeRefs: [],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: plainRef("authorization-policy"),
@@ -429,7 +431,7 @@ const putHybridResultArtifact = async (
       actorId: ACTOR_ID,
       issuedAt: TIMESTAMP,
       authorization: hybridAuthorization(),
-      requiredCapability: "knowledge-modeling.retrieve",
+      requiredAction: "start-identification",
       artifactId: `hybrid-retrieval-result-${input.queryId}`,
       artifactKind: "content",
       purposeCode: HYBRID_PURPOSE_CODE,
@@ -685,7 +687,7 @@ describe("PostgreSQL identification context result registry", () => {
         queryId: "query-hybrid",
         actorId: ACTOR_ID,
         requestedAt: TIMESTAMP,
-        authorization: hybridAuthorization({ capabilities: ["engineering-data.read"] }),
+        authorization: hybridAuthorization({ actions: ["read-project-business-facts"] }),
       }),
     ).toEqual({
       kind: "failed",

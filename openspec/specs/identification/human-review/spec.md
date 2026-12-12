@@ -7,7 +7,7 @@
 
 ### Requirement: 识别复核只能作用于精确待处理任务和冻结目标
 
-系统 SHALL 只接受同一工程中状态为 `pending`、`reviewType=identification-group` 且任务、目标实体、目标版本和等待运行均精确匹配的复核操作。每次操作 SHALL 使用任务冻结的验证快照、证据快照和复核策略，并在读取目标正文前重新验证 `review-audit.decide-review` 授权；已决定、已替代、错工程、错目标或错版本任务不得被复用或自动改指向当前版本。（RI-S61～RI-S64）
+系统 SHALL 只接受同一工程中状态为 `pending`、`reviewType=identification-group` 且任务、目标实体、目标版本和等待运行均精确匹配的复核操作。每次操作 SHALL 使用任务冻结的验证快照、证据快照和复核策略，并在读取目标正文前重新验证 `review-audit.decide-review` 分支所属审批动作的授权；已决定、已替代、错工程、错目标或错版本任务不得被复用或自动改指向当前版本。（RI-S61～RI-S64）
 
 #### Scenario: 精确待处理分组进入复核
 

@@ -5,11 +5,12 @@ import { sql, type Kysely, type SqlBool } from "kysely";
 import {
   ACCESS_POLICY_REF_V1,
   AccessServiceError,
+  grantsBranchActions,
   type LocalIdentityAccessV1,
 } from "@riskflow/core/access";
 import type { JsonValue } from "@riskflow/core/persistence";
 import {
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   KnowledgeDefinitionTypeV1Schema,
   ModuleErrorV1Schema,
   ReviewQueueReadQueryV1Schema,
@@ -21,7 +22,7 @@ import {
   searchSourceResumeV1,
   RiskDashboardTimestampV1Schema,
   searchSummaryV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ModuleErrorV1,
   type ReviewQueueReadPortV1,
   type ReviewQueueReadQueryV1,
@@ -40,7 +41,6 @@ import type { PostgresDatabase } from "../postgres/types.js";
 
 const REVIEW_TASKS_TABLE = "business.review_tasks";
 const STAGE_CODE_V1 = "review-audit.queue-read";
-const CAPABILITY_V1 = "review-audit.read";
 const BRANCH_V1 = "review-audit.queue-read";
 const DEFAULT_PAGE_SIZE_V1 = 50;
 /** 仪表盘复核分组上限：复核类型是闭合枚举，超出即为登记事实异常。 */
@@ -77,7 +77,7 @@ interface ReviewQueueReadAuthorizationRequestV1 {
   readonly queryId: string;
   readonly projectId: string;
   readonly actorId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
 }
 
 const asIso = (value: TimestampColumn): string =>
@@ -122,7 +122,7 @@ const readError = (value: {
       code: value.code,
       category: "authorization",
       retryable: false,
-      requiredCapability: MODULE_BRANCH_CAPABILITY_V1[BRANCH_V1],
+      requiredActions: [...MODULE_BRANCH_ACTION_V1[BRANCH_V1]],
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
     });
   }
@@ -164,7 +164,7 @@ const deniedError = (): AccessServiceError =>
     },
     contextRefs: [],
     retryable: false,
-    requiredCapability: MODULE_BRANCH_CAPABILITY_V1[BRANCH_V1],
+    requiredActions: [...MODULE_BRANCH_ACTION_V1[BRANCH_V1]],
     authorizationPolicyRef: ACCESS_POLICY_REF_V1,
   });
 
@@ -232,8 +232,8 @@ const readRequestDenied = (value: unknown): boolean => {
   ) {
     return true;
   }
-  const capabilities = context.grantedCapabilities;
-  return Array.isArray(capabilities) && !capabilities.includes(CAPABILITY_V1);
+  const grantedActions = context.grantedActions;
+  return Array.isArray(grantedActions) && !grantsBranchActions(grantedActions, BRANCH_V1);
 };
 
 export interface PostgresReviewQueueReadAdapterOptionsV1 {
@@ -296,11 +296,11 @@ export class PostgresReviewQueueReadAdapter implements ReviewQueueReadPortV1 {
   }
 
   /** 当前授权复验（C32 目录读同形）：冻结上下文不替代当前收窄上下文；任何不符按拒绝收口。 */
-  async #verify(request: ReviewQueueReadAuthorizationRequestV1): Promise<AuthorizationContextV1> {
+  async #verify(request: ReviewQueueReadAuthorizationRequestV1): Promise<AuthorizationContextV2> {
     if (
       request.projectId !== request.authorization.projectId ||
       request.actorId !== request.authorization.actorId ||
-      !request.authorization.grantedCapabilities.includes(CAPABILITY_V1)
+      !grantsBranchActions(request.authorization.grantedActions, BRANCH_V1)
     ) {
       throw deniedError();
     }
@@ -317,7 +317,7 @@ export class PostgresReviewQueueReadAdapter implements ReviewQueueReadPortV1 {
       decision.redacted ||
       decision.context.actorId !== request.actorId ||
       decision.context.projectId !== request.projectId ||
-      !decision.context.grantedCapabilities.includes(CAPABILITY_V1)
+      !grantsBranchActions(decision.context.grantedActions, BRANCH_V1)
     ) {
       throw deniedError();
     }
@@ -416,11 +416,11 @@ export class PostgresReviewQueueReadAdapter implements ReviewQueueReadPortV1 {
   /** 当前授权复验：按复核队列分支重新判定当前权限。 */
   async #verifyDashboard(
     request: RiskDashboardReviewsSourceRequestV1,
-  ): Promise<AuthorizationContextV1> {
+  ): Promise<AuthorizationContextV2> {
     if (
       request.projectId !== request.authorization.projectId ||
       request.actorId !== request.authorization.actorId ||
-      !request.authorization.grantedCapabilities.includes(CAPABILITY_V1)
+      !grantsBranchActions(request.authorization.grantedActions, BRANCH_V1)
     ) {
       throw deniedError();
     }
@@ -437,7 +437,7 @@ export class PostgresReviewQueueReadAdapter implements ReviewQueueReadPortV1 {
       decision.redacted ||
       decision.context.projectId !== request.projectId ||
       decision.context.actorId !== request.actorId ||
-      !decision.context.grantedCapabilities.includes(CAPABILITY_V1)
+      !grantsBranchActions(decision.context.grantedActions, BRANCH_V1)
     ) {
       throw deniedError();
     }

@@ -16,6 +16,7 @@ import { ConfirmButton, useProjectConfirmationScope } from "../components/Confir
 import { clientError, prepareCommand, sendPreparedCommand, unwrapQueryResult } from "../api/client";
 import { asContractReference } from "../api/operations";
 import type { CommandConfirmationScopeV1 } from "../shared/confirmation.js";
+import { permissionLabel, requiredActionsForBranch } from "../shared/actions";
 import type {
   ActionAvailabilityView,
   AgentBudgetView,
@@ -423,10 +424,11 @@ export function AgentActionAvailabilityList({
         return (
           <li key={branch} className="ag-availability-row" data-action-branch={branch}>
             <span className="ag-availability-name">{AGENT_BRANCH_LABELS[branch] ?? branch}</span>
-            <AvailabilityBadge availability={availability} />
-            {reasonCode !== undefined && (
-              <span className="mono ag-availability-reason">{reasonCode}</span>
-            )}
+            <AvailabilityBadge
+              availability={availability}
+              branch={branch}
+              reasonCode={reasonCode}
+            />
           </li>
         );
       })}
@@ -436,17 +438,34 @@ export function AgentActionAvailabilityList({
 
 function AvailabilityBadge({
   availability,
+  branch,
+  reasonCode,
 }: {
   readonly availability: AgentActionAvailability | string | null;
+  readonly branch: string;
+  readonly reasonCode?: string | undefined;
 }) {
   if (availability === null) {
     return <span className="ag-chip ag-chip--status">服务端未报告业务不可用</span>;
   }
   if (availability === "hidden") return null;
   if (availability === "allowed") return <span className="ag-chip ag-chip--pass">业务可执行</span>;
-  if (availability === "denied") return <span className="ag-chip ag-chip--fail">无权限</span>;
+  if (availability === "denied") {
+    const requiredActions = requiredActionsForBranch(branch);
+    return (
+      <span className="ag-chip ag-chip--fail">
+        {requiredActions.length === 0
+          ? "无权限"
+          : `无权限，需要动作：${permissionLabel({ kind: "business", actions: requiredActions })}`}
+      </span>
+    );
+  }
   if (availability === "business-unavailable")
-    return <span className="ag-chip ag-chip--fail">业务不可用</span>;
+    return (
+      <span className="ag-chip ag-chip--fail">
+        {reasonCode === undefined ? "业务不可用" : `业务不可用：${reasonCode}`}
+      </span>
+    );
   return <span className="ag-chip ag-chip--status">{availability}</span>;
 }
 
@@ -496,7 +515,7 @@ export function AgentLaunchPanel({
       <ConfirmButton
         label="启动交互任务"
         availability={{ kind: "allowed" }}
-        requiredPermission={{ kind: "business", capability: "agent-task.start" }}
+        requiredPermission={{ kind: "business", actions: ["manage-assistant-task"] }}
         scope={scope}
         intentRevision={`${projectId}|${taskRef.reference.entityId}|${taskRef.reference.versionId}`}
         createPlan={() => {

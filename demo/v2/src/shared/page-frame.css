@@ -35,7 +35,7 @@
   border-radius: var(--radius-md);
 }
 
-/* forbidden：整页置灰，仅保留所需能力提示 */
+/* forbidden：整页置灰，仅保留所需动作提示 */
 .page-frame[data-page-state='forbidden'] {
   opacity: 0.62;
 }

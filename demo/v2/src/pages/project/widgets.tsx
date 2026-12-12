@@ -1,8 +1,9 @@
-// 工程域页面共享件：版本引用文本、动作级能力门控按钮、字段网格、
+// 工程域页面共享件：版本引用文本、动作级门控按钮、字段网格、
 // 状态徽标、业务事件时间线、A 骨架上下文副标题与筛选 chips。
 
 import type { ReactNode } from 'react';
-import { capabilityStateFor } from '../../app/capabilities';
+import { actionStateFor } from '../../app/actions';
+import type { Action } from '../../app/contract-mirror';
 import type { VersionedEntityRef } from '../../content/project';
 import './project.css';
 
@@ -26,25 +27,26 @@ export function VersionedRefText({
 }
 
 /**
- * 动作级能力门控：allowed 可点；denied 置灰 + aria-disabled + 视觉隐藏原因；
- * unknown 显示「权限检查中」。动作所需能力位由调用方按 branch→能力位映射给出。
+ * 动作级门控：allowed 可点；denied 置灰 + aria-disabled + 视觉隐藏原因；
+ * unknown 显示「权限检查中」。所需动作由调用方给出（branch → 动作映射），
+ * 必须全部持有才放行。
  */
 export function GatedAction({
-  capability,
-  capabilities,
+  requiredActions,
+  actions,
   label,
   actionCode,
   href,
   primary = false,
 }: {
-  readonly capability: string;
-  readonly capabilities: ReadonlySet<string> | null;
+  readonly requiredActions: readonly Action[];
+  readonly actions: ReadonlySet<Action> | null;
   readonly label: string;
   readonly actionCode?: string;
   readonly href?: string;
   readonly primary?: boolean;
 }) {
-  const state = capabilityStateFor(capability, capabilities);
+  const state = actionStateFor(requiredActions, actions);
   const className = `pj-btn${primary ? ' pj-btn-primary' : ''}`;
   if (state === 'allowed' && href !== undefined) {
     return (
@@ -74,7 +76,7 @@ export function GatedAction({
       </button>
       {actionCode === undefined ? null : <code className="pj-action-code">{actionCode}</code>}
       <span id={reasonId} className="visually-hidden">
-        {state === 'unknown' ? '权限检查中' : `需要能力 ${capability}`}
+        {state === 'unknown' ? '权限检查中' : `需要动作 ${requiredActions.join('、')}`}
       </span>
     </span>
   );

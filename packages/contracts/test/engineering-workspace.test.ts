@@ -11,9 +11,13 @@ import {
   ProjectWorkspaceAccessCommandRequestV1Schema,
   ProjectWorkspaceAccessReadPayloadV1Schema,
   ProjectWorkspaceAccessReadSuccessV1Schema,
-  RoleSetV1Schema,
+  MemberRoleV1Schema,
 } from "../src/engineering-workspace/index.js";
-import { PresetRoleV1Schema, SourceVisibilityV1Schema } from "../src/vocabulary/index.js";
+import {
+  PresetRoleV1Schema,
+  ProjectRoleV1Schema,
+  SourceVisibilityV1Schema,
+} from "../src/vocabulary/index.js";
 
 const projectRevisionRef = {
   kind: "project-revision" as const,
@@ -290,7 +294,7 @@ describe("工程访问维护载荷", () => {
         expectedVersion: { entityId: "membership-1", versionId: "1" },
         membershipId: "membership-1",
         accountId: "account-1",
-        roles: ["reviewer"],
+        role: "operator",
         spatialScopeRefs: [spatialScopeRef],
         status: "active",
       }).success,
@@ -373,8 +377,11 @@ describe("访问域词汇单一来源", () => {
       "business-viewer",
     ]);
     expect(SourceVisibilityV1Schema.options).toEqual(["project-shared", "restricted"]);
-    expect(RoleSetV1Schema.safeParse(["reviewer", "reviewer"]).success).toBe(false);
-    expect(RoleSetV1Schema.safeParse(["reviewer"]).success).toBe(true);
+    // 工程角色单一取值：只接受两个当前角色名，历史角色名只用于解析存量修订。
+    expect(ProjectRoleV1Schema.options).toEqual(["project-administrator", "operator"]);
+    expect(MemberRoleV1Schema.safeParse("operator").success).toBe(true);
+    expect(MemberRoleV1Schema.safeParse("reviewer").success).toBe(true);
+    expect(MemberRoleV1Schema.safeParse("db-admin").success).toBe(false);
   });
 
   it("管理回执形状保持稳定", () => {

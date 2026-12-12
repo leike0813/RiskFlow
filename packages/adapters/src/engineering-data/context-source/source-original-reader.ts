@@ -10,7 +10,7 @@ import {
   type SourceOriginalQueryV1,
   type SourceOriginalReadPortV1,
   type ContentArtifactRefV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
 } from "@riskflow/contracts/ports";
 import type { LocalIdentityAccessV1 } from "@riskflow/core/access";
 import {
@@ -78,7 +78,7 @@ export class SourceOriginalReaderV1 implements SourceOriginalReadPortV1 {
   ): Promise<{
     info: SourceOriginalInfoV1;
     artifactRef: ContentArtifactRefV1;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     purposeCode: string;
   }> {
     const q = SourceOriginalQueryV1Schema.parse(query);
@@ -129,7 +129,7 @@ export class SourceOriginalReaderV1 implements SourceOriginalReadPortV1 {
         actorId: q.actorId,
         requestedAt: q.requestedAt,
         purposeCode: metadataManifest.purposeCode,
-        requiredCapability: "engineering-data.read",
+        requiredAction: "read-source-content-and-originals",
         authorization,
       }),
     );
@@ -279,7 +279,7 @@ export class SourceOriginalReaderV1 implements SourceOriginalReadPortV1 {
             actorId: query.actorId,
             requestedAt: query.requestedAt,
             purposeCode: prepared.purposeCode,
-            requiredCapability: "engineering-data.read",
+            requiredAction: "read-source-content-and-originals",
             authorization: prepared.authorization,
           }),
         );

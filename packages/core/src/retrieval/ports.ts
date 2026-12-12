@@ -1,6 +1,6 @@
 import type {
   AuthorizationContextRefV1,
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   ContractReferenceV1,
   KnowledgeQueryResultRefV1,
   KnowledgeReleaseRefV1,
@@ -251,7 +251,7 @@ export interface PublishedMaterialRetrievalSourceReaderV2 {
       readonly source: import("./schema.js").RetrievalMemberSourceV2;
       readonly text: string;
     }[];
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly materialAccessDecisions: readonly MaterialAccessDecisionV1[];
     readonly parentArtifactRefs: readonly ArtifactRefV1[];
   }>;
@@ -282,7 +282,7 @@ export interface HybridRetrievalInputReaderV1 {
     readonly queryId: string;
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly invocationId?: string;
   }): Promise<
     | {

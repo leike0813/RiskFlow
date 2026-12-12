@@ -72,11 +72,11 @@ const versionRef = (kind, entityId) => ({
   reference: { entityId, versionId: "1" },
 });
 const conversionAuthorization = () => ({
-  schemaVersion: "1",
+  schemaVersion: "2",
   authorizationContextRef: versionRef("authorization-context", "authorization-context-1"),
   actorId: "account-admin",
   projectId: "project-rail-01",
-  grantedCapabilities: ["engineering-data.write"],
+  grantedActions: ["register-source-and-monitoring"],
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: { entityId: "authorization-policy", versionId: "1" },

@@ -443,7 +443,7 @@ export const createDeploymentGovernedRuleRuntimeV2 = ({
           actorId: input.actorId,
           issuedAt: input.requestedAt,
           authorization,
-          requiredCapability: "knowledge-modeling.read",
+          requiredAction: "read-project-business-facts",
           artifactKind: "content",
           purposeCode: PROJECT_RULE_RUNTIME_SUPPLEMENT_PURPOSE_V1,
           mediaType: "application/json",
@@ -725,7 +725,7 @@ export const createDeploymentGovernedIdentificationInputV2 = ({
             actorId: input.actorId,
             issuedAt: input.requestedAt,
             authorization: ruleAuthorization,
-            requiredCapability: "knowledge-modeling.read",
+            requiredAction: "read-project-business-facts",
             artifactKind: "content",
             purposeCode: "knowledge-modeling.project-rule-required-manifest",
             mediaType: "application/json",
@@ -1130,7 +1130,7 @@ export const createDeploymentAcceptanceRoutesV1 = ({
         authorization === undefined ||
         authorization.projectId !== input.projectId ||
         authorization.actorId !== input.actorId ||
-        !authorization.grantedCapabilities.includes("risk-identification.read")
+        !authorization.grantedActions.includes("read-project-business-facts")
       ) {
         return undefined;
       }
@@ -1413,7 +1413,7 @@ export const createDeploymentIdentificationV1 = (options) => {
                 await access.authorizeMaterialBusinessAction({
                   principal: { actorId: original.context.actorId },
                   ownerScope: { kind: "system" },
-                  capability: "material-library.read",
+                  action: "read-source-content-and-originals",
                   materialIds: [publication.materialId],
                   invocationId: eventId,
                 })
@@ -1484,7 +1484,7 @@ export const createDeploymentIdentificationV1 = (options) => {
               const decision = await access.authorizeBusinessAction({
                 actorId: authorization.actorId,
                 projectId: authorization.projectId,
-                capability: "knowledge-modeling.read",
+                actions: ["read-project-business-facts"],
                 branch: "knowledge-modeling.governance-read",
                 invocationId: requestId,
                 requestedSpatialScopeRefs: authorization.spatialScopeRefs,
@@ -1508,7 +1508,7 @@ export const createDeploymentIdentificationV1 = (options) => {
               const decision = await access.authorizeBusinessAction({
                 actorId: authorization.actorId,
                 projectId: authorization.projectId,
-                capability: "knowledge-modeling.read",
+                actions: ["read-project-business-facts"],
                 branch: "knowledge-modeling.governance-read",
                 invocationId: requestId,
                 requestedSpatialScopeRefs: authorization.spatialScopeRefs,

@@ -187,7 +187,10 @@ describe("C36 质量评估页面", () => {
       return new Response(JSON.stringify(notFoundBody), { status: 404 });
     };
     const forbidden = await load(fetcher);
-    expect(forbidden).toEqual({ kind: "forbidden", requiredCapability: "projection.query" });
+    expect(forbidden).toEqual({
+      kind: "forbidden",
+      requiredActions: ["read-project-business-facts"],
+    });
     // 404 后会读取一次同源 OpenAPI 以区分「路由失活」与「对象无权」；这里只断言业务读确实发生。
     expect(calls.some((call) => String(call.input).endsWith("/queries/projection.query"))).toBe(
       true,

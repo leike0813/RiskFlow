@@ -1,12 +1,12 @@
 // P-OP-01 账号与工程开通（骨架 A 列表；branch null，设施域无业务 branch；
-// 页面级能力位 null，manifest 标注）。动作名严格取 SYSTEM_ACCESS_ACTIONS 六项
+// 页面级所需动作 null，manifest 标注）。动作名严格取 SYSTEM_ACCESS_ACTIONS 七项
 // （contract-mirror），动作级三态门控按「系统管理员身份」判定（见 widgets）。
 // 字段形状对齐 packages/core/src/access/schema.ts：账号状态 active/disabled、
 // 工程访问状态 active/suspended、命令身份 commandId / idempotencyKey。
 // 七态由 PageFrame 经 input.pageState 承载，本组件不读取 URL 参数。
 
 import { useState } from 'react';
-import { ROLE_LABELS, SYSTEM_ACCESS_ACTIONS, type PresetRole } from '../../app/contract-mirror';
+import { PRESET_ROLE_LABELS, SYSTEM_ACCESS_ACTIONS, type PresetRole } from '../../app/contract-mirror';
 import type { RouteRenderInput } from '../../app/routes';
 import {
   ACCESS_COMMAND_LOG,
@@ -35,7 +35,7 @@ const ACCOUNT_FILTERS: readonly { readonly key: AccountFilter; readonly label: s
 ];
 
 function roleLabel(role: string): string {
-  return ROLE_LABELS[role as PresetRole] ?? role;
+  return PRESET_ROLE_LABELS[role as PresetRole] ?? role;
 }
 
 export function AccessPage({ input }: { readonly input: RouteRenderInput }) {
@@ -68,7 +68,7 @@ export function AccessPage({ input }: { readonly input: RouteRenderInput }) {
                 key={action}
                 label={SYSTEM_ACCESS_ACTION_LABELS[action] ?? action}
                 actionCode={action}
-                capabilities={input.capabilities}
+                actions={input.actions}
                 primary={action === 'create-account' || action === 'open-project'}
               />
             ))}

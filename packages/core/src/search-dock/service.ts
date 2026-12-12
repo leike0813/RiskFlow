@@ -1,3 +1,4 @@
+import { type ActionV1 } from "@riskflow/contracts/vocabulary";
 /**
  * CH-9 搜索与待办组合服务（design D-01～D-07）。
  *
@@ -21,7 +22,6 @@ import {
   SearchSourceResultV1Schema,
   searchSourceOrderV1,
   type ModuleBranchV1,
-  type ModuleCapabilityV1,
   type ModuleErrorV1,
   type ReviewTodoAfterV1,
   type ReviewTodoAgentAssociationV1,
@@ -45,6 +45,7 @@ import {
 import {
   ACCESS_POLICY_REF_V1,
   AccessServiceError,
+  branchActions,
   type AuthorizationDecisionV1,
   type BusinessActionAuthorizationInputV1,
 } from "../access/index.js";
@@ -57,14 +58,6 @@ const SEARCH_SOURCE_BRANCHES_V1 = {
   reviewTasks: "review-audit.queue-read",
   assessmentRecords: "risk-assessment.read",
 } as const satisfies Record<keyof SearchSourceCollectionV1, ModuleBranchV1>;
-
-const SEARCH_SOURCE_CAPABILITIES_V1 = {
-  riskRecords: "risk-identification.read",
-  sourceVersions: "engineering-data.read",
-  warningTasks: "warning-response.read",
-  reviewTasks: "review-audit.read",
-  assessmentRecords: "risk-assessment.read",
-} as const satisfies Record<keyof SearchSourceCollectionV1, ModuleCapabilityV1>;
 
 /** 搜索来源与对象类型的固定对应：每个来源只服务一种对象类型（design D-03）。 */
 const SEARCH_SOURCE_OBJECT_TYPES_V1 = {
@@ -84,13 +77,6 @@ const TODO_SOURCE_BRANCHES_V1 = {
   commands: "agent-task.read",
   recommendations: "warning-response.read",
 } as const satisfies Record<keyof ReviewTodoSourceCollectionV1, ModuleBranchV1>;
-
-const TODO_SOURCE_CAPABILITIES_V1 = {
-  reviews: "review-audit.read",
-  warnings: "warning-response.read",
-  commands: "agent-task.read",
-  recommendations: "warning-response.read",
-} as const satisfies Record<keyof ReviewTodoSourceCollectionV1, ModuleCapabilityV1>;
 
 /** 待办来源与来源键的固定对应：每个来源只服务一个来源键（design D-05）。 */
 const TODO_SOURCE_KEYS_V1 = {
@@ -238,7 +224,7 @@ const decodeTodoCursorV1 = (
 
 /** 无权来源的稳定错误：不区分「无权」与「不存在」，也不附带任何来源事实。 */
 const deniedErrorV1 = (
-  capability: ModuleCapabilityV1,
+  requiredActions: readonly ActionV1[],
   stageCode: string,
   queryId: string,
   occurredAt: string,
@@ -247,7 +233,7 @@ const deniedErrorV1 = (
     code: "AUTHORIZATION_DENIED",
     category: "authorization",
     retryable: false,
-    requiredCapability: capability,
+    requiredActions: [...requiredActions],
     authorizationPolicyRef: ACCESS_POLICY_REF_V1,
     stageCode,
     occurredAt,
@@ -339,15 +325,15 @@ export const createSearchReadService = (
   /** 来源授权：按该来源的业务分支单独取得当前决定；无权只影响该来源。 */
   const authorizeSource = async (
     branch: ModuleBranchV1,
-    capability: ModuleCapabilityV1,
     query: { actorId: string; projectId: string; queryId: string },
     stageCode: string,
   ): Promise<AuthorizationOutcomeV1> => {
+    const actions = branchActions(branch);
     try {
       const decision = await options.authorizeBusinessAction({
         actorId: query.actorId,
         projectId: query.projectId,
-        capability,
+        actions,
         branch,
         invocationId: `${query.queryId}-${branch}`,
         requestedSpatialScopeRefs: [],
@@ -357,7 +343,7 @@ export const createSearchReadService = (
         decision.redacted ||
         decision.context.actorId !== query.actorId ||
         decision.context.projectId !== query.projectId ||
-        !decision.context.grantedCapabilities.includes(capability)
+        !actions.every((action) => decision.context.grantedActions.includes(action))
       ) {
         return { kind: "denied" };
       }
@@ -401,20 +387,14 @@ export const createSearchReadService = (
       const results = await Promise.all(
         sourceKeys.map(async (key) => {
           const branch = SEARCH_SOURCE_BRANCHES_V1[key];
-          const capability = SEARCH_SOURCE_CAPABILITIES_V1[key];
-          const authorization = await authorizeSource(
-            branch,
-            capability,
-            query,
-            "search.source-authorization",
-          );
+          const authorization = await authorizeSource(branch, query, "search.source-authorization");
           if (authorization.kind === "denied") {
             return {
               key,
               status: {
                 kind: "forbidden" as const,
                 error: deniedErrorV1(
-                  capability,
+                  branchActions(branch),
                   "search.source-authorization",
                   query.queryId,
                   occurredAt,
@@ -578,14 +558,14 @@ export const createReviewTodoReadService = (
 
   const authorizeSource = async (
     branch: ModuleBranchV1,
-    capability: ModuleCapabilityV1,
     query: { actorId: string; projectId: string; queryId: string },
   ): Promise<AuthorizationOutcomeV1> => {
+    const actions = branchActions(branch);
     try {
       const decision = await options.authorizeBusinessAction({
         actorId: query.actorId,
         projectId: query.projectId,
-        capability,
+        actions,
         branch,
         invocationId: `${query.queryId}-${branch}`,
         requestedSpatialScopeRefs: [],
@@ -595,7 +575,7 @@ export const createReviewTodoReadService = (
         decision.redacted ||
         decision.context.actorId !== query.actorId ||
         decision.context.projectId !== query.projectId ||
-        !decision.context.grantedCapabilities.includes(capability)
+        !actions.every((action) => decision.context.grantedActions.includes(action))
       ) {
         return { kind: "denied" };
       }
@@ -652,8 +632,7 @@ export const createReviewTodoReadService = (
       const results = await Promise.all(
         sourceKeys.map(async (key) => {
           const branch = TODO_SOURCE_BRANCHES_V1[key];
-          const capability = TODO_SOURCE_CAPABILITIES_V1[key];
-          const authorization = await authorizeSource(branch, capability, query);
+          const authorization = await authorizeSource(branch, query);
           if (authorization.kind === "denied") {
             return { key, status: { kind: "forbidden" as const } };
           }
@@ -701,16 +680,12 @@ export const createReviewTodoReadService = (
               parsed.data.kind === "ready" &&
               options.reviewAssociations !== undefined
             ) {
-              const agent = await authorizeSource("agent-task.read", "agent-task.read", query);
+              const agent = await authorizeSource("agent-task.read", query);
               if (agent.kind !== "denied") {
                 const runAuthorization =
                   agent.kind === "failed"
                     ? agent
-                    : await authorizeSource(
-                        "risk-identification.run-read",
-                        "risk-identification.read",
-                        query,
-                      );
+                    : await authorizeSource("risk-identification.run-read", query);
                 const associations = new Map<
                   string,
                   Promise<ReviewTodoAgentAssociationV1 | undefined>

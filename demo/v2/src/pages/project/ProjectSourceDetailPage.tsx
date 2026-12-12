@@ -1,5 +1,5 @@
 // P-PJ-07 资料详情：B 详情骨架。
-// 数据：engineering-data.source-segments；页面级能力位 engineering-data.read（框架层门控）。
+// 数据：engineering-data.source-segments；页面级所需动作 read-project-business-facts（框架层门控）。
 // 体现资料段标识（资料ID-章节ID-段ID）、证据脱敏 full|redacted 两态与沿追溯链的深链。
 
 import type { RouteRenderInput } from '../../app/routes';

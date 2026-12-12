@@ -15,7 +15,7 @@ import {
   type AgentTaskRefV1,
   type AgentTaskResultRefV1,
   type AgentTaskTypeV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type CancelAgentTaskCommandV1,
   type ConfirmAgentCommandV1,
   type ModuleErrorV1,
@@ -616,7 +616,7 @@ export interface AgentTaskFailureEvidenceReadRequestV1 {
   readonly requestedAt: string;
   readonly taskRef: AgentTaskRefV1;
   readonly expectedTaskType: AgentTaskTypeV1;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
 }
 
 export type AgentTaskFailureEvidenceReadResultV1 =
@@ -654,7 +654,7 @@ export interface AgentTaskCompletedResultReadRequestV1 {
   readonly taskRef: AgentTaskRefV1;
   readonly resultRef: AgentTaskResultRefV1;
   readonly expectedTaskType: AgentTaskTypeV1;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
 }
 
 export type AgentTaskCompletedResultReadResultV1 =
@@ -1081,7 +1081,7 @@ export const mapAgentErrorToModuleError = (
       code: "AUTHORIZATION_DENIED",
       category: "authorization",
       retryable: false,
-      requiredCapability: "agent-task.start",
+      requiredActions: ["manage-assistant-task"],
       authorizationPolicyRef: { entityId: "access-policy", versionId: "1" },
     });
   if (value.code === "AGENT_TASK_NOT_FOUND")
@@ -1450,7 +1450,7 @@ export const completeAgentStructured = async <T>(input: {
     projectId: task.projectId,
     actorId: task.actorId,
     authorization: task.authorization,
-    requiredCapability: "agent-task.start" as const,
+    requiredAction: "manage-assistant-task" as const,
     modelDeploymentRef: task.modelDeploymentRef,
     budgetPolicyRef: task.budgetPolicyRef,
     deadlineAt,

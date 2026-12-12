@@ -3,12 +3,12 @@
  * 也不提供任何默认策略或宽松 DTO 旁路。
  */
 import type {
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   OpenWarningCommandV1,
   RiskAssessmentRecordRefV1,
   WarningResponseRecordCommandV1,
 } from "@riskflow/contracts/ports";
-import { AuthorizationContextV1Schema } from "@riskflow/contracts/ports";
+import { AuthorizationContextV2Schema } from "@riskflow/contracts/ports";
 import {
   RiskAssessmentRecordSchema,
   type EvidenceReference,
@@ -188,17 +188,24 @@ export const c26WarningRuntimePolicies = (
   });
 
 export const c26Authorization = (
-  overrides: Partial<AuthorizationContextV1> = {},
-): AuthorizationContextV1 =>
-  AuthorizationContextV1Schema.parse({
-    schemaVersion: "1",
+  overrides: Partial<AuthorizationContextV2> = {},
+): AuthorizationContextV2 =>
+  AuthorizationContextV2Schema.parse({
+    schemaVersion: "2",
     authorizationContextRef: {
       kind: "authorization-context",
       reference: { entityId: "authorization-c26-manager", versionId: "1" },
     },
     actorId: C26_FIXTURE_ACTOR_ID,
     projectId: C26_FIXTURE_PROJECT_ID,
-    grantedCapabilities: ["warning-response.record"],
+    grantedActions: [
+      "propose-response-recommendation",
+      "acknowledge-warning",
+      "adopt-and-close-response",
+      "record-execution-and-feedback",
+      "submit-calibration-suggestion",
+      "approve-calibration",
+    ],
     spatialScopeRefs: [
       {
         kind: "spatial-scope",

@@ -83,10 +83,10 @@ describe("工程派生摘要共享入口", () => {
             if (mode === "public-denied") throw new MaterialError("AUTHORIZATION_DENIED");
             return {
               ...decision,
-              capability: "material-library.maintain",
+              action: "manage-system",
               context: {
                 ...decision.context,
-                grantedCapabilities: ["material-library.maintain"],
+                grantedActions: ["manage-system"],
               },
             };
           },
@@ -98,7 +98,7 @@ describe("工程派生摘要共享入口", () => {
               ...decision.context,
               projectId: input.projectId,
               actorId: mode === "actor-mismatch" ? "another-actor" : decision.context.actorId,
-              grantedCapabilities: ["knowledge-modeling.govern" as const],
+              grantedActions: ["submit-rule-and-knowledge-revision" as const],
             };
             return { context, contextRef: context.authorizationContextRef, redacted: false };
           },
@@ -189,18 +189,18 @@ const parsed = (id: string, sequence: number): MaterialParseResultV1 => ({
 const decision: MaterialAccessDecisionV1 = {
   schemaVersion: "1",
   ownerScope: { kind: "system" },
-  capability: "material-library.read",
+  action: "read-source-content-and-originals",
   materialIds: ["material"],
   artifactRefs: [],
   context: {
-    schemaVersion: "1",
+    schemaVersion: "2",
     actorId: "reader",
     projectId: "riskflow-system",
     authorizationContextRef: {
       kind: "authorization-context",
       reference: { entityId: "read-access", versionId: "1" },
     },
-    grantedCapabilities: ["material-library.read"],
+    grantedActions: ["read-source-content-and-originals"],
     spatialScopeRefs: [],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: { entityId: "access-policy", versionId: "test" },
@@ -262,11 +262,11 @@ const publication: MaterialPublicationV1 = {
 };
 const allowedProjectDecision: AuthorizationDecisionV1 = {
   context: {
-    schemaVersion: "1",
+    schemaVersion: "2",
     authorizationContextRef: projectAuthorizationRef,
     actorId: "governor",
     projectId,
-    grantedCapabilities: ["knowledge-modeling.govern"],
+    grantedActions: ["submit-rule-and-knowledge-revision"],
     spatialScopeRefs: [scope],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: { entityId: "project-access-policy", versionId: "1" },
@@ -665,7 +665,7 @@ describe("工程资料采用", () => {
     expect(harness.materialAuthorizations[0]).toMatchObject({
       principal: { sessionToken },
       ownerScope: { kind: "system" },
-      capability: "material-library.read",
+      action: "read-source-content-and-originals",
       materialIds: [original.materialId],
       invocationId: `${adoptCommand.commandId}:standard`,
     });
@@ -698,7 +698,7 @@ describe("工程资料采用", () => {
       ...allowedProjectDecision,
       context: {
         ...allowedProjectDecision.context,
-        grantedCapabilities: ["knowledge-modeling.govern", "material-library.maintain"],
+        grantedActions: ["submit-rule-and-knowledge-revision", "manage-system"],
       },
     };
     const harness = adoptionHarness({
@@ -714,7 +714,7 @@ describe("工程资料采用", () => {
       harness.service.execute({ projectId, sessionToken, command: adoptCommand }),
     ).rejects.toMatchObject({ code: "AUTHORIZATION_DENIED" });
     expect(harness.materialAuthorizations[0]).toMatchObject({
-      capability: "material-library.read",
+      action: "read-source-content-and-originals",
       materialIds: [original.materialId],
     });
     expect(harness.adoptionWrites).toEqual([]);

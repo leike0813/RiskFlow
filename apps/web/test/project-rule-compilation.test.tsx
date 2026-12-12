@@ -274,7 +274,10 @@ describe("工程规则编制工作区", () => {
     const html = renderToStaticMarkup(
       <CommandConfirmationDialog
         state={controller.getState()}
-        requiredPermission={{ kind: "business", capability: "knowledge-modeling.govern" }}
+        requiredPermission={{
+          kind: "business",
+          actions: ["submit-rule-and-knowledge-revision"],
+        }}
         onCancel={() => controller.cancel()}
       />,
     );

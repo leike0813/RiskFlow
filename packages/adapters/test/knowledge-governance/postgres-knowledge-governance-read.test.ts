@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Kysely } from "kysely";
 
 import type {
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   KnowledgeGovernanceReadQueryV1,
 } from "@riskflow/contracts/ports";
 import {
@@ -41,16 +41,16 @@ const projectId = "c32-governance-read-project";
 const actorId = "manager-1";
 
 const authorization = (
-  overrides: Partial<AuthorizationContextV1> = {},
-): AuthorizationContextV1 => ({
-  schemaVersion: "1",
+  overrides: Partial<AuthorizationContextV2> = {},
+): AuthorizationContextV2 => ({
+  schemaVersion: "2",
   authorizationContextRef: {
     kind: "authorization-context",
     reference: { entityId: `authorization-${projectId}-${actorId}`, versionId: "1" },
   },
   actorId,
   projectId,
-  grantedCapabilities: ["knowledge-modeling.read"],
+  grantedActions: ["read-project-business-facts"],
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
@@ -533,7 +533,7 @@ const readManifest = async (
 const queryFor = (
   queryId: string,
   payload: KnowledgeGovernanceReadQueryV1["payload"],
-  auth: AuthorizationContextV1 = authorization(),
+  auth: AuthorizationContextV2 = authorization(),
 ): KnowledgeGovernanceReadQueryV1 => ({
   queryId,
   projectId,
@@ -1041,7 +1041,7 @@ describe("C32 PostgreSQL knowledge governance read adapter", () => {
       queryFor(
         "q-denied-capability",
         { operation: "current-release-set" },
-        authorization({ grantedCapabilities: ["engineering-data.read"] }),
+        authorization({ grantedActions: ["read-source-content-and-originals"] }),
       ),
     );
     expect(noCapability.kind).toBe("failed");
@@ -1580,7 +1580,7 @@ describe("C32 PostgreSQL knowledge governance read adapter", () => {
         reference: { entityId: "access-denied", versionId: "1" },
       },
       contextRefs: [],
-      requiredCapability: "knowledge-modeling.read",
+      requiredActions: ["read-project-business-facts"],
       authorizationPolicyRef: authorization().authorizationPolicyRef,
     });
     for (const [error, code, retryable] of [

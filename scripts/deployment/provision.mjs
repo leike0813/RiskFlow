@@ -266,7 +266,7 @@ const executeStep = async ({ step, config, foundation, sessionToken, now, previo
   } else if (step.op === "artifact-put") {
     const validated = ArtifactPutCommandV1Schema.parse({
       ...command,
-      requiredCapability: "engineering-data.write",
+      requiredAction: "register-source-and-monitoring",
     });
     const inputStat = await stat(step.inputFile);
     if (!inputStat.isFile() || inputStat.size > foundation.config.artifacts.maxArtifactBytes) {

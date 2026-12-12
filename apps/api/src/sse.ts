@@ -1,11 +1,11 @@
 import { type ServerResponse } from "node:http";
 
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   DomainEventRefV1Schema,
   ProjectionSubscriptionResultV1Schema,
   WorkflowRunRefV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type DomainEventRefV1,
   type WorkflowRunRefV1,
 } from "@riskflow/contracts/ports";
@@ -93,7 +93,7 @@ export const formatErrorFrame = (error: unknown, maxBytes?: number): string => {
 };
 
 export type SseSubscriptionContextV1 = Readonly<{
-  authorization: AuthorizationContextV1;
+  authorization: AuthorizationContextV2;
   workflowRunRef: WorkflowRunRefV1;
   afterEventId?: string;
 }>;
@@ -105,7 +105,7 @@ export interface SseStreamInputV1 {
   readonly initialAfterEventId?: string;
   readonly policy: SsePolicyV1;
   readonly now?: () => Date;
-  readonly authorize: () => Promise<AuthorizationContextV1>;
+  readonly authorize: () => Promise<AuthorizationContextV2>;
   readonly subscribe: (context: SseSubscriptionContextV1) => Promise<unknown>;
   readonly toError: (error: unknown) => HttpFailureV1;
   readonly open: () => void;
@@ -234,7 +234,7 @@ export const serveSse = async (input: SseStreamInputV1): Promise<void> => {
     writeFrame(input.raw, signal, frame, policy, remainingMilliseconds(deadline));
 
   try {
-    const firstAuthorization = AuthorizationContextV1Schema.parse(
+    const firstAuthorization = AuthorizationContextV2Schema.parse(
       await awaitBounded(Promise.resolve().then(() => input.authorize())),
     );
     if (signal.aborted) return;
@@ -242,7 +242,7 @@ export const serveSse = async (input: SseStreamInputV1): Promise<void> => {
     opened = true;
 
     while (!signal.aborted && remainingMilliseconds(deadline) > 0) {
-      const authorization = AuthorizationContextV1Schema.parse(
+      const authorization = AuthorizationContextV2Schema.parse(
         firstBatch
           ? firstAuthorization
           : await awaitBounded(Promise.resolve().then(() => input.authorize())),

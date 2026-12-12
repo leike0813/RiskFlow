@@ -25,7 +25,7 @@ import {
   AssessmentEvaluationSuccessV1Schema,
   AssessmentInputSnapshotRefV1Schema,
   AssessmentPreparationSnapshotRefV1Schema,
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   MonitoringSnapshotRefV1Schema,
   ProjectRevisionRefV1Schema,
   RiskAssessmentRecordRefV1Schema,
@@ -105,8 +105,8 @@ const SPATIAL_SCOPE_REF = parseRef(
   "spatial-scope",
   `spatial-scope:${PROJECT_ID}`,
 );
-const AUTHORIZATION = AuthorizationContextV1Schema.parse({
-  schemaVersion: "1",
+const AUTHORIZATION = AuthorizationContextV2Schema.parse({
+  schemaVersion: "2",
   authorizationContextRef: {
     kind: "authorization-context",
     reference: versionRef(
@@ -116,7 +116,7 @@ const AUTHORIZATION = AuthorizationContextV1Schema.parse({
   },
   actorId: ACTOR_ID,
   projectId: PROJECT_ID,
-  grantedCapabilities: ["workflow.start"],
+  grantedActions: ["start-assessment"],
   spatialScopeRefs: [SPATIAL_SCOPE_REF],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: versionRef("authorization-policy", "1"),
@@ -332,7 +332,7 @@ const createPortDoubles = (calls: CallLogV1): InjectedPortsV1 => ({
   },
   // 下游写动作按 branch 另签上下文：复验时能力来自本上下文，不复用运行上下文。
   authorizeDownstream: async (request) =>
-    AuthorizationContextV1Schema.parse({
+    AuthorizationContextV2Schema.parse({
       ...AUTHORIZATION,
       authorizationContextRef: {
         kind: "authorization-context",
@@ -341,7 +341,7 @@ const createPortDoubles = (calls: CallLogV1): InjectedPortsV1 => ({
           digest(`downstream:${request.invocationId}`),
         ),
       },
-      grantedCapabilities: ["engineering-data.freeze"],
+      grantedActions: ["freeze-identification-and-assessment-input"],
     }),
 });
 
@@ -476,7 +476,7 @@ describe("C30 评估子图组合根（真实 PostgreSQL 接线）", () => {
       },
       runtimeAuthorization: {
         verifyCurrent: async (input) =>
-          AuthorizationContextV1Schema.safeParse(input.authorization).success
+          AuthorizationContextV2Schema.safeParse(input.authorization).success
             ? AUTHORIZATION
             : undefined,
       },

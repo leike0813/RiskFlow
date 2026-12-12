@@ -21,7 +21,6 @@ import {
   ReviewDecisionRefV1Schema,
   KnowledgeReleaseRefV1Schema,
   type KnowledgeReleaseRefV1,
-  MODULE_BRANCH_CAPABILITY_V1,
   type KnowledgeDefinitionTypeV1,
   type KnowledgeGovernanceLifecycleFilterV1,
   type KnowledgeGovernanceListItemV1,
@@ -30,7 +29,7 @@ import {
   type KnowledgeGovernanceReadPortV1,
   type KnowledgeGovernanceReadQueryV1,
   type KnowledgeGovernanceReadResultV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type DiagnosticArtifactRefV1,
   type KnowledgeRevisionLifecycleStatusV1,
   type ModuleBranchV1,
@@ -41,6 +40,7 @@ import {
 import {
   ACCESS_POLICY_REF_V1,
   AccessServiceError,
+  grantsBranchActions,
   type AuthorizationDecisionV1,
   type LocalIdentityAccessV1,
 } from "@riskflow/core/access";
@@ -375,7 +375,7 @@ const governanceError = (
       code,
       category: "authorization",
       retryable: false,
-      requiredCapability: "knowledge-modeling.read",
+      requiredActions: ["read-project-business-facts"],
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
       stageCode: "knowledge-modeling.governance-read",
       occurredAt: new Date().toISOString(),
@@ -755,14 +755,14 @@ export type KnowledgeGovernanceDownstreamAuthorizerV1 = (request: {
   readonly requestedAt: string;
   readonly requestedSpatialScopeRefs?: readonly SpatialScopeRefV1[];
   readonly requestedSourceVersionRefs?: readonly SourceVersionRefV1[];
-}) => Promise<AuthorizationContextV1>;
+}) => Promise<AuthorizationContextV2>;
 
 /**
  * C32 知识治理只读适配器（IP-04）。只读组合治理模块既有定义/修订/发布/决定行与 C04 候选
  * 工件，不写治理事实；列表不返回正文；精确读取按写路径 Schema 解析正文并映射为 C32 读取
  * DTO；无权、跨工程与不存在同形失败。
  */
-/** 指向其它工程、其它操作者或未持读能力的请求先按授权失败收口（与 registry 同形）。 */
+/** 指向其它工程、其它操作者或未持本读面动作的请求先按授权失败收口（与 registry 同形）。 */
 const governanceRequestDenied = (value: unknown): boolean => {
   if (typeof value !== "object" || value === null) return false;
   const request = value as Record<string, unknown>;
@@ -783,8 +783,8 @@ const governanceRequestDenied = (value: unknown): boolean => {
   ) {
     return true;
   }
-  const capabilities = context.grantedCapabilities;
-  return Array.isArray(capabilities) && !capabilities.includes("knowledge-modeling.read");
+  const grantedActions = context.grantedActions;
+  return Array.isArray(grantedActions) && !grantedActions.includes("read-project-business-facts");
 };
 
 export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernanceReadPortV1 {
@@ -843,9 +843,7 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
     if (
       query.projectId !== query.authorization.projectId ||
       query.actorId !== query.authorization.actorId ||
-      !query.authorization.grantedCapabilities.includes(
-        MODULE_BRANCH_CAPABILITY_V1["knowledge-modeling.governance-read"],
-      )
+      !grantsBranchActions(query.authorization.grantedActions, "knowledge-modeling.governance-read")
     ) {
       return undefined;
     }
@@ -1501,7 +1499,7 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
   async #bodyReadAuthorization(
     query: Extract<KnowledgeGovernanceReadQueryV1, { kind: "governance-read" }>,
     artifactRefValue: unknown,
-  ): Promise<AuthorizationContextV1> {
+  ): Promise<AuthorizationContextV2> {
     const authorize = this.#authorizeDownstream;
     if (authorize === undefined) return query.authorization;
     const reference =
@@ -1565,7 +1563,7 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
           requestedAt: query.requestedAt,
           // 用途取自登记 manifest：一次选定，不再按类型猜码重试。
           purposeCode: manifest.purposeCode,
-          requiredCapability: "knowledge-modeling.read",
+          requiredAction: "read-project-business-facts",
           authorization: await this.#bodyReadAuthorization(query, parsedRef.data),
         }),
       );

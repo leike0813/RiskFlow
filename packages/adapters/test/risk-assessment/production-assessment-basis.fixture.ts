@@ -19,7 +19,7 @@ import {
   StartAgentTaskCommandV1Schema,
   type AgentTaskRefV1,
   type AssessmentBasisReleaseSetRefV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContentArtifactRefV1,
   type KnowledgeReleaseRefV1,
   type KnowledgeRevisionRefV1,
@@ -133,14 +133,14 @@ export interface ProductionBasisWorldV1 {
   /** 已发布 C18 指标体系中的指标标识：规则编制的 `indicatorItem` 取自这里。 */
   readonly indicatorIds: readonly string[];
   readonly actorId: string;
-  /** 真实 C06 会话授权：分支由 C02 矩阵裁决，调用方不得自报能力。 */
-  authorize(branch: ModuleBranchV1, invocationId: string): Promise<AuthorizationContextV1>;
+  /** 真实 C06 会话授权：分支由 C02 矩阵裁决，调用方不得自报动作。 */
+  authorize(branch: ModuleBranchV1, invocationId: string): Promise<AuthorizationContextV2>;
   /**
    * C15 已收口结果的读取上下文（`engineering-data.evidence-access`）。C19 编制入口用
    * 自己的 `requestId` 作为 C15 结果读取的 C06 `invocationId`，因此签发时必须传入
    * **同一个**标识：上下文、调用标识与分支三者绑定，错位会在 C06 复验处被拒。
    */
-  authorizeDataCleaningRead(invocationId: string): Promise<AuthorizationContextV1>;
+  authorizeDataCleaningRead(invocationId: string): Promise<AuthorizationContextV2>;
   /** C04 正文写入：走同一真实 C06 会话，不用测试登记的授权上下文。 */
   putJson(input: {
     readonly artifactId: string;
@@ -246,7 +246,7 @@ export const startProductionAssessmentBasisFixture =
       branch: ModuleBranchV1,
       invocationId: string,
       actorId?: string,
-    ): Promise<AuthorizationContextV1> => {
+    ): Promise<AuthorizationContextV2> => {
       const world = activeWorlds.get(projectId);
       if (world === undefined) {
         throw new Error(`no C15 world is active for ${projectId}; call prepareWorld first`);
@@ -451,7 +451,7 @@ export const startProductionAssessmentBasisFixture =
           actorId: world.uploaderId,
           issuedAt: new Date().toISOString(),
           authorization,
-          requiredCapability: authorization.grantedCapabilities[0]!,
+          requiredAction: authorization.grantedActions[0]!,
           artifactId: input.artifactId,
           artifactKind: "content",
           purposeCode: input.purposeCode,
@@ -656,7 +656,7 @@ export const startProductionAssessmentBasisFixture =
           actorId: world.uploaderId,
           issuedAt: PRODUCTION_BASIS_ISSUED_AT,
           authorization: eventAuthorization,
-          requiredCapability: eventAuthorization.grantedCapabilities[0]!,
+          requiredAction: eventAuthorization.grantedActions[0]!,
           artifactId: externalEventKey,
           artifactKind: "content",
           purposeCode: "engineering-data.register-external-risk-event",

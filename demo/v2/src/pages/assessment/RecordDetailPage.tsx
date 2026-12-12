@@ -1,6 +1,6 @@
 // P-RA-05 风险评估记录详情（B 详情骨架）。
 // 骨架：B 详情（标题区 + 字段分组卡 + 底部业务事件时间线）。
-// 数据 branch：risk-assessment.evaluate；页面级能力位：risk-assessment.read。
+// 数据 branch：risk-assessment.evaluate；页面级所需动作：read-project-business-facts。
 // 七态：非 ready 态由 PageFrame 承载；路由参数未命中时给出自然「未找到」卡片。
 // 可重放叙事：适用规则集 / 矩阵 / 权重版本与适用性元数据快照全部显式呈现。
 

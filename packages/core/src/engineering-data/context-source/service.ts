@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { sha256CanonicalJson } from "../../persistence/canonical-json.js";
-import { ACCESS_POLICY_REF_V1, branchCapability } from "../../access/policy.js";
+import { ACCESS_POLICY_REF_V1, branchActions } from "../../access/policy.js";
 import {
   ModuleErrorV1Schema,
   createModuleResultSchemaV1,
@@ -89,7 +89,7 @@ const moduleError = (
       code: value.code,
       category: "authorization",
       retryable: false,
-      requiredCapability: branchCapability("engineering-data.register-source-delivery"),
+      requiredActions: [...branchActions("engineering-data.register-source-delivery")],
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
     });
   }
@@ -554,7 +554,7 @@ export class EngineeringContextSourceService implements EngineeringContextSource
     if (
       valid.projectId !== valid.authorization.projectId ||
       valid.actorId !== valid.authorization.actorId ||
-      !valid.authorization.grantedCapabilities.includes("engineering-data.write")
+      !valid.authorization.grantedActions.includes("register-source-and-monitoring")
     ) {
       return failure(moduleError({ code: "AUTHORIZATION_DENIED", causalRunId: valid.commandId }));
     }
@@ -601,7 +601,7 @@ export class EngineeringContextSourceService implements EngineeringContextSource
     if (
       valid.projectId !== valid.authorization.projectId ||
       valid.actorId !== valid.authorization.actorId ||
-      !valid.authorization.grantedCapabilities.includes("engineering-data.write")
+      !valid.authorization.grantedActions.includes("register-source-and-monitoring")
     ) {
       return failure(moduleError({ code: "AUTHORIZATION_DENIED", causalRunId: valid.commandId }));
     }
@@ -666,8 +666,8 @@ export class EngineeringContextSourceService implements EngineeringContextSource
     if (
       valid.projectId !== valid.authorization.projectId ||
       valid.actorId !== valid.authorization.actorId ||
-      (!valid.authorization.grantedCapabilities.includes("engineering-data.read") &&
-        !valid.authorization.grantedCapabilities.includes("engineering-data.write"))
+      (!valid.authorization.grantedActions.includes("read-source-content-and-originals") &&
+        !valid.authorization.grantedActions.includes("register-source-and-monitoring"))
     ) {
       return failure(moduleError({ code: "AUTHORIZATION_DENIED", causalRunId: valid.queryId }));
     }
@@ -716,8 +716,8 @@ export class EngineeringContextSourceService implements EngineeringContextSource
     if (
       valid.projectId !== valid.authorization.projectId ||
       valid.actorId !== valid.authorization.actorId ||
-      (!valid.authorization.grantedCapabilities.includes("engineering-data.read") &&
-        !valid.authorization.grantedCapabilities.includes("engineering-data.write"))
+      (!valid.authorization.grantedActions.includes("read-source-content-and-originals") &&
+        !valid.authorization.grantedActions.includes("register-source-and-monitoring"))
     ) {
       return failure(moduleError({ code: "AUTHORIZATION_DENIED", causalRunId: valid.queryId }));
     }
@@ -768,7 +768,7 @@ export class EngineeringContextSourceService implements EngineeringContextSource
     if (
       valid.projectId !== valid.authorization.projectId ||
       valid.actorId !== valid.authorization.actorId ||
-      !valid.authorization.grantedCapabilities.includes("engineering-data.write") ||
+      !valid.authorization.grantedActions.includes("register-source-and-monitoring") ||
       valid.projectRevisionRef.reference.entityId !== valid.projectId
     ) {
       return failure(moduleError({ code: "AUTHORIZATION_DENIED", causalRunId: valid.commandId }));

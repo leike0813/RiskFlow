@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { ResponseRecommendationSchema } from "@riskflow/contracts/records";
-import type { AuthorizationContextV1 } from "@riskflow/contracts/ports";
+import type { AuthorizationContextV2 } from "@riskflow/contracts/ports";
 import type { RecommendationTodoCandidatesInputV1 } from "../../src/recommendation/index.js";
 import { MeasureCandidateSetV1Schema, failRecommendation } from "@riskflow/core/recommendation";
 import * as recommendationMigration from "../../src/postgres/migrations/warning-response/deliver-response-recommendation/000045_response_recommendation.js";
@@ -421,7 +421,7 @@ describe("C27 处置建议 PostgreSQL 链", () => {
     for (const invalid of [
       { projectId: "other-project" },
       { actorId: "other-actor" },
-      { authorization: { ...authorization, grantedCapabilities: [] } },
+      { authorization: { ...authorization, grantedActions: [] } },
       {
         recommendationCandidateRef: {
           ...candidateRef,
@@ -1070,9 +1070,9 @@ describe("C27 处置建议 PostgreSQL 链", () => {
     expect(
       restrictedExisting.kind === "failed" &&
         restrictedExisting.error.code === "AUTHORIZATION_DENIED"
-        ? restrictedExisting.error.requiredCapability
-        : "",
-    ).toBe("knowledge-modeling.retrieve");
+        ? restrictedExisting.error.requiredActions
+        : [],
+    ).toEqual(["start-identification"]);
     const restrictedAbsent = await state.measureCandidates({
       queryId: "c27-auth-absent",
       warningResponseTaskRef: {
@@ -1089,7 +1089,7 @@ describe("C27 处置建议 PostgreSQL 链", () => {
     expect(restrictedAbsent.error.code).toBe(restrictedExisting.error.code);
     expect(restrictedAbsent.error.code).toBe("AUTHORIZATION_DENIED");
     expect(restrictedAbsent.error).toMatchObject({
-      requiredCapability: "knowledge-modeling.retrieve",
+      requiredActions: ["start-identification"],
       stageCode: "warning-response.recommendation",
     });
     expect(await state.countRows("measure_candidate_queries")).toBe(baseline);
@@ -1343,7 +1343,7 @@ describe("C27 建议待办来源", () => {
   const AS_OF = "2033-04-05T06:07:08.000000Z";
   const PREFIXES = ["c27-todo-a", "c27-todo-b", "c27-todo-c", "c27-todo-d"] as const;
   let state: RecommendationPostgresFixtureV1;
-  let authorization: AuthorizationContextV1;
+  let authorization: AuthorizationContextV2;
   /** 来源自身的稳定全序：登记时刻、建议标识、版本。 */
   let ordered: readonly { readonly entityId: string; readonly versionId: string }[];
 
@@ -1503,7 +1503,8 @@ describe("C27 建议待办来源", () => {
   });
 
   pgIt("建议读上下文只有单能力时仍独立取得经理的真实 Agent 关联", async () => {
-    expect(authorization.grantedCapabilities).not.toContain("agent-task.read");
+    expect(authorization.grantedActions).toEqual(["read-project-business-facts"]);
+    expect(authorization.grantedActions).not.toContain("manage-assistant-task");
     const result = await state.adapter.readTodoCandidates(request({ pageSize: 20 }));
     expect(result.kind).toBe("succeeded");
     if (result.kind !== "succeeded") return;

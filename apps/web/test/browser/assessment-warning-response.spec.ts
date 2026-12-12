@@ -337,11 +337,11 @@ test("处置域深链在无对应登记事实时诚实失败", async ({ page }) 
   }
 });
 
-test("处置角色在处置域只呈现只读事实，不渲染可用写控件", async ({ page }) => {
+test("操作员在处置域不渲染采纳与校准治理控件", async ({ page }) => {
   await login(page, server.responderLogin, withProject("/warnings/tasks"));
   await expect(page.locator("h1.page-title")).toHaveText("处置任务");
   await expectResolvedState(page);
-  // field-responder 只有执行/反馈两项写分支；任务页不得给出采纳或校准治理控件。
+  // 操作员持有执行/反馈与建议提交动作，但采纳与校准治理只属项目管理员；任务页不得给出这些控件。
   await expect(
     page.getByRole("button", { name: /采纳建议|拒绝建议|创建治理草案|记录拒绝|记录退回/ }),
   ).toHaveCount(0);
@@ -435,13 +435,12 @@ test("最新风险等级读不到时该字段单独收口，措施状态与处�
   await expect(page.locator("[data-response-latest-level-ordinal]")).toHaveCount(0);
 });
 
-test("只读角色在评估与处置域看不到任何提交控件", async ({ page }) => {
-  await login(page, server.viewerLogin, withProject("/assessment"));
+test("操作员在评估域看不到确认预警与采纳建议控件", async ({ page }) => {
+  await login(page, server.responderLogin, withProject("/assessment"));
   await expect(page.locator("h1.page-title")).toHaveText("待评估风险");
   await expectResolvedState(page);
-  await expect(
-    page.getByRole("button", { name: /启动评估|确认预警|采纳建议|拒绝建议/ }),
-  ).toHaveCount(0);
+  // 确认预警、采纳与拒绝只属项目管理员；操作员在评估域不获得这些控件。
+  await expect(page.getByRole("button", { name: /确认预警|采纳建议|拒绝建议/ })).toHaveCount(0);
 });
 
 test("工程切换后旧工程的迟到响应不得污染当前页面", async ({ page }) => {
@@ -2827,11 +2826,16 @@ test("总览接入与待办导航保留工程且零命令，无资料资格时�
     await expect(page.locator(".ov-source-grid")).toBeVisible();
   }
   expect(commands).toEqual([]);
-  await page.context().clearCookies();
-  await login(page, server.responderLogin, withProject("/overview"));
-  await expect(page.getByRole("button", { name: "资料目录", exact: true })).toBeDisabled();
-  await expect(page.getByRole("link", { name: "资料目录", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "查看处置任务" })).toBeVisible();
+  // 新角色平表下两种工程角色都持有资料读动作，「无资料资格」改由来源授权撤回表达：
+  // 资料来源被拒时不提供资料入口，渲染为不可用按钮而不是链接。
+  server.setDashboardSourceFailure("documents", true);
+  try {
+    await page.reload();
+    await expect(page.getByRole("button", { name: "资料目录", exact: true })).toBeDisabled();
+    await expect(page.getByRole("link", { name: "资料目录", exact: true })).toHaveCount(0);
+  } finally {
+    server.setDashboardSourceFailure(null);
+  }
 });
 
 test("切工程清除旧修订并丢弃旧总览迟到响应", async ({ page }) => {

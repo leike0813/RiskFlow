@@ -9,7 +9,7 @@
 import { GraphInterrupt, type LangGraphRunnableConfig } from "@langchain/langgraph";
 
 import {
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ModuleBranchV1,
   type WorkflowRunRefV1,
   ResumeCauseV1Schema,
@@ -50,13 +50,13 @@ import {
 /** C05 授权接缝：按精确调用身份复验当前授权，撤销或范围不符即返回 `undefined`。 */
 export interface AssessmentGraphAuthorizationPortV1 {
   verifyCurrent(input: {
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly projectId: string;
     readonly actorId: string;
     readonly invocationId: string;
     readonly branch: ModuleBranchV1;
     readonly requestedAt: string;
-  }): Promise<AuthorizationContextV1 | undefined>;
+  }): Promise<AuthorizationContextV2 | undefined>;
 }
 
 /** 运行时失败：只携带稳定 C30 错误与（可选的）原因，不携带上游正文。 */
@@ -171,7 +171,7 @@ const assessmentMode = (
 
 const runContextOf = (input: {
   readonly command: WorkflowGraphRunCommandV1;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
 }): AssessmentGraphRunContextV1 => ({
   projectId: input.command.projectId,
   actorId: input.command.actorId,
@@ -321,7 +321,7 @@ export const createAssessmentGraphRuntime = (
   const { ports } = options;
 
   const verifyCurrent = async (input: {
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly projectId: string;
     readonly actorId: string;
     readonly branch: ModuleBranchV1;
@@ -336,7 +336,7 @@ export const createAssessmentGraphRuntime = (
      * 派生串都没有签发方，复验必然被判绑定不符。
      */
     readonly issuedInvocationId: string;
-  }): Promise<AuthorizationContextV1> => {
+  }): Promise<AuthorizationContextV2> => {
     const authorized = await options.authorization.verifyCurrent({
       authorization: input.authorization,
       projectId: input.projectId,

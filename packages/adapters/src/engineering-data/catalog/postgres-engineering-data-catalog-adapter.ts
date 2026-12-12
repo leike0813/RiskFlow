@@ -9,7 +9,7 @@ import {
   EngineeringReadEvidenceSuccessV1Schema,
   EngineeringReadMonitoringSnapshotSuccessV1Schema,
   EngineeringReadSegmentSetSuccessV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   ModuleErrorV1Schema,
   RiskDashboardDocumentsSourceRequestV1Schema,
   RiskDashboardDocumentsSourceResultV1Schema,
@@ -18,7 +18,7 @@ import {
   searchSourceResumeV1,
   searchSummaryV1,
   SpatialScopeRefV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type CleaningAvailabilityV1,
   type EngineeringDataCatalogPortV1,
   type EngineeringDataCatalogQueryV1,
@@ -46,10 +46,11 @@ import {
   type SpatialScopeRefV1,
 } from "@riskflow/contracts/ports";
 import { ApplicabilityMetadataSchema } from "@riskflow/contracts/records";
-import type { ApplicabilityMetadataDimension } from "@riskflow/contracts/vocabulary";
+import type { ActionV1, ApplicabilityMetadataDimension } from "@riskflow/contracts/vocabulary";
 import {
   ACCESS_POLICY_REF_V1,
   AccessServiceError,
+  grantsBranchActions,
   type AuthorizationDecisionV1,
   type LocalIdentityAccessV1,
 } from "@riskflow/core/access";
@@ -225,14 +226,14 @@ const refKey = (value: { kind: string; reference: { entityId: string; versionId:
 const catalogError = (
   code: "AUTHORIZATION_DENIED" | "UNSUPPORTED_CONTRACT" | "TRANSIENT_FAILURE",
   causalRunId: string,
-  capability: string,
+  requiredActions: readonly ActionV1[],
 ): ModuleErrorV1 => {
   if (code === "AUTHORIZATION_DENIED") {
     return {
       code,
       category: "authorization",
       retryable: false,
-      requiredCapability: capability,
+      requiredActions: [...requiredActions],
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
       stageCode: "engineering-data.catalog-read",
       occurredAt: new Date().toISOString(),
@@ -280,7 +281,7 @@ const APPLICABILITY_DIMENSION_BY_FIELD = {
 } as const satisfies Record<string, ApplicabilityMetadataDimension>;
 
 const readDenied = (queryId: string, kind: EngineeringDataCatalogQueryV1["kind"]) =>
-  catalogError("AUTHORIZATION_DENIED", queryId, MODULE_BRANCH_CAPABILITY_V1[CATALOG_BRANCH[kind]]);
+  catalogError("AUTHORIZATION_DENIED", queryId, MODULE_BRANCH_ACTION_V1[CATALOG_BRANCH[kind]]);
 
 const failed = (error: ModuleErrorV1): EngineeringDataCatalogResultV1 => ({
   kind: "failed",
@@ -355,7 +356,7 @@ export interface PostgresEngineeringDataCatalogAdapterOptionsV1 {
  * C06 `verify` 复验当前授权，再按授权范围过滤条目；无权、跨工程与不存在同形失败。
  */
 /**
- * 指向其它工程、其它操作者或未持读能力的请求先按授权失败收口，伪造请求无法探出差异
+ * 指向其它工程、其它操作者或未持本目录读动作的请求先按授权失败收口，伪造请求无法探出差异
  * （与 registry `readRequestDenied` 同形）。
  */
 const catalogRequestDenied = (value: unknown): boolean => {
@@ -378,14 +379,9 @@ const catalogRequestDenied = (value: unknown): boolean => {
   ) {
     return true;
   }
-  const capabilities = context.grantedCapabilities;
-  return (
-    Array.isArray(capabilities) &&
-    !capabilities.includes("engineering-data.read") &&
-    !capabilities.includes("knowledge-modeling.read") &&
-    !capabilities.includes("knowledge-modeling.retrieve") &&
-    !capabilities.includes("projection.query")
-  );
+  // 本适配器四条目录读分支均声明「读工程业务事实」；一个动作都不持有的请求按授权失败收口。
+  const grantedActions = context.grantedActions;
+  return Array.isArray(grantedActions) && !grantedActions.includes("read-project-business-facts");
 };
 
 /** 仪表盘分组超界：整来源失败，不截断后宣称完整。 */
@@ -407,7 +403,7 @@ const dashboardDenied = (queryId: string): ModuleErrorV1 =>
     code: "AUTHORIZATION_DENIED",
     category: "authorization",
     retryable: false,
-    requiredCapability: "engineering-data.read",
+    requiredActions: ["read-project-business-facts"],
     authorizationPolicyRef: ACCESS_POLICY_REF_V1,
     stageCode: "engineering-data.dashboard-read",
     occurredAt: new Date().toISOString(),
@@ -429,7 +425,7 @@ const dashboardDeniedError = (): AccessServiceError =>
     },
     contextRefs: [],
     retryable: false,
-    requiredCapability: "engineering-data.read",
+    requiredActions: ["read-project-business-facts"],
     authorizationPolicyRef: ACCESS_POLICY_REF_V1,
   });
 
@@ -456,7 +452,7 @@ const searchDenied = (queryId: string): ModuleErrorV1 =>
     code: "AUTHORIZATION_DENIED",
     category: "authorization",
     retryable: false,
-    requiredCapability: "engineering-data.read",
+    requiredActions: ["read-project-business-facts"],
     authorizationPolicyRef: ACCESS_POLICY_REF_V1,
     stageCode: "engineering-data.source-search",
     occurredAt: new Date().toISOString(),
@@ -486,7 +482,7 @@ interface DashboardCleaningQueryV1 {
   readonly projectId: string;
   readonly actorId: string;
   readonly requestedAt: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
 }
 
 export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCatalogPortV1 {
@@ -512,9 +508,11 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
           ? (query as { queryId: string }).queryId
           : "engineering-data.catalog-read";
       if (catalogRequestDenied(query)) {
-        return failed(catalogError("AUTHORIZATION_DENIED", queryId, "engineering-data.read"));
+        return failed(
+          catalogError("AUTHORIZATION_DENIED", queryId, ["read-project-business-facts"]),
+        );
       }
-      return failed(catalogError("UNSUPPORTED_CONTRACT", queryId, "engineering-data.read"));
+      return failed(catalogError("UNSUPPORTED_CONTRACT", queryId, ["read-project-business-facts"]));
     }
     const valid = parsed.data;
     const branch = CATALOG_BRANCH[valid.kind];
@@ -544,7 +542,7 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
     if (
       query.projectId !== query.authorization.projectId ||
       query.actorId !== query.authorization.actorId ||
-      !query.authorization.grantedCapabilities.includes(MODULE_BRANCH_CAPABILITY_V1[branch])
+      !grantsBranchActions(query.authorization.grantedActions, branch)
     ) {
       throw new Error("catalog authorization denied");
     }
@@ -692,7 +690,7 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
     if (
       request.projectId !== request.authorization.projectId ||
       request.actorId !== request.authorization.actorId ||
-      !request.authorization.grantedCapabilities.includes(MODULE_BRANCH_CAPABILITY_V1[branch])
+      !grantsBranchActions(request.authorization.grantedActions, branch)
     ) {
       throw dashboardDeniedError();
     }
@@ -709,7 +707,7 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
       decision.redacted ||
       decision.context.projectId !== request.projectId ||
       decision.context.actorId !== request.actorId ||
-      !decision.context.grantedCapabilities.includes(MODULE_BRANCH_CAPABILITY_V1[branch])
+      !grantsBranchActions(decision.context.grantedActions, branch)
     ) {
       throw dashboardDeniedError();
     }
@@ -916,7 +914,7 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
     if (
       request.projectId !== request.authorization.projectId ||
       request.actorId !== request.authorization.actorId ||
-      !request.authorization.grantedCapabilities.includes(MODULE_BRANCH_CAPABILITY_V1[branch])
+      !grantsBranchActions(request.authorization.grantedActions, branch)
     ) {
       throw dashboardDeniedError();
     }
@@ -933,7 +931,7 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
       decision.redacted ||
       decision.context.projectId !== request.projectId ||
       decision.context.actorId !== request.actorId ||
-      !decision.context.grantedCapabilities.includes(MODULE_BRANCH_CAPABILITY_V1[branch])
+      !grantsBranchActions(decision.context.grantedActions, branch)
     ) {
       throw dashboardDeniedError();
     }
@@ -1387,7 +1385,7 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
           actorId: decision.context.actorId,
           requestedAt: query.requestedAt,
           purposeCode: "engineering-data.data-cleaning-result",
-          requiredCapability: "engineering-data.read",
+          requiredAction: "read-project-business-facts",
           authorization: decision.context,
         }),
       );

@@ -1,3 +1,4 @@
+import { type ActionV1 } from "@riskflow/contracts/vocabulary";
 import { createHash, randomUUID } from "node:crypto";
 
 import type {
@@ -13,7 +14,7 @@ import {
   IdentificationFinalizationResultV1Schema,
   ModuleErrorV1Schema,
   ReviewRequestV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContractReferenceV1,
   type IdentificationAnalysisCommandV1,
   type IdentificationAnalysisResultV1,
@@ -27,7 +28,6 @@ import {
   type DomainEventRefV1,
   type ModuleErrorV1,
   type ModuleBranchV1,
-  type ModuleCapabilityV1,
   type ReviewTaskRefV1,
   type SourceVersionRefV1,
 } from "@riskflow/contracts/ports";
@@ -48,6 +48,7 @@ import {
   type AtomicCommandV1,
   type TransactionContextV1,
 } from "../../persistence/index.js";
+import { branchActions } from "../../access/policy.js";
 import { authorizationScopeDigest } from "../../retrieval/service.js";
 import type { PersistedModelContextPayload } from "../context/schema.js";
 import {
@@ -212,7 +213,7 @@ const diagnosticRef = (stage: string) => ({
 const authorizationDenied = (input: {
   readonly causalRunId: string;
   readonly occurredAt: string;
-  readonly capability: ModuleCapabilityV1;
+  readonly requiredActions: readonly ActionV1[];
   readonly policyRef: VersionReference;
 }): ModuleErrorV1 =>
   ModuleErrorV1Schema.parse({
@@ -222,7 +223,7 @@ const authorizationDenied = (input: {
     code: "AUTHORIZATION_DENIED",
     category: "authorization",
     retryable: false,
-    requiredCapability: input.capability,
+    requiredActions: [...input.requiredActions],
     authorizationPolicyRef: input.policyRef,
   });
 
@@ -1181,7 +1182,7 @@ interface CandidateSetBuildInputV1 {
   readonly rawResponseRefs: readonly VersionReference[];
   readonly usage: RiskCandidateSetV1["usage"];
   readonly scopeDigest: string;
-  readonly authorizationContextRef: AuthorizationContextV1["authorizationContextRef"];
+  readonly authorizationContextRef: AuthorizationContextV2["authorizationContextRef"];
   readonly generatedAt: string;
 }
 
@@ -1200,7 +1201,7 @@ type CandidateArtifactReadInputV1 = {
   readonly actorId: string;
   readonly requestedAt: string;
   readonly purposeCode: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
 };
 
 /** C22 写侧与独立零结果读侧共用同一有界 C04 完整性读取。 */
@@ -1209,13 +1210,13 @@ const readCandidateArtifactJson = async (
   input: CandidateArtifactReadInputV1,
 ): Promise<unknown> => {
   const readId = `${STAGE_PREFIX}-read-${randomUUID()}`;
-  const requiredCapability = input.authorization.grantedCapabilities[0];
-  if (requiredCapability === undefined) {
+  const requiredAction = input.authorization.grantedActions[0];
+  if (requiredAction === undefined) {
     throw new RiskCandidateFinalizationError(
       authorizationDenied({
         causalRunId: input.artifactRef.entityId,
         occurredAt: (options.now ?? (() => new Date()))().toISOString(),
-        capability: "risk-identification.read",
+        requiredActions: ["read-project-business-facts"],
         policyRef: input.authorization.authorizationPolicyRef,
       }),
     );
@@ -1229,7 +1230,7 @@ const readCandidateArtifactJson = async (
     actorId: input.actorId,
     requestedAt: input.requestedAt,
     purposeCode: input.purposeCode,
-    requiredCapability,
+    requiredAction,
     authorization: input.authorization,
   });
   const chunks: Uint8Array[] = [];
@@ -1437,12 +1438,11 @@ export class RiskCandidateFinalizationService {
   // ------------------------------------------------------------- 授权与持久化
 
   async #requireCurrent(input: {
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly branch: ModuleBranchV1;
     readonly causalRunId: string;
     readonly policyRef: VersionReference;
-    readonly capability: ModuleCapabilityV1;
-  }): Promise<AuthorizationContextV1> {
+  }): Promise<AuthorizationContextV2> {
     const verified = await this.#options.authorization.verifyCurrent({
       authorization: input.authorization,
       invocationId: input.causalRunId,
@@ -1455,7 +1455,7 @@ export class RiskCandidateFinalizationService {
         authorizationDenied({
           causalRunId: input.causalRunId,
           occurredAt: this.#now().toISOString(),
-          capability: input.capability,
+          requiredActions: branchActions(input.branch),
           policyRef: input.policyRef,
         }),
       );
@@ -1470,17 +1470,17 @@ export class RiskCandidateFinalizationService {
     readonly actorId: string;
     readonly issuedAt: string;
     readonly purposeCode: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly value: unknown;
     readonly commandId: string;
   }): Promise<VersionReference> {
-    const requiredCapability = input.authorization.grantedCapabilities[0];
-    if (requiredCapability === undefined) {
+    const requiredAction = input.authorization.grantedActions[0];
+    if (requiredAction === undefined) {
       throw new RiskCandidateFinalizationError(
         authorizationDenied({
           causalRunId: input.artifactId,
           occurredAt: this.#now().toISOString(),
-          capability: "risk-identification.read",
+          requiredActions: ["start-identification"],
           policyRef: input.authorization.authorizationPolicyRef,
         }),
       );
@@ -1494,7 +1494,7 @@ export class RiskCandidateFinalizationService {
         actorId: input.actorId,
         issuedAt: input.issuedAt,
         authorization: input.authorization,
-        requiredCapability,
+        requiredAction,
         artifactId: input.artifactId,
         artifactKind: "content",
         purposeCode: input.purposeCode,
@@ -1521,7 +1521,7 @@ export class RiskCandidateFinalizationService {
     readonly actorId: string;
     readonly requestedAt: string;
     readonly purposeCode: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<T> {
     const value = await this.#readArtifactJson({
       artifactRef: input.row.artifactRef.reference,
@@ -1652,7 +1652,7 @@ export class RiskCandidateFinalizationService {
     readonly projectId: string;
     readonly actorId: string;
     readonly commandId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly occurredAt: string;
     readonly execution: RiskCandidateGenerationExecutionV1;
     readonly budget: RiskCandidateGenerationBudgetV2;
@@ -1755,7 +1755,7 @@ export class RiskCandidateFinalizationService {
     readonly projectId: string;
     readonly actorId: string;
     readonly commandId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly occurredAt: string;
     readonly execution: RiskCandidateGenerationExecutionV1;
     readonly budget: RiskCandidateGenerationBudgetV2;
@@ -1842,7 +1842,7 @@ export class RiskCandidateFinalizationService {
     readonly commandId: string;
     readonly projectId: string;
     readonly actorId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly occurredAt: string;
     readonly execution: RiskCandidateGenerationExecutionV1;
     readonly expectedCasVersion: number;
@@ -1940,7 +1940,7 @@ export class RiskCandidateFinalizationService {
     readonly requests: readonly ArtifactPersistRequestV1[];
     readonly parentArtifactRefs?: readonly ArtifactRefV1[];
     readonly occurredAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly actorId: string;
     readonly commandKind: string;
     readonly commandId: string;
@@ -2055,7 +2055,7 @@ export class RiskCandidateFinalizationService {
     };
     readonly authorizationScopeDigest: string;
     readonly actorId: string;
-    readonly authorizationContextRef: AuthorizationContextV1["authorizationContextRef"];
+    readonly authorizationContextRef: AuthorizationContextV2["authorizationContextRef"];
   }): Record<string, unknown> {
     return {
       schemaVersion: RISK_CANDIDATE_FINALIZATION_SCHEMA_VERSION_V1,
@@ -2157,7 +2157,7 @@ export class RiskCandidateFinalizationService {
     readonly actorId: string;
     readonly issuedAt: string;
     readonly commandId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<ReadonlyMap<string, VersionReference>> {
     const refs = new Map<string, VersionReference>();
     for (const candidate of input.candidates) {
@@ -2186,7 +2186,7 @@ export class RiskCandidateFinalizationService {
     readonly projectId: string;
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<ReadonlyMap<string, VersionReference>> {
     const refs = new Map<string, VersionReference>();
     for (const candidate of input.candidates) {
@@ -2294,7 +2294,6 @@ export class RiskCandidateFinalizationService {
       branch: "risk-identification.assemble-and-infer",
       causalRunId: command.commandId,
       policyRef: command.authorization.authorizationPolicyRef,
-      capability: "risk-identification.run",
     });
     const scopeDigest = authorizationScopeDigest(current);
     const modelContextRead = await options.modelContextReader.readExact({
@@ -2840,7 +2839,6 @@ export class RiskCandidateFinalizationService {
       branch: "risk-identification.repair-and-validate",
       causalRunId: command.commandId,
       policyRef: command.authorization.authorizationPolicyRef,
-      capability: "risk-identification.run",
     });
     const scopeDigest = authorizationScopeDigest(current);
     const row = await this.#readRow({
@@ -3047,7 +3045,6 @@ export class RiskCandidateFinalizationService {
         branch: "risk-identification.repair-and-validate",
         causalRunId: command.commandId,
         policyRef: command.authorization.authorizationPolicyRef,
-        capability: "risk-identification.run",
       });
       const failures: RiskCandidateRepairFeedbackV1["failures"] = repairable.flatMap((entry) =>
         entry.checks
@@ -3468,7 +3465,7 @@ export class RiskCandidateFinalizationService {
     readonly projectId: string;
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly validatedRows: readonly Extract<
       RiskCandidateFinalizationResultRowV1,
       { readonly resultKind: "validated-candidate-set" }
@@ -3610,7 +3607,6 @@ export class RiskCandidateFinalizationService {
       branch: "risk-identification.merge-run-candidates",
       causalRunId: command.commandId,
       policyRef: command.authorization.authorizationPolicyRef,
-      capability: "risk-identification.finalize",
     });
     const scopeDigest = authorizationScopeDigest(current);
     const workPlan = await options.workPlanReader.readExact({
@@ -3952,7 +3948,7 @@ export class RiskCandidateFinalizationService {
     readonly projectId: string;
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly validatedCandidateSetRefs: readonly { readonly reference: VersionReference }[];
   }): Promise<
     | {
@@ -4008,7 +4004,6 @@ export class RiskCandidateFinalizationService {
       branch: "risk-identification.route-acceptance",
       causalRunId: command.commandId,
       policyRef: command.authorization.authorizationPolicyRef,
-      capability: "risk-identification.finalize",
     });
     const scopeDigest = authorizationScopeDigest(current);
     const mergeRow = await this.#readRow({
@@ -4545,7 +4540,6 @@ export class RiskCandidateFinalizationService {
       branch: "risk-identification.accept-groups",
       causalRunId: command.commandId,
       policyRef: command.authorization.authorizationPolicyRef,
-      capability: "risk-identification.finalize",
     });
     const routeRow = await this.#readRow({
       projectId: command.projectId,
@@ -4962,7 +4956,6 @@ export class RiskCandidateFinalizationService {
       branch: "risk-identification.accept-groups",
       causalRunId: command.commandId,
       policyRef: command.authorization.authorizationPolicyRef,
-      capability: "risk-identification.finalize",
     });
     const checkedContexts = new Set<string>();
     for (const candidate of closingCandidates.values()) {
@@ -5200,7 +5193,6 @@ export class RiskCandidateFinalizationService {
       branch: "review-audit.decide-review",
       causalRunId: input.invocationId,
       policyRef: input.authorization.authorizationPolicyRef,
-      capability: "review-audit.decide",
     });
     const scopeDigest = authorizationScopeDigest(current);
     const revisionBlocker = (detailCode: string, blockerRef: ContractReferenceV1) =>
@@ -5556,7 +5548,7 @@ export class RiskCandidateFinalizationService {
           authorizationDenied({
             causalRunId: input.invocationId,
             occurredAt,
-            capability: "review-audit.decide",
+            requiredActions: branchActions("review-audit.decide-review"),
             policyRef: input.authorization.authorizationPolicyRef,
           }),
         );

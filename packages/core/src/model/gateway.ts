@@ -44,9 +44,7 @@ export interface ModelGatewayPortV1 {
 
 export interface ModelGatewayModuleErrorContextV1 {
   readonly causalRunId: string;
-  readonly requiredCapability: z.infer<
-    typeof import("@riskflow/contracts/ports").ModuleCapabilityV1Schema
-  >;
+  readonly requiredAction: z.infer<typeof import("@riskflow/contracts/vocabulary").ActionV1Schema>;
   readonly authorizationPolicyRef: z.infer<typeof VersionReferenceSchema>;
   readonly attempt?: number;
   readonly retryPolicyRef?: z.infer<typeof VersionReferenceSchema>;
@@ -113,7 +111,7 @@ export const mapModelGatewayErrorToModuleError = (
       code: "AUTHORIZATION_DENIED",
       category: "authorization",
       retryable: false,
-      requiredCapability: context.requiredCapability,
+      requiredActions: [context.requiredAction],
       authorizationPolicyRef: context.authorizationPolicyRef,
     };
   }

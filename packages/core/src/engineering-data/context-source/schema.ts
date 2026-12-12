@@ -21,7 +21,7 @@ import {
 } from "@riskflow/contracts/engineering-workspace";
 import {
   ApplicabilityMetadataSnapshotRefV1Schema,
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   AuthorizationContextRefV1Schema,
   ContentArtifactRefV1Schema,
   ProjectRevisionRefV1Schema,
@@ -423,7 +423,7 @@ const commandBase = {
   projectId: IdentifierSchema,
   actorId: IdentifierSchema,
   issuedAt: IsoDateTimeSchema,
-  authorization: AuthorizationContextV1Schema,
+  authorization: AuthorizationContextV2Schema,
 };
 
 export const EngineeringContextRevisionCommandV1Schema = z.discriminatedUnion("kind", [
@@ -460,7 +460,7 @@ export const ResolveSourceProcessingInputQueryV1Schema = z.strictObject({
   projectId: IdentifierSchema,
   actorId: IdentifierSchema,
   requestedAt: IsoDateTimeSchema,
-  authorization: AuthorizationContextV1Schema,
+  authorization: AuthorizationContextV2Schema,
   sourceVersionRef: SourceVersionRefV1Schema,
 });
 export type ResolveSourceProcessingInputQueryV1 = z.infer<
@@ -560,7 +560,7 @@ export const ResolveEngineeringDataReadQueryV1Schema = z.strictObject({
   projectId: IdentifierSchema,
   actorId: IdentifierSchema,
   requestedAt: IsoDateTimeSchema,
-  authorization: AuthorizationContextV1Schema,
+  authorization: AuthorizationContextV2Schema,
 });
 export type ResolveEngineeringDataReadQueryV1 = z.infer<
   typeof ResolveEngineeringDataReadQueryV1Schema
@@ -639,7 +639,7 @@ export type ContextSourceCommandV1 =
   | RegisterSourceSegmentSetCommandV1
   | CreateApplicabilitySnapshotCommandV1;
 
-export type ContextSourceAuthorizationV1 = z.infer<typeof AuthorizationContextV1Schema>;
+export type ContextSourceAuthorizationV1 = z.infer<typeof AuthorizationContextV2Schema>;
 export type ContextSourceAuthorizationRefV1 = z.infer<typeof AuthorizationContextRefV1Schema>;
 export type ContextSourceDeliveryRefV1 = z.infer<typeof SourceDeliveryRefV1Schema>;
 export type ContextSourceSegmentSetRefV1 = z.infer<typeof SourceSegmentSetRefV1Schema>;

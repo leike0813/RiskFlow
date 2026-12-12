@@ -1,10 +1,10 @@
 import {
   ContentArtifactRefV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   type ModuleBranchV1,
   ProcessModelReleaseRefV1Schema,
   RiskMechanismReleaseRefV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContentArtifactRefV1,
   type EvidenceReference,
   type IdentificationPreparationSnapshotRefV1,
@@ -281,7 +281,7 @@ export interface IdentificationPreparationWorldV1 extends IdentificationKnowledg
   readonly segmentIds: readonly string[];
   readonly excludedSegmentIds: readonly string[];
   /** D-04 的资料读取授权：C11 read/resolve 必须使用 engineering-data branch 的精确上下文。 */
-  readonly readAuthorization: AuthorizationContextV1;
+  readonly readAuthorization: AuthorizationContextV2;
 }
 
 /** IP-11：C17 façade 必须原样转发的 C19 `resolve()` 命令。 */
@@ -338,7 +338,7 @@ export interface IdentificationKnowledgeFixtureV1 {
     invocationId: string,
     branch: ModuleBranchV1,
     projectId?: string,
-  ) => Promise<AuthorizationContextV1>;
+  ) => Promise<AuthorizationContextV2>;
   builderInput(): IdentificationKnowledgeBuilderInputV1;
   /** Opens an independent project with its own frozen identification preparation. */
   createPreparationWorld(
@@ -364,7 +364,7 @@ const authorizeBranch = async (
     readonly spatialScopeRefs: readonly SpatialScopeRefV1[];
     readonly sourceVersionRefs: readonly SourceVersionRefV1[];
   } = { spatialScopeRefs: [], sourceVersionRefs: [] },
-): Promise<AuthorizationContextV1> =>
+): Promise<AuthorizationContextV2> =>
   (
     await cleaning.access.authorize({
       invocation: { kind: "human-session", sessionToken: credential.sessionToken },
@@ -726,7 +726,7 @@ export const startIdentificationKnowledgeFixture =
                     },
                   },
                   contextRefs: [],
-                  requiredCapability: MODULE_BRANCH_CAPABILITY_V1[input.branch],
+                  requiredActions: [...MODULE_BRANCH_ACTION_V1[input.branch]],
                   authorizationPolicyRef: ACCESS_POLICY_REF_V1,
                 }),
               );
@@ -775,7 +775,7 @@ export const startIdentificationKnowledgeFixture =
             actorId: authorization.actorId,
             issuedAt: IDENTIFICATION_KNOWLEDGE_TEST_TIMESTAMP,
             authorization,
-            requiredCapability: authorization.grantedCapabilities[0],
+            requiredAction: authorization.grantedActions[0],
             artifactId: `c17-package-${purposeCode}-${artifactSequence}`,
             artifactKind: "content",
             purposeCode,

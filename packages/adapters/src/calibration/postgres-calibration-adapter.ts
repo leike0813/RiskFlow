@@ -1,7 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
 import { sql, type ColumnType, type Kysely, type Transaction } from "kysely";
 
-import { AccessServiceError, type LocalIdentityAccessV1 } from "@riskflow/core/access";
+import {
+  AccessServiceError,
+  grantsBranchActions,
+  type LocalIdentityAccessV1,
+} from "@riskflow/core/access";
 import {
   ArtifactPutCommandV1Schema,
   ArtifactReadRequestV1Schema,
@@ -68,13 +72,13 @@ import {
   type CreateCalibrationSuggestionCommandV1,
 } from "@riskflow/core/calibration";
 import {
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   AgentTaskResultRefV1Schema,
   ReviewTaskRefV1Schema,
   ReviewRequestV1Schema,
   WarningResponseRecordCommandV1Schema,
   WarningResponseRecordResultV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContractReferenceV1,
   type WorkflowRunRefV1,
   ContentArtifactRefV1Schema,
@@ -90,7 +94,6 @@ import {
   type KnowledgeGovernanceCommandV1,
   type KnowledgeGovernanceResultForCommandV1,
   type ModuleBranchV1,
-  type ModuleCapabilityV1,
   type ModuleErrorV1,
   type SpatialScopeRefV1,
   type ReviewRequestResultV1,
@@ -101,7 +104,7 @@ import {
 } from "@riskflow/contracts/ports";
 import type { VersionReference } from "@riskflow/contracts/common";
 import { DeviationRecordSchema, type DeviationRecord } from "@riskflow/contracts/records";
-import type { CalibrationSuggestionStatusV1 } from "@riskflow/contracts/vocabulary";
+import type { ActionV1, CalibrationSuggestionStatusV1 } from "@riskflow/contracts/vocabulary";
 import { DomainEventV1Schema } from "@riskflow/contracts/events";
 
 import type {
@@ -287,7 +290,7 @@ const atomicCommand = (
     readonly projectId: string;
     readonly actorId: string;
     readonly issuedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   },
   commandKind: string,
   payload: object,
@@ -338,13 +341,13 @@ export type CalibrationReadViewInputV1 = {
   readonly actorId: string;
   readonly requestedAt: string;
   readonly invocationId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly calibrationSuggestionRef: CalibrationSuggestionRefV1;
 };
 
 export type CalibrationDownstreamAuthorizerV1 = (
   request: CalibrationDownstreamAuthorizationRequestV1,
-) => Promise<AuthorizationContextV1>;
+) => Promise<AuthorizationContextV2>;
 
 export interface PostgresCalibrationAdapterOptionsV1 {
   readonly db: Kysely<PostgresDatabase>;
@@ -560,6 +563,7 @@ export class PostgresCalibrationAdapter
           downstream.basis,
           frozenInputRef,
           CALIBRATION_INPUT_PURPOSE_CODE_V1,
+          MODULE_BRANCH_ACTION_V1[BASIS_BRANCH_V1][0],
         ),
       );
       const candidate = CalibrationCandidateV1Schema.parse(
@@ -568,6 +572,7 @@ export class PostgresCalibrationAdapter
           downstream.basis,
           result.incrementArtifactRef,
           AGENT_INCREMENT_PURPOSE_CODE_V1,
+          MODULE_BRANCH_ACTION_V1[BASIS_BRANCH_V1][0],
         ),
       );
       const inputSnapshotRef = deriveCalibrationInputSnapshotRef({
@@ -1148,6 +1153,7 @@ export class PostgresCalibrationAdapter
           },
         },
         CALIBRATION_INPUT_PURPOSE_CODE_V1,
+        MODULE_BRANCH_ACTION_V1[BASIS_BRANCH_V1][0],
       ),
     );
     const document = await this.#readTargetDocument(command.commandId, downstream.basis, snapshot);
@@ -1352,15 +1358,14 @@ export class PostgresCalibrationAdapter
   }
 
   async #verify(
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     projectId: string,
     invocationId: string,
     branch: ModuleBranchV1 = CALIBRATION_BRANCH_V1,
-  ): Promise<AuthorizationContextV1> {
-    const capability = MODULE_BRANCH_CAPABILITY_V1[branch];
+  ): Promise<AuthorizationContextV2> {
     if (
       authorization.projectId !== projectId ||
-      !authorization.grantedCapabilities.includes(capability)
+      !grantsBranchActions(authorization.grantedActions, branch)
     ) {
       failCalibration(
         "calibration-authorization-required",
@@ -1418,7 +1423,7 @@ export class PostgresCalibrationAdapter
     readonly actorId: string;
     readonly requestedAt: string;
     readonly spatialScopeRefs: readonly SpatialScopeRefV1[];
-  }): Promise<AuthorizationContextV1> {
+  }): Promise<AuthorizationContextV2> {
     const context = await this.#authorizeDownstream({
       branch: input.branch,
       invocationId: input.invocationId,
@@ -1427,7 +1432,7 @@ export class PostgresCalibrationAdapter
       requestedAt: input.requestedAt,
       requestedSpatialScopeRefs: input.spatialScopeRefs,
     });
-    const capability = MODULE_BRANCH_CAPABILITY_V1[input.branch];
+    const actions: readonly ActionV1[] = MODULE_BRANCH_ACTION_V1[input.branch];
     const requested = new Set(
       input.spatialScopeRefs.map(
         (scope) => `${scope.reference.entityId}\u0000${scope.reference.versionId}`,
@@ -1436,8 +1441,8 @@ export class PostgresCalibrationAdapter
     if (
       context.projectId !== input.projectId ||
       context.actorId !== input.actorId ||
-      context.grantedCapabilities.length !== 1 ||
-      !context.grantedCapabilities.includes(capability) ||
+      context.grantedActions.length !== actions.length ||
+      !actions.every((action) => context.grantedActions.includes(action)) ||
       context.spatialScopeRefs.some(
         (scope) => !requested.has(`${scope.reference.entityId}\u0000${scope.reference.versionId}`),
       )
@@ -1447,7 +1452,7 @@ export class PostgresCalibrationAdapter
         {
           kind: "authorization-context",
           reference: {
-            entityId: `warning-response.calibration.unauthorized.${capability}`,
+            entityId: `warning-response.calibration.unauthorized.${input.branch}`,
             versionId: "1",
           },
         },
@@ -1458,20 +1463,20 @@ export class PostgresCalibrationAdapter
   }
 
   /** 草案创建必须同时具备三项既有授权；任一缺失都不得读取建议或决定正文。 */
-  #assertGovernanceCapabilities(authorization: AuthorizationContextV1): void {
+  #assertGovernanceCapabilities(authorization: AuthorizationContextV2): void {
     const required = [
-      MODULE_BRANCH_CAPABILITY_V1[CALIBRATION_BRANCH_V1],
-      "review-audit.read",
-      MODULE_BRANCH_CAPABILITY_V1[GOVERNANCE_BRANCH_V1],
-    ] as readonly ModuleCapabilityV1[];
-    for (const capability of required) {
-      if (!authorization.grantedCapabilities.includes(capability)) {
+      ...MODULE_BRANCH_ACTION_V1[CALIBRATION_BRANCH_V1],
+      "read-audit-and-trace",
+      ...MODULE_BRANCH_ACTION_V1[GOVERNANCE_BRANCH_V1],
+    ] as readonly ActionV1[];
+    for (const action of required) {
+      if (!authorization.grantedActions.includes(action)) {
         failCalibration(
           "calibration-authorization-required",
           {
             kind: "authorization-context",
             reference: {
-              entityId: `warning-response.calibration.unauthorized.${capability}`,
+              entityId: `warning-response.calibration.unauthorized.${action}`,
               versionId: "1",
             },
           },
@@ -1483,7 +1488,7 @@ export class PostgresCalibrationAdapter
 
   async #readDeviationFact(
     command: CalibrationPrepareInputCommandV1,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
   ) {
     const result = await this.#deviationFacts.readDeviationFact({
       requestId: command.requestId,
@@ -1509,7 +1514,7 @@ export class PostgresCalibrationAdapter
     readonly requestId: string;
     readonly idempotencyKey: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly projectId: string;
     readonly deviationFactRef: {
       readonly kind: "response-deviation-fact";
@@ -1535,7 +1540,7 @@ export class PostgresCalibrationAdapter
    */
   async #resolveTarget(
     command: CalibrationPrepareInputCommandV1,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
   ): Promise<{
     definitionType: CalibrationTargetDefinitionTypeV1;
     artifactRef: ContentArtifactRefV1;
@@ -1583,7 +1588,7 @@ export class PostgresCalibrationAdapter
 
   async #readTargetDocument(
     requestId: string,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     snapshot: {
       readonly targetDefinitionType: CalibrationTargetDefinitionTypeV1;
       readonly baseArtifactRef: ContentArtifactRefV1;
@@ -1597,6 +1602,7 @@ export class PostgresCalibrationAdapter
       snapshot.targetDefinitionType === "structured-scoring-rule"
         ? STRUCTURED_SCORING_RULE_ARTIFACT_PURPOSE_CODE_V1
         : ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1,
+      MODULE_BRANCH_ACTION_V1[BASIS_BRANCH_V1][0],
     );
     const document: CalibrationTargetDocumentV1 =
       snapshot.targetDefinitionType === "structured-scoring-rule"
@@ -1610,7 +1616,7 @@ export class PostgresCalibrationAdapter
 
   async #readCompletedResult(
     command: CreateCalibrationSuggestionCommandV1,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<AgentTaskCompletedResultV1> {
     const request: AgentTaskCompletedResultReadRequestV1 = {
       projectId: command.projectId,
@@ -1634,7 +1640,7 @@ export class PostgresCalibrationAdapter
 
   async #requestReview(input: {
     readonly command: CreateCalibrationSuggestionCommandV1;
-    readonly verified: AuthorizationContextV1;
+    readonly verified: AuthorizationContextV2;
     readonly reviewRequestId: string;
     readonly suggestionRef: {
       readonly kind: "calibration-suggestion";
@@ -1761,7 +1767,7 @@ export class PostgresCalibrationAdapter
       readonly commandId: string;
       readonly idempotencyKey: string;
       readonly projectId: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
     };
     readonly record: DeviationRecord;
     readonly deviationFactRef: VersionReference;
@@ -2078,11 +2084,11 @@ export class PostgresCalibrationAdapter
 
   async #readArtifact(
     requestId: string,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     artifactRef: ArtifactRefV1,
     purposeCode: string,
-    // C04 要求声明的能力必须在该授权内：只读分支声明读能力，沿依据读取声明知识读能力。
-    requiredCapability: ModuleCapabilityV1 = "knowledge-modeling.read",
+    // C04 要求声明的动作必须在该授权内：由调用点按签发分支显式声明，不留隐藏默认值。
+    requiredAction: ActionV1,
   ): Promise<unknown> {
     // C04 把每次授权读取记为一条原子访问命令：同一请求内按用途区分读取身份，
     // 使重试可安全重放、不同工件角色互不覆盖回执与审计条目。
@@ -2097,7 +2103,7 @@ export class PostgresCalibrationAdapter
         actorId: authorization.actorId,
         requestedAt: authorization.decidedAt,
         purposeCode,
-        requiredCapability,
+        requiredAction,
         authorization,
       }),
     );
@@ -2127,7 +2133,7 @@ export class PostgresCalibrationAdapter
   async #putArtifact(input: {
     readonly commandId: string;
     readonly issuedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly artifactId: string;
     readonly purposeCode: string;
     readonly mediaType: string;
@@ -2146,7 +2152,7 @@ export class PostgresCalibrationAdapter
         actorId: input.authorization.actorId,
         issuedAt: input.issuedAt,
         authorization: input.authorization,
-        requiredCapability: "knowledge-modeling.govern",
+        requiredAction: "submit-rule-and-knowledge-revision",
         artifactId: input.artifactId,
         artifactKind: "content",
         purposeCode: input.purposeCode,
@@ -2196,7 +2202,7 @@ export class PostgresCalibrationAdapter
       readonly spatialScopeRefs: readonly SpatialScopeRefV1[];
     },
     purposes: readonly K[],
-  ): Promise<Record<K, AuthorizationContextV1>> {
+  ): Promise<Record<K, AuthorizationContextV2>> {
     const entries = await Promise.all(
       purposes.map(
         async (purpose) =>
@@ -2209,7 +2215,7 @@ export class PostgresCalibrationAdapter
           ] as const,
       ),
     );
-    return Object.fromEntries(entries) as Record<K, AuthorizationContextV1>;
+    return Object.fromEntries(entries) as Record<K, AuthorizationContextV2>;
   }
 
   #nowIso(): string {
@@ -2227,7 +2233,7 @@ export class PostgresCalibrationAdapter
         },
       },
       causalRunId,
-      MODULE_BRANCH_CAPABILITY_V1[CALIBRATION_BRANCH_V1],
+      MODULE_BRANCH_ACTION_V1[CALIBRATION_BRANCH_V1][0],
     );
   }
 
@@ -2237,7 +2243,7 @@ export class PostgresCalibrationAdapter
       return toCalibrationModuleError(
         failure,
         causalRunId,
-        MODULE_BRANCH_CAPABILITY_V1[CALIBRATION_BRANCH_V1],
+        MODULE_BRANCH_ACTION_V1[CALIBRATION_BRANCH_V1][0],
       );
     }
     if (error instanceof AccessServiceError) {
@@ -2251,7 +2257,7 @@ export class PostgresCalibrationAdapter
           },
         },
         causalRunId,
-        MODULE_BRANCH_CAPABILITY_V1[CALIBRATION_BRANCH_V1],
+        MODULE_BRANCH_ACTION_V1[CALIBRATION_BRANCH_V1][0],
       );
     }
     const mapped = mapPostgresError(error, "warning-response.calibration.adapter");
@@ -2273,7 +2279,7 @@ export class PostgresCalibrationAdapter
         },
       },
       causalRunId,
-      MODULE_BRANCH_CAPABILITY_V1[CALIBRATION_BRANCH_V1],
+      MODULE_BRANCH_ACTION_V1[CALIBRATION_BRANCH_V1][0],
     );
   }
 
@@ -2312,7 +2318,7 @@ export class PostgresCalibrationAdapter
     readonly actorId: string;
     readonly requestedAt: string;
     readonly invocationId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly reference: ContractReferenceV1;
     readonly parentRunRef: WorkflowRunRefV1;
   }): Promise<boolean> {
@@ -2563,7 +2569,7 @@ export class PostgresCalibrationAdapter
           },
           CALIBRATION_INPUT_PURPOSE_CODE_V1,
           // 该读取发生在只读分支内，声明并复验的也是只读分支能力。
-          MODULE_BRANCH_CAPABILITY_V1[CALIBRATION_READ_BRANCH_V1],
+          MODULE_BRANCH_ACTION_V1[CALIBRATION_READ_BRANCH_V1][0],
         ),
       );
       return {
@@ -2581,7 +2587,7 @@ export class PostgresCalibrationAdapter
 
   /** 冻结策略附加读取的错误定型：沿既有 ArtifactStoreError／ModuleError 映射，不新增错误体系。 */
   #frozenPolicyFailure(error: unknown, causalRunId: string): ModuleErrorV1 {
-    const requiredCapability = MODULE_BRANCH_CAPABILITY_V1[CALIBRATION_READ_BRANCH_V1];
+    const requiredAction = MODULE_BRANCH_ACTION_V1[CALIBRATION_READ_BRANCH_V1][0];
     if (error instanceof ArtifactStoreError) {
       const targetRef = {
         kind: "content-artifact",
@@ -2595,7 +2601,7 @@ export class PostgresCalibrationAdapter
             targetRef,
           },
           causalRunId,
-          requiredCapability,
+          requiredAction,
         );
       }
       return toCalibrationModuleError(
@@ -2605,7 +2611,7 @@ export class PostgresCalibrationAdapter
           targetRef,
         },
         causalRunId,
-        requiredCapability,
+        requiredAction,
       );
     }
     return this.#toModuleError(error, causalRunId);
@@ -2621,7 +2627,7 @@ export class PostgresCalibrationAdapter
     readonly actorId: string;
     readonly requestedAt: string;
     readonly invocationId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly deviationFactRef: VersionReference;
   }): Promise<C29DeviationRecordResultV1> {
     const verified = await this.#verifyRead(input);
@@ -2714,7 +2720,7 @@ export class PostgresCalibrationAdapter
           },
         },
         CALIBRATION_INPUT_PURPOSE_CODE_V1,
-        MODULE_BRANCH_CAPABILITY_V1[CALIBRATION_READ_BRANCH_V1],
+        MODULE_BRANCH_ACTION_V1[CALIBRATION_READ_BRANCH_V1][0],
       ),
     );
     return {
@@ -2728,12 +2734,11 @@ export class PostgresCalibrationAdapter
       CalibrationReadViewInputV1,
       "projectId" | "actorId" | "requestedAt" | "invocationId" | "authorization"
     >,
-  ): Promise<AuthorizationContextV1 | undefined> {
-    const capability = MODULE_BRANCH_CAPABILITY_V1[CALIBRATION_READ_BRANCH_V1];
+  ): Promise<AuthorizationContextV2 | undefined> {
     if (
       input.authorization.projectId !== input.projectId ||
       input.authorization.actorId !== input.actorId ||
-      !input.authorization.grantedCapabilities.includes(capability)
+      !grantsBranchActions(input.authorization.grantedActions, CALIBRATION_READ_BRANCH_V1)
     ) {
       return undefined;
     }

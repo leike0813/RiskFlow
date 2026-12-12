@@ -369,22 +369,6 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
   }
 });
 
-test("viewer 可读复核队列但决定失败闭合", async ({ page }) => {
-  await login(page, server.viewerLogin, withProject("/review"));
-  await expect(page.getByText(ids().viewerTask.reference.entityId)).toBeVisible();
-  const row = page.locator("tr", { hasText: ids().viewerTask.reference.entityId });
-  await row.getByRole("button", { name: "通过" }).click();
-  await page.locator(".confirm-dialog").getByRole("button", { name: "确认通过" }).click();
-  // 无 decide-review 分支：服务端失败闭合（无权与不存在同形），就地呈现错误码。
-  await expect(page.locator(".confirm-dialog").getByText(/提交失败（NOT_FOUND）/)).toBeVisible();
-  await page.locator(".confirm-dialog").getByRole("button", { name: "取消" }).click();
-  await expect(
-    page
-      .locator(".rq-outcomes li", { hasText: ids().viewerTask.reference.entityId })
-      .getByText(/失败（NOT_FOUND）/),
-  ).toBeVisible();
-});
-
 test("responder 无复核队列读取权限，但识别运行列表可读（降级按分支粒度）", async ({ page }) => {
   await login(page, server.responderLogin, withProject("/review"));
   await expect(page.getByText("当前角色不具备复核队列的读取权限")).toBeVisible();

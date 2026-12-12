@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { IdentifierSchema } from "@riskflow/contracts/common";
-import { AuthorizationContextV1Schema, WorkflowRunRefV1Schema } from "@riskflow/contracts/ports";
+import { AuthorizationContextV2Schema, WorkflowRunRefV1Schema } from "@riskflow/contracts/ports";
 
 export const CHECKPOINT_RUNTIME_CONTEXT_KEY_V1 = "riskflowCheckpointContextV1" as const;
 
@@ -12,7 +12,7 @@ export const CheckpointRuntimeContextV1Schema = z
     actorId: IdentifierSchema,
     threadId: IdentifierSchema,
     runRef: WorkflowRunRefV1Schema,
-    authorization: AuthorizationContextV1Schema,
+    authorization: AuthorizationContextV2Schema,
     invocationId: IdentifierSchema,
   })
   .superRefine((context, issue) => {

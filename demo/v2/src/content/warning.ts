@@ -123,7 +123,7 @@ export interface WarningResponseTaskView {
   readonly warningRecordIds: readonly string[];
   readonly riskRecordId: string;
   readonly status: WarningTaskStatusId;
-  /** 责任角色：contract-mirror 五角色键。 */
+  /** 责任角色：contract-mirror 历史角色键（PresetRole）。 */
   readonly ownerRole: 'project-risk-manager' | 'field-responder';
   readonly acknowledgedBy: { readonly actorId: string; readonly actorLabel: string; readonly at: string } | null;
   readonly recommendationId: string | null;

@@ -9,7 +9,7 @@ import {
   KnowledgeRetrievalResultV1Schema,
   ModuleErrorV1Schema,
   ReviewDecisionCommandV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type KnowledgeDefinitionTypeV1,
   type KnowledgeGovernanceReadResultV1,
   type KnowledgeGovernanceResultV1,
@@ -85,7 +85,7 @@ const evidenceDenied = (requestId: string): ModuleErrorV1 =>
     code: "AUTHORIZATION_DENIED",
     category: "authorization",
     retryable: false,
-    requiredCapability: "agent-task.read",
+    requiredActions: ["read-project-business-facts"],
     authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
   });
 
@@ -155,7 +155,7 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
           requestedAt,
           purposeCode,
           authorization: world.readAuthorization,
-          requiredCapability: "engineering-data.read",
+          requiredAction: "read-source-content-and-originals",
         }),
       );
       const chunks: Uint8Array[] = [];
@@ -553,7 +553,7 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
 
   const decideReview = async (
     reviewTaskRef: ReviewTaskRefV1,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     commandId: string,
     projectId: string,
   ) =>
@@ -1707,7 +1707,7 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
         code: "AUTHORIZATION_DENIED",
         category: "authorization",
         retryable: false,
-        requiredCapability: "knowledge-modeling.read",
+        requiredActions: ["assemble-applicable-rule-set"],
         authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
       },
     });
@@ -1849,7 +1849,7 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
         code: "AUTHORIZATION_DENIED",
         category: "authorization",
         retryable: false,
-        requiredCapability: "knowledge-modeling.read",
+        requiredActions: ["assemble-applicable-rule-set"],
         authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
       },
     });
@@ -2369,7 +2369,7 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
         actorId: reads[0]?.authorization.actorId,
       });
       // 失败证据读取必须使用新鲜签发的唯一 `agent-task.read` 能力，不回退任务信封授权。
-      expect(reads[0]?.authorization.grantedCapabilities).toEqual(["agent-task.read"]);
+      expect(reads[0]?.authorization.grantedActions).toEqual(["read-project-business-facts"]);
       const pending = await fixture.cleaning.postgres.adminPool.query<{
         stage: string;
         bindings: string;

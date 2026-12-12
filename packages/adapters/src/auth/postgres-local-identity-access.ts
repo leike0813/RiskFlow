@@ -20,7 +20,7 @@ import {
   type ProjectWorkspaceAccessReadResultV1,
 } from "@riskflow/core/access";
 import type { ProjectWorkspaceAccessReadSuccessV1 } from "@riskflow/contracts/engineering-workspace";
-import { PresetRoleV1Schema } from "@riskflow/contracts/vocabulary";
+import { ACTION_V1_VALUES, ActionV1Schema, type ActionV1 } from "@riskflow/contracts/vocabulary";
 import {
   ACCESS_POLICY_REF_V1,
   AccessErrorV1Schema,
@@ -31,8 +31,8 @@ import {
   AuthorizationDecisionV1Schema,
   AuthorizationRequestV1Schema,
   AuthorizationVerificationRequestV1Schema,
-  branchCapability,
-  branchesForRoles,
+  branchActions,
+  branchesForActions,
   ChangePasswordCommandV1Schema,
   CanonicalLoginNameV1Schema,
   IdentityAdministrationCommandV1Schema,
@@ -43,12 +43,14 @@ import {
   LogoutCommandV1Schema,
   ModuleBranchV1Schema,
   MaterialAccessDecisionV1Schema,
-  MaterialCapabilityV1Schema,
+  MaterialActionV1Schema,
   MaterialArtifactRefV1Schema,
   PasswordV1Schema,
   ProjectAccessCommandV1Schema,
   ProjectAccessPresentationRequestV1Schema,
-  capabilitiesForBranches,
+  actionsForRoles,
+  memberRoleFromStoredRoles,
+  projectRolesFromStoredRoles,
   evaluateSourceAccess,
   projectionAccess,
   ReadSessionCommandV1Schema,
@@ -96,17 +98,17 @@ import {
   type TransactionContextV1,
 } from "@riskflow/core/persistence";
 import {
-  AuthorizationContextV1Schema,
-  ModuleCapabilityV1Schema,
-  ProjectAccessPresentationV1Schema,
+  AuthorizationContextSchema,
+  AuthorizationContextV2Schema,
   MemberProjectPageV1Schema,
-  type ProjectAccessPresentationV1,
-  type AuthorizationContextV1,
+  ProjectAccessPresentationV2Schema,
+  type AuthorizationContext,
+  type AuthorizationContextV2,
+  type ProjectAccessPresentationV2,
   type AgentTaskRefV1,
   type AuthorizationContextRefV1,
   type ContractReferenceV1,
   type ModuleBranchV1,
-  type ModuleCapabilityV1,
   type SourceAccessGrantRefV1,
   type SourceVersionRefV1,
   SourceVersionRefV1Schema,
@@ -271,15 +273,15 @@ export interface PostgresLocalIdentityAccess extends LocalIdentityAccessV1 {
     scopeId: string,
   ): Promise<SpatialScopeRefV1 | undefined>;
   workspaceSpatialScopeRefs(
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContext,
     branch: ModuleBranchV1,
   ): Promise<readonly SpatialScopeRefV1[]>;
   workspaceVisibility(
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContext,
     branch: ModuleBranchV1,
   ): Promise<WorkspaceVisibilityV1>;
   registeredResourceVisibility(
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContext,
     branch: ModuleBranchV1,
   ): Promise<(authorizationContextRef: RawBuilder<unknown>) => RawBuilder<boolean>>;
   close(): Promise<void>;
@@ -292,7 +294,7 @@ export interface PostgresLocalIdentityAccess extends LocalIdentityAccessV1 {
     readonly branch: string;
     readonly projectId: string;
     readonly actorId: string;
-  }): Promise<AuthorizationContextV1 | undefined>;
+  }): Promise<AuthorizationContext | undefined>;
   readDeploymentAuthorizationSource(input: {
     readonly authorizationContextRef: AuthorizationContextRefV1;
     readonly projectId: string;
@@ -302,7 +304,7 @@ export interface PostgresLocalIdentityAccess extends LocalIdentityAccessV1 {
     readonly authorizationContextRef: AuthorizationContextRefV1;
     readonly projectId: string;
     readonly actorId: string;
-    readonly requiredCapability: ModuleCapabilityV1;
+    readonly requiredActions: readonly ActionV1[];
     readonly requestedSpatialScopeRefs: readonly SpatialScopeRefV1[];
     readonly requestedSourceVersionRefs: readonly SourceVersionRefV1[];
     readonly requestedSourceAccessGrantRefs?: readonly SourceAccessGrantRefV1[];
@@ -339,7 +341,7 @@ export interface PostgresLocalIdentityAccess extends LocalIdentityAccessV1 {
  * 数据库故障原样抛出。
  */
 export interface DeploymentAuthorizationSourceV1 {
-  readonly context: AuthorizationContextV1;
+  readonly context: AuthorizationContext;
   readonly invocationId: string;
   readonly branch: ModuleBranchV1;
   readonly parentContextRef: AuthorizationContextRefV1 | undefined;
@@ -405,7 +407,7 @@ const makeAccessError = (
     contextRefs: [],
     ...(code === "AUTHORIZATION_DENIED"
       ? {
-          requiredCapability: branchCapability("projection.query"),
+          requiredActions: [...branchActions("projection.query")],
           authorizationPolicyRef: ACCESS_POLICY_REF_V1,
         }
       : {}),
@@ -625,7 +627,8 @@ interface MembershipSnapshot {
   readonly projectId: string;
   readonly revisionNo: number;
   readonly status: "active" | "removed";
-  readonly roles: readonly import("@riskflow/contracts/vocabulary").PresetRoleV1[];
+  /** 存量成员修订的角色名：可能是当前工程角色，也可能是未迁移的历史角色名。 */
+  readonly roles: readonly string[];
   readonly scopeIds: readonly string[];
 }
 
@@ -831,8 +834,50 @@ const securityAudit = (
 
 interface StoredContext {
   readonly row: AuthorizationContextRow;
-  readonly context?: AuthorizationContextV1;
+  readonly context?: AuthorizationContext;
 }
+
+/** 分支声明的动作必须与请求动作完全一致：判权只按动作，分支只作过渡期持久化标识。 */
+const sameActions = (left: readonly ActionV1[], right: readonly ActionV1[]): boolean =>
+  left.length === right.length && left.every((action) => right.includes(action));
+
+/** 已登记上下文是否覆盖给定动作；历史 V1 快照只恢复主体与范围，当前动作重新判权。 */
+const contextGrantsActions = (
+  context: AuthorizationContext,
+  actions: readonly ActionV1[],
+): boolean =>
+  context.schemaVersion === "2"
+    ? actions.every((action) => context.grantedActions.includes(action))
+    : true;
+
+/**
+ * 子上下文不得比父上下文更宽：V2 父上下文按动作与范围逐项比较；
+ * 历史 V1 父上下文没有动作可比，只比较主体、工程与资源范围。
+ */
+const narrowsFromParent = (
+  parent: AuthorizationContext,
+  child: AuthorizationContextV2,
+  scopeNodes: readonly SpatialScopeNodeV1[],
+): boolean => {
+  if (parent.projectId !== child.projectId || parent.actorId !== child.actorId) return false;
+  if (!contextGrantsActions(parent, child.grantedActions)) return false;
+  if (!allSpatialScopesCovered(parent.spatialScopeRefs, child.spatialScopeRefs, scopeNodes))
+    return false;
+  return child.sourceAccessGrantRefs.every((grant) =>
+    parent.sourceAccessGrantRefs.some(
+      (item) => item.reference.entityId === grant.reference.entityId,
+    ),
+  );
+};
+
+/**
+ * 已登记上下文是否覆盖分支声明的全部动作。
+ * 历史 V1 快照只恢复登记主体与范围，当前动作一律按当前策略重新判权。
+ */
+const storedGrantsBranchActions = (
+  context: AuthorizationContext,
+  branch: ModuleBranchV1,
+): boolean => contextGrantsActions(context, branchActions(branch));
 
 const loadStoredContext = async (
   db: AccessDb,
@@ -847,7 +892,7 @@ const loadStoredContext = async (
   if (row === undefined) return undefined;
   if (row.context_kind === "system-administration") return { row };
   if (row.context_json === null) return { row };
-  const parsed = AuthorizationContextV1Schema.safeParse(row.context_json);
+  const parsed = AuthorizationContextSchema.safeParse(row.context_json);
   return parsed.success ? { row, context: parsed.data } : { row };
 };
 
@@ -924,7 +969,7 @@ const currentProjectManagerActor = async (
     stored.row.branch !== branch ||
     !isRegisteredAccessPolicyVersion(stored.context.authorizationPolicyRef.versionId) ||
     stored.context.authorizationPolicyRef.entityId !== ACCESS_POLICY_REF_V1.entityId ||
-    !stored.context.grantedCapabilities.includes(branchCapability(branch))
+    !storedGrantsBranchActions(stored.context, branch)
   ) {
     throw makeAccessError("AUTHORIZATION_DENIED", stage, clock);
   }
@@ -941,8 +986,8 @@ const currentProjectManagerActor = async (
   if (
     membership === undefined ||
     membership.status !== "active" ||
-    !membership.roles.includes("project-risk-manager") ||
-    !isBranchAllowed(membership.roles, branch)
+    !projectRolesFromStoredRoles(membership.roles).includes("project-administrator") ||
+    !isBranchAllowed(projectRolesFromStoredRoles(membership.roles), branch)
   ) {
     throw makeAccessError("AUTHORIZATION_DENIED", stage, clock);
   }
@@ -1576,7 +1621,7 @@ export const createPostgresLocalIdentityAccess = (
               .execute();
             await tx
               .insertInto("business.project_membership_revision_roles")
-              .values({ revision_id: membershipRevisionId, role: "project-risk-manager" })
+              .values({ revision_id: membershipRevisionId, role: "project-administrator" })
               .execute();
             await tx
               .insertInto("business.project_membership_revision_scopes")
@@ -1586,46 +1631,8 @@ export const createPostgresLocalIdentityAccess = (
                 scope_id: rootScopeId,
               })
               .execute();
-            if (valid.includeAdministrator === true && actor !== initialManager.account_id) {
-              const adminMembershipId = randomId("membership");
-              const adminRevisionId = randomId("membership-revision");
-              await tx
-                .insertInto("business.project_memberships")
-                .values({
-                  membership_id: adminMembershipId,
-                  project_id: valid.projectId,
-                  account_id: actor,
-                  current_revision_id: adminRevisionId,
-                  created_at: now,
-                })
-                .execute();
-              await tx
-                .insertInto("business.project_membership_revisions")
-                .values({
-                  revision_id: adminRevisionId,
-                  membership_id: adminMembershipId,
-                  project_id: valid.projectId,
-                  account_id: actor,
-                  revision_no: 1,
-                  status: "active",
-                  previous_revision_id: null,
-                  created_at: now,
-                  recorded_by: actor,
-                })
-                .execute();
-              await tx
-                .insertInto("business.project_membership_revision_roles")
-                .values({ revision_id: adminRevisionId, role: "system-administrator" })
-                .execute();
-              await tx
-                .insertInto("business.project_membership_revision_scopes")
-                .values({
-                  revision_id: adminRevisionId,
-                  project_id: valid.projectId,
-                  scope_id: rootScopeId,
-                })
-                .execute();
-            }
+            // 开通动作不授予系统管理员本人业务访问：系统级授予在账号行上，
+            // 成员修订只接受工程角色，因此不再为管理员写入历史角色名的成员身份。
             return commitWithSecurityAudit(
               tx,
               valid,
@@ -1733,7 +1740,7 @@ export const createPostgresLocalIdentityAccess = (
                 .execute();
               await tx
                 .insertInto("business.project_membership_revision_roles")
-                .values(valid.roles.map((role) => ({ revision_id: revisionId, role })))
+                .values({ revision_id: revisionId, role: valid.role })
                 .execute();
               await tx
                 .insertInto("business.project_membership_revision_scopes")
@@ -1800,7 +1807,7 @@ export const createPostgresLocalIdentityAccess = (
               .where("membership.project_id", "=", valid.projectId)
               .execute();
             const candidateManager =
-              valid.status === "active" && valid.roles.includes("project-risk-manager");
+              valid.status === "active" && valid.role === "project-administrator";
             const roleRows = await tx
               .selectFrom("business.project_membership_revision_roles")
               .select(["revision_id", "role"])
@@ -1816,7 +1823,8 @@ export const createPostgresLocalIdentityAccess = (
                 .filter((member) =>
                   roleRows.some(
                     (row) =>
-                      row.revision_id === member.revision_id && row.role === "project-risk-manager",
+                      row.revision_id === member.revision_id &&
+                      memberRoleFromStoredRoles([row.role]) === "project-administrator",
                   ),
                 )
                 .map((member) => member.account_id),
@@ -1842,7 +1850,7 @@ export const createPostgresLocalIdentityAccess = (
               .execute();
             await tx
               .insertInto("business.project_membership_revision_roles")
-              .values(valid.roles.map((role) => ({ revision_id: nextRevisionId, role })))
+              .values({ revision_id: nextRevisionId, role: valid.role })
               .execute();
             await tx
               .insertInto("business.project_membership_revision_scopes")
@@ -2415,7 +2423,7 @@ export const createPostgresLocalIdentityAccess = (
 
   const authorizationDenied = (stage: string, branch?: ModuleBranchV1): AccessServiceError =>
     makeAccessError("AUTHORIZATION_DENIED", stage, clock, {
-      ...(branch === undefined ? {} : { requiredCapability: branchCapability(branch) }),
+      ...(branch === undefined ? {} : { requiredActions: [...branchActions(branch)] }),
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
     });
 
@@ -2438,7 +2446,7 @@ export const createPostgresLocalIdentityAccess = (
     if (
       membership === undefined ||
       membership.status !== "active" ||
-      !isBranchAllowed(membership.roles, branch)
+      !isBranchAllowed(projectRolesFromStoredRoles(membership.roles), branch)
     )
       throw authorizationDenied(stage, branch);
     const currentScopeRevisions = await queryCurrentScopeRevisions(database, projectId);
@@ -2482,8 +2490,8 @@ export const createPostgresLocalIdentityAccess = (
       evaluateSourceAccess({
         accountId: actorId,
         projectId,
-        roles: membership.roles,
-        branch,
+        requiredActions: branchActions(branch),
+        grantedActions: actionsForRoles(projectRolesFromStoredRoles(membership.roles)),
         membershipActive: membership.status === "active",
         grantedScopeRefs: membershipScopeRefs,
         policy,
@@ -2509,11 +2517,11 @@ export const createPostgresLocalIdentityAccess = (
 
   const loadParentContext = async (
     database: AccessDb,
-    supplied: AuthorizationContextV1,
+    supplied: AuthorizationContext,
     projectId: string,
     stage: string,
-  ): Promise<AuthorizationContextV1> => {
-    const parsed = AuthorizationContextV1Schema.safeParse(supplied);
+  ): Promise<AuthorizationContext> => {
+    const parsed = AuthorizationContextSchema.safeParse(supplied);
     if (!parsed.success) throw authorizationDenied(stage);
     const stored = await loadStoredContext(database, parsed.data.authorizationContextRef);
     if (stored?.context === undefined) throw authorizationDenied(stage);
@@ -2549,7 +2557,7 @@ export const createPostgresLocalIdentityAccess = (
   const assertCommandCause = async (
     database: AccessDb,
     cause: CommandCausalRefV1,
-    parent: AuthorizationContextV1,
+    parent: AuthorizationContext,
     projectId: string,
     branch: ModuleBranchV1,
   ): Promise<Date> => {
@@ -2603,7 +2611,7 @@ export const createPostgresLocalIdentityAccess = (
 
   const persistAuthorizationContext = async (
     database: AccessDb,
-    context: AuthorizationContextV1,
+    context: AuthorizationContextV2,
     actorId: string,
     invocationId: string,
     branch: ModuleBranchV1,
@@ -3135,7 +3143,7 @@ export const createPostgresLocalIdentityAccess = (
       return await db.transaction().execute(async (transaction) => {
         const tx = transaction as unknown as AccessDb;
         let actorId: string;
-        let parent: AuthorizationContextV1 | undefined;
+        let parent: AuthorizationContext | undefined;
         let commandExpiresAt: Date | undefined;
         let effectiveScopes = valid.requestedSpatialScopeRefs;
         if (valid.invocation.kind === "human-session") {
@@ -3189,12 +3197,12 @@ export const createPostgresLocalIdentityAccess = (
                   reasonCode: valid.invocation.reasonCode,
                 }
               : { kind: "agent-task" as const, agentTaskRef: valid.invocation.agentTaskRef };
-        const context = AuthorizationContextV1Schema.parse({
-          schemaVersion: "1",
+        const context = AuthorizationContextV2Schema.parse({
+          schemaVersion: "2",
           authorizationContextRef: contextRefValue,
           actorId,
           projectId: valid.projectId,
-          grantedCapabilities: [branchCapability(valid.branch)],
+          grantedActions: [...branchActions(valid.branch)],
           spatialScopeRefs: current.spatialScopeRefs,
           sourceAccessGrantRefs: current.sourceAccessGrantRefs,
           authorizationPolicyRef: ACCESS_POLICY_REF_V1,
@@ -3203,10 +3211,7 @@ export const createPostgresLocalIdentityAccess = (
           ...(causalRunRef === undefined ? {} : { causalRunRef }),
           ...(causalCommandRef === undefined ? {} : { causalCommandRef }),
         });
-        if (
-          parent !== undefined &&
-          !isAuthorizationSubset(parent, context, { scopeNodes: current.scopeNodes })
-        ) {
+        if (parent !== undefined && !narrowsFromParent(parent, context, current.scopeNodes)) {
           throw authorizationDenied("authorize.narrowing", valid.branch);
         }
         const existing = await tx
@@ -3250,8 +3255,11 @@ export const createPostgresLocalIdentityAccess = (
             ) !== sha256CanonicalJson(causalCommandRef ?? null) ||
             sha256CanonicalJson(existingSourceVersionRefs) !==
               sha256CanonicalJson(valid.requestedSourceVersionRefs) ||
-            JSON.stringify(existingContext.context.grantedCapabilities) !==
-              JSON.stringify(context.grantedCapabilities) ||
+            JSON.stringify(
+              existingContext.context.schemaVersion === "2"
+                ? existingContext.context.grantedActions
+                : existingContext.context.grantedCapabilities,
+            ) !== JSON.stringify(context.grantedActions) ||
             JSON.stringify(existingContext.context.spatialScopeRefs) !==
               JSON.stringify(context.spatialScopeRefs) ||
             JSON.stringify(existingContext.context.sourceAccessGrantRefs) !==
@@ -3345,13 +3353,10 @@ export const createPostgresLocalIdentityAccess = (
     try {
       return await db.transaction().execute(async (transaction) => {
         const tx = transaction as unknown as AccessDb;
-        const membership = await queryMembership(tx, input.projectId, input.actorId);
-        const branch =
-          input.branch ??
-          branchesForRoles(membership?.roles ?? []).find(
-            (candidate) => branchCapability(candidate) === input.capability,
-          );
-        if (branch === undefined || branchCapability(branch) !== input.capability)
+        const requiredActions = input.actions;
+        if (requiredActions.length === 0) throw authorizationDenied(stage);
+        const branch = input.branch ?? branchesForActions(requiredActions)[0];
+        if (branch === undefined || !sameActions(branchActions(branch), requiredActions))
           throw authorizationDenied(stage, branch);
         const requestedSourceVersionRefs = await sourceVersionsForAccessGrants(tx, input, clock);
         const scopeGraph = await scopeNodes(tx, input.projectId);
@@ -3415,17 +3420,17 @@ export const createPostgresLocalIdentityAccess = (
           (existing?.context === undefined ||
             existing.context.actorId !== input.actorId ||
             existing.context.projectId !== input.projectId ||
-            !existing.context.grantedCapabilities.includes(input.capability))
+            !contextGrantsActions(existing.context, requiredActions))
         )
           throw authorizationDenied(stage, branch);
-        const context = AuthorizationContextV1Schema.parse({
-          schemaVersion: "1",
+        const context = AuthorizationContextV2Schema.parse({
+          schemaVersion: "2",
           authorizationContextRef:
             existing?.context?.authorizationContextRef ??
             contextRef(randomId("authorization-context"), "1"),
           actorId: input.actorId,
           projectId: input.projectId,
-          grantedCapabilities: [input.capability],
+          grantedActions: [...requiredActions],
           spatialScopeRefs: current.spatialScopeRefs,
           sourceAccessGrantRefs: current.sourceAccessGrantRefs,
           authorizationPolicyRef: ACCESS_POLICY_REF_V1,
@@ -3487,7 +3492,7 @@ export const createPostgresLocalIdentityAccess = (
     persistDecision = true,
   ): Promise<MaterialAccessDecisionV1> => {
     const stage = "authorize.material-business-action";
-    const capability = MaterialCapabilityV1Schema.parse(input.capability);
+    const action = MaterialActionV1Schema.parse(input.action);
     const materialIds = z.array(IdentifierSchema).max(256).parse(input.materialIds);
     const requestedArtifactRefs = z
       .array(MaterialArtifactRefV1Schema)
@@ -3520,7 +3525,7 @@ export const createPostgresLocalIdentityAccess = (
           const recorded = MaterialAccessDecisionV1Schema.safeParse(stored?.context_json);
           if (
             !recorded.success ||
-            recorded.data.capability !== capability ||
+            recorded.data.action !== action ||
             !isAuthorizationSubset(recorded.data.context, frozen.context) ||
             !requestedArtifactRefs.every((ref) =>
               recorded.data.artifactRefs.some(
@@ -3561,7 +3566,7 @@ export const createPostgresLocalIdentityAccess = (
             .limit(1)
             .executeTakeFirst();
           const maintainer = isSystemAdministrator(account) || grant?.can_maintain === true;
-          if (capability === "material-library.read")
+          if (action === "read-source-content-and-originals")
             available = targets.flatMap((target) =>
               maintainer || target.item.createdBy === account.account_id
                 ? (target.artifactRefs ?? [])
@@ -3576,9 +3581,8 @@ export const createPostgresLocalIdentityAccess = (
             )
           )
             throw authorizationDenied(stage);
-          if (capability === "material-library.maintain" && !maintainer)
-            throw authorizationDenied(stage);
-          if (capability === "material-library.read") {
+          if (action === "manage-system" && !maintainer) throw authorizationDenied(stage);
+          if (action === "read-source-content-and-originals") {
             for (const target of targets) {
               const publication = target.publication;
               const visible =
@@ -3592,7 +3596,7 @@ export const createPostgresLocalIdentityAccess = (
           }
         } else {
           if (
-            capability === "material-library.read" &&
+            action === "read-source-content-and-originals" &&
             targets.some(
               (target) =>
                 target.sourceVersionRefs.length === 0 &&
@@ -3620,7 +3624,7 @@ export const createPostgresLocalIdentityAccess = (
             tx,
             account.account_id,
             namespace,
-            capability === "material-library.read"
+            action === "read-source-content-and-originals"
               ? "engineering-data.evidence-access"
               : "engineering-data.register-source-delivery",
             requestedScopes,
@@ -3641,22 +3645,25 @@ export const createPostgresLocalIdentityAccess = (
         const decision = MaterialAccessDecisionV1Schema.parse({
           schemaVersion: "1",
           context: {
-            schemaVersion: "1",
+            schemaVersion: "2",
             authorizationContextRef:
               !persistDecision && input.frozenDecision !== undefined
                 ? input.frozenDecision.context.authorizationContextRef
                 : contextRef(randomId("material-access"), "1"),
             actorId: account.account_id,
             projectId: namespace,
-            grantedCapabilities:
-              input.ownerScope.kind === "system"
-                ? [capability]
-                : [
-                    capability,
-                    capability === "material-library.read"
-                      ? "engineering-data.read"
-                      : "engineering-data.write",
-                  ],
+            grantedActions: Array.from(
+              new Set<ActionV1>([
+                action,
+                ...(input.ownerScope.kind === "system"
+                  ? []
+                  : branchActions(
+                      action === "read-source-content-and-originals"
+                        ? "engineering-data.evidence-access"
+                        : "engineering-data.register-source-delivery",
+                    )),
+              ]),
+            ),
             spatialScopeRefs,
             sourceAccessGrantRefs,
             authorizationPolicyRef: ACCESS_POLICY_REF_V1,
@@ -3664,7 +3671,7 @@ export const createPostgresLocalIdentityAccess = (
             invocation: { kind: "human" },
           },
           ownerScope: input.ownerScope,
-          capability,
+          action,
           materialIds,
           artifactRefs: requestedArtifactRefs,
         });
@@ -3677,7 +3684,7 @@ export const createPostgresLocalIdentityAccess = (
               invocation_id: randomId("material-business-action"),
               project_id: namespace,
               actor_id: account.account_id,
-              branch: capability,
+              branch: action,
               context_kind: "c02",
               context_json: jsonValue(decision),
               parent_context_id: null,
@@ -3722,7 +3729,7 @@ export const createPostgresLocalIdentityAccess = (
         recorded?.context === undefined ||
         recorded.context.actorId !== authorization.actorId ||
         recorded.context.projectId !== authorization.projectId ||
-        !recorded.context.grantedCapabilities.includes(branchCapability(branch))
+        !storedGrantsBranchActions(recorded.context, branch)
       )
         throw authorizationDenied(stage, branch);
       const current = await evaluateCurrentAccess(
@@ -3771,8 +3778,8 @@ export const createPostgresLocalIdentityAccess = (
         const access = evaluateSourceAccess({
           accountId: authorization.actorId,
           projectId: authorization.projectId,
-          roles: current.membership.roles,
-          branch,
+          requiredActions: branchActions(branch),
+          grantedActions: actionsForRoles(projectRolesFromStoredRoles(current.membership.roles)),
           membershipActive: true,
           grantedScopeRefs: current.spatialScopeRefs,
           policy,
@@ -3804,10 +3811,7 @@ export const createPostgresLocalIdentityAccess = (
     });
   };
 
-  const workspaceCoverage = async (
-    authorization: AuthorizationContextV1,
-    branch: ModuleBranchV1,
-  ) => {
+  const workspaceCoverage = async (authorization: AuthorizationContext, branch: ModuleBranchV1) => {
     const verified = await verify({
       authorizationContextRef: authorization.authorizationContextRef,
       invocationId: authorization.authorizationContextRef.reference.entityId,
@@ -3896,7 +3900,7 @@ export const createPostgresLocalIdentityAccess = (
       actorId: stored.context.actorId,
       projectId: valid.projectId,
       branch: valid.branch,
-      capability: branchCapability(valid.branch),
+      actions: [...branchActions(valid.branch)],
       invocationId: valid.invocationId,
       authorizationContextRef: valid.authorizationContextRef,
       requestedSpatialScopeRefs:
@@ -3922,15 +3926,14 @@ export const createPostgresLocalIdentityAccess = (
     if (rows.length !== 1) return undefined;
     const row = rows[0]!;
     if (row.context_kind !== "c02" || row.context_json === null) return undefined;
-    const parsed = AuthorizationContextV1Schema.safeParse(row.context_json);
+    const parsed = AuthorizationContextSchema.safeParse(row.context_json);
     if (
       !parsed.success ||
       parsed.data.actorId !== row.actor_id ||
       parsed.data.projectId !== row.project_id ||
       parsed.data.authorizationContextRef.reference.entityId !== row.context_id ||
       parsed.data.authorizationContextRef.reference.versionId !== row.version_id ||
-      parsed.data.grantedCapabilities.length !== 1 ||
-      !parsed.data.grantedCapabilities.includes(branchCapability(branch.data))
+      !storedGrantsBranchActions(parsed.data, branch.data)
     ) {
       return undefined;
     }
@@ -3952,8 +3955,7 @@ export const createPostgresLocalIdentityAccess = (
         context.authorizationContextRef.reference.entityId !== row.context_id ||
         context.authorizationContextRef.reference.versionId !== row.version_id ||
         !branch.success ||
-        context.grantedCapabilities.length !== 1 ||
-        !context.grantedCapabilities.includes(branchCapability(branch.data)) ||
+        !storedGrantsBranchActions(context, branch.data) ||
         context.authorizationPolicyRef.entityId !== ACCESS_POLICY_REF_V1.entityId ||
         // CH-2（design D-06）：这里只解析旧快照的登记来源与范围，返回值不是放行凭据；
         // 当前动作仍由 verifyDeploymentContext / authorizeBusinessAction 重新判权。
@@ -4042,7 +4044,7 @@ export const createPostgresLocalIdentityAccess = (
     branch: true,
   }).extend({
     actorId: IdentifierSchema,
-    requiredCapability: ModuleCapabilityV1Schema,
+    requiredActions: z.array(ActionV1Schema).min(1).max(ACTION_V1_VALUES.length),
     requestedSourceAccessGrantRefs: z.array(SourceAccessGrantRefV1Schema).max(256).optional(),
   });
   const verifyDeploymentContext: PostgresLocalIdentityAccess["verifyDeploymentContext"] = async (
@@ -4065,7 +4067,7 @@ export const createPostgresLocalIdentityAccess = (
         stored.context.actorId !== valid.actorId ||
         stored.row.project_id !== valid.projectId ||
         stored.context.projectId !== valid.projectId ||
-        branchCapability(storedBranch.data) !== valid.requiredCapability
+        !sameActions(branchActions(storedBranch.data), valid.requiredActions)
       )
         throw makeAccessError("AUTHORIZATION_DENIED", "verify.deployment-binding", clock);
       invocationId = stored.row.invocation_id;
@@ -4351,6 +4353,8 @@ export const createPostgresLocalIdentityAccess = (
         roles: (roleByRevision.get(revision.revision_id) ?? []) as MembershipSnapshot["roles"],
         scopeIds: scopeByRevision.get(revision.revision_id) ?? [],
       };
+      const role = memberRoleFromStoredRoles(membership.roles);
+      if (role === undefined) return [];
       return [
         {
           membershipRef: ref(membership.membershipId, String(membership.revisionNo)),
@@ -4358,7 +4362,7 @@ export const createPostgresLocalIdentityAccess = (
             membership.accountId,
             accountById.get(membership.accountId)?.security_version ?? 1,
           ),
-          roles: [...membership.roles],
+          role,
           spatialScopeRefs: currentScopeRefsForMembership(membership, currentScopes),
           status: membership.status,
         },
@@ -4660,7 +4664,7 @@ export const createPostgresLocalIdentityAccess = (
     },
     read: async (
       request: ProjectAccessPresentationRequestV1,
-    ): Promise<ProjectAccessPresentationV1> => {
+    ): Promise<ProjectAccessPresentationV2> => {
       const parsed = ProjectAccessPresentationRequestV1Schema.safeParse(request);
       if (!parsed.success)
         throw makeAccessError("ACCESS_CONTRACT_INVALID", "project-access.read", clock);
@@ -4696,10 +4700,10 @@ export const createPostgresLocalIdentityAccess = (
               policy_ref: jsonValue(ACCESS_POLICY_REF_V1),
             }),
           );
-          return ProjectAccessPresentationV1Schema.parse({
-            schemaVersion: "1",
+          return ProjectAccessPresentationV2Schema.parse({
+            schemaVersion: "2",
             projectId: valid.projectId,
-            capabilities: capabilitiesForBranches(branchesForRoles(membership.roles)),
+            actions: [...actionsForRoles(projectRolesFromStoredRoles(membership.roles))],
             authorizationPolicyRef: ACCESS_POLICY_REF_V1,
           });
         });
@@ -4883,7 +4887,7 @@ export const createPostgresLocalIdentityAccess = (
     projectId: string,
     invocationId: string,
     stage: string,
-  ): Promise<AuthorizationContextV1> => {
+  ): Promise<AuthorizationContextV2> => {
     const decision = await authorize({
       invocation: { kind: "human-session", sessionToken },
       invocationId,
@@ -4957,14 +4961,18 @@ export const createPostgresLocalIdentityAccess = (
       const revision = revisionById.get(row.current_revision_id);
       const account = accountById.get(row.account_id);
       if (revision === undefined || account === undefined) return [];
+      const role = memberRoleFromStoredRoles(
+        roles
+          .filter((item) => item.revision_id === row.current_revision_id)
+          .map((item) => item.role),
+      );
+      if (role === undefined) return [];
       return [
         {
           membershipRef: { entityId: row.membership_id, versionId: row.current_revision_id },
           accountRef: accountRevisionRef(account.account_id, account.security_version),
           displayName: account.display_name,
-          roles: roles
-            .filter((role) => role.revision_id === row.current_revision_id)
-            .map((role) => PresetRoleV1Schema.parse(role.role)),
+          role,
           spatialScopeRefs: scopes
             .filter((scope) => scope.revision_id === row.current_revision_id)
             .flatMap((scope) => {
@@ -5220,7 +5228,7 @@ export const createPostgresLocalIdentityAccess = (
         if (!job) throw authorizationDenied("source-import.cause", input.branch);
         const cause = z
           .object({
-            parentContext: AuthorizationContextV1Schema,
+            parentContext: AuthorizationContextV2Schema,
             causalCommandRef: CommandCausalRefV1Schema,
             metadata: z.object({ spatialScopeRef: SpatialScopeRefV1Schema }),
             sourceVersionRef: SourceVersionRefV1Schema.optional(),
@@ -5287,12 +5295,12 @@ export const createPostgresLocalIdentityAccess = (
         if (!allSpatialScopesCovered(parentScopes, current.spatialScopeRefs, current.scopeNodes))
           throw authorizationDenied("source-import.scope", input.branch);
         const now = nowDate(clock);
-        const context = AuthorizationContextV1Schema.parse({
-          schemaVersion: "1",
+        const context = AuthorizationContextV2Schema.parse({
+          schemaVersion: "2",
           authorizationContextRef: contextRef(randomId("authorization-context"), "1"),
           actorId: job.owner_id,
           projectId: input.projectId,
-          grantedCapabilities: [branchCapability(input.branch)],
+          grantedActions: [...branchActions(input.branch)],
           spatialScopeRefs: current.spatialScopeRefs,
           sourceAccessGrantRefs: current.sourceAccessGrantRefs,
           authorizationPolicyRef: ACCESS_POLICY_REF_V1,
@@ -5362,7 +5370,7 @@ export const createPostgresLocalIdentityAccess = (
         !parsed.success ||
         parsed.data.context.actorId !== row?.actor_id ||
         parsed.data.context.projectId !== row.project_id ||
-        parsed.data.capability !== row.branch ||
+        parsed.data.action !== row.branch ||
         parsed.data.context.authorizationContextRef.reference.entityId !== ref.reference.entityId ||
         parsed.data.context.authorizationContextRef.reference.versionId !== ref.reference.versionId
       )
@@ -5374,7 +5382,7 @@ export const createPostgresLocalIdentityAccess = (
         {
           principal: { actorId: decision.context.actorId },
           ownerScope: decision.ownerScope,
-          capability: decision.capability,
+          action: decision.action,
           materialIds: decision.materialIds,
           requestedArtifactRefs: decision.artifactRefs,
           requestedSpatialScopeRefs: decision.context.spatialScopeRefs,

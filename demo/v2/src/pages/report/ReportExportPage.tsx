@@ -1,14 +1,14 @@
 // P-AU-01 报告导出（B 详情骨架）。
 // 导出为独立界面：报告范围选择（工程 / 时间窗 / 章节组成）+ 版本引用清单预览 +
 // 导出格式与产物清单 + 导出历史；报告由系统生成导出工件，不经浏览器打印（Electron 约束 7）。
-// 数据 branch：projection.export；页面级能力位 projection.export（框架层门控），
-// 「生成报告」动作按 projection.export 能力三态渲染。
+// 数据 branch：projection.export；页面级所需动作 export-report（框架层门控），
+// 「生成报告」动作按该动作三态渲染。
 // 导出请求形状对齐 ProjectionExportRequestV1（sourceRef + exportPolicyRef）。
 // 七态：非 ready 态由 PageFrame 承载，本组件不读 URL 审阅参数。
 
 import { useState } from 'react';
-import { capabilityStateFor } from '../../app/capabilities';
-import { BRANCH_CAPABILITY } from '../../app/contract-mirror';
+import { actionStateFor } from '../../app/actions';
+import { actionsForBranch, type Action } from '../../app/contract-mirror';
 import type { RouteRenderInput } from '../../app/routes';
 import {
   DEFAULT_REPORT_WINDOW,
@@ -37,7 +37,7 @@ function formatDateTime(iso: string): string {
   return iso.slice(0, 16).replace('T', ' ');
 }
 
-function ExportContent({ capabilities }: { readonly capabilities: ReadonlySet<string> | null }) {
+function ExportContent({ actions }: { readonly actions: ReadonlySet<Action> | null }) {
   const [sections, setSections] = useState<ReadonlySet<ReportSectionId>>(
     () => new Set(REPORT_SECTIONS.map((section) => section.id)),
   );
@@ -45,8 +45,8 @@ function ExportContent({ capabilities }: { readonly capabilities: ReadonlySet<st
   const [windowFrom, setWindowFrom] = useState<string>(DEFAULT_REPORT_WINDOW.from);
   const [windowTo, setWindowTo] = useState<string>(DEFAULT_REPORT_WINDOW.to);
 
-  const exportCapability = BRANCH_CAPABILITY['projection.export'];
-  const exportState = capabilityStateFor(exportCapability, capabilities);
+  const exportActions = actionsForBranch('projection.export');
+  const exportState = actionStateFor(exportActions, actions);
 
   const toggleSection = (sectionId: ReportSectionId) => {
     setSections((current) => {
@@ -119,7 +119,7 @@ function ExportContent({ capabilities }: { readonly capabilities: ReadonlySet<st
                 {exportState === 'unknown' ? '权限检查中' : '生成报告'}
               </button>
               <span id="au-export-gate" className="visually-hidden">
-                {exportState === 'unknown' ? '权限检查中' : `需要能力 ${exportCapability}`}
+                {exportState === 'unknown' ? '权限检查中' : `需要动作 ${exportActions.join('、')}`}
               </span>
             </>
           )}
@@ -242,7 +242,7 @@ export function ReportExportPage({ input }: { readonly input: RouteRenderInput }
       state={input.pageState}
       skeleton="B"
       emptyMessage="当前工程暂无可导出的识别与评估内容。"
-      content={<ExportContent capabilities={input.capabilities} />}
+      content={<ExportContent actions={input.actions} />}
     />
   );
 }

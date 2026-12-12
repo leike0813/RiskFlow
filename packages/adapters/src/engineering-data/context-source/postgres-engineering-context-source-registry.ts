@@ -1,4 +1,5 @@
 import { TextDecoder, isDeepStrictEqual } from "node:util";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import { PostgresMaterialStoreV1 } from "../../materials/postgres-material-store.js";
 import {
   sql,
@@ -102,7 +103,7 @@ import {
   type EngineeringContextSourceRegistryV1,
 } from "@riskflow/core/engineering-data/context-source";
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   ContentArtifactRefV1Schema,
   EngineeringDataCommandV1Schema,
   EngineeringDataQueryV1Schema,
@@ -118,7 +119,7 @@ import {
   SourceSegmentSetRefV1Schema,
   SourceVersionRefV1Schema,
   SpatialScopeRefV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   type ApplicabilityCatalogItemV1,
   type AssessmentEntryContextOperationV1,
   type AssessmentEntryContextReadQueryV1,
@@ -126,7 +127,7 @@ import {
   type AssessmentEntryContextReadResultV1,
   type AssessmentEntrySourceVersionsReadQueryV1,
   type AssessmentEntrySourceVersionsReadResultV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContractReferenceV1,
   type ContentArtifactRefV1,
   type EngineeringDataApplyResultV1,
@@ -138,7 +139,6 @@ import {
   type EngineeringFreezeResultV1,
   type ExternalEventCatalogItemV1,
   type ModuleBranchV1,
-  type ModuleCapabilityV1,
   type ModuleErrorV1,
   type QueryResultRefV1,
   type ProjectRevisionRefV1,
@@ -584,7 +584,7 @@ const moduleError = (
       code,
       category: "authorization",
       retryable: false,
-      requiredCapability: "engineering-data.write",
+      requiredActions: ["register-source-and-monitoring"],
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
       ...extras,
     } as ContextSourceError;
@@ -661,7 +661,7 @@ const moduleError = (
 
 const readAuthorizationDenied = (causalRunId: string): ContextSourceError =>
   moduleError("AUTHORIZATION_DENIED", causalRunId, {
-    requiredCapability: "engineering-data.read",
+    requiredActions: ["read-project-business-facts"],
   });
 
 const resultFailure = (error: ContextSourceError): ContextSourceResultV1 =>
@@ -874,8 +874,8 @@ const readQueryResultRef = (branch: EngineeringDataReadBranch, queryId: string):
   ref("query-result", `${branch}-${queryId}`, "1") as QueryResultRefV1;
 
 /**
- * A read request that names another project, actor, or requests no
- * `engineering-data.read` capability is an authorization failure before it is
+ * A read request that names another project, actor, or holds none of the read
+ * actions this registry serves is an authorization failure before it is
  * a contract failure, so malformed requests cannot probe the difference.
  */
 const readRequestDenied = (value: unknown): boolean => {
@@ -898,8 +898,12 @@ const readRequestDenied = (value: unknown): boolean => {
   ) {
     return true;
   }
-  const capabilities = context.grantedCapabilities;
-  return Array.isArray(capabilities) && !capabilities.includes("engineering-data.read");
+  const grantedActions = context.grantedActions;
+  return (
+    Array.isArray(grantedActions) &&
+    !grantedActions.includes("read-project-business-facts") &&
+    !grantedActions.includes("read-source-content-and-originals")
+  );
 };
 
 const readCausalRunId = (value: unknown, fallback: string): string => {
@@ -1036,7 +1040,7 @@ const atomicCommand = (
     projectId: string;
     actorId: string;
     issuedAt: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
   },
   commandKind: string,
   payload: object,
@@ -1065,7 +1069,7 @@ const auditAppend = (
     projectId: string;
     actorId: string;
     issuedAt: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
   },
   action: string,
   targetRef: ContractReferenceV1,
@@ -1093,7 +1097,7 @@ const commit = (
     projectId: string;
     actorId: string;
     issuedAt: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
   },
   action: string,
   targetRef: ContractReferenceV1,
@@ -1543,7 +1547,7 @@ export class PostgresEngineeringContextSourceRegistry
     try {
       await this.#verifyRead(
         valid,
-        valid.authorization.grantedCapabilities.includes("engineering-data.write")
+        valid.authorization.grantedActions.includes("register-source-and-monitoring")
           ? "engineering-data.register-source-delivery"
           : "engineering-data.evidence-access",
         valid.authorization.spatialScopeRefs,
@@ -1585,7 +1589,7 @@ export class PostgresEngineeringContextSourceRegistry
 
   async resolveSourceVersionForRead(
     query: ResolveSourceVersionForReadQueryV1,
-    options?: { readonly verifyBranch: "engineering-data.source-original-read" },
+    options?: { readonly verifyBranch?: ModuleBranchV1 },
   ): Promise<ContextSourceResultV1> {
     const parsed = ResolveSourceVersionForReadQueryV1Schema.safeParse(query);
     if (!parsed.success)
@@ -1595,7 +1599,7 @@ export class PostgresEngineeringContextSourceRegistry
       await this.#verifyRead(
         valid,
         options?.verifyBranch ??
-          (valid.authorization.grantedCapabilities.includes("engineering-data.write")
+          (valid.authorization.grantedActions.includes("register-source-and-monitoring")
             ? "engineering-data.register-source-delivery"
             : "engineering-data.evidence-access"),
         valid.authorization.spatialScopeRefs,
@@ -1678,12 +1682,9 @@ export class PostgresEngineeringContextSourceRegistry
         : resultSuccess({ kind: "applicability-snapshot", snapshot });
     } catch (error) {
       return resultFailure(
-        this.#mapError(
-          error,
-          valid.commandId,
-          "engineering-data.applicability-snapshot-freeze",
-          "engineering-data.read",
-        ),
+        this.#mapError(error, valid.commandId, "engineering-data.applicability-snapshot-freeze", [
+          "read-project-business-facts",
+        ]),
       );
     }
   }
@@ -1856,7 +1857,7 @@ export class PostgresEngineeringContextSourceRegistry
     const denied = (): AssessmentEntrySourceVersionsReadResultV1 => ({
       kind: "failed",
       error: moduleError("AUTHORIZATION_DENIED", query.queryId, {
-        requiredCapability: "risk-assessment.read",
+        requiredActions: ["read-project-business-facts"],
       }),
     });
     const parsed = AssessmentEntrySourceVersionsReadQueryV1Schema.safeParse(query);
@@ -1893,12 +1894,9 @@ export class PostgresEngineeringContextSourceRegistry
       if (error instanceof AccessServiceError) return denied();
       return {
         kind: "failed",
-        error: this.#mapError(
-          error,
-          valid.queryId,
-          "engineering-data.entry-source-versions",
-          "engineering-data.read",
-        ),
+        error: this.#mapError(error, valid.queryId, "engineering-data.entry-source-versions", [
+          "read-project-business-facts",
+        ]),
       };
     }
   }
@@ -1953,12 +1951,9 @@ export class PostgresEngineeringContextSourceRegistry
     } catch (error) {
       return {
         kind: "failed",
-        error: this.#mapError(
-          error,
-          valid.queryId,
-          "engineering-data.context-read",
-          "engineering-data.read",
-        ),
+        error: this.#mapError(error, valid.queryId, "engineering-data.context-read", [
+          "read-project-business-facts",
+        ]),
       };
     }
   }
@@ -2162,12 +2157,9 @@ export class PostgresEngineeringContextSourceRegistry
     } catch (error) {
       return {
         kind: "failed",
-        error: this.#mapError(
-          error,
-          query.queryId,
-          "engineering-data.read",
-          "engineering-data.read",
-        ),
+        error: this.#mapError(error, query.queryId, "engineering-data.read", [
+          "read-source-content-and-originals",
+        ]),
       };
     }
   }
@@ -2215,12 +2207,9 @@ export class PostgresEngineeringContextSourceRegistry
     } catch (error) {
       return {
         kind: "failed",
-        error: this.#mapError(
-          error,
-          query.queryId,
-          "engineering-data.read",
-          "engineering-data.read",
-        ),
+        error: this.#mapError(error, query.queryId, "engineering-data.read", [
+          "read-source-content-and-originals",
+        ]),
       };
     }
   }
@@ -2231,7 +2220,7 @@ export class PostgresEngineeringContextSourceRegistry
       projectId: string;
       actorId: string;
       requestedAt: string;
-      authorization: AuthorizationContextV1;
+      authorization: AuthorizationContextV2;
     },
     input: {
       readonly branch: EngineeringDataReadBranch;
@@ -2345,12 +2334,9 @@ export class PostgresEngineeringContextSourceRegistry
     } catch (error) {
       return {
         kind: "failed",
-        error: this.#mapError(
-          error,
-          valid.invocationId,
-          "engineering-data.resolve-read-query",
-          "engineering-data.read",
-        ),
+        error: this.#mapError(error, valid.invocationId, "engineering-data.resolve-read-query", [
+          "read-project-business-facts",
+        ]),
       };
     }
   }
@@ -2605,7 +2591,7 @@ export class PostgresEngineeringContextSourceRegistry
           error,
           command.commandId,
           "engineering-data.register-external-risk-event",
-          "engineering-data.write",
+          ["register-source-and-monitoring"],
           true,
         ),
       };
@@ -2758,7 +2744,7 @@ export class PostgresEngineeringContextSourceRegistry
         throw preserveDomainError(
           mapArtifactErrorToModuleError(error, {
             causalRunId: command.commandId,
-            requiredCapability: "engineering-data.write",
+            requiredAction: "register-source-and-monitoring",
             authorizationPolicyRef: ACCESS_POLICY_REF_V1,
             schemaVersion: "1",
           }),
@@ -2862,7 +2848,7 @@ export class PostgresEngineeringContextSourceRegistry
       actorId: command.actorId,
       requestedAt: command.issuedAt,
       purposeCode: "engineering-data.register-source-delivery",
-      requiredCapability: "engineering-data.write",
+      requiredAction: "register-source-and-monitoring",
       authorization: command.authorization,
     });
     const handle = await this.#artifactStore.open(request);
@@ -2981,7 +2967,7 @@ export class PostgresEngineeringContextSourceRegistry
       commandId: string;
       projectId: string;
       actorId: string;
-      authorization: AuthorizationContextV1;
+      authorization: AuthorizationContextV2;
     },
     requestedSpatialScopeRefs: readonly SpatialScopeRefV1[],
     requestedSourceVersionRefs: readonly SourceVersionRefV1[],
@@ -2990,7 +2976,9 @@ export class PostgresEngineeringContextSourceRegistry
     if (
       command.projectId !== command.authorization.projectId ||
       command.actorId !== command.authorization.actorId ||
-      !command.authorization.grantedCapabilities.includes(MODULE_BRANCH_CAPABILITY_V1[branch])
+      !MODULE_BRANCH_ACTION_V1[branch].every((action) =>
+        command.authorization.grantedActions.includes(action),
+      )
     ) {
       throw preserveDomainError(moduleError("AUTHORIZATION_DENIED", command.commandId));
     }
@@ -3022,7 +3010,7 @@ export class PostgresEngineeringContextSourceRegistry
       queryId: string;
       projectId: string;
       actorId: string;
-      authorization: AuthorizationContextV1;
+      authorization: AuthorizationContextV2;
     },
     branch: ModuleBranchV1,
     resolvedSpatialScopeRefs: readonly SpatialScopeRefV1[],
@@ -3031,12 +3019,13 @@ export class PostgresEngineeringContextSourceRegistry
     if (
       query.projectId !== query.authorization.projectId ||
       query.actorId !== query.authorization.actorId ||
-      (!query.authorization.grantedCapabilities.includes("engineering-data.read") &&
-        !query.authorization.grantedCapabilities.includes("engineering-data.write"))
+      !MODULE_BRANCH_ACTION_V1[branch].every((action) =>
+        query.authorization.grantedActions.includes(action),
+      )
     ) {
       throw preserveDomainError(
         moduleError("AUTHORIZATION_DENIED", query.queryId, {
-          requiredCapability: MODULE_BRANCH_CAPABILITY_V1[branch],
+          requiredActions: [...MODULE_BRANCH_ACTION_V1[branch]],
         }),
       );
     }
@@ -3048,7 +3037,7 @@ export class PostgresEngineeringContextSourceRegistry
       if (authorized === undefined) {
         throw preserveDomainError(
           moduleError("AUTHORIZATION_DENIED", query.queryId, {
-            requiredCapability: MODULE_BRANCH_CAPABILITY_V1[branch],
+            requiredActions: [...MODULE_BRANCH_ACTION_V1[branch]],
           }),
         );
       }
@@ -3067,7 +3056,7 @@ export class PostgresEngineeringContextSourceRegistry
     if (decision.context.actorId !== query.actorId) {
       throw preserveDomainError(
         moduleError("AUTHORIZATION_DENIED", query.queryId, {
-          requiredCapability: MODULE_BRANCH_CAPABILITY_V1[branch],
+          requiredActions: [...MODULE_BRANCH_ACTION_V1[branch]],
         }),
       );
     }
@@ -3945,7 +3934,7 @@ export class PostgresEngineeringContextSourceRegistry
 
   async #assertArtifact(
     context: TransactionContextV1,
-    command: { readonly projectId: string; readonly authorization: AuthorizationContextV1 },
+    command: { readonly projectId: string; readonly authorization: AuthorizationContextV2 },
     artifactRef: ContentArtifactRefV1,
     purposeCode = "engineering-data.register-source-delivery",
   ) {
@@ -3954,7 +3943,7 @@ export class PostgresEngineeringContextSourceRegistry
       artifactRef,
       projectId: command.projectId,
       purposeCode,
-      requiredCapability: "engineering-data.write",
+      requiredAction: "register-source-and-monitoring",
       authorization: command.authorization,
     });
     return this.#artifactGuard.assertUsable(context, request);
@@ -4124,8 +4113,9 @@ export class PostgresEngineeringContextSourceRegistry
         return {
           kind: "failed",
           error: moduleError("AUTHORIZATION_DENIED", command.commandId, {
-            requiredCapability:
-              MODULE_BRANCH_CAPABILITY_V1["engineering-data.assessment-preparation"],
+            requiredActions: [
+              ...MODULE_BRANCH_ACTION_V1["engineering-data.assessment-preparation"],
+            ],
           }),
         };
       }
@@ -4499,7 +4489,7 @@ export class PostgresEngineeringContextSourceRegistry
     readonly projectId: string;
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly preparationSnapshotRef: Extract<
       ContractReferenceV1,
       { kind: "assessment-preparation-snapshot" }
@@ -4516,7 +4506,7 @@ export class PostgresEngineeringContextSourceRegistry
     const denied = (): { readonly kind: "failed"; readonly error: ModuleErrorV1 } => ({
       kind: "failed",
       error: moduleError("AUTHORIZATION_DENIED", input.requestId, {
-        requiredCapability: MODULE_BRANCH_CAPABILITY_V1[input.branch],
+        requiredActions: [...MODULE_BRANCH_ACTION_V1[input.branch]],
       }),
     });
     const current = async (
@@ -4526,7 +4516,9 @@ export class PostgresEngineeringContextSourceRegistry
       if (
         input.projectId !== input.authorization.projectId ||
         input.actorId !== input.authorization.actorId ||
-        !input.authorization.grantedCapabilities.includes(MODULE_BRANCH_CAPABILITY_V1[input.branch])
+        !MODULE_BRANCH_ACTION_V1[input.branch].every((action) =>
+          input.authorization.grantedActions.includes(action),
+        )
       ) {
         throw preserveDomainError(moduleError("AUTHORIZATION_DENIED", input.requestId));
       }
@@ -4626,7 +4618,7 @@ export class PostgresEngineeringContextSourceRegistry
     readonly requestId: string;
     readonly idempotencyKey: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly preparationSnapshotRef: Extract<
       ContractReferenceV1,
       { kind: "assessment-preparation-snapshot" }
@@ -4663,7 +4655,7 @@ export class PostgresEngineeringContextSourceRegistry
           error,
           input.requestId,
           "engineering-data.assessment-preparation-read",
-          "engineering-data.read",
+          ["read-project-business-facts"],
           true,
         ),
       };
@@ -4675,7 +4667,7 @@ export class PostgresEngineeringContextSourceRegistry
     readonly requestId: string;
     readonly idempotencyKey: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly preparationSnapshotRef: Extract<
       ContractReferenceV1,
       { kind: "assessment-preparation-snapshot" }
@@ -4703,7 +4695,7 @@ export class PostgresEngineeringContextSourceRegistry
     const denied = (): { readonly kind: "failed"; readonly error: ModuleErrorV1 } => ({
       kind: "failed",
       error: moduleError("AUTHORIZATION_DENIED", input.requestId, {
-        requiredCapability: "engineering-data.read",
+        requiredActions: ["read-project-business-facts"],
       }),
     });
     try {
@@ -4849,7 +4841,7 @@ export class PostgresEngineeringContextSourceRegistry
           error,
           input.requestId,
           "engineering-data.assessment-evidence-slice",
-          "engineering-data.read",
+          ["read-project-business-facts"],
           true,
         ),
       };
@@ -4861,7 +4853,7 @@ export class PostgresEngineeringContextSourceRegistry
       readonly requestId: string;
       readonly idempotencyKey: string;
       readonly requestedAt: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
     },
     sourceVersionRef: SourceVersionRefV1,
     sourceSegmentSetRef: SourceSegmentSetRefV1,
@@ -4912,7 +4904,7 @@ export class PostgresEngineeringContextSourceRegistry
           actorId: input.authorization.actorId,
           requestedAt: input.requestedAt,
           purposeCode: STRUCTURED_DOCUMENT_JSON_LD_PURPOSE_V1,
-          requiredCapability: "engineering-data.read",
+          requiredAction: "read-source-content-and-originals",
           authorization: input.authorization,
         }),
       );
@@ -4998,7 +4990,7 @@ export class PostgresEngineeringContextSourceRegistry
     readonly requestId: string;
     readonly idempotencyKey: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly preparationSnapshotRef: {
       readonly kind: string;
       readonly reference: { readonly entityId: string; readonly versionId: string };
@@ -5043,7 +5035,7 @@ export class PostgresEngineeringContextSourceRegistry
         return {
           kind: "failed",
           error: moduleError("AUTHORIZATION_DENIED", input.requestId, {
-            requiredCapability: MODULE_BRANCH_CAPABILITY_V1["knowledge-modeling.assessment-basis"],
+            requiredActions: [...MODULE_BRANCH_ACTION_V1["knowledge-modeling.assessment-basis"]],
           }),
         };
       }
@@ -5072,7 +5064,7 @@ export class PostgresEngineeringContextSourceRegistry
           error,
           input.requestId,
           "knowledge.assessment-preparation-projection",
-          MODULE_BRANCH_CAPABILITY_V1["knowledge-modeling.assessment-basis"],
+          MODULE_BRANCH_ACTION_V1["knowledge-modeling.assessment-basis"],
           true,
         ),
       };
@@ -5087,14 +5079,14 @@ export class PostgresEngineeringContextSourceRegistry
     readonly requestedAt: string;
     readonly requestedSpatialScopeRefs?: readonly SpatialScopeRefV1[];
     readonly requestedSourceVersionRefs?: readonly SourceVersionRefV1[];
-  }): Promise<AuthorizationContextV1> {
+  }): Promise<AuthorizationContextV2> {
     const authorize = this.#authorizeDownstream;
     if (authorize === undefined) {
       throw preserveDomainError(
         moduleError("UNSUPPORTED_CONTRACT", input.invocationId, { schemaVersion: "1" }),
       );
     }
-    const context = AuthorizationContextV1Schema.parse(
+    const context = AuthorizationContextV2Schema.parse(
       await authorize({
         branch: input.branch,
         invocationId: input.invocationId,
@@ -5109,12 +5101,11 @@ export class PostgresEngineeringContextSourceRegistry
           : { requestedSourceVersionRefs: input.requestedSourceVersionRefs }),
       }),
     );
-    const capability = MODULE_BRANCH_CAPABILITY_V1[input.branch];
+    const requiredActions = MODULE_BRANCH_ACTION_V1[input.branch];
     if (
       context.projectId !== input.projectId ||
       context.actorId !== input.actorId ||
-      context.grantedCapabilities.length !== 1 ||
-      !context.grantedCapabilities.includes(capability)
+      !requiredActions.every((action) => context.grantedActions.includes(action))
     ) {
       throw preserveDomainError(moduleError("AUTHORIZATION_DENIED", input.invocationId));
     }
@@ -5183,7 +5174,7 @@ export class PostgresEngineeringContextSourceRegistry
     if (resolved.kind !== "succeeded" || resolved.result.kind !== "snapshot-query") {
       throw preserveDomainError(
         moduleError("AUTHORIZATION_DENIED", command.commandId, {
-          requiredCapability: "engineering-data.read",
+          requiredActions: ["read-project-business-facts"],
         }),
       );
     }
@@ -5233,7 +5224,7 @@ export class PostgresEngineeringContextSourceRegistry
     error: unknown,
     causalRunId: string,
     stage: string,
-    requiredCapability: ModuleCapabilityV1 = "engineering-data.write",
+    requiredActions: readonly ActionV1[] = ["register-source-and-monitoring"],
     concealAuthorizationTarget = false,
   ): ModuleErrorV1 {
     const contextError =
@@ -5251,7 +5242,9 @@ export class PostgresEngineeringContextSourceRegistry
             accessError.details.code,
           ))
       )
-        return moduleError("AUTHORIZATION_DENIED", causalRunId, { requiredCapability });
+        return moduleError("AUTHORIZATION_DENIED", causalRunId, {
+          requiredActions: [...requiredActions],
+        });
       if (accessError.details.code === "STALE_ACCESS_VERSION")
         return moduleError("STALE_VERSION", causalRunId, {
           targetRef: accessError.details.targetRef,
@@ -5272,12 +5265,14 @@ export class PostgresEngineeringContextSourceRegistry
           ["SESSION_EXPIRED", "SESSION_REVOKED", "STALE_ACCESS_VERSION"].includes(
             error.details.code,
           ))
-        ? moduleError("AUTHORIZATION_DENIED", causalRunId, { requiredCapability })
+        ? moduleError("AUTHORIZATION_DENIED", causalRunId, {
+            requiredActions: [...requiredActions],
+          })
         : moduleError("TERMINAL_FAILURE", causalRunId);
     if (error instanceof ArtifactStoreError)
       return mapArtifactErrorToModuleError(error, {
         causalRunId,
-        requiredCapability,
+        requiredAction: requiredActions[0] ?? "register-source-and-monitoring",
         authorizationPolicyRef: ACCESS_POLICY_REF_V1,
         schemaVersion: "1",
       });

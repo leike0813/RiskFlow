@@ -14,11 +14,12 @@ import { C09HttpError } from "../../api/client";
 import { makeSafeHttpError } from "../../api/http";
 import { clientErrorCode } from "../../api/client";
 import { C09RouteUnavailableError } from "../../api/openapi";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 
 // ------------------------------------------------------------------ 系统读状态
 
-/** 系统读无权时只提示所需能力语义，不披露对象存在性。 */
-const FORBIDDEN_CAPABILITY = "agent-task.read" as const;
+/** 系统读无权时只提示所需动作语义，不披露对象存在性。 */
+const FORBIDDEN_ACTIONS: readonly ActionV1[] = ["manage-system"];
 
 export type SystemReadState<T> =
   | { readonly kind: "loading" }
@@ -141,7 +142,7 @@ export function SystemReadView<T>({
     state.kind === "loading"
       ? ({ kind: "loading", previous: null } as const)
       : state.kind === "forbidden"
-        ? ({ kind: "forbidden", requiredCapability: FORBIDDEN_CAPABILITY } as const)
+        ? ({ kind: "forbidden", requiredActions: FORBIDDEN_ACTIONS } as const)
         : state.kind === "unavailable"
           ? ({ kind: "unavailable", reasons: [{ code: "ROUTE_UNAVAILABLE" }] } as const)
           : ({
@@ -212,6 +213,8 @@ export const SCOPE_STATUS_LABEL: Record<string, string> = {
 };
 
 export const PRESET_ROLE_LABEL: Record<string, string> = {
+  "project-administrator": "项目管理员",
+  operator: "操作员",
   "system-administrator": "系统管理员",
   "project-risk-manager": "工程风险管理员",
   reviewer: "复核人",

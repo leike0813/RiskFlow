@@ -58,7 +58,7 @@ import {
   type ContractReferenceV1,
   type KnowledgeQueryResultRefV1,
   type KnowledgeReleaseRefV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContentArtifactRefV1,
 } from "@riskflow/contracts/ports";
 import {
@@ -69,6 +69,7 @@ import {
 } from "@riskflow/core/artifacts";
 import type { IdentificationKnowledgeReleaseReaderV1 } from "@riskflow/core/identification-knowledge";
 import type { MaterialAccessDecisionV1 } from "@riskflow/core/access";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 
 import { mapPostgresError, makePersistenceError } from "../postgres/pool.js";
 import { getPostgresTransaction } from "../postgres/transaction-unit.js";
@@ -100,7 +101,7 @@ export class RetrievalFrozenFactReaderV2 implements SharedRetrievalFactReaderV2 
         frozen.authorization,
         invocationId,
         "retrieval-visible-members",
-        "knowledge-modeling.retrieve",
+        "start-identification",
         materialAccessDecisions,
       ),
     );
@@ -141,7 +142,7 @@ export class RetrievalFrozenFactReaderV2 implements SharedRetrievalFactReaderV2 
     actorId: string;
     invocationId: string;
     requestedAt: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     policy: HybridRetrievalPolicyV1;
     sources: readonly RetrievalCorpusSourceV2[];
     priorityBasis?: import("@riskflow/core/retrieval").RetrievalPriorityBasisV1;
@@ -150,7 +151,7 @@ export class RetrievalFrozenFactReaderV2 implements SharedRetrievalFactReaderV2 
     if (
       input.authorization.projectId !== input.projectId ||
       input.authorization.actorId !== input.actorId ||
-      !input.authorization.grantedCapabilities.includes("knowledge-modeling.retrieve")
+      !input.authorization.grantedActions.includes("start-identification")
     )
       throw new TypeError("RETRIEVAL_AUTHORIZATION_DENIED");
     if (input.sources.length === 0 || input.sources.length > policy.memberLimit)
@@ -211,7 +212,7 @@ export class RetrievalFrozenFactReaderV2 implements SharedRetrievalFactReaderV2 
         actorId: input.actorId,
         issuedAt: input.requestedAt,
         authorization: input.authorization,
-        requiredCapability: "knowledge-modeling.retrieve",
+        requiredAction: "start-identification",
         artifactKind: "content",
         purposeCode: "retrieval-visible-members",
         mediaType: "application/json",
@@ -317,7 +318,7 @@ export class RetrievalFrozenFactReaderV2 implements SharedRetrievalFactReaderV2 
           frozen.authorization,
           invocationId,
           "retrieval-index-manifest",
-          "knowledge-modeling.retrieve",
+          "start-identification",
           decisions,
         ),
       );
@@ -369,10 +370,10 @@ export class RetrievalFrozenFactReaderV2 implements SharedRetrievalFactReaderV2 
 
   async #readJson(
     ref: ContentArtifactRefV1,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     invocationId: string,
     purposeCode: string,
-    requiredCapability: "knowledge-modeling.retrieve",
+    requiredAction: ActionV1,
     materialAccessDecisions: readonly MaterialAccessDecisionV1[],
   ): Promise<unknown> {
     const readId = `retrieval-source:${sha256CanonicalJson({ invocationId, ref, authorization: authorization.authorizationContextRef })}`;
@@ -385,7 +386,7 @@ export class RetrievalFrozenFactReaderV2 implements SharedRetrievalFactReaderV2 
       actorId: authorization.actorId,
       requestedAt: authorization.decidedAt,
       purposeCode,
-      requiredCapability,
+      requiredAction,
       authorization,
       ...(materialAccessDecisions.length
         ? { materialAccessDecisions: [...materialAccessDecisions] }

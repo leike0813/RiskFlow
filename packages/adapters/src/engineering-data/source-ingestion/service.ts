@@ -29,12 +29,13 @@ import {
   ModuleErrorV1Schema,
   type ContractReferenceV1,
   type ContentArtifactRefV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type AgentTaskRefV1,
   type AgentTaskResultRefV1,
   type SourceVersionRefV1,
   type StructuredDocumentConversionRefV1,
 } from "@riskflow/contracts/ports";
+import { MODULE_BRANCH_ACTION_V1 } from "@riskflow/contracts/ports";
 import {
   ArtifactPutCommandV1Schema,
   ArtifactReadRequestV1Schema,
@@ -94,21 +95,21 @@ type Options = Pick<
     workspaceId: string;
     projectId: string;
     ownerId: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     inputRef: ContentArtifactRefV1;
     sources: readonly SourceIngestionSourceV1[];
     issuedAt: string;
   }) => Promise<AgentTaskRefV1>;
   readTask?: (
     taskRef: AgentTaskRefV1,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
   ) => Promise<{ status: string; resultRef?: AgentTaskResultRefV1; errorCode?: string }>;
   confirmDraft?: (input: {
     projectId: string;
     ownerId: string;
     source: SourceIngestionSourceV1;
     metadata: SourceIngestionReviewV1["metadata"][number]["metadata"];
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     commandId: string;
     issuedAt: string;
   }) => Promise<{
@@ -122,7 +123,7 @@ type Context = {
   ownerId: string;
   id: string;
   at: string;
-  authorization: AuthorizationContextV1;
+  authorization: AuthorizationContextV2;
 };
 const json = (value: unknown): never => value as never;
 const hash = (...values: unknown[]) =>
@@ -177,15 +178,16 @@ export class SourceIngestionServiceV1 implements SourceIngestionPortV1 {
       )
     )
       return;
-    if (c.authorization.grantedCapabilities.includes("agent-task.start")) throw denied();
+    if (c.authorization.grantedActions.includes("manage-assistant-task")) throw denied();
+    const branch = write
+      ? "engineering-data.register-source-delivery"
+      : "engineering-data.source-catalog";
     const decision = await this.options.access.authorizeBusinessAction({
       invocationId: c.id + ":artifacts",
       projectId: c.projectId,
       actorId: c.ownerId,
-      capability: write ? "engineering-data.write" : "engineering-data.read",
-      branch: write
-        ? "engineering-data.register-source-delivery"
-        : "engineering-data.source-catalog",
+      actions: [...MODULE_BRANCH_ACTION_V1[branch]],
+      branch,
       requestedSpatialScopeRefs: [
         ...new Map(
           [...c.authorization.spatialScopeRefs, ...scopes].map((ref) => [identity(ref), ref]),
@@ -256,9 +258,9 @@ export class SourceIngestionServiceV1 implements SourceIngestionPortV1 {
         projectId: c.projectId,
         actorId: c.ownerId,
         authorization: c.authorization,
-        requiredCapability: c.authorization.grantedCapabilities.includes("engineering-data.write")
-          ? "engineering-data.write"
-          : "agent-task.start",
+        requiredAction: c.authorization.grantedActions.includes("register-source-and-monitoring")
+          ? "register-source-and-monitoring"
+          : "manage-assistant-task",
         artifactId: "ingestion-" + hash(c.projectId, c.id, suffix).slice(0, 40),
         artifactKind: "content",
         purposeCode: purpose,
@@ -281,7 +283,7 @@ export class SourceIngestionServiceV1 implements SourceIngestionPortV1 {
     await this.#scopeArtifacts(
       c,
       [manifest],
-      c.authorization.grantedCapabilities.includes("engineering-data.write"),
+      c.authorization.grantedActions.includes("register-source-and-monitoring"),
     );
     const requestId = c.id + ":" + hash(artifact).slice(0, 20);
     const handle = await this.options.artifactStore.open(
@@ -294,11 +296,11 @@ export class SourceIngestionServiceV1 implements SourceIngestionPortV1 {
         actorId: c.ownerId,
         requestedAt: c.at,
         purposeCode: manifest.purposeCode,
-        requiredCapability: c.authorization.grantedCapabilities.includes("agent-task.start")
-          ? "agent-task.start"
-          : c.authorization.grantedCapabilities.includes("engineering-data.write")
-            ? "engineering-data.write"
-            : c.authorization.grantedCapabilities[0],
+        requiredAction: c.authorization.grantedActions.includes("manage-assistant-task")
+          ? "manage-assistant-task"
+          : c.authorization.grantedActions.includes("register-source-and-monitoring")
+            ? "register-source-and-monitoring"
+            : c.authorization.grantedActions[0],
         authorization: c.authorization,
       }),
     );
@@ -362,7 +364,7 @@ export class SourceIngestionServiceV1 implements SourceIngestionPortV1 {
       invocationId: c.id + ":source:" + reference.sourceVersionRef.reference.entityId,
       projectId: c.projectId,
       actorId: c.ownerId,
-      capability: "engineering-data.read",
+      actions: [...MODULE_BRANCH_ACTION_V1["engineering-data.source-catalog"]],
       branch: "engineering-data.source-catalog",
       requestedSpatialScopeRefs: source.spatialScopeRefs,
       requestedSourceVersionRefs: [reference.sourceVersionRef],
@@ -628,7 +630,7 @@ export class SourceIngestionServiceV1 implements SourceIngestionPortV1 {
 
   async executeAuthorized(
     command: SourceIngestionCommandV1,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
   ): Promise<SourceIngestionResultV1> {
     const c: Context = {
       projectId: authorization.projectId,
@@ -637,7 +639,7 @@ export class SourceIngestionServiceV1 implements SourceIngestionPortV1 {
       at: command.issuedAt,
       authorization,
     };
-    if (!authorization.grantedCapabilities.includes("engineering-data.write")) throw denied();
+    if (!authorization.grantedActions.includes("register-source-and-monitoring")) throw denied();
     const p = command.payload;
     const replay = await this.options.db
       .selectFrom("business.command_receipts")
@@ -929,7 +931,7 @@ export class SourceIngestionServiceV1 implements SourceIngestionPortV1 {
           invocationId: id,
           projectId: row.project_id,
           actorId: row.owner_id,
-          capability: "engineering-data.write",
+          actions: [...MODULE_BRANCH_ACTION_V1["engineering-data.register-source-delivery"]],
           branch: "engineering-data.register-source-delivery",
           requestedSpatialScopeRefs: [],
           requestedSourceVersionRefs: [],
@@ -1069,7 +1071,7 @@ export class SourceIngestionServiceV1 implements SourceIngestionPortV1 {
           requestedAt: c.at,
           artifactRef,
           authorization: c.authorization,
-          requiredCapability: "engineering-data.read",
+          requiredAction: "read-project-business-facts",
           purposeCode: manifest.purposeCode,
         }),
       );

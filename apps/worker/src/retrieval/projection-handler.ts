@@ -3,16 +3,16 @@ import { DomainEventV1Schema } from "@riskflow/contracts/events";
 import { isDeepStrictEqual } from "node:util";
 import type { VersionReference } from "@riskflow/contracts/common";
 import type {
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   ContentArtifactRefV1,
   ContractReferenceV1,
   KnowledgeReleaseRefV1,
-  ModuleCapabilityV1,
   RetrievalEvidenceBaseReleaseRefV1,
 } from "@riskflow/contracts/ports";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import { ContentArtifactRefV1Schema } from "@riskflow/contracts/ports";
 import type { ArtifactStoreV1, ArtifactRefV1 } from "@riskflow/core/artifacts";
-import type { MaterialAccessDecisionV1 } from "@riskflow/core/access";
+import { MATERIAL_ACTION_V1_VALUES, type MaterialAccessDecisionV1 } from "@riskflow/core/access";
 import type {
   IdentificationKnowledgeExactReadV1,
   IdentificationKnowledgeReleaseReaderV1,
@@ -62,6 +62,10 @@ import {
 } from "@riskflow/core/retrieval";
 import { canonicalJson } from "@riskflow/core/persistence";
 
+/** 资料库动作：读资料正文与原件、系统级资料维护。 */
+const isMaterialAction = (action: ActionV1): boolean =>
+  (MATERIAL_ACTION_V1_VALUES as readonly ActionV1[]).includes(action);
+
 /**
  * C20 版本化 Outbox 投影 handler（design D1/D5）：只消费
  * `knowledge.identification-basis-published.v1`，在旁路 collection 中幂等构建双索引代际，
@@ -96,7 +100,7 @@ export interface HybridRetrievalPolicyProviderV1 {
     readonly projectId: string;
     readonly evidenceBaseReleaseRef: RetrievalEvidenceBaseReleaseRefV1;
     readonly requiredAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<HybridRetrievalPolicyV1 | undefined>;
 }
 
@@ -124,14 +128,14 @@ export type PublishedMaterialRetrievalAuthorizationSourceV2 = (input: {
   readonly eventId: string;
   readonly publicationRef: KnowledgeReleaseRefV1;
   readonly requiredAt: string;
-  readonly authorizationContextRef: AuthorizationContextV1["authorizationContextRef"];
-}) => Promise<AuthorizationContextV1>;
+  readonly authorizationContextRef: AuthorizationContextV2["authorizationContextRef"];
+}) => Promise<AuthorizationContextV2>;
 
 export interface PublishedMaterialRetrievalPolicySourceV2 {
   resolveMaterialPolicy(input: {
     readonly publicationRef: KnowledgeReleaseRefV1;
     readonly requiredAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<HybridRetrievalPolicyV1 | undefined>;
 }
 
@@ -150,7 +154,7 @@ export type HybridRetrievalProjectionAuthorizationSourceV1 = (input: {
   readonly projectId: string;
   readonly eventId: string;
   readonly requiredAt: string;
-}) => Promise<AuthorizationContextV1>;
+}) => Promise<AuthorizationContextV2>;
 
 export interface VersionedHybridRetrievalProjectionHandlerOptionsV1 {
   readonly idempotentConsumer: IdempotentConsumerV1;
@@ -379,7 +383,7 @@ export class VersionedHybridRetrievalProjectionHandler {
   async rebuildGeneration(input: {
     readonly event: DomainEventV1;
     readonly generationRef: RetrievalGenerationRefV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly operationId: string;
   }): Promise<
     | {
@@ -399,7 +403,7 @@ export class VersionedHybridRetrievalProjectionHandler {
       generation.identity.projectId !== event.projectId ||
       generation.identity.sourceEventId !== event.eventId ||
       input.authorization.projectId !== event.projectId ||
-      !input.authorization.grantedCapabilities.includes("knowledge-modeling.retrieve")
+      !input.authorization.grantedActions.includes("start-identification")
     ) {
       return {
         kind: "rejected",
@@ -427,7 +431,7 @@ export class VersionedHybridRetrievalProjectionHandler {
   async reprojectGeneration(input: {
     readonly event: DomainEventV1;
     readonly policyRef: VersionReference;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly operationId: string;
     readonly context: TransactionContextV1;
   }): Promise<HybridRetrievalProjectionOutcomeV1> {
@@ -436,13 +440,13 @@ export class VersionedHybridRetrievalProjectionHandler {
       event.eventType === MATERIAL_RETRIEVAL_PROJECTION_EVENT_TYPE_V1 &&
       this.#options.shared !== undefined &&
       event.projectId === input.authorization.projectId &&
-      input.authorization.grantedCapabilities.includes("material-library.maintain")
+      input.authorization.grantedActions.includes("manage-system")
     )
       return this.#projectPublishedMaterial(event, input.context, input);
     if (
       event.eventType !== HYBRID_RETRIEVAL_PROJECTION_EVENT_TYPE_V1 ||
       event.projectId !== input.authorization.projectId ||
-      !input.authorization.grantedCapabilities.includes("knowledge-modeling.retrieve")
+      !input.authorization.grantedActions.includes("start-identification")
     ) {
       return {
         kind: "rejected",
@@ -532,13 +536,13 @@ export class VersionedHybridRetrievalProjectionHandler {
   async #resolveKnowledgeSources(
     event: ProjectionEvent,
     input?: {
-      readonly authorization?: AuthorizationContextV1;
+      readonly authorization?: AuthorizationContextV2;
       readonly policyRef?: VersionReference;
     },
   ): Promise<
     | {
         readonly kind: "succeeded";
-        readonly authorization: AuthorizationContextV1;
+        readonly authorization: AuthorizationContextV2;
         readonly policy: HybridRetrievalPolicyV1;
         readonly memberSlots: readonly {
           readonly sourceKind: RetrievalSourceKindV1;
@@ -579,7 +583,7 @@ export class VersionedHybridRetrievalProjectionHandler {
 
     const authorization =
       input?.authorization ?? (await this.#options.authorize({ projectId, eventId, requiredAt }));
-    if (!authorization.grantedCapabilities.includes("knowledge-modeling.retrieve")) {
+    if (!authorization.grantedActions.includes("start-identification")) {
       return {
         kind: "rejected",
         failure: this.#failure(
@@ -722,8 +726,8 @@ export class VersionedHybridRetrievalProjectionHandler {
     readonly eventId: string;
     readonly runKey: string;
     readonly generationRef: RetrievalGenerationRefV1;
-    readonly authorization: AuthorizationContextV1;
-    readonly requiredCapability: ModuleCapabilityV1;
+    readonly authorization: AuthorizationContextV2;
+    readonly requiredAction: ActionV1;
     readonly policy: HybridRetrievalPolicyV1;
     readonly materialAccessDecisions?: readonly MaterialAccessDecisionV1[];
     readonly points: readonly { readonly pointId: string; readonly text: string }[];
@@ -769,9 +773,9 @@ export class VersionedHybridRetrievalProjectionHandler {
             projectId: input.projectId,
             actorId: input.authorization.actorId,
             authorization: input.authorization,
-            requiredCapability: input.requiredCapability,
+            requiredAction: input.requiredAction,
             modelDeploymentRef: input.policy.modelDeploymentRef,
-            budgetPolicyRef: input.requiredCapability.startsWith("material-library.")
+            budgetPolicyRef: isMaterialAction(input.requiredAction)
               ? (this.#options.shared?.budgetPolicyRef ?? this.#options.budgetPolicyRef)
               : this.#options.budgetPolicyRef,
             deadlineAt: new Date(
@@ -969,12 +973,12 @@ export class VersionedHybridRetrievalProjectionHandler {
     context?: TransactionContextV1,
     restore?: {
       readonly generation: RetrievalGenerationV1;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
       readonly operationId: string;
     },
     reproject?: {
       readonly policyRef: VersionReference;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
       readonly operationId: string;
     },
   ): Promise<HybridRetrievalProjectionOutcomeV1> {
@@ -1095,7 +1099,7 @@ export class VersionedHybridRetrievalProjectionHandler {
       runKey: reproject?.operationId ?? restore?.operationId ?? eventId,
       generationRef,
       authorization,
-      requiredCapability: "knowledge-modeling.retrieve",
+      requiredAction: "start-identification",
       policy,
       points,
     });
@@ -1264,8 +1268,8 @@ export class VersionedHybridRetrievalProjectionHandler {
     readonly eventId: string;
     readonly generationRef: RetrievalGenerationRefV1;
     readonly manifest: RetrievalIndexManifestV2;
-    readonly authorization: AuthorizationContextV1;
-    readonly requiredCapability: ModuleCapabilityV1;
+    readonly authorization: AuthorizationContextV2;
+    readonly requiredAction: ActionV1;
     readonly materialAccessDecisions: readonly MaterialAccessDecisionV1[];
     readonly parentArtifactRefs: readonly ArtifactRefV1[];
   }): Promise<
@@ -1286,7 +1290,7 @@ export class VersionedHybridRetrievalProjectionHandler {
           actorId: input.authorization.actorId,
           issuedAt: this.#now().toISOString(),
           authorization: input.authorization,
-          requiredCapability: input.requiredCapability,
+          requiredAction: input.requiredAction,
           artifactId: key,
           artifactKind: "content",
           purposeCode: "retrieval-index-manifest",
@@ -1334,7 +1338,7 @@ export class VersionedHybridRetrievalProjectionHandler {
     readonly collectionName: string;
     readonly policy: HybridRetrievalPolicyV1;
     readonly authorizationScopeDigest: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly baselineActivation: RetrievalActivationV2 | undefined;
     readonly contextRefs: readonly ContractReferenceV1[];
     readonly context?: TransactionContextV1;
@@ -1410,14 +1414,14 @@ export class VersionedHybridRetrievalProjectionHandler {
     readonly eventId: string;
     readonly operationId?: string;
     readonly targetRef: ContractReferenceV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly policy: HybridRetrievalPolicyV1;
     readonly identity: RetrievalGenerationIdentityInputsV2;
     readonly generationRef: RetrievalGenerationRefV1;
     readonly collectionName: string;
     readonly manifest: RetrievalIndexManifestV2;
     readonly points: readonly { readonly pointId: string; readonly text: string }[];
-    readonly requiredCapability: ModuleCapabilityV1;
+    readonly requiredAction: ActionV1;
     readonly parentArtifactRefs: readonly ArtifactRefV1[];
     readonly materialAccessDecisions: readonly MaterialAccessDecisionV1[];
     readonly context?: TransactionContextV1;
@@ -1497,7 +1501,7 @@ export class VersionedHybridRetrievalProjectionHandler {
         generationRef: input.generationRef,
         manifest: input.manifest,
         authorization: input.authorization,
-        requiredCapability: input.requiredCapability,
+        requiredAction: input.requiredAction,
         materialAccessDecisions: input.materialAccessDecisions,
         parentArtifactRefs: input.parentArtifactRefs,
       });
@@ -1512,7 +1516,7 @@ export class VersionedHybridRetrievalProjectionHandler {
         runKey: input.operationId ?? input.eventId,
         generationRef: input.generationRef,
         authorization: input.authorization,
-        requiredCapability: input.requiredCapability,
+        requiredAction: input.requiredAction,
         policy: input.policy,
         ...(input.materialAccessDecisions.length
           ? { materialAccessDecisions: input.materialAccessDecisions }
@@ -1625,7 +1629,7 @@ export class VersionedHybridRetrievalProjectionHandler {
     event: ProjectionEvent,
     context?: TransactionContextV1,
     reprojection?: {
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
       readonly policyRef: VersionReference;
       readonly operationId: string;
     },
@@ -1697,7 +1701,7 @@ export class VersionedHybridRetrievalProjectionHandler {
       collectionName,
       manifest: normalized.manifest,
       points: normalized.points,
-      requiredCapability: "knowledge-modeling.retrieve",
+      requiredAction: "start-identification",
       parentArtifactRefs: [],
       materialAccessDecisions: [],
       ...(context === undefined ? {} : { context }),
@@ -1708,7 +1712,7 @@ export class VersionedHybridRetrievalProjectionHandler {
     event: PublishedMaterialIndexEventV1,
     context: TransactionContextV1,
     reprojection?: {
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
       readonly policyRef: VersionReference;
       readonly operationId: string;
     },
@@ -1736,7 +1740,7 @@ export class VersionedHybridRetrievalProjectionHandler {
         detailCode: "publication-aggregate-mismatch",
       });
 
-    let authorization: AuthorizationContextV1;
+    let authorization: AuthorizationContextV2;
     try {
       authorization = await shared.authorize({
         eventId,
@@ -1754,10 +1758,7 @@ export class VersionedHybridRetrievalProjectionHandler {
     }
     if (
       authorization.projectId !== projectId ||
-      !authorization.grantedCapabilities.some(
-        (capability) =>
-          capability === "material-library.read" || capability === "material-library.maintain",
-      )
+      !authorization.grantedActions.some((action) => isMaterialAction(action))
     )
       return reject({
         stage: "authorization",
@@ -1836,8 +1837,7 @@ export class VersionedHybridRetrievalProjectionHandler {
           decision.context.authorizationContextRef.reference,
           read.authorization.authorizationContextRef.reference,
         ) &&
-        (decision.capability === "material-library.read" ||
-          decision.capability === "material-library.maintain"),
+        isMaterialAction(decision.action),
     );
     if (materialDecision === undefined)
       return reject({
@@ -1878,7 +1878,7 @@ export class VersionedHybridRetrievalProjectionHandler {
       collectionName,
       manifest: normalized.manifest,
       points: normalized.points,
-      requiredCapability: materialDecision.capability,
+      requiredAction: materialDecision.action,
       parentArtifactRefs: read.parentArtifactRefs,
       materialAccessDecisions: read.materialAccessDecisions,
       context,

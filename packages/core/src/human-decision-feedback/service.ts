@@ -17,10 +17,10 @@ import {
 } from "@riskflow/core/response-lifecycle";
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   WarningResponseRecordCommandV1Schema,
   type ActualAssessmentProofPortV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type EffectForecastRefV1,
   type HumanDecisionFeedbackCommandV1,
   type HumanDecisionFeedbackPortV1,
@@ -64,7 +64,7 @@ export interface HumanDecisionFeedbackAuthorizationRequestV1 {
 
 export type HumanDecisionFeedbackDownstreamAuthorizerV1 = (
   request: HumanDecisionFeedbackAuthorizationRequestV1,
-) => Promise<AuthorizationContextV1>;
+) => Promise<AuthorizationContextV2>;
 
 /** C41 自有决定占位与终局化：唯一索引由实现方保证，异载荷与并发冲突在此收口（design D3）。 */
 export interface HumanResponseDecisionStoreV1 {
@@ -74,11 +74,11 @@ export interface HumanResponseDecisionStoreV1 {
   }): Promise<HumanResponseDecisionV1 | undefined>;
   reserveAdoption(input: {
     readonly decision: HumanResponseDecisionV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<HumanResponseDecisionReservationV1>;
   declineDecision(input: {
     readonly decision: HumanResponseDecisionV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<HumanResponseDecisionReservationV1>;
   /** 采纳终局化：记录真实 C30 运行与 C28 决定引用；幂等，重放命中同一事实。 */
   commitAdoption(input: {
@@ -88,14 +88,14 @@ export interface HumanResponseDecisionStoreV1 {
     readonly forecastRunRef: WorkflowRunRefV1;
     readonly waitStateVersion: string;
     readonly committedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<HumanResponseDecisionV1>;
   /** 恢复完成标记：同一命令身份可安全重试被中断的恢复（design D2）。 */
   markAdoptionResumed(input: {
     readonly projectId: string;
     readonly decisionRef: VersionReference;
     readonly resumedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<void>;
 }
 
@@ -108,7 +108,7 @@ export interface HumanFeedbackSnapshotStoreV1 {
   }): Promise<HumanFeedbackInputSnapshotRowV1 | undefined>;
   prepareSnapshot(input: {
     readonly row: HumanFeedbackInputSnapshotRowV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<HumanFeedbackSnapshotReservationV1>;
   /** 正式反馈成立后标记冻结行：同键重放命中既有标记，不重复写。 */
   markSnapshotCommitted(input: {
@@ -117,14 +117,14 @@ export interface HumanFeedbackSnapshotStoreV1 {
     readonly committedAt: string;
     /** C28 解析出的真实效果预测：随冻结行一起保存，分段重试据此仍能冻结同一预测。 */
     readonly effectForecastRef?: EffectForecastRefV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<void>;
   /** 反馈分段启动标记：启动失败时保留原身份重试，不重复人工录入（design D4）。 */
   markSegmentStarted(input: {
     readonly projectId: string;
     readonly feedbackInputSnapshotRef: { readonly reference: VersionReference };
     readonly startedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<void>;
 }
 
@@ -153,7 +153,7 @@ export interface HumanDecisionFeedbackServicePortsV1 {
     readonly projectId: string;
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }) => Promise<
     | {
         readonly deviationPolicyRef: VersionReference;
@@ -319,15 +319,15 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
       readonly commandId: string;
       readonly projectId: string;
       readonly actorId: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
     },
     branch: ModuleBranchV1,
-  ): Promise<AuthorizationContextV1> {
-    const capability = MODULE_BRANCH_CAPABILITY_V1[branch];
+  ): Promise<AuthorizationContextV2> {
+    const actions = MODULE_BRANCH_ACTION_V1[branch];
     if (
       command.projectId !== command.authorization.projectId ||
       command.actorId !== command.authorization.actorId ||
-      !command.authorization.grantedCapabilities.includes(capability)
+      !actions.every((action) => command.authorization.grantedActions.includes(action))
     ) {
       failHumanDecisionFeedback("human-decision-feedback-authorization-required", "authorization");
     }
@@ -365,19 +365,19 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
     readonly actorId: string;
     readonly requestedAt: string;
     readonly requestedSpatialScopeRefs: readonly SpatialScopeRefV1[];
-  }): Promise<AuthorizationContextV1> {
+  }): Promise<AuthorizationContextV2> {
     if (input.requestedSpatialScopeRefs.length === 0) {
       failHumanDecisionFeedback("human-decision-feedback-authorization-required", "authorization");
     }
     const context = await this.#ports.authorizeDownstream(input);
-    const capability = MODULE_BRANCH_CAPABILITY_V1[input.branch];
+    const actions = MODULE_BRANCH_ACTION_V1[input.branch];
     const requestedScopeIds = new Set(
       input.requestedSpatialScopeRefs.map((scope) => scope.reference.entityId),
     );
     if (
       context.projectId !== input.projectId ||
       context.actorId !== input.actorId ||
-      !context.grantedCapabilities.includes(capability) ||
+      !actions.every((action) => context.grantedActions.includes(action)) ||
       context.spatialScopeRefs.length === 0 ||
       context.spatialScopeRefs.some((scope) => !requestedScopeIds.has(scope.reference.entityId))
     ) {
@@ -771,7 +771,7 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
     readonly forecastRunRef: WorkflowRunRefV1;
     /** 冻结的等待点运行状态版本：恢复断言提交的就是它（drift design D-05，断言本身不变）。 */
     readonly waitStateVersion: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<{ readonly kind: "failed"; readonly error: ModuleErrorV1 } | undefined> {
     const resumed = await this.#ports.workflow.resumeRun({
       kind: "resume-run",
@@ -1029,7 +1029,7 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
   async #readActualAssessment(
     command: RecordFeedbackCommandV1,
     selector: RiskAssessmentRecordRefV1,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<{
     readonly deviationPolicyRef: VersionReference;
     readonly calibrationAgentPolicyRef: VersionReference;
@@ -1207,7 +1207,7 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
 
   async #readRecommendation(
     command: AdoptRecommendationCommandV1,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
     recommendationRef: ResponseRecommendationRefV1,
   ): Promise<ResponseLifecycleFrozenContextV1> {
     return await this.#ports.responseContext

@@ -18,7 +18,7 @@ export type ModelGatewayRequestV1 =
 export interface ParentArtifactPreflightRequestV1 {
   readonly projectId: ModelInvocationBaseV1["projectId"];
   readonly authorization: ModelInvocationBaseV1["authorization"];
-  readonly requiredCapability: ModelInvocationBaseV1["requiredCapability"];
+  readonly requiredAction: ModelInvocationBaseV1["requiredAction"];
   readonly parentArtifactRefs: ModelInvocationBaseV1["parentArtifactRefs"];
   readonly materialAccessDecisions?: ModelInvocationBaseV1["materialAccessDecisions"];
   readonly purposeCode: "model-raw-response";
@@ -283,9 +283,9 @@ export const hasAuthorizationMismatch = (request: unknown): boolean => {
   return (
     (typeof value.projectId === "string" && value.projectId !== authorization.projectId) ||
     (typeof value.actorId === "string" && value.actorId !== authorization.actorId) ||
-    (typeof value.requiredCapability === "string" &&
-      Array.isArray(authorization.grantedCapabilities) &&
-      !authorization.grantedCapabilities.includes(value.requiredCapability))
+    (typeof value.requiredAction === "string" &&
+      Array.isArray(authorization.grantedActions) &&
+      !authorization.grantedActions.includes(value.requiredAction))
   );
 };
 
@@ -343,7 +343,7 @@ export const preflightParentArtifacts = async (
   await preflight({
     projectId: request.projectId,
     authorization: request.authorization,
-    requiredCapability: request.requiredCapability,
+    requiredAction: request.requiredAction,
     parentArtifactRefs: request.parentArtifactRefs,
     ...(request.materialAccessDecisions
       ? { materialAccessDecisions: request.materialAccessDecisions }

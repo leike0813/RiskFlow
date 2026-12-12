@@ -23,7 +23,7 @@ import {
 } from "../../src/auth/index.js";
 import type {
   AuthorizationContextRefV1,
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   ContentArtifactRefV1,
   ProjectRevisionRefV1,
   SourceAccessGrantRefV1,
@@ -153,7 +153,7 @@ afterAll(async () => {
   await fixture?.close().catch(() => undefined);
 }, 300_000);
 
-const authorization: AuthorizationContextV1 = AUTHORIZATION_FIXTURE;
+const authorization: AuthorizationContextV2 = AUTHORIZATION_FIXTURE;
 
 let putSequence = 0;
 
@@ -174,7 +174,7 @@ const putJson = async (input: {
       actorId: authorization.actorId,
       issuedAt: QUALITY_FIXTURE_TIME,
       authorization,
-      requiredCapability: "projection.export",
+      requiredAction: "export-report",
       artifactId: input.artifactId,
       artifactKind: "content",
       purposeCode: input.purposeCode,
@@ -223,7 +223,7 @@ const queryEnvelope = (payload: unknown, queryId: string) => ({
   projectId: authorization.projectId,
   actorId: authorization.actorId,
   requestedAt: QUALITY_FIXTURE_TIME,
-  authorization: { ...authorization, grantedCapabilities: ["projection.query"] },
+  authorization: { ...authorization, grantedActions: ["read-project-business-facts"] },
   kind: "query" as const,
   payload,
 });
@@ -260,7 +260,7 @@ const datasetBody = (datasetVersion: string, samples = seededSamples) => ({
 
 /** 按显式工程授权写冻结数据集工件；工件身份必须与数据集版本一一对应。 */
 const putProjectArtifact = async (input: {
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly datasetId: string;
   readonly datasetVersion: string;
   readonly value: unknown;
@@ -279,7 +279,7 @@ const putProjectArtifact = async (input: {
       actorId: input.authorization.actorId,
       issuedAt: QUALITY_FIXTURE_TIME,
       authorization: input.authorization,
-      requiredCapability: "projection.export",
+      requiredAction: "export-report",
       artifactId,
       artifactKind: "content",
       purposeCode: DATASET_PURPOSE_CODE,
@@ -387,7 +387,7 @@ const currentSourceGrantVersion = async (input: {
 const evaluate = (input: {
   readonly commandId: string;
   readonly datasetRef: ContentArtifactRefV1;
-  readonly authorization?: AuthorizationContextV1;
+  readonly authorization?: AuthorizationContextV2;
   readonly commands?: readonly string[];
   readonly runRefs?: readonly WorkflowRunRefV1[];
 }) =>
@@ -517,7 +517,7 @@ const authorizeFor = async (input: {
   readonly invocationId: string;
   readonly spatialScopeRefs?: readonly SpatialScopeRefV1[];
   readonly sourceVersionRefs?: readonly SourceVersionRefV1[];
-}): Promise<AuthorizationContextV1> =>
+}): Promise<AuthorizationContextV2> =>
   (
     await fixture!.access.authorize({
       invocation: { kind: "human-session", sessionToken: input.world.sessionToken },
@@ -635,7 +635,7 @@ const seedRealSource = async (input: {
         actorId: input.world.accountId,
         issuedAt: QUALITY_FIXTURE_TIME,
         authorization: writeAuthorization,
-        requiredCapability: "engineering-data.write",
+        requiredAction: "register-source-and-monitoring",
         artifactId,
         artifactKind: "content",
         purposeCode: "engineering-data.register-source-delivery",
@@ -854,7 +854,7 @@ describe("C36 质量评估写入路径", () => {
       actorId: authorization.actorId,
       requestedAt: QUALITY_FIXTURE_TIME,
       purposeCode: REPORT_PURPOSE_CODE,
-      requiredCapability: "projection.export",
+      requiredAction: "export-report",
       authorization,
     });
     const chunks: Uint8Array[] = [];
@@ -1078,9 +1078,9 @@ describe("C36 质量评估写入路径", () => {
   }, 300_000);
 
   it("缺少 projection.export 的授权上下文被拒绝且不写索引", async () => {
-    const denied: AuthorizationContextV1 = {
+    const denied: AuthorizationContextV2 = {
       ...authorization,
-      grantedCapabilities: ["projection.query"],
+      grantedActions: ["read-project-business-facts"],
     };
     const result = await evaluate({
       commandId: "quality-command-denied",
@@ -1211,7 +1211,7 @@ describe("C36 页面查询投影", () => {
       authorization: {
         ...authorization,
         projectId: otherProject,
-        grantedCapabilities: ["projection.query"],
+        grantedActions: ["read-project-business-facts"],
       },
     });
     const unauthorized = await projection.query({
@@ -1224,7 +1224,7 @@ describe("C36 页面查询投影", () => {
       ),
       authorization: {
         ...authorization,
-        grantedCapabilities: ["projection.query", "projection.export"],
+        grantedActions: ["read-project-business-facts", "export-report"],
       },
     });
     const crossSpace = await projection.query({
@@ -1237,7 +1237,7 @@ describe("C36 页面查询投影", () => {
       ),
       authorization: {
         ...authorization,
-        grantedCapabilities: ["projection.query"],
+        grantedActions: ["read-project-business-facts"],
         spatialScopeRefs: [
           { kind: "spatial-scope", reference: { entityId: "other-scope", versionId: "v1" } },
         ],
@@ -1319,7 +1319,7 @@ describe("C36 页面查询投影", () => {
       ),
       authorization: {
         ...authorization,
-        grantedCapabilities: ["projection.query"],
+        grantedActions: ["read-project-business-facts"],
         sourceAccessGrantRefs: [],
       },
     });
@@ -1349,10 +1349,10 @@ describe("C36 数据集计算 CLI", () => {
     const cliSpatialScopeRef = cliWorld.accessScopeRef;
 
     // CLI 需要一份已冻结的运行输出：正式记录身份与 C04 记录快照。
-    const cliAuthorization: AuthorizationContextV1 = {
+    const cliAuthorization: AuthorizationContextV2 = {
       ...AUTHORIZATION_FIXTURE,
       projectId: CLI_PROJECT_ID,
-      grantedCapabilities: ["projection.export"],
+      grantedActions: ["export-report"],
     };
     const cliRecordId = "identification-risk-record-cli-1";
     const cliRecordDigest = sha256CanonicalJson({ projectId: CLI_PROJECT_ID, cliRecordId });
@@ -1658,7 +1658,7 @@ describe("C36 数据集计算 CLI", () => {
       hmacKey: CLI_HMAC_KEY,
       keyVersion: "key-v1",
     });
-    let readAuthorization: AuthorizationContextV1;
+    let readAuthorization: AuthorizationContextV2;
     try {
       const readSession = await readAccess.login({
         kind: "login",
@@ -1687,7 +1687,7 @@ describe("C36 数据集计算 CLI", () => {
       actorId: readAuthorization.actorId,
       requestedAt: QUALITY_FIXTURE_TIME,
       purposeCode: REPORT_PURPOSE_CODE,
-      requiredCapability: "projection.export",
+      requiredAction: "export-report",
       authorization: readAuthorization,
     });
     const cliChunks: Uint8Array[] = [];
@@ -1805,7 +1805,7 @@ describe("C36 正式零结果公开读组合", () => {
       sourceVersionRefs: [sourceVersionRef],
       issuer: {
         async issueReadAuthorization() {
-          return { ...authorization, grantedCapabilities: ["risk-identification.run" as const] };
+          return { ...authorization, grantedActions: ["start-identification" as const] };
         },
       },
     };
@@ -2078,6 +2078,21 @@ describe("C36 必审资料段证明（真实 C13/C06）", () => {
       [TEST_ADMIN_LOGIN],
     );
     const otherAccountId = administratorAccount.rows[0]!.account_id;
+    // 来源登记人必须是本工程有效成员：把另一账号登记为工程成员后再由它登记来源，
+    // 这样受限可见名单里不含当前操作人，撤权才对当前会话生效。
+    await fixture!.access.administerProject({
+      kind: "revise-membership",
+      projectId: EVIDENCE_PROJECT_ID,
+      commandId: "c36-required-evidence-other-member",
+      idempotencyKey: "c36-required-evidence-other-member",
+      expectedVersion: "none",
+      authorizationContextRef: sourceAccessContext.authorizationContextRef,
+      membershipId: "c36-membership-other",
+      accountId: otherAccountId,
+      role: "operator",
+      spatialScopeRefs: [world.accessScopeRef],
+      status: "active",
+    });
     await reviseSourceAccess({
       commandId: "c36-required-evidence-revoke",
       visibility: "restricted",
@@ -2228,7 +2243,7 @@ describe("C36 投影 grant 与来源版本映射（真实 C06/C13）", () => {
         invocationId: `c36-grant-sign-${index}`,
         sourceVersionRefs: [version.sourceVersionRef],
       });
-      expect(context.grantedCapabilities).toEqual(["projection.query"]);
+      expect(context.grantedActions).toEqual(["read-project-business-facts"]);
       grants.set(version.versionKey, context.sourceAccessGrantRefs);
     }
     expect([...grants.values()].every((grantRefs) => grantRefs.length > 0)).toBe(true);
@@ -2264,6 +2279,21 @@ describe("C36 投影 grant 与来源版本映射（真实 C06/C13）", () => {
       [TEST_ADMIN_LOGIN],
     );
     const otherAccountId = administratorAccount.rows[0]!.account_id;
+    // 来源登记人必须是本工程有效成员；受限可见名单会自动加入登记人，
+    // 因此登记人不能是当前操作人，撤权才对当前会话生效。
+    await fixture!.access.administerProject({
+      kind: "revise-membership",
+      projectId: GRANT_PROJECT_ID,
+      commandId: "c36-grant-other-member",
+      idempotencyKey: "c36-grant-other-member",
+      expectedVersion: "none",
+      authorizationContextRef: sourceAccessContext.authorizationContextRef,
+      membershipId: "c36-grant-membership-other",
+      accountId: otherAccountId,
+      role: "operator",
+      spatialScopeRefs: [world.accessScopeRef],
+      status: "active",
+    });
     await reviseSourceAccess({
       commandId: "c36-grant-source-access-revoked",
       visibility: "restricted",

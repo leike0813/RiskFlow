@@ -1,8 +1,14 @@
 import { isDeepStrictEqual } from "node:util";
 
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
+
 import { sql, type Kysely, type Selectable, type Transaction } from "kysely";
 
-import { AccessServiceError, type LocalIdentityAccessV1 } from "@riskflow/core/access";
+import {
+  AccessServiceError,
+  grantsBranchActions,
+  type LocalIdentityAccessV1,
+} from "@riskflow/core/access";
 import {
   ArtifactPutCommandV1Schema,
   ArtifactReadRequestV1Schema,
@@ -48,7 +54,7 @@ import {
 import {
   KnowledgeRetrievalQueryV1Schema,
   KnowledgeQueryResultRefV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   RecommendationCommandV1Schema,
   ResponseRecommendationRefV1Schema,
   ReviewRequestV1Schema,
@@ -58,7 +64,7 @@ import {
   searchSummaryV1,
   WarningResponseTaskRefV1Schema,
   type AgentTaskResultRefV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ReviewTodoAfterV1,
   type ReviewTodoItemV1,
   type ReviewTodoSourceV1,
@@ -517,7 +523,7 @@ export interface RecommendationReviewAuthorizationProviderV1 {
     readonly requestedAt: string;
     readonly branch: "review-audit.request-review";
     readonly candidateRef: RecommendationCandidateRefV1;
-  }): Promise<AuthorizationContextV1>;
+  }): Promise<AuthorizationContextV2>;
 }
 
 /** C07 只读复核请求接缝：C27 只消费其原子端口结果，不建第二套复核表。 */
@@ -533,7 +539,7 @@ export interface RecommendationTaskAuthorizationProviderV1 {
   authorize(input: {
     readonly task: AgentTaskSnapshotV1;
     readonly purpose: "increment-validation" | "recommendation-candidate";
-  }): Promise<AuthorizationContextV1>;
+  }): Promise<AuthorizationContextV2>;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -646,7 +652,7 @@ export class PostgresRecommendationContextReader implements RecommendationContex
   async readFrozenContext(input: {
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly warningResponseTaskRef: {
       readonly kind: "warning-response-task";
       readonly reference: { readonly entityId: string; readonly versionId: string };
@@ -1009,7 +1015,7 @@ export class PostgresRecommendationContextReader implements RecommendationContex
   async #readRiskAcceptanceDocuments(
     requestId: string,
     requestedAt: string,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     configurationMembers: readonly {
       readonly definitionType: string;
       readonly releaseRef: {
@@ -1103,11 +1109,11 @@ export class PostgresRecommendationContextReader implements RecommendationContex
    */
   async #knowledgeReadAuthorization(
     invocationId: string,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     branch:
       | "knowledge-modeling.assessment-basis"
       | "knowledge-modeling.measure-candidates" = "knowledge-modeling.assessment-basis",
-  ): Promise<AuthorizationContextV1> {
+  ): Promise<AuthorizationContextV2> {
     if (this.#authorizeDownstream === undefined) {
       return authorization;
     }
@@ -1127,7 +1133,7 @@ export class PostgresRecommendationContextReader implements RecommendationContex
 
   async #loadWarning(
     link: WarningResponseTaskWarningRow,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     authorizedScopeIds: readonly string[],
     taskTarget: {
       readonly kind: string;
@@ -1273,7 +1279,7 @@ export class PostgresRecommendationContextReader implements RecommendationContex
   async #readConfigurationDocument(
     requestId: string,
     requestedAt: string,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     artifactRef: {
       readonly kind: "content-artifact";
       readonly reference: { readonly entityId: string; readonly versionId: string };
@@ -1291,7 +1297,7 @@ export class PostgresRecommendationContextReader implements RecommendationContex
         actorId: authorization.actorId,
         requestedAt,
         purposeCode: ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1,
-        requiredCapability: "knowledge-modeling.retrieve",
+        requiredAction: "start-identification",
         authorization: await this.#knowledgeReadAuthorization(
           readId,
           authorization,
@@ -1360,7 +1366,7 @@ export type MeasureCandidateSetReadInputV1 = {
   readonly actorId: string;
   readonly requestedAt: string;
   readonly invocationId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly knowledgeQueryResultRef: KnowledgeQueryResultRefV1;
 };
 
@@ -1386,7 +1392,7 @@ export type RecommendationTodoCandidatesInputV1 = {
   readonly actorId: string;
   readonly requestedAt: string;
   readonly invocationId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly asOf: string;
   readonly after?: ReviewTodoAfterV1;
   readonly pageSize: number;
@@ -1448,16 +1454,16 @@ export class PostgresRecommendationAdapter
       readonly commandId: string;
       readonly projectId: string;
       readonly actorId: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
       readonly issuedAt: string;
     },
     branch: ModuleBranchV1,
-  ): Promise<AuthorizationContextV1> {
-    const capability = MODULE_BRANCH_CAPABILITY_V1[branch];
+  ): Promise<AuthorizationContextV2> {
+    const requiredActions = MODULE_BRANCH_ACTION_V1[branch];
     if (
       command.projectId !== command.authorization.projectId ||
       command.actorId !== command.authorization.actorId ||
-      !command.authorization.grantedCapabilities.includes(capability)
+      !requiredActions.every((action) => command.authorization.grantedActions.includes(action))
     ) {
       return this.#failAuthorization(branch);
     }
@@ -1677,7 +1683,7 @@ export class PostgresRecommendationAdapter
         actorId: verified.actorId,
         issuedAt: valid.requestedAt,
         authorization: verified,
-        requiredCapability: "knowledge-modeling.retrieve",
+        requiredAction: "start-identification",
         purposeCode: MEASURE_CANDIDATE_SET_PURPOSE_CODE_V1,
         mediaType: MEASURE_CANDIDATE_SET_MEDIA_TYPE_V1,
         artifactId: `measure-candidate-set-${inputDigest.slice(0, 32)}`,
@@ -1754,7 +1760,7 @@ export class PostgresRecommendationAdapter
     } catch (error: unknown) {
       return {
         kind: "failed",
-        error: this.#toModuleError(error, valid.queryId, "knowledge-modeling.retrieve"),
+        error: this.#toModuleError(error, valid.queryId, "start-identification"),
       };
     }
   }
@@ -1824,7 +1830,7 @@ export class PostgresRecommendationAdapter
     } catch (error: unknown) {
       return {
         kind: "failed",
-        error: this.#toModuleError(error, valid.commandId, "warning-response.recommend"),
+        error: this.#toModuleError(error, valid.commandId, "propose-response-recommendation"),
       };
     }
   }
@@ -2056,7 +2062,7 @@ export class PostgresRecommendationAdapter
         actorId: verified.actorId,
         issuedAt: valid.issuedAt,
         authorization: verified,
-        requiredCapability: "warning-response.recommend",
+        requiredAction: "propose-response-recommendation",
         purposeCode: RECOMMENDATION_EVIDENCE_PURPOSE_CODE_V1,
         mediaType: RECOMMENDATION_EVIDENCE_MEDIA_TYPE_V1,
         artifactId: `recommendation-evidence-${validationId}`,
@@ -2127,7 +2133,7 @@ export class PostgresRecommendationAdapter
     } catch (error: unknown) {
       return {
         kind: "failed",
-        error: this.#toModuleError(error, valid.commandId, "warning-response.recommend"),
+        error: this.#toModuleError(error, valid.commandId, "propose-response-recommendation"),
       };
     }
   }
@@ -2137,7 +2143,7 @@ export class PostgresRecommendationAdapter
     transactionContext: TransactionContextV1,
     input: {
       readonly valid: ValidateAndRecordCommandV1;
-      readonly verified: AuthorizationContextV1;
+      readonly verified: AuthorizationContextV2;
       readonly candidateRef: RecommendationCandidateRefV1;
       readonly candidateRow: RecommendationCandidateRow;
       readonly candidate: RecommendationCandidateV1;
@@ -2304,7 +2310,7 @@ export class PostgresRecommendationAdapter
     readonly issuedAt: string;
     readonly projectId: string;
     readonly actorId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly candidateRef: RecommendationCandidateRefV1;
     readonly candidate: RecommendationCandidateV1;
     readonly candidateSet: MeasureCandidateSetV1;
@@ -2345,7 +2351,7 @@ export class PostgresRecommendationAdapter
       verified === undefined ||
       verified.projectId !== input.projectId ||
       verified.actorId !== context.actorId ||
-      !verified.grantedCapabilities.includes("review-audit.request")
+      !grantsBranchActions(verified.grantedActions, "review-audit.request-review")
     ) {
       return this.#failAuthorization("review-audit.request-review");
     }
@@ -2434,7 +2440,7 @@ export class PostgresRecommendationAdapter
       actorId: envelope.actorId,
       issuedAt: this.#nowIso(),
       authorization: validationAuthorization,
-      requiredCapability: "warning-response.recommend",
+      requiredAction: "propose-response-recommendation",
       purposeCode: AGENT_VALIDATION_PURPOSE_CODE_V1,
       mediaType: AGENT_VALIDATION_MEDIA_TYPE_V1,
       artifactId: `recommendation-increment-${envelope.agentTaskRef.reference.entityId}`,
@@ -2524,7 +2530,7 @@ export class PostgresRecommendationAdapter
       actorId: envelope.actorId,
       issuedAt: createdAt,
       authorization: candidateAuthorization,
-      requiredCapability: "warning-response.recommend",
+      requiredAction: "propose-response-recommendation",
       purposeCode: RECOMMENDATION_CANDIDATE_PURPOSE_CODE_V1,
       mediaType: RECOMMENDATION_CANDIDATE_MEDIA_TYPE_V1,
       artifactId: candidateRef.reference.entityId,
@@ -2620,7 +2626,7 @@ export class PostgresRecommendationAdapter
   async #taskWriteAuthorization(
     task: AgentTaskSnapshotV1,
     purpose: "increment-validation" | "recommendation-candidate",
-  ): Promise<AuthorizationContextV1> {
+  ): Promise<AuthorizationContextV2> {
     const envelope = task.envelope;
     const target = { kind: "agent-task", reference: envelope.agentTaskRef.reference };
     const provider = this.#taskAuthorization;
@@ -2648,7 +2654,7 @@ export class PostgresRecommendationAdapter
       verified === undefined ||
       verified.projectId !== envelope.projectId ||
       verified.actorId !== envelope.actorId ||
-      !verified.grantedCapabilities.includes("warning-response.recommend")
+      !verified.grantedActions.includes("propose-response-recommendation")
     ) {
       failRecommendation("recommendation-authorization-required", target, "AUTHORIZATION_DENIED");
     }
@@ -2774,8 +2780,8 @@ export class PostgresRecommendationAdapter
     readonly projectId: string;
     readonly actorId: string;
     readonly issuedAt: string;
-    readonly authorization: AuthorizationContextV1;
-    readonly requiredCapability: "knowledge-modeling.retrieve" | "warning-response.recommend";
+    readonly authorization: AuthorizationContextV2;
+    readonly requiredAction: ActionV1;
     readonly purposeCode: string;
     readonly mediaType: string;
     readonly artifactId: string;
@@ -2796,7 +2802,7 @@ export class PostgresRecommendationAdapter
       actorId: input.actorId,
       issuedAt: input.issuedAt,
       authorization: input.authorization,
-      requiredCapability: input.requiredCapability,
+      requiredAction: input.requiredAction,
       artifactId: input.artifactId,
       artifactKind: "content",
       purposeCode: input.purposeCode,
@@ -2836,7 +2842,7 @@ export class PostgresRecommendationAdapter
             actorId: input.actorId,
             requestedAt: input.issuedAt,
             purposeCode: input.purposeCode,
-            requiredCapability: input.requiredCapability,
+            requiredAction: input.requiredAction,
             authorization: input.authorization,
           }),
         )
@@ -2866,7 +2872,7 @@ export class PostgresRecommendationAdapter
       readonly projectId: string;
       readonly actorId: string;
       readonly issuedAt: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
     },
     commandKind: string,
     payload: object,
@@ -3091,7 +3097,7 @@ export class PostgresRecommendationAdapter
     readonly actorId: string;
     readonly requestedAt: string;
     readonly invocationId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly reference: ContractReferenceV1;
   }): Promise<boolean> {
     if (input.reference.kind !== "response-recommendation") return false;
@@ -3464,7 +3470,7 @@ export class PostgresRecommendationAdapter
     readonly actorId: string;
     readonly requestedAt: string;
     readonly invocationId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly responseRecommendationRef: import("@riskflow/contracts/ports").ResponseRecommendationRefV1;
   }) {
     const verified = await this.#verifyRead(input, "warning-response.read");
@@ -3506,15 +3512,15 @@ export class PostgresRecommendationAdapter
       readonly actorId: string;
       readonly requestedAt: string;
       readonly invocationId: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
     },
     branch: ModuleBranchV1,
-  ): Promise<AuthorizationContextV1 | undefined> {
-    const capability = MODULE_BRANCH_CAPABILITY_V1[branch];
+  ): Promise<AuthorizationContextV2 | undefined> {
+    const requiredActions = MODULE_BRANCH_ACTION_V1[branch];
     if (
       input.projectId !== input.authorization.projectId ||
       input.actorId !== input.authorization.actorId ||
-      !input.authorization.grantedCapabilities.includes(capability)
+      !requiredActions.every((action) => input.authorization.grantedActions.includes(action))
     ) {
       return undefined;
     }
@@ -3579,14 +3585,10 @@ export class PostgresRecommendationAdapter
     );
   }
 
-  #toModuleError(
-    error: unknown,
-    causalRunId: string,
-    requiredCapability: "knowledge-modeling.retrieve" | "warning-response.recommend",
-  ): ModuleErrorV1 {
+  #toModuleError(error: unknown, causalRunId: string, requiredAction: ActionV1): ModuleErrorV1 {
     const failure = recommendationFailureFrom(error);
     if (failure !== undefined) {
-      return toRecommendationModuleError(failure, causalRunId, requiredCapability);
+      return toRecommendationModuleError(failure, causalRunId, requiredAction);
     }
     if (error instanceof AccessServiceError) {
       return toRecommendationModuleError(
@@ -3596,13 +3598,13 @@ export class PostgresRecommendationAdapter
           targetRef: {
             kind: "authorization-context",
             reference: {
-              entityId: `warning-response.unauthorized.${requiredCapability}`,
+              entityId: `warning-response.unauthorized.${requiredAction}`,
               versionId: "1",
             },
           },
         },
         causalRunId,
-        requiredCapability,
+        requiredAction,
       );
     }
     const mapped = mapPostgresError(error, "warning-response.recommendation.adapter");
@@ -3617,7 +3619,7 @@ export class PostgresRecommendationAdapter
           },
         },
         causalRunId,
-        requiredCapability,
+        requiredAction,
       );
     }
     return toRecommendationModuleError(
@@ -3630,7 +3632,7 @@ export class PostgresRecommendationAdapter
         },
       },
       causalRunId,
-      requiredCapability,
+      requiredAction,
     );
   }
 }

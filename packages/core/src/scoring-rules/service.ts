@@ -8,10 +8,10 @@ import {
 } from "@riskflow/contracts/common";
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   type AgentTaskResultRefV1,
   type AuthorizationContextRefV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContentArtifactRefV1,
   type KnowledgeReleaseRefV1,
   type KnowledgeRevisionRefV1,
@@ -67,7 +67,7 @@ export interface SubmitScoringRuleRevisionV1 {
   readonly projectId: string;
   readonly definitionType: ScoringRulesDefinitionTypeV1;
   readonly candidateArtifactRef: ContentArtifactRefV1;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   /** C16 命令声明的精确比较基线；缺省表示按当前有效发布解析。 */
   readonly baseReleaseRef?: KnowledgeReleaseRefV1;
 }
@@ -97,7 +97,7 @@ export interface ScoringRuleRevisionAppendV1 {
 export interface ScoringRuleRevisionMetadataAssertionV1 {
   readonly projectId: string;
   readonly revisionRef: KnowledgeRevisionRefV1;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   /** C16 revision 行上精确的比较基线；C19 用它核对检测快照的基线。 */
   readonly baseReleaseRef?: KnowledgeReleaseRefV1;
   readonly baseRevisionRef?: KnowledgeRevisionRefV1;
@@ -112,7 +112,7 @@ export interface PublishOrRollbackScoringRuleV1 {
   readonly issuedAt: string;
   readonly authorizationContextRef: AuthorizationContextRefV1;
   /** 已由 C16 按当前事实复验的授权：仅用于发布门禁内的 C07 决定读取。 */
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   /** C16 revision 行上精确的比较基线；C19 用它核对检测快照的基线。 */
   readonly baseReleaseRef?: KnowledgeReleaseRefV1;
   readonly baseRevisionRef?: KnowledgeRevisionRefV1;
@@ -304,7 +304,7 @@ export const AssessmentPreparationSnapshotReadRequestSchema = z.strictObject({
   requestId: IdentifierSchema,
   idempotencyKey: IdentifierSchema,
   requestedAt: IsoDateTimeSchema,
-  authorization: AuthorizationContextV1Schema,
+  authorization: AuthorizationContextV2Schema,
   preparationSnapshotRef: z.strictObject({
     kind: IdentifierSchema,
     reference: VersionReferenceSchema,
@@ -321,7 +321,7 @@ export interface AssessmentPreparationSnapshotReaderV1 {
     readonly requestId: string;
     readonly idempotencyKey: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly preparationSnapshotRef: {
       readonly kind: string;
       readonly reference: { readonly entityId: string; readonly versionId: string };

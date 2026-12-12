@@ -1,5 +1,5 @@
 // P-RS-04 反馈与偏差记录详情（骨架 B 详情；branch warning-response.record-feedback；
-// 能力位 warning-response.read）。上半为反馈登记（执行记录 / 处置后监测快照 / 反馈材料 /
+// 所需动作 read-project-business-facts）。上半为反馈登记（执行记录 / 处置后监测快照 / 反馈材料 /
 // 实测指标 / 证据引用），下半为偏差记录 DEV-2026-001：预测值与实际值对照（P/C/等级分列）、
 // 偏差值与计算口径、偏差阈值版本、超限判定与校准建议入口。动作级门控：登记补充反馈 →
 // warning-response.record-feedback。路由标识未命中 fixture 时落入自然 empty 态。
@@ -187,7 +187,7 @@ function FeedbackContent({
           <GatedAction
             label="登记补充反馈"
             branch="warning-response.record-feedback"
-            capabilities={input.capabilities}
+            actions={input.actions}
           />
         </div>
       </FieldCard>

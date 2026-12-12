@@ -823,7 +823,7 @@ export const startBusinessBrowserServer = async ({
     const probeAuth = (invocationId, branch, sourceVersionRefs = []) =>
       authorize(operatorSession.sessionToken, invocationId, branch, sourceVersionRefs);
 
-    const putJson = async (artifactId, purposeCode, value, authorization, requiredCapability) => {
+    const putJson = async (artifactId, purposeCode, value, authorization, requiredAction) => {
       const result = await artifactStore.put(
         ArtifactPutCommandV1Schema.parse({
           schemaVersion: "1",
@@ -833,7 +833,7 @@ export const startBusinessBrowserServer = async ({
           actorId: authorization.actorId,
           issuedAt: NOW,
           authorization,
-          requiredCapability,
+          requiredAction: requiredAction,
           artifactId,
           artifactKind: "content",
           purposeCode,
@@ -859,7 +859,7 @@ export const startBusinessBrowserServer = async ({
       bytes,
       mediaType,
       authorization,
-      requiredCapability,
+      requiredAction,
     ) => {
       const result = await artifactStore.put(
         ArtifactPutCommandV1Schema.parse({
@@ -870,7 +870,7 @@ export const startBusinessBrowserServer = async ({
           actorId: authorization.actorId,
           issuedAt: NOW,
           authorization,
-          requiredCapability,
+          requiredAction: requiredAction,
           artifactId,
           artifactKind: "content",
           purposeCode,
@@ -1096,7 +1096,7 @@ export const startBusinessBrowserServer = async ({
       authorizationContextRef: administratorContextRef,
       membershipId: VIEWER_MEMBERSHIP_ID,
       accountId: viewer.resultRef.entityId,
-      roles: ["business-viewer"],
+      role: "project-administrator",
       spatialScopeRefs: [spatialScopeRef],
       status: "active",
     });
@@ -1109,7 +1109,7 @@ export const startBusinessBrowserServer = async ({
       authorizationContextRef: administratorContextRef,
       membershipId: "demo-browser-responder-membership",
       accountId: responder.resultRef.entityId,
-      roles: ["field-responder"],
+      role: "operator",
       spatialScopeRefs: [spatialScopeRef],
       status: "active",
     });
@@ -1122,7 +1122,7 @@ export const startBusinessBrowserServer = async ({
       authorizationContextRef: administratorContextRef,
       membershipId: "demo-browser-restricted-membership",
       accountId: restricted.resultRef.entityId,
-      roles: ["business-viewer"],
+      role: "project-administrator",
       spatialScopeRefs: [spatialScopeRef],
       status: "active",
     });
@@ -1249,7 +1249,7 @@ export const startBusinessBrowserServer = async ({
         "engineering-data.register-source-delivery",
         { note: `C32 合成资料 ${suffix} 正文` },
         authorization,
-        "engineering-data.write",
+        "register-source-and-monitoring",
       );
       const metadataArtifactRef = await putJson(
         `demo-browser-source-${suffix}-metadata`,
@@ -1271,7 +1271,7 @@ export const startBusinessBrowserServer = async ({
           applicabilityMetadataSnapshotRef: applicabilitySnapshotRef,
         },
         authorization,
-        "engineering-data.write",
+        "register-source-and-monitoring",
       );
       const delivery = await registry.apply({
         commandId: `demo-browser-delivery-${suffix}`,
@@ -1326,6 +1326,10 @@ export const startBusinessBrowserServer = async ({
     downstreamSourceVersionRefs.push(sourceA.sourceVersionRef);
 
     // 资料访问授权：A 工程内共享；B 仅系统管理员可见。
+    // 登记人必须是工程有效成员：change 02 之后纯系统管理员不再持有工程成员身份，
+    // 因此登记人取在册成员账号；受限资料 B 的登记人不能是操作员，否则操作员会因
+    // 「受限授权总是包含登记人」而继续可读，撤权与脱敏验收将失去边界。
+    const sourceRegistrarAccountId = restricted.resultRef.entityId;
     const administratorAccount = await adminRuntime.pool.query(
       "SELECT account_id FROM business.local_accounts WHERE login_name = $1",
       ["admin001"],
@@ -1349,7 +1353,13 @@ export const startBusinessBrowserServer = async ({
     };
     const sourceAccessContext = await writeAuth("demo-browser-source-access-context");
     const sourceVersionsByGrant = new Map();
-    const reviseSourceAccess = async (sourceVersionRef, suffix, visibility, allowedAccountIds) => {
+    const reviseSourceAccess = async (
+      sourceVersionRef,
+      suffix,
+      visibility,
+      allowedAccountIds,
+      registeredByAccountId,
+    ) => {
       const result = await access.administerProject({
         kind: "revise-source-access",
         projectId: PROJECT_ID,
@@ -1361,7 +1371,7 @@ export const startBusinessBrowserServer = async ({
         visibility,
         allowedAccountIds: [...allowedAccountIds],
         spatialScopeRefs: [spatialScopeRef],
-        registeredByAccountId: administratorAccountId,
+        registeredByAccountId,
       });
       const registered = await appRuntime.pool.query(
         "SELECT current_revision_id FROM business.source_access_policies WHERE source_access_grant_id = $1",
@@ -1374,8 +1384,20 @@ export const startBusinessBrowserServer = async ({
       sourceVersionsByGrant.set(`${grant.entityId}\u0000${grant.versionId}`, sourceVersionRef);
       return result;
     };
-    await reviseSourceAccess(sourceA.sourceVersionRef, "a", "project-shared", []);
-    await reviseSourceAccess(sourceB.sourceVersionRef, "b", "restricted", [administratorAccountId]);
+    await reviseSourceAccess(
+      sourceA.sourceVersionRef,
+      "a",
+      "project-shared",
+      [],
+      operator.resultRef.entityId,
+    );
+    await reviseSourceAccess(
+      sourceB.sourceVersionRef,
+      "b",
+      "restricted",
+      [administratorAccountId],
+      sourceRegistrarAccountId,
+    );
 
     // 合成外部事件经原登记入口建立，供两类风险输入的真实启动验收。
     const registerExternalRiskEvent = async (suffix) => {
@@ -1410,7 +1432,7 @@ export const startBusinessBrowserServer = async ({
           ],
         },
         externalAuthorization,
-        "engineering-data.write",
+        "register-source-and-monitoring",
       );
       const externalRegistration = await registry.apply({
         commandId: externalCommandId,
@@ -1454,7 +1476,7 @@ export const startBusinessBrowserServer = async ({
       ),
       "text/csv",
       convertibleAuth,
-      "engineering-data.write",
+      "register-source-and-monitoring",
     );
     const convertibleMetadataRef = await putJson(
       "demo-browser-source-c15-metadata",
@@ -1476,7 +1498,7 @@ export const startBusinessBrowserServer = async ({
         applicabilityMetadataSnapshotRef: applicabilitySnapshotRef,
       },
       convertibleAuth,
-      "engineering-data.write",
+      "register-source-and-monitoring",
     );
     const convertibleDelivery = await registry.apply({
       commandId: "demo-browser-delivery-c15",
@@ -1498,7 +1520,13 @@ export const startBusinessBrowserServer = async ({
       throw new Error(`demo fixture delivery c15 failed: ${JSON.stringify(convertibleDelivery)}`);
     }
     const convertibleSourceVersionRef = convertibleDelivery.result.sourceVersionRef;
-    await reviseSourceAccess(convertibleSourceVersionRef, "c15", "project-shared", []);
+    await reviseSourceAccess(
+      convertibleSourceVersionRef,
+      "c15",
+      "project-shared",
+      [],
+      operator.resultRef.entityId,
+    );
     // 下游上下文的默认来源集必须覆盖这条链真正读取的资料：C19 组装的适用规则集按准备快照
     // 的来源登记，读取它的上下文少一个来源授权就过不了工件注册表的 `containsAll` 复验。
     // C12 转换来源是工程内共享，operator 有权；受限的资料 B 不在其列，也不应出现在这里。
@@ -1571,7 +1599,7 @@ export const startBusinessBrowserServer = async ({
       projectId: PROJECT_ID,
       actorId: baseAuth.actorId,
       issuedAt: NOW,
-      // 冻结走自己的 C06 分支（能力 `engineering-data.freeze`），不复用资料登记的写授权；
+      // 冻结走自己的 C06 分支（动作「冻结识别与评估输入」），不复用资料登记的写授权；
       // invocationId 与 commandId 同值，C06/C08 才能对得上同一份复验身份。
       authorization: await operatorAuth(
         "demo-c15-identification-preparation",
@@ -1619,7 +1647,7 @@ export const startBusinessBrowserServer = async ({
       throw new Error(`demo fixture C15 认领到非预期任务：${cleaningTaskRef.reference.entityId}`);
     }
     const cleaningAuthorization = cleaningClaim.task.envelope.authorization;
-    const cleaningCapability = cleaningAuthorization.grantedCapabilities[0];
+    const cleaningAction = cleaningAuthorization.grantedActions[0];
     const putCleaningArtifact = async (artifactId, purposeCode, artifactKind, value) =>
       artifactStore.put(
         ArtifactPutCommandV1Schema.parse({
@@ -1630,7 +1658,7 @@ export const startBusinessBrowserServer = async ({
           actorId: cleaningAuthorization.actorId,
           issuedAt: cleaningAuthorization.decidedAt,
           authorization: cleaningAuthorization,
-          requiredCapability: cleaningCapability,
+          requiredAction: cleaningAction,
           artifactId,
           artifactKind,
           purposeCode,
@@ -1931,7 +1959,7 @@ export const startBusinessBrowserServer = async ({
             actorId: sampleAuth.actorId,
             issuedAt: NOW,
             authorization: sampleAuth,
-            requiredCapability: "engineering-data.write",
+            requiredAction: "register-source-and-monitoring",
             artifactId: `demo-browser-samples-${input.seriesId}${label}`,
             artifactKind: "content",
             purposeCode: "engineering-data.register-monitoring-batch",
@@ -2070,7 +2098,13 @@ export const startBusinessBrowserServer = async ({
           `分页合成资料 ${String(index).padStart(2, "0")}（合成分页样本）`,
           syntheticRecordedAt,
         );
-        await reviseSourceAccess(source.sourceVersionRef, suffix, "project-shared", []);
+        await reviseSourceAccess(
+          source.sourceVersionRef,
+          suffix,
+          "project-shared",
+          [],
+          operator.resultRef.entityId,
+        );
         paginationFixtures.sourceRefs.push(source.sourceVersionRef);
       }
       for (let index = 1; index <= 51; index += 1) {
@@ -2178,7 +2212,7 @@ export const startBusinessBrowserServer = async ({
         "identification-knowledge-package",
         body,
         governanceAuth,
-        "knowledge-modeling.read",
+        "read-project-business-facts",
       );
       if (releaseNumber === 1) {
         await appRuntime.db
@@ -2471,7 +2505,7 @@ export const startBusinessBrowserServer = async ({
       "identification-relationship-context",
       relationshipPayload,
       governanceAuth,
-      "knowledge-modeling.read",
+      "read-project-business-facts",
     );
     const relationshipCommandId = `relationship-query-result-${relationshipQueryId}:register:first`;
     await appRuntime.db
@@ -2691,7 +2725,7 @@ export const startBusinessBrowserServer = async ({
           new TextEncoder().encode(JSON.stringify(value)),
           "application/vnd.riskflow.assessment-scoring+json",
           scoringAuthorization,
-          "risk-assessment.evaluate",
+          "perform-scoring",
         );
       const contextRef = await putScoringArtifact(
         `synthetic-c25-scoring-context-${suffix}`,
@@ -3233,7 +3267,7 @@ export const startBusinessBrowserServer = async ({
       RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1.acceptanceRouteSet,
       routeSet,
       routeSetAuth,
-      "risk-identification.finalize",
+      "accept-identification-results",
     );
     const routeSetRow = RiskCandidateFinalizationResultRowV1Schema.parse({
       schemaVersion: "1",
@@ -4443,7 +4477,7 @@ export const startBusinessBrowserServer = async ({
         new TextEncoder().encode(JSON.stringify(documents[definitionType], null, 2)),
         "application/vnd.riskflow.assessment-configuration+json",
         submitAuthorization,
-        "knowledge-modeling.govern",
+        "submit-rule-and-knowledge-revision",
       );
       const submitted = await knowledgeGovernance.govern(
         KnowledgeGovernanceCommandV1Schema.parse({
@@ -4577,7 +4611,7 @@ export const startBusinessBrowserServer = async ({
         IDENTIFICATION_KNOWLEDGE_CANDIDATE_PURPOSE_V1,
         body,
         authorization,
-        "knowledge-modeling.govern",
+        "submit-rule-and-knowledge-revision",
       );
       const submitted = await identificationKnowledge.govern(
         KnowledgeGovernanceCommandV1Schema.parse({
@@ -4691,7 +4725,7 @@ export const startBusinessBrowserServer = async ({
         parameters: { windowPoints: 6 },
       },
       await operatorAuth("demo-c28-forecast-model", "knowledge-modeling.submit-revision"),
-      "knowledge-modeling.govern",
+      "submit-rule-and-knowledge-revision",
     );
     configurationDocuments = assessmentConfigurationDocuments(forecastModelArtifactRef.reference);
     await publishConfigurationDefinition("forecast-policy", configurationDocuments);
@@ -4713,7 +4747,7 @@ export const startBusinessBrowserServer = async ({
               actorId: authorization.actorId,
               issuedAt: authorization.decidedAt,
               authorization,
-              requiredCapability: authorization.grantedCapabilities[0],
+              requiredAction: authorization.grantedActions[0],
               artifactId,
               artifactKind,
               purposeCode,
@@ -4779,7 +4813,7 @@ export const startBusinessBrowserServer = async ({
           new TextEncoder().encode(JSON.stringify(configurationDocuments["risk-matrix"])),
           "application/vnd.riskflow.assessment-configuration+json",
           frozenAuthorization,
-          "agent-task.start",
+          "manage-assistant-task",
         );
         const commandArtifactRef = await putProposalArtifact(
           `demo-ch9-command-payload-${suffix}`,
@@ -5033,7 +5067,7 @@ export const startBusinessBrowserServer = async ({
     // C19 组装适用规则集：消费准备快照投影与已发布配置，产出待发布的规则集修订。
     const assemblyCommandId = `${PROJECT_ID}:c19-assembly`;
     // 组装经 C11 准备快照投影读取依据成员，内部按 `knowledge-modeling.assessment-basis`
-    // 分支另签精确上下文；该分支只带 `knowledge-modeling.read`，但仍需覆盖准备快照登记的
+    // 分支另签精确上下文；该分支只带 `read-project-business-facts`，但仍需覆盖准备快照登记的
     // 来源范围，否则下游复验会以 AUTHORIZATION_DENIED 关闭。
     const assemblyAuthorization = await operatorAuth(
       assemblyCommandId,
@@ -5172,8 +5206,14 @@ export const startBusinessBrowserServer = async ({
      * C08 行与领域事实。用途码与媒体类型取任务定义族既有取值，不另造一套。
      */
     const agentArtifact = async (artifactId, purposeCode, mediaType, value) =>
-      await putJson(artifactId, purposeCode, value, agentArtifactAuth, "knowledge-modeling.govern");
-    // 记账工件按知识提交分支签发、写能力用 `knowledge-modeling.govern`（能力码不是分支）。
+      await putJson(
+        artifactId,
+        purposeCode,
+        value,
+        agentArtifactAuth,
+        "submit-rule-and-knowledge-revision",
+      );
+    // 记账工件按知识提交分支签发、写动作用 `submit-rule-and-knowledge-revision`。
     const agentArtifactAuth = await operatorAuth(
       "demo-c08-bookkeeping",
       "knowledge-modeling.submit-revision",
@@ -5213,7 +5253,7 @@ export const startBusinessBrowserServer = async ({
      */
     /**
      * 反馈工件的写入口按 C28 的读取接缝对齐：同一 `knowledge-modeling.measure-candidates`
-     * 分支、同一个 `knowledge-modeling.retrieve` 能力。写读两侧分支与能力一致，工件才在
+     * 分支、同一个 `start-identification` 动作。写读两侧分支与动作一致，工件才在
      * 记录反馈时以用途码命中并被 C28 解析。
      */
     const feedbackArtifactAuth = await operatorAuth(
@@ -5243,7 +5283,7 @@ export const startBusinessBrowserServer = async ({
         ],
       },
       feedbackArtifactAuth,
-      "knowledge-modeling.retrieve",
+      "start-identification",
     );
 
     /**
@@ -5453,7 +5493,7 @@ export const startBusinessBrowserServer = async ({
           new TextEncoder().encode(JSON.stringify(candidate, null, 2)),
           "application/vnd.riskflow.agent-increment+json",
           agentArtifactAuth,
-          "knowledge-modeling.govern",
+          "submit-rule-and-knowledge-revision",
         );
         // 校验工件必须真实登记：任务收口会按 `validationArtifactRef` 打开它，
         // 只给引用不落库会被工件守卫判为引用不存在。
@@ -5467,7 +5507,7 @@ export const startBusinessBrowserServer = async ({
           new TextEncoder().encode(validationBodyJson),
           "application/vnd.riskflow.agent-validation+json",
           agentArtifactAuth,
-          "knowledge-modeling.govern",
+          "submit-rule-and-knowledge-revision",
         );
 
         const driven = await driveAgentTask({
@@ -5707,7 +5747,7 @@ export const startBusinessBrowserServer = async ({
             });
             if (
               !isAuthorizationSubset(
-                { ...input.authorization, grantedCapabilities: authorization.grantedCapabilities },
+                { ...input.authorization, grantedActions: authorization.grantedActions },
                 authorization,
               )
             )
@@ -6065,7 +6105,7 @@ export const startBusinessBrowserServer = async ({
               actorId: probeAuthorization.actorId,
               requestedAt,
               purposeCode: "riskflow-report",
-              requiredCapability: "projection.export",
+              requiredAction: "export-report",
               authorization: probeAuthorization,
             });
             for await (const _chunk of handle.content) void _chunk;
@@ -6155,7 +6195,7 @@ export const startBusinessBrowserServer = async ({
                 code: "AUTHORIZATION_DENIED",
                 category: "authorization",
                 retryable: false,
-                requiredCapability: "risk-assessment.read",
+                requiredActions: ["read-project-business-facts"],
                 authorizationPolicyRef: baseAuth.authorizationPolicyRef,
               }
             : {
@@ -6673,7 +6713,7 @@ export const startBusinessBrowserServer = async ({
             actorId: request.actorId,
             issuedAt: request.issuedAt,
             authorization: request.authorization,
-            requiredCapability: request.requiredCapability,
+            requiredAction: request.requiredAction,
             artifactId: rawId,
             artifactKind: "diagnostic",
             purposeCode: "model-raw-response",
@@ -6807,7 +6847,7 @@ export const startBusinessBrowserServer = async ({
               input.purposeCode,
               input.value,
               input.task.envelope.authorization,
-              input.task.envelope.authorization.grantedCapabilities[0],
+              input.task.envelope.authorization.grantedActions[0],
             )
           : documentWorkspace.sourceIngestion.persistAgentArtifact(input),
     });
@@ -7082,7 +7122,7 @@ export const startBusinessBrowserServer = async ({
      * 成员修订号由 C06 自己递增，这里不猜版本。
      */
     let viewerMembershipVersion = "1";
-    const setViewerMembershipStatus = async (status, roles = ["business-viewer"]) => {
+    const setViewerMembershipStatus = async (status, role = "project-administrator") => {
       const administration = await access.login({
         kind: "login",
         loginAttemptId: `membership-admin-${globalThis.crypto.randomUUID()}`,
@@ -7103,7 +7143,7 @@ export const startBusinessBrowserServer = async ({
         authorizationContextRef: administration.systemAdministrationContextRef,
         membershipId: VIEWER_MEMBERSHIP_ID,
         accountId: viewer.resultRef.entityId,
-        roles,
+        role,
         spatialScopeRefs: [spatialScopeRef],
         status,
       });
@@ -7416,7 +7456,7 @@ export const startBusinessBrowserServer = async ({
               "knowledge-modeling.project-rule-required-manifest",
               manifest,
               authorization,
-              "knowledge-modeling.read",
+              "read-project-business-facts",
             ),
         });
         if (prepared.kind !== "prepared")
@@ -7438,7 +7478,7 @@ export const startBusinessBrowserServer = async ({
             members: [],
           }),
           authorization,
-          "knowledge-modeling.read",
+          "read-project-business-facts",
         );
         const snapshot = IdentificationInputSnapshotV2Schema.parse({
           schemaVersion: "2",

@@ -1,4 +1,4 @@
-import type { AuthorizationContextV1, SpatialScopeRefV1 } from "@riskflow/contracts/ports";
+import type { AuthorizationContextV2, SpatialScopeRefV1 } from "@riskflow/contracts/ports";
 import {
   canonicalDecimalToString,
   ForecastPolicyV1Schema,
@@ -57,7 +57,7 @@ export type EffectForecastDownstreamAuthorizerV1 = (request: {
   readonly actorId: string;
   readonly requestedAt: string;
   readonly requestedSpatialScopeRefs: readonly SpatialScopeRefV1[];
-}) => Promise<AuthorizationContextV1>;
+}) => Promise<AuthorizationContextV2>;
 
 export interface ProductionEffectForecastExecutorsOptionsV1 {
   /** 已发布 C18 预测策略；工厂按 `requiredRef` 唯一装配，不接受运行期再选择。 */
@@ -160,7 +160,7 @@ const consistentWithPolicy = (
 /** 组装 C25 窄预测请求：受权身份、基线记录、冻结依据与执行前快照全部按精确引用下发。 */
 const riskStateRequest = (
   request: ResponseForecastExecutorRequestV1,
-  authorization: AuthorizationContextV1,
+  authorization: AuthorizationContextV2,
   predictedValue: number,
 ): ForecastRiskStateRequestV1 => ({
   requestId: `${request.commandId}:forecast-risk-state`,

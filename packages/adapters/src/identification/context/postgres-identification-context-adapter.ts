@@ -18,7 +18,8 @@ import type {
   TransactionUnitV1,
 } from "@riskflow/core/persistence";
 import { PersistedHybridRetrievalResultPayloadSchema } from "@riskflow/core/retrieval";
-import type { AuthorizationContextV1, ModuleCapabilityV1 } from "@riskflow/contracts/ports";
+import type { AuthorizationContextV2 } from "@riskflow/contracts/ports";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 
 import { makePersistenceError, mapPostgresError } from "../../postgres/pool.js";
 import { getPostgresTransaction } from "../../postgres/transaction-unit.js";
@@ -27,8 +28,8 @@ import type { PostgresDatabase } from "../../postgres/types.js";
 /** 混合结果正文的有界读取上限：与 C04 受保护工件读取一致，超出即视为不可信来源。 */
 const HYBRID_RESULT_MAX_BYTES_V1 = 8 * 1024 * 1024;
 const HYBRID_RESULT_PURPOSE_CODE_V1 = "hybrid-retrieval-query-result";
-/** C02 公共分支 `knowledge-modeling.relationship-context → knowledge-modeling.retrieve` 所需能力。 */
-const RETRIEVE_CAPABILITY_V1: ModuleCapabilityV1 = "knowledge-modeling.retrieve";
+/** C02 公共分支 `knowledge-modeling.relationship-context` 声明的动作。 */
+const RETRIEVE_ACTION_V1: ActionV1 = "start-identification";
 
 const randomId = (prefix: string): string => `${prefix}-${randomUUID()}`;
 
@@ -352,7 +353,7 @@ export class PostgresOfficialHybridResultReader implements OfficialHybridResultR
     readonly queryId: string;
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<
     | { readonly kind: "succeeded"; readonly result: OfficialHybridResultV1 }
     | {
@@ -369,10 +370,10 @@ export class PostgresOfficialHybridResultReader implements OfficialHybridResultR
     if (input.authorization.actorId !== input.actorId) {
       return denied("authorization-actor-mismatch");
     }
-    const requiredCapability = input.authorization.grantedCapabilities[0];
+    const requiredAction = input.authorization.grantedActions[0];
     if (
-      requiredCapability === undefined ||
-      !input.authorization.grantedCapabilities.includes(RETRIEVE_CAPABILITY_V1)
+      requiredAction === undefined ||
+      !input.authorization.grantedActions.includes(RETRIEVE_ACTION_V1)
     ) {
       return denied("retrieve-capability-not-granted");
     }
@@ -397,7 +398,7 @@ export class PostgresOfficialHybridResultReader implements OfficialHybridResultR
           actorId: input.actorId,
           requestedAt: input.requestedAt,
           purposeCode: HYBRID_RESULT_PURPOSE_CODE_V1,
-          requiredCapability,
+          requiredAction,
           authorization: input.authorization,
         }),
       );

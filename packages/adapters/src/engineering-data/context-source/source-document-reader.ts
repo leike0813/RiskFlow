@@ -31,7 +31,7 @@ import {
   ProjectRevisionRefV1Schema,
   SourceVersionRefV1Schema,
   SpatialScopeRefV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContentArtifactRefV1,
   type SourceVersionRefV1,
   type SpatialScopeRefV1,
@@ -64,6 +64,8 @@ import { parseCsv, parseDocx, parseTextPlain, parseXlsx } from "../document-conv
 import type { PostgresEngineeringContextSourceRegistry } from "./postgres-engineering-context-source-registry.js";
 
 const BRANCH = "engineering-data.source-catalog" as const;
+/** 正文与原件结构读按内容读分支签发：工件读要求「读资料正文与原件」。 */
+const CONTENT_BRANCH = "engineering-data.source-original-read" as const;
 const PAGE_SIZE = 50;
 const CONTENT_BYTES_MAX = 512 * 1024;
 const CONTENT_ROWS_MAX = 50;
@@ -704,7 +706,8 @@ export class SourceDocumentReaderV1 implements SourceDocumentsPortV1 {
   async #authorizeSource(
     request: SourceDocumentQueryV1 & SourceWorkspaceSessionV1,
     sourceVersionRef: SourceVersionRefV1,
-  ): Promise<{ input: SourceProcessingInputV1; authorization: AuthorizationContextV1 }> {
+    branch: typeof BRANCH | typeof CONTENT_BRANCH = BRANCH,
+  ): Promise<{ input: SourceProcessingInputV1; authorization: AuthorizationContextV2 }> {
     const source = await this.#options.source.readSourceVersion(
       request.projectId,
       sourceVersionRef,
@@ -731,7 +734,7 @@ export class SourceDocumentReaderV1 implements SourceDocumentsPortV1 {
     const decision = await this.#options.access.authorize({
       invocationId: `${request.queryId}:source-documents:item`,
       projectId: request.projectId,
-      branch: BRANCH,
+      branch,
       requestedSpatialScopeRefs: scopes,
       requestedSourceVersionRefs: [sourceVersionRef],
       requestedAt: request.requestedAt,
@@ -747,7 +750,7 @@ export class SourceDocumentReaderV1 implements SourceDocumentsPortV1 {
         authorization: decision.context,
         sourceVersionRef,
       },
-      { verifyBranch: "engineering-data.source-original-read" },
+      { verifyBranch: branch },
     );
     if (resolved.kind !== "succeeded" || resolved.result.kind !== "source-processing-input") {
       throw denied();
@@ -758,7 +761,7 @@ export class SourceDocumentReaderV1 implements SourceDocumentsPortV1 {
   async #readArtifact(
     request: SourceDocumentQueryV1 & SourceWorkspaceSessionV1,
     artifactRef: ContentArtifactRefV1,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     suffix: string,
     maximumBytes: number,
   ): Promise<{ bytes: Uint8Array; mediaType: string }> {
@@ -775,7 +778,7 @@ export class SourceDocumentReaderV1 implements SourceDocumentsPortV1 {
         actorId: authorization.actorId,
         requestedAt: request.requestedAt,
         purposeCode: manifest.purposeCode,
-        requiredCapability: "engineering-data.read",
+        requiredAction: "read-source-content-and-originals",
         authorization,
       }),
     );
@@ -1212,6 +1215,7 @@ export class SourceDocumentReaderV1 implements SourceDocumentsPortV1 {
     const { input, authorization } = await this.#authorizeSource(
       request,
       request.payload.sourceVersionRef,
+      CONTENT_BRANCH,
     );
     const materials = new PostgresMaterialStoreV1(this.#options.db);
     const original = await materials.readSourceOriginal(request.projectId, input.sourceVersionRef);
@@ -1350,6 +1354,7 @@ export class SourceDocumentReaderV1 implements SourceDocumentsPortV1 {
     const { input, authorization } = await this.#authorizeSource(
       request,
       request.payload.sourceVersionRef,
+      CONTENT_BRANCH,
     );
     const read = await this.#readArtifact(
       request,

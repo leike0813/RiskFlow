@@ -1,3 +1,4 @@
+import { type ActionV1 } from "@riskflow/contracts/vocabulary";
 import { z } from "zod";
 
 import {
@@ -17,12 +18,11 @@ import {
   ContractReferenceV1Schema,
   DeviationRecordRefV1Schema,
   KnowledgeReleaseRefV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   ModuleErrorV1Schema,
   ProjectRuleExecutionBasisV1Schema,
   type CalibrationReviewOutcomeCommandV1 as ContractsCalibrationReviewOutcomeCommandV1,
   type ContractReferenceV1,
-  type ModuleCapabilityV1,
   type ModuleErrorV1,
   type ModuleBranchV1,
 } from "@riskflow/contracts/ports";
@@ -358,7 +358,7 @@ const contractTargetRef = (
 export const toCalibrationModuleError = (
   failure: CalibrationFailureV1,
   causalRunId: string,
-  requiredCapability: ModuleCapabilityV1,
+  requiredAction: ActionV1,
 ): ModuleErrorV1 => {
   const common = {
     stageCode: "warning-response.calibration",
@@ -372,7 +372,7 @@ export const toCalibrationModuleError = (
         code: "AUTHORIZATION_DENIED",
         category: "authorization",
         retryable: false,
-        requiredCapability,
+        requiredActions: [requiredAction],
         authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
       });
     case "UNSUPPORTED_CONTRACT":
@@ -444,14 +444,12 @@ export const toCalibrationModuleError = (
   }
 };
 
-/** C29 四个用例各自映射的既有能力分支；不新增 capability 枚举值。 */
-export const CALIBRATION_BRANCH_CAPABILITIES_V1 = {
-  prepareInput: MODULE_BRANCH_CAPABILITY_V1["warning-response.create-calibration-suggestion"],
-  createSuggestion: MODULE_BRANCH_CAPABILITY_V1["warning-response.create-calibration-suggestion"],
-  recordReviewOutcome:
-    MODULE_BRANCH_CAPABILITY_V1["warning-response.create-calibration-suggestion"],
-  createGovernanceDraft:
-    MODULE_BRANCH_CAPABILITY_V1["warning-response.create-calibration-suggestion"],
-} as const satisfies Readonly<Record<string, ModuleCapabilityV1>>;
+/** C29 四个用例各自映射的既有分支所属动作；不新增动作枚举值。 */
+export const CALIBRATION_BRANCH_ACTIONS_V1 = {
+  prepareInput: MODULE_BRANCH_ACTION_V1["warning-response.create-calibration-suggestion"],
+  createSuggestion: MODULE_BRANCH_ACTION_V1["warning-response.create-calibration-suggestion"],
+  recordReviewOutcome: MODULE_BRANCH_ACTION_V1["warning-response.create-calibration-suggestion"],
+  createGovernanceDraft: MODULE_BRANCH_ACTION_V1["warning-response.create-calibration-suggestion"],
+} as const satisfies Readonly<Record<string, readonly ActionV1[]>>;
 
 export type CalibrationBranchV1 = ModuleBranchV1;

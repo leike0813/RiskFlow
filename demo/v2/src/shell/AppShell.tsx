@@ -1,10 +1,11 @@
 // 应用外壳：三列（16rem 导航 + 主区 + 22rem 停靠区），≤64rem 塌两列。
 // 结构与 a11y 对齐生产 apps/web/src/shell/AppShell.tsx：
-// skip-link、focusMainHeading、aria-live 状态播报、能力三态导航。
+// skip-link、focusMainHeading、aria-live 状态播报、动作三态导航。
 // 顶部通栏预留 Electron 可拖拽安全区样式钩子（data-drag-region）。
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { capabilityStateFor } from '../app/capabilities';
+import { actionStateFor } from '../app/actions';
+import type { Action } from '../app/contract-mirror';
 import type { NavigationId } from '../app/routes';
 import type { ShellContext } from '../app/state';
 import { Icon } from '../components/icons';
@@ -29,7 +30,7 @@ export interface AppShellProps {
   readonly title: string;
   readonly activeSection: NavigationId | null;
   /** null 表示权限检查结果未知（导航渲染 unknown 态）。 */
-  readonly capabilities: ReadonlySet<string> | null;
+  readonly actions: ReadonlySet<Action> | null;
   readonly context: ShellContext;
   readonly onContextChange: (selection: ContextSelection) => void;
   readonly onNavigate: (path: string) => void;
@@ -38,13 +39,13 @@ export interface AppShellProps {
 
 function NavigationList({
   activeSection,
-  capabilities,
+  actions,
   onNavigate,
-}: Pick<AppShellProps, 'activeSection' | 'capabilities' | 'onNavigate'>) {
+}: Pick<AppShellProps, 'activeSection' | 'actions' | 'onNavigate'>) {
   return (
     <ul>
       {NAVIGATION_ITEMS.map((item) => {
-        const permission = capabilityStateFor(item.requiredCapability, capabilities);
+        const permission = actionStateFor(item.requiredActions, actions);
         const active = activeSection === item.id;
         if (permission !== 'allowed') {
           return (
@@ -61,7 +62,7 @@ function NavigationList({
                 {item.label}
               </span>
               <span id={`nav-reason-${item.id}`} className="visually-hidden">
-                {permission === 'unknown' ? '权限检查中' : `需要能力 ${item.requiredCapability}`}
+                {permission === 'unknown' ? '权限检查中' : `需要动作 ${item.requiredActions.join('、')}`}
               </span>
             </li>
           );
@@ -173,7 +174,7 @@ export function AppShell({
   pathname,
   title,
   activeSection,
-  capabilities,
+  actions,
   context,
   onContextChange,
   onNavigate,
@@ -217,7 +218,7 @@ export function AppShell({
       <nav className="app-nav" aria-label="业务导航">
         <NavigationList
           activeSection={activeSection}
-          capabilities={capabilities}
+          actions={actions}
           onNavigate={onNavigate}
         />
       </nav>

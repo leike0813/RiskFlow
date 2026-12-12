@@ -53,6 +53,9 @@ import {
   WarningTriggerTypeSchema,
   WorkflowReassessmentReasonV1Schema,
   COMPARISON_OPERATOR_VALUES,
+  ACTION_V1_VALUES,
+  ActionV1Schema,
+  type ActionV1,
 } from "../vocabulary/index.js";
 export { RiskInputReferenceSchema } from "../records/index.js";
 export type { RiskInputReference } from "../records/index.js";
@@ -666,157 +669,123 @@ export const AtomicCommitReceiptV1Schema = z.strictObject({
 });
 export type AtomicCommitReceiptV1 = z.infer<typeof AtomicCommitReceiptV1Schema>;
 
-export const ModuleCapabilityV1_VALUES = [
-  "material-library.read",
-  "material-library.maintain",
-  "engineering-data.read",
-  "engineering-data.write",
-  "engineering-data.freeze",
-  "knowledge-modeling.read",
-  "knowledge-modeling.govern",
-  "knowledge-modeling.retrieve",
-  "risk-identification.read",
-  "risk-identification.run",
-  "risk-identification.finalize",
-  "risk-assessment.read",
-  "risk-assessment.prepare",
-  "risk-assessment.evaluate",
-  "warning-response.read",
-  "warning-response.recommend",
-  "warning-response.record",
-  "review-audit.read",
-  "review-audit.request",
-  "review-audit.decide",
-  "agent-task.read",
-  // CH-2（design D-05）：聚合入口资格，只决定待办页签是否呈现，
-  // 不是可执行查询能力；真实聚合查询与其来源授权归 CH-9。
-  "review-todo.read",
-  "agent-task.start",
-  "agent-task.resume",
-  "agent-task.cancel",
-  "agent-task.confirm",
-  "workflow.start",
-  "workflow.resume",
-  "workflow.cancel",
-  "projection.query",
-  "projection.subscribe",
-  "projection.export",
-] as const;
-export const ModuleCapabilityV1Schema = z.enum(ModuleCapabilityV1_VALUES);
-export type ModuleCapabilityV1 = z.infer<typeof ModuleCapabilityV1Schema>;
-
-export const MODULE_BRANCH_CAPABILITY_V1 = {
-  "engineering-data.register-source-delivery": "engineering-data.write",
-  "engineering-data.register-monitoring-batch": "engineering-data.write",
-  "engineering-data.register-external-risk-event": "engineering-data.write",
-  "engineering-data.identification-preparation": "engineering-data.freeze",
-  "engineering-data.complete-identification-preparation": "engineering-data.freeze",
-  "engineering-data.assessment-preparation": "engineering-data.freeze",
-  "engineering-data.monitoring-snapshot": "engineering-data.freeze",
-  "engineering-data.source-segments": "engineering-data.read",
-  "engineering-data.monitoring-snapshot-query": "engineering-data.read",
-  "engineering-data.evidence-access": "engineering-data.read",
-  "engineering-data.source-original-read": "engineering-data.read",
-  "knowledge-modeling.submit-revision": "knowledge-modeling.govern",
-  "knowledge-modeling.request-review": "knowledge-modeling.govern",
-  "knowledge-modeling.publish-approved-release": "knowledge-modeling.govern",
-  "knowledge-modeling.deactivate-release": "knowledge-modeling.govern",
-  "knowledge-modeling.rollback-by-new-release": "knowledge-modeling.govern",
-  "knowledge-modeling.assemble-applicable-rule-set": "knowledge-modeling.govern",
-  "knowledge-modeling.identification-basis": "knowledge-modeling.read",
-  "knowledge-modeling.assessment-basis": "knowledge-modeling.read",
-  "knowledge-modeling.hybrid-evidence": "knowledge-modeling.retrieve",
-  "knowledge-modeling.relationship-context": "knowledge-modeling.retrieve",
-  "knowledge-modeling.measure-candidates": "knowledge-modeling.retrieve",
-  "risk-identification.plan": "risk-identification.run",
-  "risk-identification.assemble-and-infer": "risk-identification.run",
-  "risk-identification.repair-and-validate": "risk-identification.run",
-  "risk-identification.merge-run-candidates": "risk-identification.finalize",
-  "risk-identification.route-acceptance": "risk-identification.finalize",
-  "risk-identification.accept-groups": "risk-identification.finalize",
-  "risk-assessment.initial": "risk-assessment.prepare",
-  "risk-assessment.reassessment": "risk-assessment.prepare",
-  "risk-assessment.historical-backfill": "risk-assessment.prepare",
-  "risk-assessment.evaluate": "risk-assessment.evaluate",
-  "risk-assessment.prepare-scoring": "risk-assessment.evaluate",
-  "risk-assessment.accept-scoring": "risk-assessment.evaluate",
-  "risk-assessment.revise-scoring": "review-audit.decide",
-  "risk-assessment.read-input-snapshot": "risk-assessment.read",
-  "risk-assessment.read": "risk-assessment.read",
-  "warning-response.read": "warning-response.read",
-  "warning-response.calibration-review-outcome": "warning-response.record",
-  "warning-response.calibration-governance-draft": "warning-response.record",
-  "warning-response.open": "warning-response.record",
-  "warning-response.create-candidate": "warning-response.recommend",
-  "warning-response.validate-and-record": "warning-response.recommend",
-  "warning-response.acknowledge": "warning-response.record",
-  "warning-response.adopt-recommendation": "warning-response.record",
-  "warning-response.close-task": "warning-response.record",
-  "warning-response.record-execution": "warning-response.record",
-  "warning-response.record-feedback": "warning-response.record",
-  "warning-response.calculate-deviation": "warning-response.record",
-  "warning-response.create-calibration-suggestion": "warning-response.record",
-  "review-audit.request-review": "review-audit.request",
-  "review-audit.decide-review": "review-audit.decide",
-  "review-audit.trace": "review-audit.read",
-  "review-audit.verify-knowledge-revision-approval": "review-audit.read",
-  "review-audit.verify-calibration-suggestion-approval": "review-audit.read",
-  "agent-task.read-failure-evidence": "agent-task.read",
-  "agent-task.start-task": "agent-task.start",
-  "agent-task.resume-task": "agent-task.resume",
-  "agent-task.cancel-task": "agent-task.cancel",
-  "agent-task.confirm-command": "agent-task.confirm",
-  "workflow.start-run": "workflow.start",
-  "workflow.resume-run": "workflow.resume",
-  "workflow.cancel-run": "workflow.cancel",
-  "projection.query": "projection.query",
-  "projection.subscribe": "projection.subscribe",
-  "projection.export": "projection.export",
-  // CH-9（design D-07）：搜索入口分支，复用既有投影读能力，不新增 capability 位。
+/**
+ * 分支到动作的映射：过渡期唯一判权接缝（change 02 design D-03）。
+ * 分支标识在本 change 保留；路由重排后由路由条目直接声明动作并删除本表。
+ * 调用者必须持有分支声明的全部动作，缺一即拒绝。
+ */
+export const MODULE_BRANCH_ACTION_V1 = {
+  "engineering-data.register-source-delivery": ["register-source-and-monitoring"],
+  "engineering-data.register-monitoring-batch": ["register-source-and-monitoring"],
+  "engineering-data.register-external-risk-event": ["register-source-and-monitoring"],
+  "engineering-data.identification-preparation": ["freeze-identification-and-assessment-input"],
+  "engineering-data.complete-identification-preparation": [
+    "freeze-identification-and-assessment-input",
+  ],
+  "engineering-data.assessment-preparation": ["freeze-identification-and-assessment-input"],
+  "engineering-data.monitoring-snapshot": ["freeze-identification-and-assessment-input"],
+  "engineering-data.source-segments": ["read-source-content-and-originals"],
+  "engineering-data.monitoring-snapshot-query": ["read-project-business-facts"],
+  "engineering-data.evidence-access": ["read-source-content-and-originals"],
+  "engineering-data.source-original-read": ["read-source-content-and-originals"],
+  "knowledge-modeling.submit-revision": ["submit-rule-and-knowledge-revision"],
+  "knowledge-modeling.request-review": ["submit-rule-and-knowledge-revision"],
+  "knowledge-modeling.publish-approved-release": ["publish-deactivate-and-rollback"],
+  "knowledge-modeling.deactivate-release": ["publish-deactivate-and-rollback"],
+  "knowledge-modeling.rollback-by-new-release": ["publish-deactivate-and-rollback"],
+  "knowledge-modeling.assemble-applicable-rule-set": ["assemble-applicable-rule-set"],
+  "knowledge-modeling.identification-basis": ["assemble-applicable-rule-set"],
+  "knowledge-modeling.assessment-basis": ["assemble-applicable-rule-set"],
+  "knowledge-modeling.hybrid-evidence": ["start-identification"],
+  "knowledge-modeling.relationship-context": ["start-identification"],
+  "knowledge-modeling.measure-candidates": ["start-identification"],
+  "risk-identification.plan": ["start-identification"],
+  "risk-identification.assemble-and-infer": ["start-identification"],
+  "risk-identification.repair-and-validate": ["start-identification"],
+  "risk-identification.merge-run-candidates": ["start-identification"],
+  "risk-identification.route-acceptance": ["start-identification"],
+  "risk-identification.accept-groups": ["accept-identification-results"],
+  "risk-assessment.initial": ["start-assessment"],
+  "risk-assessment.reassessment": ["start-assessment"],
+  "risk-assessment.historical-backfill": ["start-assessment"],
+  "risk-assessment.evaluate": ["perform-scoring"],
+  "risk-assessment.prepare-scoring": ["perform-scoring"],
+  "risk-assessment.accept-scoring": ["accept-or-revise-scoring"],
+  "risk-assessment.revise-scoring": ["accept-or-revise-scoring"],
+  "risk-assessment.read-input-snapshot": ["read-project-business-facts"],
+  "risk-assessment.read": ["read-project-business-facts"],
+  "warning-response.read": ["read-project-business-facts"],
+  "warning-response.calibration-review-outcome": ["approve-calibration"],
+  "warning-response.calibration-governance-draft": ["approve-calibration"],
+  "warning-response.open": ["propose-response-recommendation"],
+  "warning-response.create-candidate": ["propose-response-recommendation"],
+  "warning-response.validate-and-record": ["propose-response-recommendation"],
+  "warning-response.acknowledge": ["acknowledge-warning"],
+  "warning-response.adopt-recommendation": ["adopt-and-close-response"],
+  "warning-response.close-task": ["adopt-and-close-response"],
+  "warning-response.record-execution": ["record-execution-and-feedback"],
+  "warning-response.record-feedback": ["record-execution-and-feedback"],
+  "warning-response.calculate-deviation": ["record-execution-and-feedback"],
+  "warning-response.create-calibration-suggestion": ["submit-calibration-suggestion"],
+  "review-audit.request-review": ["submit-rule-and-knowledge-revision"],
+  "review-audit.decide-review": [
+    "accept-identification-results",
+    "accept-or-revise-scoring",
+    "adopt-and-close-response",
+    "approve-calibration",
+  ],
+  "review-audit.trace": ["read-audit-and-trace"],
+  "review-audit.verify-knowledge-revision-approval": ["read-audit-and-trace"],
+  "review-audit.verify-calibration-suggestion-approval": ["read-audit-and-trace"],
+  "agent-task.read-failure-evidence": ["read-project-business-facts"],
+  "agent-task.start-task": ["manage-assistant-task"],
+  "agent-task.resume-task": ["manage-assistant-task"],
+  "agent-task.cancel-task": ["manage-assistant-task"],
+  "agent-task.confirm-command": ["confirm-assistant-command"],
+  "workflow.start-run": ["start-assessment"],
+  "workflow.resume-run": ["manage-assistant-task"],
+  "workflow.cancel-run": ["manage-assistant-task"],
+  "projection.query": ["read-project-business-facts"],
+  "projection.subscribe": ["read-project-business-facts"],
+  "projection.export": ["export-report"],
+  // CH-9（design D-07）：搜索入口分支，入口资格已取消，按「读工程业务事实」判权。
   // 入口资格不隐含任何来源读权：五类对象的可见性由各来源按当前授权单独判定。
-  // 位置紧邻 projection.query：能力→分支的反查按本表顺序取首个匹配，
-  // 插入在其它 projection.query 映射之前会改写既有分支签发。
-  "projection.search": "projection.query",
-  "engineering-data.context-read": "engineering-data.read",
-  "engineering-data.source-catalog": "engineering-data.read",
-  "engineering-data.monitoring-catalog": "engineering-data.read",
-  "engineering-data.read-result": "engineering-data.read",
-  "knowledge-modeling.governance-read": "knowledge-modeling.read",
-  "knowledge-modeling.retrieval-result": "knowledge-modeling.retrieve",
-  "projection.result-read": "projection.query",
-  "risk-identification.run-list": "risk-identification.read",
-  "risk-identification.run-read": "risk-identification.read",
-  "risk-identification.record-catalog": "risk-identification.read",
-  "risk-identification.record-read": "risk-identification.read",
-  "review-audit.queue-read": "review-audit.read",
-  // C35 有界窄读分支（design D-02）：只登记读面，不新增 capability。
-  // 三条分支分别绑定 Agent 任务、复核活动与报告读取端口，并复用既有能力枚举。
-  "agent-task.read": "agent-task.read",
-  "review-audit.read": "review-audit.read",
-  "projection.report-read": "projection.export",
-  // CH-2（design D-05）：同名入口分支，只承载聚合入口资格，不映射到任何查询端口。
-  "review-todo.read": "review-todo.read",
-  // CH-3（design D-02）：仪表盘入口分支，复用投影读能力，不新增 capability 位。
-  // 来源级读权由各来源分支单独签发，入口资格不隐含任何来源能力。
-  "projection.dashboard-read": "projection.query",
-} as const;
-export type ModuleBranchV1 = keyof typeof MODULE_BRANCH_CAPABILITY_V1;
+  "projection.search": ["read-project-business-facts"],
+  "engineering-data.context-read": ["read-project-business-facts"],
+  "engineering-data.source-catalog": ["read-project-business-facts"],
+  "engineering-data.monitoring-catalog": ["read-project-business-facts"],
+  "engineering-data.read-result": ["read-project-business-facts"],
+  "knowledge-modeling.governance-read": ["read-project-business-facts"],
+  "knowledge-modeling.retrieval-result": ["read-project-business-facts"],
+  "projection.result-read": ["read-project-business-facts"],
+  "risk-identification.run-list": ["read-project-business-facts"],
+  "risk-identification.run-read": ["read-project-business-facts"],
+  "risk-identification.record-catalog": ["read-project-business-facts"],
+  "risk-identification.record-read": ["read-project-business-facts"],
+  "review-audit.queue-read": ["read-audit-and-trace"],
+  // C35 有界窄读分支（design D-02）：只登记读面，不新增动作。
+  // 三条分支分别绑定 Agent 任务、复核活动与报告读取端口，并复用既有动作。
+  "agent-task.read": ["read-project-business-facts"],
+  "review-audit.read": ["read-audit-and-trace"],
+  "projection.report-read": ["export-report"],
+  // CH-2（design D-05）：同名入口分支，入口资格已取消，按「读工程业务事实」判权。
+  "review-todo.read": ["read-project-business-facts"],
+  // CH-3（design D-02）：仪表盘入口分支，入口资格已取消，按「读工程业务事实」判权。
+  // 来源级读权由各来源分支单独签发，入口资格不隐含任何来源动作。
+  "projection.dashboard-read": ["read-project-business-facts"],
+} as const satisfies Readonly<Record<string, readonly ActionV1[]>>;
+export type ModuleBranchV1 = keyof typeof MODULE_BRANCH_ACTION_V1;
 
-const moduleBranchValuesV1 = Object.keys(MODULE_BRANCH_CAPABILITY_V1) as [
+const moduleBranchValuesV1 = Object.keys(MODULE_BRANCH_ACTION_V1) as [
   ModuleBranchV1,
   ...ModuleBranchV1[],
 ];
-/** 模块 branch 名以本目录（C02 分支能力表）为唯一事实源。 */
+/** 模块 branch 名以本目录（C02 分支到动作表）为唯一事实源。 */
 export const ModuleBranchV1Schema = z.enum(moduleBranchValuesV1);
 
-const branchCapability = <T extends ModuleBranchV1>(branch: T) =>
-  MODULE_BRANCH_CAPABILITY_V1[branch];
-
-const uniqueArray = <T extends ZodType>(schema: T) =>
-  z
-    .array(schema)
-    .min(1)
-    .refine((values) => new Set(values).size === values.length);
+/** 分支声明的全部动作：调用者必须全部持有，缺一即拒绝。 */
+const branchActions = <T extends ModuleBranchV1>(branch: T): readonly ActionV1[] =>
+  MODULE_BRANCH_ACTION_V1[branch];
 
 const HumanAuthorizationInvocationV1Schema = z.strictObject({ kind: z.literal("human") });
 const SystemAuthorizationInvocationV1Schema = z.strictObject({
@@ -836,16 +805,35 @@ export const AuthorizationInvocationV1Schema = z.discriminatedUnion("kind", [
 ]);
 export type AuthorizationInvocationV1 = z.infer<typeof AuthorizationInvocationV1Schema>;
 
-const authorizationContextBase = {
-  schemaVersion: z.literal("1"),
+const authorizationContextCommon = {
   authorizationContextRef: AuthorizationContextRefV1Schema,
   actorId: IdentifierSchema,
   projectId: IdentifierSchema,
-  grantedCapabilities: uniqueArray(ModuleCapabilityV1Schema),
   spatialScopeRefs: z.array(SpatialScopeRefV1Schema),
   sourceAccessGrantRefs: z.array(SourceAccessGrantRefV1Schema),
   authorizationPolicyRef: VersionReferenceSchema,
   decidedAt: IsoDateTimeSchema,
+};
+
+/**
+ * 历史授权上下文：只用于识别历史登记的主体与范围，不参与当前判权。
+ * 旧能力位标识已退场，这里的授予字段按宽松字符串数组解析。
+ */
+const authorizationContextBaseV1 = {
+  ...authorizationContextCommon,
+  schemaVersion: z.literal("1"),
+  grantedCapabilities: z.array(z.string().min(1)).min(1),
+};
+
+/** 当前授权上下文：授予的是动作，去重且不超过闭合枚举长度。 */
+const authorizationContextBaseV2 = {
+  ...authorizationContextCommon,
+  schemaVersion: z.literal("2"),
+  grantedActions: z
+    .array(ActionV1Schema)
+    .min(1)
+    .max(ACTION_V1_VALUES.length)
+    .refine((values) => new Set(values).size === values.length),
 };
 
 export const CommandCausalRefV1Schema = z.strictObject({
@@ -857,28 +845,60 @@ export type CommandCausalRefV1 = z.infer<typeof CommandCausalRefV1Schema>;
 
 export const AuthorizationContextV1Schema = z.union([
   z.strictObject({
-    ...authorizationContextBase,
+    ...authorizationContextBaseV1,
     causalRunRef: WorkflowRunRefV1Schema.optional(),
     invocation: HumanAuthorizationInvocationV1Schema,
   }),
   z.strictObject({
-    ...authorizationContextBase,
+    ...authorizationContextBaseV1,
     causalRunRef: WorkflowRunRefV1Schema,
     invocation: SystemAuthorizationInvocationV1Schema,
   }),
   z.strictObject({
-    ...authorizationContextBase,
+    ...authorizationContextBaseV1,
     causalRunRef: z.never().optional(),
     causalCommandRef: CommandCausalRefV1Schema,
     invocation: SystemAuthorizationInvocationV1Schema,
   }),
   z.strictObject({
-    ...authorizationContextBase,
+    ...authorizationContextBaseV1,
     causalRunRef: WorkflowRunRefV1Schema,
     invocation: AgentAuthorizationInvocationV1Schema,
   }),
 ]);
 export type AuthorizationContextV1 = z.infer<typeof AuthorizationContextV1Schema>;
+
+export const AuthorizationContextV2Schema = z.union([
+  z.strictObject({
+    ...authorizationContextBaseV2,
+    causalRunRef: WorkflowRunRefV1Schema.optional(),
+    invocation: HumanAuthorizationInvocationV1Schema,
+  }),
+  z.strictObject({
+    ...authorizationContextBaseV2,
+    causalRunRef: WorkflowRunRefV1Schema,
+    invocation: SystemAuthorizationInvocationV1Schema,
+  }),
+  z.strictObject({
+    ...authorizationContextBaseV2,
+    causalRunRef: z.never().optional(),
+    causalCommandRef: CommandCausalRefV1Schema,
+    invocation: SystemAuthorizationInvocationV1Schema,
+  }),
+  z.strictObject({
+    ...authorizationContextBaseV2,
+    causalRunRef: WorkflowRunRefV1Schema,
+    invocation: AgentAuthorizationInvocationV1Schema,
+  }),
+]);
+export type AuthorizationContextV2 = z.infer<typeof AuthorizationContextV2Schema>;
+
+/** 历史与当前上下文并集：只用于解析已登记快照与资源范围摘要。 */
+export const AuthorizationContextSchema = z.union([
+  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
+]);
+export type AuthorizationContext = z.infer<typeof AuthorizationContextSchema>;
 
 export const BusinessPreparationMissingKindSchema = z.enum([
   "materials",
@@ -948,7 +968,7 @@ export const ModuleErrorV1Schema = z.discriminatedUnion("code", [
     code: z.literal("AUTHORIZATION_DENIED"),
     category: z.literal("authorization"),
     retryable: z.literal(false),
-    requiredCapability: ModuleCapabilityV1Schema,
+    requiredActions: z.array(ActionV1Schema).min(1).max(ACTION_V1_VALUES.length),
     authorizationPolicyRef: VersionReferenceSchema,
   }),
   z.strictObject({
@@ -1150,11 +1170,11 @@ export type AgentTaskResultRefV1 = z.infer<typeof AgentTaskResultRefV1Schema>;
 const commandSchema = <const T extends string, const P extends ZodType>(
   kind: T,
   payload: P,
-  requiredCapability: ModuleCapabilityV1,
+  requiredActions: readonly ActionV1[],
 ) =>
   CommandEnvelopeSchema.extend({
     kind: z.literal(kind),
-    authorization: AuthorizationContextV1Schema,
+    authorization: AuthorizationContextV2Schema,
     payload,
   }).superRefine((command, context) => {
     if (command.projectId !== command.authorization.projectId) {
@@ -1171,11 +1191,11 @@ const commandSchema = <const T extends string, const P extends ZodType>(
         message: "command actor does not match authorization context",
       });
     }
-    if (!command.authorization.grantedCapabilities.includes(requiredCapability)) {
+    if (!requiredActions.every((action) => command.authorization.grantedActions.includes(action))) {
       context.addIssue({
         code: "custom",
-        path: ["authorization", "grantedCapabilities"],
-        message: "required capability is not granted",
+        path: ["authorization", "grantedActions"],
+        message: "required action is not granted",
       });
     }
   });
@@ -1183,7 +1203,7 @@ const commandSchema = <const T extends string, const P extends ZodType>(
 const querySchema = <const T extends string, const P extends ZodType>(
   kind: T,
   payload: P,
-  requiredCapability: ModuleCapabilityV1,
+  requiredActions: readonly ActionV1[],
 ) =>
   z
     .strictObject({
@@ -1191,7 +1211,7 @@ const querySchema = <const T extends string, const P extends ZodType>(
       projectId: IdentifierSchema,
       actorId: IdentifierSchema,
       requestedAt: IsoDateTimeSchema,
-      authorization: AuthorizationContextV1Schema,
+      authorization: AuthorizationContextV2Schema,
       kind: z.literal(kind),
       payload,
     })
@@ -1210,11 +1230,11 @@ const querySchema = <const T extends string, const P extends ZodType>(
           message: "query actor does not match authorization context",
         });
       }
-      if (!query.authorization.grantedCapabilities.includes(requiredCapability)) {
+      if (!requiredActions.every((action) => query.authorization.grantedActions.includes(action))) {
         context.addIssue({
           code: "custom",
-          path: ["authorization", "grantedCapabilities"],
-          message: "required capability is not granted",
+          path: ["authorization", "grantedActions"],
+          message: "required action is not granted",
         });
       }
     });
@@ -1294,17 +1314,17 @@ export const EngineeringDataCommandV1Schema = z.discriminatedUnion("kind", [
   commandSchema(
     "register-source-delivery",
     RegisterSourceDeliveryPayloadV1Schema,
-    branchCapability("engineering-data.register-source-delivery"),
+    branchActions("engineering-data.register-source-delivery"),
   ),
   commandSchema(
     "register-monitoring-batch",
     RegisterMonitoringBatchPayloadV1Schema,
-    branchCapability("engineering-data.register-monitoring-batch"),
+    branchActions("engineering-data.register-monitoring-batch"),
   ),
   commandSchema(
     "register-external-risk-event",
     RegisterExternalRiskEventPayloadV1Schema,
-    branchCapability("engineering-data.register-external-risk-event"),
+    branchActions("engineering-data.register-external-risk-event"),
   ),
 ]);
 export type EngineeringDataCommandV1 = z.infer<typeof EngineeringDataCommandV1Schema>;
@@ -1359,22 +1379,22 @@ export const EngineeringFreezeCommandV1Schema = z.discriminatedUnion("kind", [
   commandSchema(
     "identification-preparation",
     IdentificationPreparationCommandPayloadV1Schema,
-    branchCapability("engineering-data.identification-preparation"),
+    branchActions("engineering-data.identification-preparation"),
   ),
   commandSchema(
     "complete-identification-preparation",
     CompleteIdentificationPreparationCommandPayloadV1Schema,
-    branchCapability("engineering-data.complete-identification-preparation"),
+    branchActions("engineering-data.complete-identification-preparation"),
   ),
   commandSchema(
     "assessment-preparation",
     AssessmentPreparationCommandPayloadV1Schema,
-    branchCapability("engineering-data.assessment-preparation"),
+    branchActions("engineering-data.assessment-preparation"),
   ),
   commandSchema(
     "monitoring-snapshot",
     MonitoringSnapshotCommandPayloadV1Schema,
-    branchCapability("engineering-data.monitoring-snapshot"),
+    branchActions("engineering-data.monitoring-snapshot"),
   ),
 ]);
 export type EngineeringFreezeCommandV1 = z.infer<typeof EngineeringFreezeCommandV1Schema>;
@@ -1383,12 +1403,12 @@ export const EngineeringDataQueryV1Schema = z.discriminatedUnion("kind", [
   querySchema(
     "source-segments",
     z.strictObject({ sourceSegmentSetRef: SourceSegmentSetRefV1Schema }),
-    branchCapability("engineering-data.source-segments"),
+    branchActions("engineering-data.source-segments"),
   ),
   querySchema(
     "monitoring-snapshot",
     z.strictObject({ monitoringSnapshotRef: MonitoringSnapshotRefV1Schema }),
-    branchCapability("engineering-data.monitoring-snapshot-query"),
+    branchActions("engineering-data.monitoring-snapshot-query"),
   ),
   querySchema(
     "evidence-access",
@@ -1396,7 +1416,7 @@ export const EngineeringDataQueryV1Schema = z.discriminatedUnion("kind", [
       evidenceReferences: z.array(EvidenceReferenceSchema).min(1),
       purposeCode: IdentifierSchema,
     }),
-    branchCapability("engineering-data.evidence-access"),
+    branchActions("engineering-data.evidence-access"),
   ),
 ]);
 export type EngineeringDataQueryV1 = z.infer<typeof EngineeringDataQueryV1Schema>;
@@ -1428,7 +1448,7 @@ const conversionCommandBase = {
   deadlineAt: IsoDateTimeSchema,
   projectId: IdentifierSchema,
   actorId: IdentifierSchema,
-  authorization: AuthorizationContextV1Schema,
+  authorization: AuthorizationContextV2Schema,
   sourceVersionRef: SourceVersionRefV1Schema,
   sourceArtifactRef: ContentArtifactRefV1Schema,
   mediaType: conversionMediaType,
@@ -1462,11 +1482,11 @@ export const StructuredDocumentConversionCommandV1Schema = z
         message: "conversion actor does not match authorization",
       });
     }
-    if (!command.authorization.grantedCapabilities.includes("engineering-data.write")) {
+    if (!command.authorization.grantedActions.includes("register-source-and-monitoring")) {
       context.addIssue({
         code: "custom",
-        path: ["authorization", "grantedCapabilities"],
-        message: "structured conversion requires engineering-data.write",
+        path: ["authorization", "grantedActions"],
+        message: "structured conversion requires the register-source-and-monitoring action",
       });
     }
   });
@@ -1484,7 +1504,7 @@ export const StructuredDocumentConversionQueryV1Schema = z
     projectId: IdentifierSchema,
     actorId: IdentifierSchema,
     requestedAt: IsoDateTimeSchema,
-    authorization: AuthorizationContextV1Schema,
+    authorization: AuthorizationContextV2Schema,
     conversionRef: StructuredDocumentConversionRefV1Schema,
   })
   .superRefine((query, context) => {
@@ -1502,11 +1522,16 @@ export const StructuredDocumentConversionQueryV1Schema = z
         message: "conversion query actor does not match authorization",
       });
     }
-    if (!query.authorization.grantedCapabilities.includes("engineering-data.read")) {
+    // 转换记录按来源版本读取：端口内部按上下文动作派生复验分支（登记来源交付或证据访问），
+    // 因此查询只需持有任一读动作；旧契约以单一 `engineering-data.read` 能力表达同一要求。
+    if (
+      !query.authorization.grantedActions.includes("read-project-business-facts") &&
+      !query.authorization.grantedActions.includes("read-source-content-and-originals")
+    ) {
       context.addIssue({
         code: "custom",
-        path: ["authorization", "grantedCapabilities"],
-        message: "structured conversion query requires engineering-data.read",
+        path: ["authorization", "grantedActions"],
+        message: "structured conversion query requires a project or source read action",
       });
     }
   });
@@ -1672,7 +1697,7 @@ export const KnowledgeGovernanceCommandV1Schema = z.discriminatedUnion("kind", [
   commandSchema(
     "submit-revision",
     SubmitRevisionPayloadV1Schema,
-    branchCapability("knowledge-modeling.submit-revision"),
+    branchActions("knowledge-modeling.submit-revision"),
   ),
   commandSchema(
     "request-review",
@@ -1680,7 +1705,7 @@ export const KnowledgeGovernanceCommandV1Schema = z.discriminatedUnion("kind", [
       revisionRef: KnowledgeRevisionRefV1Schema,
       reviewPolicyRef: VersionReferenceSchema,
     }),
-    branchCapability("knowledge-modeling.request-review"),
+    branchActions("knowledge-modeling.request-review"),
   ),
   commandSchema(
     "publish-approved-release",
@@ -1689,12 +1714,12 @@ export const KnowledgeGovernanceCommandV1Schema = z.discriminatedUnion("kind", [
       reviewDecisionRef: ReviewDecisionRefV1Schema,
       effectiveFrom: IsoDateTimeSchema,
     }),
-    branchCapability("knowledge-modeling.publish-approved-release"),
+    branchActions("knowledge-modeling.publish-approved-release"),
   ),
   commandSchema(
     "deactivate-release",
     z.strictObject({ releaseRef: KnowledgeReleaseRefV1Schema, reasonCode: IdentifierSchema }),
-    branchCapability("knowledge-modeling.deactivate-release"),
+    branchActions("knowledge-modeling.deactivate-release"),
   ),
   commandSchema(
     "rollback-by-new-release",
@@ -1703,13 +1728,13 @@ export const KnowledgeGovernanceCommandV1Schema = z.discriminatedUnion("kind", [
       reviewDecisionRef: ReviewDecisionRefV1Schema,
       reasonCode: IdentifierSchema,
     }),
-    branchCapability("knowledge-modeling.rollback-by-new-release"),
+    branchActions("knowledge-modeling.rollback-by-new-release"),
   ),
 ]);
 export type KnowledgeGovernanceCommandV1 = z.infer<typeof KnowledgeGovernanceCommandV1Schema>;
 
 /**
- * C19 正式组装入口（IP-17/IP-19）：单分支窄命令，映射既有 `knowledge-modeling.govern`。
+ * C19 正式组装入口（IP-17/IP-19）：单分支窄命令，映射既有「组装适用规则集」动作。
  * 不并入治理命令联合——组装只登记待审候选修订，调用方不能借此提交人工决定或发布。
  * payload 只含精确引用与业务时刻：工程、主体、授权与记录时间边界取命令信封，
  * 工程修订、适用性与规则成员只取 C11 生产准备投影，不由调用方自报。
@@ -1729,7 +1754,7 @@ export type ApplicableRuleSetAssemblyPayloadV1 = z.infer<
 export const ApplicableRuleSetAssemblyCommandV1Schema = commandSchema(
   "assemble-applicable-rule-set",
   ApplicableRuleSetAssemblyPayloadV1Schema,
-  branchCapability("knowledge-modeling.assemble-applicable-rule-set"),
+  branchActions("knowledge-modeling.assemble-applicable-rule-set"),
 );
 export type ApplicableRuleSetAssemblyCommandV1 = z.infer<
   typeof ApplicableRuleSetAssemblyCommandV1Schema
@@ -1742,7 +1767,7 @@ export const KnowledgeResolutionCommandV1Schema = z.discriminatedUnion("kind", [
       preparationSnapshotRef: IdentificationPreparationSnapshotRefV1Schema,
       requiredAt: IsoDateTimeSchema,
     }),
-    branchCapability("knowledge-modeling.identification-basis"),
+    branchActions("knowledge-modeling.identification-basis"),
   ),
   commandSchema(
     "assessment-basis",
@@ -1750,7 +1775,7 @@ export const KnowledgeResolutionCommandV1Schema = z.discriminatedUnion("kind", [
       preparationSnapshotRef: AssessmentPreparationSnapshotRefV1Schema,
       requiredAt: IsoDateTimeSchema,
     }),
-    branchCapability("knowledge-modeling.assessment-basis"),
+    branchActions("knowledge-modeling.assessment-basis"),
   ),
 ]);
 export type KnowledgeResolutionCommandV1 = z.infer<typeof KnowledgeResolutionCommandV1Schema>;
@@ -1763,7 +1788,7 @@ export const KnowledgeRetrievalQueryV1Schema = z.discriminatedUnion("kind", [
       workItemRef: IdentificationWorkItemRefV1Schema,
       retrievalPolicyRef: VersionReferenceSchema,
     }),
-    branchCapability("knowledge-modeling.hybrid-evidence"),
+    branchActions("knowledge-modeling.hybrid-evidence"),
   ),
   querySchema(
     "relationship-context",
@@ -1771,7 +1796,7 @@ export const KnowledgeRetrievalQueryV1Schema = z.discriminatedUnion("kind", [
       inputSnapshotRef: IdentificationInputSnapshotRefV1Schema,
       workItemRef: IdentificationWorkItemRefV1Schema,
     }),
-    branchCapability("knowledge-modeling.relationship-context"),
+    branchActions("knowledge-modeling.relationship-context"),
   ),
   querySchema(
     "measure-candidates",
@@ -1780,7 +1805,7 @@ export const KnowledgeRetrievalQueryV1Schema = z.discriminatedUnion("kind", [
       warningResponseTaskRef: WarningResponseTaskRefV1Schema,
       measureLibraryReleaseRef: MeasureLibraryReleaseRefV1Schema.optional(),
     }),
-    branchCapability("knowledge-modeling.measure-candidates"),
+    branchActions("knowledge-modeling.measure-candidates"),
   ),
 ]);
 export type KnowledgeRetrievalQueryV1 = z.infer<typeof KnowledgeRetrievalQueryV1Schema>;
@@ -1789,7 +1814,7 @@ export const IdentificationPlanCommandV1Schema = z.discriminatedUnion("kind", [
   commandSchema(
     "plan",
     z.strictObject({ inputSnapshotRef: IdentificationInputSnapshotRefV1Schema }),
-    branchCapability("risk-identification.plan"),
+    branchActions("risk-identification.plan"),
   ),
 ]);
 export type IdentificationPlanCommandV1 = z.infer<typeof IdentificationPlanCommandV1Schema>;
@@ -1803,7 +1828,7 @@ export const IdentificationAnalysisCommandV1Schema = z.discriminatedUnion("kind"
       modelDeploymentRef: VersionReferenceSchema,
       promptTemplateRef: VersionReferenceSchema,
     }),
-    branchCapability("risk-identification.assemble-and-infer"),
+    branchActions("risk-identification.assemble-and-infer"),
   ),
   commandSchema(
     "repair-and-validate",
@@ -1813,7 +1838,7 @@ export const IdentificationAnalysisCommandV1Schema = z.discriminatedUnion("kind"
       ruleValidationPolicyRef: VersionReferenceSchema,
       simulationConstraintPolicyRef: VersionReferenceSchema.optional(),
     }),
-    branchCapability("risk-identification.repair-and-validate"),
+    branchActions("risk-identification.repair-and-validate"),
   ),
 ]);
 export type IdentificationAnalysisCommandV1 = z.infer<typeof IdentificationAnalysisCommandV1Schema>;
@@ -1826,7 +1851,7 @@ export const IdentificationFinalizationCommandV1Schema = z.discriminatedUnion("k
       validatedCandidateSetRefs: z.array(ValidatedCandidateSetRefV1Schema).min(1),
       mergePolicyRef: VersionReferenceSchema,
     }),
-    branchCapability("risk-identification.merge-run-candidates"),
+    branchActions("risk-identification.merge-run-candidates"),
   ),
   commandSchema(
     "route-acceptance",
@@ -1835,7 +1860,7 @@ export const IdentificationFinalizationCommandV1Schema = z.discriminatedUnion("k
       confidencePolicyRef: VersionReferenceSchema,
       forcedReviewPolicyRef: VersionReferenceSchema,
     }),
-    branchCapability("risk-identification.route-acceptance"),
+    branchActions("risk-identification.route-acceptance"),
   ),
   commandSchema(
     "accept-groups",
@@ -1844,7 +1869,7 @@ export const IdentificationFinalizationCommandV1Schema = z.discriminatedUnion("k
       acceptedGroupRefs: z.array(IdentificationGroupRefV1Schema).min(1),
       decisionRefs: z.array(z.union([RouteDecisionRefV1Schema, ReviewDecisionRefV1Schema])).min(1),
     }),
-    branchCapability("risk-identification.accept-groups"),
+    branchActions("risk-identification.accept-groups"),
   ),
 ]);
 export type IdentificationFinalizationCommandV1 = z.infer<
@@ -1858,7 +1883,7 @@ export const AssessmentPreparationCommandV1Schema = z.discriminatedUnion("kind",
       preparationSnapshotRef: AssessmentPreparationSnapshotRefV1Schema,
       assessmentBasisReleaseSetRef: AssessmentBasisReleaseSetRefV1Schema,
     }),
-    branchCapability("risk-assessment.initial"),
+    branchActions("risk-assessment.initial"),
   ),
   commandSchema(
     "reassessment",
@@ -1874,7 +1899,7 @@ export const AssessmentPreparationCommandV1Schema = z.discriminatedUnion("kind",
         "risk-matrix",
       ]),
     }),
-    branchCapability("risk-assessment.reassessment"),
+    branchActions("risk-assessment.reassessment"),
   ),
   commandSchema(
     "historical-backfill",
@@ -1883,7 +1908,7 @@ export const AssessmentPreparationCommandV1Schema = z.discriminatedUnion("kind",
       assessmentBasisReleaseSetRef: AssessmentBasisReleaseSetRefV1Schema,
       effectiveAt: IsoDateTimeSchema,
     }),
-    branchCapability("risk-assessment.historical-backfill"),
+    branchActions("risk-assessment.historical-backfill"),
   ),
 ]);
 export type AssessmentPreparationCommandV1 = z.infer<typeof AssessmentPreparationCommandV1Schema>;
@@ -1895,7 +1920,7 @@ export const AssessmentEvaluationCommandV1Schema = z.discriminatedUnion("kind", 
       assessmentInputSnapshotRef: AssessmentInputSnapshotRefV1Schema,
       acceptedScoringRef: ContentArtifactRefV1Schema.optional(),
     }),
-    branchCapability("risk-assessment.evaluate"),
+    branchActions("risk-assessment.evaluate"),
   ),
 ]);
 export type AssessmentEvaluationCommandV1 = z.infer<typeof AssessmentEvaluationCommandV1Schema>;
@@ -1904,7 +1929,7 @@ export const AssessmentScoringCommandV1Schema = z.discriminatedUnion("kind", [
   commandSchema(
     "prepare-scoring",
     z.strictObject({ assessmentInputSnapshotRef: AssessmentInputSnapshotRefV1Schema }),
-    branchCapability("risk-assessment.prepare-scoring"),
+    branchActions("risk-assessment.prepare-scoring"),
   ),
   commandSchema(
     "accept-scoring",
@@ -1913,7 +1938,7 @@ export const AssessmentScoringCommandV1Schema = z.discriminatedUnion("kind", [
       agentTaskRef: AgentTaskRefV1Schema,
       reviewTaskRef: ReviewTaskRefV1Schema.optional(),
     }),
-    branchCapability("risk-assessment.accept-scoring"),
+    branchActions("risk-assessment.accept-scoring"),
   ),
   commandSchema(
     "revise-scoring",
@@ -1936,7 +1961,7 @@ export const AssessmentScoringCommandV1Schema = z.discriminatedUnion("kind", [
         .min(1)
         .max(256),
     }),
-    branchCapability("review-audit.decide-review"),
+    branchActions("risk-assessment.revise-scoring"),
   ),
 ]);
 export type AssessmentScoringCommandV1 = z.infer<typeof AssessmentScoringCommandV1Schema>;
@@ -1964,7 +1989,7 @@ export const OpenWarningCommandV1Schema = z.discriminatedUnion("kind", [
     z.strictObject({
       assessmentRecordRef: RiskAssessmentRecordRefV1Schema,
     }),
-    branchCapability("warning-response.open"),
+    branchActions("warning-response.open"),
   ),
 ]);
 export type OpenWarningCommandV1 = z.infer<typeof OpenWarningCommandV1Schema>;
@@ -1978,7 +2003,7 @@ export const RecommendationCommandV1Schema = z.discriminatedUnion("kind", [
       agentTaskResultRef: AgentTaskResultRefV1Schema,
       responseGenerationPolicyRef: VersionReferenceSchema.optional(),
     }),
-    branchCapability("warning-response.create-candidate"),
+    branchActions("warning-response.create-candidate"),
   ),
   commandSchema(
     "validate-and-record",
@@ -1987,7 +2012,7 @@ export const RecommendationCommandV1Schema = z.discriminatedUnion("kind", [
       responseValidationPolicyRef: VersionReferenceSchema.optional(),
       siteContextRef: VersionReferenceSchema,
     }),
-    branchCapability("warning-response.validate-and-record"),
+    branchActions("warning-response.validate-and-record"),
   ),
 ]);
 export type RecommendationCommandV1 = z.infer<typeof RecommendationCommandV1Schema>;
@@ -2010,7 +2035,7 @@ export const WarningResponseRecordCommandV1Schema = z.discriminatedUnion("kind",
       warningRecordRef: WarningRecordRefV1Schema,
       warningResponseTaskRef: WarningResponseTaskRefV1Schema,
     }),
-    branchCapability("warning-response.acknowledge"),
+    branchActions("warning-response.acknowledge"),
   ),
   // 关闭是人工终止本任务后续预警归集（design D-02/D-03）：只提交目标任务精确引用与
   // 非空原因码；actor、权限、closed 状态与任何解除结论都由服务端确定，不接受客户端自述。
@@ -2020,7 +2045,7 @@ export const WarningResponseRecordCommandV1Schema = z.discriminatedUnion("kind",
       warningResponseTaskRef: WarningResponseTaskRefV1Schema,
       reasonCode: IdentifierSchema,
     }),
-    branchCapability("warning-response.close-task"),
+    branchActions("warning-response.close-task"),
   ),
   commandSchema(
     "adopt-recommendation",
@@ -2032,7 +2057,7 @@ export const WarningResponseRecordCommandV1Schema = z.discriminatedUnion("kind",
       // 候选不唯一即安全失败，绝不猜测“最新监测”（C41 接线）。
       preActionMonitoringSnapshotRef: MonitoringSnapshotRefV1Schema.optional(),
     }),
-    branchCapability("warning-response.adopt-recommendation"),
+    branchActions("warning-response.adopt-recommendation"),
   ),
   commandSchema(
     "record-execution",
@@ -2043,7 +2068,7 @@ export const WarningResponseRecordCommandV1Schema = z.discriminatedUnion("kind",
       occurredAt: IsoDateTimeSchema,
       evidenceReferences: z.array(EvidenceReferenceSchema).min(1),
     }),
-    branchCapability("warning-response.record-execution"),
+    branchActions("warning-response.record-execution"),
   ),
   commandSchema(
     "record-feedback",
@@ -2056,7 +2081,7 @@ export const WarningResponseRecordCommandV1Schema = z.discriminatedUnion("kind",
       // 调用方不得自行提交评估值（C41 接线）。
       actualAssessmentRecordRef: RiskAssessmentRecordRefV1Schema.optional(),
     }),
-    branchCapability("warning-response.record-feedback"),
+    branchActions("warning-response.record-feedback"),
   ),
   commandSchema(
     "calculate-deviation",
@@ -2065,7 +2090,7 @@ export const WarningResponseRecordCommandV1Schema = z.discriminatedUnion("kind",
       feedbackRef: FeedbackRefV1Schema,
       frozenAssessmentBasisRef: AssessmentInputSnapshotRefV1Schema,
     }),
-    branchCapability("warning-response.calculate-deviation"),
+    branchActions("warning-response.calculate-deviation"),
   ),
   commandSchema(
     "create-calibration-suggestion",
@@ -2074,7 +2099,7 @@ export const WarningResponseRecordCommandV1Schema = z.discriminatedUnion("kind",
       agentTaskResultRef: AgentTaskResultRefV1Schema,
       calibrationValidationPolicyRef: VersionReferenceSchema,
     }),
-    branchCapability("warning-response.create-calibration-suggestion"),
+    branchActions("warning-response.create-calibration-suggestion"),
   ),
 ]);
 export type WarningResponseRecordCommandV1 = z.infer<typeof WarningResponseRecordCommandV1Schema>;
@@ -2280,7 +2305,7 @@ const StartWorkflowPayloadV1Schema = z.discriminatedUnion("entryMode", [
 ]);
 
 export const StartWorkflowRunCommandV1Schema = z.discriminatedUnion("kind", [
-  commandSchema("start-run", StartWorkflowPayloadV1Schema, branchCapability("workflow.start-run")),
+  commandSchema("start-run", StartWorkflowPayloadV1Schema, branchActions("workflow.start-run")),
 ]);
 export type StartWorkflowRunCommandV1 = z.infer<typeof StartWorkflowRunCommandV1Schema>;
 
@@ -2292,7 +2317,7 @@ export const ResumeWorkflowRunCommandV1Schema = z.discriminatedUnion("kind", [
       expectedStateVersion: IdentifierSchema,
       resumeCause: ResumeCauseV1Schema,
     }),
-    branchCapability("workflow.resume-run"),
+    branchActions("workflow.resume-run"),
   ),
 ]);
 export type ResumeWorkflowRunCommandV1 = z.infer<typeof ResumeWorkflowRunCommandV1Schema>;
@@ -2305,7 +2330,7 @@ export const CancelWorkflowRunCommandV1Schema = z.discriminatedUnion("kind", [
       expectedStateVersion: IdentifierSchema,
       reasonCode: IdentifierSchema,
     }),
-    branchCapability("workflow.cancel-run"),
+    branchActions("workflow.cancel-run"),
   ),
 ]);
 export type CancelWorkflowRunCommandV1 = z.infer<typeof CancelWorkflowRunCommandV1Schema>;
@@ -2332,7 +2357,7 @@ export const StartAgentTaskCommandV1Schema = z.discriminatedUnion("kind", [
   commandSchema(
     "start-task",
     StartAgentTaskPayloadV1Schema,
-    branchCapability("agent-task.start-task"),
+    branchActions("agent-task.start-task"),
   ),
 ]);
 export type StartAgentTaskCommandV1 = z.infer<typeof StartAgentTaskCommandV1Schema>;
@@ -2368,7 +2393,7 @@ export const ResumeAgentTaskCommandV1Schema = z.discriminatedUnion("kind", [
         ruleFactReview: RuleFactReviewResumeV1Schema,
       }),
     ]),
-    branchCapability("agent-task.resume-task"),
+    branchActions("agent-task.resume-task"),
   ),
 ]);
 export type ResumeAgentTaskCommandV1 = z.infer<typeof ResumeAgentTaskCommandV1Schema>;
@@ -2377,7 +2402,7 @@ export const CancelAgentTaskCommandV1Schema = z.discriminatedUnion("kind", [
   commandSchema(
     "cancel-task",
     z.strictObject({ agentTaskRef: AgentTaskRefV1Schema, reasonCode: IdentifierSchema }),
-    branchCapability("agent-task.cancel-task"),
+    branchActions("agent-task.cancel-task"),
   ),
 ]);
 export type CancelAgentTaskCommandV1 = z.infer<typeof CancelAgentTaskCommandV1Schema>;
@@ -2400,7 +2425,7 @@ export const ConfirmAgentCommandV1Schema = z.discriminatedUnion("kind", [
           });
         }
       }),
-    branchCapability("agent-task.confirm-command"),
+    branchActions("agent-task.confirm-command"),
   ),
 ]);
 export type ConfirmAgentCommandV1 = z.infer<typeof ConfirmAgentCommandV1Schema>;
@@ -2560,7 +2585,7 @@ const ProjectionQueryPayloadV1Schema = z.discriminatedUnion("queryType", [
 ]);
 
 export const ProjectionQueryV1Schema = z.discriminatedUnion("kind", [
-  querySchema("query", ProjectionQueryPayloadV1Schema, branchCapability("projection.query")),
+  querySchema("query", ProjectionQueryPayloadV1Schema, branchActions("projection.query")),
 ]);
 export type ProjectionQueryV1 = z.infer<typeof ProjectionQueryV1Schema>;
 
@@ -2571,7 +2596,7 @@ export const RunSubscriptionRequestV1Schema = z.discriminatedUnion("kind", [
       workflowRunRef: WorkflowRunRefV1Schema,
       afterEventId: IdentifierSchema.optional(),
     }),
-    branchCapability("projection.subscribe"),
+    branchActions("projection.subscribe"),
   ),
 ]);
 export type RunSubscriptionRequestV1 = z.infer<typeof RunSubscriptionRequestV1Schema>;
@@ -2583,7 +2608,7 @@ export const ProjectionExportRequestV1Schema = z.discriminatedUnion("kind", [
       sourceRef: z.union([QueryResultRefV1Schema, ContractReferenceV1Schema]),
       exportPolicyRef: VersionReferenceSchema,
     }),
-    branchCapability("projection.export"),
+    branchActions("projection.export"),
   ),
 ]);
 export type ProjectionExportRequestV1 = z.infer<typeof ProjectionExportRequestV1Schema>;
@@ -2751,7 +2776,7 @@ export const ReviewRequestV1Schema = z.discriminatedUnion("kind", [
   commandSchema(
     "request-review",
     ReviewRequestPayloadV1Schema,
-    branchCapability("review-audit.request-review"),
+    branchActions("review-audit.request-review"),
   ),
 ]);
 export type ReviewRequestV1 = z.infer<typeof ReviewRequestV1Schema>;
@@ -2791,7 +2816,7 @@ export const ReviewDecisionCommandV1Schema = z.discriminatedUnion("kind", [
   commandSchema(
     "decide-review",
     ReviewDecisionCommandPayloadV1Schema,
-    branchCapability("review-audit.decide-review"),
+    branchActions("review-audit.decide-review"),
   ),
 ]);
 export type ReviewDecisionCommandV1 = z.infer<typeof ReviewDecisionCommandV1Schema>;
@@ -2804,7 +2829,7 @@ export const TraceQueryV1Schema = z.discriminatedUnion("kind", [
       asOfRecordedAt: IsoDateTimeSchema.optional(),
       includeEvidenceSummary: z.boolean(),
     }),
-    branchCapability("review-audit.trace"),
+    branchActions("review-audit.trace"),
   ),
 ]);
 export type TraceQueryV1 = z.infer<typeof TraceQueryV1Schema>;
@@ -2816,7 +2841,7 @@ export const KnowledgeRevisionApprovalProofQueryV1Schema = z.discriminatedUnion(
       revisionRef: KnowledgeRevisionRefV1Schema,
       reviewDecisionRef: ReviewDecisionRefV1Schema,
     }),
-    branchCapability("review-audit.verify-knowledge-revision-approval"),
+    branchActions("review-audit.verify-knowledge-revision-approval"),
   ),
 ]);
 export type KnowledgeRevisionApprovalProofQueryV1 = z.infer<
@@ -2830,7 +2855,7 @@ export const CalibrationSuggestionApprovalProofQueryV1Schema = z.discriminatedUn
       calibrationSuggestionRef: CalibrationSuggestionRefV1Schema,
       reviewDecisionRef: ReviewDecisionRefV1Schema,
     }),
-    branchCapability("review-audit.verify-calibration-suggestion-approval"),
+    branchActions("review-audit.verify-calibration-suggestion-approval"),
   ),
 ]);
 export type CalibrationSuggestionApprovalProofQueryV1 = z.infer<
@@ -2848,7 +2873,7 @@ export const ResponseWorkflowBindingProofQueryV1Schema = z.discriminatedUnion("k
       responseRecommendationRef: ResponseRecommendationRefV1Schema,
       workflowRunRef: WorkflowRunRefV1Schema,
     }),
-    branchCapability("workflow.start-run"),
+    branchActions("workflow.start-run"),
   ),
 ]);
 export type ResponseWorkflowBindingProofQueryV1 = z.infer<
@@ -2888,7 +2913,7 @@ export const WorkflowRunCompletionProofQueryV1Schema = z.discriminatedUnion("kin
       workflowRunRef: WorkflowRunRefV1Schema,
       riskAssessmentRecordRef: RiskAssessmentRecordRefV1Schema,
     }),
-    branchCapability("workflow.start-run"),
+    branchActions("workflow.start-run"),
   ),
 ]);
 export type WorkflowRunCompletionProofQueryV1 = z.infer<
@@ -2918,7 +2943,7 @@ export const ActualAssessmentProofQueryV1Schema = z.discriminatedUnion("kind", [
   querySchema(
     "verify-actual-assessment",
     z.strictObject({ riskAssessmentRecordRef: RiskAssessmentRecordRefV1Schema }),
-    branchCapability("risk-assessment.read-input-snapshot"),
+    branchActions("risk-assessment.read-input-snapshot"),
   ),
 ]);
 export type ActualAssessmentProofQueryV1 = z.infer<typeof ActualAssessmentProofQueryV1Schema>;
@@ -2957,7 +2982,7 @@ export const HumanDecisionProofQueryV1Schema = z.discriminatedUnion("kind", [
       workflowRunRef: WorkflowRunRefV1Schema,
       responseRecommendationRef: ResponseRecommendationRefV1Schema,
     }),
-    branchCapability("workflow.resume-run"),
+    branchActions("workflow.resume-run"),
   ),
 ]);
 export type HumanDecisionProofQueryV1 = z.infer<typeof HumanDecisionProofQueryV1Schema>;
@@ -3376,7 +3401,7 @@ export const RiskRecordTraceReadRequestV1Schema = z.strictObject({
   requestedAt: IsoDateTimeSchema,
   invocationId: IdentifierSchema,
   branch: ModuleBranchV1Schema,
-  authorization: AuthorizationContextV1Schema,
+  authorization: AuthorizationContextV2Schema,
 });
 
 export const RiskRecordTraceItemV1Schema = z.discriminatedUnion("kind", [
@@ -3477,7 +3502,7 @@ export const ProjectionResultReadRequestV1Schema = z.strictObject({
   queryId: IdentifierSchema,
   cursor: IdentifierSchema.optional(),
   limit: z.number().int().min(1).max(100),
-  authorization: AuthorizationContextV1Schema,
+  authorization: AuthorizationContextV2Schema,
 });
 export type ProjectionResultReadRequestV1 = z.infer<typeof ProjectionResultReadRequestV1Schema>;
 
@@ -3901,7 +3926,7 @@ export type SourceCatalogPageV1 = z.infer<typeof SourceCatalogPageV1Schema>;
 export const SourceOriginalQueryV1Schema = querySchema(
   "source-original",
   z.strictObject({ sourceVersionRef: SourceVersionRefV1Schema }),
-  "engineering-data.read",
+  ["read-source-content-and-originals"],
 );
 export type SourceOriginalQueryV1 = z.infer<typeof SourceOriginalQueryV1Schema>;
 export const SourceOriginalInfoV1Schema = z.strictObject({
@@ -4138,11 +4163,7 @@ export type EngineeringDataReadResultSuccessV1 = z.infer<
 // ---- engineering-data：catalog 查询与结果 ----
 
 export const EngineeringDataCatalogQueryV1Schema = z.discriminatedUnion("kind", [
-  querySchema(
-    "context-read",
-    z.strictObject({}),
-    branchCapability("engineering-data.context-read"),
-  ),
+  querySchema("context-read", z.strictObject({}), branchActions("engineering-data.context-read")),
   querySchema(
     "source-catalog",
     z.strictObject({
@@ -4150,7 +4171,7 @@ export const EngineeringDataCatalogQueryV1Schema = z.discriminatedUnion("kind", 
       pageSize: c32ReadPageSize.optional(),
       documentType: c32ReadText.optional(),
     }),
-    branchCapability("engineering-data.source-catalog"),
+    branchActions("engineering-data.source-catalog"),
   ),
   querySchema(
     "monitoring-catalog",
@@ -4159,12 +4180,12 @@ export const EngineeringDataCatalogQueryV1Schema = z.discriminatedUnion("kind", 
       cursor: c32ReadCursor.optional(),
       pageSize: c32ReadPageSize.optional(),
     }),
-    branchCapability("engineering-data.monitoring-catalog"),
+    branchActions("engineering-data.monitoring-catalog"),
   ),
   querySchema(
     "read-result",
     z.strictObject({ queryResultRef: QueryResultRefV1Schema }),
-    branchCapability("engineering-data.read-result"),
+    branchActions("engineering-data.read-result"),
   ),
 ]);
 export type EngineeringDataCatalogQueryV1 = z.infer<typeof EngineeringDataCatalogQueryV1Schema>;
@@ -4759,7 +4780,7 @@ export type KnowledgeGovernanceReadPayloadV1 = z.infer<
 export const KnowledgeGovernanceReadQueryV1Schema = querySchema(
   "governance-read",
   KnowledgeGovernanceReadPayloadV1Schema,
-  branchCapability("knowledge-modeling.governance-read"),
+  branchActions("knowledge-modeling.governance-read"),
 );
 export type KnowledgeGovernanceReadQueryV1 = z.infer<typeof KnowledgeGovernanceReadQueryV1Schema>;
 
@@ -4979,7 +5000,7 @@ export type RetrievalReadRelationshipSuccessV1 = z.infer<
 export const KnowledgeRetrievalReadQueryV1Schema = querySchema(
   "retrieval-result",
   z.strictObject({ knowledgeQueryResultRef: KnowledgeQueryResultRefV1Schema }),
-  branchCapability("knowledge-modeling.retrieval-result"),
+  branchActions("knowledge-modeling.retrieval-result"),
 );
 export type KnowledgeRetrievalReadQueryV1 = z.infer<typeof KnowledgeRetrievalReadQueryV1Schema>;
 
@@ -5012,7 +5033,7 @@ export const ProjectionResultReadQueryV1Schema = querySchema(
     cursor: c32ReadCursor.optional(),
     limit: z.number().int().min(1).max(100).optional(),
   }),
-  branchCapability("projection.result-read"),
+  branchActions("projection.result-read"),
 );
 export type ProjectionResultReadQueryV1 = z.infer<typeof ProjectionResultReadQueryV1Schema>;
 
@@ -5280,12 +5301,12 @@ export const RiskIdentificationReadQueryV1Schema = z.discriminatedUnion("kind", 
       pageSize: c32ReadPageSize.optional(),
       status: WorkflowRunStatusV1Schema.optional(),
     }),
-    branchCapability("risk-identification.run-list"),
+    branchActions("risk-identification.run-list"),
   ),
   querySchema(
     "run-read",
     RiskIdentificationRunReadPayloadV1Schema,
-    branchCapability("risk-identification.run-read"),
+    branchActions("risk-identification.run-read"),
   ),
   querySchema(
     "record-catalog",
@@ -5297,12 +5318,12 @@ export const RiskIdentificationReadQueryV1Schema = z.discriminatedUnion("kind", 
       acceptanceKind: IdentificationAcceptanceKindV1Schema.optional(),
       identificationRunRef: WorkflowRunRefV1Schema.optional(),
     }),
-    branchCapability("risk-identification.record-catalog"),
+    branchActions("risk-identification.record-catalog"),
   ),
   querySchema(
     "record-read",
     RiskIdentificationRecordReadPayloadV1Schema,
-    branchCapability("risk-identification.record-read"),
+    branchActions("risk-identification.record-read"),
   ),
 ]);
 export type RiskIdentificationReadQueryV1 = z.infer<typeof RiskIdentificationReadQueryV1Schema>;
@@ -5355,7 +5376,7 @@ export const ReviewQueueReadQueryV1Schema = querySchema(
     cursor: c32ReadCursor.optional(),
     pageSize: c32ReadPageSize.optional(),
   }),
-  branchCapability("review-audit.queue-read"),
+  branchActions("review-audit.queue-read"),
 );
 export type ReviewQueueReadQueryV1 = z.infer<typeof ReviewQueueReadQueryV1Schema>;
 
@@ -5460,7 +5481,7 @@ export const AssessmentEntryContextReadQueryV1Schema = querySchema(
       cursor: c34ReadCursor.optional(),
     }),
   ]),
-  branchCapability("engineering-data.context-read"),
+  branchActions("engineering-data.context-read"),
 );
 export type AssessmentEntryContextReadQueryV1 = z.infer<
   typeof AssessmentEntryContextReadQueryV1Schema
@@ -5495,7 +5516,7 @@ export const ASSESSMENT_ENTRY_SOURCE_VERSION_MAX_V1 = 256;
 export const AssessmentEntrySourceVersionsReadQueryV1Schema = querySchema(
   "read-assessment-entry-source-versions",
   z.strictObject({ spatialScopeRef: SpatialScopeRefV1Schema }),
-  branchCapability("risk-assessment.read"),
+  branchActions("risk-assessment.read"),
 );
 export type AssessmentEntrySourceVersionsReadQueryV1 = z.infer<
   typeof AssessmentEntrySourceVersionsReadQueryV1Schema
@@ -5869,7 +5890,7 @@ const riskAssessmentReadOperationPayloadV1 = z.discriminatedUnion("operation", [
 export const RiskAssessmentReadQueryV1Schema = querySchema(
   "read",
   riskAssessmentReadOperationPayloadV1,
-  branchCapability("risk-assessment.read"),
+  branchActions("risk-assessment.read"),
 );
 export type RiskAssessmentReadQueryV1 = z.infer<typeof RiskAssessmentReadQueryV1Schema>;
 
@@ -6319,7 +6340,7 @@ const warningResponseReadOperationPayloadV1 = z.discriminatedUnion("operation", 
 export const WarningResponseReadQueryV1Schema = querySchema(
   "read",
   warningResponseReadOperationPayloadV1,
-  branchCapability("warning-response.read"),
+  branchActions("warning-response.read"),
 );
 export type WarningResponseReadQueryV1 = z.infer<typeof WarningResponseReadQueryV1Schema>;
 
@@ -6677,7 +6698,7 @@ export const CalibrationGovernanceOutcomeV1Schema = z.union([
 export type CalibrationGovernanceOutcomeV1 = z.infer<typeof CalibrationGovernanceOutcomeV1Schema>;
 
 export const CalibrationReviewOutcomeCommandV1Schema = CommandEnvelopeSchema.extend({
-  authorization: AuthorizationContextV1Schema,
+  authorization: AuthorizationContextV2Schema,
   payload: CalibrationGovernanceOutcomeV1Schema,
 });
 export type CalibrationReviewOutcomeCommandV1 = z.infer<
@@ -6688,12 +6709,12 @@ export const CalibrationGovernanceCommandV1Schema = z.discriminatedUnion("kind",
   commandSchema(
     "record-calibration-review-outcome",
     CalibrationReviewOutcomePayloadV1Schema,
-    branchCapability("warning-response.calibration-review-outcome"),
+    branchActions("warning-response.calibration-review-outcome"),
   ),
   commandSchema(
     "create-calibration-governance-draft",
     CalibrationGovernanceDraftPayloadV1Schema,
-    branchCapability("warning-response.calibration-governance-draft"),
+    branchActions("warning-response.calibration-governance-draft"),
   ),
 ]);
 export type CalibrationGovernanceCommandV1 = z.infer<typeof CalibrationGovernanceCommandV1Schema>;
@@ -6766,17 +6787,17 @@ export interface CalibrationGovernancePortV1 {
  * 因此不能充当业务查询或命令的授权凭证。
  * ======================================================================== */
 
-export const ProjectAccessPresentationV1Schema = z.strictObject({
-  schemaVersion: z.literal("1"),
+export const ProjectAccessPresentationV2Schema = z.strictObject({
+  schemaVersion: z.literal("2"),
   projectId: IdentifierSchema,
-  /** 角色级入口能力：去重升序，长度不超过当前闭合枚举长度；无入口权时为空集合。 */
-  capabilities: z
-    .array(ModuleCapabilityV1Schema)
-    .max(ModuleCapabilityV1_VALUES.length)
+  /** 当前工程按角色到动作平表获得的动作：去重升序，长度不超过当前闭合枚举长度。 */
+  actions: z
+    .array(ActionV1Schema)
+    .max(ACTION_V1_VALUES.length)
     .refine((values) => new Set(values).size === values.length),
   authorizationPolicyRef: VersionReferenceSchema,
 });
-export type ProjectAccessPresentationV1 = z.infer<typeof ProjectAccessPresentationV1Schema>;
+export type ProjectAccessPresentationV2 = z.infer<typeof ProjectAccessPresentationV2Schema>;
 
 export const MemberProjectPageV1Schema = z.strictObject({
   schemaVersion: z.literal("1"),
@@ -7161,7 +7182,7 @@ export const RiskDashboardReadQueryV1Schema = querySchema(
     timelinePageSize: z.number().int().min(1).max(C32_READ_PAGE_SIZE_MAX_V1).optional(),
     timelineCursor: z.string().min(1).optional(),
   }),
-  branchCapability("projection.dashboard-read"),
+  branchActions("projection.dashboard-read"),
 );
 export type RiskDashboardReadQueryV1 = z.infer<typeof RiskDashboardReadQueryV1Schema>;
 
@@ -7215,7 +7236,7 @@ const riskDashboardSourceRequestBaseV1 = {
   actorId: IdentifierSchema,
   requestedAt: IsoDateTimeSchema,
   /** 本来源的当前授权决定；来源不得据此推断其它来源的权限。 */
-  authorization: AuthorizationContextV1Schema,
+  authorization: AuthorizationContextV2Schema,
   /** 本次选择的精确空间；缺席表示当前授权的全部空间。 */
   spatialScopeRef: SpatialScopeRefV1Schema.optional(),
 };
@@ -7559,7 +7580,7 @@ export const SearchReadQueryV1Schema = querySchema(
     .refine((payload) => payload.cursor === undefined || payload.retryCursor === undefined, {
       message: "search cursor and retryCursor are mutually exclusive",
     }),
-  branchCapability("projection.search"),
+  branchActions("projection.search"),
 );
 export type SearchReadQueryV1 = z.infer<typeof SearchReadQueryV1Schema>;
 
@@ -7595,7 +7616,7 @@ export const SearchSourceRequestV1Schema = z.strictObject({
   projectId: IdentifierSchema,
   actorId: IdentifierSchema,
   requestedAt: IsoDateTimeSchema,
-  authorization: AuthorizationContextV1Schema,
+  authorization: AuthorizationContextV2Schema,
   keyword: z.string().trim().min(1).max(100),
   objectType: SearchObjectTypeV1Schema,
   asOf: RiskDashboardTimestampV1Schema,
@@ -7770,7 +7791,7 @@ export const ReviewTodoReadQueryV1Schema = querySchema(
     .refine((payload) => payload.cursor === undefined || payload.retryCursor === undefined, {
       message: "review todo cursor and retryCursor are mutually exclusive",
     }),
-  branchCapability("review-todo.read"),
+  branchActions("review-todo.read"),
 );
 export type ReviewTodoReadQueryV1 = z.infer<typeof ReviewTodoReadQueryV1Schema>;
 
@@ -7799,7 +7820,7 @@ export const ReviewTodoSourceRequestV1Schema = z.strictObject({
   projectId: IdentifierSchema,
   actorId: IdentifierSchema,
   requestedAt: IsoDateTimeSchema,
-  authorization: AuthorizationContextV1Schema,
+  authorization: AuthorizationContextV2Schema,
   source: ReviewTodoSourceV1Schema,
   asOf: RiskDashboardTimestampV1Schema,
   after: ReviewTodoAfterV1Schema.optional(),

@@ -8,7 +8,8 @@ import { performance } from "node:perf_hooks";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
+  MODULE_BRANCH_ACTION_V1,
   ModuleErrorV1Schema,
   ReviewRequestV1Schema,
   ReviewTaskRefV1Schema,
@@ -18,9 +19,8 @@ import {
   SearchReadResultV1Schema,
   SearchSourceRequestV1Schema,
   StartAgentTaskCommandV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ModuleBranchV1,
-  type ModuleCapabilityV1,
   type ModuleErrorV1,
   type ReviewTodoReadResultV1,
   type ReviewTodoReadPortV1,
@@ -34,6 +34,7 @@ import {
   type SearchSourceV1,
 } from "@riskflow/contracts/ports";
 import { StandardizedRiskRecordEnvelopeSchema } from "@riskflow/contracts/records";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import type {
   AuthorizationDecisionV1,
   BusinessActionAuthorizationInputV1,
@@ -89,20 +90,26 @@ const refOf = <const T extends string>(kind: T, entityId: string, versionId = "1
 /** 搜索对象类型与所属来源的固定对应：与契约的封闭键集合同形。 */
 const SEARCH_SOURCE_BY_KIND: Record<
   SearchObjectTypeV1,
-  { readonly capability: ModuleCapabilityV1; readonly branch: ModuleBranchV1 }
+  { readonly actions: readonly ActionV1[]; readonly branch: ModuleBranchV1 }
 > = {
   "standardized-risk-record": {
-    capability: "risk-identification.read",
+    actions: MODULE_BRANCH_ACTION_V1["risk-identification.record-catalog"],
     branch: "risk-identification.record-catalog",
   },
   "source-version": {
-    capability: "engineering-data.read",
+    actions: MODULE_BRANCH_ACTION_V1["engineering-data.source-catalog"],
     branch: "engineering-data.source-catalog",
   },
-  "warning-response-task": { capability: "warning-response.read", branch: "warning-response.read" },
-  "review-task": { capability: "review-audit.read", branch: "review-audit.queue-read" },
+  "warning-response-task": {
+    actions: MODULE_BRANCH_ACTION_V1["warning-response.read"],
+    branch: "warning-response.read",
+  },
+  "review-task": {
+    actions: MODULE_BRANCH_ACTION_V1["review-audit.queue-read"],
+    branch: "review-audit.queue-read",
+  },
   "risk-assessment-record": {
-    capability: "risk-assessment.read",
+    actions: MODULE_BRANCH_ACTION_V1["risk-assessment.read"],
     branch: "risk-assessment.read",
   },
 };
@@ -262,12 +269,12 @@ const startSearchDockFixture = async (): Promise<SearchDockFixtureV1> => {
     };
 
     // ---------------------------------------------------------------- 风险记录（真实 C22 写路径）
-    const seedContext = AuthorizationContextV1Schema.parse({
-      schemaVersion: "1",
+    const seedContext = AuthorizationContextV2Schema.parse({
+      schemaVersion: "2",
       authorizationContextRef: refOf("authorization-context", "search-dock-seed-context"),
       actorId,
       projectId,
-      grantedCapabilities: ["risk-identification.read"],
+      grantedActions: ["read-project-business-facts"],
       spatialScopeRefs: [c25.accessRootScopeRef],
       sourceAccessGrantRefs: [],
       authorizationPolicyRef: { entityId: "access-policy", versionId: "v5" },
@@ -473,7 +480,7 @@ const startSearchDockFixture = async (): Promise<SearchDockFixtureV1> => {
       const decision = await access.authorizeBusinessAction({
         actorId,
         projectId,
-        capability: "review-audit.request",
+        actions: [...MODULE_BRANCH_ACTION_V1["review-audit.request-review"]],
         branch: "review-audit.request-review",
         invocationId: `search-dock-review-request-${suffix}`,
         requestedSpatialScopeRefs: [],
@@ -520,7 +527,7 @@ const startSearchDockFixture = async (): Promise<SearchDockFixtureV1> => {
     const decideAuthorization = await access.authorizeBusinessAction({
       actorId,
       projectId,
-      capability: "review-audit.decide",
+      actions: [...MODULE_BRANCH_ACTION_V1["review-audit.decide-review"]],
       branch: "review-audit.decide-review",
       invocationId: "search-dock-review-decide",
       requestedSpatialScopeRefs: [],
@@ -549,7 +556,7 @@ const startSearchDockFixture = async (): Promise<SearchDockFixtureV1> => {
     const artifactAuthorization = await access.authorizeBusinessAction({
       actorId,
       projectId,
-      capability: "agent-task.start",
+      actions: [...MODULE_BRANCH_ACTION_V1["agent-task.start-task"]],
       branch: "agent-task.start-task",
       invocationId: "search-dock-command-artifact",
       requestedSpatialScopeRefs: [],
@@ -631,7 +638,7 @@ const startSearchDockFixture = async (): Promise<SearchDockFixtureV1> => {
           actorId,
           issuedAt: REQUESTED_AT,
           authorization: artifactAuthorization.context,
-          requiredCapability: "agent-task.start",
+          requiredAction: "manage-assistant-task",
           artifactId: `search-dock-proposal-${suffix}`,
           artifactKind: "diagnostic",
           purposeCode: "agent-command-proposal",
@@ -794,7 +801,7 @@ const startSearchDockFixture = async (): Promise<SearchDockFixtureV1> => {
       const decision = await access.authorizeBusinessAction(input);
       // 受控撤权替身：决定仍由真实 C06 签发，撤权后该分支不再授予任何能力。
       if (revokedBranch === undefined || input.branch !== revokedBranch) return decision;
-      return { ...decision, context: { ...decision.context, grantedCapabilities: [] } };
+      return { ...decision, context: { ...decision.context, grantedActions: [] } };
     };
     const createServices = (
       searchOverrides: Partial<SearchSourceCollectionV1> = {},
@@ -816,13 +823,13 @@ const startSearchDockFixture = async (): Promise<SearchDockFixtureV1> => {
 
     let queryCount = 0;
     const entryAuthorization = async (
-      capability: ModuleCapabilityV1,
+      actions: readonly ActionV1[],
       branch: "projection.search" | "review-todo.read",
-    ): Promise<AuthorizationContextV1> => {
+    ): Promise<AuthorizationContextV2> => {
       const decision = await access.authorizeBusinessAction({
         actorId,
         projectId,
-        capability,
+        actions: [...actions],
         branch,
         invocationId: `search-dock-entry-${++queryCount}`,
         requestedSpatialScopeRefs: [],
@@ -832,7 +839,10 @@ const startSearchDockFixture = async (): Promise<SearchDockFixtureV1> => {
     };
     const searchRead: SearchDockFixtureV1["searchRead"] = async (port, keyword, options = {}) => {
       const queryId = `search-dock-query-${++queryCount}`;
-      const authorization = await entryAuthorization("projection.query", "projection.search");
+      const authorization = await entryAuthorization(
+        MODULE_BRANCH_ACTION_V1["projection.search"],
+        "projection.search",
+      );
       const query = SearchReadQueryV1Schema.parse({
         queryId,
         projectId,
@@ -852,7 +862,10 @@ const startSearchDockFixture = async (): Promise<SearchDockFixtureV1> => {
     };
     const todoRead: SearchDockFixtureV1["todoRead"] = async (port, options = {}) => {
       const queryId = `search-dock-todo-${++queryCount}`;
-      const authorization = await entryAuthorization("review-todo.read", "review-todo.read");
+      const authorization = await entryAuthorization(
+        MODULE_BRANCH_ACTION_V1["review-todo.read"],
+        "review-todo.read",
+      );
       const query = ReviewTodoReadQueryV1Schema.parse({
         queryId,
         projectId,
@@ -1538,7 +1551,7 @@ describe.sequential("CH-9 PostgreSQL search and review todo aggregate read", () 
       const decision = await f.state.c26.c25.postgres.access.authorizeBusinessAction({
         actorId: f.state.managerId,
         projectId: f.state.projectId,
-        capability: source.capability,
+        actions: [...source.actions],
         branch: source.branch,
         invocationId: `search-dock-scan-${kind}`,
         requestedSpatialScopeRefs: [],

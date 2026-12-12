@@ -1170,7 +1170,7 @@ export interface SystemProjectView {
 export interface SystemMembershipView {
   readonly membershipRef: VersionRef;
   readonly accountRef: VersionRef;
-  readonly roles: readonly string[];
+  readonly role: string;
   readonly spatialScopeRefs: readonly KindRef[];
   readonly status: string;
 }
@@ -1255,7 +1255,7 @@ export const listSystemMemberships = async (
     return {
       membershipRef: asVersionRef(record.membershipRef),
       accountRef: asVersionRef(record.accountRef),
-      roles: asStringArray(record.roles),
+      role: asString(record.role),
       spatialScopeRefs: asArray(record.spatialScopeRefs).map(asKindRef),
       status: asString(record.status),
     };
@@ -1431,7 +1431,7 @@ export const prepareReviseSystemMembership = (input: {
   readonly membershipId: string;
   readonly expectedVersion: VersionRef;
   readonly accountId: string;
-  readonly roles: readonly string[];
+  readonly role: string;
   readonly spatialScopeRefs: readonly KindRef[];
   readonly status: string;
   readonly commandId?: string;
@@ -1444,7 +1444,7 @@ export const prepareReviseSystemMembership = (input: {
       projectId: input.projectId,
       membershipId: input.membershipId,
       accountId: input.accountId,
-      roles: input.roles,
+      role: input.role,
       spatialScopeRefs: input.spatialScopeRefs,
       status: input.status,
     },

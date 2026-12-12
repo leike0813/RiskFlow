@@ -9,13 +9,13 @@
 //   ?safearea=on                                                Electron 可拖拽安全区叠加
 
 import { PAGE_STATE_VALUES, type PageLoadState, type PageStateKind } from './state';
-import { PRESET_ROLES, type PresetRole } from './contract-mirror';
+import { PRESET_ROLES, type Action, type PresetRole } from './contract-mirror';
 
 export interface ReviewParams {
   readonly state: PageStateKind | null;
   /** null 表示未提供 roles 参数（用默认角色）。 */
   readonly roles: readonly PresetRole[] | null;
-  /** roles 参数存在但含未识别角色：能力集按未知处理。 */
+  /** roles 参数存在但含未识别角色：动作集按未知处理。 */
   readonly rolesInvalid: boolean;
   readonly gaps: boolean;
   readonly viewport: string | null;
@@ -62,7 +62,7 @@ export function parseReviewParams(pathWithQuery: string): ReviewParams {
 
 export interface ForcedStateContext {
   readonly branch: string | null;
-  readonly capability: string | null;
+  readonly actions: readonly Action[] | null;
 }
 
 /** 由 ?state= 构造强制页面状态；error / unavailable 只使用安全字段样例。 */
@@ -90,10 +90,10 @@ export function buildForcedState(
     case 'forbidden':
       return {
         kind: 'forbidden',
-        requiredCapability: context.capability ?? 'projection.query',
+        requiredActions: context.actions ?? ['read-project-business-facts'],
       };
     case 'unavailable':
-      return { kind: 'unavailable', reasons: [{ code: 'capability-check-pending' }] };
+      return { kind: 'unavailable', reasons: [{ code: 'action-check-pending' }] };
     case 'ready':
       return { kind: 'ready', value: null };
   }
@@ -106,17 +106,18 @@ export function buildForcedState(
 export function resolveFrameworkPageState(
   input: {
     readonly forced: PageLoadState<unknown> | null;
-    readonly requiredCapability: string | null;
-    readonly granted: ReadonlySet<string> | null;
+    readonly requiredActions: readonly Action[] | null;
+    readonly granted: ReadonlySet<Action> | null;
   },
 ): PageLoadState<unknown> {
   if (input.forced !== null) return input.forced;
-  if (input.requiredCapability === null) return { kind: 'ready', value: null };
-  if (input.granted === null) {
-    return { kind: 'unavailable', reasons: [{ code: 'capability-check-pending' }] };
+  if (input.requiredActions === null) return { kind: 'ready', value: null };
+  const granted = input.granted;
+  if (granted === null) {
+    return { kind: 'unavailable', reasons: [{ code: 'action-check-pending' }] };
   }
-  if (!input.granted.has(input.requiredCapability)) {
-    return { kind: 'forbidden', requiredCapability: input.requiredCapability };
+  if (!input.requiredActions.every((action) => granted.has(action))) {
+    return { kind: 'forbidden', requiredActions: input.requiredActions };
   }
   return { kind: 'ready', value: null };
 }

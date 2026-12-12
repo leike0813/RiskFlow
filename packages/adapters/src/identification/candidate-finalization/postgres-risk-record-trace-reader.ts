@@ -1,14 +1,15 @@
 import type { Kysely } from "kysely";
 
 import type { JsonValue } from "@riskflow/core/persistence";
+import { grantsBranchActions } from "@riskflow/core/access";
 import {
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   ModuleErrorV1Schema,
   RiskRecordTraceReadRequestV1Schema,
   RiskRecordTraceReadResultV1Schema,
   SpatialScopeRefV1Schema,
   SourceVersionRefV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContractReferenceV1,
   type ModuleBranchV1,
   type ModuleErrorV1,
@@ -19,6 +20,7 @@ import {
 } from "@riskflow/contracts/ports";
 import { StandardizedRiskRecordEnvelopeSchema } from "@riskflow/contracts/records";
 
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import { mapPostgresError } from "../../postgres/pool.js";
 import type { PostgresDatabase } from "../../postgres/types.js";
 import type { PostgresLocalIdentityAccess } from "../../auth/index.js";
@@ -32,12 +34,21 @@ const MAX_SOURCE_SEGMENTS_V1 = 256;
 const MAX_MECHANISM_ENTRIES_V1 = 64;
 
 /**
- * design D-06：本读接缝不新增 capability，只复用调用方已持有的 `projection.query` 能力位；
+ * design D-06：本读接缝不新增动作，只复用调用方已持有的投影读面或导出面动作；
  * 空间与资料可见性由 C06 按记录登记的实际范围检查，历史摘要只留作审计。
  * 复验 branch 由请求携带（外层调用入口的路由 branch），本端口不硬编码——C06 verify 精确
- * 绑定 branch，而 capability 与 branch 一对多，反推恒可能错配。
+ * 绑定 branch，而动作与 branch 一对多，反推恒可能错配。
+ *
+ * 准入按动作判定：入口分支声明的动作必须与读面或导出面完全一致。`projection.result-read`、
+ * `projection.dashboard-read`、`projection.search` 与 `projection.query` 声明同一动作，
+ * 因此这些读入口同样准入；按分支名白名单判定会把它们误判为越界。
  */
-const TRACE_READ_CAPABILITY_V1 = MODULE_BRANCH_CAPABILITY_V1["projection.query"];
+const TRACE_READ_ACTIONS_V1 = MODULE_BRANCH_ACTION_V1["projection.query"];
+const TRACE_EXPORT_ACTIONS_V1 = MODULE_BRANCH_ACTION_V1["projection.export"];
+
+/** 动作集合完全一致：判权只按动作，分支标识只作过渡期的持久化与复验绑定。 */
+const sameActionsV1 = (left: readonly ActionV1[], right: readonly ActionV1[]): boolean =>
+  left.length === right.length && left.every((action) => right.includes(action));
 
 /** 稳定边界原因码（design D-06）：调用方可据此区分整批超限与单条披露超限。 */
 const TRACE_BATCH_OVERFLOW_V1 = "trace-batch-overflow";
@@ -194,10 +205,10 @@ export class PostgresRiskRecordTraceReader implements RiskRecordTraceReadPortV1 
   }
 
   async #canReadScope(input: {
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly invocationId: string;
     readonly branch: ModuleBranchV1;
-    readonly spatialScopeRefs: AuthorizationContextV1["spatialScopeRefs"];
+    readonly spatialScopeRefs: AuthorizationContextV2["spatialScopeRefs"];
     readonly sourceVersionRefs: readonly SourceVersionRefV1[];
   }): Promise<boolean> {
     try {
@@ -205,7 +216,7 @@ export class PostgresRiskRecordTraceReader implements RiskRecordTraceReadPortV1 
         actorId: input.authorization.actorId,
         projectId: input.authorization.projectId,
         branch: input.branch,
-        capability: MODULE_BRANCH_CAPABILITY_V1[input.branch],
+        actions: [...MODULE_BRANCH_ACTION_V1[input.branch]],
         invocationId: input.invocationId,
         requestedSpatialScopeRefs: input.spatialScopeRefs,
         requestedSourceVersionRefs: input.sourceVersionRefs,
@@ -218,8 +229,8 @@ export class PostgresRiskRecordTraceReader implements RiskRecordTraceReadPortV1 
         !decision.redacted &&
         decision.context.actorId === input.authorization.actorId &&
         decision.context.projectId === input.authorization.projectId &&
-        decision.context.grantedCapabilities.length === 1 &&
-        decision.context.grantedCapabilities[0] === MODULE_BRANCH_CAPABILITY_V1[input.branch]
+        decision.context.grantedActions.length === MODULE_BRANCH_ACTION_V1[input.branch].length &&
+        grantsBranchActions(decision.context.grantedActions, input.branch)
       );
     } catch {
       return false;
@@ -334,16 +345,20 @@ export class PostgresRiskRecordTraceReader implements RiskRecordTraceReadPortV1 
    * 不区分"无权"与"不存在"。
    */
   async #verifyCurrentAuthorization(input: {
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly projectId: string;
     readonly invocationId: string;
     readonly branch: ModuleBranchV1;
     readonly requestedAt: string;
-  }): Promise<AuthorizationContextV1 | undefined> {
+  }): Promise<AuthorizationContextV2 | undefined> {
     if (input.authorization.projectId !== input.projectId) return undefined;
-    const capability = MODULE_BRANCH_CAPABILITY_V1[input.branch];
-    if (capability !== "projection.query" && capability !== "projection.export") return undefined;
-    if (input.authorization.grantedCapabilities.length !== 1) return undefined;
+    const entryActions = MODULE_BRANCH_ACTION_V1[input.branch];
+    if (
+      !sameActionsV1(entryActions, TRACE_READ_ACTIONS_V1) &&
+      !sameActionsV1(entryActions, TRACE_EXPORT_ACTIONS_V1)
+    )
+      return undefined;
+    if (input.authorization.grantedActions.length !== entryActions.length) return undefined;
     try {
       const decision = await this.#authorization.verify({
         authorizationContextRef: input.authorization.authorizationContextRef,
@@ -359,8 +374,8 @@ export class PostgresRiskRecordTraceReader implements RiskRecordTraceReadPortV1 
       if (
         verified.projectId !== input.projectId ||
         verified.actorId !== input.authorization.actorId ||
-        verified.grantedCapabilities.length !== 1 ||
-        verified.grantedCapabilities[0] !== MODULE_BRANCH_CAPABILITY_V1[input.branch]
+        verified.grantedActions.length !== MODULE_BRANCH_ACTION_V1[input.branch].length ||
+        !grantsBranchActions(verified.grantedActions, input.branch)
       ) {
         return undefined;
       }
@@ -376,7 +391,7 @@ export class PostgresRiskRecordTraceReader implements RiskRecordTraceReadPortV1 
           readonly code: "AUTHORIZATION_DENIED";
           readonly causalRunId: string;
           readonly occurredAt: string;
-          readonly authorizationPolicyRef: AuthorizationContextV1["authorizationPolicyRef"];
+          readonly authorizationPolicyRef: AuthorizationContextV2["authorizationPolicyRef"];
         }
       | {
           readonly code: "ENTITY_NOT_FOUND";
@@ -404,7 +419,7 @@ export class PostgresRiskRecordTraceReader implements RiskRecordTraceReadPortV1 
           code: value.code,
           category: "authorization",
           retryable: false,
-          requiredCapability: TRACE_READ_CAPABILITY_V1,
+          requiredActions: [...TRACE_READ_ACTIONS_V1],
           authorizationPolicyRef: value.authorizationPolicyRef,
         });
       case "ENTITY_NOT_FOUND":

@@ -23,11 +23,14 @@ import {
   WarningRecordRefV1Schema,
   WarningResponseTaskRefV1Schema,
   type ContractReferenceV1,
-  type ModuleCapabilityV1,
   type ModuleErrorV1,
 } from "@riskflow/contracts/ports";
 import { ScalarValueSchema, TriggerIndicatorSchema } from "@riskflow/contracts/records";
-import { WarningTriggerTypeSchema, type WarningTriggerType } from "@riskflow/contracts/vocabulary";
+import {
+  WarningTriggerTypeSchema,
+  type WarningTriggerType,
+  type ActionV1,
+} from "@riskflow/contracts/vocabulary";
 
 import { AgentTaskBudgetPolicySchema } from "../agent-runtime/index.js";
 import { AssessmentMeasureV1Schema } from "../assessment-config/index.js";
@@ -552,7 +555,7 @@ const contractTargetRef = (targetRef: RecommendationTargetRefV1): ContractRefere
 export const toRecommendationModuleError = (
   failure: RecommendationFailureV1,
   causalRunId: string,
-  requiredCapability: ModuleCapabilityV1 = "warning-response.recommend",
+  requiredAction: ActionV1 = "propose-response-recommendation",
 ): ModuleErrorV1 => {
   const common = {
     stageCode: "warning-response.recommendation",
@@ -566,7 +569,7 @@ export const toRecommendationModuleError = (
         code: "AUTHORIZATION_DENIED",
         category: "authorization",
         retryable: false,
-        requiredCapability,
+        requiredActions: [requiredAction],
         authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
       });
     case "UNSUPPORTED_CONTRACT":

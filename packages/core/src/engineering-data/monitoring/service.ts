@@ -21,7 +21,7 @@ import {
 } from "./schema.js";
 
 import { ModuleErrorV1Schema, type ModuleErrorV1 } from "@riskflow/contracts/ports";
-import type { AuthorizationContextV1 } from "@riskflow/contracts/ports";
+import type { AuthorizationContextV2 } from "@riskflow/contracts/ports";
 import type {
   NormalizedMonitoringDeliveryV1,
   MonitoringDeliveryReceiptV1,
@@ -32,7 +32,7 @@ type MonitoringDeliveryContextV1 = {
   readonly projectId: string;
   readonly actorId: string;
   readonly issuedAt: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
 };
 
 export interface MonitoringDeliveryPortV1 {

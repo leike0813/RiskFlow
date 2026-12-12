@@ -35,14 +35,14 @@ import {
   type ArtifactAccessOutcomeV1,
 } from "@riskflow/core/artifacts";
 import type {
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   AuthorizationContextRefV1,
   ContentArtifactRefV1,
   ContractReferenceV1,
   AuditTrailRefV1,
 } from "@riskflow/contracts/ports";
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   AuthorizationContextRefV1Schema,
   ContentArtifactRefV1Schema,
 } from "@riskflow/contracts/ports";
@@ -184,12 +184,12 @@ const readError = (error: unknown, stage: string): ArtifactStoreError => {
   );
 };
 
-const authorizationPolicyRefs = (authorization: AuthorizationContextV1) => [
+const authorizationPolicyRefs = (authorization: AuthorizationContextV2) => [
   authorization.authorizationPolicyRef,
 ];
 
 const accessForAuthorization = (
-  authorization: AuthorizationContextV1,
+  authorization: AuthorizationContextV2,
   materialDecision?: MaterialAccessDecisionV1,
 ): ArtifactAccessSnapshotV1 =>
   normalizeArtifactAccessSnapshot({
@@ -336,7 +336,7 @@ const commandPayload = (
     idempotencyKey: command.idempotencyKey,
     projectId: command.projectId,
     actorId: command.actorId,
-    requiredCapability: command.requiredCapability,
+    requiredAction: command.requiredAction,
     issuedAt: command.issuedAt,
     artifactId: command.artifactId,
     artifactKind: command.artifactKind,
@@ -367,8 +367,8 @@ export const assertArtifactAccess = (
   manifest: ArtifactManifestV1,
   projectId: string,
   purposeCode: string,
-  requiredCapability: ArtifactReferenceCheckRequestV1["requiredCapability"],
-  authorization: AuthorizationContextV1,
+  requiredAction: ArtifactReferenceCheckRequestV1["requiredAction"],
+  authorization: AuthorizationContextV2,
   materialAccessDecisions: readonly MaterialAccessDecisionV1[] = [],
 ): void => {
   const materialRequirements = manifest.access.materialAccessRequirements;
@@ -383,7 +383,7 @@ export const assertArtifactAccess = (
         requirement.materialIds.every((id) => decision.materialIds.includes(id)),
     );
     return (
-      matching.some((decision) => decision.capability === "material-library.maintain") ||
+      matching.some((decision) => decision.action === "manage-system") ||
       (requirement.artifactRefs.every((ref) =>
         matching.some((decision) =>
           decision.artifactRefs.some((allowed) => refKey(ref) === refKey(allowed)),
@@ -400,13 +400,13 @@ export const assertArtifactAccess = (
   );
   const exactArtifactAllowed =
     own === undefined ||
-    (own.capability === "material-library.maintain" && materialRequirements !== undefined) ||
+    (own.action === "manage-system" && materialRequirements !== undefined) ||
     own.artifactRefs.some((ref) => refKey(ref) === refKey(manifest.artifactRef));
   const allowed =
     projectId === authorization.projectId &&
     exactArtifactAllowed &&
     (projectId === manifest.access.projectId || materialAllowed === true) &&
-    authorization.grantedCapabilities.includes(requiredCapability) &&
+    authorization.grantedActions.includes(requiredAction) &&
     (projectId !== manifest.access.projectId ||
       containsAll(
         authorization.spatialScopeRefs,
@@ -419,8 +419,8 @@ export const assertArtifactAccess = (
         manifest.access.sourceAccessGrantRefs,
         accessIdentity,
       )) &&
-    (materialRequirements === undefined || materialAllowed === true) &&
-    (!requiredCapability.startsWith("material-library.") || materialRequirements !== undefined);
+    // 资料访问决定只按 manifest 声明的资料访问要求强制；动作是否属于资料库动作不再单独作为条件。
+    (materialRequirements === undefined || materialAllowed === true);
   if (!allowed || purposeCode !== manifest.purposeCode) {
     throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "registry.authorization");
   }
@@ -431,16 +431,16 @@ const FEEDBACK_ARTIFACT_PAGE_SIZE = 50;
 
 type FeedbackArtifactAuthorizationAnchorV1 = {
   readonly projectId: string;
-  readonly grantedCapabilities: readonly string[];
+  readonly grantedActions: readonly string[];
   readonly spatialScopeRefs: readonly string[];
   readonly sourceAccessGrantRefs: readonly string[];
 };
 
 const feedbackArtifactAuthorizationAnchor = (
-  authorization: AuthorizationContextV1,
+  authorization: AuthorizationContextV2,
 ): FeedbackArtifactAuthorizationAnchorV1 => ({
   projectId: authorization.projectId,
-  grantedCapabilities: [...new Set(authorization.grantedCapabilities)].sort(),
+  grantedActions: [...new Set(authorization.grantedActions)].sort(),
   spatialScopeRefs: [...new Set(authorization.spatialScopeRefs.map(refKey))].sort(),
   sourceAccessGrantRefs: [...new Set(authorization.sourceAccessGrantRefs.map(refKey))].sort(),
 });
@@ -454,7 +454,7 @@ type FeedbackArtifactCursorV1 = FeedbackArtifactAuthorizationAnchorV1 & {
 const FEEDBACK_ARTIFACT_CURSOR_KEYS_V1 = [
   "schemaVersion",
   "projectId",
-  "grantedCapabilities",
+  "grantedActions",
   "spatialScopeRefs",
   "sourceAccessGrantRefs",
   "artifactId",
@@ -493,7 +493,7 @@ const decodeFeedbackArtifactCursor = (cursor: string): FeedbackArtifactCursorV1 
     value.schemaVersion !== "1" ||
     typeof value.projectId !== "string" ||
     value.projectId.length === 0 ||
-    !stringList(value.grantedCapabilities) ||
+    !stringList(value.grantedActions) ||
     !stringList(value.spatialScopeRefs) ||
     !stringList(value.sourceAccessGrantRefs) ||
     typeof value.artifactId !== "string" ||
@@ -506,7 +506,7 @@ const decodeFeedbackArtifactCursor = (cursor: string): FeedbackArtifactCursorV1 
   return {
     schemaVersion: "1",
     projectId: value.projectId,
-    grantedCapabilities: value.grantedCapabilities,
+    grantedActions: value.grantedActions,
     spatialScopeRefs: value.spatialScopeRefs,
     sourceAccessGrantRefs: value.sourceAccessGrantRefs,
     artifactId: value.artifactId,
@@ -522,7 +522,7 @@ const sameFeedbackArtifactAuthorization = (
   right: FeedbackArtifactAuthorizationAnchorV1,
 ): boolean =>
   left.projectId === right.projectId &&
-  sameStringList(left.grantedCapabilities, right.grantedCapabilities) &&
+  sameStringList(left.grantedActions, right.grantedActions) &&
   sameStringList(left.spatialScopeRefs, right.spatialScopeRefs) &&
   sameStringList(left.sourceAccessGrantRefs, right.sourceAccessGrantRefs);
 
@@ -821,7 +821,7 @@ export class PostgresArtifactRegistry {
           parent,
           value.projectId,
           parent.purposeCode,
-          value.requiredCapability,
+          value.requiredAction,
           value.authorization,
           value.materialAccessDecisions,
         );
@@ -926,7 +926,7 @@ export class PostgresArtifactRegistry {
                 parent,
                 value.projectId,
                 parent.purposeCode,
-                value.requiredCapability,
+                value.requiredAction,
                 value.authorization,
                 value.materialAccessDecisions,
               );
@@ -1112,7 +1112,7 @@ export class PostgresArtifactRegistry {
         manifest,
         value.projectId,
         value.purposeCode,
-        value.requiredCapability,
+        value.requiredAction,
         value.authorization,
         decisions,
       );
@@ -1134,11 +1134,7 @@ export class PostgresArtifactRegistry {
     manifest: ArtifactManifestV1,
     request: Pick<
       ArtifactReferenceCheckRequestV1,
-      | "projectId"
-      | "purposeCode"
-      | "requiredCapability"
-      | "authorization"
-      | "materialAccessDecisions"
+      "projectId" | "purposeCode" | "requiredAction" | "authorization" | "materialAccessDecisions"
     >,
   ): void {
     const parsed = ArtifactReferenceCheckRequestV1Schema.safeParse({
@@ -1151,7 +1147,7 @@ export class PostgresArtifactRegistry {
       manifest,
       parsed.data.projectId,
       parsed.data.purposeCode,
-      parsed.data.requiredCapability,
+      parsed.data.requiredAction,
       parsed.data.authorization,
       parsed.data.materialAccessDecisions,
     );
@@ -1212,15 +1208,15 @@ export class PostgresArtifactRegistry {
   }
 
   async listFeedbackArtifacts(input: {
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly cursor?: string;
   }): Promise<FeedbackArtifactCatalogPageV1> {
-    const parsedAuthorization = AuthorizationContextV1Schema.safeParse(input.authorization);
+    const parsedAuthorization = AuthorizationContextV2Schema.safeParse(input.authorization);
     if (!parsedAuthorization.success) {
       throw makeArtifactError("ARTIFACT_INPUT_INVALID", "registry.feedback-catalog.authorization");
     }
     const authorization = parsedAuthorization.data;
-    if (!authorization.grantedCapabilities.includes("knowledge-modeling.retrieve")) {
+    if (!authorization.grantedActions.includes("start-identification")) {
       throw makeArtifactError("ARTIFACT_ACCESS_DENIED", "registry.feedback-catalog.authorization");
     }
     const cursor =
@@ -1545,8 +1541,8 @@ export const createPostgresArtifactRegistry = (
   options: ArtifactRegistryOptionsV1,
 ): PostgresArtifactRegistry => new PostgresArtifactRegistry(options);
 
-export const validateAuthorizationContext = (value: unknown): AuthorizationContextV1 =>
-  AuthorizationContextV1Schema.parse(value);
+export const validateAuthorizationContext = (value: unknown): AuthorizationContextV2 =>
+  AuthorizationContextV2Schema.parse(value);
 
 export const validateArtifactManifest = (value: unknown): ArtifactManifestV1 =>
   ArtifactManifestV1Schema.parse(value);

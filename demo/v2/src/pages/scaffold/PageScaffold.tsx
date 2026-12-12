@@ -1,5 +1,5 @@
 // 通用脚手架页：57 页在页面铺量批次（M4）前统一渲染本组件。
-// 展示页面 ID / 中文名 / 所属骨架 / 数据来源 branch / 所需能力位，七态由
+// 展示页面 ID / 中文名 / 所属骨架 / 数据来源 branch / 所需动作，七态由
 // PageFrame 承载，页面状态由框架层注入（input.pageState），本组件不读取 URL 参数。
 
 import type { RouteRenderInput } from '../../app/routes';
@@ -49,8 +49,10 @@ export function PageScaffold({
               <dd className="mono">{page.branch ?? '无（设施域页面）'}</dd>
             </div>
             <div>
-              <dt>所需能力位</dt>
-              <dd className="mono">{page.capability ?? '无页面级门控'}</dd>
+              <dt>所需动作</dt>
+              <dd className="mono">
+                {page.requiredActions === null ? '无页面级门控' : page.requiredActions.join('、')}
+              </dd>
             </div>
             <div>
               <dt>路由模板</dt>

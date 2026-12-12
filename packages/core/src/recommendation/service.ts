@@ -1,7 +1,7 @@
 import type { z } from "zod";
 
 import type {
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   KnowledgeRetrievalQueryV1,
   KnowledgeRetrievalResultV1,
   MeasureLibraryReleaseRefV1,
@@ -755,13 +755,13 @@ export interface RecommendationContextReaderV1 {
   readProjectRuleChecks?(input: {
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly warnings: readonly RecommendationFrozenWarningV1[];
   }): Promise<NonNullable<ValidateRecommendationCandidateInputV1["projectRuleChecks"]>>;
   readFrozenContext(input: {
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly warningResponseTaskRef: WarningResponseTaskRefV1;
     readonly measureLibraryReleaseRef?: MeasureLibraryReleaseRefV1;
   }): Promise<RecommendationFrozenContextV1>;
@@ -772,13 +772,13 @@ export interface RecommendationPolicyProviderV1 {
   readGenerationPolicy(input: {
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly generationPolicyRef: VersionReference;
   }): Promise<ResponseGenerationPolicyV1>;
   readValidationContext(input: {
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly validationPolicyRef: VersionReference;
     readonly siteContextRef: VersionReference;
   }): Promise<{
@@ -788,7 +788,7 @@ export interface RecommendationPolicyProviderV1 {
   readAgentPolicy(input: {
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly agentPolicyRef: VersionReference;
   }): Promise<ResponseAgentPolicyV1>;
 }

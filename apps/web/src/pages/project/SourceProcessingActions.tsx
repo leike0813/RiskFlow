@@ -110,7 +110,7 @@ export function SourceProcessingActions({
         readSourceProcessing(id, parsedSource.data, signal),
         C09_CLIENT_V1.readProjectAccessPresentation(id, signal),
       ]);
-      return { view, capabilities: access.capabilities };
+      return { view, actions: access.actions };
     },
     [sourceVersionRef.reference.entityId, sourceVersionRef.reference.versionId],
   );
@@ -200,9 +200,9 @@ export function SourceProcessingActions({
         forbiddenHint="无权读取该资料的处理状态"
         onRetry={processing.retry}
       >
-        {({ view, capabilities }) => {
-          const canParse = capabilities.includes("engineering-data.write");
-          const canFreeze = capabilities.includes("engineering-data.freeze");
+        {({ view, actions }) => {
+          const canParse = actions.includes("register-source-and-monitoring");
+          const canFreeze = actions.includes("freeze-identification-and-assessment-input");
           const conversion = view.conversion?.status === "succeeded" ? view.conversion : undefined;
           const cleaningPolicyRef = view.cleaning.policyRef;
           const canClean =
@@ -260,7 +260,7 @@ export function SourceProcessingActions({
                     availability={availability}
                     requiredPermission={{
                       kind: "business",
-                      capability: "engineering-data.write",
+                      actions: ["register-source-and-monitoring"],
                     }}
                     scope={confirmationScope}
                     intentRevision={JSON.stringify([
@@ -315,7 +315,7 @@ export function SourceProcessingActions({
                     availability={availability}
                     requiredPermission={{
                       kind: "business",
-                      capability: "engineering-data.freeze",
+                      actions: ["freeze-identification-and-assessment-input"],
                     }}
                     scope={confirmationScope}
                     intentRevision={JSON.stringify([
@@ -370,13 +370,15 @@ export function SourceProcessingActions({
               <li key={taskKey(taskRef)}>
                 <Link to={taskPath(projectId ?? "", taskRef)}>打开清洗任务详情</Link>
                 {readyProcessing === undefined ||
-                !readyProcessing.capabilities.includes("engineering-data.freeze") ? null : (
+                !readyProcessing.actions.includes(
+                  "freeze-identification-and-assessment-input",
+                ) ? null : (
                   <ConfirmButton<PreparedSourceProcessingCommandV1>
                     label="确认完成清洗准备"
                     availability={availability}
                     requiredPermission={{
                       kind: "business",
-                      capability: "engineering-data.freeze",
+                      actions: ["freeze-identification-and-assessment-input"],
                     }}
                     scope={confirmationScope}
                     intentRevision={JSON.stringify([

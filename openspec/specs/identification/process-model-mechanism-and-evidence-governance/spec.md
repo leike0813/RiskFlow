@@ -135,9 +135,9 @@
 
 #### Scenario: 生产组合依赖或授权来源缺失时关闭失败
 
-- **WHEN** 正式准备窄读、领域策略、C08 任务能力、C07 复核能力、C16 生命周期接缝或 C06 受信调用来源任一未注入或不可用
+- **WHEN** 正式准备窄读、领域策略、C08 任务动作、C07 复核动作、C16 生命周期接缝或 C06 受信调用来源任一未注入或不可用
 - **THEN** 系统在对应任务、读取、修订、复核或发布副作用前返回结构化失败
-- **AND** 不使用任务信封中的其它能力、调用方自报 capability、测试替身或默认策略补位
+- **AND** 不使用任务信封中的其它动作、调用方自报动作、测试替身或默认策略补位
 
 ### Requirement: Agent 增量逐项确定性校验且无发布权
 
@@ -179,18 +179,18 @@
 #### Scenario: 失败复核使用独立工程授权
 
 - **WHEN** 终态失败需要创建不可发布修订并请求 `knowledge-revision` 人工复核
-- **THEN** 组合根分别通过 C06 为 `knowledge-modeling.submit-revision`、`knowledge-modeling.request-review` 签发同工程、同 actor、精确调用身份的授权上下文，C16 再通过公开结构化授权 provider 请求 `review-audit.request-review`
+- **THEN** 组合根分别通过 C06 为 `knowledge-modeling.submit-revision`、`knowledge-modeling.request-review` 签发同工程、同 actor、精确调用身份且覆盖其所属动作的授权上下文，C16 再通过公开结构化授权 provider 请求 `review-audit.request-review` 分支所属动作的授权
 - **AND** 任一授权缺失、过期、撤销、工程或 actor 不一致时停在最后已成立阶段，后续重放只补未完成阶段且不重复修订或复核
 
 #### Scenario: 发布与回滚使用精确批准证明授权
 
 - **WHEN** C16 为 `publish-approved-release` 或 `rollback-by-new-release` 校验 C07 知识修订批准证明
 - **THEN** C16 通过同一公开结构化授权 provider 传入 `verify-knowledge-revision-approval` 任务、精确 invocation、`review-audit.verify-knowledge-revision-approval` 分支、修订和决定引用
-- **AND** provider 返回的上下文必须绑定同一工程、actor、invocation 及唯一 `review-audit.read` 能力，否则在 C07 读取前关闭失败
+- **AND** provider 返回的上下文必须绑定同一工程、actor、invocation 及唯一「读审计与追溯」动作，否则在 C07 读取前关闭失败
 
 ### Requirement: 识别基础按准备快照和双时间精确解析
 
-系统处理 C02 `identification-basis` 时 MUST 先经上游窄读取能力取得精确识别准备快照及其 C15 已收口保留结果，并按当前授权验证工程、空间和资料范围；随后以 `requiredAt` 为业务时刻、命令 `issuedAt` 为记录时间边界，通过 C16 解析同工程有效的 `process-model`、`risk-mechanism` 和 `retrieval-evidence-base` 发布，复验组合的三个成员。`identificationPolicySetRef` MUST 由组合根注入、归 C21/C24 所有的精确策略提供者返回；C17 不定义或治理该策略。成功结果必须使用 C02 已有四个类型化引用，任何输入、发布、组合、策略或授权缺失均封闭失败。（RI-S3、RI-S4、RI-S55～RI-S56）
+系统处理 C02 `identification-basis` 时 MUST 先经上游窄读取动作取得精确识别准备快照及其 C15 已收口保留结果，并按当前授权验证工程、空间和资料范围；随后以 `requiredAt` 为业务时刻、命令 `issuedAt` 为记录时间边界，通过 C16 解析同工程有效的 `process-model`、`risk-mechanism` 和 `retrieval-evidence-base` 发布，复验组合的三个成员。`identificationPolicySetRef` MUST 由组合根注入、归 C21/C24 所有的精确策略提供者返回；C17 不定义或治理该策略。成功结果必须使用 C02 已有四个类型化引用，任何输入、发布、组合、策略或授权缺失均封闭失败。（RI-S3、RI-S4、RI-S55～RI-S56）
 
 #### Scenario: 精确识别基础解析成功
 

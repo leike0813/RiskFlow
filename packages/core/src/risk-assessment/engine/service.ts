@@ -1,14 +1,14 @@
+import { type ActionV1 } from "@riskflow/contracts/vocabulary";
 import { z } from "zod";
 
 import {
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContentArtifactRefV1,
   type AssessmentBasisReleaseSetRefV1,
   type AssessmentInputSnapshotRefV1,
   type AssessmentPreparationSnapshotRefV1,
   type KnowledgeReleaseRefV1,
   type ModuleBranchV1,
-  type ModuleCapabilityV1,
   type ModuleErrorV1,
   type EngineeringDataQueryV1,
   type EngineeringDataReadResultV1,
@@ -89,7 +89,7 @@ export interface AssessmentGovernedInputProviderV1 {
     readonly requestId: string;
     readonly requestedAt: string;
     readonly businessAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly preparation: AssessmentPreparationSnapshotV1;
     readonly applicability: ApplicabilityMetadataSnapshotV1;
     readonly assessmentBasisReleaseSetRef: AssessmentBasisReleaseSetRefV1;
@@ -140,7 +140,7 @@ export interface AssessmentRuleRuntimeInputV1 {
   readonly actorId: string;
   readonly requestId: string;
   readonly requestedAt: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly inputSnapshotRef: AssessmentInputSnapshotRefV1;
   readonly inputSnapshot: AssessmentInputSnapshotV3;
   readonly preparation: AssessmentPreparationSnapshotV1;
@@ -218,7 +218,7 @@ export interface AssessmentPreparationContextReaderV1 {
     readonly requestId: string;
     readonly idempotencyKey: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly preparationSnapshotRef: AssessmentPreparationSnapshotRefV1;
   }): Promise<
     | {
@@ -233,7 +233,7 @@ export interface AssessmentPreparationContextReaderV1 {
     readonly requestId: string;
     readonly idempotencyKey: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly preparationSnapshotRef: AssessmentPreparationSnapshotRefV1;
     readonly evidenceReferences: EvidenceReference[];
   }): Promise<
@@ -255,7 +255,7 @@ export interface AssessmentProjectRuleBasisReaderV1 {
     readonly requestedAt: string;
     readonly projectId: string;
     readonly actorId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly inputSnapshotRef: AssessmentInputSnapshotRefV1;
     readonly assessmentRecordRef?: import("@riskflow/contracts/ports").RiskAssessmentRecordRefV1;
   }): Promise<import("@riskflow/contracts/ports").ProjectRuleExecutionBasisV1 | undefined>;
@@ -276,7 +276,7 @@ export interface AssessmentInputSnapshotReaderV1 {
     readonly requestedAt: string;
     readonly projectId: string;
     readonly actorId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly inputSnapshotRef: AssessmentInputSnapshotRefV1;
     readonly targetReleaseRef: KnowledgeReleaseRefV1;
   }): Promise<
@@ -299,7 +299,7 @@ export interface AssessmentRuntimePolicySetProviderV1 {
     readonly idempotencyKey: string;
     readonly requestedAt: string;
     readonly requiredAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly preparationSnapshotRef: AssessmentPreparationSnapshotRefV1;
     readonly assessmentBasisReleaseSetRef: AssessmentBasisReleaseSetRefV1;
   }): Promise<
@@ -333,7 +333,7 @@ export interface AssessmentDownstreamAuthorizationRequestV1 {
 /** 与 C17 组合根同形的内部签发接缝；非公共 contracts、非依赖变更。 */
 export type AssessmentDownstreamAuthorizerV1 = (
   request: AssessmentDownstreamAuthorizationRequestV1,
-) => Promise<AuthorizationContextV1>;
+) => Promise<AuthorizationContextV2>;
 
 /** C14 侧的窄读取组合：快照查询 + 序列修订读取，不复制监测事实。 */
 export interface AssessmentMonitoringReaderV1 extends MonitoringSeriesReaderV1 {
@@ -396,13 +396,13 @@ export interface VerifiedArtifactReadInputV1<T> {
   readonly artifactRef: ContentArtifactRefV1;
   readonly expectedMediaType: string;
   readonly purposeCode: string;
-  readonly requiredCapability: ModuleCapabilityV1;
+  readonly requiredAction: ActionV1;
   readonly projectId: string;
   readonly actorId: string;
   readonly requestId: string;
   readonly idempotencyKey: string;
   readonly requestedAt: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly schema: z.ZodType<T>;
   readonly digest: (value: T) => string;
 }
@@ -425,7 +425,7 @@ export const readVerifiedJsonArtifact = async <T>(
         actorId: input.actorId,
         requestedAt: input.requestedAt,
         purposeCode: input.purposeCode,
-        requiredCapability: input.requiredCapability,
+        requiredAction: input.requiredAction,
         authorization: input.authorization,
       }),
     )
@@ -470,8 +470,8 @@ export const readStructuredScoringRuleDocument = (input: {
   readonly requestId: string;
   readonly idempotencyKey: string;
   readonly requestedAt: string;
-  readonly requiredCapability: ModuleCapabilityV1;
-  readonly authorization: AuthorizationContextV1;
+  readonly requiredAction: ActionV1;
+  readonly authorization: AuthorizationContextV2;
 }): Promise<{ readonly value: StructuredScoringRuleDocumentV1; readonly contentDigest: string }> =>
   readVerifiedJsonArtifact({
     ...input,
@@ -489,8 +489,8 @@ export const readApplicableRuleSetDocument = (input: {
   readonly requestId: string;
   readonly idempotencyKey: string;
   readonly requestedAt: string;
-  readonly requiredCapability: ModuleCapabilityV1;
-  readonly authorization: AuthorizationContextV1;
+  readonly requiredAction: ActionV1;
+  readonly authorization: AuthorizationContextV2;
 }): Promise<{ readonly value: ApplicableRuleSetDocumentV1; readonly contentDigest: string }> =>
   readVerifiedJsonArtifact({
     ...input,

@@ -1,12 +1,13 @@
-// 处置域页内共用件：能力三态动作门控、字段卡、版本引用行、校验结果、风险状态、
-// 追溯链与业务事件时间线。动作能力位取该动作对应 branch 在 contract-mirror 的映射
+// 处置域页内共用件：动作三态门控、字段卡、版本引用行、校验结果、风险状态、
+// 追溯链与业务事件时间线。所需动作取该动作对应 branch 在 contract-mirror 的映射
 // （PAGE-GUIDE §4）；风险等级文案与配色取自矩阵版本 fixture，颜色不作唯一信息载体。
 
 import type { ReactNode } from 'react';
-import { capabilityStateFor } from '../../app/capabilities';
+import { actionStateFor } from '../../app/actions';
 import {
-  BRANCH_CAPABILITY,
+  actionsForBranch,
   versionedRef,
+  type Action,
   type ModuleBranch,
 } from '../../app/contract-mirror';
 import { matrixLevel } from '../../content/assessment';
@@ -19,20 +20,20 @@ import {
   type VersionRef,
 } from '../../content/response';
 
-/** 动作级能力门控：allowed 可点；denied 置灰并说明所需能力；unknown 显示权限检查中。 */
+/** 动作级门控：allowed 可点；denied 置灰并说明所需动作；unknown 显示权限检查中。 */
 export function GatedAction({
   label,
   branch,
-  capabilities,
+  actions,
   href,
 }: {
   readonly label: string;
   readonly branch: ModuleBranch;
-  readonly capabilities: ReadonlySet<string> | null;
+  readonly actions: ReadonlySet<Action> | null;
   readonly href?: string;
 }) {
-  const required = BRANCH_CAPABILITY[branch];
-  const state = capabilityStateFor(required, capabilities);
+  const required = actionsForBranch(branch);
+  const state = actionStateFor(required, actions);
   if (state === 'unknown') {
     return (
       <button type="button" className="rs-btn" disabled>
@@ -44,7 +45,7 @@ export function GatedAction({
     return (
       <button type="button" className="rs-btn" disabled aria-disabled="true">
         {label}
-        <span className="visually-hidden">需要能力 {required}</span>
+        <span className="visually-hidden">需要动作 {required.join('、')}</span>
       </button>
     );
   }

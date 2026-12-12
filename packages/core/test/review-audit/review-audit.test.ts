@@ -25,17 +25,20 @@ import {
 const timestamp = "2030-01-01T00:00:00.000Z";
 
 const authorization = {
-  schemaVersion: "1" as const,
+  schemaVersion: "2" as const,
   authorizationContextRef: {
     kind: "authorization-context" as const,
     reference: { entityId: "authorization-1", versionId: "1" },
   },
   actorId: "actor-1",
   projectId: "project-1",
-  grantedCapabilities: [
-    "review-audit.request" as const,
-    "review-audit.decide" as const,
-    "review-audit.read" as const,
+  grantedActions: [
+    "submit-rule-and-knowledge-revision" as const,
+    "accept-identification-results" as const,
+    "accept-or-revise-scoring" as const,
+    "adopt-and-close-response" as const,
+    "approve-calibration" as const,
+    "read-audit-and-trace" as const,
   ],
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
@@ -250,7 +253,7 @@ describe("C35 统一复核详情与活动读取契约", () => {
   const identificationTaskRef = taskRefFor(identificationRequest, "id");
   const readAuthorization = {
     ...authorization,
-    grantedCapabilities: ["review-audit.read" as const],
+    grantedActions: ["read-audit-and-trace" as const],
   };
   const readQueryBase = {
     queryId: "query-1",
@@ -410,11 +413,11 @@ describe("C35 统一复核详情与活动读取契约", () => {
     ).toBe(false);
   });
 
-  it("窄读必须携带 review-audit.read 能力，缺权信封一律失败", () => {
+  it("窄读必须携带读审计与追溯动作，缺权信封一律失败", () => {
     expect(
       ReviewAuditReadQueryV1Schema.safeParse({
         ...readQueryBase,
-        authorization: { ...readAuthorization, grantedCapabilities: ["review-audit.decide"] },
+        authorization: { ...readAuthorization, grantedActions: ["accept-identification-results"] },
         kind: "activities",
         payload: {},
       }).success,

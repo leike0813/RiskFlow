@@ -60,16 +60,11 @@ const contractRef = (
   return { kind, reference: ref(entityId) };
 };
 const authorization = {
-  schemaVersion: "1" as const,
+  schemaVersion: "2" as const,
   authorizationContextRef: { kind: "authorization-context" as const, reference: ref("auth-1") },
   actorId: "actor-1",
   projectId: "project-1",
-  grantedCapabilities: [
-    "agent-task.start" as const,
-    "agent-task.resume" as const,
-    "agent-task.cancel" as const,
-    "agent-task.confirm" as const,
-  ],
+  grantedActions: ["manage-assistant-task" as const, "confirm-assistant-command" as const],
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: ref("access-policy"),
@@ -696,7 +691,7 @@ describe("agent runtime core", () => {
 describe("C35 Agent 任务只读投影契约", () => {
   const readAuthorization = {
     ...authorization,
-    grantedCapabilities: ["agent-task.read" as const],
+    grantedActions: ["read-project-business-facts" as const],
   };
   const readQueryBase = {
     queryId: "query-1",
@@ -855,7 +850,7 @@ describe("C35 Agent 任务只读投影契约", () => {
     ).toBe(false);
   });
 
-  it("窄读分支只读不改写动作语义：缺 agent-task.read 的信封失败关闭", () => {
+  it("窄读分支只读不改写动作语义：缺读工程业务事实动作的信封失败关闭", () => {
     expect(
       AgentTaskReadQueryV1Schema.safeParse({
         ...readQueryBase,
@@ -866,7 +861,7 @@ describe("C35 Agent 任务只读投影契约", () => {
     expect(
       AgentTaskReadQueryV1Schema.safeParse({
         ...readQueryBase,
-        authorization: { ...readAuthorization, grantedCapabilities: ["agent-task.start"] },
+        authorization: { ...readAuthorization, grantedActions: ["manage-assistant-task"] },
         kind: "detail",
         payload: { agentTaskRef: prepared.taskRef },
       }).success,

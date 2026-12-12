@@ -13,7 +13,7 @@ import { clearTimeout, setTimeout } from "node:timers";
 import { PersistedDeploymentRetrievalDatasetSchema } from "../../../packages/adapters/dist/deployment/index.js";
 import { VersionReferenceSchema } from "../../../packages/contracts/dist/index.js";
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   RetrievalPriorityPoolV1Schema,
 } from "../../../packages/contracts/dist/ports/index.js";
 import { MaterialAccessDecisionV1Schema } from "../../../packages/core/dist/access/index.js";
@@ -41,9 +41,9 @@ import {
   retrievalQueryEmbeddingText,
 } from "../../../packages/core/dist/retrieval/index.js";
 
-const REQUIRED_CAPABILITY_V1 = "knowledge-modeling.retrieve";
+const REQUIRED_ACTION_V1 = "start-identification";
 const SYSTEM_NAMESPACE_V1 = "riskflow-system";
-const PUBLIC_MATERIAL_CAPABILITIES_V1 = ["material-library.read", "material-library.maintain"];
+const PUBLIC_MATERIAL_ACTIONS_V1 = ["read-source-content-and-originals", "manage-system"];
 const MAX_MATERIAL_ACCESS_DECISIONS_V1 = 256;
 const PASSED_DETAIL_CODE_V1 = "acceptance-gates-passed";
 
@@ -643,7 +643,7 @@ export const createDeploymentBuildQualityGateV1 = (options) => {
           authorizationContextRef: generation.authorizationContextRef,
           projectId,
           actorId: generation.createdBy,
-          requiredCapability: REQUIRED_CAPABILITY_V1,
+          requiredActions: [REQUIRED_ACTION_V1],
           requestedSpatialScopeRefs: [],
           requestedSourceVersionRefs: [],
           requestedAt: new Date().toISOString(),
@@ -653,8 +653,8 @@ export const createDeploymentBuildQualityGateV1 = (options) => {
       }
       const authorization = decision?.context;
       if (authorization === undefined) fail("authorization-context-missing");
-      if (!authorization.grantedCapabilities.includes(REQUIRED_CAPABILITY_V1)) {
-        fail("authorization-capability-missing");
+      if (!authorization.grantedActions.includes(REQUIRED_ACTION_V1)) {
+        fail("authorization-action-missing");
       }
       if (authorizationScopeDigest(authorization) !== generation.authorizationScopeDigest) {
         fail("authorization-scope-digest-mismatch");
@@ -676,7 +676,7 @@ export const createDeploymentBuildQualityGateV1 = (options) => {
         projectId,
         actorId: generation.createdBy,
         authorization,
-        requiredCapability: REQUIRED_CAPABILITY_V1,
+        requiredAction: REQUIRED_ACTION_V1,
         modelDeploymentRef: policy.modelDeploymentRef,
         budgetPolicyRef,
         deadlineAt: new Date(
@@ -807,7 +807,7 @@ export const createDeploymentBuildQualityGateV1 = (options) => {
     let generationRefs;
     let manifests;
     try {
-      authorization = AuthorizationContextV1Schema.parse(raw.authorization);
+      authorization = AuthorizationContextV2Schema.parse(raw.authorization);
       materialAccessDecisions = raw.materialAccessDecisions.map((decision) =>
         MaterialAccessDecisionV1Schema.parse(decision),
       );
@@ -888,12 +888,12 @@ export const createDeploymentBuildQualityGateV1 = (options) => {
     const publicMaterialIds = context.dataset.sources
       .filter((source) => source.kind === "published-material")
       .map((source) => source.materialId);
-    let requiredCapability = REQUIRED_CAPABILITY_V1;
+    let requiredAction = REQUIRED_ACTION_V1;
     if (context.dataset.ownerScope.kind === "system" && publicMaterialIds.length > 0) {
       const rootDecision = materialAccessDecisions.find(
         (decision) =>
-          PUBLIC_MATERIAL_CAPABILITIES_V1.includes(decision.capability) &&
-          authorization.grantedCapabilities.includes(decision.capability) &&
+          PUBLIC_MATERIAL_ACTIONS_V1.includes(decision.action) &&
+          authorization.grantedActions.includes(decision.action) &&
           decision.context.actorId === authorization.actorId &&
           decision.context.projectId === authorization.projectId &&
           sameJson(
@@ -904,8 +904,8 @@ export const createDeploymentBuildQualityGateV1 = (options) => {
           publicMaterialIds.every((materialId) => decision.materialIds.includes(materialId)),
       );
       if (rootDecision === undefined) fail("benchmark-material-decision-mismatch");
-      requiredCapability = rootDecision.capability;
-    } else if (!authorization.grantedCapabilities.includes(requiredCapability)) {
+      requiredAction = rootDecision.action;
+    } else if (!authorization.grantedActions.includes(requiredAction)) {
       fail("benchmark-authorization-mismatch");
     }
 
@@ -917,7 +917,7 @@ export const createDeploymentBuildQualityGateV1 = (options) => {
       authorization,
       materialAccessDecisions,
       parentArtifactRefs: raw.parentArtifactRefs,
-      requiredCapability,
+      requiredAction,
       collectionName: context.collectionName,
       memberByPointId,
       visiblePointIds,
@@ -937,7 +937,7 @@ export const createDeploymentBuildQualityGateV1 = (options) => {
       authorization,
       materialAccessDecisions,
       parentArtifactRefs,
-      requiredCapability,
+      requiredAction,
       memberByPointId,
       visiblePointIds,
       visibleMembersDigest,
@@ -1056,7 +1056,7 @@ export const createDeploymentBuildQualityGateV1 = (options) => {
         projectId: authorization.projectId,
         actorId: authorization.actorId,
         authorization,
-        requiredCapability,
+        requiredAction,
         modelDeploymentRef: policy.modelDeploymentRef,
         budgetPolicyRef:
           dataset.ownerScope.kind === "system" ? shared.budgetPolicyRef : budgetPolicyRef,

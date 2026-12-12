@@ -42,8 +42,8 @@ import type {
 import type { ModelGatewayPortV1 } from "@riskflow/core/model";
 import {
   ContentArtifactRefV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
-  type AuthorizationContextV1,
+  MODULE_BRANCH_ACTION_V1,
+  type AuthorizationContextV2,
   type CommandCausalRefV1,
   type EngineeringDataQueryV1,
   type EngineeringDataReadResultV1,
@@ -52,6 +52,7 @@ import {
   type SourceVersionRefV1,
   type SpatialScopeRefV1,
 } from "@riskflow/contracts/ports";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import type { VersionReference } from "@riskflow/contracts/common";
 
 import {
@@ -76,7 +77,7 @@ export interface IdentificationKnowledgeDeclaredScopeV1 {
 
 /**
  * C06 认可的受信调用来源：请求作用域的 `human-session`，或携带 C06 已签发父上下文与同一
- * 真实运行或受限发布命令因果的 `system` 调用。组合根不接受自造的 `AuthorizationContextV1`。
+ * 真实运行或受限发布命令因果的 `system` 调用。组合根不接受自造的 `AuthorizationContextV2`。
  */
 export type IdentificationKnowledgeAuthorizationSourceV1 = (
   | { readonly kind: "human-session"; readonly sessionToken: string }
@@ -84,7 +85,7 @@ export type IdentificationKnowledgeAuthorizationSourceV1 = (
       readonly kind: "system";
       readonly systemActorId: string;
       readonly reasonCode: string;
-      readonly parentContext: AuthorizationContextV1;
+      readonly parentContext: AuthorizationContextV2;
       readonly causalRunRef: {
         readonly kind: "workflow-run";
         readonly reference: VersionReference;
@@ -95,7 +96,7 @@ export type IdentificationKnowledgeAuthorizationSourceV1 = (
       readonly kind: "system";
       readonly systemActorId: string;
       readonly reasonCode: string;
-      readonly parentContext: AuthorizationContextV1;
+      readonly parentContext: AuthorizationContextV2;
       readonly causalRunRef?: never;
       readonly causalCommandRef: CommandCausalRefV1;
     }
@@ -187,7 +188,10 @@ const declaredScopeOrEmpty = <T>(
   declared: readonly T[] | undefined,
 ): T[] => [...(requested ?? declared ?? [])];
 
-const authorizationDenial = (stage: string, capability: string): AccessServiceError =>
+const authorizationDenial = (
+  stage: string,
+  requiredActions: readonly ActionV1[],
+): AccessServiceError =>
   new AccessServiceError(
     AccessErrorV1Schema.parse({
       code: "AUTHORIZATION_DENIED",
@@ -199,7 +203,7 @@ const authorizationDenial = (stage: string, capability: string): AccessServiceEr
         reference: { entityId: "identification-knowledge-authorization", versionId: "v1" },
       },
       contextRefs: [],
-      requiredCapability: capability,
+      requiredActions: [...requiredActions],
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
     }),
   );
@@ -239,7 +243,7 @@ export const createPostgresIdentificationKnowledgeComposition = (
   /** 只为 exact branch 签发内部控制台上下文；任何缺失或绑定不符都关闭失败。 */
   const authorize = async (
     request: IdentificationKnowledgeAuthorizationRequestV1,
-  ): Promise<AuthorizationContextV1> => {
+  ): Promise<AuthorizationContextV2> => {
     const source = await options.resolveAuthorizationSource(request);
     const shared = {
       invocationId: request.invocationId,
@@ -271,7 +275,7 @@ export const createPostgresIdentificationKnowledgeComposition = (
               ? { causalCommandRef: source.causalCommandRef }
               : { causalRunRef: source.causalRunRef }),
           };
-    const capability = MODULE_BRANCH_CAPABILITY_V1[request.branch];
+    const requiredActions = MODULE_BRANCH_ACTION_V1[request.branch];
     const decision = await options.access.authorize(authorizationRequest);
     const context = decision.context;
     const boundTaskRef =
@@ -281,14 +285,14 @@ export const createPostgresIdentificationKnowledgeComposition = (
     if (
       context.actorId !== request.actorId ||
       context.projectId !== request.projectId ||
-      context.grantedCapabilities.length !== 1 ||
-      !context.grantedCapabilities.includes(capability) ||
+      context.grantedActions.length !== requiredActions.length ||
+      !requiredActions.every((action) => context.grantedActions.includes(action)) ||
       (request.taskRef !== undefined &&
         boundTaskRef?.reference.entityId !== request.taskRef.reference.entityId)
     ) {
       throw authorizationDenial(
         `identification-knowledge.authorization.${request.branch}`,
-        capability,
+        requiredActions,
       );
     }
     return context;
@@ -411,7 +415,7 @@ export const createPostgresIdentificationKnowledgeComposition = (
           actorId: task.envelope.actorId,
           issuedAt: task.envelope.createdAt,
           authorization: task.envelope.authorization,
-          requiredCapability: task.envelope.authorization.grantedCapabilities[0],
+          requiredAction: task.envelope.authorization.grantedActions[0],
           artifactId: `${actionId}:${purposeCode}`,
           artifactKind: "content",
           purposeCode,

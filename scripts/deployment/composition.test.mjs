@@ -1,7 +1,10 @@
 import { TextEncoder } from "node:util";
 
 import { describe, expect, it, vi } from "vitest";
-import { AgentTaskTypeV1Schema } from "../../packages/contracts/dist/ports/index.js";
+import {
+  AgentTaskTypeV1Schema,
+  MODULE_BRANCH_ACTION_V1,
+} from "../../packages/contracts/dist/ports/index.js";
 
 import {
   createDeploymentAcceptanceRoutesV1,
@@ -197,14 +200,11 @@ describe("冻结运行事实来源（合成领域读取）", () => {
           }),
         },
       }),
+      // 授权按分支声明动作签发：与生产适配器「actions 必须与分支声明完全一致」的口径一致。
       authorize: async (request) => ({
         ...task.envelope.authorization,
         sourceAccessGrantRefs: request.requestedSourceAccessGrantRefs ?? [],
-        grantedCapabilities: [
-          request.branch === "agent-task.start-task"
-            ? "agent-task.start"
-            : "knowledge-modeling.read",
-        ],
+        grantedActions: [...MODULE_BRANCH_ACTION_V1[request.branch]],
       }),
     };
     const runtime = createDeploymentIdentificationRuleFactsV1(options);
@@ -907,17 +907,11 @@ const governedInputFixture = () => {
       },
     },
     authorize: async ({ branch, invocationId }) => ({
-      schemaVersion: "1",
+      schemaVersion: "2",
       authorizationContextRef: ref("authorization-context", invocationId),
       actorId: input.actorId,
       projectId,
-      grantedCapabilities: [
-        branch === "knowledge-modeling.hybrid-evidence"
-          ? "knowledge-modeling.retrieve"
-          : branch === "engineering-data.context-read"
-            ? "engineering-data.read"
-            : "knowledge-modeling.read",
-      ],
+      grantedActions: [...MODULE_BRANCH_ACTION_V1[branch]],
       spatialScopeRefs: scopes,
       sourceAccessGrantRefs: [],
       authorizationPolicyRef: reference("policy", "1"),
@@ -1412,9 +1406,10 @@ const acceptanceReadInput = (overrides = {}) => ({
     reference: reference("acceptance-route-set:project-a:plan", "route-version-1"),
   },
   authorization: {
+    schemaVersion: "2",
     projectId: "project-a",
     actorId: "actor-a",
-    grantedCapabilities: ["risk-identification.read"],
+    grantedActions: ["read-project-business-facts"],
     spatialScopeRefs: [],
   },
   ...overrides,
@@ -1545,7 +1540,7 @@ describe("生产组合根装配契约", () => {
     expect(calls.map(([kind]) => kind)).toEqual(["authorize", "result"]);
     expect(opened[0].artifactRef).toEqual({ kind: "content-artifact", reference: artifactRef });
     expect(opened[0].purposeCode).toBe("identification-acceptance-route-set");
-    expect(opened[0].requiredCapability).toBe("risk-identification.read");
+    expect(opened[0].requiredAction).toBe("read-project-business-facts");
   });
 
   it("按工程冻结的策略集、模型和提示引用解析 C22 生成策略", async () => {

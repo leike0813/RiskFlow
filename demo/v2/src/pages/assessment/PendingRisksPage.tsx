@@ -1,7 +1,7 @@
 // P-RA-01 待评估风险（A 列表骨架）。
 // 骨架：A 列表（上下文副标题 + 筛选栏 + 独立主操作区 + 表格）。
-// 数据 branch：risk-assessment.initial；页面级能力位：risk-assessment.read（框架层门控）。
-// 动作级：「启动评估」需 risk-assessment.prepare（branch risk-assessment.initial 映射）。
+// 数据 branch：risk-assessment.initial；页面级所需动作：read-project-business-facts（框架层门控）。
+// 动作级：「启动评估」需 start-assessment（branch risk-assessment.initial 映射）。
 // 七态：非 ready 态统一由 PageFrame 承载；empty 态说明「当前没有待评估的风险记录」。
 
 import { useState } from 'react';
@@ -65,8 +65,8 @@ export function PendingRisksPage({ input }: { readonly input: RouteRenderInput }
             </div>
             <div className="ra-actions">
               <CapabilityAction
-                capabilities={input.capabilities}
-                capability="risk-assessment.prepare"
+                actions={input.actions}
+                requiredActions={['start-assessment']}
                 href={LINKS.assessmentStart}
               >
                 启动评估

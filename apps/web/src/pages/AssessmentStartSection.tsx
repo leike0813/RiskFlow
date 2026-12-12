@@ -1454,9 +1454,9 @@ export default function AssessmentStartSection() {
               label="启动评估"
               availability={availabilityFromBusiness(
                 availability === "allowed" && runnable ? "allowed" : "business-unavailable",
-                { kind: "business", capability: "workflow.start" },
+                { kind: "business", actions: ["start-assessment"] },
               )}
-              requiredPermission={{ kind: "business", capability: "workflow.start" }}
+              requiredPermission={{ kind: "business", actions: ["start-assessment"] }}
               scope={scopeGuard}
               intentRevision={identity}
               createPlan={() => {

@@ -9,9 +9,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sql } from "kysely";
 
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   type AuthorizationContextRefV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type RunSubscriptionRequestV1,
 } from "@riskflow/contracts/ports";
 import {
@@ -61,12 +61,12 @@ const ABSENT_SOURCE = contextRef("authorization-c37-absent-source");
 const CROSS_PROJECT_SOURCE = contextRef("authorization-c37-cross-project-source");
 const NARROW_REF = contextRef("authorization-c37-narrow");
 
-const SUBSCRIBER_CONTEXT = AuthorizationContextV1Schema.parse({
-  schemaVersion: "1",
+const SUBSCRIBER_CONTEXT = AuthorizationContextV2Schema.parse({
+  schemaVersion: "2",
   authorizationContextRef: SUBSCRIBER_REF,
   actorId: ACTOR_ID,
   projectId: PROJECT_ID,
-  grantedCapabilities: ["projection.subscribe"],
+  grantedActions: ["read-project-business-facts"],
   spatialScopeRefs: [SCOPE_REF],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
@@ -87,7 +87,7 @@ const stubError = (code: AccessErrorV1["code"]): AccessServiceError =>
             reference: { entityId: "c37-stub-denial", versionId: "1" },
           },
           contextRefs: [],
-          requiredCapability: "projection.subscribe",
+          requiredActions: ["read-project-business-facts"],
           authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
         }
       : {
@@ -127,7 +127,7 @@ interface StubGrantV1 {
 const SUBSCRIBER_GRANT_V1: StubGrantV1 = { scopes: [SCOPE_ENTITY_ID], versions: [] };
 
 const stubAccess = (input: StubAccessInputV1): PostgresRunEventReaderOptionsV1["access"] => {
-  const decision = (context: AuthorizationContextV1): AuthorizationDecisionV1 => ({
+  const decision = (context: AuthorizationContextV2): AuthorizationDecisionV1 => ({
     context,
     contextRef: context.authorizationContextRef,
     redacted: input.redacted === true,
@@ -175,12 +175,12 @@ const stubAccess = (input: StubAccessInputV1): PostgresRunEventReaderOptionsV1["
       if (source === undefined || source.projectId !== read.projectId) return undefined;
       const contextId = read.authorizationContextRef.reference.entityId;
       return {
-        context: AuthorizationContextV1Schema.parse({
-          schemaVersion: "1",
+        context: AuthorizationContextV2Schema.parse({
+          schemaVersion: "2",
           authorizationContextRef: read.authorizationContextRef,
           actorId: ACTOR_ID,
           projectId: source.projectId,
-          grantedCapabilities: ["projection.subscribe"],
+          grantedActions: ["read-project-business-facts"],
           spatialScopeRefs: source.spatialScopeRefs.map((entityId) => ({
             kind: "spatial-scope",
             reference: { entityId, versionId: "1" },
@@ -244,12 +244,12 @@ const narrowAuthorizer = (
       issued += 1;
       return {
         queryId: "query-c37-narrow-" + issued,
-        authorization: AuthorizationContextV1Schema.parse({
-          schemaVersion: "1",
+        authorization: AuthorizationContextV2Schema.parse({
+          schemaVersion: "2",
           authorizationContextRef: contextRef(contextId),
           actorId: input?.actorId ?? ACTOR_ID,
           projectId: PROJECT_ID,
-          grantedCapabilities: ["projection.subscribe"],
+          grantedActions: ["read-project-business-facts"],
           spatialScopeRefs: request.spatialScopeRefs,
           sourceAccessGrantRefs: request.sourceVersionRefs.map((ref) => ({
             kind: "source-access-grant",
@@ -270,7 +270,7 @@ const subscribeRequest = (
     readonly runId?: string;
     readonly runVersionId?: string;
     readonly actorId?: string;
-    readonly context?: AuthorizationContextV1;
+    readonly context?: AuthorizationContextV2;
   } = {},
 ): RunSubscriptionRequestV1 =>
   ({
@@ -604,14 +604,14 @@ describe("C37 D-21 runEvents 读取", () => {
     ).toEqual({ code: "TRANSIENT_FAILURE", retryable: true });
   });
 
-  pgIt("订阅者主体不符时无权失败；能力不符在请求契约层即被拒绝", async () => {
-    const foreignActor = AuthorizationContextV1Schema.parse({
+  pgIt("订阅者主体不符时无权失败；动作不符在请求契约层即被拒绝", async () => {
+    const foreignActor = AuthorizationContextV2Schema.parse({
       ...SUBSCRIBER_CONTEXT,
       actorId: "actor-c37-other",
     });
-    const wrongCapability = AuthorizationContextV1Schema.parse({
+    const wrongAction = AuthorizationContextV2Schema.parse({
       ...SUBSCRIBER_CONTEXT,
-      grantedCapabilities: ["projection.query"],
+      grantedActions: ["export-report"],
     });
     expect(
       await failureOf(
@@ -620,10 +620,7 @@ describe("C37 D-21 runEvents 读取", () => {
       ),
     ).toEqual({ code: "AUTHORIZATION_DENIED", retryable: false });
     expect(
-      await failureOf(
-        readerFor({ sources: SOURCES }),
-        subscribeRequest({ context: wrongCapability }),
-      ),
+      await failureOf(readerFor({ sources: SOURCES }), subscribeRequest({ context: wrongAction })),
     ).toEqual({ code: "UNSUPPORTED_CONTRACT", retryable: false });
   });
 

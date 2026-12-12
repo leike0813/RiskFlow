@@ -5,9 +5,9 @@ import { describe, expect, it } from "vitest";
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
   ModuleErrorV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   type AgentTaskRefV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type KnowledgeRetrievalQueryV1,
   type ContentArtifactRefV1,
 } from "@riskflow/contracts/ports";
@@ -113,13 +113,13 @@ const inputSnapshot = (overrides: Record<string, unknown> = {}) =>
     ...overrides,
   });
 
-const authorization = (overrides: Partial<AuthorizationContextV1> = {}): AuthorizationContextV1 =>
+const authorization = (overrides: Partial<AuthorizationContextV2> = {}): AuthorizationContextV2 =>
   ({
-    schemaVersion: "1",
+    schemaVersion: "2",
     authorizationContextRef,
     actorId: ACTOR,
     projectId: PROJECT,
-    grantedCapabilities: ["knowledge-modeling.retrieve"],
+    grantedActions: ["start-identification", "assemble-applicable-rule-set"],
     spatialScopeRefs: [{ kind: "spatial-scope", reference: versionRef("spatial-scope") }],
     sourceAccessGrantRefs: [
       { kind: "source-access-grant", reference: versionRef("source-access-grant") },
@@ -129,7 +129,7 @@ const authorization = (overrides: Partial<AuthorizationContextV1> = {}): Authori
     invocation: { kind: "system", systemActorId: ACTOR, reasonCode: "c21-test" },
     causalRunRef: { kind: "workflow-run", reference: versionRef("workflow-run") },
     ...overrides,
-  }) as AuthorizationContextV1;
+  }) as AuthorizationContextV2;
 
 const processModelPackage = (overrides: Record<string, unknown> = {}) => ({
   schemaVersion: "1",
@@ -540,7 +540,7 @@ const taskSnapshot = (
       authorizationContextRef: taskAuthorization.authorizationContextRef,
       projectId: PROJECT,
       actorId: ACTOR,
-      grantedCapabilities: ["knowledge-modeling.retrieve"],
+      grantedActions: ["start-identification", "assemble-applicable-rule-set"],
       spatialScopeRefs: [{ kind: "spatial-scope", reference: versionRef("spatial-scope") }],
       sourceAccessGrantRefs: taskAuthorization.sourceAccessGrantRefs,
       authorizationPolicyRef: versionRef("access-policy"),
@@ -598,7 +598,7 @@ interface HarnessOverrides {
   readonly issueReadContext?: IdentificationContextAuthorizationPortV1["issueReadContext"];
   readonly verifyCurrent?: (input: {
     readonly requestedSourceVersionRefs: readonly { readonly reference: VersionReference }[];
-  }) => Promise<AuthorizationContextV1 | undefined>;
+  }) => Promise<AuthorizationContextV2 | undefined>;
   readonly packages?: Readonly<Record<string, Record<string, unknown>>>;
   readonly payload?: Record<string, unknown>;
   readonly supplementPayload?: Record<string, unknown>;
@@ -758,7 +758,7 @@ const makeHarness = (overrides: HarnessOverrides = {}) => {
     ) {
       return await (overrides.issueReadContext?.(input) ??
         Promise.resolve(
-          authorization({ grantedCapabilities: [MODULE_BRANCH_CAPABILITY_V1[input.branch]] }),
+          authorization({ grantedActions: [...MODULE_BRANCH_ACTION_V1[input.branch]] }),
         ));
     },
     async verifyCurrent(input: {
@@ -1308,7 +1308,7 @@ describe("C21 relationship-context and retrieval review", () => {
     const harness = makeHarness({
       issueReadContext: async (input) => {
         issuedInvocationId = input.invocationId;
-        return authorization({ grantedCapabilities: [MODULE_BRANCH_CAPABILITY_V1[input.branch]] });
+        return authorization({ grantedActions: [...MODULE_BRANCH_ACTION_V1[input.branch]] });
       },
       inputReader: {
         async readExact(input: { queryId: string; workItemRef: typeof workItemRef }) {
@@ -2342,7 +2342,7 @@ describe("C21 relationship-context and retrieval review", () => {
     const harness = makeHarness({
       issueReadContext: async (input) => {
         issued.push(input);
-        return authorization({ grantedCapabilities: [MODULE_BRANCH_CAPABILITY_V1[input.branch]] });
+        return authorization({ grantedActions: [...MODULE_BRANCH_ACTION_V1[input.branch]] });
       },
     });
     const prepared = await harness.service.prepareReview({

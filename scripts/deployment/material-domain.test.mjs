@@ -86,7 +86,10 @@ import {
   resolveIdentificationInputSnapshot,
 } from "../../packages/core/dist/identification/graph/index.js";
 import { RuleCompilationCommandV1Schema } from "../../packages/contracts/dist/project-rules/index.js";
-import { StartWorkflowRunCommandV1Schema } from "../../packages/contracts/dist/ports/index.js";
+import {
+  StartWorkflowRunCommandV1Schema,
+  MODULE_BRANCH_ACTION_V1,
+} from "../../packages/contracts/dist/ports/index.js";
 import { DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1 } from "../../packages/adapters/dist/engineering-data/document-conversion/index.js";
 
 const ref = (entityId, versionId = "1") => ({ entityId, versionId });
@@ -560,7 +563,7 @@ describe("工程规则正式部署组合", () => {
       f.materialAccess.authorizeMaterialBusinessAction({
         principal,
         ownerScope: { kind: "system" },
-        capability: "material-library.maintain",
+        action: "manage-system",
         materialIds: [source.materialId],
         requestedArtifactRefs: [qualityRef],
         invocationId: `${id}:quality-read`,
@@ -570,7 +573,7 @@ describe("工程规则正式部署组合", () => {
       f.materialAccess.authorizeMaterialBusinessAction({
         principal: { actorId: f.world.freezerId },
         ownerScope: { kind: "system" },
-        capability: "material-library.read",
+        action: "read-source-content-and-originals",
         materialIds: [source.materialId],
         requestedArtifactRefs: [qualityRef],
         invocationId: `${id}:quality-public-denied`,
@@ -580,7 +583,7 @@ describe("工程规则正式部署组合", () => {
       f.materialAccess.authorizeMaterialBusinessAction({
         principal,
         ownerScope: { kind: "system" },
-        capability: "material-library.maintain",
+        action: "manage-system",
         materialIds: [id],
         requestedArtifactRefs: [qualityRef],
         invocationId: `${id}:quality-foreign-denied`,
@@ -922,7 +925,7 @@ describe("工程规则正式部署组合", () => {
           actorId: f.world.freezerId,
           projectId: f.world.projectId,
           invocationId: `${id}:freeze-authorization`,
-          capability: "knowledge-modeling.retrieve",
+          actions: [...MODULE_BRANCH_ACTION_V1["knowledge-modeling.hybrid-evidence"]],
           branch: "knowledge-modeling.hybrid-evidence",
           requestedSpatialScopeRefs: [],
           requestedSourceVersionRefs: [],
@@ -2121,7 +2124,7 @@ describe("工程规则正式部署组合", () => {
       actorId: authorization.actorId,
       requestedAt: "2030-01-01T00:00:06.000Z",
       authorization,
-      requiredCapability: "knowledge-modeling.read",
+      requiredAction: "read-project-business-facts",
       artifactRef: revision.clauseInventoryArtifactRef,
       purposeCode: "knowledge-modeling.project-rule-clause-inventory",
     });
@@ -2766,7 +2769,7 @@ describe("工程规则正式部署组合", () => {
               (
                 await f.materialAccess.authorizeBusinessAction({
                   ...request,
-                  capability: "agent-task.start",
+                  actions: [...MODULE_BRANCH_ACTION_V1["agent-task.start-task"]],
                   requestedSourceVersionRefs: [],
                 })
               ).context,
@@ -3110,7 +3113,7 @@ describe("工程规则正式部署组合", () => {
         actorId: firstFactTask.envelope.actorId,
         requestedAt: tick(),
         authorization: firstFactTask.envelope.authorization,
-        requiredCapability: firstFactTask.envelope.authorization.grantedCapabilities[0],
+        requiredAction: firstFactTask.envelope.authorization.grantedActions[0],
         artifactRef: firstFactTask.envelope.frozenInputRef,
         purposeCode: "knowledge-modeling.rule-fact-manifest",
       });
@@ -3510,7 +3513,7 @@ describe("工程规则正式部署组合", () => {
           f.materialAccess.authorizeMaterialBusinessAction({
             principal: publicPrincipal,
             ownerScope: { kind: "system" },
-            capability: "material-library.read",
+            action: "read-source-content-and-originals",
             materialIds: [sharedOriginal.materialId],
             requestedArtifactRefs: [sourceLink],
             invocationId: "public-reader-source-link",

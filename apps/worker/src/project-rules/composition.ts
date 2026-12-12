@@ -14,7 +14,7 @@ import {
   type CancelAgentTaskCommandV1,
   type CancelAgentTaskResultV1,
   type AgentTaskRefV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContentArtifactRefV1,
   type ModuleBranchV1,
   type StartAgentTaskCommandV1,
@@ -122,13 +122,13 @@ export const createProjectRuleCompilationComposition = (options: {
     actorId: string;
     requestId: string;
     branch: ModuleBranchV1;
-    parent: AuthorizationContextV1;
+    parent: AuthorizationContextV2;
     runRef: WorkflowRunRefV1;
-  }): Promise<AuthorizationContextV1>;
+  }): Promise<AuthorizationContextV2>;
   readHistoricalApplicabilitySnapshot?(input: {
     projectId: string;
     requestId: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     projectRevisionRef: RuleCompilationManifestV1["projectRevisionRef"];
     spatialScopeRef: RuleCompilationManifestV1["selection"]["spatialScopeRefs"][number];
     snapshotRef: RuleCompilationManifestV1["applicabilitySnapshotRef"];
@@ -138,14 +138,14 @@ export const createProjectRuleCompilationComposition = (options: {
     task?: AgentTaskSnapshotV1;
     projectId: string;
     requestId: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     purposeCode: string;
   }): Promise<unknown>;
   putJson(input: {
     value: unknown;
     projectId: string;
     requestId: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     purposeCode: string;
     parentArtifactRefs: ContentArtifactRefV1[];
     issuedAt?: string;
@@ -1431,7 +1431,7 @@ export const createProjectRuleCompilationComposition = (options: {
       projectId: string;
       actorId: string;
       commandId: string;
-      authorization: AuthorizationContextV1;
+      authorization: AuthorizationContextV2;
     },
     runRef: WorkflowRunRefV1,
   ) =>

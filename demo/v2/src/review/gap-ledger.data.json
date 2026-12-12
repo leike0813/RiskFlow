@@ -117,9 +117,9 @@
     {
       "id": "GAP-012",
       "category": "G2",
-      "title": "部分页面的 branch / 能力位标注为常识贴近，待逐页核对",
+      "title": "部分页面的 branch / 动作标注为常识贴近，待逐页核对",
       "basis": "docs/page-manifest.json（P-PJ-02、P-PJ-03、P-PJ-04、P-AG-01、P-AG-02 等）",
-      "preset": "按 53 个 branch 与 29 个能力位词汇表选语义最贴近项；P-OP 设施域页面无业务 branch，标 null。",
+      "preset": "按 84 个 branch 与 27 个动作词汇表选语义最贴近项；P-OP 设施域页面无业务 branch，标 null。",
       "pending": "M4 各域批次对照 packages/contracts 逐页确认标注。",
       "risk": "仅单页标注调整，无结构影响。",
       "pageIds": ["P-PJ-02", "P-PJ-03", "P-PJ-04", "P-AG-01", "P-AG-02"]
@@ -127,11 +127,11 @@
     {
       "id": "GAP-013",
       "category": "G3",
-      "title": "三个 .read 能力位无 branch 授予通路，导航可达性与导航所需能力不一致",
-      "basis": "packages/contracts/src/ports/index.ts:482-535（MODULE_BRANCH_CAPABILITY_V1 中无任何 branch 映射到 risk-identification.read / risk-assessment.read / warning-response.read）；apps/web/src/shell/navigation.ts:34、:44、:54（三项导航的 requiredCapability 恰为这三个能力位）",
-      "preset": "v2 严格按策略镜像照实渲染：风险识别 / 风险评估 / 预警处置三项导航对全部预设角色（含 project-risk-manager）呈现 denied，对应页面默认 forbidden；审阅这些页面的设计经状态矩阵 ?state= 强制注入（强制态优先于门控）。不手写「读能力由同模块其他能力隐含」之类的修补逻辑。",
-      "pending": "控制面裁决：在 branch 映射中补授予通路（如新增只读 branch），或调整导航 / 路由所需能力位；属契约演进 change。",
-      "risk": "若裁决为补 branch 映射，v2 零改动；若裁决为调整导航所需能力，shell/navigation.ts 与 page-manifest.json 的 capability 同步更新。",
+      "title": "三个业务读面已由动作判权统一授予（原 .read 能力位无 branch 授予通路）",
+      "basis": "packages/contracts/src/ports/index.ts（MODULE_BRANCH_ACTION_V1：各业务读分支统一声明 read-project-business-facts）；apps/web/src/shell/navigation.ts（三项导航按动作判定）；change 02「统一动作判权」删除能力位后，读面授予通路由动作平表直接给出。",
+      "preset": "v2 按动作镜像渲染：风险识别 / 风险评估 / 预警处置三项导航对两个工程角色均呈现 allowed；历史角色名经 projectRolesForPresetRoles 映射到当前工程角色后再推导动作。",
+      "pending": "无：原裁决项已由 change 02 收口；后续 change 若改变读面动作归属，需同步本条依据。",
+      "risk": "若后续 change 改变读面动作归属，v2 导航可达性需随之重算；本条只记录 change 02 之后的契约事实。",
       "pageIds": []
     },
     {
@@ -147,11 +147,11 @@
     {
       "id": "GAP-015",
       "category": "G2",
-      "title": "项目管理四动作在 29 个能力位中无专属位",
-      "basis": "demo/v2/src/app/contract-mirror.data.json（projectManagerAccessActions 与 branchCapability 无交集）；packages/core/src/access/schema.ts:164-204（四项命令定义）；packages/contracts/src/ports/index.ts:482-536（53 branch 无 access 命令通路）",
-      "preset": "P-PJ-03/04 动作级门控暂用 engineering-data.write（最接近的工程管理写能力位）；页面可见动作名严格取 PROJECT_MANAGER_ACCESS_ACTIONS 四项清单。",
-      "pending": "是否新增 access 域能力位（如 access.manage），或将四动作显式归入既有能力位并写入契约。",
-      "risk": "门控粒度偏粗：拥有 engineering-data.write 的角色即显示可点，与真实 access 策略（expectedVersion + 授权上下文）不一致。",
+      "title": "项目管理四命令不在 27 个判权动作内，门控沿用登记动作近似",
+      "basis": "demo/v2/src/app/contract-mirror.data.json（27 个动作与 84 条 branch 中无 access 命令通路）；packages/core/src/access/schema.ts（四项命令定义）；packages/contracts/src/ports/index.ts（MODULE_BRANCH_ACTION_V1 无 access 命令分支）",
+      "preset": "P-PJ-03/04 动作级门控沿用 register-source-and-monitoring（工程管理写的最近动作，与 apps/web 现状一致）；按钮上的动作码仍是 access 模块命令名 create-spatial-scope / revise-spatial-scope / revise-membership / revise-source-access，不在 27 个判权动作内。",
+      "pending": "四命令是否归入 manage-project（动作 24）并在契约中登记对应分支；属 change 03 命令与读面重塑范围。",
+      "risk": "门控粒度偏粗：持有 register-source-and-monitoring 的角色即显示可点，与真实 access 策略（expectedVersion + 授权上下文）不一致。",
       "pageIds": ["P-PJ-03", "P-PJ-04"]
     },
     {
@@ -170,7 +170,7 @@
       "title": "P-PJ-03 的 branch 标注与页面语义不符",
       "basis": "demo/v2/docs/page-manifest.json（P-PJ-03 标为 engineering-data.identification-preparation）；packages/core/src/engineering-data/context-source/schema.ts:436-463（页面语义是上下文修订命令，非识别准备冻结）；packages/contracts/src/ports/index.ts:974-991（identification-preparation 为冻结命令）",
       "preset": "页面按语义实现修订表单与版本列表；branch 标注暂不动，与 GAP-012 合并裁决。",
-      "pending": "53 个 branch 中无「上下文修订」项：新增 branch 或归入既有 engineering-data 写通路。",
+      "pending": "84 个 branch 中无「上下文修订」项：新增 branch 或归入既有工程数据写通路。",
       "risk": "仅单页标注调整；若新增 branch 需同步契约镜像校验。",
       "pageIds": ["P-PJ-03"]
     },
@@ -179,7 +179,7 @@
       "category": "G2",
       "title": "规范标准库/案例库/措施库的 branch 是运行期检索语义而非治理读",
       "basis": "demo/v2/docs/page-manifest.json（P-KM-03/04/08 条目）；packages/contracts/src/ports/index.ts:1337-1366（hybrid-evidence 需 inputSnapshotRef 与 workItemRef、measure-candidates 需 assessmentRecordRef 与 taskRef，均为运行期检索查询）",
-      "preset": "页面按治理读呈现（D 骨架 + 版本列表），能力位沿用 knowledge-modeling.retrieve；branch 归属待裁决（新增治理读 branch 或复用 identification-basis/assessment-basis）。",
+      "preset": "页面按治理读呈现（D 骨架 + 版本列表），页面级所需动作为 read-project-business-facts；manifest 的 branch 仍标运行期检索分支（hybrid-evidence / measure-candidates，其声明动作为 start-identification），归属待裁决（新增治理读 branch 或复用 identification-basis/assessment-basis）。",
       "pending": "三个库的治理读走哪个 branch；GAP-012 逐页核对时合并裁决。",
       "risk": "仅 manifest 标注调整，无结构影响。",
       "pageIds": ["P-KM-03", "P-KM-04", "P-KM-08"]
@@ -407,11 +407,11 @@
     {
       "id": "GAP-041",
       "category": "G2",
-      "title": "系统管理六动作无能力位映射，动作级门控缺身份信号",
-      "basis": "demo/v2/src/app/contract-mirror.data.json（systemAccessActions 与 branchCapability 无交集、roles[system-administrator] 为空数组）；packages/core/src/access/policy.ts:42-49（SYSTEM_ACCESS_ACTIONS_V1）",
-      "preset": "P-OP-01 动作名严格取 SYSTEM_ACCESS_ACTIONS 六项；三态判定为：capabilities 为 null 时 unknown，能力并集为空集（仅 system-administrator）时 allowed，其余角色 denied 并附原因「需系统管理员身份」。不用能力位近似（GAP-015 的项目管理四动作才用 engineering-data.write 近似）。",
-      "pending": "系统管理动作的身份信号是否由会话/角色显式传入页面（而非以空能力集代理）；是否在契约中登记系统管理面的授权通道。",
-      "risk": "以「能力并集为空」代理系统管理员身份是原型期启发式；若将来出现其他空能力角色，门控语义会漂移。",
+      "title": "系统管理七命令无判权动作映射，动作级门控缺身份信号",
+      "basis": "demo/v2/src/app/contract-mirror.data.json（systemAccessActions 与 branchActions 无交集；system-administrator 不映射任何工程角色）；packages/core/src/access/policy.ts（SYSTEM_ACCESS_ACTIONS_V1 与 SYSTEM_GRANT_ACTIONS_V1）",
+      "preset": "P-OP-01 动作名严格取 SYSTEM_ACCESS_ACTIONS 七项；三态判定为：动作集合为 null 时 unknown，动作并集为空集（仅 system-administrator）时 allowed，其余角色 denied 并附原因「需系统管理员身份」。不用判权动作近似（GAP-015 的项目管理四命令才用 register-source-and-monitoring 近似）。",
+      "pending": "系统管理命令的身份信号是否由会话/角色显式传入页面（而非以空动作集代理）；是否把系统管理面归入 manage-system（动作 25）的显式授权通道。",
+      "risk": "以「动作并集为空」代理系统管理员身份是原型期启发式；若将来出现其他空动作角色，门控语义会漂移。",
       "pageIds": ["P-OP-01"]
     },
     {

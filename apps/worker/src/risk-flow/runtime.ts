@@ -15,7 +15,7 @@ import {
   ModuleErrorV1Schema,
   ResumeWorkflowRunCommandV1Schema,
   StartWorkflowRunCommandV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type CancelWorkflowRunCommandV1,
   type ContractReferenceV1,
   type DiagnosticArtifactRefV1,
@@ -93,13 +93,13 @@ import {
 /** C05 授权接缝：按精确调用身份复验当前授权，撤销或范围不符即返回 `undefined`。 */
 export interface RiskFlowGraphAuthorizationPortV1 {
   verifyCurrent(input: {
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly projectId: string;
     readonly actorId: string;
     readonly invocationId: string;
     readonly branch: ModuleBranchV1;
     readonly requestedAt: string;
-  }): Promise<AuthorizationContextV1 | undefined>;
+  }): Promise<AuthorizationContextV2 | undefined>;
 }
 
 /** 运行时失败：只携带稳定 C30 错误与（可选的）重试时刻。 */
@@ -155,7 +155,7 @@ export interface RiskFlowRunOutcomeV1 {
 export interface RiskFlowStartCommandV1 {
   readonly projectId: string;
   readonly actorId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly commandId: string;
   readonly idempotencyKey: string;
   readonly issuedAt: string;
@@ -181,7 +181,7 @@ export interface RiskFlowStartCommandV1 {
 export interface RiskFlowResumeCommandV1 {
   readonly projectId: string;
   readonly actorId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly commandId: string;
   readonly idempotencyKey: string;
   readonly issuedAt: string;
@@ -196,7 +196,7 @@ export interface RiskFlowResumeCommandV1 {
 export interface RiskFlowCancelCommandV1 {
   readonly projectId: string;
   readonly actorId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly commandId: string;
   readonly idempotencyKey: string;
   readonly issuedAt: string;
@@ -225,7 +225,7 @@ export interface RiskFlowGraphRuntimeOptionsV1 {
       readonly actorId: string;
       readonly requestId: string;
       readonly requestedAt: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
       readonly preparationSnapshotRef: IdentificationPreparationSnapshotRefV1;
       readonly spatialScopeRefs: readonly SpatialScopeRefV1[];
       readonly sourceVersionRefs: readonly ContractReferenceV1[];
@@ -249,7 +249,7 @@ export interface RiskFlowGraphRuntimeV1 {
   applyIdentificationPreparation(input: {
     readonly projectId: string;
     readonly actorId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly commandId: string;
     /** `authorization` 实际签发时的分支：事件驱动的恢复推进同样按它复验。 */
     readonly authorizationBranch: ModuleBranchV1;
@@ -265,7 +265,7 @@ export interface RiskFlowGraphRuntimeV1 {
   applyAcceptedRisk(input: {
     readonly projectId: string;
     readonly actorId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly commandId: string;
     /** `authorization` 实际签发时的分支：事件驱动的恢复推进同样按它复验。 */
     readonly authorizationBranch: ModuleBranchV1;
@@ -383,7 +383,7 @@ const sameReference = (
  */
 const humanDecisionGateFor = (input: {
   readonly command: RiskFlowStartCommandV1;
-  readonly authorized: AuthorizationContextV1;
+  readonly authorized: AuthorizationContextV2;
   readonly occurredAt: string;
 }): RiskFlowGraphRunContextV1["humanDecisionGate"] => {
   if (input.command.waitForDecision !== true) return undefined;
@@ -621,7 +621,7 @@ const businessAheadIsProvable = (input: {
 /** C30 稳定错误 → 公共 `ModuleErrorV1`：只披露稳定码、阶段与诊断引用，不含正文（design D-07）。 */
 const moduleErrorFor = (input: {
   readonly error: WorkflowGraphErrorV1;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly runRef: WorkflowRunRefV1;
   readonly idempotencyKey: string;
   readonly attempt: number;
@@ -639,7 +639,6 @@ const moduleErrorFor = (input: {
       versionId: sha256CanonicalJson(input.error),
     },
   };
-  const requiredCapability = input.authorization.grantedCapabilities[0] ?? "workflow.start";
   switch (input.error.code) {
     case "AUTHORIZATION_DENIED":
       return ModuleErrorV1Schema.parse({
@@ -647,7 +646,8 @@ const moduleErrorFor = (input: {
         code: "AUTHORIZATION_DENIED",
         category: "authorization",
         retryable: false,
-        requiredCapability,
+        // 上下文按本次命令的分支签发，已授予动作即本次命令所需动作。
+        requiredActions: [...input.authorization.grantedActions],
         authorizationPolicyRef: input.authorization.authorizationPolicyRef,
       });
     case "RUN_NOT_FOUND":
@@ -835,7 +835,7 @@ export const createRiskFlowGraphRuntime = (
   const provisionalRunContext = (input: {
     readonly projectId: string;
     readonly actorId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly commandId: string;
     readonly authorizationBranch: ModuleBranchV1;
     readonly idempotencyKey: string;
@@ -866,7 +866,7 @@ export const createRiskFlowGraphRuntime = (
   });
 
   const verifyCurrent = async (input: {
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly projectId: string;
     readonly actorId: string;
     readonly operation: string;
@@ -883,7 +883,7 @@ export const createRiskFlowGraphRuntime = (
      * 阶段内的领域写动作仍按各自的操作身份签发，不受此项影响。
      */
     readonly issuedInvocationId?: string;
-  }): Promise<AuthorizationContextV1> => {
+  }): Promise<AuthorizationContextV2> => {
     const authorized = await options.authorization.verifyCurrent({
       authorization: input.authorization,
       projectId: input.projectId,
@@ -1740,7 +1740,7 @@ export const createRiskFlowGraphRuntime = (
    */
   const terminalFailureOf = (input: {
     readonly outcome: RiskFlowRunOutcomeV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly runRef: WorkflowRunRefV1;
     readonly idempotencyKey: string;
     readonly retryPolicyRef: VersionReference;
@@ -2183,7 +2183,7 @@ export const createRiskFlowGraphRuntime = (
   const applyIdentificationPreparation = async (input: {
     readonly projectId: string;
     readonly actorId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly commandId: string;
     readonly idempotencyKey: string;
     readonly issuedAt: string;
@@ -2228,7 +2228,7 @@ export const createRiskFlowGraphRuntime = (
   const applyAcceptedRisk = async (input: {
     readonly projectId: string;
     readonly actorId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly commandId: string;
     readonly idempotencyKey: string;
     readonly issuedAt: string;

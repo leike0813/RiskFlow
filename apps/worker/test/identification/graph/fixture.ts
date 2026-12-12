@@ -18,11 +18,11 @@ import type { VersionReference } from "@riskflow/contracts/common";
 import {
   IdentificationFinalizationCommandV1Schema,
   ModuleErrorV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   type AgentTaskRefV1,
   type IdentificationAnalysisCommandV1,
   type IdentificationFinalizationCommandV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type DomainEventRefV1,
   type IdentificationCandidateSetRefV1,
   type IdentificationZeroResultRefV1,
@@ -162,15 +162,15 @@ const REVIEW_POLICY_REF = versionRef("retrieval-review-policy", digest("review-p
 const MODEL_DEPLOYMENT_REF = versionRef("model-deployment");
 const PROMPT_TEMPLATE_REF = versionRef("prompt-template");
 
-/** 唯一 capability：C24 只复用 `risk-identification.run`（design D-09）。 */
-export const AUTHORIZATION_CAPABILITY = "risk-identification.run" as const;
+/** 唯一动作：C24 只复用「启动识别」动作（design D-09）。 */
+export const AUTHORIZATION_ACTION = "start-identification" as const;
 
-export const authorizationContext = (): AuthorizationContextV1 => ({
-  schemaVersion: "1",
+export const authorizationContext = (): AuthorizationContextV2 => ({
+  schemaVersion: "2",
   authorizationContextRef: AUTHORIZATION_CONTEXT_REF,
   actorId: ACTOR_ID,
   projectId: PROJECT_ID,
-  grantedCapabilities: [AUTHORIZATION_CAPABILITY],
+  grantedActions: [AUTHORIZATION_ACTION],
   spatialScopeRefs: [...SPATIAL_SCOPE_REFS],
   sourceAccessGrantRefs: [...SOURCE_ACCESS_GRANT_REFS],
   authorizationPolicyRef: versionRef("authorization-policy"),
@@ -700,7 +700,7 @@ export const agentTaskSnapshot = (
       authorizationContextRef: AUTHORIZATION_CONTEXT_REF,
       projectId: PROJECT_ID,
       actorId: ACTOR_ID,
-      grantedCapabilities: [AUTHORIZATION_CAPABILITY],
+      grantedActions: [AUTHORIZATION_ACTION],
       spatialScopeRefs: [...SPATIAL_SCOPE_REFS],
       sourceAccessGrantRefs: [...SOURCE_ACCESS_GRANT_REFS],
       authorizationPolicyRef: versionRef("authorization-policy"),
@@ -801,7 +801,7 @@ export const createGraphAccess = (world: IdentificationGraphWorldV1): GraphAcces
       occurredAt: TIMESTAMP,
       diagnosticRef: refOf("audit-trail", `access-diagnostic:${stage}`),
       contextRefs: [],
-      requiredCapability: AUTHORIZATION_CAPABILITY,
+      requiredAction: AUTHORIZATION_ACTION,
       authorizationPolicyRef: versionRef("authorization-policy"),
     });
   };
@@ -1557,7 +1557,7 @@ export const startIdentificationGraphHarness = async (
       ...(options.ruleFacts ? { ruleFacts: options.ruleFacts } : {}),
       authorizeDownstream: async ({ branch }) => ({
         ...authorizationContext(),
-        grantedCapabilities: [MODULE_BRANCH_CAPABILITY_V1[branch]],
+        grantedActions: [...MODULE_BRANCH_ACTION_V1[branch]],
       }),
       transactionUnit: {
         execute: async (command, handler, transactionOptions) => {
@@ -1710,7 +1710,7 @@ export const startIdentificationGraphHarness = async (
             actorId: ACTOR_ID,
             requestedAt: clock.current.toISOString(),
             purposeCode,
-            requiredCapability: AUTHORIZATION_CAPABILITY,
+            requiredAction: AUTHORIZATION_ACTION,
             authorization: authorizationContext(),
           }),
         );
@@ -1735,7 +1735,7 @@ export const startIdentificationGraphHarness = async (
             actorId: ACTOR_ID,
             issuedAt: clock.current.toISOString(),
             authorization: authorizationContext(),
-            requiredCapability: AUTHORIZATION_CAPABILITY,
+            requiredAction: AUTHORIZATION_ACTION,
             artifactId: id,
             artifactKind: "content",
             purposeCode,

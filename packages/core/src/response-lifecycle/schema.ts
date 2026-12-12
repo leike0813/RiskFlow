@@ -1,3 +1,4 @@
+import { type ActionV1 } from "@riskflow/contracts/vocabulary";
 import { z } from "zod";
 
 import {
@@ -10,7 +11,7 @@ import {
 } from "@riskflow/contracts/common";
 import {
   AssessmentInputSnapshotRefV1Schema,
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   ContentArtifactRefV1Schema,
   ContractReferenceV1Schema,
   EffectForecastRefV1Schema,
@@ -26,7 +27,6 @@ import {
   WarningResponseRecordCommandV1Schema,
   WorkflowRunRefV1Schema,
   type ContractReferenceV1,
-  type ModuleCapabilityV1,
   type ModuleErrorV1,
   type WarningResponseRecordCommandV1,
 } from "@riskflow/contracts/ports";
@@ -120,7 +120,7 @@ export type ResponseAdoptionDecisionCommandV1 = {
 
 /** D-01/D-05：内部预测入口不开放 HTTP DTO；正文是 C30 冻结的公共预测输入快照。 */
 export const ForecastResponseCommandV1Schema = CommandEnvelopeSchema.extend({
-  authorization: AuthorizationContextV1Schema,
+  authorization: AuthorizationContextV2Schema,
   payload: z.strictObject({
     binding: VerifiedResponseWorkflowBindingV1Schema,
     forecastInputSnapshotRef: ResponseForecastInputSnapshotRefV1Schema,
@@ -387,7 +387,7 @@ export interface ResponseForecastExecutorRequestV1 {
   readonly projectId: string;
   readonly issuedAt: string;
   readonly idempotencyKey: string;
-  readonly authorization: z.infer<typeof AuthorizationContextV1Schema>;
+  readonly authorization: z.infer<typeof AuthorizationContextV2Schema>;
   readonly snapshot: ResponseForecastInputSnapshotV1;
   readonly policy: ForecastPolicyV1;
   readonly baseline: {
@@ -787,7 +787,7 @@ const contractTargetRef = (targetRef: ResponseLifecycleTargetRefV1): ContractRef
 export const toResponseLifecycleModuleError = (
   failure: ResponseLifecycleFailureV1,
   causalRunId: string,
-  requiredCapability: ModuleCapabilityV1 = "warning-response.record",
+  requiredAction: ActionV1 = "record-execution-and-feedback",
 ): ModuleErrorV1 => {
   const common = {
     stageCode: "warning-response.response-lifecycle",
@@ -801,7 +801,7 @@ export const toResponseLifecycleModuleError = (
         code: "AUTHORIZATION_DENIED",
         category: "authorization",
         retryable: false,
-        requiredCapability,
+        requiredActions: [requiredAction],
         authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
       });
     case "UNSUPPORTED_CONTRACT":

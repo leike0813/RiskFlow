@@ -11,7 +11,8 @@ import {
 import { Route, Routes } from "react-router-dom";
 import { useInRouterContext, useLocation, useNavigate } from "react-router-dom";
 
-import type { ModuleCapabilityV1, SpatialScopeRefV1 } from "@riskflow/contracts/ports";
+import type { SpatialScopeRefV1 } from "@riskflow/contracts/ports";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 
 import {
   INITIAL_WEB_CONTEXT_V1,
@@ -55,9 +56,9 @@ export type AppPropsV1 = Readonly<{
   session?: SessionStateV1;
   context?: WebContextV1;
   registry?: WebRouteRegistryV1;
-  capabilities?: readonly ModuleCapabilityV1[];
-  /** 入口能力读取的技术故障：带安全原因与重试；未就绪或无权都不走这里。 */
-  capabilityFailure?:
+  actions?: readonly ActionV1[];
+  /** 入口动作读取的技术故障：带安全原因与重试；未就绪或无权都不走这里。 */
+  actionFailure?:
     | Readonly<{
         error: SafeHttpErrorV1;
         retry: () => void;
@@ -279,7 +280,7 @@ const UnavailableRoute = ({ title, code }: { title: string; code: string }): Rea
 const routeContentFor = (input: {
   resolution: WebRouteResolutionV1;
   context: WebContextV1;
-  capabilities?: readonly ModuleCapabilityV1[] | undefined;
+  actions?: readonly ActionV1[] | undefined;
   routeContent?: AppPropsV1["routeContent"] | undefined;
   systemAdministrator?: boolean | undefined;
 }): ReactNode => {
@@ -288,8 +289,8 @@ const routeContentFor = (input: {
   if (input.resolution.kind === "redirect")
     return <UnavailableRoute title="页面不可用" code="redirect-pending" />;
   const { route } = input.resolution;
-  if (route.requiredViewCapability !== null) {
-    if (input.capabilities === undefined)
+  if (route.requiredViewActions !== null) {
+    if (input.actions === undefined)
       return (
         <PageFrame
           title={route.title}
@@ -297,12 +298,13 @@ const routeContentFor = (input: {
           state={{ kind: "unavailable", reasons: [{ code: "permission-checking" }] }}
         />
       );
-    if (!input.capabilities.includes(route.requiredViewCapability))
+    const granted = input.actions;
+    if (!route.requiredViewActions.every((action) => granted.includes(action)))
       return (
         <PageFrame
           title={route.title}
           regions={gateRegion}
-          state={{ kind: "forbidden", requiredCapability: route.requiredViewCapability }}
+          state={{ kind: "forbidden", requiredActions: route.requiredViewActions }}
         />
       );
   }
@@ -431,12 +433,12 @@ const AppShellBody = ({
       (reviewBackground !== undefined &&
         (reviewBackground.projectId !== context.projectId ||
           reviewBackground.sessionIdentity !== sessionIdentity ||
-          props.capabilities?.includes("review-audit.read") === false))
+          props.actions?.includes("read-audit-and-trace") === false))
     ) {
       previousTarget.current = undefined;
       setReviewBackground(undefined);
     }
-  }, [context.projectId, sessionIdentity, props.capabilities, reviewBackground]);
+  }, [context.projectId, sessionIdentity, props.actions, reviewBackground]);
   useEffect(() => {
     if (!isReviewRoute) {
       previousTarget.current = routeTarget;
@@ -463,7 +465,7 @@ const AppShellBody = ({
     const background =
       reviewBackground?.projectId === context.projectId &&
       reviewBackground.sessionIdentity === sessionIdentity &&
-      props.capabilities?.includes("review-audit.read") !== false
+      props.actions?.includes("read-audit-and-trace") !== false
         ? reviewBackground
         : undefined;
     setReviewBackground(undefined);
@@ -701,7 +703,7 @@ const AppShellBody = ({
                 {routeContentFor({
                   resolution: effectiveResolution,
                   context,
-                  capabilities: props.capabilities,
+                  actions: props.actions,
                   routeContent: props.routeContent,
                   systemAdministrator: props.systemAdministrator,
                 })}
@@ -710,7 +712,7 @@ const AppShellBody = ({
               routeContentFor({
                 resolution: effectiveResolution,
                 context,
-                capabilities: props.capabilities,
+                actions: props.actions,
                 routeContent: props.routeContent,
                 systemAdministrator: props.systemAdministrator,
               })
@@ -718,8 +720,8 @@ const AppShellBody = ({
           </ScopeActionProvider>
         </Fragment>
       }
-      capabilities={props.capabilities}
-      capabilityFailure={props.capabilityFailure}
+      actions={props.actions}
+      actionFailure={props.actionFailure}
       systemAdministrator={props.systemAdministrator}
       projectOptions={props.projectOptions}
       projectOptionsMore={props.projectOptionsMore}

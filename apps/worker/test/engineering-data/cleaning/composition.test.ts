@@ -9,7 +9,7 @@ import {
   ACCESS_POLICY_REF_V1,
   AccessErrorV1Schema,
   AccessServiceError,
-  branchCapability,
+  branchActions,
   type AuthorizationRequestV1,
   type AuthorizationVerificationRequestV1,
   type LocalIdentityAccessV1,
@@ -24,8 +24,8 @@ import {
 } from "@riskflow/core/engineering-data/cleaning";
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
-  AuthorizationContextV1Schema,
-  type AuthorizationContextV1,
+  AuthorizationContextV2Schema,
+  type AuthorizationContextV2,
   type SourceVersionRefV1,
   type SpatialScopeRefV1,
 } from "@riskflow/contracts/ports";
@@ -46,7 +46,7 @@ const FREEZER_ID = "account-c15-freezer";
 const SYSTEM_ACTOR_ID = "account-c15-system";
 const START_SESSION_TOKEN = "c15-start-session-token";
 const START_BRANCH = "agent-task.start-task";
-const START_CAPABILITY = "agent-task.start" as const;
+const START_ACTION = "manage-assistant-task" as const;
 
 const ref = (entityId: string, versionId = "1"): VersionReference => ({ entityId, versionId });
 
@@ -150,17 +150,17 @@ const startedContextRef = (invocationId: string) => ({
 const issuedContext = (
   request: AuthorizationRequestV1,
   overrides: Record<string, unknown> = {},
-): AuthorizationContextV1 => {
+): AuthorizationContextV2 => {
   const invocation = request.invocation;
   // C06 对 system 调用取父上下文的 actor，human-session 取会话账号；这里按同一规则扮演。
   const parent = "parentContext" in request ? request.parentContext : undefined;
   const causalRunRef = "causalRunRef" in request ? request.causalRunRef : undefined;
-  return AuthorizationContextV1Schema.parse({
-    schemaVersion: "1",
+  return AuthorizationContextV2Schema.parse({
+    schemaVersion: "2",
     authorizationContextRef: startedContextRef(request.invocationId),
     actorId: parent?.actorId ?? FREEZER_ID,
     projectId: request.projectId,
-    grantedCapabilities: [branchCapability(request.branch)],
+    grantedActions: [...branchActions(request.branch)],
     spatialScopeRefs: [...request.requestedSpatialScopeRefs],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: ACCESS_POLICY_REF_V1,
@@ -183,7 +183,7 @@ const accessDenial = (): AccessServiceError =>
         reference: ref("access-authorization_denied", "v1"),
       },
       contextRefs: [],
-      requiredCapability: START_CAPABILITY,
+      requiredActions: [START_ACTION],
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
     }),
   );
@@ -205,14 +205,14 @@ const startHarness = (
     readonly resolve: (
       request: DataCleaningAgentTaskStartRequestV1,
     ) => DataCleaningStartAuthorizationSourceV1 | Promise<DataCleaningStartAuthorizationSourceV1>;
-    readonly authorize: (request: AuthorizationRequestV1) => AuthorizationContextV1;
+    readonly authorize: (request: AuthorizationRequestV1) => AuthorizationContextV2;
   },
   registry?: AgentTaskDefinitionRegistry,
 ): StartHarnessV1 => {
   const authorizeRequests: AuthorizationRequestV1[] = [];
   const verifyRequests: AuthorizationVerificationRequestV1[] = [];
   const transactionCommands: AtomicCommandV1[] = [];
-  let issued: AuthorizationContextV1 | undefined;
+  let issued: AuthorizationContextV2 | undefined;
   const access: LocalIdentityAccessV1 = {
     administerIdentity: unusedEntryPoint,
     administerProject: unusedEntryPoint,
@@ -288,7 +288,7 @@ describe("C15 共享任务定义注册表（C37 D-20）", () => {
 });
 
 describe("C15 worker cleaning composition root", () => {
-  it("issues the C06 exact branch and hands C08 only the C06 agent-task.start context", async () => {
+  it("issues the C06 exact branch and hands C08 only the C06 agent-task.start-task context", async () => {
     const harness = startHarness({
       resolve: () => ({ kind: "human-session", sessionToken: START_SESSION_TOKEN }),
       authorize: (request) => issuedContext(request),
@@ -327,13 +327,13 @@ describe("C15 worker cleaning composition root", () => {
       startedContextRef(draftRequest.command.commandId),
     );
     const envelope = AgentTaskEnvelopeV1Schema.parse(startCommand.payload);
-    expect(envelope.authorization.grantedCapabilities).toEqual([START_CAPABILITY]);
+    expect(envelope.authorization.grantedActions).toEqual([START_ACTION]);
     expect(envelope.authorization.authorizationContextRef).toEqual(
       startedContextRef(draftRequest.command.commandId),
     );
     expect(envelope.authorization.actorId).toBe(FREEZER_ID);
     expect(envelope.frozenAuthorization.spatialScopeRefs).toEqual([spatialScopeRef]);
-    expect(envelope.frozenAuthorization.grantedCapabilities).toEqual([START_CAPABILITY]);
+    expect(envelope.frozenAuthorization.grantedActions).toEqual([START_ACTION]);
     // C03 事务由替身收口，因此这里只证明 C08 启动已走到事务边界，且只带 C06 上下文。
     expect(result).toMatchObject({ kind: "failed" });
   });
@@ -380,7 +380,7 @@ describe("C15 worker cleaning composition root", () => {
   it("refuses a decision for another actor, project or capability without touching C08", async () => {
     const cases: ReadonlyArray<{
       readonly name: string;
-      readonly behavior: (request: AuthorizationRequestV1) => AuthorizationContextV1;
+      readonly behavior: (request: AuthorizationRequestV1) => AuthorizationContextV2;
     }> = [
       {
         name: "another actor",
@@ -393,13 +393,15 @@ describe("C15 worker cleaning composition root", () => {
       {
         name: "the freeze capability",
         behavior: (request) =>
-          issuedContext(request, { grantedCapabilities: ["engineering-data.freeze"] }),
+          issuedContext(request, {
+            grantedActions: ["freeze-identification-and-assessment-input"],
+          }),
       },
       {
         name: "an extra capability",
         behavior: (request) =>
           issuedContext(request, {
-            grantedCapabilities: [START_CAPABILITY, "engineering-data.freeze"],
+            grantedActions: [START_ACTION, "freeze-identification-and-assessment-input"],
           }),
       },
     ];

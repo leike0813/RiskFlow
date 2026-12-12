@@ -2,7 +2,7 @@ import type { VersionReference } from "@riskflow/contracts/common";
 import type {
   AgentTaskRefV1,
   AgentTaskResultRefV1,
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   KnowledgeModelingPortV1,
   KnowledgeQueryResultRefV1,
   KnowledgeRetrievalQueryV1,
@@ -93,7 +93,7 @@ export interface IdentificationContextInputReaderV1 {
     readonly queryId: string;
     readonly inputSnapshotRef: IdentificationContextInputRefsV1["inputSnapshotRef"];
     readonly workItemRef: IdentificationContextInputRefsV1["workItemRef"];
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly includeRunFacts?: boolean;
   }): Promise<
     | { readonly kind: "succeeded"; readonly read: IdentificationContextExactInputV1 }
@@ -107,12 +107,12 @@ export interface IdentificationContextInputReaderV1 {
 
 /**
  * C06 授权接缝：按同一 actor/工程/精确调用身份签发收窄读分支上下文，并按调用身份复验当前授权。
- * C21 不自行构造 `AuthorizationContextV1`，也不扩大原资料范围。
+ * C21 不自行构造 `AuthorizationContextV2`，也不扩大原资料范围。
  */
 export interface IdentificationContextAuthorizationPortV1 {
   /** 为 C17 精确发布读签发 `knowledge-modeling.identification-basis` 上下文。 */
   issueReadContext(input: {
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly branch:
       | "knowledge-modeling.identification-basis"
       | "knowledge-modeling.relationship-context"
@@ -121,15 +121,15 @@ export interface IdentificationContextAuthorizationPortV1 {
     readonly actorId: string;
     readonly invocationId: string;
     readonly requestedAt: string;
-  }): Promise<AuthorizationContextV1>;
+  }): Promise<AuthorizationContextV2>;
   /** 当前授权复验；撤销或范围不符时返回 `undefined`，调用方按同形拒绝收口。 */
   verifyCurrent(input: {
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly invocationId: string;
     readonly branch: "knowledge-modeling.relationship-context";
     readonly requestedSpatialScopeRefs: readonly SpatialScopeRefV1[];
     readonly requestedSourceVersionRefs: readonly SourceVersionRefV1[];
-  }): Promise<AuthorizationContextV1 | undefined>;
+  }): Promise<AuthorizationContextV2 | undefined>;
 }
 
 /** C21 结果登记端口（D-03）：正文只入 C04，本端口只登记与回读引用行。 */
@@ -174,7 +174,7 @@ export interface OfficialHybridResultReaderV1 {
     readonly queryId: string;
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<
     | { readonly kind: "succeeded"; readonly result: OfficialHybridResultV1 }
     | {
@@ -238,25 +238,25 @@ export interface IdentificationContextServiceOptionsV1 {
   readonly shared?: {
     readonly readSiteEvidence?: IdentificationSiteEvidenceReaderV2;
     readonly authorizeReviewInputs: (
-      authorization: AuthorizationContextV1,
+      authorization: AuthorizationContextV2,
       parentArtifactRefs: readonly ArtifactRefV1[],
       invocationId: string,
       sourceVersionRefs: readonly SourceVersionRefV1[],
-    ) => Promise<AuthorizationContextV1>;
+    ) => Promise<AuthorizationContextV2>;
     readonly readRuleExecution?: (input: {
       readonly snapshot: IdentificationInputSnapshotV2;
       readonly inputSnapshotRef: IdentificationContextInputRefsV1["inputSnapshotRef"];
       readonly ruleFactSetRef?: ContentArtifactRefV1;
       readonly nodeId: string;
       readonly spatialScopeRefs: readonly SpatialScopeRefV1[];
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
       readonly requestId: string;
     }) => Promise<import("@riskflow/contracts/project-rules").RuleRuntimeExecutionV1>;
     readonly resolveRuleSnapshot?: (input: {
       readonly snapshot: IdentificationInputSnapshotV2;
       readonly inputSnapshotRef: IdentificationContextInputRefsV1["inputSnapshotRef"];
       readonly projectRuleSupplementRef: ContentArtifactRefV1;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
       readonly requestId: string;
     }) => Promise<IdentificationInputSnapshotV2["projectRuleSnapshot"]>;
     readonly facts: import("../../retrieval/ports.js").SharedRetrievalFactReaderV2;
@@ -264,7 +264,7 @@ export interface IdentificationContextServiceOptionsV1 {
       readonly snapshot: IdentificationInputSnapshotV2;
       readonly nodeId: string;
       readonly spatialScopeRefs: readonly SpatialScopeRefV1[];
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
       readonly requestId: string;
     }) => Promise<
       readonly import("@riskflow/contracts/project-rules").PersistedProjectRuleRuntimeMember[]
@@ -273,7 +273,7 @@ export interface IdentificationContextServiceOptionsV1 {
       readonly snapshot: IdentificationInputSnapshotV2;
       readonly nodeId: string;
       readonly spatialScopeRefs: readonly SpatialScopeRefV1[];
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
       readonly requestId: string;
     }) => Promise<boolean>;
   };

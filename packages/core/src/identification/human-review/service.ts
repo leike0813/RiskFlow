@@ -1,3 +1,4 @@
+import { type ActionV1 } from "@riskflow/contracts/vocabulary";
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
   ModuleErrorV1Schema,
@@ -5,12 +6,12 @@ import {
   type ContractReferenceV1,
   type IdentificationCandidateSetRefV1,
   type IdentificationGroupRefV1,
-  type ModuleCapabilityV1,
   type ModuleErrorV1,
   type ReviewDecisionV1,
   type ReviewTaskRefV1,
 } from "@riskflow/contracts/ports";
 
+import { branchActions } from "../../access/policy.js";
 import type { IdentificationReviewRevisionOutcomeV1 } from "../candidate-finalization/ports.js";
 
 import {
@@ -29,7 +30,8 @@ import {
 import type { IdentificationHumanReviewServiceOptionsV1 } from "./ports.js";
 
 const STAGE_PREFIX = IDENTIFICATION_HUMAN_REVIEW_STAGE_PREFIX_V1;
-const CAPABILITY: ModuleCapabilityV1 = "review-audit.decide";
+/** C07 正式人工决定按分支 review-audit.decide-review 声明的审批动作判权。 */
+const REQUIRED_ACTIONS: readonly ActionV1[] = branchActions("review-audit.decide-review");
 
 const diagnosticRef = (stage: string) => ({
   kind: "diagnostic-artifact" as const,
@@ -59,7 +61,7 @@ const authorizationDenied = (input: {
     code: "AUTHORIZATION_DENIED",
     category: "authorization",
     retryable: false,
-    requiredCapability: CAPABILITY,
+    requiredActions: REQUIRED_ACTIONS,
     authorizationPolicyRef: input.policyRef,
   });
 

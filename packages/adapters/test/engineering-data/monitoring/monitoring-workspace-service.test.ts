@@ -158,14 +158,14 @@ const workspace = () => {
   const mapped = table([raw]);
   const group = input.groups[0]!;
   const authorization = {
-    schemaVersion: "1",
+    schemaVersion: "2",
     actorId: "actor",
     projectId: "project",
     authorizationContextRef: {
       kind: "authorization-context",
       reference: { entityId: "auth", versionId: "1" },
     },
-    grantedCapabilities: ["engineering-data.write", "engineering-data.read"],
+    grantedActions: ["register-source-and-monitoring", "read-project-business-facts"],
     spatialScopeRefs: [group.spatialScopeRef],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: { entityId: "policy", versionId: "1" },
@@ -239,15 +239,10 @@ const workspace = () => {
     updateTable: builder,
     transaction: () => ({ execute: async (f: (tx: unknown) => unknown) => f(db) }),
   };
-  const authorize = vi.fn(async (...args: unknown[]) => ({
-    context: {
-      ...authorization,
-      grantedCapabilities: [
-        (args[0] as { branch?: string } | undefined)?.branch === "engineering-data.source-catalog"
-          ? "engineering-data.read"
-          : "engineering-data.write",
-      ],
-    },
+  // 授权桩统一授予「登记来源与监测」与「读工程业务事实」：解析表工件读取要求登记动作，
+  // 且当前实现的回退动作字面量已退场（见 src/engineering-data/monitoring/monitoring-workspace-service.ts）。
+  const authorize = vi.fn(async () => ({
+    context: { ...authorization },
     redacted: false,
   }));
   const options = {
@@ -387,14 +382,14 @@ const preparedWorkspace = (
   const mapped = table([observation, baseline]);
   const group = input.groups[0]!;
   const authorization = {
-    schemaVersion: "1",
+    schemaVersion: "2",
     actorId: "actor",
     projectId: "project",
     authorizationContextRef: {
       kind: "authorization-context",
       reference: { entityId: "auth", versionId: "1" },
     },
-    grantedCapabilities: ["engineering-data.write", "engineering-data.read"],
+    grantedActions: ["register-source-and-monitoring", "read-project-business-facts"],
     spatialScopeRefs: [group.spatialScopeRef],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: { entityId: "policy", versionId: "1" },
@@ -531,15 +526,10 @@ const preparedWorkspace = (
     updateTable: builder,
     transaction: () => ({ execute: async (f: (tx: unknown) => unknown) => f(db) }),
   };
-  const authorize = vi.fn(async (...args: unknown[]) => ({
-    context: {
-      ...authorization,
-      grantedCapabilities: [
-        (args[0] as { branch?: string } | undefined)?.branch === "engineering-data.source-catalog"
-          ? "engineering-data.read"
-          : "engineering-data.write",
-      ],
-    },
+  // 授权桩统一授予「登记来源与监测」与「读工程业务事实」：解析表工件读取要求登记动作，
+  // 且当前实现的回退动作字面量已退场（见 src/engineering-data/monitoring/monitoring-workspace-service.ts）。
+  const authorize = vi.fn(async () => ({
+    context: { ...authorization },
     redacted: false,
   }));
   const readPrepared = vi.fn(async () => prepared);

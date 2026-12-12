@@ -14,7 +14,7 @@ import type { TransactionUnitV1 } from "@riskflow/core/persistence";
 import { StartAgentTaskCommandV1Schema } from "@riskflow/contracts/ports";
 import type {
   AgentTaskRefV1,
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   ContentArtifactRefV1,
   EngineeringFreezeCommandV1,
   IdentificationPreparationSnapshotRefV1,
@@ -189,7 +189,7 @@ describe("C15 PostgreSQL data cleaning store", () => {
 
   const readManifest = async (
     index: number,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
   ): Promise<CleaningManifestViewV1 | undefined> =>
     (await fixture.readArtifact(frozenInputRefOf(index), authorization, MANIFEST_PURPOSE)) as
       CleaningManifestViewV1 | undefined;
@@ -198,7 +198,7 @@ describe("C15 PostgreSQL data cleaning store", () => {
   const readManifestOfTask = async (
     projectId: string,
     taskRef: { readonly reference: VersionReference },
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
   ): Promise<CleaningManifestViewV1 | undefined> => {
     const rows = await fixture.postgres.adminPool.query<{
       frozen_input_ref: { readonly kind: "content-artifact"; readonly reference: VersionReference };
@@ -591,7 +591,7 @@ describe("C15 PostgreSQL data cleaning store", () => {
         code: "AUTHORIZATION_DENIED",
         category: "authorization",
         retryable: false,
-        requiredCapability: "engineering-data.freeze",
+        requiredActions: ["freeze-identification-and-assessment-input"],
         authorizationPolicyRef: ACCESS_POLICY_REF_V1,
       },
     });
@@ -603,7 +603,7 @@ describe("C15 PostgreSQL data cleaning store", () => {
         "category",
         "code",
         "occurredAt",
-        "requiredCapability",
+        "requiredActions",
         "retryable",
         "stageCode",
       ].sort(),
@@ -834,7 +834,7 @@ describe("C15 PostgreSQL data cleaning store", () => {
   const exactRead = (
     world: CleaningWorldV1,
     requestId: string,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     preparationSnapshotRef: IdentificationPreparationSnapshotRefV1,
     overrides: { readonly actorId?: string } = {},
   ) =>
@@ -1060,7 +1060,7 @@ describe("C15 PostgreSQL data cleaning store", () => {
           "category",
           "code",
           "occurredAt",
-          "requiredCapability",
+          "requiredActions",
           "retryable",
           "stageCode",
         ].sort(),
@@ -1321,7 +1321,7 @@ describe("C15 PostgreSQL data cleaning store", () => {
           invocationId,
           projectId: world.projectId,
           actorId: world.freezerId,
-          capability: "engineering-data.read",
+          actions: ["read-project-business-facts"],
           branch: "engineering-data.source-catalog",
           requestedSpatialScopeRefs: [world.spatialScopeRef],
           requestedSourceVersionRefs: [],
@@ -1410,7 +1410,7 @@ describe("C15 PostgreSQL data cleaning store", () => {
           "category",
           "code",
           "occurredAt",
-          "requiredCapability",
+          "requiredActions",
           "retryable",
           "stageCode",
         ].sort(),
@@ -1514,7 +1514,7 @@ describe("C15 PostgreSQL data cleaning store", () => {
         "category",
         "code",
         "occurredAt",
-        "requiredCapability",
+        "requiredActions",
         "retryable",
         "stageCode",
       ].sort(),
@@ -2451,7 +2451,7 @@ describe("C15 PostgreSQL data cleaning store", () => {
     });
   }, 120_000);
 
-  it("starts the C08 task from a draft plus a C06-issued agent-task.start context", async () => {
+  it("starts the C08 task from a draft plus a C06-issued agent-task.start-task context", async () => {
     const request = fixture.recordedStartCommands[0]!;
     const draft = request.command;
     // store 只提交草案与命令的精确范围：草案里没有授权上下文，也不能直接交给 C08。
@@ -2469,8 +2469,8 @@ describe("C15 PostgreSQL data cleaning store", () => {
     );
     expect(tasks.rows).toHaveLength(1);
     const envelope = AgentTaskEnvelopeV1Schema.parse(tasks.rows[0]!.envelope);
-    // 任务信封只携带 C06 为 exact branch 签发的唯一 capability，没有被扩写过的冻结上下文。
-    expect(envelope.authorization.grantedCapabilities).toEqual(["agent-task.start"]);
+    // 任务信封只携带 C06 为 exact branch 签发的唯一 action，没有被扩写过的冻结上下文。
+    expect(envelope.authorization.grantedActions).toEqual(["manage-assistant-task"]);
     expect(envelope.authorization.actorId).toBe(main.freezerId);
     expect(envelope.authorization.authorizationContextRef).toEqual(
       tasks.rows[0]!.authorization_context_ref,
@@ -2521,7 +2521,7 @@ describe("C15 PostgreSQL data cleaning store", () => {
   it("refuses the freeze context as a C08 start authorization", async () => {
     const draft = fixture.recordedStartCommands[0]!.command;
     if (firstFrozen === undefined) throw new Error("the first freeze was not recorded");
-    // 冻结命令的 `engineering-data.freeze` 上下文不是启动授权：C08 契约与 C06 都会拒绝它。
+    // 冻结命令的「冻结识别与评估输入」动作上下文不是启动授权：C08 契约与 C06 都会拒绝它。
     const denied = await main.pipeline.agentTaskAdapter.startTask({
       ...draft,
       authorization: firstFrozen.command.authorization,
@@ -2532,8 +2532,8 @@ describe("C15 PostgreSQL data cleaning store", () => {
 
   it("refuses the freeze context as a C06 system parent for the start branch", async () => {
     if (firstFrozen === undefined) throw new Error("the first freeze was not recorded");
-    // 生产组合的 system 调用者必须带 C06 已为同一 capability 签发的父上下文；冻结命令的
-    // `engineering-data.freeze` 上下文因 capability 不同不得作为父上下文。
+    // 生产组合的 system 调用者必须带 C06 已为同一 action 签发的父上下文；冻结命令的
+    // `freeze-identification-and-assessment-input` 上下文因 action 不同不得作为父上下文。
     await expect(
       fixture.access.authorize({
         invocation: {

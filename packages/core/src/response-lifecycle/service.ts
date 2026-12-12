@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { VersionReference } from "@riskflow/contracts/common";
 import type {
   AssessmentInputSnapshotRefV1,
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   ContentArtifactRefV1,
   EffectForecastRefV1,
   ExecutionRecordRefV1,
@@ -458,7 +458,7 @@ export interface ResponseLifecycleContextReaderV1 {
   readForecastBasis(input: {
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly effectForecastRef: EffectForecastRefV1;
   }): Promise<{
     readonly frozenAssessmentBasisRef: AssessmentInputSnapshotRefV1;
@@ -469,7 +469,7 @@ export interface ResponseLifecycleContextReaderV1 {
   readAssessmentBasis(input: {
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly basisReleaseSetRef: ResponseLifecycleAssessmentChainV1["basisRef"];
   }): Promise<
     Extract<AssessmentBasisReleaseSetReadResultV1, { readonly kind: "succeeded" }> & {
@@ -482,7 +482,7 @@ export interface ResponseLifecycleContextReaderV1 {
     readonly requestId: string;
     readonly requestedAt: string;
     readonly branch: ModuleBranchV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly responseRecommendationRef: {
       readonly kind: "response-recommendation";
       readonly reference: VersionReference;
@@ -493,7 +493,7 @@ export interface ResponseLifecycleContextReaderV1 {
   readAssessmentChain(input: {
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly assessmentRecordRef: {
       readonly kind: "risk-assessment-record";
       readonly reference: VersionReference;
@@ -504,7 +504,7 @@ export interface ResponseLifecycleContextReaderV1 {
   readPublishedMeasureReleases(input: {
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly measureLibraryReleaseRefs: readonly VersionReference[];
   }): Promise<readonly VersionReference[]>;
 
@@ -512,7 +512,7 @@ export interface ResponseLifecycleContextReaderV1 {
   readBasisReleaseSetRefForInputSnapshot(input: {
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly assessmentInputSnapshotRef: AssessmentInputSnapshotRefV1;
   }): Promise<{
     readonly kind: "assessment-basis-release-set";
@@ -523,7 +523,7 @@ export interface ResponseLifecycleContextReaderV1 {
   readBasisMembers(input: {
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly basisReleaseSetRef: {
       readonly kind: "assessment-basis-release-set";
       readonly reference: VersionReference;
@@ -536,7 +536,7 @@ export interface ResponseLifecycleContextReaderV1 {
   readMonitoringSnapshot(input: {
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly monitoringSnapshotRef: MonitoringSnapshotRefV1;
   }): Promise<MonitoringSnapshotV1>;
 
@@ -544,7 +544,7 @@ export interface ResponseLifecycleContextReaderV1 {
   readFeedbackArtifact(input: {
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly feedbackArtifactRef: ContentArtifactRefV1;
   }): Promise<unknown>;
 }
@@ -603,7 +603,7 @@ export interface ResponseDeviationFactReaderV1 {
     readonly requestId: string;
     readonly idempotencyKey: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly deviationFactRef: z.infer<typeof ResponseDeviationFactRefV1Schema>;
   }): Promise<ResponseDeviationFactReadResultV1>;
 }

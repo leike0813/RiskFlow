@@ -64,7 +64,7 @@ it.each(["approve-candidate", "return-for-revision", "partial-input"] as const)(
             actorId: authorization.actorId,
             issuedAt: at,
             authorization,
-            requiredCapability: "agent-task.start",
+            requiredAction: "manage-assistant-task",
             artifactId: id,
             artifactKind,
             purposeCode,
@@ -554,7 +554,7 @@ it.each(["approve-candidate", "return-for-revision", "partial-input"] as const)(
         actorId: authorization.actorId,
         requestedAt: at,
         authorization,
-        requiredCapability: "agent-task.start",
+        requiredAction: "manage-assistant-task",
         artifactRef: result.incrementRef,
         purposeCode: "knowledge-modeling.rule-runtime-facts",
       });

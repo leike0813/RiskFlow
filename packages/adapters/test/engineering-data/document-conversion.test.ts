@@ -34,7 +34,7 @@ import type {
   SourceProcessingInputV1,
 } from "@riskflow/core/engineering-data/context-source";
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   StructuredDocumentConversionCommandV1Schema,
   StructuredDocumentConversionQueryV1Schema,
 } from "@riskflow/contracts/ports";
@@ -705,15 +705,15 @@ describe("structured document format adapters", () => {
   });
 
   it("lists the conversions of one exact source and projects only the safe failure summary", async () => {
-    const authorization = AuthorizationContextV1Schema.parse({
-      schemaVersion: "1",
+    const authorization = AuthorizationContextV2Schema.parse({
+      schemaVersion: "2",
       authorizationContextRef: {
         kind: "authorization-context",
         reference: { entityId: "auth_1", versionId: "v1" },
       },
       actorId: "actor_1",
       projectId: "project_1",
-      grantedCapabilities: ["engineering-data.read", "engineering-data.write"],
+      grantedActions: ["read-project-business-facts", "register-source-and-monitoring"],
       spatialScopeRefs: source.spatialScopeRefs,
       sourceAccessGrantRefs: [source.sourceAccessGrantRef],
       authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
@@ -849,15 +849,15 @@ describe("structured document format adapters", () => {
   });
 
   it("converts through the C11/C04 seam and replays the same in-memory result", async () => {
-    const authorization = AuthorizationContextV1Schema.parse({
-      schemaVersion: "1",
+    const authorization = AuthorizationContextV2Schema.parse({
+      schemaVersion: "2",
       authorizationContextRef: {
         kind: "authorization-context",
         reference: { entityId: "auth_1", versionId: "v1" },
       },
       actorId: "actor_1",
       projectId: "project_1",
-      grantedCapabilities: ["engineering-data.read", "engineering-data.write"],
+      grantedActions: ["read-project-business-facts", "register-source-and-monitoring"],
       spatialScopeRefs: source.spatialScopeRefs,
       sourceAccessGrantRefs: [source.sourceAccessGrantRef],
       authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },

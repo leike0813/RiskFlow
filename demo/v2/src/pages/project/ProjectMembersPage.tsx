@@ -1,10 +1,12 @@
 // P-PJ-04 工程成员与资料访问：A 列表骨架。
 // 数据：engineering-data.evidence-access（成员与资料访问授权投影）；
-// 页面级能力位 engineering-data.read（框架层门控）。
-// 动作名只取 PROJECT_MANAGER_ACCESS_ACTIONS：revise-membership / revise-source-access。
+// 页面级所需动作 read-project-business-facts（框架层门控）。
+// 按钮上的动作码是 access 模块命令名：revise-membership 在 SYSTEM_ACCESS_ACTIONS 内，
+// revise-source-access / create-spatial-scope / revise-spatial-scope 不在 27 个判权动作内；
+// 动作级门控沿用 register-source-and-monitoring（工程管理写的最近动作，见 GAP-015）。
 
 import { useState } from 'react';
-import { ROLE_LABELS, type PresetRole } from '../../app/contract-mirror';
+import { PRESET_ROLE_LABELS, type PresetRole } from '../../app/contract-mirror';
 import type { RouteRenderInput } from '../../app/routes';
 import { PROJECT_MEMBERS, SOURCE_ACCESS_GRANTS } from '../../content/project';
 import { PageFrame } from '../../shared/PageFrame';
@@ -26,7 +28,7 @@ const MEMBER_FILTER_OPTIONS: readonly { readonly key: MemberFilter; readonly lab
 ];
 
 function roleLabel(role: string): string {
-  return ROLE_LABELS[role as PresetRole] ?? role;
+  return PRESET_ROLE_LABELS[role as PresetRole] ?? role;
 }
 
 function MembersContent({ input }: { readonly input: RouteRenderInput }) {
@@ -43,15 +45,15 @@ function MembersContent({ input }: { readonly input: RouteRenderInput }) {
       />
       <div className="pj-actions">
         <GatedAction
-          capability="engineering-data.write"
-          capabilities={input.capabilities}
+          requiredActions={['register-source-and-monitoring']}
+          actions={input.actions}
           label="修订成员"
           actionCode="revise-membership"
           primary
         />
         <GatedAction
-          capability="engineering-data.write"
-          capabilities={input.capabilities}
+          requiredActions={['register-source-and-monitoring']}
+          actions={input.actions}
           label="修订资料访问"
           actionCode="revise-source-access"
         />

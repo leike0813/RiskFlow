@@ -2,9 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   ModuleErrorV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type AuthorizationDecisionV1,
-  type ModuleCapabilityV1,
   type ReviewTodoAfterV1,
   type ReviewTodoSourceCollectionV1,
   type ReviewTodoSourceRequestV1,
@@ -14,6 +13,7 @@ import {
   type SearchSourceRequestV1,
   type SearchSourceResultV1,
 } from "@riskflow/contracts/ports";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 
 import {
   createReviewTodoReadService,
@@ -21,15 +21,15 @@ import {
   searchDockTimestampV1,
 } from "../src/search-dock/index.js";
 
-const authorization = (capabilities: readonly ModuleCapabilityV1[]): AuthorizationContextV1 => ({
-  schemaVersion: "1",
+const authorization = (grantedActions: readonly ActionV1[]): AuthorizationContextV2 => ({
+  schemaVersion: "2",
   authorizationContextRef: {
     kind: "authorization-context",
     reference: { entityId: "auth-1", versionId: "v1" },
   },
   actorId: "actor-1",
   projectId: "project-1",
-  grantedCapabilities: [...capabilities],
+  grantedActions: [...grantedActions],
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: { entityId: "access-policy", versionId: "v5" },
@@ -37,8 +37,8 @@ const authorization = (capabilities: readonly ModuleCapabilityV1[]): Authorizati
   invocation: { kind: "human" },
 });
 
-const decision = (capabilities: readonly ModuleCapabilityV1[]): AuthorizationDecisionV1 => ({
-  context: authorization(capabilities),
+const decision = (grantedActions: readonly ActionV1[]): AuthorizationDecisionV1 => ({
+  context: authorization(grantedActions),
   redacted: false,
 });
 
@@ -47,7 +47,7 @@ const queryBase = {
   projectId: "project-1",
   actorId: "actor-1",
   requestedAt: "2026-10-22T00:00:00.000Z",
-  authorization: authorization(["projection.query", "review-todo.read"]),
+  authorization: authorization(["read-project-business-facts"]),
 };
 
 const asOf = "2026-10-22T00:00:00.000000Z";
@@ -114,9 +114,9 @@ const service = (
     searchSources: overrides.searchSources ?? searchSources({}),
     todoSources: overrides.todoSources ?? todoSources({}),
     authorizeBusinessAction: async (input) => {
-      // 替身按请求的能力位签发当前决定；被拒分支只授予其它能力。
+      // 替身按请求的动作签发当前决定；被拒分支不授予任何动作。
       const denied = (overrides.deny ?? []).includes(input.branch ?? "");
-      return decision(denied ? [] : [input.capability]);
+      return decision(denied ? [] : [...input.actions]);
     },
     now: () => new Date("2026-10-22T00:00:00.000Z"),
   });
@@ -376,7 +376,7 @@ describe("CH-9 待办组合用例", () => {
           },
         }),
       }),
-      authorizeBusinessAction: async (input) => decision([input.capability]),
+      authorizeBusinessAction: async (input) => decision([...input.actions]),
       now: () => new Date("2026-10-22T00:00:00.000Z"),
     });
     const result = await port.read({
@@ -410,7 +410,7 @@ describe("CH-9 待办组合用例", () => {
           return { kind: "ready", items: [] };
         },
       }),
-      authorizeBusinessAction: async (input) => decision([input.capability]),
+      authorizeBusinessAction: async (input) => decision([...input.actions]),
       now: () => new Date("2026-10-22T00:00:00.000Z"),
     });
     const result = await port.read({
@@ -439,7 +439,7 @@ describe("CH-9 待办组合用例", () => {
           },
         }),
       }),
-      authorizeBusinessAction: async (input) => decision([input.capability]),
+      authorizeBusinessAction: async (input) => decision([...input.actions]),
       now: () => new Date("2026-10-22T00:00:00.000Z"),
     });
     const first = await port.read({
@@ -468,7 +468,7 @@ describe("CH-9 待办组合用例", () => {
         reviews: async () => ({ kind: "failed", error: transientError }),
         warnings: async () => ({ kind: "ready", items: [] }),
       }),
-      authorizeBusinessAction: async (input) => decision([input.capability]),
+      authorizeBusinessAction: async (input) => decision([...input.actions]),
       now: () => new Date("2026-10-22T00:00:00.000Z"),
     });
     const result = await port.read({
@@ -517,7 +517,7 @@ describe("CH-9 待办组合用例", () => {
           return { kind: "failed", error: transientError };
         },
       }),
-      authorizeBusinessAction: async (input) => decision([input.capability]),
+      authorizeBusinessAction: async (input) => decision([...input.actions]),
       now: () => new Date("2026-10-22T00:00:00.000Z"),
     });
     const first = await port.read({

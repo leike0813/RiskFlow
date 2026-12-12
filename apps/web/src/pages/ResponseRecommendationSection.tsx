@@ -332,11 +332,11 @@ export default function ResponseRecommendationSection({
                       : undecided && decideAvailability === "allowed" && monitorSnapshotRef !== null
                         ? "allowed"
                         : "business-unavailable",
-                    { kind: "business", capability: "warning-response.record" },
+                    { kind: "business", actions: ["adopt-and-close-response"] },
                   )}
                   requiredPermission={{
                     kind: "business",
-                    capability: "warning-response.record",
+                    actions: ["adopt-and-close-response"],
                   }}
                   scope={scope}
                   intentRevision={inputIdentity}
@@ -358,11 +358,11 @@ export default function ResponseRecommendationSection({
                       : undecided && decideAvailability === "allowed"
                         ? "allowed"
                         : "business-unavailable",
-                    { kind: "business", capability: "warning-response.record" },
+                    { kind: "business", actions: ["adopt-and-close-response"] },
                   )}
                   requiredPermission={{
                     kind: "business",
-                    capability: "warning-response.record",
+                    actions: ["adopt-and-close-response"],
                   }}
                   scope={scope}
                   intentRevision={inputIdentity}

@@ -1,30 +1,31 @@
-// 复核与审计域共享界面件：能力三态动作、版本引用文本、状态徽章、
+// 复核与审计域共享界面件：动作三态按钮、版本引用文本、状态徽章、
 // 字段卡、字段级修正 diff 表、阶段条、业务事件时间线、未找到卡片。
 
 import type { ReactNode } from 'react';
-import { capabilityStateFor, type CapabilityState } from '../../app/capabilities';
-import { versionedRef } from '../../app/contract-mirror';
+import { actionStateFor, type ActionState } from '../../app/actions';
+import { versionedRef, type Action } from '../../app/contract-mirror';
 import type { VersionReference } from '../../content/review';
 import './review.css';
 
 /**
- * 动作级能力门控：allowed 可点；denied 置灰 + aria-disabled + 视觉隐藏原因；
- * unknown 显示「权限检查中」。动作所需能力位由调用方按 branch→能力位映射给出。
+ * 动作级门控：allowed 可点；denied 置灰 + aria-disabled + 视觉隐藏原因；
+ * unknown 显示「权限检查中」。所需动作由调用方给出（branch → 动作映射），
+ * 必须全部持有才放行。
  */
 export function CapabilityGate({
-  capabilities,
-  capability,
+  actions,
+  requiredActions,
   href,
   primary = false,
   children,
 }: {
-  readonly capabilities: ReadonlySet<string> | null;
-  readonly capability: string;
+  readonly actions: ReadonlySet<Action> | null;
+  readonly requiredActions: readonly Action[];
   readonly href?: string;
   readonly primary?: boolean;
   readonly children: ReactNode;
 }) {
-  const state: CapabilityState = capabilityStateFor(capability, capabilities);
+  const state: ActionState = actionStateFor(requiredActions, actions);
   const className = `rv-btn${primary ? ' rv-btn-primary' : ''}`;
   if (state === 'allowed') {
     if (href !== undefined) {
@@ -50,9 +51,9 @@ export function CapabilityGate({
   return (
     <span className={className} aria-disabled="true">
       {children}
-      <span className="visually-hidden">（需要能力 {capability}）</span>
+      <span className="visually-hidden">（需要动作 {requiredActions.join('、')}）</span>
       <span className="rv-action-reason" aria-hidden="true">
-        需要能力 <code>{capability}</code>
+        需要动作 <code>{requiredActions.join('、')}</code>
       </span>
     </span>
   );

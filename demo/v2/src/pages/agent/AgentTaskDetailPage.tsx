@@ -1,5 +1,5 @@
 // P-AG-03 Agent 任务详情（C 运行骨架；branch agent-task.read-failure-evidence；
-// 能力位 agent-task.read）。运行头部（任务标识 / 状态 / 任务类型 / 触发方式 / 发起者 /
+// 所需动作 read-project-business-facts）。运行头部（任务标识 / 状态 / 任务类型 / 触发方式 / 发起者 /
 // 启动时间 / 幂等键）+ 任务信封全貌 + 工具行动列表 + Agent 增量与确定性校验逐项决定 +
 // 资源消耗与预算对比 + 失败与正式结果引用。任务记录不保存、不展示模型内部思维链。
 // 七态：input.pageState 经 PageFrame 承载；路由标识未命中 fixture 时落入自然 empty 态。
@@ -232,7 +232,7 @@ function OutcomeCard({
             <GatedAction
               label="恢复任务"
               branch="agent-task.resume-task"
-              capabilities={input.capabilities}
+              actions={input.actions}
             />
           </div>
         ) : null}
@@ -247,13 +247,13 @@ function OutcomeCard({
           <GatedAction
             label="前往确认"
             branch="agent-task.confirm-command"
-            capabilities={input.capabilities}
+            actions={input.actions}
             href={AGENT_LINKS.workbench}
           />
           <GatedAction
             label="取消任务"
             branch="agent-task.cancel-task"
-            capabilities={input.capabilities}
+            actions={input.actions}
           />
         </div>
       </FieldCard>

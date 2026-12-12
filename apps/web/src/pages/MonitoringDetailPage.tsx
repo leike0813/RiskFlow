@@ -607,7 +607,7 @@ function MonitoringDetailView() {
       : { entityId: policyId.trim(), versionId: policyVersionId.trim() };
   const writable =
     access.state.kind === "ready" &&
-    access.state.value.capabilities.includes("engineering-data.write");
+    access.state.value.actions.includes("register-source-and-monitoring");
   const writeAvailability: WebActionAvailabilityV1 =
     access.state.kind === "error"
       ? { kind: "unavailable", reason: "context-incomplete" }
@@ -618,7 +618,7 @@ function MonitoringDetailView() {
               kind: "forbidden",
               requiredPermission: {
                 kind: "business",
-                capability: "engineering-data.write",
+                actions: ["register-source-and-monitoring"],
               },
             }
           : confirmationScope === undefined
@@ -966,7 +966,7 @@ function MonitoringDetailView() {
                         availability={freezeAvailability}
                         requiredPermission={{
                           kind: "business",
-                          capability: "engineering-data.freeze",
+                          actions: ["freeze-identification-and-assessment-input"],
                         }}
                         createPlan={() => {
                           const projectId = selector.projectId;
@@ -1500,7 +1500,7 @@ function MonitoringDetailView() {
                 availability={registerAvailability}
                 requiredPermission={{
                   kind: "business",
-                  capability: "engineering-data.write",
+                  actions: ["register-source-and-monitoring"],
                 }}
                 createPlan={() => {
                   const projectId = selector.projectId;

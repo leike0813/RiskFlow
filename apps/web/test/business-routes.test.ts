@@ -22,7 +22,7 @@ describe("C37 生产路由注册表", () => {
       route: {
         routeId: "materials.root",
         contextRequirement: "none",
-        requiredViewCapability: null,
+        requiredViewActions: null,
       },
     });
   });
@@ -95,7 +95,7 @@ describe("CH-2 精确模板匹配", () => {
     section: null as const,
     regions: [{ key: "detail", kind: "detail" as const }],
     contextRequirement: "project" as const,
-    requiredViewCapability: null,
+    requiredViewActions: null,
     render: null,
   });
 

@@ -24,7 +24,6 @@ import {
   RiskDashboardTimestampV1Schema,
   SpatialScopeRefV1Schema,
   type ModuleBranchV1,
-  type ModuleCapabilityV1,
   type ModuleErrorV1,
   type RiskDashboardAssessmentsSourceResultV1,
   type RiskDashboardDocumentsSourceResultV1,
@@ -43,6 +42,7 @@ import {
 import {
   ACCESS_POLICY_REF_V1,
   AccessServiceError,
+  branchActions,
   type AuthorizationDecisionV1,
   type BusinessActionAuthorizationInputV1,
 } from "../access/index.js";
@@ -56,15 +56,6 @@ const SOURCE_BRANCHES_V1 = {
   documents: "engineering-data.source-catalog",
   monitoring: "engineering-data.monitoring-catalog",
 } as const satisfies Record<keyof RiskDashboardSourcesV1, ModuleBranchV1>;
-
-const SOURCE_CAPABILITIES_V1 = {
-  riskRecords: "risk-identification.read",
-  assessments: "risk-assessment.read",
-  warnings: "warning-response.read",
-  reviews: "review-audit.read",
-  documents: "engineering-data.read",
-  monitoring: "engineering-data.read",
-} as const satisfies Record<keyof RiskDashboardSourcesV1, ModuleCapabilityV1>;
 
 type SourceKey = keyof typeof SOURCE_BRANCHES_V1;
 
@@ -200,7 +191,7 @@ const deniedErrorV1 = (source: SourceKey, queryId: string, occurredAt: string): 
     code: "AUTHORIZATION_DENIED",
     category: "authorization",
     retryable: false,
-    requiredCapability: SOURCE_CAPABILITIES_V1[source],
+    requiredActions: [...branchActions(SOURCE_BRANCHES_V1[source])],
     authorizationPolicyRef: ACCESS_POLICY_REF_V1,
     stageCode: "risk-dashboard.source-authorization",
     occurredAt,
@@ -337,11 +328,12 @@ export const createRiskDashboardReadService = (
       source === "reviews" || query.payload.spatialScopeRef === undefined
         ? []
         : [query.payload.spatialScopeRef];
+    const actions = branchActions(SOURCE_BRANCHES_V1[source]);
     try {
       const decision = await options.authorizeBusinessAction({
         actorId: query.actorId,
         projectId: query.projectId,
-        capability: SOURCE_CAPABILITIES_V1[source],
+        actions,
         branch: SOURCE_BRANCHES_V1[source],
         invocationId: `${query.queryId}-${source}`,
         requestedSpatialScopeRefs,
@@ -351,7 +343,7 @@ export const createRiskDashboardReadService = (
         decision.redacted ||
         decision.context.actorId !== query.actorId ||
         decision.context.projectId !== query.projectId ||
-        !decision.context.grantedCapabilities.includes(SOURCE_CAPABILITIES_V1[source])
+        !actions.every((action) => decision.context.grantedActions.includes(action))
       ) {
         return { kind: "denied" };
       }

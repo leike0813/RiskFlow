@@ -1,8 +1,8 @@
-// P-OP-04 模型与提示模板版本（骨架 D 治理；branch null / 页面级能力位 null，设施域）。
+// P-OP-04 模型与提示模板版本（骨架 D 治理；branch null / 页面级所需动作 null，设施域）。
 // 左：对象列表（审核状态筛选 chips）；右：对象详情 + 修订表单（字段 diff +
 // 提交说明）+ 版本列表。模型部署与提示模板均以 versionedRef 呈现；
 // 微调权重（低秩适应）与原始权重同时可加载、可回退的语义在详情区显式呈现。
-// 治理动作在 29 个业务能力位中无专属位，按系统管理员身份三态门控
+// 治理动作在 27 个业务动作中无专属位，按系统管理员身份三态门控
 // （docs/gap-inbox/ops.md）。七态由 PageFrame 经 input.pageState 承载。
 
 import { useState } from 'react';
@@ -147,11 +147,11 @@ function RevisionPanel({
         </>
       )}
       <div className="op-actions" role="group" aria-label="版本治理动作">
-        <SystemAction label="提交修订" capabilities={input.capabilities} />
-        <SystemAction label="提请审核" capabilities={input.capabilities} />
-        <SystemAction label="发布新版本" capabilities={input.capabilities} primary />
-        <SystemAction label="停用版本" capabilities={input.capabilities} />
-        <SystemAction label="回退为新版本" capabilities={input.capabilities} />
+        <SystemAction label="提交修订" actions={input.actions} />
+        <SystemAction label="提请审核" actions={input.actions} />
+        <SystemAction label="发布新版本" actions={input.actions} primary />
+        <SystemAction label="停用版本" actions={input.actions} />
+        <SystemAction label="回退为新版本" actions={input.actions} />
       </div>
     </section>
   );

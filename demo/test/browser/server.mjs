@@ -471,7 +471,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
     const operatorAuth = (invocationId, branch, sourceVersionRefs = []) =>
       authorize(operatorSession.sessionToken, invocationId, branch, sourceVersionRefs);
 
-    const putJson = async (artifactId, purposeCode, value, authorization, requiredCapability) => {
+    const putJson = async (artifactId, purposeCode, value, authorization, requiredAction) => {
       const result = await artifactStore.put(
         ArtifactPutCommandV1Schema.parse({
           schemaVersion: "1",
@@ -481,7 +481,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
           actorId: authorization.actorId,
           issuedAt: NOW,
           authorization,
-          requiredCapability,
+          requiredAction,
           artifactId,
           artifactKind: "content",
           purposeCode,
@@ -507,7 +507,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
       bytes,
       mediaType,
       authorization,
-      requiredCapability,
+      requiredAction,
     ) => {
       const result = await artifactStore.put(
         ArtifactPutCommandV1Schema.parse({
@@ -518,7 +518,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
           actorId: authorization.actorId,
           issuedAt: NOW,
           authorization,
-          requiredCapability,
+          requiredAction,
           artifactId,
           artifactKind: "content",
           purposeCode,
@@ -750,7 +750,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
       authorizationContextRef: administratorContextRef,
       membershipId: VIEWER_MEMBERSHIP_ID,
       accountId: viewer.resultRef.entityId,
-      roles: ["business-viewer"],
+      role: "project-administrator",
       spatialScopeRefs: [spatialScopeRef],
       status: "active",
     });
@@ -763,7 +763,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
       authorizationContextRef: administratorContextRef,
       membershipId: "demo-browser-responder-membership",
       accountId: responder.resultRef.entityId,
-      roles: ["field-responder"],
+      role: "operator",
       spatialScopeRefs: [spatialScopeRef],
       status: "active",
     });
@@ -776,7 +776,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
       authorizationContextRef: administratorContextRef,
       membershipId: "demo-browser-restricted-membership",
       accountId: restricted.resultRef.entityId,
-      roles: ["business-viewer"],
+      role: "project-administrator",
       spatialScopeRefs: [spatialScopeRef],
       status: "active",
     });
@@ -831,7 +831,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
         "engineering-data.register-source-delivery",
         { note: `C32 合成资料 ${suffix} 正文` },
         authorization,
-        "engineering-data.write",
+        "register-source-and-monitoring",
       );
       const metadataArtifactRef = await putJson(
         `demo-browser-source-${suffix}-metadata`,
@@ -853,7 +853,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
           applicabilityMetadataSnapshotRef: applicabilitySnapshotRef,
         },
         authorization,
-        "engineering-data.write",
+        "register-source-and-monitoring",
       );
       const delivery = await registry.apply({
         commandId: `demo-browser-delivery-${suffix}`,
@@ -908,6 +908,10 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
     downstreamSourceVersionRefs.push(sourceA.sourceVersionRef);
 
     // 资料访问授权：A 工程内共享；B 仅系统管理员可见。
+    // 登记人必须是工程有效成员：change 02 之后纯系统管理员不再持有工程成员身份，
+    // 因此登记人取在册成员账号；受限资料 B 的登记人不能是操作员，否则操作员会因
+    // 「受限授权总是包含登记人」而继续可读，撤权与脱敏验收将失去边界。
+    const sourceRegistrarAccountId = restricted.resultRef.entityId;
     const administratorAccount = await adminRuntime.pool.query(
       "SELECT account_id FROM business.local_accounts WHERE login_name = $1",
       ["admin001"],
@@ -931,7 +935,13 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
     };
     const sourceAccessContext = await writeAuth("demo-browser-source-access-context");
     const sourceVersionsByGrant = new Map();
-    const reviseSourceAccess = async (sourceVersionRef, suffix, visibility, allowedAccountIds) => {
+    const reviseSourceAccess = async (
+      sourceVersionRef,
+      suffix,
+      visibility,
+      allowedAccountIds,
+      registeredByAccountId,
+    ) => {
       const result = await access.administerProject({
         kind: "revise-source-access",
         projectId: PROJECT_ID,
@@ -943,7 +953,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
         visibility,
         allowedAccountIds: [...allowedAccountIds],
         spatialScopeRefs: [spatialScopeRef],
-        registeredByAccountId: administratorAccountId,
+        registeredByAccountId,
       });
       const registered = await appRuntime.pool.query(
         "SELECT current_revision_id FROM business.source_access_policies WHERE source_access_grant_id = $1",
@@ -956,8 +966,20 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
       sourceVersionsByGrant.set(`${grant.entityId}\u0000${grant.versionId}`, sourceVersionRef);
       return result;
     };
-    await reviseSourceAccess(sourceA.sourceVersionRef, "a", "project-shared", []);
-    await reviseSourceAccess(sourceB.sourceVersionRef, "b", "restricted", [administratorAccountId]);
+    await reviseSourceAccess(
+      sourceA.sourceVersionRef,
+      "a",
+      "project-shared",
+      [],
+      operator.resultRef.entityId,
+    );
+    await reviseSourceAccess(
+      sourceB.sourceVersionRef,
+      "b",
+      "restricted",
+      [administratorAccountId],
+      sourceRegistrarAccountId,
+    );
 
     // ---- C12 结构化文档转换 + C15 清洗冻结（IP-12：C19 编制的上游来源）----
     //
@@ -979,7 +1001,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
       ),
       "text/csv",
       convertibleAuth,
-      "engineering-data.write",
+      "register-source-and-monitoring",
     );
     const convertibleMetadataRef = await putJson(
       "demo-browser-source-c15-metadata",
@@ -1001,7 +1023,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
         applicabilityMetadataSnapshotRef: applicabilitySnapshotRef,
       },
       convertibleAuth,
-      "engineering-data.write",
+      "register-source-and-monitoring",
     );
     const convertibleDelivery = await registry.apply({
       commandId: "demo-browser-delivery-c15",
@@ -1023,7 +1045,13 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
       throw new Error(`demo fixture delivery c15 failed: ${JSON.stringify(convertibleDelivery)}`);
     }
     const convertibleSourceVersionRef = convertibleDelivery.result.sourceVersionRef;
-    await reviseSourceAccess(convertibleSourceVersionRef, "c15", "project-shared", []);
+    await reviseSourceAccess(
+      convertibleSourceVersionRef,
+      "c15",
+      "project-shared",
+      [],
+      operator.resultRef.entityId,
+    );
     // 下游上下文的默认来源集必须覆盖这条链真正读取的资料：C19 组装的适用规则集按准备快照
     // 的来源登记，读取它的上下文少一个来源授权就过不了工件注册表的 `containsAll` 复验。
     // C12 转换来源是工程内共享，operator 有权；受限的资料 B 不在其列，也不应出现在这里。
@@ -1096,7 +1124,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
       projectId: PROJECT_ID,
       actorId: baseAuth.actorId,
       issuedAt: NOW,
-      // 冻结走自己的 C06 分支（能力 `engineering-data.freeze`），不复用资料登记的写授权；
+      // 冻结走自己的 C06 分支（动作「冻结识别与评估输入」），不复用资料登记的写授权；
       // invocationId 与 commandId 同值，C06/C08 才能对得上同一份复验身份。
       authorization: await operatorAuth(
         "demo-c15-identification-preparation",
@@ -1144,7 +1172,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
       throw new Error(`demo fixture C15 认领到非预期任务：${cleaningTaskRef.reference.entityId}`);
     }
     const cleaningAuthorization = cleaningClaim.task.envelope.authorization;
-    const cleaningCapability = cleaningAuthorization.grantedCapabilities[0];
+    const cleaningAction = cleaningAuthorization.grantedActions[0];
     const putCleaningArtifact = async (artifactId, purposeCode, artifactKind, value) =>
       artifactStore.put(
         ArtifactPutCommandV1Schema.parse({
@@ -1155,7 +1183,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
           actorId: cleaningAuthorization.actorId,
           issuedAt: cleaningAuthorization.decidedAt,
           authorization: cleaningAuthorization,
-          requiredCapability: cleaningCapability,
+          requiredAction: cleaningAction,
           artifactId,
           artifactKind,
           purposeCode,
@@ -1445,7 +1473,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
           actorId: sampleAuth.actorId,
           issuedAt: NOW,
           authorization: sampleAuth,
-          requiredCapability: "engineering-data.write",
+          requiredAction: "register-source-and-monitoring",
           artifactId: `demo-browser-samples-${input.seriesId}`,
           artifactKind: "content",
           purposeCode: "engineering-data.register-monitoring-batch",
@@ -1584,7 +1612,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
         "identification-knowledge-package",
         body,
         governanceAuth,
-        "knowledge-modeling.read",
+        "read-project-business-facts",
       );
       await appRuntime.db
         .insertInto("business.knowledge_definitions")
@@ -1859,7 +1887,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
       "identification-relationship-context",
       relationshipPayload,
       governanceAuth,
-      "knowledge-modeling.read",
+      "read-project-business-facts",
     );
     const relationshipCommandId = `relationship-query-result-${relationshipQueryId}:register:first`;
     await appRuntime.db
@@ -2436,7 +2464,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
       RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1.acceptanceRouteSet,
       routeSet,
       routeSetAuth,
-      "risk-identification.finalize",
+      "accept-identification-results",
     );
     const routeSetRow = RiskCandidateFinalizationResultRowV1Schema.parse({
       schemaVersion: "1",
@@ -2986,7 +3014,9 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
             entryIdentity: chainEntryIdentity,
             stage: "result-summary",
             status,
-            parentRunRef,
+            // 未给父运行时不能显式传 undefined：解析会保留该键，正文摘要的规范化
+            // JSON 拒收 undefined。与 apps/web 夹具同一写法，只在有值时带键。
+            ...(parentRunRef === undefined ? {} : { parentRunRef }),
             assessmentRunRefs: [],
             // 公共报告只引用资料 A；受限 B 留在识别复核夹具中。
             acceptedRiskRecordRefs: [recordAutoRef],
@@ -3518,7 +3548,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
         new TextEncoder().encode(JSON.stringify(documents[definitionType], null, 2)),
         "application/vnd.riskflow.assessment-configuration+json",
         submitAuthorization,
-        "knowledge-modeling.govern",
+        "submit-rule-and-knowledge-revision",
       );
       const submitted = await knowledgeGovernance.govern(
         KnowledgeGovernanceCommandV1Schema.parse({
@@ -3632,7 +3662,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
         parameters: { windowPoints: 6 },
       },
       await operatorAuth("demo-c28-forecast-model", "knowledge-modeling.submit-revision"),
-      "knowledge-modeling.govern",
+      "submit-rule-and-knowledge-revision",
     );
     configurationDocuments = assessmentConfigurationDocuments(forecastModelArtifactRef.reference);
     await publishConfigurationDefinition("forecast-policy", configurationDocuments);
@@ -3835,7 +3865,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
     // C19 组装适用规则集：消费准备快照投影与已发布配置，产出待发布的规则集修订。
     const assemblyCommandId = `${PROJECT_ID}:c19-assembly`;
     // 组装经 C11 准备快照投影读取依据成员，内部按 `knowledge-modeling.assessment-basis`
-    // 分支另签精确上下文；该分支只带 `knowledge-modeling.read`，但仍需覆盖准备快照登记的
+    // 分支另签精确上下文；该分支只带「组装适用规则集」动作，但仍需覆盖准备快照登记的
     // 来源范围，否则下游复验会以 AUTHORIZATION_DENIED 关闭。
     const assemblyAuthorization = await operatorAuth(
       assemblyCommandId,
@@ -3974,8 +4004,14 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
      * C08 行与领域事实。用途码与媒体类型取任务定义族既有取值，不另造一套。
      */
     const agentArtifact = async (artifactId, purposeCode, mediaType, value) =>
-      await putJson(artifactId, purposeCode, value, agentArtifactAuth, "knowledge-modeling.govern");
-    // 记账工件按知识提交分支签发、写能力用 `knowledge-modeling.govern`（能力码不是分支）。
+      await putJson(
+        artifactId,
+        purposeCode,
+        value,
+        agentArtifactAuth,
+        "submit-rule-and-knowledge-revision",
+      );
+    // 记账工件按知识提交分支签发、写动作用「提交规则与知识修订」（动作码不是分支）。
     const agentArtifactAuth = await operatorAuth(
       "demo-c08-bookkeeping",
       "knowledge-modeling.submit-revision",
@@ -4015,7 +4051,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
      */
     /**
      * 反馈工件的写入口按 C28 的读取接缝对齐：同一 `knowledge-modeling.measure-candidates`
-     * 分支、同一个 `knowledge-modeling.retrieve` 能力。写读两侧分支与能力一致，工件才在
+     * 分支、同一个「启动识别」动作。写读两侧分支与动作一致，工件才在
      * 记录反馈时以用途码命中并被 C28 解析。
      */
     const feedbackArtifactAuth = await operatorAuth(
@@ -4045,7 +4081,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
         ],
       },
       feedbackArtifactAuth,
-      "knowledge-modeling.retrieve",
+      "start-identification",
     );
 
     /**
@@ -4255,7 +4291,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
           new TextEncoder().encode(JSON.stringify(candidate, null, 2)),
           "application/vnd.riskflow.agent-increment+json",
           agentArtifactAuth,
-          "knowledge-modeling.govern",
+          "submit-rule-and-knowledge-revision",
         );
         // 校验工件必须真实登记：任务收口会按 `validationArtifactRef` 打开它，
         // 只给引用不落库会被工件守卫判为引用不存在。
@@ -4269,7 +4305,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
           new TextEncoder().encode(validationBodyJson),
           "application/vnd.riskflow.agent-validation+json",
           agentArtifactAuth,
-          "knowledge-modeling.govern",
+          "submit-rule-and-knowledge-revision",
         );
 
         const driven = await driveAgentTask({
@@ -4470,6 +4506,9 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
     });
     const responseContext = createPostgresResponseLifecycleContextReader({
       db: appRuntime.db,
+      // 组合根按当前请求身份确认同工程精确措施发布，读接缝必须持有真实 C06 access；
+      // 与生产组合根和 apps/web 夹具同一写法，缺省会让采纳链路在读建议上下文时抛错。
+      access,
       artifactStore,
       basis: scoringRules,
       monitoring: monitoringStore,
@@ -4496,7 +4535,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
             });
             if (
               !isAuthorizationSubset(
-                { ...input.authorization, grantedCapabilities: authorization.grantedCapabilities },
+                { ...input.authorization, grantedActions: authorization.grantedActions },
                 authorization,
               )
             )
@@ -4848,7 +4887,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
               actorId: probeAuthorization.actorId,
               requestedAt,
               purposeCode: "riskflow-report",
-              requiredCapability: "projection.export",
+              requiredAction: "export-report",
               authorization: probeAuthorization,
             });
             for await (const _chunk of handle.content) void _chunk;
@@ -5054,7 +5093,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
      * 成员修订号由 C06 自己递增，这里不猜版本。
      */
     let viewerMembershipVersion = "1";
-    const setViewerMembershipStatus = async (status) => {
+    const setViewerMembershipStatus = async (status, role = "project-administrator") => {
       const result = await access.administerProject({
         kind: "revise-membership",
         projectId: PROJECT_ID,
@@ -5067,7 +5106,7 @@ export const startDemoBrowserServer = async ({ riskLevelOnly = false } = {}) => 
         authorizationContextRef: administratorContextRef,
         membershipId: VIEWER_MEMBERSHIP_ID,
         accountId: viewer.resultRef.entityId,
-        roles: ["business-viewer"],
+        role,
         spatialScopeRefs: [spatialScopeRef],
         status,
       });

@@ -22,10 +22,11 @@ import {
 } from "@riskflow/core/engineering-data/document-conversion";
 import type { TransactionUnitV1 } from "@riskflow/core/persistence";
 import type { VersionReference } from "@riskflow/contracts/common";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import type {
   AgentTaskRefV1,
   AgentTaskResultRefV1,
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   ContentArtifactRefV1,
   EngineeringDataCommandV1,
   EngineeringFreezeCommandV1,
@@ -83,7 +84,7 @@ export const CLEANING_BUDGET_POLICY_REF = ref("c15-cleaning-budget");
 const DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const NDJSON_MEDIA_TYPE = "application/x-ndjson";
-const UPLOAD_CAPABILITY = "engineering-data.write" as const;
+const UPLOAD_ACTION = "register-source-and-monitoring" as const;
 
 // --------------------------------------------------------------- document inputs
 
@@ -427,11 +428,11 @@ export interface CleaningWorldV1 {
     branch:
       "engineering-data.register-source-delivery" | "engineering-data.register-monitoring-batch",
     sourceVersionRefs?: readonly SourceVersionRefV1[],
-  ): Promise<AuthorizationContextV1>;
+  ): Promise<AuthorizationContextV2>;
   authorizeFreezer(
     invocationId: string,
     sourceVersionRefs?: readonly SourceVersionRefV1[],
-  ): Promise<AuthorizationContextV1>;
+  ): Promise<AuthorizationContextV2>;
   /**
    * 任意 C06 分支的真实会话授权（测试组合根用）。分支由 C02 分支表与成员角色共同裁决，
    * 资料范围默认取本 world 登记的全部来源版本；C07/C16/C19 因此无需测试替身即可复验。
@@ -440,12 +441,12 @@ export interface CleaningWorldV1 {
     invocationId: string,
     branch: ModuleBranchV1,
     sourceVersionRefs?: readonly SourceVersionRefV1[],
-  ): Promise<AuthorizationContextV1>;
+  ): Promise<AuthorizationContextV2>;
   /** C15 精确准备与清洗结果读取接缝共用的 `engineering-data.evidence-access` 分支授权。 */
   authorizeEvidenceAccess(
     invocationId: string,
     sourceVersionRefs?: readonly SourceVersionRefV1[],
-  ): Promise<AuthorizationContextV1>;
+  ): Promise<AuthorizationContextV2>;
   freezeCommand(
     commandId: string,
     overrides?: {
@@ -477,7 +478,7 @@ export interface CleaningPipelineServicesV1 {
 /**
  * 用既有服务装配一条真实 C15/C08 管线。与本文件自己的 `createPipeline` 走同一条启动路径：
  * 服务端受信来源经 C06 的 `agent-task.start-task` exact branch 签发独立上下文，再由同一个
- * C08 adapter 执行，不扩写冻结命令的 capability。
+ * C08 adapter 执行，不扩写冻结命令的动作。
  */
 export const createCleaningPipelineFor = (
   services: CleaningPipelineServicesV1,
@@ -570,7 +571,7 @@ export interface DataCleaningPostgresFixture {
   ): Promise<void>;
   readArtifact(
     artifactRef: ArtifactRefV1,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     purposeCode: string,
   ): Promise<unknown>;
   close(): Promise<void>;
@@ -717,7 +718,7 @@ export const startDataCleaningFixture = async (
       authorizationContextRef: administrationContextRef,
       membershipId: `membership-${suffix}`,
       accountId: freezer.accountId,
-      roles: ["project-risk-manager"],
+      role: "project-administrator",
       spatialScopeRefs: [rootScopeRef],
       status: "active",
     });
@@ -830,8 +831,8 @@ export const startDataCleaningFixture = async (
       artifactId: string,
       content: Uint8Array,
       mediaType: string,
-      authorization: AuthorizationContextV1,
-      requiredCapability: typeof UPLOAD_CAPABILITY | "engineering-data.freeze",
+      authorization: AuthorizationContextV2,
+      requiredAction: ActionV1,
       purposeCode: string,
     ) =>
       base.artifactStore.put(
@@ -843,7 +844,7 @@ export const startDataCleaningFixture = async (
           actorId: authorization.actorId,
           issuedAt: now,
           authorization,
-          requiredCapability,
+          requiredAction,
           artifactId: `c15-${artifactId}`,
           artifactKind: "content",
           purposeCode,
@@ -889,7 +890,7 @@ export const startDataCleaningFixture = async (
         input.content,
         input.mediaType,
         deliveryAuthorization,
-        UPLOAD_CAPABILITY,
+        UPLOAD_ACTION,
         "engineering-data.register-source-delivery",
       );
       const metadataArtifact = await put(
@@ -914,7 +915,7 @@ export const startDataCleaningFixture = async (
         ),
         "application/json",
         deliveryAuthorization,
-        UPLOAD_CAPABILITY,
+        UPLOAD_ACTION,
         "engineering-data.register-source-delivery",
       );
       const delivery = await base.registry.apply({
@@ -1127,7 +1128,7 @@ export const startDataCleaningFixture = async (
           actorId: uploader.accountId,
           issuedAt: now,
           authorization: batchAuthorization,
-          requiredCapability: UPLOAD_CAPABILITY,
+          requiredAction: UPLOAD_ACTION,
           artifactId: `c15-samples-${suffix}`,
           artifactKind: "content",
           purposeCode: "engineering-data.register-monitoring-batch",
@@ -1296,7 +1297,7 @@ export const startDataCleaningFixture = async (
 
   const readArtifact = async (
     artifactRef: ArtifactRefV1,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     purposeCode: string,
   ): Promise<unknown> => {
     artifactReadSequence += 1;
@@ -1311,7 +1312,7 @@ export const startDataCleaningFixture = async (
         actorId: authorization.actorId,
         requestedAt: authorization.decidedAt,
         purposeCode,
-        requiredCapability: authorization.grantedCapabilities[0],
+        requiredAction: authorization.grantedActions[0],
         authorization,
       }),
     );
@@ -1403,7 +1404,7 @@ export const completeCleaningTask = async (
   if (claim === undefined) throw new Error("no active C08 data-cleaning task to claim");
   const taskRef = claim.task.envelope.agentTaskRef;
   const authorization = claim.task.envelope.authorization;
-  const capability = authorization.grantedCapabilities[0]!;
+  const requiredAction = authorization.grantedActions[0]!;
   const putAgentArtifact = async (
     artifactId: string,
     value: unknown,
@@ -1419,7 +1420,7 @@ export const completeCleaningTask = async (
         actorId: authorization.actorId,
         issuedAt: authorization.decidedAt,
         authorization,
-        requiredCapability: capability,
+        requiredAction,
         artifactId,
         artifactKind,
         purposeCode,

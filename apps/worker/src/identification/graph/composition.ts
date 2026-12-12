@@ -12,7 +12,7 @@
  */
 import type { DomainEventV1 } from "@riskflow/contracts/events";
 import type {
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   KnowledgeModelingPortV1,
   ModuleBranchV1,
 } from "@riskflow/contracts/ports";
@@ -119,7 +119,7 @@ export interface IdentificationGraphCompositionOptionsV1 {
    */
   readonly recoveryAuthorization: (input: { readonly event: DomainEventV1 }) => Promise<
     | {
-        readonly authorization: AuthorizationContextV1;
+        readonly authorization: AuthorizationContextV2;
         readonly issuedInvocationId: string;
         readonly authorizationBranch: ModuleBranchV1;
       }

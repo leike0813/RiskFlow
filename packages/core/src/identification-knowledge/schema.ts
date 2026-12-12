@@ -22,7 +22,7 @@ import {
   WorkflowRunRefV1Schema,
   type AgentTaskRefV1,
   type AuthorizationContextRefV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type IdentificationPreparationSnapshotRefV1,
   type IdentificationPolicySetRefV1,
   type KnowledgeRevisionRefV1,
@@ -605,7 +605,7 @@ export interface IdentificationKnowledgeReleaseAppendV1 {
   /** 发布要求的业务时刻：`publish` 用 `effectiveFrom`，`rollback` 用命令时刻。 */
   readonly requiredAt: string;
   /** 发布命令的 C06 上下文：策略只用于按发布引用复读已冻结内容与解析组合成员。 */
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
 }
 
 // ------------------------------------------------------- injected policy inputs
@@ -672,7 +672,7 @@ export interface IdentificationPolicySetProviderV1 {
     readonly preparationSnapshotRef: IdentificationPreparationSnapshotRefV1;
     readonly requiredAt: string;
     readonly asOfRecordedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<IdentificationPolicySetRefV1 | undefined>;
 }
 
@@ -752,7 +752,7 @@ export interface IdentificationKnowledgeReleaseReaderV1 {
   readVisibleEntries?(input: {
     readonly projectId: string;
     readonly releaseRefs: readonly KnowledgeReleaseRefV1[];
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<readonly IdentificationKnowledgeVisibleEntryV1[]>;
   readExact(input: {
     readonly projectId: string;
@@ -761,7 +761,7 @@ export interface IdentificationKnowledgeReleaseReaderV1 {
     readonly requestedAt: string;
     /** C06 调用身份；省略时使用由发布引用派生的稳定身份。 */
     readonly invocationId?: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<
     | { readonly kind: "succeeded"; readonly read: IdentificationKnowledgeExactReadV1 }
     | { readonly kind: "failed"; readonly error: ModuleErrorV1 }

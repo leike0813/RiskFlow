@@ -1,12 +1,12 @@
 // P-RV-02 复核详情（E 复核骨架）。
 // 骨架：E 复核（任务头部 + 证据对照区 + 决定表单 + 历史决定区）。
-// 数据 branch：review-audit.decide-review；页面级能力位：review-audit.read（框架层门控）。
-// 动作级：「提交复核决定」需 review-audit.decide（branch review-audit.decide-review 映射）；
+// 数据 branch：review-audit.decide-review；页面级所需动作：read-audit-and-trace（框架层门控）。
+// 动作级：「提交复核决定」需四项审批动作（branch review-audit.decide-review 映射）；
 // 决定选项按复核类型取 ReviewDecisionV1 的分类型枚举。
 // 七态：非 ready 态由 PageFrame 承载；路由参数未命中时给出自然「未找到」卡片。
 
 import { useState } from 'react';
-import { BRANCH_CAPABILITY } from '../../app/contract-mirror';
+import { actionsForBranch, type Action } from '../../app/contract-mirror';
 import type { RouteRenderInput } from '../../app/routes';
 import { PageFrame } from '../../shared/PageFrame';
 import {
@@ -30,7 +30,7 @@ import {
   VersionedRefText,
 } from './widgets';
 
-const DECIDE_CAPABILITY = BRANCH_CAPABILITY['review-audit.decide-review'];
+const DECIDE_ACTIONS = actionsForBranch('review-audit.decide-review');
 
 function DecisionHistory({ task }: { readonly task: ReviewTaskFixture }) {
   const decisions = decisionsForTarget(task.targetRef.reference.entityId).filter(
@@ -61,7 +61,7 @@ function DecisionHistory({ task }: { readonly task: ReviewTaskFixture }) {
   );
 }
 
-function DecisionForm({ task, capabilities }: { readonly task: ReviewTaskFixture; readonly capabilities: ReadonlySet<string> | null }) {
+function DecisionForm({ task, actions }: { readonly task: ReviewTaskFixture; readonly actions: ReadonlySet<Action> | null }) {
   const options = DECISION_OPTIONS[task.reviewType];
   const [selectedKind, setSelectedKind] = useState(options[0]?.kind ?? '');
   const isIdentification = task.reviewType === 'identification-group';
@@ -138,7 +138,7 @@ function DecisionForm({ task, capabilities }: { readonly task: ReviewTaskFixture
           <textarea rows={3} defaultValue="" aria-label="复核理由" />
         </label>
         <div className="rv-form-footer">
-          <CapabilityGate capabilities={capabilities} capability={DECIDE_CAPABILITY} primary>
+          <CapabilityGate actions={actions} requiredActions={DECIDE_ACTIONS} primary>
             提交复核决定
           </CapabilityGate>
         </div>
@@ -147,7 +147,7 @@ function DecisionForm({ task, capabilities }: { readonly task: ReviewTaskFixture
   );
 }
 
-function ReviewDetailContent({ task, capabilities }: { readonly task: ReviewTaskFixture; readonly capabilities: ReadonlySet<string> | null }) {
+function ReviewDetailContent({ task, actions }: { readonly task: ReviewTaskFixture; readonly actions: ReadonlySet<Action> | null }) {
   return (
     <div className="rv-page">
       <FieldCard title="复核任务">
@@ -234,7 +234,7 @@ function ReviewDetailContent({ task, capabilities }: { readonly task: ReviewTask
         </div>
       </FieldCard>
 
-      <DecisionForm task={task} capabilities={capabilities} />
+      <DecisionForm task={task} actions={actions} />
       <DecisionHistory task={task} />
 
       <EventTimeline
@@ -283,7 +283,7 @@ export function ReviewDetailPage({ input }: { readonly input: RouteRenderInput }
             backLabel="返回待复核队列"
           />
         ) : (
-          <ReviewDetailContent task={task} capabilities={input.capabilities} />
+          <ReviewDetailContent task={task} actions={input.actions} />
         )
       }
     />

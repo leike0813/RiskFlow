@@ -1,10 +1,10 @@
 // P-WR-04 预警处置任务详情（骨架 B 详情；branch warning-response.record-execution；
-// 能力位 warning-response.read）。状态机步骤条 + 基本信息 + 关联预警 + 处置建议深链
+// 所需动作 read-project-business-facts）。状态机步骤条 + 基本信息 + 关联预警 + 处置建议深链
 // （RESP-2026-001 → P-RS-01，本页只作跳转落点）+ 执行/反馈登记动作三态门控 + 时间线。
 // 七态：input.pageState 经 PageFrame 承载；路由标识未命中 fixture 时落入自然 empty 态。
 
 import type { RouteRenderInput } from '../../app/routes';
-import { ROLE_LABELS } from '../../app/contract-mirror';
+import { PRESET_ROLE_LABELS } from '../../app/contract-mirror';
 import {
   WARNING_TASK_STATUSES,
   taskStatusById,
@@ -74,7 +74,7 @@ export function WarningTaskDetailPage({ input }: { readonly input: RouteRenderIn
                 <Field label="最高预警等级">
                   <WarningLevelChip levelId={task.highestWarningLevel} />
                 </Field>
-                <Field label="责任角色">{ROLE_LABELS[task.ownerRole]}</Field>
+                <Field label="责任角色">{PRESET_ROLE_LABELS[task.ownerRole]}</Field>
                 <Field label="确认人">
                   {task.acknowledgedBy === null ? (
                     <span className="wr-muted">待确认</span>
@@ -94,19 +94,19 @@ export function WarningTaskDetailPage({ input }: { readonly input: RouteRenderIn
                   <GatedAction
                     label="确认预警"
                     branch="warning-response.acknowledge"
-                    capabilities={input.capabilities}
+                    actions={input.actions}
                   />
                 ) : null}
                 <GatedAction
                   label="登记执行"
                   branch="warning-response.record-execution"
-                  capabilities={input.capabilities}
+                  actions={input.actions}
                   href="#/response/executions/register"
                 />
                 <GatedAction
                   label="登记反馈"
                   branch="warning-response.record-feedback"
-                  capabilities={input.capabilities}
+                  actions={input.actions}
                 />
               </div>
             </section>

@@ -38,11 +38,11 @@ import {
   type StandardizedRiskRecordEnvelope,
 } from "@riskflow/contracts/records";
 import { DomainEventV1Schema, type DomainEventV1 } from "@riskflow/contracts/events";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import {
-  AuthorizationContextV1Schema,
-  type AuthorizationContextV1,
+  AuthorizationContextV2Schema,
+  type AuthorizationContextV2,
   type ModuleBranchV1,
-  type ModuleCapabilityV1,
   type RiskRecordTraceReadResultV1,
   type SourceAccessGrantRefV1,
   type SpatialScopeRefV1,
@@ -105,11 +105,11 @@ interface RiskCandidateFinalizationTestFixture {
   close(): Promise<void>;
 }
 
-const TRACE_READ_CAPABILITY = "projection.query" as const;
+const TRACE_READ_ACTION = "read-project-business-facts" as const;
 const TRACE_BODY_MARKER = "合成风险正文不得披露";
 
 interface TraceIssuedAccessV1 {
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly invocationId: string;
   readonly branch: ModuleBranchV1;
 }
@@ -159,7 +159,7 @@ const createTraceAccess = (): TraceAccessControllerV1 => {
       occurredAt: TIMESTAMP,
       diagnosticRef: refOf("audit-trail", `access-diagnostic:${stage}`),
       contextRefs: [],
-      requiredCapability: TRACE_READ_CAPABILITY,
+      requiredActions: [TRACE_READ_ACTION],
       authorizationPolicyRef: plainRef("authorization-policy"),
     });
   };
@@ -177,12 +177,12 @@ const createTraceAccess = (): TraceAccessControllerV1 => {
       const access: TraceIssuedAccessV1 = {
         invocationId,
         branch: "projection.query",
-        authorization: AuthorizationContextV1Schema.parse({
-          schemaVersion: "1",
+        authorization: AuthorizationContextV2Schema.parse({
+          schemaVersion: "2",
           authorizationContextRef: refOf("authorization-context", entityId),
           actorId: input.actorId ?? ACTOR_ID,
           projectId: input.projectId,
-          grantedCapabilities: [TRACE_READ_CAPABILITY],
+          grantedActions: [TRACE_READ_ACTION],
           spatialScopeRefs: [...(input.spatialScopeRefs ?? [traceScope("scope-root", "1")])],
           sourceAccessGrantRefs: [...(input.sourceAccessGrantRefs ?? [])],
           authorizationPolicyRef: plainRef("authorization-policy"),
@@ -411,15 +411,15 @@ const finalizationAuthorization = (
   overrides: {
     readonly projectId?: string;
     readonly actorId?: string;
-    readonly capabilities?: readonly ModuleCapabilityV1[];
+    readonly actions?: readonly ActionV1[];
   } = {},
-): AuthorizationContextV1 =>
-  AuthorizationContextV1Schema.parse({
-    schemaVersion: "1",
+): AuthorizationContextV2 =>
+  AuthorizationContextV2Schema.parse({
+    schemaVersion: "2",
     authorizationContextRef: refOf("authorization-context", "authorization-c22"),
     actorId: overrides.actorId ?? ACTOR_ID,
     projectId: overrides.projectId ?? PROJECT_ID,
-    grantedCapabilities: [...(overrides.capabilities ?? ["risk-identification.run"])],
+    grantedActions: [...(overrides.actions ?? ["start-identification"])],
     spatialScopeRefs: [],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: plainRef("authorization-policy"),
@@ -890,7 +890,7 @@ const readArtifactBody = async (
       actorId: ACTOR_ID,
       requestedAt: TIMESTAMP,
       purposeCode: CANDIDATE_SET_PURPOSE_CODE,
-      requiredCapability: "risk-identification.run",
+      requiredAction: "start-identification",
       authorization: finalizationAuthorization(),
     }),
   );
@@ -1093,7 +1093,7 @@ describe("PostgreSQL risk candidate finalization persistence", () => {
         actorId: ACTOR_ID,
         issuedAt: TIMESTAMP,
         authorization: finalizationAuthorization(),
-        requiredCapability: "risk-identification.run",
+        requiredAction: "start-identification",
         artifactId: "c22-fixture-candidate-set-body",
         artifactKind: "content",
         purposeCode: CANDIDATE_SET_PURPOSE_CODE,
@@ -1800,7 +1800,7 @@ describe("PostgreSQL risk candidate finalization persistence", () => {
         code: "AUTHORIZATION_DENIED",
         category: "authorization",
         retryable: false,
-        requiredCapability: "projection.query",
+        requiredActions: ["read-project-business-facts"],
       },
     });
     expect(JSON.stringify(revoked)).not.toContain(visibleId);

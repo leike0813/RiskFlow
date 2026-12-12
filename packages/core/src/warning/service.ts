@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { sha256CanonicalJson, type TransactionContextV1 } from "../persistence/index.js";
 import type {
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   NotificationIntentRefV1,
   OpenWarningCommandV1,
   OpenWarningResultV1,
@@ -40,7 +40,7 @@ export interface WarningAssessmentContextReaderV1 {
   read(input: {
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly assessmentRecordRef: RiskAssessmentRecordRefV1;
   }): Promise<
     Omit<WarningAssessmentContextV1, "warningAggregationPolicyRef" | "notificationPolicyRef">
@@ -51,7 +51,7 @@ export interface WarningRuntimePolicyProviderV1 {
   read(input: {
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly warningAggregationPolicyRef?: VersionReference;
     readonly notificationPolicyRef?: VersionReference;
   }): Promise<WarningRuntimePolicySetV1>;

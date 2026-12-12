@@ -1,6 +1,6 @@
 // P-RV-04 证据追溯（B 详情骨架）。
 // 骨架：B 详情（标题区 + 追溯链字段分组卡 + 底部业务事件时间线）。
-// 数据 branch：review-audit.trace；页面级能力位：review-audit.read（框架层门控）。
+// 数据 branch：review-audit.trace；页面级所需动作：read-audit-and-trace（框架层门控）。
 // 端到端追溯链集中呈现：资料段 → 工序节点 → 机理条目 → 标准化风险记录 →
 // 评估运行 / 评估记录 → 预警 → 处置建议 → 偏差 / 校准建议，全链深链可点（沿典范链 fixture）。
 // 七态：非 ready 态由 PageFrame 承载；本页数据沿典范链恒定存在，无自然空态分支。

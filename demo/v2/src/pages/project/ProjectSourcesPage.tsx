@@ -1,6 +1,6 @@
 // P-PJ-05 资料目录：A 列表骨架。
-// 数据：engineering-data.source-segments；页面级能力位 engineering-data.read（框架层门控）。
-// 主操作「登记资料」深链 P-PJ-06 登记表单，动作级按 engineering-data.write 三态门控。
+// 数据：engineering-data.source-segments；页面级所需动作 read-project-business-facts（框架层门控）。
+// 主操作「登记资料」深链 P-PJ-06 登记表单，动作级按 register-source-and-monitoring 三态门控。
 
 import { useState } from 'react';
 import type { RouteRenderInput } from '../../app/routes';
@@ -43,8 +43,8 @@ function SourcesContent({ input }: { readonly input: RouteRenderInput }) {
       />
       <div className="pj-actions">
         <GatedAction
-          capability="engineering-data.write"
-          capabilities={input.capabilities}
+          requiredActions={['register-source-and-monitoring']}
+          actions={input.actions}
           label="登记资料"
           href="/projects/sources/register"
           primary

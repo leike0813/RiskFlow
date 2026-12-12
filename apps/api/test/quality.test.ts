@@ -1,10 +1,7 @@
 /** 合成夹具：本文件所有工程、身份与查询结果均为测试用合成数据。 */
 import { describe, expect, it } from "vitest";
 
-import {
-  MODULE_BRANCH_CAPABILITY_V1,
-  type ProjectionQuerySuccessV1,
-} from "@riskflow/contracts/ports";
+import { MODULE_BRANCH_ACTION_V1, type ProjectionQuerySuccessV1 } from "@riskflow/contracts/ports";
 import type { LocalIdentityAccessV1 } from "@riskflow/core/access";
 
 import {
@@ -36,7 +33,7 @@ const sessionMetadata = () => ({
   expiresAt: NOW,
 });
 
-const accessStub = (grantedCapabilities: readonly string[] = ["projection.query"]) =>
+const accessStub = (grantedActions: readonly string[] = ["read-project-business-facts"]) =>
   ({
     administerIdentity: async () => {
       throw new Error("unused");
@@ -54,14 +51,14 @@ const accessStub = (grantedCapabilities: readonly string[] = ["projection.query"
     readSession: async () => sessionMetadata(),
     authorize: async () => ({
       context: {
-        schemaVersion: "1",
+        schemaVersion: "2",
         authorizationContextRef: {
           kind: "authorization-context",
           reference: { entityId: "context", versionId: "1" },
         },
         actorId: "operator",
         projectId: PROJECT_ID,
-        grantedCapabilities: [...grantedCapabilities],
+        grantedActions: [...grantedActions],
         spatialScopeRefs: [],
         sourceAccessGrantRefs: [],
         authorizationPolicyRef: { entityId: "policy", versionId: "1" },
@@ -103,14 +100,14 @@ const versionedAccessStub = (input: {
       }[];
     }) => ({
       context: {
-        schemaVersion: "1",
+        schemaVersion: "2",
         authorizationContextRef: {
           kind: "authorization-context",
           reference: { entityId: "context", versionId: "1" },
         },
         actorId: "operator",
         projectId: PROJECT_ID,
-        grantedCapabilities: ["projection.query"],
+        grantedActions: ["read-project-business-facts"],
         spatialScopeRefs: [],
         sourceAccessGrantRefs: [...((await input.authorize(request)) ?? [])],
         authorizationPolicyRef: { entityId: "policy", versionId: "1" },
@@ -364,14 +361,14 @@ describe("C36 质量查询接线", () => {
         });
         return {
           context: {
-            schemaVersion: "1",
+            schemaVersion: "2",
             authorizationContextRef: {
               kind: "authorization-context",
               reference: { entityId: "context", versionId: "1" },
             },
             actorId: "operator",
             projectId: PROJECT_ID,
-            grantedCapabilities: ["projection.query"],
+            grantedActions: ["read-project-business-facts"],
             spatialScopeRefs: [],
             sourceAccessGrantRefs:
               request.requestedSourceVersionRefs.length === 0
@@ -646,7 +643,7 @@ describe("C36 质量查询接线", () => {
     const received: unknown[] = [];
     const entries: HttpAccessLogEntryV1[] = [];
     const app = buildApi({
-      access: accessStub(["projection.export"]),
+      access: accessStub(["export-report"]),
       ports: {
         qualityProjectionQuery: {
           query: async (request) => {
@@ -673,7 +670,7 @@ describe("C36 质量查询接线", () => {
     expect(entries.map((entry) => entry.route)).toEqual([
       "/api/v1/projects/:projectId/queries/projection.query",
     ]);
-    expect(MODULE_BRANCH_CAPABILITY_V1["projection.query"]).toBe("projection.query");
+    expect(MODULE_BRANCH_ACTION_V1["projection.query"]).toEqual(["read-project-business-facts"]);
     await app.close();
   });
 });

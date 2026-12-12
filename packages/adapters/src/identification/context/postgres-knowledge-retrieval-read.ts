@@ -13,7 +13,7 @@ import {
 } from "@riskflow/core/access";
 import {
   KnowledgeRetrievalReadQueryV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   RetrievalReadHybridSuccessV1Schema,
   RetrievalReadHybridSuccessV2Schema,
   RetrievalReadRelationshipSuccessV1Schema,
@@ -29,8 +29,8 @@ const RELATIONSHIP_RESULT_ENTITY_PREFIX_V1 = "relationship-query-result:";
 /** 关系上下文正文的有界读取上限：与 C21 正式结果读取一致，超出即视为不可信来源。 */
 const RELATIONSHIP_RESULT_MAX_BYTES_V1 = 8 * 1024 * 1024;
 const RELATIONSHIP_RESULT_PURPOSE_CODE_V1 = "identification-relationship-context";
-const RETRIEVAL_READ_REQUIRED_CAPABILITY_V1 =
-  MODULE_BRANCH_CAPABILITY_V1["knowledge-modeling.retrieval-result"];
+const RETRIEVAL_READ_REQUIRED_ACTIONS_V1 =
+  MODULE_BRANCH_ACTION_V1["knowledge-modeling.retrieval-result"];
 const RETRIEVAL_READ_STAGE_CODE_V1 = "knowledge-modeling.retrieval-result";
 
 export interface PostgresKnowledgeRetrievalReadAdapterOptionsV1 {
@@ -51,7 +51,7 @@ const retrievalReadError = (
       code,
       category: "authorization",
       retryable: false,
-      requiredCapability: RETRIEVAL_READ_REQUIRED_CAPABILITY_V1,
+      requiredActions: [...RETRIEVAL_READ_REQUIRED_ACTIONS_V1],
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
       stageCode: RETRIEVAL_READ_STAGE_CODE_V1,
       occurredAt: new Date().toISOString(),
@@ -98,9 +98,10 @@ const retrievalRequestDenied = (value: unknown): boolean => {
   ) {
     return true;
   }
-  const capabilities = context.grantedCapabilities;
+  const grantedActions = context.grantedActions;
   return (
-    Array.isArray(capabilities) && !capabilities.includes(RETRIEVAL_READ_REQUIRED_CAPABILITY_V1)
+    Array.isArray(grantedActions) &&
+    !RETRIEVAL_READ_REQUIRED_ACTIONS_V1.every((action) => grantedActions.includes(action))
   );
 };
 
@@ -320,7 +321,7 @@ export class PostgresKnowledgeRetrievalReadAdapter implements KnowledgeRetrieval
           actorId: query.actorId,
           requestedAt: query.requestedAt,
           purposeCode: RELATIONSHIP_RESULT_PURPOSE_CODE_V1,
-          requiredCapability: RETRIEVAL_READ_REQUIRED_CAPABILITY_V1,
+          requiredAction: RETRIEVAL_READ_REQUIRED_ACTIONS_V1[0],
           authorization: query.authorization,
         }),
       );

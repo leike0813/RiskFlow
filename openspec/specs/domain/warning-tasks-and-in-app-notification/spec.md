@@ -4,9 +4,10 @@
 为 RiskFlow 把确定性评估触发事实可靠地收口为不可变预警、可持续归集的处置任务和应用内通知，并以独立确认事实表达人工已读接管，保持完整、幂等且可重放的 RA-S6 审计链。
 
 ## Requirements
+
 ### Requirement: 预警只能消费已持久化的确定性评估事实
 
-系统 MUST 只按精确 `RiskAssessmentRecordRefV1` 读取 C25 已持久化的公共评估记录及其冻结输入上下文，并在任何目标读取前复验当前 C06 工程、空间和分支能力授权。系统 MUST 从选定运行清单为本预警阶段解析并冻结 `warningAggregationPolicyRef` 与 `notificationPolicyRef`，客户端只提交评估记录引用，重复命令复用已冻结预警输入；缺失、不相容、未获准或版本不匹配 MUST 失败闭合，不得选择“最新”策略、默认策略或内联替代值。（RA-S6）
+系统 MUST 只按精确 `RiskAssessmentRecordRefV1` 读取 C25 已持久化的公共评估记录及其冻结输入上下文，并在任何目标读取前复验当前 C06 工程、空间和分支所属动作授权。系统 MUST 从选定运行清单为本预警阶段解析并冻结 `warningAggregationPolicyRef` 与 `notificationPolicyRef`，客户端只提交评估记录引用，重复命令复用已冻结预警输入；缺失、不相容、未获准或版本不匹配 MUST 失败闭合，不得选择“最新”策略、默认策略或内联替代值。（RA-S6）
 
 C26 MUST 原样消费评估记录中的风险身份、空间身份、风险等级、四类 `triggerType`、触发指标和证据，不得重算或修改指标实际取值、P/C、风险矩阵、风险等级、风险接受阈值、监测阈值或联合触发结论。评估记录没有触发事实是合法结果，MUST 返回空的预警、任务和通知意图引用集合，不得伪造预警。（RA-S5、RA-S6）
 
@@ -73,8 +74,6 @@ C26 MUST 原样消费评估记录中的风险身份、空间身份、风险等�
 - **THEN** 若归集先推进版本，原关闭以陈旧版本拒绝；若关闭先提交，新预警进入新的任务实体
 - **AND** 不丢预警、不向 closed 实体追加新归集、不出现两个同键 open 任务
 
-
-
 ### Requirement: 打开预警的事实与事件必须原子且幂等
 
 系统 MUST 复用 C03 的 `(projectId, command kind, idempotencyKey)` 命令收据与载荷摘要，并在一个 PostgreSQL 事务中提交新预警、处置任务版本、应用内通知意图、C07 只追加审计、命令回执及每条新预警对应的 `warning.warning-recorded.v1` Outbox 事件。事件 MUST 使用对应任务精确引用作为聚合引用，并只携带公共契约规定的评估、预警、任务和通知意图引用；任何写入失败 MUST 整体回滚。（RA-S6）
@@ -119,12 +118,12 @@ Worker MUST 只在 `warning.warning-recorded.v1` 已可靠入库后消费其通�
 
 ### Requirement: 确认只记录已读接管并保持精确配对
 
-系统 MUST 实现公共 `WarningResponsePortV1.record` 的 `acknowledge` 分支，并严格沿用已归档契约的 payload、成功结果、`warning-response.record` 能力和 `warning.warning-acknowledged.v1` 事件。确认前 MUST 先复验当前 C06 授权，再联合验证预警与处置任务属于同一获准工程和空间、任务精确版本归集该预警精确版本且仍可确认。一次任务归集多个预警时，每个预警与任务配对 MUST 分别确认。（RA-S6、RA-S7）
+系统 MUST 实现公共 `WarningResponsePortV1.record` 的 `acknowledge` 分支，并严格沿用已归档契约的 payload、成功结果、「确认预警」动作和 `warning.warning-acknowledged.v1` 事件。确认前 MUST 先复验当前 C06 授权，再联合验证预警与处置任务属于同一获准工程和空间、任务精确版本归集该预警精确版本且仍可确认。一次任务归集多个预警时，每个预警与任务配对 MUST 分别确认。（RA-S6、RA-S7）
 
 确认 MUST 只追加首次确认操作者、时间、预警与任务精确引用及审计；它不修改预警、评估或通知事实，不改变风险等级和触发状态，不关闭任务，也不产生建议采纳、执行、反馈、偏差、校准或风险解除结果。确认事实、C07 审计、命令回执和 `warning.warning-acknowledged.v1` Outbox 事件 MUST 在同一事务成立。
 
 #### Scenario: 获授权管理员确认一条预警
-- **WHEN** 工程风险管理员以具备 `warning-response.record` 能力的当前授权提交相互关联且仍可确认的预警与任务精确引用
+- **WHEN** 项目管理员以具备「确认预警」动作的当前授权提交相互关联且仍可确认的预警与任务精确引用
 - **THEN** 系统返回 `kind=acknowledgement`、`status=acknowledged` 及同一引用配对
 - **AND** 原子保存确认事实、审计、命令回执和确认事件
 
@@ -163,6 +162,7 @@ Worker MUST 只在 `warning.warning-recorded.v1` 已可靠入库后消费其通�
 - **WHEN** 预警打开、确认或通知投递失败
 - **THEN** 普通错误、事件与日志不包含评估正文、证据正文、通知正文、接收人私有信息或底层数据库错误
 - **AND** 受保护审计仍保留定位和重放所需的精确引用与稳定原因
+
 ### Requirement: WR-D-R1 任务关闭必须形成可重放的独立人工事实
 
 系统 MUST 用唯一正式任务版本契约保存工程、精确任务、归集键、空间、open/closed、预警成员及操作者和时间，版本只追加。当前有关闭分支授权且能访问目标的用户 MUST 能对当前open精确版本提交非空原因，经人工确认追加closed版本，保存前驱、原因、操作者、发生／登记时间和审计。不增加必经Agent、专业审批或八环齐全门槛，不创造解除结论。（RA-S6～RA-S7）
@@ -172,7 +172,7 @@ Worker MUST 只在 `warning.warning-recorded.v1` 已可靠入库后消费其通�
 #### Scenario: WR-D-S02 显式关闭保留前驱
 - **WHEN** 有权用户确认关闭当前 open 任务并提供非空原因
 - **THEN** 系统追加唯一 closed 版本及其前驱、操作者、时间、原因、审计和事件，列表与精确详情可读取真实关闭状态
-- **AND** 原 open 版本、预警确认、建议、预测、执行、反馈与校准保持原事实；复用warning-response.record能力，但同能力下其它分支不授予关闭权
+- **AND** 原 open 版本、预警确认、建议、预测、执行、反馈与校准保持原事实；复用「采纳与关闭处置」动作，但同动作下其它分支不授予关闭权
 
 #### Scenario: WR-D-S03 关闭重放与陈旧版本
 - **WHEN** 关闭响应丢失后原命令重放，或另一命令对旧 open／已 closed 版本提交关闭

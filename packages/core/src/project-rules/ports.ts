@@ -1,5 +1,5 @@
 import type {
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   ContentArtifactRefV1,
   KnowledgeReleaseRefV1,
 } from "@riskflow/contracts/ports";
@@ -70,7 +70,7 @@ export interface ProjectRuleSourceUsageReaderV1 {
     readonly materialId: string;
     readonly parseResultRef: MaterialParseResultRefV1;
     readonly requestId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly after?: readonly [string, string, string];
     readonly limit: number;
   }): Promise<{
@@ -84,7 +84,7 @@ export interface ProjectRulePublicationReaderV1 {
   readProjectRulePublications(input: {
     readonly projectId: string;
     readonly requestId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly releaseRef?: KnowledgeReleaseRefV1;
     readonly afterDefinitionId?: string;
     readonly limit: number;
@@ -108,13 +108,13 @@ export interface ProjectRuleScoringMemberReaderV1 {
     readonly projectId: string;
     readonly requestId: string;
     readonly releaseRef: KnowledgeReleaseRefV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<StructuredScoringRuleDocumentV1 | undefined>;
   readScoringMember(input: {
     readonly projectId: string;
     readonly requestId: string;
     readonly releaseRef: KnowledgeReleaseRefV1;
     readonly memberRef: VersionReference;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<StructuredScoringRule | undefined>;
 }

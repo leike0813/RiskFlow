@@ -1,5 +1,5 @@
 import type {
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   IdentificationCandidateSetRefV1,
   IdentificationGroupRefV1,
   IdentificationInputSnapshotRefV1,
@@ -78,7 +78,7 @@ export interface IdentificationWorkPlanReaderV1 {
     readonly actorId: string;
     readonly requestedAt: string;
     readonly workPlanRef: IdentificationWorkPlanRefV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<
     | { readonly kind: "succeeded"; readonly read: IdentificationWorkPlanExactV1 }
     | {
@@ -101,7 +101,7 @@ export interface ModelContextReaderV1 {
       readonly actorId: string;
       readonly requestedAt: string;
       readonly workItemRef: IdentificationWorkItemRefV1;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
     } & (
       | { readonly retrievalArtifactSetRef: { readonly reference: VersionReference } }
       | { readonly modelContextArtifactSetRef: ModelContextArtifactSetRefV1 }
@@ -118,7 +118,7 @@ export interface ModelContextReaderV1 {
             readonly reference: VersionReference;
           };
           readonly authorizationScopeDigest: string;
-          readonly authorizationContextRef: AuthorizationContextV1["authorizationContextRef"];
+          readonly authorizationContextRef: AuthorizationContextV2["authorizationContextRef"];
         };
       }
     | {
@@ -169,7 +169,7 @@ export interface RiskCandidatePolicyProviderV1 {
 
 /**
  * C05 授权接缝：按同一 actor/工程/精确调用身份签发收窄读分支上下文，并按调用身份复验当前
- * 授权。C22 不自行构造 `AuthorizationContextV1`，也不扩大原空间与资料范围。
+ * 授权。C22 不自行构造 `AuthorizationContextV2`，也不扩大原空间与资料范围。
  */
 export interface RiskCandidateFinalizationAuthorizationPortV1 {
   issueBranchContext(input: {
@@ -178,17 +178,17 @@ export interface RiskCandidateFinalizationAuthorizationPortV1 {
     readonly invocationId: string;
     readonly requestedAt: string;
     readonly branch: ModuleBranchV1;
-    readonly parentAuthorization: AuthorizationContextV1;
+    readonly parentAuthorization: AuthorizationContextV2;
     readonly requestedSpatialScopeRefs: readonly SpatialScopeRefV1[];
     readonly requestedSourceVersionRefs: readonly SourceVersionRefV1[];
-  }): Promise<AuthorizationContextV1>;
+  }): Promise<AuthorizationContextV2>;
   verifyCurrent(input: {
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly invocationId: string;
     readonly branch: ModuleBranchV1;
     readonly requestedSpatialScopeRefs: readonly SpatialScopeRefV1[];
     readonly requestedSourceVersionRefs: readonly SourceVersionRefV1[];
-  }): Promise<AuthorizationContextV1 | undefined>;
+  }): Promise<AuthorizationContextV2 | undefined>;
 }
 
 /** D-09 追加式中间登记端口：正文只在 C04，本端口只登记与回读引用行。 */
@@ -237,7 +237,7 @@ export interface RiskCandidateZeroResultReadRequestV1 {
   readonly inputSnapshotRef: IdentificationInputSnapshotRefV1;
   readonly workItemRef: IdentificationWorkItemRefV1;
   readonly zeroResultRef: IdentificationZeroResultRefV1;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
 }
 
 /**
@@ -299,7 +299,7 @@ export interface IdentificationReviewDecisionReaderV1 {
     readonly projectId: string;
     readonly groupRef: IdentificationGroupRefV1;
     readonly reviewTaskRef: ReviewTaskRefV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly invocationId: string;
     readonly requestedAt: string;
   }): Promise<IdentificationGroupDecisionReadV1>;
@@ -349,7 +349,7 @@ export interface RiskCandidateModelRequestV1 {
     readonly maxWeightedTokens: number;
     readonly outputTokenWeight: number;
   };
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly repair?: RiskCandidateRepairFeedbackV1;
 }
 
@@ -416,7 +416,7 @@ export interface RiskCandidateEmbeddingRequestV1 {
   readonly embeddingDeploymentRef: VersionReference;
   readonly budgetPolicyRef: VersionReference;
   readonly texts: readonly string[];
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
 }
 
 /**
@@ -498,7 +498,7 @@ export interface IdentificationReviewRevisionRequestV1 {
   readonly idempotencyKey: string;
   readonly issuedAt: string;
   readonly invocationId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly groupRef: IdentificationGroupRefV1;
   readonly validationSnapshotRef: { readonly kind: "validation-snapshot" } & {
     readonly reference: VersionReference;

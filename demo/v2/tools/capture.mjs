@@ -24,8 +24,8 @@ const CHROMIUM_CANDIDATES = [
   '/usr/bin/google-chrome',
 ];
 
-// 五角色并集 + 强制 ready：截图呈现完整内容，与角色门控演示无关。
-const ROLES = 'roles=project-risk-manager,engineering-data-steward,knowledge-engineer,field-responder,system-administrator';
+// 五个历史角色名并集 + 强制 ready：截图呈现完整内容，与角色门控演示无关。
+const ROLES = 'roles=system-administrator,project-risk-manager,reviewer,field-responder,business-viewer';
 
 const SHOTS = [
   ['01-risk-overview.png', '/overview'],

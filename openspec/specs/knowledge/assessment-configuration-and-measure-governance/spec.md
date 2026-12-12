@@ -4,6 +4,7 @@
 为 RiskFlow 提供经人工审核、边界精确且可确定性重放的评估配置与措施知识，使指标取值、风险分级、预警、处置候选和偏差校准始终引用同一组不可变依据。
 
 ## Requirements
+
 ### Requirement: 评估配置包具有严格类型与兼容身份
 
 系统 MUST 以 C02 `KnowledgeDefinitionTypeV1` 中的 `indicator-system`、`indicator-field-mapping`、`weight-set`、`scoring-strategy`、`risk-matrix`、`risk-acceptance-threshold`、`monitoring-warning-threshold`、`joint-trigger-policy`、`measure-library`、`forecast-policy` 和 `deviation-policy` 表达 C18 配置。每个内容寻址配置包 MUST 只包含一个与治理命令一致的定义类型，并固定 schema 版本、精确工程修订、配置集合兼容身份和该类型的 strict 内容；未知字段、未知枚举、非有限数值、重复或未规范排序的身份集合、类型不符及超限内容 MUST 整体拒绝。配置正文 MUST 保留在 C04 工件中，不得复制为第二套可变事实。（RA-S2、RA-S5～RA-S7）
@@ -161,7 +162,7 @@
 
 ### Requirement: 配置治理复用人工发布、原子审计与最小披露
 
-C18 配置 MUST 复用 C16 的送审、人工批准、发布、停用和 `rollback-by-new-release` 行为。内容校验事实 MUST 与配置修订原子成立；C18 配置发布或历史版本重新发布 MUST 与发布事实、审计、命令回执和既有 `knowledge.assessment-basis-published.v1` Outbox 事件原子提交，并关联配置包中的精确工程修订。所有命令 MUST 先执行 C06 工程与能力授权；Agent 不得发布、停用或回滚。失败、日志、事件和普通查询不得复制配置正文、来源正文或内部数据库错误。（RA-S2、RA-S7）
+C18 配置 MUST 复用 C16 的送审、人工批准、发布、停用和 `rollback-by-new-release` 行为。内容校验事实 MUST 与配置修订原子成立；C18 配置发布或历史版本重新发布 MUST 与发布事实、审计、命令回执和既有 `knowledge.assessment-basis-published.v1` Outbox 事件原子提交，并关联配置包中的精确工程修订。所有命令 MUST 先执行 C06 工程与动作授权；Agent 不得发布、停用或回滚。失败、日志、事件和普通查询不得复制配置正文、来源正文或内部数据库错误。（RA-S2、RA-S7）
 
 #### Scenario: 人工批准后发布配置
 - **WHEN** 人工调用方以匹配目标修订的有效批准决定发布 C18 配置

@@ -21,7 +21,7 @@ import {
   IdentificationAnalysisCommandV1Schema,
   IdentificationFinalizationCommandV1Schema,
   ModuleErrorV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type IdentificationAnalysisCommandV1,
   type IdentificationAnalysisResultV1,
   type IdentificationFinalizationCommandV1,
@@ -174,15 +174,15 @@ const groupRefValue = (groupId: string) => ({
 });
 
 const authorization = (
-  grantedCapabilities: readonly string[],
+  grantedActions: readonly string[],
   overrides: Record<string, unknown> = {},
-): AuthorizationContextV1 =>
+): AuthorizationContextV2 =>
   ({
-    schemaVersion: "1",
+    schemaVersion: "2",
     authorizationContextRef,
     actorId: ACTOR,
     projectId: PROJECT,
-    grantedCapabilities: [...grantedCapabilities],
+    grantedActions: [...grantedActions],
     spatialScopeRefs: [{ kind: "spatial-scope", reference: versionRef("spatial-scope") }],
     sourceAccessGrantRefs: [
       { kind: "source-access-grant", reference: versionRef("source-access-grant") },
@@ -192,10 +192,10 @@ const authorization = (
     invocation: { kind: "system", systemActorId: ACTOR, reasonCode: "c22-test" },
     causalRunRef: { kind: "workflow-run", reference: versionRef("workflow-run") },
     ...overrides,
-  }) as unknown as AuthorizationContextV1;
+  }) as unknown as AuthorizationContextV2;
 
 const governanceAuthorization = () =>
-  authorization(["risk-identification.run", "risk-identification.finalize"]);
+  authorization(["start-identification", "accept-identification-results"]);
 
 const inputSnapshot = (overrides: Record<string, unknown> = {}) =>
   IdentificationInputSnapshotV1Schema.parse({
@@ -948,7 +948,7 @@ interface HarnessOverrides {
   readonly verifyCurrent?: (input: {
     readonly invocationId: string;
     readonly branch: string;
-  }) => Promise<AuthorizationContextV1 | undefined>;
+  }) => Promise<AuthorizationContextV2 | undefined>;
   readonly missingConfidencePolicy?: boolean;
   readonly modelOutcome?: unknown;
   /** 按调用序号脚本化的模型结果；未覆盖的调用回落到 `modelOutcome` 或默认成功结果。 */
@@ -2755,7 +2755,7 @@ describe("C22 服务接入（端口驱动）", () => {
   it("分支能力未授权时命令在 Schema 层即被拒绝", async () => {
     const harness = makeHarness();
     const command = rawAssembleCommand({
-      authorization: authorization(["risk-identification.read"]),
+      authorization: authorization(["read-project-business-facts"]),
     });
     expect(IdentificationAnalysisCommandV1Schema.safeParse(command).success).toBe(false);
     const result = await harness.service.analyze(command as never);
@@ -3582,7 +3582,7 @@ describe("C22 服务接入（端口驱动）", () => {
             code: "AUTHORIZATION_DENIED",
             category: "authorization",
             retryable: false,
-            requiredCapability: "risk-identification.run",
+            requiredActions: ["start-identification"],
             authorizationPolicyRef: versionRef("access-policy"),
           }),
         },
@@ -3979,7 +3979,13 @@ describe("C22 服务接入（端口驱动）", () => {
 const SET_DIGEST = DIGEST_B;
 const VALIDATION_DIGEST = DIGEST_C;
 
-const reviewAuthorization = () => authorization(["review-audit.decide"]);
+const reviewAuthorization = () =>
+  authorization([
+    "accept-identification-results",
+    "accept-or-revise-scoring",
+    "adopt-and-close-response",
+    "approve-calibration",
+  ]);
 
 const makeRevisionFixture = (
   harnessOverrides: HarnessOverrides = {},

@@ -870,9 +870,9 @@ describe("C10 C09 HTTP 与 OpenAPI 边界", () => {
         calls.push({ input, init });
         return new Response(
           JSON.stringify({
-            schemaVersion: "1",
+            schemaVersion: "2",
             projectId: "project-1",
-            capabilities: ["projection.query", "review-todo.read"],
+            actions: ["read-project-business-facts", "read-audit-and-trace"],
             authorizationPolicyRef: { entityId: "access-policy", versionId: "v2" },
           }),
           { status: 200 },
@@ -883,7 +883,7 @@ describe("C10 C09 HTTP 与 OpenAPI 边界", () => {
     const presentation = await client.readProjectAccessPresentation("project-1", signal);
 
     expect(presentation.projectId).toBe("project-1");
-    expect(presentation.capabilities).toEqual(["projection.query", "review-todo.read"]);
+    expect(presentation.actions).toEqual(["read-project-business-facts", "read-audit-and-trace"]);
     const call = calls[0]!;
     expect(String(call.input)).toBe("/api/v1/projects/project-1/access");
     expect(call.init?.method).toBe("GET");
@@ -913,9 +913,9 @@ describe("C10 C09 HTTP 与 OpenAPI 边界", () => {
       fetcher: async () =>
         new Response(
           JSON.stringify({
-            schemaVersion: "1",
+            schemaVersion: "2",
             projectId: "project-1",
-            capabilities: ["review-todo.read"],
+            actions: ["read-audit-and-trace"],
             authorizationPolicyRef: { entityId: "access-policy", versionId: "v2" },
             roles: ["reviewer"],
           }),

@@ -424,7 +424,8 @@ export const startQualityBrowserServer = async () => {
       sessionToken: operatorLogin.sessionToken,
       newPassword: OPERATOR_PASSWORD_CHANGED,
     });
-    // 资料授权变更以系统管理员作为登记成员：它是本工程的在册成员，且不属于浏览器会话。
+    // 资料授权变更的登记人必须是工程有效成员：change 02 之后纯系统管理员不再持有工程成员身份，
+    // 因此登记人取本工程的在册成员账号（受限验收账号），且不属于发起撤权会话的操作员。
     const administratorAccount = await adminPool.query(
       "SELECT account_id FROM business.local_accounts WHERE login_name = $1",
       ["admin001"],
@@ -466,7 +467,7 @@ export const startQualityBrowserServer = async () => {
       authorizationContextRef: administratorContextRef,
       membershipId: "browser-restricted-membership",
       accountId: restrictedAccount.resultRef.entityId,
-      roles: ["business-viewer"],
+      role: "operator",
       spatialScopeRefs: [authorization.spatialScopeRefs[0]],
       status: "active",
     });
@@ -481,7 +482,7 @@ export const startQualityBrowserServer = async () => {
           actorId: authorization.actorId,
           issuedAt: NOW,
           authorization: options.authorization ?? authorization,
-          requiredCapability: options.requiredCapability ?? "projection.export",
+          requiredAction: options.requiredAction ?? "export-report",
           artifactId,
           artifactKind: "content",
           purposeCode,
@@ -593,7 +594,7 @@ export const startQualityBrowserServer = async () => {
       "engineering-data.register-source-delivery",
       "text/plain",
       "C36 合成来源资料正文",
-      { authorization: writeAuthorization, requiredCapability: "engineering-data.write" },
+      { authorization: writeAuthorization, requiredAction: "register-source-and-monitoring" },
     );
     const metadataArtifactRef = await putJson(
       "c36-browser-source-metadata",
@@ -611,7 +612,7 @@ export const startQualityBrowserServer = async () => {
         descriptor: { kind: "file-upload", contentFingerprint: "C36 合成来源资料正文" },
         applicabilityMetadataSnapshotRef: applicabilitySnapshot.result.snapshot.snapshotRef,
       },
-      { authorization: writeAuthorization, requiredCapability: "engineering-data.write" },
+      { authorization: writeAuthorization, requiredAction: "register-source-and-monitoring" },
     );
     const delivery = await contextSource.apply({
       commandId: "c36-browser-source-delivery",
@@ -954,7 +955,7 @@ export const startQualityBrowserServer = async () => {
           commandId: "c36-browser-source-access-revoked",
           visibility: "restricted",
           allowedAccountIds: [administratorAccountId],
-          registeredByAccountId: administratorAccountId,
+          registeredByAccountId: restrictedAccount.resultRef.entityId,
         });
         return receipt !== undefined;
       },

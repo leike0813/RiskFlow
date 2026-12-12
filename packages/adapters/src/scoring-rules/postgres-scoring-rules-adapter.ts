@@ -21,12 +21,12 @@ import {
   KnowledgeReleaseRefV1Schema,
   KnowledgeResolutionResultV1Schema,
   KnowledgeRevisionRefV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   ModuleErrorV1Schema,
   ReviewTaskRefV1Schema,
   RuleConflictRefV1Schema,
   StartAgentTaskResultV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ApplicableRuleSetAssemblyCommandV1,
   type ApplicableRuleSetAssemblyResultV1,
   type ApplicableRuleSetAssemblyPortV1,
@@ -41,6 +41,7 @@ import {
   type SourceVersionRefV1,
 } from "@riskflow/contracts/ports";
 import type { PersistedEvidenceReference, VersionReference } from "@riskflow/contracts/common";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import {
   RuleClauseInventoryV1Schema,
   RuleCompilationManifestV1Schema,
@@ -51,6 +52,7 @@ import { IdentifierSchema, IsoDateTimeSchema } from "@riskflow/contracts/common"
 import {
   ACCESS_POLICY_REF_V1,
   AccessServiceError,
+  grantsBranchActions,
   type LocalIdentityAccessV1,
 } from "@riskflow/core/access";
 import {
@@ -280,6 +282,10 @@ const jsonbValue = (value: unknown): unknown => JSON.stringify(value) as unknown
 const BASIS_READ_SUCCEEDED_ACTION = "knowledge.read-assessment-basis-release-set.succeeded";
 const BASIS_READ_UNAVAILABLE_ACTION = "knowledge.read-assessment-basis-release-set.unavailable";
 
+/** 本接缝按 `knowledge-modeling.assessment-basis` 复验，C04 正文读声明同一动作。 */
+const BASIS_MEMBER_READ_ACTION_V1 =
+  MODULE_BRANCH_ACTION_V1["knowledge-modeling.assessment-basis"][0];
+
 const asTransaction = (context: TransactionContextV1): ScoringRulesTransaction =>
   getPostgresTransaction(context) as unknown as ScoringRulesTransaction;
 
@@ -334,7 +340,7 @@ const moduleError = (
         code: value.code,
         category: "authorization",
         retryable: false,
-        requiredCapability: MODULE_BRANCH_CAPABILITY_V1[value.branch],
+        requiredActions: [...MODULE_BRANCH_ACTION_V1[value.branch]],
         authorizationPolicyRef: ACCESS_POLICY_REF_V1,
       });
     case "ENTITY_NOT_FOUND":
@@ -409,7 +415,7 @@ export interface ScoringRulesGovernedReleaseResolverV1 {
     readonly requiredDefinitionTypes: readonly string[];
     readonly requiredAt: string;
     readonly asOfRecordedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly contextRef?: ContractReferenceV1;
   }): Promise<
     | {
@@ -440,7 +446,8 @@ export interface ScoringRulesConfigurationResolverV1 {
     readonly projectId: string;
     readonly requestId: string;
     readonly releaseRef: VersionReference;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
+    readonly requiredAction?: ActionV1;
   }): Promise<{ readonly body: unknown; readonly sha256: string } | undefined>;
   resolveConfigurationSet(
     request: ResolveAssessmentConfigurationSetV1,
@@ -464,7 +471,7 @@ export interface ScoringRulesRevisionSubmitterV1 {
     readonly idempotencyKey: string;
     readonly issuedAt: string;
     readonly task?: AgentTaskSnapshotV1;
-    readonly authorization?: AuthorizationContextV1;
+    readonly authorization?: AuthorizationContextV2;
     readonly evidenceReferences?: readonly PersistedEvidenceReference[];
     readonly baseReleaseRef?: KnowledgeReleaseRefV1;
   }): Promise<
@@ -478,7 +485,7 @@ export interface ScoringRulesConflictReviewLinkerV1 {
   ensureConflictReviewTask(input: {
     readonly projectId: string;
     readonly relation: ScoringRuleRelationV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly commandId: string;
     readonly idempotencyKey: string;
     readonly issuedAt: string;
@@ -501,7 +508,7 @@ export interface ScoringRulesConflictDecisionReaderV1 {
     readonly projectId: string;
     readonly relationRef: RuleConflictRefV1;
     readonly reviewTaskRef: ReviewTaskRefV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly invocationId: string;
     readonly requestedAt: string;
   }): Promise<
@@ -521,7 +528,7 @@ export interface PostgresScoringRulesAdapterOptionsV1 {
     assertScoringCandidate(input: {
       projectId: string;
       requestId: string;
-      authorization: AuthorizationContextV1;
+      authorization: AuthorizationContextV2;
       provenance: import("@riskflow/contracts/ports").ProjectRuleScoringProvenanceV1;
       artifactRef: ContentArtifactRefV1;
     }): Promise<void>;
@@ -551,7 +558,7 @@ export interface PostgresScoringRulesAdapterOptionsV1 {
     readonly branch: "knowledge-modeling.assessment-basis";
     readonly requestedAt: string;
     readonly requestedSourceVersionRefs?: readonly SourceVersionRefV1[];
-  }) => Promise<AuthorizationContextV1>;
+  }) => Promise<AuthorizationContextV2>;
   readonly now?: () => Date;
 }
 
@@ -621,7 +628,7 @@ export class PostgresScoringRulesAdapter
     string,
     {
       readonly requestId: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
     }
   >();
 
@@ -1182,7 +1189,7 @@ export class PostgresScoringRulesAdapter
       StructuredScoringRuleDocumentV1,
       { configurationPackageArtifactRef: ContentArtifactRefV1 }
     >,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
   ) {
     const target = document.configurationPackageArtifactRef;
     const configurationPackage = ScoringRuleConfigurationPackageV1Schema.parse(
@@ -1728,7 +1735,7 @@ export class PostgresScoringRulesAdapter
   async assertRevisionMetadata(input: ScoringRuleRevisionMetadataAssertionV1): Promise<void> {
     if (
       input.authorization.projectId !== input.projectId ||
-      !input.authorization.grantedCapabilities.includes("knowledge-modeling.govern")
+      !grantsBranchActions(input.authorization.grantedActions, "knowledge-modeling.submit-revision")
     ) {
       throw new ScoringRuleError({
         code: "AUTHORIZATION_DENIED",
@@ -2848,7 +2855,7 @@ export class PostgresScoringRulesAdapter
       });
     }
     input = parsed.data;
-    let authorization: AuthorizationContextV1;
+    let authorization: AuthorizationContextV2;
     try {
       authorization = await this.#verifyReaderAuthorization(input);
     } catch (error) {
@@ -2921,7 +2928,7 @@ export class PostgresScoringRulesAdapter
     projectId: string;
     requestId: string;
     releaseRef: KnowledgeReleaseRefV1;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
   }) {
     const baseline = await this.#readDeclaredBaselineRules({
       declaredReleaseRef: input.releaseRef,
@@ -3005,7 +3012,7 @@ export class PostgresScoringRulesAdapter
     readonly projectId: string;
     readonly requestId: string;
     readonly releaseRef: VersionReference;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<{ readonly body: unknown; readonly sha256: string } | undefined> {
     if (input.authorization === undefined || input.authorization.projectId !== input.projectId) {
       return undefined;
@@ -3033,6 +3040,7 @@ export class PostgresScoringRulesAdapter
     return this.#configuration.readPublishedConfigurationMember({
       ...input,
       authorization: verified,
+      requiredAction: BASIS_MEMBER_READ_ACTION_V1,
     });
   }
 
@@ -3065,7 +3073,7 @@ export class PostgresScoringRulesAdapter
    */
   async #verifyReaderAuthorization(
     input: ReadAssessmentBasisReleaseSetV1,
-  ): Promise<AuthorizationContextV1> {
+  ): Promise<AuthorizationContextV2> {
     const decision = await this.#access.verify({
       authorizationContextRef: input.authorization.authorizationContextRef,
       invocationId: input.requestId,
@@ -3085,11 +3093,11 @@ export class PostgresScoringRulesAdapter
    * 返回按当前事实收窄的授权；全部候选失败与撤权落到同一个不可重试拒绝。
    */
   async #verifyAuthorization(input: {
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly projectId: string;
     readonly requestId: string;
     readonly requestedAt: string;
-  }): Promise<AuthorizationContextV1> {
+  }): Promise<AuthorizationContextV2> {
     if (input.authorization.projectId !== input.projectId) {
       throw new ScoringRuleError({
         code: "AUTHORIZATION_DENIED",
@@ -3097,9 +3105,15 @@ export class PostgresScoringRulesAdapter
         targetRef: SCORING_RULES_ASSEMBLY_TARGET_REF_V1,
       });
     }
-    const capability = input.authorization.grantedCapabilities[0];
-    const branches = (Object.keys(MODULE_BRANCH_CAPABILITY_V1) as ModuleBranchV1[])
-      .filter((branch) => MODULE_BRANCH_CAPABILITY_V1[branch] === capability)
+    const grantedActions = input.authorization.grantedActions;
+    const branches = (Object.keys(MODULE_BRANCH_ACTION_V1) as ModuleBranchV1[])
+      .filter((branch) => {
+        const declared = MODULE_BRANCH_ACTION_V1[branch];
+        return (
+          declared.length === grantedActions.length &&
+          declared.every((action) => grantedActions.includes(action))
+        );
+      })
       .sort();
     let retryable: unknown;
     for (const branch of branches) {
@@ -3190,7 +3204,7 @@ export class PostgresScoringRulesAdapter
   async #assertRelationGate(input: {
     readonly projectId: string;
     readonly revisionRef: KnowledgeRevisionRefV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly db: Kysely<ScoringRulesDatabase>;
     readonly requestedAt: string;
     readonly declaredBaseReleaseRef?: KnowledgeReleaseRefV1;
@@ -3296,7 +3310,7 @@ export class PostgresScoringRulesAdapter
   async #ensureConflictReviewLinks(input: {
     readonly projectId: string;
     readonly revisionRef: KnowledgeRevisionRefV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly issuedAt: string;
   }): Promise<void> {
     const relations = await this.#findRevisionRelations(input.projectId, input.revisionRef);
@@ -3341,7 +3355,7 @@ export class PostgresScoringRulesAdapter
     readonly projectId: string;
     readonly actorId: string;
     readonly relation: ScoringRuleRelationV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly created: { readonly reviewTaskRef: ReviewTaskRefV1; readonly reviewAttemptId: string };
     readonly issuedAt: string;
   }): Promise<void> {
@@ -3446,7 +3460,7 @@ export class PostgresScoringRulesAdapter
     readonly actorId: string;
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<
     | {
         readonly releaseRef: KnowledgeReleaseRefV1;
@@ -3515,7 +3529,7 @@ export class PostgresScoringRulesAdapter
     readonly projectId: string;
     readonly actorId: string;
     readonly requestId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<readonly string[]> {
     const content = await this.#readIndicatorSystem({
       ...input,
@@ -3530,7 +3544,7 @@ export class PostgresScoringRulesAdapter
     readonly actorId: string;
     readonly requestId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }) {
     const raw = await this.#readJson(ContentArtifactRefV1Schema.parse(input.artifactRef), {
       ...input,
@@ -3550,7 +3564,7 @@ export class PostgresScoringRulesAdapter
     readonly projectId: string;
     readonly actorId: string;
     readonly issuedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly artifactId: string;
     readonly purposeCode: string;
     readonly mediaType: string;
@@ -3558,7 +3572,7 @@ export class PostgresScoringRulesAdapter
     readonly artifactKind?: "content" | "diagnostic";
     readonly parentArtifactRefs: readonly ContentArtifactRefV1[];
   }): Promise<ArtifactRefV1> {
-    const capability = input.authorization.grantedCapabilities[0]!;
+    const action = input.authorization.grantedActions[0]!;
     const result = await this.#artifactStore.put(
       ArtifactPutCommandV1Schema.parse({
         schemaVersion: "1",
@@ -3568,7 +3582,7 @@ export class PostgresScoringRulesAdapter
         actorId: input.actorId,
         issuedAt: input.issuedAt,
         authorization: input.authorization,
-        requiredCapability: capability,
+        requiredAction: action,
         artifactId: input.artifactId,
         artifactKind: input.artifactKind ?? "content",
         purposeCode: input.purposeCode,
@@ -3590,7 +3604,7 @@ export class PostgresScoringRulesAdapter
       readonly actorId: string;
       readonly requestId: string;
       readonly requestedAt: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
       readonly purposeCode: string;
     },
   ): Promise<unknown> {
@@ -3605,7 +3619,7 @@ export class PostgresScoringRulesAdapter
         actorId: input.actorId,
         requestedAt: input.requestedAt,
         purposeCode: input.purposeCode,
-        requiredCapability: input.authorization.grantedCapabilities[0]!,
+        requiredAction: input.authorization.grantedActions[0]!,
         authorization: input.authorization,
       }),
     );

@@ -986,7 +986,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
 
   const writable =
     access.state.kind === "ready" &&
-    access.state.value.capabilities.includes("engineering-data.write");
+    access.state.value.actions.includes("register-source-and-monitoring");
   const baseWriteAvailability: WebActionAvailabilityV1 =
     access.state.kind === "error"
       ? unavailable
@@ -997,7 +997,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
               kind: "forbidden",
               requiredPermission: {
                 kind: "business",
-                capability: "engineering-data.write",
+                actions: ["register-source-and-monitoring"],
               },
             }
           : confirmationScope === undefined
@@ -1845,7 +1845,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
                 availability={deliveryAvailability}
                 requiredPermission={{
                   kind: "business",
-                  capability: "engineering-data.write",
+                  actions: ["register-source-and-monitoring"],
                 }}
                 createPlan={createDeliveryPlan}
                 submit={(plan) => submitDelivery(plan.request)}
@@ -2245,7 +2245,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
               availability={commitAvailability}
               requiredPermission={{
                 kind: "business",
-                capability: "engineering-data.write",
+                actions: ["register-source-and-monitoring"],
               }}
               createPlan={createCommitPlan}
               submit={(plan) => submitPrepared(plan.request)}
@@ -2314,7 +2314,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
                           availability={writeAvailability}
                           requiredPermission={{
                             kind: "business",
-                            capability: "engineering-data.write",
+                            actions: ["register-source-and-monitoring"],
                           }}
                           createPlan={() => {
                             if (projectId === null || confirmationScope === undefined)

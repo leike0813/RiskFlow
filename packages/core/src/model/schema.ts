@@ -1,11 +1,10 @@
+import { ActionV1Schema, type ActionV1 } from "@riskflow/contracts/vocabulary";
 import { z, type ZodType } from "zod";
 
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   DiagnosticArtifactRefV1Schema,
-  ModuleCapabilityV1Schema,
-  type AuthorizationContextV1,
-  type ModuleCapabilityV1,
+  type AuthorizationContextV2,
 } from "@riskflow/contracts/ports";
 import {
   EvidenceReferenceSchema,
@@ -69,8 +68,8 @@ const invocationBaseShape = {
   issuedAt: IsoDateTimeSchema,
   projectId: IdentifierSchema,
   actorId: IdentifierSchema,
-  authorization: AuthorizationContextV1Schema,
-  requiredCapability: ModuleCapabilityV1Schema,
+  authorization: AuthorizationContextV2Schema,
+  requiredAction: ActionV1Schema,
   modelDeploymentRef: VersionReferenceSchema,
   budgetPolicyRef: VersionReferenceSchema,
   deadlineAt: IsoDateTimeSchema,
@@ -83,8 +82,8 @@ const validateInvocationBase = (value: unknown, context: z.RefinementCtx): void 
   const input = value as {
     projectId: string;
     actorId: string;
-    requiredCapability: ModuleCapabilityV1;
-    authorization: AuthorizationContextV1;
+    requiredAction: ActionV1;
+    authorization: AuthorizationContextV2;
     issuedAt: string;
     deadlineAt: string;
     materialAccessDecisions?: readonly MaterialAccessDecisionV1[];
@@ -95,10 +94,10 @@ const validateInvocationBase = (value: unknown, context: z.RefinementCtx): void 
   if (input.actorId !== input.authorization.actorId) {
     context.addIssue({ code: "custom", path: ["actorId"], message: "actor mismatch" });
   }
-  if (!input.authorization.grantedCapabilities.includes(input.requiredCapability)) {
+  if (!input.authorization.grantedActions.includes(input.requiredAction)) {
     context.addIssue({
       code: "custom",
-      path: ["requiredCapability"],
+      path: ["requiredAction"],
       message: "required capability is not granted",
     });
   }
@@ -114,32 +113,8 @@ const validateInvocationBase = (value: unknown, context: z.RefinementCtx): void 
       message: "material access decision actor mismatch",
     });
   }
-  if (
-    input.requiredCapability.startsWith("material-library.") &&
-    !input.materialAccessDecisions?.some(
-      (decision) =>
-        decision.context.authorizationContextRef.kind ===
-          input.authorization.authorizationContextRef.kind &&
-        decision.context.authorizationContextRef.reference.entityId ===
-          input.authorization.authorizationContextRef.reference.entityId &&
-        decision.context.authorizationContextRef.reference.versionId ===
-          input.authorization.authorizationContextRef.reference.versionId &&
-        decision.context.actorId === input.actorId &&
-        decision.context.projectId === input.projectId &&
-        decision.capability === input.requiredCapability &&
-        decision.materialIds.length > 0 &&
-        (input.projectId === "riskflow-system"
-          ? decision.ownerScope.kind === "system"
-          : decision.ownerScope.kind === "project" &&
-            decision.ownerScope.projectId === input.projectId),
-    )
-  ) {
-    context.addIssue({
-      code: "custom",
-      path: ["materialAccessDecisions"],
-      message: "material access decision is required for the material root",
-    });
-  }
+  // 资料库内容的资料访问决定由部署侧按 manifest 的资料访问要求强制；
+  // 请求级不再按动作无条件要求，工程资料内容（无资料访问要求）不受此约束。
 };
 
 export const ModelInvocationBaseV1Schema = z

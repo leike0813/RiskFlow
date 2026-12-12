@@ -89,8 +89,8 @@ const context = {
   processNodeId: null,
 } as const;
 
-const availableCapabilities = WEB_NAV_ENTRIES_V1.flatMap((item) =>
-  item.access.kind === "project-capability" ? [item.access.capability] : [],
+const availableActions = WEB_NAV_ENTRIES_V1.flatMap((item) =>
+  item.access.kind === "project-action" ? item.access.actions : [],
 );
 
 /** 用户菜单里的五条既有管理地址（design D-10）。 */
@@ -118,7 +118,7 @@ describe("C10 Web shell SSR 结构", () => {
           registry={BUSINESS_ROUTE_REGISTRY_V1}
           session={{ kind: "authenticated", metadata }}
           context={{ ...context, projectId: null }}
-          capabilities={[]}
+          actions={[]}
           routeContent={() => <div data-public-material-page="true" />}
         />
       </MemoryRouter>,
@@ -128,7 +128,7 @@ describe("C10 Web shell SSR 结构", () => {
     expect(html).toContain('href="/materials"');
     expect(html).toContain('data-navigation="library"');
     const deniedEntries = navEntriesForMode(WEB_NAV_ENTRIES_V1, "full").filter(
-      (item) => item.access.kind === "project-capability",
+      (item) => item.access.kind === "project-action",
     );
     expect((html.match(/data-navigation-state="denied"/g) ?? []).length).toBe(deniedEntries.length);
     // 禁用条目也必须有可读名称：折叠态会隐藏可见标签，名称不能只依赖它。
@@ -142,7 +142,7 @@ describe("C10 Web shell SSR 结构", () => {
         pathname="/overview"
         session={{ kind: "authenticated", metadata }}
         context={context}
-        capabilities={availableCapabilities}
+        actions={availableActions}
       />,
     );
     // 导航条目数由唯一导航表按模式与承载交付状态过滤后决定，不在测试里再钉一个数量。
@@ -174,7 +174,7 @@ describe("C10 Web shell SSR 结构", () => {
         pathname="/overview"
         session={{ kind: "authenticated", metadata }}
         context={context}
-        capabilities={availableCapabilities}
+        actions={availableActions}
       />,
     );
     // 范围条在全部已交付业务页常驻，承载工程、评估单元与本次工序三项选择。
@@ -201,7 +201,7 @@ describe("C10 Web shell SSR 结构", () => {
           },
           processNodeId: "node-1",
         }}
-        capabilities={availableCapabilities}
+        actions={availableActions}
       />,
     );
     // 选项来源未提供当前范围时，它自身必须作为选项出现：
@@ -223,7 +223,7 @@ describe("C10 Web shell SSR 结构", () => {
         section: "overview",
         regions: [],
         contextRequirement: "project",
-        requiredViewCapability: null,
+        requiredViewActions: null,
         render: () => <ScopeProbe />,
       },
     ]);
@@ -233,7 +233,7 @@ describe("C10 Web shell SSR 结构", () => {
           registry={probeRegistry}
           session={{ kind: "authenticated", metadata }}
           context={context}
-          capabilities={availableCapabilities}
+          actions={availableActions}
         />
       </MemoryRouter>,
     );
@@ -250,7 +250,7 @@ describe("C10 Web shell SSR 结构", () => {
         section: null,
         regions: [],
         contextRequirement: "none",
-        requiredViewCapability: null,
+        requiredViewActions: null,
         render: null,
       })),
     );
@@ -290,7 +290,7 @@ describe("C10 Web shell SSR 结构", () => {
       <App
         pathname="/overview"
         session={{ kind: "authenticated", metadata }}
-        capabilities={availableCapabilities}
+        actions={availableActions}
       />,
     );
     expect(noProject).toContain('data-page-state="empty"');
@@ -299,7 +299,7 @@ describe("C10 Web shell SSR 结构", () => {
       <App
         pathname="/overview"
         session={{ kind: "authenticated", metadata }}
-        capabilities={availableCapabilities}
+        actions={availableActions}
         systemAdministrator
       />,
     );
@@ -310,7 +310,7 @@ describe("C10 Web shell SSR 结构", () => {
         pathname="/overview"
         session={{ kind: "authenticated", metadata }}
         context={context}
-        capabilities={[]}
+        actions={[]}
       />,
     );
     expect(forbidden).toContain('data-page-state="forbidden"');
@@ -321,7 +321,7 @@ describe("C10 Web shell SSR 结构", () => {
         pathname="/outside"
         session={{ kind: "authenticated", metadata }}
         context={context}
-        capabilities={availableCapabilities}
+        actions={availableActions}
       />,
     );
     expect(notFound).toContain('data-page-state="unavailable"');
@@ -335,7 +335,7 @@ describe("C10 Web shell SSR 结构", () => {
       { kind: "ready" as const, value: "value" },
       { kind: "empty" as const },
       { kind: "error" as const, error: makeSafeHttpError({ requestId: "safe-id" }) },
-      { kind: "forbidden" as const, requiredCapability: "projection.query" as const },
+      { kind: "forbidden" as const, requiredActions: ["read-project-business-facts"] as const },
       { kind: "unavailable" as const, reasons: [{ code: "route-missing" }] },
     ];
     const shells = [
@@ -371,7 +371,10 @@ describe("C10 Web shell SSR 结构", () => {
           action("allowed-action", { kind: "allowed" }),
           action("forbidden-action", {
             kind: "forbidden",
-            requiredPermission: { kind: "business", capability: "projection.query" },
+            requiredPermission: {
+              kind: "business",
+              actions: ["read-project-business-facts"],
+            },
           }),
           action("hidden-action", { kind: "hidden" }),
         ]}
@@ -438,16 +441,16 @@ describe("C10 Web shell SSR 结构", () => {
     // 未知资格：保留两个位置与原因，而不是假装无权。
     expect(dockContributionsV1(undefined)).toEqual(["todo", "agent"]);
     // 只授予待办入口：助手页签消失，待办不受影响。
-    expect(dockContributionsV1(["review-todo.read"])).toEqual(["todo"]);
+    expect(dockContributionsV1(["read-audit-and-trace"])).toEqual(["todo"]);
     // 只授予助手入口：待办页签消失，助手工作不受影响。
-    expect(dockContributionsV1(["agent-task.read"])).toEqual(["agent"]);
+    expect(dockContributionsV1(["read-project-business-facts"])).toEqual(["agent"]);
     // 两项入口权都被拒：停靠区整体收起，不渲染空页签或假计数。
     expect(dockContributionsV1([])).toEqual([]);
 
     const todoOnly = renderToStaticMarkup(
       <RightDock
         initialPanel="todo"
-        capabilities={["review-todo.read"]}
+        actions={["read-audit-and-trace"]}
         todoContribution={{ kind: "ready", slot: () => <span data-todo-body="true">todo</span> }}
       />,
     );
@@ -461,7 +464,7 @@ describe("C10 Web shell SSR 结构", () => {
     const agentOnly = renderToStaticMarkup(
       <RightDock
         initialPanel="agent"
-        capabilities={["agent-task.read"]}
+        actions={["read-project-business-facts"]}
         agentContribution={{
           kind: "ready",
           slot: () => <span data-agent-task="agent-task">agent</span>,
@@ -475,7 +478,7 @@ describe("C10 Web shell SSR 结构", () => {
     const both = renderToStaticMarkup(
       <RightDock
         initialPanel="todo"
-        capabilities={["review-todo.read", "agent-task.read"]}
+        actions={["read-audit-and-trace", "read-project-business-facts"]}
         todoContribution={{ kind: "unavailable" }}
       />,
     );
@@ -487,7 +490,7 @@ describe("C10 Web shell SSR 结构", () => {
     const denied = renderToStaticMarkup(
       <RightDock
         initialPanel="agent"
-        capabilities={[]}
+        actions={[]}
         agentContribution={{ kind: "ready", slot: () => <span>agent-body</span> }}
       />,
     );
@@ -527,7 +530,10 @@ describe("C10 Web shell SSR 结构", () => {
       <CommandConfirmationDialog
         state={state}
         availability={{ kind: "allowed" }}
-        requiredPermission={{ kind: "business", capability: "projection.query" }}
+        requiredPermission={{
+          kind: "business",
+          actions: ["read-project-business-facts"],
+        }}
         onCancel={() => undefined}
       />,
     );
@@ -622,7 +628,7 @@ describe("C10 Web 会话恢复外壳", () => {
         pathname="/quality/assessment?project=project-1&revision=project-1@rev-1"
         session={{ kind: "checking" }}
         context={context}
-        capabilities={availableCapabilities}
+        actions={availableActions}
         onRetrySessionRestore={() => undefined}
       />,
     );
@@ -661,7 +667,7 @@ describe("C10 Web 会话恢复外壳", () => {
         pathname="/quality/assessment?project=project-1&revision=project-1@rev-1"
         session={{ kind: "restricted", metadata: { ...metadata, passwordChangeRequired: true } }}
         context={context}
-        capabilities={availableCapabilities}
+        actions={availableActions}
         onChangePassword={() => undefined}
       />,
     );
@@ -674,7 +680,7 @@ describe("C10 Web 会话恢复外壳", () => {
         pathname="/overview"
         session={{ kind: "restricted", metadata: { ...metadata, restricted: true } }}
         context={context}
-        capabilities={availableCapabilities}
+        actions={availableActions}
       />,
     );
     expect(restrictedOnly).toContain('data-session-state="restricted"');
@@ -1504,7 +1510,7 @@ describe("CH-9 搜索面板与待办承载", () => {
         pathname="/overview"
         session={{ kind: "authenticated", metadata }}
         context={context}
-        capabilities={availableCapabilities}
+        actions={availableActions}
       />,
     );
     expect(shell).toContain('data-search-trigger="true"');
@@ -1530,12 +1536,12 @@ describe("CH-9 搜索面板与待办承载", () => {
 
     // 资格未知时不过滤；被判定无权的条目不作为跳转动作出现。
     const deniedIds = navEntriesForMode(WEB_NAV_ENTRIES_V1, "full")
-      .filter((item) => item.access.kind === "project-capability")
+      .filter((item) => item.access.kind === "project-action")
       .map((item) => item.id);
     const permissions = Object.fromEntries(
       WEB_NAV_ENTRIES_V1.map((entry) => [
         entry.id,
-        entry.access.kind === "project-capability" ? "denied" : "allowed",
+        entry.access.kind === "project-action" ? "denied" : "allowed",
       ]),
     ) as Record<WebNavEntryIdV1, NavigationPermissionStateV1>;
     const restricted = renderToStaticMarkup(

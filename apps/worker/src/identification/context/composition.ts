@@ -140,7 +140,7 @@ export const createIdentificationContextComposition = (
           actorId: task.envelope.actorId,
           issuedAt: task.envelope.createdAt,
           authorization: task.envelope.authorization,
-          requiredCapability: task.envelope.authorization.grantedCapabilities[0],
+          requiredAction: task.envelope.authorization.grantedActions[0],
           artifactId: `${actionId}:${purposeCode}`,
           artifactKind: "content",
           purposeCode,

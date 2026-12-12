@@ -39,13 +39,13 @@ import {
   type SourceWorkspaceSessionV1,
 } from "@riskflow/contracts/engineering-workspace";
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   CommandCausalRefV1Schema,
   ContentArtifactRefV1Schema,
   ModuleErrorV1Schema,
   SourceVersionRefV1Schema,
   SourceIngestionWorkspaceRefV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type CommandCausalRefV1,
   type ContentArtifactRefV1,
   type SourceVersionRefV1,
@@ -80,7 +80,7 @@ export interface SourceImportAuthorizeWorkInputV1 {
   readonly batchId: string;
   readonly itemId: string;
   readonly jobId: string;
-  readonly parentContext: AuthorizationContextV1;
+  readonly parentContext: AuthorizationContextV2;
   readonly causalCommandRef: CommandCausalRefV1;
   readonly metadata: SourceWorkspaceMetadataV1;
   readonly sourceVersionRef?: SourceVersionRefV1;
@@ -123,7 +123,7 @@ export interface SourceImportServiceOptionsV1 {
     fileName: string;
     mediaType: string;
     sourceArtifactRef: ContentArtifactRefV1;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     commandId: string;
   }) => Promise<ContentArtifactRefV1>;
   readonly onDraftBatchParsed?: (input: {
@@ -137,7 +137,7 @@ export interface SourceImportServiceOptionsV1 {
     readonly commandId: string;
     readonly idempotencyKey: string;
     readonly issuedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly metadata: SourceWorkspaceMetadataV1;
     readonly sourceArtifactRef: ContentArtifactRefV1;
     readonly fileName: string;
@@ -149,7 +149,7 @@ export interface SourceImportServiceOptionsV1 {
     readonly commandId: string;
     readonly idempotencyKey: string;
     readonly issuedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly sourceVersionRef: SourceVersionRefV1;
     readonly expectedRefs: SourceImportConversionRefsV1;
     readonly parsedBodyRef?: ContentArtifactRefV1;
@@ -159,7 +159,7 @@ export interface SourceImportServiceOptionsV1 {
   ) => Promise<SourceVersionRefV1>;
   readonly authorizeWork: (
     input: SourceImportAuthorizeWorkInputV1,
-  ) => Promise<AuthorizationContextV1>;
+  ) => Promise<AuthorizationContextV2>;
 }
 
 export interface SourceImportRunOnceResultV1 {
@@ -185,7 +185,7 @@ const storedBatchState = z
     batch: SourceImportBatchV1Schema,
     private: z.strictObject({
       artifactRefs: z.record(z.string(), ContentArtifactRefV1Schema),
-      parentContext: AuthorizationContextV1Schema,
+      parentContext: AuthorizationContextV2Schema,
       draftAutoAnalysis: draftAutoAnalysis.optional(),
     }),
   })
@@ -221,7 +221,7 @@ const workAuthorization = z.strictObject({
   commandId: z.string().min(1),
   idempotencyKey: z.string().min(1),
   issuedAt: z.iso.datetime({ offset: true }),
-  authorization: AuthorizationContextV1Schema,
+  authorization: AuthorizationContextV2Schema,
 });
 type WorkAuthorizationV1 = z.infer<typeof workAuthorization>;
 
@@ -246,7 +246,7 @@ const jobPayload = z.strictObject({
   byteLength: z.number().int().positive().max(SOURCE_IMPORT_LIMITS_V1.maxFileBytes),
   parse: z.boolean(),
   conversionRefs,
-  parentContext: AuthorizationContextV1Schema,
+  parentContext: AuthorizationContextV2Schema,
   causalCommandRef: CommandCausalRefV1Schema,
   sourceVersionRef: SourceVersionRefV1Schema.optional(),
   parsedBodyRef: ContentArtifactRefV1Schema.optional(),
@@ -277,7 +277,7 @@ const materialJobPayload = z.strictObject({
   parseResultRef: MaterialParseResultRefV1Schema,
   parserRef: VersionReferenceSchema,
   policyRef: VersionReferenceSchema,
-  parentContext: AuthorizationContextV1Schema,
+  parentContext: AuthorizationContextV2Schema,
 });
 type MaterialClaim = {
   kind: "material";
@@ -420,7 +420,7 @@ const parseJob = (value: unknown): JobPayloadV1 => jobPayload.parse(value);
 
 const processingEvent = (
   command: Pick<ProjectImportCommandV1, "projectId" | "commandId" | "idempotencyKey" | "issuedAt">,
-  authorization: AuthorizationContextV1,
+  authorization: AuthorizationContextV2,
   auditEntryId: string,
   batchId: string,
   itemId: string,
@@ -477,7 +477,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
     return this.options.access.authorizeMaterialBusinessAction({
       principal,
       ownerScope: { kind: "system" },
-      capability: "material-library.maintain",
+      action: "manage-system",
       materialIds,
       invocationId,
     });
@@ -638,7 +638,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
           actorId,
           issuedAt: command.issuedAt,
           authorization: writeAccess.context,
-          requiredCapability: "material-library.maintain",
+          requiredAction: "manage-system",
           materialAccessDecisions: [writeAccess],
           artifactId: `${materialId}:original`,
           artifactKind: "content",
@@ -1323,7 +1323,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
     return decision;
   }
 
-  #atomic(command: ProjectImportCommandV1, authorization: AuthorizationContextV1, payload: object) {
+  #atomic(command: ProjectImportCommandV1, authorization: AuthorizationContextV2, payload: object) {
     return AtomicCommandV1Schema.parse({
       projectId: command.projectId,
       commandKind: this.#commandKind(command),
@@ -1354,7 +1354,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
 
   #commit(
     command: ProjectImportCommandV1,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     batchId: string,
     revision: number,
     events: readonly DomainEventV1[] = [],
@@ -1379,7 +1379,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
     };
   }
 
-  async #createBatch(command: ProjectImportCommandV1, authorization: AuthorizationContextV1) {
+  async #createBatch(command: ProjectImportCommandV1, authorization: AuthorizationContextV2) {
     if (command.payload.kind !== "create-batch") throw invalidState("COMMAND_KIND");
     const p = command.payload;
     if (new Set(p.files.map((file) => file.itemId)).size !== p.files.length)
@@ -1440,7 +1440,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
     );
   }
 
-  async #stageFile(command: ProjectImportCommandV1, authorization: AuthorizationContextV1) {
+  async #stageFile(command: ProjectImportCommandV1, authorization: AuthorizationContextV2) {
     if (command.payload.kind !== "stage-file") throw invalidState("COMMAND_KIND");
     const p = command.payload;
     const bytes = decodeOriginal(p.contentBase64);
@@ -1463,7 +1463,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
         actorId: authorization.actorId,
         issuedAt: command.issuedAt,
         authorization,
-        requiredCapability: "engineering-data.write",
+        requiredAction: "register-source-and-monitoring",
         artifactId:
           "source-import-original-" + hash(command.projectId, p.batchId, p.itemId).slice(0, 40),
         artifactKind: "content",
@@ -1597,7 +1597,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
     );
   }
 
-  async #updateItems(command: ProjectImportCommandV1, authorization: AuthorizationContextV1) {
+  async #updateItems(command: ProjectImportCommandV1, authorization: AuthorizationContextV2) {
     if (command.payload.kind !== "update-items") throw invalidState("COMMAND_KIND");
     const p = command.payload;
     if (new Set(p.items.map((item) => item.itemId)).size !== p.items.length)
@@ -1653,7 +1653,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
     );
   }
 
-  async #discardItems(command: ProjectImportCommandV1, authorization: AuthorizationContextV1) {
+  async #discardItems(command: ProjectImportCommandV1, authorization: AuthorizationContextV2) {
     if (command.payload.kind !== "discard-items") throw invalidState("COMMAND_KIND");
     const p = command.payload;
     if (new Set(p.itemIds).size !== p.itemIds.length) throw invalidState("DUPLICATE_ITEM");
@@ -1712,7 +1712,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
     );
   }
 
-  async #commitBatch(command: ProjectImportCommandV1, authorization: AuthorizationContextV1) {
+  async #commitBatch(command: ProjectImportCommandV1, authorization: AuthorizationContextV2) {
     if (command.payload.kind !== "commit-batch") throw invalidState("COMMAND_KIND");
     const p = command.payload;
     if (new Set(p.itemIds).size !== p.itemIds.length) throw invalidState("DUPLICATE_ITEM");
@@ -1859,7 +1859,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
     );
   }
 
-  async #retryItems(command: ProjectImportCommandV1, authorization: AuthorizationContextV1) {
+  async #retryItems(command: ProjectImportCommandV1, authorization: AuthorizationContextV2) {
     if (command.payload.kind !== "retry-items") throw invalidState("COMMAND_KIND");
     const p = command.payload;
     if (new Set(p.itemIds).size !== p.itemIds.length) throw invalidState("DUPLICATE_ITEM");
@@ -2028,7 +2028,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
 
   async #precheckItems(
     command: ProjectImportCommandV1,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     batchId: string,
     expected: number,
     itemIds: readonly string[],
@@ -2280,7 +2280,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
         invocationId: claim.jobId + ":parse",
         projectId: claim.payload.projectId,
         actorId: claim.payload.ownerId,
-        capability: "engineering-data.write",
+        actions: ["register-source-and-monitoring"],
         branch: "engineering-data.register-source-delivery",
         requestedSpatialScopeRefs: [],
         requestedSourceVersionRefs: [],
@@ -2384,7 +2384,7 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
     commandId: string,
   ): Promise<WorkAuthorizationV1> {
     const issuedAt = new Date().toISOString();
-    const authorization = AuthorizationContextV1Schema.parse(
+    const authorization = AuthorizationContextV2Schema.parse(
       await this.options.authorizeWork({
         projectId: payload.projectId,
         batchId: payload.batchId,
@@ -2433,11 +2433,11 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
     if (decision.context.actorId !== payload.ownerId) throw invalidState("WORK_ACTOR_MISMATCH");
   }
 
-  #assertWorkAuthorization(authorization: AuthorizationContextV1, payload: JobPayloadV1) {
+  #assertWorkAuthorization(authorization: AuthorizationContextV2, payload: JobPayloadV1) {
     if (
       authorization.projectId !== payload.projectId ||
       authorization.actorId !== payload.ownerId ||
-      !authorization.grantedCapabilities.includes("engineering-data.write") ||
+      !authorization.grantedActions.includes("register-source-and-monitoring") ||
       (payload.metadata.spatialScopeRef !== undefined &&
         !authorization.spatialScopeRefs.some(
           (scope) =>

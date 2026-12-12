@@ -1,5 +1,5 @@
 // P-RS-01 处置建议详情（骨架 B 详情；branch warning-response.validate-and-record；
-// 能力位 warning-response.read）。字段分组卡：上下文 / 建议组合与排序 / 三项校验 /
+// 所需动作 read-project-business-facts）。字段分组卡：上下文 / 建议组合与排序 / 三项校验 /
 // 版本引用 / 采纳决定；底部业务事件时间线。语义：三项校验通过仅使建议成为正式建议，
 // 采纳与执行由人决定，页面不呈现自动生效。路由标识未命中 fixture 时落入自然 empty 态。
 
@@ -194,7 +194,7 @@ function RecommendationContent({
               <GatedAction
                 label="登记采纳决定"
                 branch="warning-response.adopt-recommendation"
-                capabilities={input.capabilities}
+                actions={input.actions}
               />
             </div>
           </>
@@ -225,7 +225,7 @@ function RecommendationContent({
               <GatedAction
                 label="登记现场处置执行"
                 branch="warning-response.record-execution"
-                capabilities={input.capabilities}
+                actions={input.actions}
                 href={LINKS.responseExecutionRegister}
               />
             </div>

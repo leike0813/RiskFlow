@@ -1,7 +1,7 @@
 import { Pool } from "pg";
 import { sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { SpatialScopeRefV1 } from "@riskflow/contracts/ports";
+import { MODULE_BRANCH_ACTION_V1, type SpatialScopeRefV1 } from "@riskflow/contracts/ports";
 
 import { ACCESS_POLICY_REF_V1, type MaterialAccessTargetV1 } from "@riskflow/core/access";
 import {
@@ -344,7 +344,7 @@ describe.sequential("local identity and project authorization", () => {
       requestedSpatialScopeRefs: [],
       requestedSourceVersionRefs: [],
     });
-    expect(decision.context.grantedCapabilities).toEqual(["projection.query"]);
+    expect(decision.context.grantedActions).toEqual(["read-project-business-facts"]);
     const verified = await access!.verify({
       authorizationContextRef: decision.contextRef,
       invocationId: "authorize-project-query",
@@ -358,7 +358,7 @@ describe.sequential("local identity and project authorization", () => {
       authorizationContextRef: decision.contextRef,
       projectId: decision.context.projectId,
       actorId: decision.context.actorId,
-      requiredCapability: "projection.query" as const,
+      requiredActions: ["read-project-business-facts"] as const,
       requestedSpatialScopeRefs: decision.context.spatialScopeRefs,
       requestedSourceVersionRefs: [],
       requestedAt: "2030-01-01T00:00:00.000Z",
@@ -374,7 +374,7 @@ describe.sequential("local identity and project authorization", () => {
         },
       },
       { authorizationContextRef: adminContext! },
-      { requiredCapability: "projection.export" as const },
+      { requiredActions: ["export-report"] as const },
       { actorId: "wrong-deployment-actor" },
       { projectId: "project-b" },
     ];
@@ -388,12 +388,9 @@ describe.sequential("local identity and project authorization", () => {
   it("preset roles, project isolation, spatial closure, and causal narrowing", async () => {
     expect(managerRegistrationContext).toBeDefined();
     expect(rootScopeRef).toBeDefined();
-    const roleCases = [
-      ["reviewer", "review-audit.decide-review", "warning-response.record-execution"],
-      ["field-responder", "warning-response.record-execution", "review-audit.decide-review"],
-      ["business-viewer", "projection.export", "warning-response.record-execution"],
-    ] as const;
-    for (const [role, allowedBranch, deniedBranch] of roleCases) {
+    // 复核人、现场处置人员与查看者在动作平表下同属 operator：角色差异已按 D-07 合并。
+    const roleCases = ["reviewer", "field-responder", "business-viewer"] as const;
+    for (const role of roleCases) {
       await access!.administerProject({
         kind: "revise-membership",
         projectId: "project-a",
@@ -403,7 +400,7 @@ describe.sequential("local identity and project authorization", () => {
         authorizationContextRef: managerRegistrationContext!.authorizationContextRef,
         membershipId: `membership-${role}`,
         accountId: roleAccountIds[role]!,
-        roles: [role],
+        role: "operator",
         spatialScopeRefs: [rootScopeRef!],
         status: "active",
       });
@@ -434,21 +431,24 @@ describe.sequential("local identity and project authorization", () => {
               : VIEWER_PASSWORD,
       });
       roleSessionTokens[role] = changed.sessionToken;
+    }
+    // operator 持有现场处置动作，但四类审批动作只归项目管理员。
+    for (const role of roleCases) {
       const allowed = await access!.authorize({
-        invocation: { kind: "human-session", sessionToken: changed.sessionToken },
+        invocation: { kind: "human-session", sessionToken: roleSessionTokens[role]! },
         invocationId: `authorize-${role}-allowed`,
         projectId: "project-a",
-        branch: allowedBranch,
+        branch: "warning-response.record-execution",
         requestedSpatialScopeRefs: [],
         requestedSourceVersionRefs: [],
       });
-      expect(allowed.context.grantedCapabilities).toHaveLength(1);
+      expect(allowed.context.grantedActions).toEqual(["record-execution-and-feedback"]);
       await expect(
         access!.authorize({
-          invocation: { kind: "human-session", sessionToken: changed.sessionToken },
+          invocation: { kind: "human-session", sessionToken: roleSessionTokens[role]! },
           invocationId: `authorize-${role}-denied`,
           projectId: "project-a",
-          branch: deniedBranch,
+          branch: "review-audit.decide-review",
           requestedSpatialScopeRefs: [],
           requestedSourceVersionRefs: [],
         }),
@@ -478,7 +478,7 @@ describe.sequential("local identity and project authorization", () => {
       requestedSpatialScopeRefs: [],
       requestedSourceVersionRefs: [],
     });
-    expect(responderRecord.context.grantedCapabilities).toContain("warning-response.record");
+    expect(responderRecord.context.grantedActions).toEqual(["record-execution-and-feedback"]);
 
     // CH-9 搜索入口分支：三个非经理工程角色都取得搜索入口资格，
     // 复用既有投影读能力，不新增 capability 位，也不顺带取得来源或写权。
@@ -491,7 +491,7 @@ describe.sequential("local identity and project authorization", () => {
         requestedSpatialScopeRefs: [],
         requestedSourceVersionRefs: [],
       });
-      expect(searchDecision.context.grantedCapabilities).toEqual(["projection.query"]);
+      expect(searchDecision.context.grantedActions).toEqual(["read-project-business-facts"]);
     }
     // 系统管理员没有工程成员资格，因此没有搜索入口。
     await expect(
@@ -504,13 +504,23 @@ describe.sequential("local identity and project authorization", () => {
         requestedSourceVersionRefs: [],
       }),
     ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
-    // 搜索入口不授予资料目录来源权：现场处置人员与查看者之外的角色仍无该来源。
+    // 动作合并后资料目录与搜索入口同属「读工程业务事实」，operator 两者都持有；
+    // 审计追溯是另一个动作，operator 不持有。
+    const responderCatalog = await access!.authorize({
+      invocation: { kind: "human-session", sessionToken: roleSessionTokens["field-responder"]! },
+      invocationId: "authorize-responder-source-catalog",
+      projectId: "project-a",
+      branch: "engineering-data.source-catalog",
+      requestedSpatialScopeRefs: [],
+      requestedSourceVersionRefs: [],
+    });
+    expect(responderCatalog.context.grantedActions).toEqual(["read-project-business-facts"]);
     await expect(
       access!.authorize({
         invocation: { kind: "human-session", sessionToken: roleSessionTokens["field-responder"]! },
-        invocationId: "authorize-responder-source-catalog",
+        invocationId: "authorize-responder-audit-trace",
         projectId: "project-a",
-        branch: "engineering-data.source-catalog",
+        branch: "review-audit.trace",
         requestedSpatialScopeRefs: [],
         requestedSourceVersionRefs: [],
       }),
@@ -547,7 +557,7 @@ describe.sequential("local identity and project authorization", () => {
       authorizationContextRef: managerRegistrationContext!.authorizationContextRef,
       membershipId: "membership-child",
       accountId: roleAccountIds.child!,
-      roles: ["business-viewer"],
+      role: "operator",
       spatialScopeRefs: [childScopeRef],
       status: "active",
     });
@@ -691,7 +701,7 @@ describe.sequential("local identity and project authorization", () => {
         branch: "projection.query",
         requestedSpatialScopeRefs: [],
         requestedSourceVersionRefs: [],
-        grantedCapabilities: ["risk-assessment.evaluate"],
+        grantedActions: ["perform-scoring"],
       } as never),
     ).rejects.toMatchObject({ details: { code: "ACCESS_CONTRACT_INVALID" } });
   });
@@ -718,7 +728,7 @@ describe.sequential("local identity and project authorization", () => {
       (item) => item.accountRef.entityId === userAccountId,
     );
     expect(manager?.displayName).toBeTruthy();
-    expect(manager?.roles).toContain("project-risk-manager");
+    expect(manager?.role).toBe("project-administrator");
     const scopes = await read({ kind: "spatial-scopes", pageSize: 50 });
     expect(scopes.kind).toBe("succeeded");
     if (scopes.kind !== "succeeded" || scopes.result.kind !== "spatial-scopes") return;
@@ -768,7 +778,7 @@ describe.sequential("local identity and project authorization", () => {
       expectedVersion: "none" as const,
       membershipId: "workspace-roundtrip-member",
       accountId: outsider.resultRef.entityId,
-      roles: ["business-viewer" as const],
+      role: "operator" as const,
       spatialScopeRefs: [rootScopeRef!],
       status: "active" as const,
     };
@@ -808,7 +818,7 @@ describe.sequential("local identity and project authorization", () => {
     const revisedPayload = {
       ...payload,
       expectedVersion: member.membershipRef,
-      roles: ["reviewer" as const],
+      role: "operator" as const,
     };
     const revised = await workspace.execute({
       commandId: "workspace-member-revise",
@@ -887,7 +897,7 @@ describe.sequential("local identity and project authorization", () => {
       requestedSpatialScopeRefs: [],
       requestedSourceVersionRefs: [],
     });
-    expect(issued.context.grantedCapabilities).toEqual(["agent-task.read"]);
+    expect(issued.context.grantedActions).toEqual(["read-project-business-facts"]);
     const verified = await access!.verify({
       authorizationContextRef: issued.contextRef,
       invocationId: "authorize-agent-task-read",
@@ -896,8 +906,10 @@ describe.sequential("local identity and project authorization", () => {
       requestedSpatialScopeRefs: issued.context.spatialScopeRefs,
       requestedSourceVersionRefs: [],
     });
-    expect(verified.context.grantedCapabilities).toEqual(["agent-task.read"]);
+    expect(verified.context.grantedActions).toEqual(["read-project-business-facts"]);
     expect(verified.contextRef).toEqual(issued.contextRef);
+    // 复验按请求分支重新判权：签发上下文只携带失败证据读动作，
+    // 换成分支声明了其它动作的分支时缺一动作即拒绝。
     await expect(
       access!.verify({
         authorizationContextRef: issued.contextRef,
@@ -908,17 +920,17 @@ describe.sequential("local identity and project authorization", () => {
         requestedSourceVersionRefs: [],
       }),
     ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
+    // operator 持有读工程业务事实，失败证据读分支同样可签发。
     for (const role of ["reviewer", "field-responder", "business-viewer"] as const) {
-      await expect(
-        access!.authorize({
-          invocation: { kind: "human-session", sessionToken: roleSessionTokens[role]! },
-          invocationId: `authorize-agent-task-read-${role}`,
-          projectId: "project-a",
-          branch: readBranch,
-          requestedSpatialScopeRefs: [],
-          requestedSourceVersionRefs: [],
-        }),
-      ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
+      const roleIssued = await access!.authorize({
+        invocation: { kind: "human-session", sessionToken: roleSessionTokens[role]! },
+        invocationId: `authorize-agent-task-read-${role}`,
+        projectId: "project-a",
+        branch: readBranch,
+        requestedSpatialScopeRefs: [],
+        requestedSourceVersionRefs: [],
+      });
+      expect(roleIssued.context.grantedActions).toEqual(["read-project-business-facts"]);
     }
   });
 
@@ -994,7 +1006,7 @@ describe.sequential("local identity and project authorization", () => {
         authorizationContextRef: managerRegistrationContext!.authorizationContextRef,
         membershipId: "membership-reviewer",
         accountId: roleAccountIds.reviewer!,
-        roles: ["reviewer"],
+        role: "operator",
         spatialScopeRefs: [rootScopeRef!],
         status: "active",
       }),
@@ -1007,7 +1019,7 @@ describe.sequential("local identity and project authorization", () => {
         authorizationContextRef: managerRegistrationContext!.authorizationContextRef,
         membershipId: "membership-reviewer",
         accountId: roleAccountIds.reviewer!,
-        roles: ["field-responder"],
+        role: "operator",
         spatialScopeRefs: [rootScopeRef!],
         status: "active",
       }),
@@ -1027,7 +1039,7 @@ describe.sequential("local identity and project authorization", () => {
       authorizationContextRef: managerRegistrationContext!.authorizationContextRef,
       membershipId: "membership-reviewer",
       accountId: roleAccountIds.reviewer!,
-      roles: ["project-risk-manager"],
+      role: "project-administrator",
       spatialScopeRefs: [rootScopeRef!],
       status: "active",
     });
@@ -1051,7 +1063,7 @@ describe.sequential("local identity and project authorization", () => {
         authorizationContextRef: managerRegistrationContext!.authorizationContextRef,
         membershipId: originalManager.rows[0]!.membership_id,
         accountId: userAccountId!,
-        roles: ["project-risk-manager"],
+        role: "project-administrator",
         spatialScopeRefs: [rootScopeRef!],
         status: "removed",
       }),
@@ -1064,7 +1076,7 @@ describe.sequential("local identity and project authorization", () => {
         authorizationContextRef: managerRegistrationContext!.authorizationContextRef,
         membershipId: "membership-reviewer",
         accountId: roleAccountIds.reviewer!,
-        roles: ["project-risk-manager"],
+        role: "project-administrator",
         spatialScopeRefs: [rootScopeRef!],
         status: "removed",
       }),
@@ -1093,7 +1105,7 @@ describe.sequential("local identity and project authorization", () => {
         authorizationContextRef: adminContext!,
         membershipId: originalState.membership_id,
         accountId: userAccountId!,
-        roles: ["project-risk-manager"],
+        role: "project-administrator",
         spatialScopeRefs: [rootScopeRef!],
         status: "active",
       });
@@ -1113,7 +1125,7 @@ describe.sequential("local identity and project authorization", () => {
       authorizationContextRef: adminContext!,
       membershipId: reviewerState.membership_id,
       accountId: roleAccountIds.reviewer!,
-      roles: ["reviewer"],
+      role: "operator",
       spatialScopeRefs: [rootScopeRef!],
       status: "active",
     });
@@ -1320,7 +1332,7 @@ describe.sequential("local identity and project authorization", () => {
       actorId: defaultSource.context.actorId,
       projectId: "project-a",
       branch: "engineering-data.evidence-access" as const,
-      capability: "engineering-data.read" as const,
+      actions: ["read-source-content-and-originals"] as const,
       invocationId: "artifact-grant-current-read",
       requestedSpatialScopeRefs: [],
       requestedSourceVersionRefs: [],
@@ -1338,7 +1350,7 @@ describe.sequential("local identity and project authorization", () => {
           requestedSourceVersionRefs: [],
           requestedSourceAccessGrantRefs: grantInput.requestedSourceAccessGrantRefs,
           authorizationContextRef: defaultSource.contextRef,
-          requiredCapability: "engineering-data.read",
+          requiredActions: ["read-source-content-and-originals"],
           requestedAt: clock.now().toISOString(),
         })
       ).context.sourceAccessGrantRefs,
@@ -1459,7 +1471,7 @@ describe.sequential("local identity and project authorization", () => {
         authorizationContextRef: viewerEvidence.contextRef,
         projectId: viewerEvidence.context.projectId,
         actorId: viewerEvidence.context.actorId,
-        requiredCapability: viewerEvidence.context.grantedCapabilities[0]!,
+        requiredActions: viewerEvidence.context.grantedActions,
         requestedSpatialScopeRefs: [],
         requestedSourceVersionRefs: [sourceOne],
         requestedAt: "2030-01-01T00:00:00.000Z",
@@ -1525,7 +1537,7 @@ describe.sequential("local identity and project authorization", () => {
     });
     const input = {
       taskRef,
-      capability: "agent-task.start" as const,
+      actions: ["manage-assistant-task"] as const,
       causalRunRef: task.envelope.parentRunRef,
       projectId: admission.context.projectId,
       actorId: admission.context.actorId,
@@ -1553,11 +1565,11 @@ describe.sequential("local identity and project authorization", () => {
       const documentDecision = await authority.authorizeBusinessAction({
         ...input,
         branch: "engineering-data.source-segments",
-        capability: "engineering-data.read",
+        actions: ["read-source-content-and-originals"],
         invocationId: "task-document-action-current",
       });
-      expect(documentDecision.context.grantedCapabilities).toEqual(
-        documentAdmission.context.grantedCapabilities,
+      expect(documentDecision.context.grantedActions).toEqual(
+        documentAdmission.context.grantedActions,
       );
       await expect(
         authority.authorizeBusinessAction({
@@ -1939,7 +1951,7 @@ describe.sequential("local identity and project authorization", () => {
       durations.push(performance.now() - started);
       decisions.push(
         JSON.stringify({
-          capabilities: decision.context.grantedCapabilities,
+          actions: decision.context.grantedActions,
           scopes: decision.context.spatialScopeRefs,
           sources: decision.context.sourceAccessGrantRefs,
         }),
@@ -2170,11 +2182,9 @@ describe.sequential("local identity and project authorization", () => {
     expect(
       memberships.result.items.map((item) => ({
         account: item.accountRef.entityId,
-        roles: item.roles,
+        role: item.role,
       })),
-    ).toEqual(
-      expect.arrayContaining([{ account: userAccountId, roles: ["project-risk-manager"] }]),
-    );
+    ).toEqual(expect.arrayContaining([{ account: userAccountId, role: "project-administrator" }]));
 
     const scopes = await access!.systemAdministration.read({
       kind: "spatial-scopes",
@@ -2461,7 +2471,7 @@ describe.sequential("local identity and project authorization", () => {
         membershipId: "membership-ops",
         // 工程经理身份已由 open-project 登记，同一账号不能有第二条成员记录。
         accountId: roleAccountIds.reviewer!,
-        roles: ["business-viewer"],
+        role: "operator",
         spatialScopeRefs: [opsRootScopeRef],
         status: "active",
       },
@@ -2486,7 +2496,7 @@ describe.sequential("local identity and project authorization", () => {
       ),
     ).toMatchObject({
       accountRef: { entityId: roleAccountIds.reviewer! },
-      roles: ["business-viewer"],
+      role: "operator",
       status: "active",
       spatialScopeRefs: [opsRootScopeRef],
     });
@@ -2677,7 +2687,7 @@ describe.sequential("local identity and project authorization", () => {
       await expect(
         materialAccess.authorizeMaterialBusinessAction({
           ...materialRequest,
-          capability: "material-library.maintain",
+          action: "manage-system",
         }),
       ).resolves.toMatchObject({
         context: { actorId: userAccountId },
@@ -2685,7 +2695,7 @@ describe.sequential("local identity and project authorization", () => {
       });
       const frozen = await materialAccess.authorizeMaterialBusinessAction({
         ...materialRequest,
-        capability: "material-library.read",
+        action: "read-source-content-and-originals",
       });
       expect(
         await materialAccess.readMaterialAccessDecision(frozen.context.authorizationContextRef),
@@ -2712,10 +2722,7 @@ describe.sequential("local identity and project authorization", () => {
             ...frozen,
             context: {
               ...frozen.context,
-              grantedCapabilities: [
-                ...frozen.context.grantedCapabilities,
-                "engineering-data.write",
-              ],
+              grantedActions: [...frozen.context.grantedActions, "register-source-and-monitoring"],
             },
           },
           "forged-material-grants",
@@ -2731,14 +2738,14 @@ describe.sequential("local identity and project authorization", () => {
       await expect(
         materialAccess.authorizeMaterialBusinessAction({
           ...materialRequest,
-          capability: "material-library.read",
+          action: "read-source-content-and-originals",
           frozenDecision: frozen,
         }),
       ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
       await expect(
         materialAccess.authorizeMaterialBusinessAction({
           ...materialRequest,
-          capability: "material-library.maintain",
+          action: "manage-system",
         }),
       ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
       currentTarget = {
@@ -2749,7 +2756,7 @@ describe.sequential("local identity and project authorization", () => {
         materialAccess.authorizeMaterialBusinessAction({
           ...materialRequest,
           ownerScope: { kind: "project", projectId: "project-b" },
-          capability: "material-library.read",
+          action: "read-source-content-and-originals",
         }),
       ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
       currentTarget = target;
@@ -2767,25 +2774,25 @@ describe.sequential("local identity and project authorization", () => {
       await expect(
         materialAccess.authorizeMaterialBusinessAction({
           ...materialRequest,
-          capability: "material-library.maintain",
+          action: "manage-system",
         }),
       ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
       await expect(
         materialAccess.authorizeMaterialBusinessAction({
           ...materialRequest,
-          capability: "material-library.read",
+          action: "read-source-content-and-originals",
         }),
       ).resolves.toMatchObject({ materialIds: ["public-standard"] });
       const publishedRead = await materialAccess.authorizeMaterialBusinessAction({
         ...materialRequest,
-        capability: "material-library.read",
+        action: "read-source-content-and-originals",
         requestedArtifactRefs: target.publishedArtifactRefs!,
       });
       expect(publishedRead.artifactRefs).toEqual(target.publishedArtifactRefs);
       await expect(
         materialAccess.authorizeMaterialBusinessAction({
           ...materialRequest,
-          capability: "material-library.read",
+          action: "read-source-content-and-originals",
           requestedArtifactRefs: [target.artifactRefs![1]!],
         }),
       ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
@@ -2793,7 +2800,7 @@ describe.sequential("local identity and project authorization", () => {
       await expect(
         materialAccess.authorizeMaterialBusinessAction({
           ...materialRequest,
-          capability: "material-library.read",
+          action: "read-source-content-and-originals",
         }),
       ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
     } finally {
@@ -3050,18 +3057,19 @@ describe.sequential("local identity and project authorization", () => {
     const input = {
       actorId: admission.context.actorId,
       projectId: "project-a",
-      capability: "risk-assessment.evaluate" as const,
+      actions: ["perform-scoring"] as const,
       branch: "risk-assessment.evaluate" as const,
       invocationId: "business-action-after-logout",
       requestedSpatialScopeRefs: admission.context.spatialScopeRefs,
       requestedSourceVersionRefs: [],
     };
     const result = await access!.authorizeBusinessAction(input);
-    expect(result.context.grantedCapabilities).toEqual(["risk-assessment.evaluate"]);
+    expect(result.context.grantedActions).toEqual(["perform-scoring"]);
+    // 工程成员都持有评分动作；无工程成员身份的系统管理员不在动作平表内，仍按当前权限拒绝。
     await expect(
       access!.authorizeBusinessAction({
         ...input,
-        actorId: roleAccountIds["business-viewer"]!,
+        actorId: "account-admin",
       }),
     ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
     await fixture!.adminPool.query(
@@ -3287,7 +3295,7 @@ describe.sequential("local identity and project authorization", () => {
       authorizationContextRef: ch2AdminContext,
       membershipId: "ch2-membership-reviewer",
       accountId: account.resultRef.entityId,
-      roles: ["reviewer"],
+      role: "operator",
       spatialScopeRefs: [rootScopeRef!],
       status: "active",
     });
@@ -3325,16 +3333,16 @@ describe.sequential("local identity and project authorization", () => {
       }),
     ).rejects.toMatchObject({ details: { code: "SESSION_REVOKED" } });
     expect(Object.keys(reviewerPresentation).sort()).toEqual([
+      "actions",
       "authorizationPolicyRef",
-      "capabilities",
       "projectId",
       "schemaVersion",
     ]);
     expect(reviewerPresentation.projectId).toBe("project-a");
     // 引用当前授权策略版本；随策略升版变化，不在此钉死具体版本号。
     expect(reviewerPresentation.authorizationPolicyRef).toEqual(ACCESS_POLICY_REF_V1);
-    expect(reviewerPresentation.capabilities).toContain("review-todo.read");
-    expect(reviewerPresentation.capabilities).toContain("engineering-data.read");
+    expect(reviewerPresentation.actions).toContain("read-project-business-facts");
+    expect(reviewerPresentation.actions).toContain("read-source-content-and-originals");
     expect(reviewerPresentation).not.toHaveProperty("roles");
     expect(reviewerPresentation).not.toHaveProperty("sourceAccessGrantRefs");
     expect(reviewerPresentation).not.toHaveProperty("sessionToken");
@@ -3378,7 +3386,7 @@ describe.sequential("local identity and project authorization", () => {
       authorizationContextRef: ch2AdminContext,
       membershipId: "ch2-membership-reviewer",
       accountId: account.resultRef.entityId,
-      roles: ["reviewer"],
+      role: "operator",
       spatialScopeRefs: [rootScopeRef!],
       status: "removed",
     });
@@ -3410,17 +3418,19 @@ describe.sequential("local identity and project authorization", () => {
         ).sessionToken
       : responderLogin.sessionToken;
     const responder = await present(responderSession, "project-a");
-    expect(responder.capabilities).toContain("review-todo.read");
-    await expect(
-      access!.authorize({
-        invocation: { kind: "human-session", sessionToken: responderSession },
-        invocationId: "ch2-responder-source-original",
-        projectId: "project-a",
-        branch: "engineering-data.source-original-read",
-        requestedSpatialScopeRefs: [],
-        requestedSourceVersionRefs: [],
-      }),
-    ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
+    expect(responder.actions).toContain("read-project-business-facts");
+    // 角色合并后 operator 持有原件读取动作：补齐分支不等于来源可见，
+    // 签发的上下文不携带任何来源授权，来源可见性仍逐次判定。
+    const responderOriginal = await access!.authorize({
+      invocation: { kind: "human-session", sessionToken: responderSession },
+      invocationId: "ch2-responder-source-original",
+      projectId: "project-a",
+      branch: "engineering-data.source-original-read",
+      requestedSpatialScopeRefs: [],
+      requestedSourceVersionRefs: [],
+    });
+    expect(responderOriginal.context.grantedActions).toEqual(["read-source-content-and-originals"]);
+    expect(responderOriginal.context.sourceAccessGrantRefs).toEqual([]);
 
     const viewerLogin = await access!.login({
       kind: "login",
@@ -3446,9 +3456,9 @@ describe.sequential("local identity and project authorization", () => {
       requestedSourceVersionRefs: [],
     });
     // 查看者已取得原件读取分支；具体来源是否可读仍由该分支自己的来源授权逐次判定。
-    expect(viewerOriginal.context.grantedCapabilities).toEqual(["engineering-data.read"]);
+    expect(viewerOriginal.context.grantedActions).toEqual(["read-source-content-and-originals"]);
     const viewerPresentation = await present(viewerSession, "project-a");
-    expect(viewerPresentation.capabilities).toContain("review-todo.read");
+    expect(viewerPresentation.actions).toContain("read-project-business-facts");
   }, 180_000);
 
   it("CH-2 策略升版后历史快照仍可解析而当前动作按当前权限判权", async () => {
@@ -3490,7 +3500,7 @@ describe.sequential("local identity and project authorization", () => {
       actorId: legacyContext.context.actorId,
       projectId: "project-a",
       branch: "projection.query" as const,
-      capability: "projection.query" as const,
+      actions: ["read-project-business-facts"] as const,
       invocationId: "ch2-current-from-v1",
       authorizationContextRef: legacyContext.contextRef,
       requestedSpatialScopeRefs: [rootScopeRef!],
@@ -3556,7 +3566,7 @@ describe.sequential("local identity and project authorization", () => {
       authorizationContextRef: adminLogin.systemAdministrationContextRef!,
       membershipId: membership.membership_id,
       accountId: legacyContext.context.actorId,
-      roles: ["business-viewer"],
+      role: "operator",
       spatialScopeRefs: [rootScopeRef!],
       status: "removed",
     });

@@ -89,7 +89,7 @@ export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
     commandId: string;
     idempotencyKey: string;
     issuedAt: string;
-    authorization: import("@riskflow/contracts/ports").AuthorizationContextV1;
+    authorization: import("@riskflow/contracts/ports").AuthorizationContextV2;
     sourceVersionRef: SourceVersionRefV1;
     parsedBodyRef?: import("@riskflow/contracts/ports").ContentArtifactRefV1;
   }) {
@@ -126,7 +126,7 @@ export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
           requestedAt: request.issuedAt,
           artifactRef: request.parsedBodyRef,
           purposeCode: "source-ingestion-draft-body",
-          requiredCapability: "engineering-data.write",
+          requiredAction: "register-source-and-monitoring",
           authorization: request.authorization,
         }),
       );
@@ -187,7 +187,7 @@ export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
       projectId: string;
       metadataArtifactRef: import("@riskflow/contracts/ports").ContentArtifactRefV1;
     },
-    authorization: import("@riskflow/contracts/ports").AuthorizationContextV1,
+    authorization: import("@riskflow/contracts/ports").AuthorizationContextV2,
     id: string,
     at: string,
   ): Promise<"plain" | "markdown"> {
@@ -204,7 +204,7 @@ export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
         artifactRef: source.metadataArtifactRef,
         requestedAt: at,
         purposeCode: manifest.purposeCode,
-        requiredCapability: "engineering-data.write",
+        requiredAction: "register-source-and-monitoring",
       }),
     );
     let size = 0;
@@ -286,7 +286,7 @@ export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
         artifactRef: source.metadataArtifactRef,
         requestedAt: request.requestedAt,
         purposeCode: metadataManifest.purposeCode,
-        requiredCapability: "engineering-data.read",
+        requiredAction: "read-project-business-facts",
       }),
     );
     const chunks: Uint8Array[] = [];
@@ -442,7 +442,7 @@ export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
         artifactRef: task.envelope.frozenInputRef,
         requestedAt: request.issuedAt,
         purposeCode: frozenManifest.purposeCode,
-        requiredCapability: "engineering-data.freeze",
+        requiredAction: "freeze-identification-and-assessment-input",
       }),
     );
     const pieces: Uint8Array[] = [];

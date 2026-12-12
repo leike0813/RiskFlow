@@ -18,6 +18,7 @@ import {
   type EngineeringSelector,
 } from "./context.js";
 import type { PageLoadStateV1, WebContextV1 } from "../app/state.js";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import type { EngineeringContextView } from "./operations.js";
 
 /**
@@ -82,7 +83,7 @@ export const pageStateForQueryErrorV1 = <T>(error: unknown): EngineeringPageStat
   if (error instanceof C09RouteUnavailableError)
     return { kind: "unavailable", reasons: [{ code: error.code }] };
   if (error instanceof C09HttpError && error.error.code === "NOT_FOUND")
-    return { kind: "forbidden", requiredCapability: FORBIDDEN_CAPABILITY };
+    return { kind: "forbidden", requiredActions: FORBIDDEN_ACTIONS };
   return {
     kind: "error",
     error: makeSafeHttpError({
@@ -93,10 +94,13 @@ export const pageStateForQueryErrorV1 = <T>(error: unknown): EngineeringPageStat
 };
 
 /**
- * 无权态只呈现「需要哪项能力」，不透露对象是否存在。
- * 该能力来自页面自身分支，不从服务端错误推断。
+ * 无权态只呈现「需要哪些动作」，不透露对象是否存在。
+ * 该动作来自页面自身分支，不从服务端错误推断。
  */
-const FORBIDDEN_CAPABILITY = "engineering-data.read" as const;
+const FORBIDDEN_ACTIONS: readonly ActionV1[] = [
+  "read-project-business-facts",
+  "read-source-content-and-originals",
+];
 
 /**
  * 页面查询 hook。

@@ -457,9 +457,9 @@ function ReportExportContent() {
                       label="生成报告"
                       availability={availabilityFromBusiness("allowed", {
                         kind: "business",
-                        capability: "projection.export",
+                        actions: ["export-report"],
                       })}
-                      requiredPermission={{ kind: "business", capability: "projection.export" }}
+                      requiredPermission={{ kind: "business", actions: ["export-report"] }}
                       scope={scope}
                       intentRevision={`${activeSource.kind}@${activeSource.reference.entityId}@${activeSource.reference.versionId}@${policy.policyRef.entityId}@${policy.policyRef.versionId}`}
                       createPlan={() => {

@@ -43,19 +43,21 @@ export const taskFixture = (
     ...refs,
   };
   const authorization = {
-    schemaVersion: "1",
+    schemaVersion: "2",
     authorizationContextRef: {
       kind: "authorization-context",
       reference: ref("synthetic-authorization"),
     },
     actorId: "synthetic-reader",
     projectId: "project-a",
-    grantedCapabilities: [
-      "agent-task.start",
-      "agent-task.resume",
-      "review-audit.request",
-      "review-audit.read",
-      "review-audit.decide",
+    grantedActions: [
+      "manage-assistant-task",
+      "submit-rule-and-knowledge-revision",
+      "read-audit-and-trace",
+      "accept-identification-results",
+      "accept-or-revise-scoring",
+      "adopt-and-close-response",
+      "approve-calibration",
     ],
     spatialScopeRefs: [],
     sourceAccessGrantRefs: [],
@@ -81,7 +83,7 @@ export const taskFixture = (
       authorizationContextRef: authorization.authorizationContextRef,
       actorId: authorization.actorId,
       projectId: authorization.projectId,
-      grantedCapabilities: authorization.grantedCapabilities,
+      grantedActions: authorization.grantedActions,
       spatialScopeRefs: [],
       sourceAccessGrantRefs: [],
       authorizationPolicyRef: authorization.authorizationPolicyRef,

@@ -57,7 +57,7 @@ export default function RetrievalResultPage() {
           error instanceof C09HttpError &&
           (error.error.code === "NOT_FOUND" || error.error.code === "AUTHENTICATION_REQUIRED")
         ) {
-          setState({ kind: "forbidden", requiredCapability: "knowledge-modeling.read" });
+          setState({ kind: "forbidden", requiredActions: ["read-project-business-facts"] });
           return;
         }
         setState({

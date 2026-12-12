@@ -9,7 +9,7 @@
 import { sql, type Kysely, type SqlBool } from "kysely";
 
 import type {
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   ContentArtifactRefV1,
   ContractReferenceV1,
   ModuleErrorV1,
@@ -36,7 +36,7 @@ import {
   ProjectionQueryV1Schema,
   ProjectionResultReadRequestV1Schema,
 } from "@riskflow/contracts/ports";
-import type { LocalIdentityAccessV1 } from "@riskflow/core/access";
+import { grantsBranchActions, type LocalIdentityAccessV1 } from "@riskflow/core/access";
 import { sha256CanonicalJson } from "@riskflow/core/persistence";
 import { authorizationScopeDigest } from "@riskflow/core/retrieval";
 import type { RegisteredResourceAuthorizerV1 } from "../auth/deployment-authorization.js";
@@ -251,7 +251,7 @@ class WorkflowGraphProjection {
 
   /** 复验当前授权；无权与异常一律返回 `undefined`，由调用方按同形失败收口。 */
   async #verify(input: {
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly projectId: string;
     readonly actorId: string;
     readonly invocationId: string;
@@ -260,11 +260,11 @@ class WorkflowGraphProjection {
     readonly requestedAt: string;
     /** C31 工程总览的精确空间目标：随复验收窄，不凭查询引用推断空间权限（design D-04）。 */
     readonly spatialScopeRefs?: readonly SpatialScopeRefV1[] | undefined;
-  }): Promise<AuthorizationContextV1 | undefined> {
+  }): Promise<AuthorizationContextV2 | undefined> {
     if (input.authorization.projectId !== input.projectId) return undefined;
     if (input.authorization.actorId !== input.actorId) return undefined;
-    if (input.authorization.grantedCapabilities.length !== 1) return undefined;
-    const capability = input.authorization.grantedCapabilities[0];
+    if (input.authorization.grantedActions.length !== 1) return undefined;
+    const capability = input.authorization.grantedActions[0];
     if (capability === undefined) return undefined;
     try {
       const decision = await this.#authorization.verify({
@@ -280,8 +280,8 @@ class WorkflowGraphProjection {
       if (
         verified.projectId !== input.projectId ||
         verified.actorId !== input.actorId ||
-        verified.grantedCapabilities.length !== 1 ||
-        verified.grantedCapabilities[0] !== capability
+        verified.grantedActions.length !== 1 ||
+        verified.grantedActions[0] !== capability
       ) {
         return undefined;
       }
@@ -550,7 +550,7 @@ class WorkflowGraphProjection {
 
   async #authorizeTraceLinks(
     links: readonly WorkflowGraphLinkV1[],
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     invocationId: string,
     branch: ModuleBranchV1,
   ): Promise<boolean> {
@@ -696,7 +696,7 @@ class WorkflowGraphProjection {
     readonly limit: number;
     readonly sortKey: string | undefined;
     readonly actorId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<ProjectionResultReadResultV1> {
     const rootRunId = input.registration.runId as string;
     const ordered = await this.#runSummaries({
@@ -735,7 +735,7 @@ class WorkflowGraphProjection {
     readonly rootRunId: string;
     readonly scopeDigest: string;
     readonly actorId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<readonly { readonly sortKey: string; readonly item: ProjectionResultItemV1 }[]> {
     const runIds = await this.#runFamily(input);
     const summaries: { readonly sortKey: string; readonly item: ProjectionResultItemV1 }[] = [];
@@ -781,7 +781,7 @@ class WorkflowGraphProjection {
     readonly projectId: string;
     readonly rootRunId: string;
     readonly actorId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<readonly string[]> {
     const rootRows = await this.#store.listRunRows({
       projectId: input.projectId,
@@ -815,7 +815,7 @@ class WorkflowGraphProjection {
     readonly scopeDigest: string;
     readonly limit: number;
     readonly sortKey: string | undefined;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly invocationId: string;
   }): Promise<ProjectionResultReadResultV1> {
     const links = await this.#linksForSubject({
@@ -901,7 +901,7 @@ class WorkflowGraphProjection {
    */
   async #evidenceBatch(input: {
     readonly refs: readonly StandardizedRiskRecordRefV1[];
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly invocationId: string;
     /** 外层调用入口的路由 branch：与签发身份对一起透传给 C22 复验。 */
     readonly branch: ModuleBranchV1;
@@ -917,7 +917,7 @@ class WorkflowGraphProjection {
         riskRecordRefs: [...input.refs],
         requestedAt: this.#now().toISOString(),
         invocationId: input.invocationId,
-        branch: input.authorization.grantedCapabilities.includes("projection.export")
+        branch: grantsBranchActions(input.authorization.grantedActions, "projection.export")
           ? "projection.export"
           : input.branch,
         authorization: input.authorization,
@@ -946,7 +946,7 @@ class WorkflowGraphProjection {
    */
   async #evidenceForSubject(
     subjectRef: ContractReferenceV1,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     invocationId: string,
     branch: ModuleBranchV1,
   ): Promise<string | undefined | "unprovable"> {
@@ -976,7 +976,7 @@ class WorkflowGraphProjection {
     readonly scopeDigest: string;
     readonly limit: number;
     readonly sortKey: string | undefined;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly invocationId: string;
   }): Promise<ProjectionResultReadResultV1> {
     const seeded = await this.#linksForSubject({
@@ -1181,7 +1181,7 @@ class WorkflowGraphProjection {
     readonly scopeDigest: string;
     readonly limit: number;
     readonly sortKey: string | undefined;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly invocationId: string;
   }): Promise<ProjectionResultReadResultV1> {
     const scope: ProjectionReportScopeV1 = {
@@ -1361,7 +1361,7 @@ class WorkflowGraphProjection {
     input: ProjectionReportScopeV1 & {
       readonly runId: string;
       readonly actorId: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
     },
   ): Promise<
     | { readonly kind: "ok"; readonly entries: readonly ProjectionReportEntryV1[] }
@@ -1568,7 +1568,7 @@ class WorkflowGraphProjection {
     readonly projectId: string;
     readonly artifactRef: ContentArtifactRefV1;
     readonly actorId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly runRef: { readonly entityId: string; readonly versionId: string };
   }): Promise<WorkflowGraphArtifactBodyV1 | undefined> {
     const invocationId = workflowGraphReadInvocationIdV1({
@@ -1595,7 +1595,7 @@ class WorkflowGraphProjection {
     readonly projectId: string;
     readonly artifactRef: ContentArtifactRefV1;
     readonly actorId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly runRef: { readonly entityId: string; readonly versionId: string };
   }): Promise<WorkflowGraphArtifactBodyV1 | undefined> {
     return await this.#readBodyAuthorized(input);
@@ -1606,7 +1606,7 @@ class WorkflowGraphProjection {
     readonly projectId: string;
     readonly rows: readonly WorkflowGraphResultRowV1[];
     readonly actorId: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<WorkflowGraphRunStateV1 | undefined> {
     const states = input.rows.filter((row) => row.resultKind === "run-state");
     const latest = states[states.length - 1];

@@ -1,6 +1,6 @@
 // P-RI-04 项目工序模型视图（B 详情骨架）。
 // 骨架：B 详情（标题区 + 字段分组卡 + 底部业务事件时间线）。
-// 数据 branch：knowledge-modeling.identification-basis；页面级能力位：risk-identification.read。
+// 数据 branch：knowledge-modeling.identification-basis；页面级所需动作：read-project-business-facts。
 // 工序数据与 P-KM-02 工序治理页同源（content/knowledge.ts 的已发布工序模型），
 // 本页为识别侧只读视图，呈现「必含 5 项」最小覆盖集并沿追溯链深链互跳。
 // 七态：非 ready 态由 PageFrame 承载。

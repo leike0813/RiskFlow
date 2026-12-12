@@ -9,9 +9,8 @@ import type { Kysely, Selectable, Transaction } from "kysely";
 import { sql, type RawBuilder } from "kysely";
 
 import {
-  MODULE_BRANCH_CAPABILITY_V1,
   HumanDecisionProofQueryV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ResponseRecommendationRefV1,
   type RouteDecisionRefV1,
   type HumanDecisionProofPortV1,
@@ -21,7 +20,11 @@ import {
   type ModuleBranchV1,
   type WarningResponseRecordResultV1,
 } from "@riskflow/contracts/ports";
-import { AccessServiceError, type LocalIdentityAccessV1 } from "@riskflow/core/access";
+import {
+  AccessServiceError,
+  grantsBranchActions,
+  type LocalIdentityAccessV1,
+} from "@riskflow/core/access";
 import {
   HumanDecisionFeedbackService,
   type HumanDecisionFeedbackDownstreamAuthorizerV1,
@@ -237,7 +240,7 @@ const snapshotFromRow = (
 /** 决定行写入列：状态列与规范 DTO 同源，避免出现第二套字段。 */
 const decisionColumns = (
   decision: HumanResponseDecisionV1,
-  authorization: AuthorizationContextV1,
+  authorization: AuthorizationContextV2,
 ): Record<string, unknown> => ({
   decision_id: decision.decisionRef.reference.entityId,
   version_id: decision.decisionRef.reference.versionId,
@@ -319,7 +322,7 @@ export type RouteDecisionReadInputV1 = {
   readonly actorId: string;
   readonly requestedAt: string;
   readonly invocationId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly routeDecisionForRecommendationRef: ResponseRecommendationRefV1;
 };
 
@@ -329,7 +332,7 @@ export type RouteDecisionDetailReadInputV1 = {
   readonly actorId: string;
   readonly requestedAt: string;
   readonly invocationId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly routeDecisionRef: RouteDecisionRefV1;
 };
 
@@ -402,7 +405,7 @@ export class PostgresHumanDecisionFeedbackAdapter
       if (
         valid.projectId !== valid.authorization.projectId ||
         valid.actorId !== valid.authorization.actorId ||
-        !valid.authorization.grantedCapabilities.includes(MODULE_BRANCH_CAPABILITY_V1[branch])
+        !grantsBranchActions(valid.authorization.grantedActions, branch)
       ) {
         failHumanDecisionFeedback(
           "human-decision-feedback-authorization-required",
@@ -506,7 +509,7 @@ export class PostgresHumanDecisionFeedbackAdapter
     if (
       input.projectId !== input.authorization.projectId ||
       input.actorId !== input.authorization.actorId ||
-      !input.authorization.grantedCapabilities.includes(MODULE_BRANCH_CAPABILITY_V1[branch])
+      !grantsBranchActions(input.authorization.grantedActions, branch)
     ) {
       return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
     }
@@ -570,7 +573,7 @@ export class PostgresHumanDecisionFeedbackAdapter
     if (
       input.projectId !== input.authorization.projectId ||
       input.actorId !== input.authorization.actorId ||
-      !input.authorization.grantedCapabilities.includes(MODULE_BRANCH_CAPABILITY_V1[branch])
+      !grantsBranchActions(input.authorization.grantedActions, branch)
     ) {
       return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
     }
@@ -632,7 +635,7 @@ export class PostgresHumanDecisionFeedbackAdapter
     if (
       input.projectId !== input.authorization.projectId ||
       input.actorId !== input.authorization.actorId ||
-      !input.authorization.grantedCapabilities.includes(MODULE_BRANCH_CAPABILITY_V1[branch])
+      !grantsBranchActions(input.authorization.grantedActions, branch)
     ) {
       return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
     }
@@ -728,7 +731,7 @@ export class PostgresHumanDecisionFeedbackAdapter
       readonly projectId: string;
       readonly actorId: string;
       readonly issuedAt: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
     },
     commandKind: string,
     payload: object,
@@ -773,7 +776,7 @@ export class PostgresHumanDecisionFeedbackAdapter
       readonly projectId: string;
       readonly actorId: string;
       readonly issuedAt: string;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
     },
     action: string,
     targetRef: AtomicCommitV1["audit"]["targetRef"],

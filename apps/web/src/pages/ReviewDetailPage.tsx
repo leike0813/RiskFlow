@@ -8,7 +8,7 @@ import { StatusTag, type StatusTone } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { useEngineering, usePageQuery, useProjectPath, type PageState } from "../api/engineering";
 import { clientError, type PreparedCommandV1 } from "../api/client";
-import { availabilityFromBusiness } from "../shared/actions.js";
+import { availabilityFromBusiness, permissionLabel } from "../shared/actions.js";
 import type { CommandConfirmationPlanV1 } from "../shared/confirmation.js";
 import { CalibrationChangeSummaryV1Schema, ReviewTaskRefV1Schema } from "@riskflow/contracts/ports";
 import { RuleFactsReview } from "./RuleFactsReview";
@@ -203,6 +203,18 @@ export const sendReviewTaskDecision = sendReviewDecision;
 
 export type DecisionAvailability = "allowed" | "denied" | "business-unavailable" | "hidden";
 
+/** 复核决定分支声明的四个审批动作（review-audit.decide-review）。 */
+const REVIEW_DECIDE_ACTIONS = [
+  "accept-identification-results",
+  "accept-or-revise-scoring",
+  "adopt-and-close-response",
+  "approve-calibration",
+] as const;
+const REVIEW_DECIDE_PERMISSION = {
+  kind: "business",
+  actions: REVIEW_DECIDE_ACTIONS,
+} as const;
+
 /** 动作可用性只取 decide-review 分支的读判定；缺项按无权处理，不假设可用。 */
 export const decideAvailability = (
   detail: ReviewTaskDetailView,
@@ -336,21 +348,25 @@ export function ReviewDecisionPanel({
           const effective: DecisionAvailability =
             missingRef && availability === "allowed" ? "business-unavailable" : availability;
           const reasonCode = decideReasonCode(detail);
+          // 无权说明所需动作；业务不可用给出服务端原因码；两者不共用同一句说明。
           const reason =
-            availability !== "allowed"
-              ? `${detail.status === "pending" ? "服务端判定该决定分支当前不可提交" : `任务已${REVIEW_STATUS_LABEL[detail.status] ?? detail.status}，只读`}${reasonCode === undefined ? "" : `（${reasonCode}）`}`
-              : missingRef
+            effective === "denied"
+              ? `需要动作：${permissionLabel(REVIEW_DECIDE_PERMISSION)}`
+              : missingRef && availability === "allowed"
                 ? "当前修正候选缺少精确版本，暂不能用于决定"
-                : undefined;
+                : effective === "business-unavailable"
+                  ? `${detail.status === "pending" ? "服务端判定该决定分支当前不可提交" : `任务已${REVIEW_STATUS_LABEL[detail.status] ?? detail.status}，只读`}${reasonCode === undefined ? "" : `（${reasonCode}）`}`
+                  : undefined;
           return (
             <li key={option.kind} className="rv-decision-item" data-review-decision={option.kind}>
               <ConfirmButton
                 label={option.label}
-                availability={availabilityFromBusiness(effective, {
-                  kind: "business",
-                  capability: "review-audit.decide",
-                })}
-                requiredPermission={{ kind: "business", capability: "review-audit.decide" }}
+                availability={availabilityFromBusiness(
+                  effective,
+                  REVIEW_DECIDE_PERMISSION,
+                  effective === "business-unavailable" ? reasonCode : undefined,
+                )}
+                requiredPermission={REVIEW_DECIDE_PERMISSION}
                 scope={scope}
                 intentRevision={`${detail.reviewTaskRef.reference.entityId}-${detail.reviewTaskRef.reference.versionId}-${candidateRef?.entityId ?? ""}-${candidateRef?.versionId ?? ""}`}
                 createPlan={() => plan(option)}
@@ -814,6 +830,7 @@ function RuleFactReviewTaskBody(props: Parameters<typeof ReviewTaskBodyContent>[
           reviewTaskRef: ReviewTaskRefV1Schema.parse(props.detail.reviewTaskRef),
         }}
         availability={decideAvailability(props.detail, [REVIEW_DECIDE_BRANCH])}
+        reasonCode={decideReasonCode(props.detail)}
         onRevised={(candidate, revision) =>
           setRevised(candidate && revision ? { candidate, revision } : undefined)
         }
@@ -854,7 +871,7 @@ function AssessmentScoringReviewTaskBody(props: Parameters<typeof ReviewTaskBody
               ASSESSMENT_SCORING_REVISION_BRANCH,
               REVIEW_DECIDE_BRANCH,
             ]),
-            { kind: "business", capability: "review-audit.decide" },
+            REVIEW_DECIDE_PERMISSION,
           )}
           onRevised={(candidate) => setRevised({ kind: "content-artifact", reference: candidate })}
         />

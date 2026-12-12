@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import type { ModuleCapabilityV1 } from "@riskflow/contracts/ports";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 
 import { decodeSafeHttpError, type SafeHttpErrorV1 } from "../api/errors.js";
 import { focusMainHeading } from "../shared/focus.js";
@@ -90,9 +90,9 @@ export type AppShellPropsV1 = Readonly<{
   context: WebContextV1;
   routeContent?: ReactNode | undefined;
   todoInMain?: boolean | undefined;
-  capabilities?: readonly ModuleCapabilityV1[] | undefined;
-  /** 入口能力读取的技术故障：保留已获准位置并给出重试，不解释为零事项。 */
-  capabilityFailure?: Readonly<{ error: SafeHttpErrorV1; retry: () => void }> | undefined;
+  actions?: readonly ActionV1[] | undefined;
+  /** 入口动作读取的技术故障：保留已获准位置并给出重试，不解释为零事项。 */
+  actionFailure?: Readonly<{ error: SafeHttpErrorV1; retry: () => void }> | undefined;
   projectOptions?: readonly WebProjectOptionV1[] | undefined;
   projectOptionsMore?: (() => void) | undefined;
   projectOptionsFailed?: boolean | undefined;
@@ -344,8 +344,8 @@ export const AppShell = ({
   context,
   routeContent,
   todoInMain,
-  capabilities,
-  capabilityFailure,
+  actions,
+  actionFailure,
   projectOptions,
   projectOptionsMore,
   projectOptionsFailed,
@@ -400,7 +400,7 @@ export const AppShell = ({
   const toggleNavCompact = (): void => setNavCompactManual(!(navCompactManual ?? navAutoCompact));
   // S01 D-10：简洁视图默认展开停靠区并选中首个获权页签（优先助手，无助手权时待办，
   // 两类入口权都被拒时整体收起）。完整视图沿用既有待办默认。
-  const dockContributions = useMemo(() => dockContributionsV1(capabilities), [capabilities]);
+  const dockContributions = useMemo(() => dockContributionsV1(actions), [actions]);
   const defaultDockPanel = useMemo<DockPanelV1>(() => {
     if (mode === "full") return "todo";
     if (dockContributions.includes("agent")) return "agent";
@@ -444,11 +444,11 @@ export const AppShell = ({
         Object.fromEntries(
           WEB_NAV_ENTRIES_V1.map((entry) => [
             entry.id,
-            navigationPermission(entry, capabilities, sessionAuthenticated === true),
+            navigationPermission(entry, actions, sessionAuthenticated === true),
           ]),
         ) as Record<WebNavEntryIdV1, NavigationPermissionStateV1>,
       ),
-    [capabilities, sessionAuthenticated],
+    [actions, sessionAuthenticated],
   );
   // 当前模式下实际渲染的条目位：键盘数字快捷键与帮助文案都按这一份集合计算。
   const renderedEntries = useMemo(() => navEntriesForMode(WEB_NAV_ENTRIES_V1, mode), [mode]);
@@ -743,8 +743,8 @@ export const AppShell = ({
       <RightDock
         panel={dockPanel}
         onPanelChange={changeDockPanel}
-        capabilities={capabilities}
-        capabilityFailure={capabilityFailure}
+        actions={actions}
+        actionFailure={actionFailure}
         todoContribution={
           todoInMain
             ? { kind: "ready", slot: () => <a href="#main-content">待办已在主区打开</a> }

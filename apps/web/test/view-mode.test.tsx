@@ -9,7 +9,7 @@ import {
 import { ViewDisclosure } from "../src/components/ViewDisclosure.js";
 import { DataTable } from "../src/components/DataTable.js";
 import { App } from "../src/app/App.js";
-import type { ModuleCapabilityV1 } from "@riskflow/contracts/ports";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -129,23 +129,25 @@ describe("简洁视图停靠默认", () => {
     processNodeId: null,
   } as const;
 
-  const renderShell = (capabilities: readonly ModuleCapabilityV1[]): string =>
+  const renderShell = (actions: readonly ActionV1[]): string =>
     renderToStaticMarkup(
       <ViewModeProvider accountId="member">
         <App
           pathname="/overview"
           session={{ kind: "authenticated", metadata }}
           context={context}
-          capabilities={capabilities}
+          actions={actions}
         />
       </ViewModeProvider>,
     );
 
   it("默认展开并选中首个获权页签，两类入口权都被拒时整体收起", () => {
     // 有助手读权：默认选中助手页签。
-    expect(renderShell(["agent-task.read", "review-todo.read"])).toContain('data-panel="agent"');
+    expect(renderShell(["read-project-business-facts", "read-audit-and-trace"])).toContain(
+      'data-panel="agent"',
+    );
     // 无助手读权：默认选中待办页签，不渲染助手页签。
-    const todoOnly = renderShell(["review-todo.read"]);
+    const todoOnly = renderShell(["read-audit-and-trace"]);
     expect(todoOnly).toContain('data-panel="todo"');
     expect(todoOnly).not.toContain('data-dock-tab="agent"');
     // 两类入口权都被拒：停靠区整体收起。

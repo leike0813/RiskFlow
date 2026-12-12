@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { AuthorizationContextV1Schema } from "@riskflow/contracts/ports";
+import { AuthorizationContextV2Schema } from "@riskflow/contracts/ports";
 
 import {
   computeEffectForecast,
@@ -345,15 +345,22 @@ describe("C28 私有 Schema 与稳定引用", () => {
   });
 
   it("采纳决定命令只接受 adopt-recommendation 分支", () => {
-    const authorization = AuthorizationContextV1Schema.parse({
-      schemaVersion: "1",
+    const authorization = AuthorizationContextV2Schema.parse({
+      schemaVersion: "2",
       authorizationContextRef: {
         kind: "authorization-context",
         reference: { entityId: "authorization-c28", versionId: "1" },
       },
       actorId: "actor-c28",
       projectId: "project-c28",
-      grantedCapabilities: ["warning-response.record"],
+      grantedActions: [
+        "propose-response-recommendation",
+        "acknowledge-warning",
+        "adopt-and-close-response",
+        "record-execution-and-feedback",
+        "submit-calibration-suggestion",
+        "approve-calibration",
+      ],
       spatialScopeRefs: [
         { kind: "spatial-scope", reference: { entityId: "scope-1", versionId: "1" } },
       ],

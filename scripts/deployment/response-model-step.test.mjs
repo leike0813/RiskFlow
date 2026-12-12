@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { MODULE_BRANCH_CAPABILITY_V1 } from "../../packages/contracts/dist/ports/index.js";
+import { MODULE_BRANCH_ACTION_V1 } from "../../packages/contracts/dist/ports/index.js";
 
 import {
   AgentTaskEnvelopeV1Schema,
@@ -44,18 +44,19 @@ const FROZEN_QUERY_REF = Object.freeze({
   reference: ref("measure-candidate-query"),
 });
 
+// 授权上下文按当前契约签发动作：宿主模型步持有任务动作，下游两个分支各声明自己的动作。
 const authorization = Object.freeze({
-  schemaVersion: "1",
+  schemaVersion: "2",
   authorizationContextRef: {
     kind: "authorization-context",
     reference: ref("authorization-context"),
   },
   actorId: "operator",
   projectId: "project",
-  grantedCapabilities: [
-    "agent-task.start",
-    MODULE_BRANCH_CAPABILITY_V1["warning-response.read"],
-    MODULE_BRANCH_CAPABILITY_V1["warning-response.calculate-deviation"],
+  grantedActions: [
+    "manage-assistant-task",
+    ...MODULE_BRANCH_ACTION_V1["warning-response.read"],
+    ...MODULE_BRANCH_ACTION_V1["warning-response.calculate-deviation"],
   ],
   spatialScopeRefs: [SCOPE],
   sourceAccessGrantRefs: [{ kind: "source-access-grant", reference: ref("grant-1") }],
@@ -126,7 +127,7 @@ const taskOf = ({ taskType, entityId, budgetPolicy, latestCandidateVersion }) =>
       authorizationContextRef: authorization.authorizationContextRef,
       projectId: authorization.projectId,
       actorId: authorization.actorId,
-      grantedCapabilities: ["agent-task.start"],
+      grantedActions: ["manage-assistant-task"],
       spatialScopeRefs: [SCOPE],
       sourceAccessGrantRefs: [],
       authorizationPolicyRef: authorization.authorizationPolicyRef,
@@ -579,9 +580,9 @@ describe("deployment response model step", () => {
     for (const call of fixture.calls.verify) {
       expect(call.requestedSourceVersionRefs).toEqual(SOURCE_VERSIONS);
     }
-    expect(fixture.calls.verify.map((call) => call.requiredCapability)).toEqual([
-      "agent-task.start",
-      MODULE_BRANCH_CAPABILITY_V1["warning-response.read"],
+    expect(fixture.calls.verify.map((call) => call.requiredActions)).toEqual([
+      ["manage-assistant-task"],
+      [...MODULE_BRANCH_ACTION_V1["warning-response.read"]],
     ]);
     expect(fixture.calls.downstream[0]).toMatchObject({
       branch: "warning-response.read",
@@ -640,9 +641,9 @@ describe("deployment response model step", () => {
       branch: "warning-response.calculate-deviation",
       requestedSourceVersionRefs: SOURCE_VERSIONS,
     });
-    expect(fixture.calls.verify.map((call) => call.requiredCapability)).toEqual([
-      "agent-task.start",
-      MODULE_BRANCH_CAPABILITY_V1["warning-response.calculate-deviation"],
+    expect(fixture.calls.verify.map((call) => call.requiredActions)).toEqual([
+      ["manage-assistant-task"],
+      [...MODULE_BRANCH_ACTION_V1["warning-response.calculate-deviation"]],
     ]);
     const binding = userPayload(rendered);
     const candidate = calibrationCandidateOf(binding.taskRef, { resultRef: binding.resultRef });
@@ -774,7 +775,7 @@ describe("deployment response model step", () => {
   it.each([
     [
       "当前授权已撤权",
-      { context: { ...authorization, grantedCapabilities: [] } },
+      { context: { ...authorization, grantedActions: [] } },
       "deployment.response-model.authorization",
     ],
     ["当前授权已脱敏", { redacted: true }, "deployment.response-model.authorization"],

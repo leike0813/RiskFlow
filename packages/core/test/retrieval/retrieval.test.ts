@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { AuthorizationContextV1, ContractReferenceV1 } from "@riskflow/contracts/ports";
+import type { AuthorizationContextV2, ContractReferenceV1 } from "@riskflow/contracts/ports";
 import { ModuleErrorV1Schema } from "@riskflow/contracts/ports";
 import { sha256CanonicalJson } from "../../src/persistence/index.js";
 
@@ -119,12 +119,12 @@ const identityInputs = (overrides: Record<string, unknown> = {}) => ({
 
 const generationRef = () => retrievalGenerationRefFor(identityInputs());
 
-const authorization: AuthorizationContextV1 = {
-  schemaVersion: "1",
+const authorization: AuthorizationContextV2 = {
+  schemaVersion: "2",
   authorizationContextRef,
   actorId: "actor-retrieval",
   projectId: "project-alpha",
-  grantedCapabilities: ["knowledge-modeling.retrieve"],
+  grantedActions: ["start-identification", "read-project-business-facts"],
   spatialScopeRefs: [{ kind: "spatial-scope", reference: versionRef("spatial-scope-a") }],
   sourceAccessGrantRefs: [{ kind: "source-access-grant", reference: versionRef("grant-a") }],
   authorizationPolicyRef: versionRef("authorization-policy", "v1"),
@@ -611,7 +611,7 @@ describe("retrieval identity is deterministic and content addressed", () => {
   });
 
   it("digests only the resource scope of an authorization context", () => {
-    const reordered: AuthorizationContextV1 = {
+    const reordered: AuthorizationContextV2 = {
       ...authorization,
       actorId: "another-actor",
       spatialScopeRefs: [...authorization.spatialScopeRefs],
@@ -1452,7 +1452,8 @@ describe("internal failure to public module error mapping", () => {
     if (error.code === "BUSINESS_BLOCKED") expect(error.blockerKind).toBe(code);
     if (error.code === "AUTHORIZATION_DENIED") {
       expect(error.category).toBe("authorization");
-      expect(error.requiredCapability).toBe("knowledge-modeling.retrieve");
+      // 混合检索读面声明的动作与 `knowledge-modeling.hybrid-evidence` 分支一致。
+      expect(error.requiredActions).toEqual(["start-identification"]);
     }
     if (error.code === "IDEMPOTENCY_CONFLICT") expect(error.category).toBe("idempotency");
     if (error.code === "TRANSIENT_FAILURE") expect(error.category).toBe("technical");

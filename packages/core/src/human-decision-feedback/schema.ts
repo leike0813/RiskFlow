@@ -4,6 +4,7 @@
  * 本模块只定义 C41 自己的终局决定索引与反馈冻结输入行：命令、结果与反馈输入快照正文一律引用
  * `@riskflow/contracts` 的单一公共 Schema，不复制 C27/C28/C25 的任何字段，也不另造第二套反馈正文。
  */
+import { type ActionV1 } from "@riskflow/contracts/vocabulary";
 import { z } from "zod";
 
 import {
@@ -21,7 +22,6 @@ import {
   RouteDecisionRefV1Schema,
   SpatialScopeRefV1Schema,
   WorkflowRunRefV1Schema,
-  type ModuleCapabilityV1,
   type ModuleErrorV1,
 } from "@riskflow/contracts/ports";
 import { ResponseFeedbackInputSnapshotV1Schema } from "@riskflow/contracts/workflows";
@@ -224,7 +224,7 @@ export const toHumanDecisionFeedbackModuleError = (
   const kind =
     failure?.kind ??
     (error instanceof Error && error.name === "AccessServiceError" ? "authorization" : "terminal");
-  const requiredCapability: ModuleCapabilityV1 = "warning-response.record";
+  const requiredAction: ActionV1 = "record-execution-and-feedback";
   const blockerRef = {
     kind: "response-recommendation",
     reference: { entityId: causalRunId, versionId: "1" },
@@ -235,7 +235,7 @@ export const toHumanDecisionFeedbackModuleError = (
       code: "AUTHORIZATION_DENIED",
       category: "authorization",
       retryable: false,
-      requiredCapability,
+      requiredActions: [requiredAction],
       authorizationPolicyRef: { entityId: "warning-response.authorization", versionId: "1" },
     });
   }

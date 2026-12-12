@@ -60,7 +60,7 @@ import {
   type AssessmentEvaluationSuccessV1,
   type AssessmentPreparationSnapshotRefV1,
   type RiskInputFactFieldV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContentArtifactRefV1,
   type ContractReferenceV1,
   type DeviationRecordRefV1,
@@ -200,7 +200,7 @@ export interface AssessmentGraphResumeValueV1 {
 export interface AssessmentGraphRunContextV1 {
   readonly projectId: string;
   readonly actorId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   readonly commandId: string;
   /**
    * 已签发的调用身份：`authorization` 实际签发时的 `invocationId`。
@@ -297,7 +297,7 @@ export interface AssessmentGraphPolicyCatalogV1 {
     readonly projectId: string;
     readonly basisReleaseSetRef: AssessmentBasisReleaseSetRefV1;
     readonly requiredAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<
     | { readonly kind: "resolved"; readonly forecastPolicyRef: VersionReference }
     | { readonly kind: "unavailable"; readonly reasonCode: string }
@@ -306,7 +306,7 @@ export interface AssessmentGraphPolicyCatalogV1 {
     readonly projectId: string;
     readonly basisReleaseSetRef: AssessmentBasisReleaseSetRefV1;
     readonly requiredAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<
     | {
         readonly kind: "resolved";
@@ -1071,7 +1071,7 @@ interface RowBaseV1 {
   readonly idempotencyKey: string;
   readonly requestDigest: string;
   readonly actorRef: string;
-  readonly authorizationContextRef: AuthorizationContextV1["authorizationContextRef"];
+  readonly authorizationContextRef: AuthorizationContextV2["authorizationContextRef"];
   readonly authorizationScopeDigest: string;
   readonly validAt: string;
   readonly recordedAt: string;
@@ -1924,9 +1924,9 @@ const waitFor = async (input: {
 /**
  * 领域模块动作按用途另签下游上下文（design D-06）。
  *
- * 运行上下文本身只有 workflow 能力，直传会在各模块的能力校验处关闭失败——C11 冻结需要
- * `engineering-data.freeze`，C18/C19 读取需要 `knowledge-modeling.read`，C25 写入需要
- * `risk-assessment.prepare` / `risk-assessment.evaluate`，C27 与 C34 处置各有自己的分支。
+ * 运行上下文本身只有「发起评估」动作，直传会在各模块的动作校验处关闭失败——C11 冻结需要
+ * 「冻结识别与评估输入」，C18/C19 读取需要「读工程业务事实」，C25 写入需要
+ * 「发起评估」/「执行评分」，C27 与 C34 处置各有自己的分支。
  * C06 一个授权上下文只对应一个 invocation_id，模块按命令身份复验，所以签发身份必须与随后的
  * `commandId`/`requestId` 逐字一致。
  */
@@ -2283,7 +2283,7 @@ export const resolveAssessmentEntry = async (input: {
               RiskAssessmentRecordRefV1Schema,
               run.reassessmentEntry.previousAssessmentRecordRef,
             );
-      // 冻结是 C11 的写动作，需要 `engineering-data.freeze` 能力：按用途另签下游上下文，
+      // 冻结是 C11 的写动作，需要「冻结识别与评估输入」动作：按用途另签下游上下文，
       // 运行上下文本身只有 workflow 能力，直传会让 C11 命令在能力校验处关闭失败。
       // 命令身份与 A0 阶段提交分列：`command_receipts.command_id` 全局唯一，同一身份被两个
       // command_kind 复用会撞唯一约束。
@@ -4305,8 +4305,8 @@ const deviationFactRefFor = async (input: {
     projectId: input.run.projectId,
     actorId: input.run.actorId,
     issuedAt: input.run.issuedAt,
-    // 重放也是一次独立的领域动作：按偏差分支与 A3 动作身份另签，不沿用只带 `workflow.start`
-    // 的运行上下文——那是入口能力，直传下游会在 C28 的能力校验处关闭失败。
+    // 重放也是一次独立的领域动作：按偏差分支与 A3 动作身份另签，不沿用只带 `workflow.start-run`
+    // 的运行上下文——那是入口动作，直传下游会在 C28 的动作校验处关闭失败。
     authorization: await downstreamAuthorizationFor({
       ports: input.ports,
       run: input.run,

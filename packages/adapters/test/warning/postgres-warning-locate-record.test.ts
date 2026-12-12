@@ -8,7 +8,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type WarningResponseTaskRefV1,
 } from "@riskflow/contracts/ports";
 
@@ -31,7 +31,7 @@ describe("C26 子记录精确定位与决定精确读", () => {
   const readQuery = async (
     queryId: string,
     payload: Record<string, unknown>,
-    authorization?: AuthorizationContextV1,
+    authorization?: AuthorizationContextV2,
   ) => {
     const scope =
       authorization ??
@@ -55,7 +55,7 @@ describe("C26 子记录精确定位与决定精确读", () => {
     queryId: string,
     recordRef: { kind: string; reference: { entityId: string; versionId: string } },
     taskRef?: WarningResponseTaskRefV1,
-    authorization?: AuthorizationContextV1,
+    authorization?: AuthorizationContextV2,
   ) =>
     adapter.read(
       await readQuery(

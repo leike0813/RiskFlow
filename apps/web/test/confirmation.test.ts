@@ -46,7 +46,10 @@ const success = (entityId = "result-1") =>
 describe("C10 命令确认原语", () => {
   it("does not open for a non-allowed action and requires high-impact acknowledgement", () => {
     expect(
-      openConfirmation(plan(), { kind: "forbidden", requiredCapability: "projection.query" }),
+      openConfirmation(plan(), {
+        kind: "forbidden",
+        requiredPermission: { kind: "business", actions: ["read-project-business-facts"] },
+      }),
     ).toEqual({
       kind: "closed",
     });

@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import {
   ContentArtifactRefV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContentArtifactRefV1,
 } from "@riskflow/contracts/ports";
 import {
@@ -41,7 +41,7 @@ export interface RuleFactExtractionArtifactPortV1 extends RuleFactExtractionTask
   readAcceptedFactSet(
     task: AgentTaskSnapshotV1,
     reference: ContentArtifactRefV1,
-    reader?: { readonly actorId: string; readonly authorization: AuthorizationContextV1 },
+    reader?: { readonly actorId: string; readonly authorization: AuthorizationContextV2 },
   ): Promise<{
     manifest: RuleRuntimeFactManifestV1;
     manifestRef: ContentArtifactRefV1;
@@ -76,7 +76,7 @@ export const createRuleFactExtractionTaskPortV1 = (options: {
     task: AgentTaskSnapshotV1,
     branch: "review-audit.request-review" | "review-audit.read",
     requestId: string,
-  ) => Promise<AuthorizationContextV1>;
+  ) => Promise<AuthorizationContextV2>;
   readonly now?: () => string;
 }): RuleFactExtractionArtifactPortV1 => {
   const now = options.now ?? (() => new Date().toISOString());
@@ -84,12 +84,12 @@ export const createRuleFactExtractionTaskPortV1 = (options: {
     task: AgentTaskSnapshotV1,
     reference: ArtifactRefV1,
     purposeCode: string,
-    reader?: { readonly actorId: string; readonly authorization: AuthorizationContextV1 },
+    reader?: { readonly actorId: string; readonly authorization: AuthorizationContextV2 },
   ) => {
     const requestId = `${task.envelope.agentTaskRef.reference.entityId}:${randomUUID()}`;
     const authorization = reader?.authorization ?? task.envelope.authorization;
-    const requiredCapability = authorization.grantedCapabilities[0];
-    if (!requiredCapability) throw new TypeError("RULE_FACT_AUTHORIZATION_REQUIRED");
+    const requiredAction = authorization.grantedActions[0];
+    if (!requiredAction) throw new TypeError("RULE_FACT_AUTHORIZATION_REQUIRED");
     const handle = await options.artifacts.open({
       schemaVersion: "1",
       requestId,
@@ -99,7 +99,7 @@ export const createRuleFactExtractionTaskPortV1 = (options: {
       requestedAt: now(),
       artifactRef: reference,
       purposeCode,
-      requiredCapability,
+      requiredAction,
       authorization,
     });
     void handle.completed.catch(() => undefined);
@@ -123,8 +123,8 @@ export const createRuleFactExtractionTaskPortV1 = (options: {
     parents: ArtifactRefV1[],
     artifactKind: "content" | "diagnostic" = "diagnostic",
   ) => {
-    const requiredCapability = task.envelope.authorization.grantedCapabilities[0];
-    if (!requiredCapability) throw new TypeError("RULE_FACT_AUTHORIZATION_REQUIRED");
+    const requiredAction = task.envelope.authorization.grantedActions[0];
+    if (!requiredAction) throw new TypeError("RULE_FACT_AUTHORIZATION_REQUIRED");
     const commandId = `${task.envelope.agentTaskRef.reference.entityId}:${identity}`;
     const bytes = new TextEncoder().encode(JSON.stringify(value));
     if (bytes.byteLength > 16 * 1024 * 1024)
@@ -139,7 +139,7 @@ export const createRuleFactExtractionTaskPortV1 = (options: {
         actorId: task.envelope.actorId,
         issuedAt: task.envelope.createdAt,
         authorization: task.envelope.authorization,
-        requiredCapability,
+        requiredAction,
         artifactKind,
         purposeCode,
         mediaType: "application/json",
@@ -156,7 +156,7 @@ export const createRuleFactExtractionTaskPortV1 = (options: {
   };
   const manifestFor = async (
     task: AgentTaskSnapshotV1,
-    reader?: { readonly actorId: string; readonly authorization: AuthorizationContextV1 },
+    reader?: { readonly actorId: string; readonly authorization: AuthorizationContextV2 },
   ) => {
     if (task.envelope.taskType !== "rule-fact-extraction")
       throw new TypeError("RULE_FACT_TASK_TYPE_MISMATCH");
@@ -171,7 +171,7 @@ export const createRuleFactExtractionTaskPortV1 = (options: {
   const factSetFor = async (
     task: AgentTaskSnapshotV1,
     reference: ContentArtifactRefV1,
-    reader?: { readonly actorId: string; readonly authorization: AuthorizationContextV1 },
+    reader?: { readonly actorId: string; readonly authorization: AuthorizationContextV2 },
   ) => {
     const { manifest, manifestRef } = await manifestFor(task, reader);
     const factSet = RuleRuntimeFactSetV1Schema.parse(

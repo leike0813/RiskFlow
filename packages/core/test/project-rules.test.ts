@@ -31,7 +31,7 @@ import {
 } from "../src/project-rules/service.js";
 import { makeScoringRule } from "./scoring-rules/fixture.js";
 import { evaluateScoringRule } from "../src/scoring-rules/index.js";
-import { AuthorizationContextV1Schema } from "@riskflow/contracts/ports";
+import { AuthorizationContextV2Schema } from "@riskflow/contracts/ports";
 
 import {
   evaluateRuleExpression,
@@ -599,15 +599,15 @@ describe("工程规则目录及既有评分成员", () => {
     expect(saved).toHaveLength(0);
   });
   const scoringRules = new Map([[projectRuleScoringKey(releaseRef, scoring.ruleVersion), scoring]]);
-  const authorization = AuthorizationContextV1Schema.parse({
-    schemaVersion: "1",
+  const authorization = AuthorizationContextV2Schema.parse({
+    schemaVersion: "2",
     actorId: "owner",
     projectId: "project",
     authorizationContextRef: {
       kind: "authorization-context",
       reference: { entityId: "synthetic-auth", versionId: "1" },
     },
-    grantedCapabilities: ["knowledge-modeling.read"],
+    grantedActions: ["assemble-applicable-rule-set", "read-project-business-facts"],
     spatialScopeRefs: [],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: { entityId: "synthetic-policy", versionId: "1" },

@@ -1,7 +1,7 @@
 // P-RA-04 风险评估记录列表（A 列表骨架）。
 // 骨架：A 列表（上下文副标题 + 筛选栏 + 独立主操作区 + 表格）。
-// 数据 branch：risk-assessment.evaluate；页面级能力位：risk-assessment.read。
-// 动作级：「启动评估」需 risk-assessment.prepare。
+// 数据 branch：risk-assessment.evaluate；页面级所需动作：read-project-business-facts。
+// 动作级：「启动评估」需 start-assessment。
 // 七态：非 ready 态由 PageFrame 承载；empty 态说明「暂无风险评估记录」。
 
 import { useState } from 'react';
@@ -76,8 +76,8 @@ export function RecordsPage({ input }: { readonly input: RouteRenderInput }) {
                 P/C 风险矩阵
               </a>
               <CapabilityAction
-                capabilities={input.capabilities}
-                capability="risk-assessment.prepare"
+                actions={input.actions}
+                requiredActions={['start-assessment']}
                 href={LINKS.assessmentStart}
               >
                 启动评估

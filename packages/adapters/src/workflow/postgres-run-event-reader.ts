@@ -12,11 +12,11 @@ import { sql, type Kysely } from "kysely";
 
 import {
   AuthorizationContextRefV1Schema,
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   ModuleErrorV1Schema,
   RunSubscriptionRequestV1Schema,
   type AuthorizationContextRefV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ModuleErrorV1,
   type ProjectionSubscriptionResultV1,
   type RunSubscriptionRequestV1,
@@ -35,7 +35,7 @@ import type { PostgresDatabase } from "../postgres/types.js";
 
 /** 单批固定上限（D-21）：SSE 背压策略之外的读取自身边界，不随部署配置浮动。 */
 const SUBSCRIBE_BATCH_LIMIT_V1 = 64;
-const SUBSCRIBE_CAPABILITY_V1 = "projection.subscribe";
+const SUBSCRIBE_ACTION_V1 = "read-project-business-facts";
 const SUBSCRIBE_STAGE_CODE_V1 = "projection.subscribe";
 const SUBSCRIBE_CAUSAL_RUN_ID_V1 = "c37-run-event-reader";
 
@@ -67,7 +67,7 @@ export interface RunEventSourceAuthorizationRequestV1 {
 /** 调用方签发的窄授权：身份必须仍是订阅者本人，回调无权替换用户。 */
 export interface RunEventSourceAuthorizationV1 {
   readonly queryId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
 }
 
 export type RunEventSourceAuthorizerV1 = (
@@ -192,8 +192,8 @@ class PostgresRunEventReader implements PostgresRunEventReaderV1 {
     if (
       query.authorization.projectId !== query.projectId ||
       query.authorization.actorId !== query.actorId ||
-      query.authorization.grantedCapabilities.length !== 1 ||
-      query.authorization.grantedCapabilities[0] !== SUBSCRIBE_CAPABILITY_V1
+      query.authorization.grantedActions.length !== 1 ||
+      !query.authorization.grantedActions.includes(SUBSCRIBE_ACTION_V1)
     ) {
       return this.#denied();
     }
@@ -252,7 +252,7 @@ class PostgresRunEventReader implements PostgresRunEventReaderV1 {
       } catch (error) {
         return this.#technical(error);
       }
-      const authorization = AuthorizationContextV1Schema.safeParse(issued?.authorization);
+      const authorization = AuthorizationContextV2Schema.safeParse(issued?.authorization);
       if (
         !authorization.success ||
         typeof issued.queryId !== "string" ||
@@ -291,8 +291,8 @@ class PostgresRunEventReader implements PostgresRunEventReaderV1 {
     return (
       context.projectId === query.projectId &&
       context.actorId === query.actorId &&
-      context.grantedCapabilities.length === 1 &&
-      context.grantedCapabilities[0] === SUBSCRIBE_CAPABILITY_V1
+      context.grantedActions.length === 1 &&
+      context.grantedActions.includes(SUBSCRIBE_ACTION_V1)
     );
   }
 
@@ -310,7 +310,7 @@ class PostgresRunEventReader implements PostgresRunEventReaderV1 {
       code: "AUTHORIZATION_DENIED",
       category: "authorization",
       retryable: false,
-      requiredCapability: SUBSCRIBE_CAPABILITY_V1,
+      requiredActions: [SUBSCRIBE_ACTION_V1],
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
       stageCode: SUBSCRIBE_STAGE_CODE_V1,
       occurredAt: this.#now().toISOString(),

@@ -2,6 +2,7 @@
 // 57 页注册按域分模块（pages/<域>/routes.ts），在此汇总。
 
 import type { ReactNode } from 'react';
+import type { Action } from './contract-mirror';
 import type { PageLoadState } from './state';
 
 export type ShellKind = 'list' | 'detail' | 'run' | 'governance' | 'review' | 'custom';
@@ -24,8 +25,8 @@ export interface RouteRenderInput {
    * 页面组件直接使用该状态，不得自行读取 URL 审阅参数。
    */
   readonly pageState: PageLoadState<unknown>;
-  /** 当前角色并集推导出的能力集合；null 表示权限检查结果未知。 */
-  readonly capabilities: ReadonlySet<string> | null;
+  /** 当前角色并集推导出的动作集合；null 表示权限检查结果未知。 */
+  readonly actions: ReadonlySet<Action> | null;
 }
 
 export interface RouteContribution {
@@ -36,7 +37,7 @@ export interface RouteContribution {
   readonly section: NavigationId | null;
   readonly shellKind: ShellKind;
   readonly contextRequirement: ContextRequirement;
-  readonly requiredViewCapability: string | null;
+  readonly requiredViewActions: readonly Action[] | null;
   readonly render: ((input: RouteRenderInput) => ReactNode) | null;
 }
 

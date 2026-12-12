@@ -3,9 +3,9 @@ import { createHash } from "node:crypto";
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
   ModuleErrorV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   type AgentTaskRefV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
 } from "@riskflow/contracts/ports";
 import { IdentificationInputSnapshotV1Schema } from "@riskflow/contracts/workflows";
 import {
@@ -107,14 +107,14 @@ export const inputSnapshot = (overrides: Record<string, unknown> = {}) =>
   });
 
 export const authorization = (
-  overrides: Partial<AuthorizationContextV1> = {},
-): AuthorizationContextV1 =>
+  overrides: Partial<AuthorizationContextV2> = {},
+): AuthorizationContextV2 =>
   ({
-    schemaVersion: "1",
+    schemaVersion: "2",
     authorizationContextRef,
     actorId: ACTOR,
     projectId: PROJECT,
-    grantedCapabilities: ["knowledge-modeling.retrieve"],
+    grantedActions: ["start-identification"],
     spatialScopeRefs: [{ kind: "spatial-scope", reference: versionRef("spatial-scope") }],
     sourceAccessGrantRefs: [
       { kind: "source-access-grant", reference: versionRef("source-access-grant") },
@@ -124,7 +124,7 @@ export const authorization = (
     invocation: { kind: "system", systemActorId: ACTOR, reasonCode: "c21-worker-test" },
     causalRunRef: { kind: "workflow-run", reference: versionRef("workflow-run") },
     ...overrides,
-  }) as AuthorizationContextV1;
+  }) as AuthorizationContextV2;
 
 export const processModelPackage = (overrides: Record<string, unknown> = {}) => ({
   schemaVersion: "1",
@@ -539,7 +539,7 @@ export const taskSnapshot = (frozenInputRef?: ArtifactRefV1): AgentTaskSnapshotV
       authorizationContextRef,
       projectId: PROJECT,
       actorId: ACTOR,
-      grantedCapabilities: ["knowledge-modeling.retrieve"],
+      grantedActions: ["start-identification"],
       spatialScopeRefs: [{ kind: "spatial-scope", reference: versionRef("spatial-scope") }],
       sourceAccessGrantRefs: [
         { kind: "source-access-grant", reference: versionRef("source-access-grant") },
@@ -594,7 +594,7 @@ export const reviewBudgetPolicy = () => ({
 });
 
 export interface ServiceHarnessOverrides {
-  readonly verifyCurrent?: () => Promise<AuthorizationContextV1 | undefined>;
+  readonly verifyCurrent?: () => Promise<AuthorizationContextV2 | undefined>;
   readonly packages?: Readonly<Record<string, Record<string, unknown>>>;
   readonly retrievalResult?: unknown;
 }
@@ -743,7 +743,7 @@ export const makeServiceHarness = (overrides: ServiceHarnessOverrides = {}) => {
     },
     authorization: {
       async issueReadContext(input) {
-        return authorization({ grantedCapabilities: [MODULE_BRANCH_CAPABILITY_V1[input.branch]] });
+        return authorization({ grantedActions: [...MODULE_BRANCH_ACTION_V1[input.branch]] });
       },
       async verifyCurrent() {
         return await (overrides.verifyCurrent?.() ?? Promise.resolve(authorization()));

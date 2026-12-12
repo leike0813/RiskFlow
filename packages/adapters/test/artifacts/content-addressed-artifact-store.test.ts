@@ -29,7 +29,8 @@ import {
   type ArtifactReadRequestV1,
 } from "@riskflow/core/artifacts";
 import { type AtomicCommandV1, type TransactionContextV1 } from "@riskflow/core/persistence";
-import { AuthorizationContextV1Schema } from "@riskflow/contracts/ports";
+import { AuthorizationContextV2Schema } from "@riskflow/contracts/ports";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
@@ -65,27 +66,22 @@ const authorization = (
     readonly project?: string;
     readonly scopes?: readonly ReturnType<typeof scope>[];
     readonly grants?: readonly ReturnType<typeof grant>[];
-    readonly capabilities?: readonly (
-      | "engineering-data.read"
-      | "engineering-data.write"
-      | "engineering-data.freeze"
-      | "knowledge-modeling.retrieve"
-    )[];
+    readonly actions?: readonly ActionV1[];
     readonly policy?: { entityId: string; versionId: string };
   } = {},
 ) =>
-  AuthorizationContextV1Schema.parse({
-    schemaVersion: "1",
+  AuthorizationContextV2Schema.parse({
+    schemaVersion: "2",
     authorizationContextRef: {
       kind: "authorization-context",
       reference: { entityId: `auth-${actorId}`, versionId: "v1" },
     },
     actorId,
     projectId: options.project ?? projectId,
-    grantedCapabilities: options.capabilities ?? [
-      "engineering-data.read",
-      "engineering-data.write",
-      "engineering-data.freeze",
+    grantedActions: options.actions ?? [
+      "read-project-business-facts",
+      "register-source-and-monitoring",
+      "freeze-identification-and-assessment-input",
     ],
     spatialScopeRefs: options.scopes ?? [scope("all"), scope("parent")],
     sourceAccessGrantRefs: options.grants ?? [grant("all"), grant("parent")],
@@ -123,7 +119,7 @@ const putCommand = (
     actorId: options.actorId ?? options.authorization?.actorId ?? "actor-artifacts",
     issuedAt: ARTIFACT_TEST_TIMESTAMP,
     authorization: options.authorization ?? authorization(options.actorId),
-    requiredCapability: "engineering-data.write",
+    requiredAction: "register-source-and-monitoring",
     artifactId: options.artifactId ?? `artifact-${id}`,
     artifactKind: "content",
     purposeCode: options.purposeCode ?? "engineering-input",
@@ -155,7 +151,7 @@ const readRequest = (
     actorId: options.authorization?.actorId ?? "actor-artifacts",
     requestedAt: ARTIFACT_TEST_TIMESTAMP,
     purposeCode: options.purposeCode ?? "engineering-input",
-    requiredCapability: "engineering-data.read",
+    requiredAction: "read-project-business-facts",
     authorization: options.authorization ?? authorization(),
   });
 
@@ -626,24 +622,24 @@ describe("content-addressed artifact store", () => {
       const fixture = materialFixture;
       const body = encoder.encode("shared bytes with separate authority");
       const privateOriginal = await fixture.store.put(putCommand("material-private"), chunks(body));
-      const materialContext = (capability: "material-library.read" | "material-library.maintain") =>
-        AuthorizationContextV1Schema.parse({
+      const materialContext = (action: "read-source-content-and-originals" | "manage-system") =>
+        AuthorizationContextV2Schema.parse({
           ...authorization(),
           projectId: "riskflow-system",
-          grantedCapabilities: [capability],
+          grantedActions: [action],
           spatialScopeRefs: [],
           sourceAccessGrantRefs: [],
           authorizationContextRef: {
             kind: "authorization-context",
-            reference: { entityId: `material-${capability}`, versionId: "1" },
+            reference: { entityId: `material-${action}`, versionId: "1" },
           },
         });
-      const maintainContext = materialContext("material-library.maintain");
+      const maintainContext = materialContext("manage-system");
       const maintenance = {
         schemaVersion: "1" as const,
         ownerScope: { kind: "system" as const },
         context: maintainContext,
-        capability: "material-library.maintain" as const,
+        action: "manage-system" as const,
         materialIds: ["public-standard"],
       };
       const publicOriginal = await fixture.store.put(
@@ -651,7 +647,7 @@ describe("content-addressed artifact store", () => {
           ...putCommand("material-public"),
           projectId: "riskflow-system",
           authorization: maintainContext,
-          requiredCapability: "material-library.maintain",
+          requiredAction: "manage-system",
           materialAccessDecisions: [maintenance],
         }),
         chunks(body),
@@ -664,18 +660,18 @@ describe("content-addressed artifact store", () => {
           artifactRefs: [publicOriginal.artifactRef],
         },
       ]);
-      const readContext = materialContext("material-library.read");
+      const readContext = materialContext("read-source-content-and-originals");
       const readDecision = {
         ...maintenance,
         context: readContext,
-        capability: "material-library.read" as const,
+        action: "read-source-content-and-originals" as const,
         artifactRefs: [publicOriginal.artifactRef],
       };
       const publicRequest = ArtifactReadRequestV1Schema.parse({
         ...readRequest("material-public-read", publicOriginal.artifactRef),
         projectId: "riskflow-system",
         authorization: readContext,
-        requiredCapability: "material-library.read",
+        requiredAction: "read-source-content-and-originals",
         materialAccessDecisions: [readDecision],
       });
       const publicRead = await fixture.store.open(publicRequest);
@@ -698,7 +694,7 @@ describe("content-addressed artifact store", () => {
           ...putCommand("material-unpublished"),
           projectId: "riskflow-system",
           authorization: maintainContext,
-          requiredCapability: "material-library.maintain",
+          requiredAction: "manage-system",
           materialAccessDecisions: [maintenance],
         }),
         textChunks("unpublished replacement"),
@@ -1119,7 +1115,7 @@ describe("content-addressed artifact store", () => {
     const feedbackProjectId = "project-feedback-catalog";
     const feedbackAuthorization = authorization("actor-feedback-catalog", {
       project: feedbackProjectId,
-      capabilities: ["engineering-data.write", "knowledge-modeling.retrieve"],
+      actions: ["register-source-and-monitoring", "start-identification"],
     });
     const visible = await fixture.store.put(
       putCommand("feedback-visible", {
@@ -1139,7 +1135,7 @@ describe("content-addressed artifact store", () => {
     const scopeAuthorization = authorization("actor-feedback-scope", {
       project: feedbackProjectId,
       scopes: [scope("private")],
-      capabilities: ["engineering-data.write"],
+      actions: ["register-source-and-monitoring"],
     });
     await fixture.store.put(
       putCommand("feedback-private-scope", {
@@ -1152,7 +1148,7 @@ describe("content-addressed artifact store", () => {
     const grantAuthorization = authorization("actor-feedback-grant", {
       project: feedbackProjectId,
       grants: [grant("private")],
-      capabilities: ["engineering-data.write"],
+      actions: ["register-source-and-monitoring"],
     });
     await fixture.store.put(
       putCommand("feedback-private-grant", {
@@ -1164,7 +1160,7 @@ describe("content-addressed artifact store", () => {
     );
     const otherProjectAuthorization = authorization("actor-feedback-other-project", {
       project: "project-feedback-other",
-      capabilities: ["engineering-data.write"],
+      actions: ["register-source-and-monitoring"],
     });
     await fixture.store.put(
       putCommand("feedback-other-project", {
@@ -1190,7 +1186,7 @@ describe("content-addressed artifact store", () => {
       fixture.registry.listFeedbackArtifacts({
         authorization: authorization("actor-feedback-no-retrieve", {
           project: feedbackProjectId,
-          capabilities: ["engineering-data.read"],
+          actions: ["read-project-business-facts"],
         }),
       }),
       "ARTIFACT_ACCESS_DENIED",
@@ -1201,7 +1197,7 @@ describe("content-addressed artifact store", () => {
     const feedbackProjectId = "project-feedback-catalog-pages";
     const feedbackAuthorization = authorization("actor-feedback-pages", {
       project: feedbackProjectId,
-      capabilities: ["engineering-data.write", "knowledge-modeling.retrieve"],
+      actions: ["register-source-and-monitoring", "start-identification"],
     });
     const artifactIds: string[] = [];
     for (let index = 0; index < 51; index += 1) {
@@ -1241,7 +1237,7 @@ describe("content-addressed artifact store", () => {
       fixture.registry.listFeedbackArtifacts({
         authorization: authorization("actor-feedback-other-project", {
           project: "project-feedback-other",
-          capabilities: ["engineering-data.write", "knowledge-modeling.retrieve"],
+          actions: ["register-source-and-monitoring", "start-identification"],
         }),
         ...(cursor === undefined ? {} : { cursor }),
       }),
@@ -1252,7 +1248,7 @@ describe("content-addressed artifact store", () => {
         authorization: authorization("actor-feedback-other-scope", {
           project: feedbackProjectId,
           scopes: [scope("all")],
-          capabilities: ["engineering-data.write", "knowledge-modeling.retrieve"],
+          actions: ["register-source-and-monitoring", "start-identification"],
         }),
         ...(cursor === undefined ? {} : { cursor }),
       }),
@@ -1263,7 +1259,7 @@ describe("content-addressed artifact store", () => {
         authorization: authorization("actor-feedback-other-grant", {
           project: feedbackProjectId,
           grants: [grant("all")],
-          capabilities: ["engineering-data.write", "knowledge-modeling.retrieve"],
+          actions: ["register-source-and-monitoring", "start-identification"],
         }),
         ...(cursor === undefined ? {} : { cursor }),
       }),
@@ -1299,7 +1295,7 @@ describe("content-addressed artifact store", () => {
           projectId,
           actorId: "actor-artifacts",
           authorization: authorization(),
-          requiredCapability: "engineering-data.freeze" as const,
+          requiredAction: "freeze-identification-and-assessment-input" as const,
           policyRef,
           dryRun: false,
         };
@@ -1489,7 +1485,7 @@ describe("content-addressed artifact store", () => {
         artifactRef: result.artifactRef,
         projectId,
         purposeCode: "engineering-input",
-        requiredCapability: "engineering-data.read",
+        requiredAction: "read-project-business-facts",
         authorization: authorization(),
       });
       await getPostgresTransaction(context)
@@ -1548,7 +1544,7 @@ describe("content-addressed artifact store", () => {
           },
           projectId,
           purposeCode: "engineering-input",
-          requiredCapability: "engineering-data.read",
+          requiredAction: "read-project-business-facts",
           authorization: authorization(),
         });
         throw new Error("unreachable");
@@ -1768,7 +1764,7 @@ describe("content-addressed artifact store", () => {
         projectId,
         actorId: "actor-artifacts",
         authorization: authorization(),
-        requiredCapability: "engineering-data.freeze",
+        requiredAction: "freeze-identification-and-assessment-input",
         policyRef: { entityId: "wrong-policy", versionId: "v1" },
         dryRun: true,
       }),
@@ -1812,7 +1808,7 @@ describe("content-addressed artifact store", () => {
         projectId,
         actorId: "actor-artifacts",
         authorization: authorization(),
-        requiredCapability: "engineering-data.freeze",
+        requiredAction: "freeze-identification-and-assessment-input",
         manifestId: "hash-manifest",
         backupBatchRef: { entityId: "backup", versionId: "v1" },
         databaseSnapshotRef: { entityId: "database", versionId: "v1" },
@@ -1828,7 +1824,7 @@ describe("content-addressed artifact store", () => {
         projectId,
         mode: "audit" as const,
         authorization: authorization(),
-        requiredCapability: "engineering-data.read" as const,
+        requiredAction: "read-project-business-facts" as const,
         policyRef,
         hashManifestRef: result.artifactRef,
         databaseSnapshotRef: { entityId: "database", versionId: "v1" },
@@ -1863,7 +1859,7 @@ describe("content-addressed artifact store", () => {
       projectId,
       actorId: "actor-artifacts",
       authorization: authorization(),
-      requiredCapability: "engineering-data.freeze",
+      requiredAction: "freeze-identification-and-assessment-input",
       manifestId: "hash-history-manifest",
       backupBatchRef: { entityId: "backup-history", versionId: "v1" },
       databaseSnapshotRef: { entityId: "database-history", versionId: "v1" },
@@ -1883,7 +1879,7 @@ describe("content-addressed artifact store", () => {
       projectId,
       actorId: "actor-artifacts",
       authorization: authorization(),
-      requiredCapability: "engineering-data.freeze",
+      requiredAction: "freeze-identification-and-assessment-input",
       manifestId: "hash-history-manifest",
       backupBatchRef: { entityId: "backup-history-2", versionId: "v1" },
       databaseSnapshotRef: { entityId: "database-history-2", versionId: "v1" },
@@ -1899,7 +1895,7 @@ describe("content-addressed artifact store", () => {
       projectId,
       mode: "audit",
       authorization: authorization(),
-      requiredCapability: "engineering-data.read",
+      requiredAction: "read-project-business-facts",
       policyRef,
       hashManifestRef: first.artifactRef,
       databaseSnapshotRef: { entityId: "database-history", versionId: "v1" },
@@ -1926,7 +1922,7 @@ describe("content-addressed artifact store", () => {
       projectId,
       actorId: "actor-artifacts",
       authorization: authorization(),
-      requiredCapability: "engineering-data.freeze",
+      requiredAction: "freeze-identification-and-assessment-input",
       manifestId: "hash-recovery-auth-manifest",
       backupBatchRef: { entityId: "backup-recovery-auth", versionId: "v1" },
       databaseSnapshotRef: { entityId: "database-recovery-auth", versionId: "v1" },
@@ -1938,7 +1934,7 @@ describe("content-addressed artifact store", () => {
     const restrictedAuthorization = authorization("actor-recovery-restricted", {
       scopes: [scope("all")],
       grants: [grant("all")],
-      capabilities: ["engineering-data.freeze"],
+      actions: ["freeze-identification-and-assessment-input"],
     });
     const handle = fixture.maintenance.reconcile({
       schemaVersion: "1",
@@ -1946,7 +1942,7 @@ describe("content-addressed artifact store", () => {
       projectId,
       mode: "recovery",
       authorization: restrictedAuthorization,
-      requiredCapability: "engineering-data.freeze",
+      requiredAction: "freeze-identification-and-assessment-input",
       policyRef,
       hashManifestRef: hash.artifactRef,
       databaseSnapshotRef: { entityId: "database-recovery-auth", versionId: "v1" },
@@ -1990,7 +1986,7 @@ describe("content-addressed artifact store", () => {
         projectId: snapshotProjectId,
         actorId: "actor-artifacts",
         authorization: snapshotAuthorization,
-        requiredCapability: "engineering-data.freeze",
+        requiredAction: "freeze-identification-and-assessment-input",
         manifestId: "hash-recovery-snapshot-manifest",
         backupBatchRef: { entityId: "backup-recovery-snapshot", versionId: "v1" },
         databaseSnapshotRef: { entityId: "database-recovery-snapshot", versionId: "v1" },
@@ -2005,7 +2001,7 @@ describe("content-addressed artifact store", () => {
         projectId: snapshotProjectId,
         mode: "recovery",
         authorization: snapshotAuthorization,
-        requiredCapability: "engineering-data.freeze",
+        requiredAction: "freeze-identification-and-assessment-input",
         policyRef,
         hashManifestRef: hash.artifactRef,
         databaseSnapshotRef: { entityId: "database-recovery-snapshot", versionId: "v1" },
@@ -2046,7 +2042,7 @@ describe("content-addressed artifact store", () => {
       projectId,
       actorId: "actor-artifacts",
       authorization: authorization(),
-      requiredCapability: "engineering-data.freeze",
+      requiredAction: "freeze-identification-and-assessment-input",
       manifestId: "hash-manifest-edge",
       backupBatchRef: { entityId: "backup-edge", versionId: "v1" },
       databaseSnapshotRef: { entityId: "database-edge", versionId: "v1" },
@@ -2066,7 +2062,7 @@ describe("content-addressed artifact store", () => {
       projectId,
       mode: "recovery",
       authorization: authorization(),
-      requiredCapability: "engineering-data.freeze",
+      requiredAction: "freeze-identification-and-assessment-input",
       policyRef,
       hashManifestRef: hashManifest.artifactRef,
       databaseSnapshotRef: { entityId: "database-edge", versionId: "v1" },
@@ -2097,7 +2093,7 @@ describe("content-addressed artifact store", () => {
       projectId,
       actorId: "actor-artifacts",
       authorization: authorization(),
-      requiredCapability: "engineering-data.freeze",
+      requiredAction: "freeze-identification-and-assessment-input",
       manifestId: "hash-manifest-corrupt",
       backupBatchRef: { entityId: "backup-corrupt", versionId: "v1" },
       databaseSnapshotRef: { entityId: "database-corrupt", versionId: "v1" },
@@ -2114,7 +2110,7 @@ describe("content-addressed artifact store", () => {
       projectId,
       mode: "audit",
       authorization: authorization(),
-      requiredCapability: "engineering-data.read",
+      requiredAction: "read-project-business-facts",
       policyRef,
       hashManifestRef: hashManifest.artifactRef,
       databaseSnapshotRef: { entityId: "database-corrupt", versionId: "v1" },
@@ -2145,7 +2141,7 @@ describe("content-addressed artifact store", () => {
       projectId,
       actorId: "actor-artifacts",
       authorization: authorization(),
-      requiredCapability: "engineering-data.freeze" as const,
+      requiredAction: "freeze-identification-and-assessment-input" as const,
       policyRef,
       dryRun: false,
     };
@@ -2178,7 +2174,7 @@ describe("content-addressed artifact store", () => {
           projectId,
           actorId: "actor-artifacts",
           authorization: authorization(),
-          requiredCapability: "engineering-data.freeze",
+          requiredAction: "freeze-identification-and-assessment-input",
           policyRef,
           dryRun: true,
         }),
@@ -2206,7 +2202,7 @@ describe("content-addressed artifact store", () => {
       projectId,
       actorId: "actor-artifacts",
       authorization: authorization(),
-      requiredCapability: "engineering-data.freeze" as const,
+      requiredAction: "freeze-identification-and-assessment-input" as const,
       policyRef,
       dryRun: true,
     };
@@ -2258,7 +2254,7 @@ describe("content-addressed artifact store", () => {
         projectId,
         actorId: "actor-artifacts",
         authorization: authorization(),
-        requiredCapability: "engineering-data.freeze",
+        requiredAction: "freeze-identification-and-assessment-input",
         policyRef,
         dryRun: false,
       });
@@ -2516,7 +2512,7 @@ describe("content-addressed artifact store", () => {
         projectId: syntheticProjectId,
         actorId: "actor-artifacts",
         authorization: syntheticAuthorization,
-        requiredCapability: "engineering-data.freeze",
+        requiredAction: "freeze-identification-and-assessment-input",
         manifestId: "synthetic-manifest",
         backupBatchRef: { entityId: "backup-large", versionId: "v1" },
         databaseSnapshotRef: { entityId: "database-large", versionId: "v1" },
@@ -2533,7 +2529,7 @@ describe("content-addressed artifact store", () => {
         projectId: syntheticProjectId,
         mode: "audit" as const,
         authorization: syntheticAuthorization,
-        requiredCapability: "engineering-data.read" as const,
+        requiredAction: "read-project-business-facts" as const,
         policyRef,
         hashManifestRef: hash.artifactRef,
         databaseSnapshotRef: { entityId: "database-large", versionId: "v1" },

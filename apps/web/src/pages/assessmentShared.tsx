@@ -299,7 +299,7 @@ export const mapPageStateV1 = <A, B>(state: PageState<A>, ready: (value: A) => B
   }
   if (state.kind === "error") return { kind: "error", error: state.error };
   if (state.kind === "forbidden") {
-    return { kind: "forbidden", requiredCapability: state.requiredCapability };
+    return { kind: "forbidden", requiredActions: state.requiredActions };
   }
   if (state.kind === "unavailable") return { kind: "unavailable", reasons: state.reasons };
   if (state.kind === "empty") return { kind: "empty" };

@@ -1,12 +1,13 @@
-// Agent 域页内共用件：能力三态动作门控、字段卡、版本引用行、任务状态徽章、
-// 任务摘要头部、消息流、输入与待确认命令区。动作能力位取该动作对应 branch 在
+// Agent 域页内共用件：动作三态门控、字段卡、版本引用行、任务状态徽章、
+// 任务摘要头部、消息流、输入与待确认命令区。所需动作取该动作对应 branch 在
 // contract-mirror 的映射（PAGE-GUIDE §4）；版本引用为不可变快照语义（PAGE-GUIDE §5）。
 
 import type { ReactNode } from 'react';
-import { capabilityStateFor } from '../../app/capabilities';
+import { actionStateFor } from '../../app/actions';
 import {
-  BRANCH_CAPABILITY,
+  actionsForBranch,
   versionedRef,
+  type Action,
   type ModuleBranch,
 } from '../../app/contract-mirror';
 import {
@@ -19,20 +20,20 @@ import {
   type VersionRef,
 } from '../../content/agent';
 
-/** 动作级能力门控：allowed 可点；denied 置灰并说明所需能力；unknown 显示权限检查中。 */
+/** 动作级门控：allowed 可点；denied 置灰并说明所需动作；unknown 显示权限检查中。 */
 export function GatedAction({
   label,
   branch,
-  capabilities,
+  actions,
   href,
 }: {
   readonly label: string;
   readonly branch: ModuleBranch;
-  readonly capabilities: ReadonlySet<string> | null;
+  readonly actions: ReadonlySet<Action> | null;
   readonly href?: string;
 }) {
-  const required = BRANCH_CAPABILITY[branch];
-  const state = capabilityStateFor(required, capabilities);
+  const required = actionsForBranch(branch);
+  const state = actionStateFor(required, actions);
   if (state === 'unknown') {
     return (
       <button type="button" className="ag-btn" disabled>
@@ -44,7 +45,7 @@ export function GatedAction({
     return (
       <button type="button" className="ag-btn" disabled aria-disabled="true">
         {label}
-        <span className="visually-hidden">需要能力 {required}</span>
+        <span className="visually-hidden">需要动作 {required.join('、')}</span>
       </button>
     );
   }
@@ -207,10 +208,10 @@ export function MessageFlow({
 /** 待确认命令卡：交互任务的写命令提交前必须用户确认。 */
 export function PendingCommandCard({
   commands,
-  capabilities,
+  actions,
 }: {
   readonly commands: readonly PendingCommandView[];
-  readonly capabilities: ReadonlySet<string> | null;
+  readonly actions: ReadonlySet<Action> | null;
 }) {
   return (
     <section className="ag-card" aria-label="待确认命令">
@@ -242,12 +243,12 @@ export function PendingCommandCard({
                 <GatedAction
                   label="确认提交"
                   branch="agent-task.confirm-command"
-                  capabilities={capabilities}
+                  actions={actions}
                 />
                 <GatedAction
                   label="驳回"
                   branch="agent-task.confirm-command"
-                  capabilities={capabilities}
+                  actions={actions}
                 />
               </div>
             </li>
@@ -263,9 +264,9 @@ export function PendingCommandCard({
 
 /** 输入区（AG 骨架必备区域）：发起新指令。 */
 export function InputArea({
-  capabilities,
+  actions,
 }: {
-  readonly capabilities: ReadonlySet<string> | null;
+  readonly actions: ReadonlySet<Action> | null;
 }) {
   return (
     <section className="ag-card" aria-label="输入区">
@@ -283,7 +284,7 @@ export function InputArea({
         <GatedAction
           label="发起任务"
           branch="agent-task.start-task"
-          capabilities={capabilities}
+          actions={actions}
         />
       </div>
       <p className="ag-note">

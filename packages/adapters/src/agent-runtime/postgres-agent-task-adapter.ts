@@ -121,7 +121,7 @@ import {
   ContentArtifactRefV1Schema,
   AgentTaskRefV1Schema,
   AgentTaskTypeV1Schema,
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   CancelAgentTaskCommandV1Schema,
   ConfirmAgentCommandV1Schema,
   ModuleErrorV1Schema,
@@ -143,7 +143,7 @@ import {
   type AgentTaskResultRefV1,
   type AgentTaskRefV1,
   type AgentTaskTypeV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type CancelAgentTaskCommandV1,
   type ConfirmAgentCommandV1,
   type ContractReferenceV1,
@@ -280,18 +280,18 @@ const refEqual = (left: VersionReference, right: VersionReference): boolean =>
 const taskId = (ref: AgentTaskRefV1): string => ref.reference.entityId;
 const activeStatuses = ["pending", "running", "retryable-failure"] as const;
 const READ_FAILURE_EVIDENCE_BRANCH = "agent-task.read-failure-evidence";
-const READ_FAILURE_EVIDENCE_CAPABILITY = "agent-task.read";
+const READ_FAILURE_EVIDENCE_ACTION = "read-project-business-facts";
 const READ_FAILURE_EVIDENCE_COMMAND_KIND = "agent-task.read-failure-evidence";
 /** 私有完成结果窄读复用同一 `agent-task.read` 分支与只读语义，只区分 causal 阶段码。 */
 const READ_COMPLETED_RESULT_COMMAND_KIND = "agent-task.read-completed-result";
 
 /** C35 只读面固定分支：只有这一条 branch 承载 UI 的有界窄读。 */
 const UI_READ_BRANCH = "agent-task.read" satisfies ModuleBranchV1;
-const UI_READ_CAPABILITY = "agent-task.read";
+const UI_READ_ACTION = "read-project-business-facts";
 const UI_READ_STAGE_CODE = "agent-task.ui-read";
 /** 待办命令来源窄读与 UI 窄读共用同一读分支，只用独立阶段码收口失败。 */
 const TODO_COMMANDS_STAGE_CODE = "agent-task.todo-commands";
-const TODO_COMMAND_CONFIRM_CAPABILITY = "agent-task.confirm";
+const TODO_COMMAND_CONFIRM_ACTION = "confirm-assistant-command";
 
 /**
  * C35 分页游标是不透明绑定令牌（design D-03）：它记录工程、actor、筛选条件、固定记录
@@ -305,7 +305,7 @@ type AgentReadAuthorizationRequest = {
   readonly queryId: string;
   readonly projectId: string;
   readonly actorId: string;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
 };
 
 const encodeUiReadCursor = (binding: UiReadCursorBinding): string =>
@@ -710,12 +710,12 @@ export class PostgresAgentTaskAdapter
     artifactRef: AgentTaskActionV1["intentArtifactRef"],
     purposeCode: string,
     commandAuthorization?: AgentTaskEnvelopeV1["authorization"],
-    requiredCapability?: AgentTaskEnvelopeV1["authorization"]["grantedCapabilities"][number],
+    requiredAction?: AgentTaskEnvelopeV1["authorization"]["grantedActions"][number],
     materialAccessDecisions?: readonly MaterialAccessDecisionV1[],
   ): Promise<void> {
     const authorization = commandAuthorization ?? task.envelope.authorization;
-    const capability = requiredCapability ?? authorization.grantedCapabilities[0];
-    if (capability === undefined)
+    const action = requiredAction ?? authorization.grantedActions[0];
+    if (action === undefined)
       throw new AgentRuntimeError(
         makeAgentError({
           code: "AGENT_AUTHORIZATION_DENIED",
@@ -731,7 +731,7 @@ export class PostgresAgentTaskAdapter
         artifactRef: ArtifactRefV1Schema.parse(artifactRef),
         projectId: task.envelope.projectId,
         purposeCode,
-        requiredCapability: capability,
+        requiredAction: action,
         authorization,
         ...(materialAccessDecisions === undefined || materialAccessDecisions.length === 0
           ? {}
@@ -767,7 +767,7 @@ export class PostgresAgentTaskAdapter
         await this.#authorization.authorizeMaterialBusinessAction({
           principal: { actorId },
           ownerScope: requirement.ownerScope,
-          capability: "material-library.read",
+          action: "read-source-content-and-originals",
           materialIds: requirement.materialIds,
           requestedArtifactRefs: requirement.artifactRefs,
           invocationId,
@@ -782,11 +782,11 @@ export class PostgresAgentTaskAdapter
     artifactRef: AgentTaskActionV1["intentArtifactRef"],
     authorization: AgentTaskEnvelopeV1["authorization"],
     purposeCode: string,
-    requiredCapability?: AgentTaskEnvelopeV1["authorization"]["grantedCapabilities"][number],
+    requiredAction?: AgentTaskEnvelopeV1["authorization"]["grantedActions"][number],
   ): Promise<unknown> {
     const store = this.artifactStore;
-    const capability = requiredCapability ?? authorization.grantedCapabilities[0];
-    if (store === undefined || capability === undefined)
+    const action = requiredAction ?? authorization.grantedActions[0];
+    if (store === undefined || action === undefined)
       throw new AgentRuntimeError(
         makeAgentError({
           code: store === undefined ? "AGENT_ARTIFACT_FAILURE" : "AGENT_AUTHORIZATION_DENIED",
@@ -808,7 +808,7 @@ export class PostgresAgentTaskAdapter
       actorId: authorization.actorId,
       requestedAt: now,
       purposeCode,
-      requiredCapability: capability,
+      requiredAction: action,
       authorization,
     });
     const chunks: Uint8Array[] = [];
@@ -906,7 +906,7 @@ export class PostgresAgentTaskAdapter
     if (
       query.projectId !== query.authorization.projectId ||
       query.actorId !== query.authorization.actorId ||
-      !query.authorization.grantedCapabilities.includes(UI_READ_CAPABILITY)
+      !query.authorization.grantedActions.includes(UI_READ_ACTION)
     )
       throw new AgentRuntimeError(
         makeAgentError({
@@ -951,8 +951,8 @@ export class PostgresAgentTaskAdapter
         request.actorId !== authorization.actorId);
     if (mismatched) return true;
     return (
-      Array.isArray(authorization.grantedCapabilities) &&
-      !authorization.grantedCapabilities.includes(UI_READ_CAPABILITY)
+      Array.isArray(authorization.grantedActions) &&
+      !authorization.grantedActions.includes(UI_READ_ACTION)
     );
   }
 
@@ -968,7 +968,7 @@ export class PostgresAgentTaskAdapter
       code: "AUTHORIZATION_DENIED",
       category: "authorization",
       retryable: false,
-      requiredCapability: UI_READ_CAPABILITY,
+      requiredActions: [UI_READ_ACTION],
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
     });
   }
@@ -1202,7 +1202,7 @@ export class PostgresAgentTaskAdapter
           projectId: query.projectId,
           invocationId: `${query.queryId}:resume`,
           branch: "agent-task.resume-task",
-          capability: "agent-task.resume",
+          actions: ["manage-assistant-task"],
           requestedSpatialScopeRefs: query.authorization.spatialScopeRefs,
           requestedSourceVersionRefs: [],
           requestedSourceAccessGrantRefs: query.authorization.sourceAccessGrantRefs,
@@ -1230,14 +1230,14 @@ export class PostgresAgentTaskAdapter
             projectId: query.projectId,
             invocationId: `${query.queryId}:confirm`,
             branch: "agent-task.confirm-command",
-            capability: TODO_COMMAND_CONFIRM_CAPABILITY,
+            actions: [TODO_COMMAND_CONFIRM_ACTION],
             requestedSpatialScopeRefs: query.authorization.spatialScopeRefs,
             requestedSourceVersionRefs: [],
             requestedSourceAccessGrantRefs: query.authorization.sourceAccessGrantRefs,
           });
           if (
             !decision.redacted &&
-            decision.context.grantedCapabilities.includes(TODO_COMMAND_CONFIRM_CAPABILITY)
+            decision.context.grantedActions.includes(TODO_COMMAND_CONFIRM_ACTION)
           )
             availability = "allowed";
         } catch (error) {
@@ -1310,7 +1310,7 @@ export class PostgresAgentTaskAdapter
   }
 
   async #proposalSummary(
-    request: { readonly authorization: AuthorizationContextV1 },
+    request: { readonly authorization: AuthorizationContextV2 },
     row: AgentTaskRow,
     proposalArtifactRef: ArtifactRefV1,
   ): Promise<AgentProposalSummaryV1> {
@@ -1320,7 +1320,7 @@ export class PostgresAgentTaskAdapter
         proposalArtifactRef,
         request.authorization,
         "agent-command-proposal",
-        UI_READ_CAPABILITY,
+        UI_READ_ACTION,
       ),
     );
     return {
@@ -1600,7 +1600,7 @@ export class PostgresAgentTaskAdapter
           projectId: request.projectId,
           invocationId: request.queryId,
           branch: "agent-task.confirm-command",
-          capability: TODO_COMMAND_CONFIRM_CAPABILITY,
+          actions: [TODO_COMMAND_CONFIRM_ACTION],
           requestedSpatialScopeRefs: [],
           requestedSourceVersionRefs: [],
         });
@@ -1746,7 +1746,7 @@ export class PostgresAgentTaskAdapter
         projectId: input.projectId,
         invocationId: input.queryId,
         branch: UI_READ_BRANCH,
-        capability: UI_READ_CAPABILITY,
+        actions: [UI_READ_ACTION],
         requestedSpatialScopeRefs: [],
         requestedSourceVersionRefs: [],
       });
@@ -1857,19 +1857,18 @@ export class PostgresAgentTaskAdapter
     readonly actorId: string;
     readonly invocationId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly taskRef: AgentTaskRefV1;
     readonly parentRunRef: { readonly kind: "workflow-run"; readonly reference: VersionReference };
   }): Promise<boolean> {
-    const authorization = AuthorizationContextV1Schema.parse(input.authorization);
+    const authorization = AuthorizationContextV2Schema.parse(input.authorization);
     const taskRef = AgentTaskRefV1Schema.parse(input.taskRef);
     const parentRunRef = WorkflowRunRefV1Schema.parse(input.parentRunRef);
     if (
       this.#authorization === undefined ||
       authorization.projectId !== input.projectId ||
       authorization.actorId !== input.actorId ||
-      authorization.grantedCapabilities.length !== 1 ||
-      authorization.grantedCapabilities[0] !== "agent-task.read"
+      !authorization.grantedActions.includes("read-project-business-facts")
     )
       return false;
     const decision = await this.#authorization.verify({
@@ -2322,7 +2321,7 @@ export class PostgresAgentTaskAdapter
         actorId: valid.actorId,
         issuedAt: valid.issuedAt,
         authorization: valid.authorization,
-        requiredCapability: "agent-task.resume",
+        requiredAction: "manage-assistant-task",
         artifactKind: "diagnostic",
         purposeCode: "agent-resume-evidence",
         mediaType: "application/json",
@@ -2374,7 +2373,7 @@ export class PostgresAgentTaskAdapter
       actorId: command.actorId,
       invocationId: requestId,
       branch: "review-audit.read",
-      capability: "review-audit.read",
+      actions: ["read-audit-and-trace"],
       requestedSpatialScopeRefs: command.authorization.spatialScopeRefs,
       requestedSourceVersionRefs: [],
       requestedSourceAccessGrantRefs: command.authorization.sourceAccessGrantRefs,
@@ -2446,7 +2445,7 @@ export class PostgresAgentTaskAdapter
         actorId: command.actorId,
         issuedAt: command.issuedAt,
         authorization: command.authorization,
-        requiredCapability: "agent-task.resume",
+        requiredAction: "manage-assistant-task",
         artifactKind: "diagnostic",
         purposeCode: "agent-resume-evidence",
         mediaType: "application/json",
@@ -2496,7 +2495,7 @@ export class PostgresAgentTaskAdapter
             projectId: valid.projectId,
             invocationId: `${valid.commandId}:evidence`,
             branch: "agent-task.resume-task",
-            capability: "agent-task.resume",
+            actions: ["manage-assistant-task"],
             requestedSpatialScopeRefs: evidence.manifest.access.spatialScopeRefs,
             requestedSourceVersionRefs: [],
             requestedSourceAccessGrantRefs: evidence.manifest.access.sourceAccessGrantRefs,
@@ -2625,7 +2624,7 @@ export class PostgresAgentTaskAdapter
               evidenceRef,
               "agent-resume-evidence",
               evidenceAuthorization,
-              "agent-task.resume",
+              "manage-assistant-task",
               materialAccessDecisions,
             );
             await transaction
@@ -2753,7 +2752,7 @@ export class PostgresAgentTaskAdapter
           proposalArtifactRef,
           valid.authorization,
           "agent-command-proposal",
-          "agent-task.confirm",
+          "confirm-assistant-command",
         ),
       );
       const targetReference =
@@ -2825,7 +2824,7 @@ export class PostgresAgentTaskAdapter
           proposal.commandArtifactRef,
           valid.authorization,
           "agent-command",
-          "agent-task.confirm",
+          "confirm-assistant-command",
         );
         const executed = await this.#commandExecutor.execute({
           task,
@@ -2904,7 +2903,7 @@ export class PostgresAgentTaskAdapter
             currentProposalArtifactRef,
             "agent-command-proposal",
             valid.authorization,
-            "agent-task.confirm",
+            "confirm-assistant-command",
           );
           await this.#assertArtifactUsable(
             context,
@@ -2912,7 +2911,7 @@ export class PostgresAgentTaskAdapter
             proposal.commandArtifactRef,
             "agent-command",
             valid.authorization,
-            "agent-task.confirm",
+            "confirm-assistant-command",
           );
           const proposalRef = proposal.commandProposalRef;
           const previous = await transaction
@@ -3021,13 +3020,12 @@ export class PostgresAgentTaskAdapter
       const requestedAt = IsoDateTimeSchema.parse(request.requestedAt);
       const taskRef = AgentTaskRefV1Schema.parse(request.taskRef);
       const expectedTaskType = AgentTaskTypeV1Schema.parse(request.expectedTaskType);
-      const authorization = AuthorizationContextV1Schema.parse(request.authorization);
+      const authorization = AuthorizationContextV2Schema.parse(request.authorization);
       if (
         this.#authorization === undefined ||
         authorization.projectId !== projectId ||
         authorization.actorId !== actorId ||
-        authorization.grantedCapabilities.length !== 1 ||
-        authorization.grantedCapabilities[0] !== READ_FAILURE_EVIDENCE_CAPABILITY
+        !authorization.grantedActions.includes(READ_FAILURE_EVIDENCE_ACTION)
       )
         return { kind: "failed", error: this.#readFailureDenied(causalRunId) };
       const decision = await this.#authorization.verify({
@@ -3040,8 +3038,7 @@ export class PostgresAgentTaskAdapter
         requestedAt,
       });
       if (
-        decision.context.grantedCapabilities.length !== 1 ||
-        decision.context.grantedCapabilities[0] !== READ_FAILURE_EVIDENCE_CAPABILITY ||
+        !decision.context.grantedActions.includes(READ_FAILURE_EVIDENCE_ACTION) ||
         !isAuthorizationSubset(authorization, decision.context)
       )
         return { kind: "failed", error: this.#readFailureDenied(causalRunId) };
@@ -3089,13 +3086,12 @@ export class PostgresAgentTaskAdapter
       const taskRef = AgentTaskRefV1Schema.parse(request.taskRef);
       const resultRef = AgentTaskResultRefV1Schema.parse(request.resultRef);
       const expectedTaskType = AgentTaskTypeV1Schema.parse(request.expectedTaskType);
-      const authorization = AuthorizationContextV1Schema.parse(request.authorization);
+      const authorization = AuthorizationContextV2Schema.parse(request.authorization);
       if (
         this.#authorization === undefined ||
         authorization.projectId !== projectId ||
         authorization.actorId !== actorId ||
-        authorization.grantedCapabilities.length !== 1 ||
-        authorization.grantedCapabilities[0] !== READ_FAILURE_EVIDENCE_CAPABILITY
+        !authorization.grantedActions.includes(READ_FAILURE_EVIDENCE_ACTION)
       )
         return { kind: "failed", error: this.#readFailureDenied(causalRunId) };
       const decision = await this.#authorization.verify({
@@ -3108,8 +3104,7 @@ export class PostgresAgentTaskAdapter
         requestedAt,
       });
       if (
-        decision.context.grantedCapabilities.length !== 1 ||
-        decision.context.grantedCapabilities[0] !== READ_FAILURE_EVIDENCE_CAPABILITY ||
+        !decision.context.grantedActions.includes(READ_FAILURE_EVIDENCE_ACTION) ||
         !isAuthorizationSubset(authorization, decision.context)
       )
         return { kind: "failed", error: this.#readFailureDenied(causalRunId) };
@@ -3221,7 +3216,7 @@ export class PostgresAgentTaskAdapter
       code: "AUTHORIZATION_DENIED",
       category: "authorization",
       retryable: false,
-      requiredCapability: READ_FAILURE_EVIDENCE_CAPABILITY,
+      requiredActions: [READ_FAILURE_EVIDENCE_ACTION],
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
     });
   }
@@ -3359,7 +3354,7 @@ export class PostgresAgentTaskAdapter
     readonly requestedAt: string;
     readonly taskRef: AgentTaskRefV1;
     readonly expectedTaskType: AgentTaskTypeV1;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<void> {
     const accessId = randomUUID();
     await this.#db

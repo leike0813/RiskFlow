@@ -5,6 +5,7 @@ import type { Kysely } from "kysely";
 import {
   ACCESS_POLICY_REF_V1,
   AccessServiceError,
+  grantsBranchActions,
   type LocalIdentityAccessV1,
 } from "@riskflow/core/access";
 import {
@@ -29,7 +30,7 @@ import {
 import {
   ContentArtifactRefV1Schema,
   ExternalRiskEventRefV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   ModuleErrorV1Schema,
   SourceVersionRefV1Schema,
   SpatialScopeRefV1Schema,
@@ -111,7 +112,7 @@ const failure = (
         code,
         category: "authorization",
         retryable: false,
-        requiredCapability: MODULE_BRANCH_CAPABILITY_V1[READ_BRANCH_V1],
+        requiredActions: [...MODULE_BRANCH_ACTION_V1[READ_BRANCH_V1]],
         authorizationPolicyRef: ACCESS_POLICY_REF_V1,
       });
     case "UNSUPPORTED_CONTRACT":
@@ -263,11 +264,7 @@ export const createPostgresExternalRiskInputFactsReader = (
       }
       const request = parsed.data;
       const projectId = request.authorization.projectId;
-      if (
-        !request.authorization.grantedCapabilities.includes(
-          MODULE_BRANCH_CAPABILITY_V1[READ_BRANCH_V1],
-        )
-      ) {
+      if (!grantsBranchActions(request.authorization.grantedActions, READ_BRANCH_V1)) {
         return { kind: "failed", error: failure("AUTHORIZATION_DENIED", causalRunId, occurredAt) };
       }
 
@@ -355,7 +352,7 @@ export const createPostgresExternalRiskInputFactsReader = (
             actorId: request.authorization.actorId,
             requestedAt: request.requestedAt,
             purposeCode: ARTIFACT_PURPOSE_CODE_V1,
-            requiredCapability: MODULE_BRANCH_CAPABILITY_V1[READ_BRANCH_V1],
+            requiredAction: MODULE_BRANCH_ACTION_V1[READ_BRANCH_V1][0],
             authorization: request.authorization,
           }),
         );

@@ -5,7 +5,7 @@ import {
   type AtomicCommitV1,
   type TransactionUnitV1,
 } from "@riskflow/core/persistence";
-import type { AuthorizationContextV1 } from "@riskflow/contracts/ports";
+import type { AuthorizationContextV2 } from "@riskflow/contracts/ports";
 import {
   StandardizedRiskRecordEnvelopeSchema,
   type StandardizedRiskRecordEnvelope,
@@ -21,15 +21,15 @@ export const QUALITY_FIXTURE_TIME = "2030-06-01T00:00:00.000Z";
  * C06 签发形状的等价夹具：C04 与 C03 仍在本测试中做真实的工程、capability、空间与资料校验，
  * 只是不重复建设 C06 的账号事实；真实 C06 路径由 CLI 与浏览器验收覆盖。
  */
-export const AUTHORIZATION_FIXTURE: AuthorizationContextV1 = {
-  schemaVersion: "1",
+export const AUTHORIZATION_FIXTURE: AuthorizationContextV2 = {
+  schemaVersion: "2",
   authorizationContextRef: {
     kind: "authorization-context",
     reference: { entityId: "quality-authorization-context", versionId: "v1" },
   },
   actorId: "quality-actor",
   projectId: QUALITY_FIXTURE_PROJECT_ID,
-  grantedCapabilities: ["projection.export"],
+  grantedActions: ["export-report"],
   spatialScopeRefs: [
     { kind: "spatial-scope", reference: { entityId: "quality-scope", versionId: "v1" } },
   ],
@@ -188,7 +188,7 @@ const recordWriteRow = (
   blueprint: SampleBlueprintV1,
   riskRecordId: string,
   recordDigest: string,
-  authorization: AuthorizationContextV1,
+  authorization: AuthorizationContextV2,
 ): StandardizedRiskRecordWriteV1 => ({
   riskRecordId,
   versionId: recordDigest,
@@ -252,7 +252,7 @@ export interface QualityEvaluationSeededSampleV1 {
 export interface QualityEvaluationSeedingPortsV1 {
   readonly recordStore: PostgresRiskCandidateFinalizationAdapter;
   readonly transactionUnit: TransactionUnitV1;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
   putJson(input: {
     readonly artifactId: string;
     readonly purposeCode: string;

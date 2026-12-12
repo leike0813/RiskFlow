@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import type { ProjectRuleSourceUsageReaderV1 } from "@riskflow/core/project-rules";
 import { isDeepStrictEqual } from "node:util";
 import { sql, type Kysely, type Selectable } from "kysely";
@@ -44,11 +45,10 @@ import {
   SpatialScopeRefV1Schema,
   ModuleErrorV1Schema,
   ManualRuleCheckRefV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
-  type AuthorizationContextV1,
+  MODULE_BRANCH_ACTION_V1,
+  type AuthorizationContextV2,
   type ContentArtifactRefV1,
   type ModuleBranchV1,
-  type ModuleCapabilityV1,
   type ProjectRuleScoringProvenanceV1,
   type KnowledgeReleaseRefV1,
   type SpatialScopeRefV1,
@@ -118,14 +118,14 @@ type SessionRow = Selectable<PostgresDatabase["business.rule_compilation_session
 const jsonValue = (value: unknown): JsonValue => JSON.parse(JSON.stringify(value)) as JsonValue;
 type RuntimePreparationInputV1 = ProjectRuleRuntimePreparationV1 & {
   requestId: string;
-  authorization: AuthorizationContextV1;
+  authorization: AuthorizationContextV2;
   persistRequiredManifest: Parameters<
     typeof prepareProjectRuleRuntimeSnapshot
   >[0]["persistRequiredManifest"];
 };
 type RuntimePreparationInputV2 = ProjectRuleRuntimePreparationV2 & {
   requestId: string;
-  authorization: AuthorizationContextV1;
+  authorization: AuthorizationContextV2;
   persistRequiredManifest: Parameters<
     typeof prepareProjectRuleRuntimeSnapshotV2
   >[0]["persistRequiredManifest"];
@@ -199,7 +199,7 @@ export class PostgresProjectRuleStoreV1 {
           authorization,
           input.requestId,
           "knowledge-modeling.project-rule-set",
-          "knowledge-modeling.read",
+          "read-project-business-facts",
         ),
       );
       if (document.projectId !== input.projectId)
@@ -302,7 +302,7 @@ export class PostgresProjectRuleStoreV1 {
     snapshot: PersistedProjectRuleRuntimeSnapshot;
     subject?: RuleRuntimeSubjectV1;
     spatialScopeRefs?: readonly SpatialScopeRefV1[];
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
   }): Promise<PersistedProjectRuleRuntimeMember[]> {
     if (input.snapshot.projectId !== input.projectId)
       this.#fail("BUSINESS_BLOCKED", input.requestId, "runtime-project-mismatch");
@@ -350,7 +350,7 @@ export class PostgresProjectRuleStoreV1 {
             input.authorization,
             input.requestId,
             "knowledge-modeling.project-rule-required-manifest",
-            "knowledge-modeling.read",
+            "read-project-business-facts",
           ),
         );
         if (
@@ -407,7 +407,7 @@ export class PostgresProjectRuleStoreV1 {
     subject: RuleRuntimeSubjectV1;
     spatialScopeRefs: readonly SpatialScopeRefV1[];
     snapshot: ProjectRuleRuntimeSnapshotV2;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
   }) {
     const authorization = await this.#verify(
       input.projectId,
@@ -464,7 +464,7 @@ export class PostgresProjectRuleStoreV1 {
   async readManualChecks(input: {
     projectId: string;
     requestId: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     checkRefs: readonly VersionReference[];
   }): Promise<ManualRuleCheckV2[]> {
     const authorization = await this.#verify(
@@ -495,7 +495,7 @@ export class PostgresProjectRuleStoreV1 {
           "AUTHORIZATION_DENIED",
           input.requestId,
           "manual-check-space-unavailable",
-          "knowledge-modeling.read",
+          "read-project-business-facts",
         );
       scopes.push(scope);
     }
@@ -513,7 +513,7 @@ export class PostgresProjectRuleStoreV1 {
         "AUTHORIZATION_DENIED",
         input.requestId,
         "manual-check-space-denied",
-        "knowledge-modeling.read",
+        "read-project-business-facts",
       );
     return checks.map((check) => ManualRuleCheckV2Schema.parse(check));
   }
@@ -521,7 +521,7 @@ export class PostgresProjectRuleStoreV1 {
   async readRuntimeSupplement(input: {
     projectId: string;
     requestId: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     supplementRef: ContentArtifactRefV1;
   }) {
     const authorization = await this.#verify(
@@ -536,7 +536,7 @@ export class PostgresProjectRuleStoreV1 {
         authorization,
         input.requestId,
         PROJECT_RULE_RUNTIME_SUPPLEMENT_PURPOSE_V1,
-        "knowledge-modeling.read",
+        "read-project-business-facts",
       ),
     );
     if (supplement.projectId !== input.projectId)
@@ -548,13 +548,13 @@ export class PostgresProjectRuleStoreV1 {
   async recordManualCheck(input: {
     projectId: string;
     command: RuleCompilationCommandV1;
-    authorization: AuthorizationContextV1;
-    readAuthorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
+    readAuthorization: AuthorizationContextV2;
     validateCheck(input: {
       check: Omit<ManualRuleCheckV2, "reference" | "projectId" | "audit">;
       rule: Extract<ProjectRuleMemberV1, { purpose: "manual-check" }>;
       scope: PublishedProjectRuleDocumentV1["document"]["availableScopes"][number];
-      authorization: AuthorizationContextV1;
+      authorization: AuthorizationContextV2;
       requestId: string;
     }): Promise<boolean>;
   }) {
@@ -744,7 +744,7 @@ export class PostgresProjectRuleStoreV1 {
   async readExecutionBasisStatus(input: {
     projectId: string;
     requestId: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     basis: import("@riskflow/contracts/ports").ProjectRuleExecutionBasisV1;
   }): Promise<"current" | "superseded" | "invalidated" | "unrecorded"> {
     await this.#verify(
@@ -776,7 +776,7 @@ export class PostgresProjectRuleStoreV1 {
   async checkRuntimeSources(input: {
     projectId: string;
     requestId: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     releaseRef: KnowledgeReleaseRefV1;
     scopeId: string;
     phase: "preparation" | "in-flight";
@@ -798,7 +798,12 @@ export class PostgresProjectRuleStoreV1 {
       requestedAt: this.#now(),
     });
     if (decision.redacted)
-      this.#fail("AUTHORIZATION_DENIED", input.requestId, input.scopeId, "knowledge-modeling.read");
+      this.#fail(
+        "AUTHORIZATION_DENIED",
+        input.requestId,
+        input.scopeId,
+        "read-project-business-facts",
+      );
     const members = await this.options.db
       .selectFrom("business.project_rule_input_members as member")
       .selectAll("member")
@@ -898,7 +903,7 @@ export class PostgresProjectRuleStoreV1 {
           decision.context,
           input.requestId,
           "knowledge-modeling.project-rule-manifest",
-          "knowledge-modeling.read",
+          "read-project-business-facts",
         ),
       );
       if (
@@ -1027,7 +1032,7 @@ export class PostgresProjectRuleStoreV1 {
   async readImpacts(input: {
     projectId: string;
     requestId: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     releaseRef?: KnowledgeReleaseRefV1;
     scopeId?: string;
     after?: string;
@@ -1205,7 +1210,7 @@ export class PostgresProjectRuleStoreV1 {
   async #readPublicationBases(
     manifest: RuleCompilationManifestV1,
     sessionId: string,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     requestId: string,
     branch: "knowledge-modeling.governance-read" | "knowledge-modeling.submit-revision",
     context?: TransactionContextV1,
@@ -1237,17 +1242,17 @@ export class PostgresProjectRuleStoreV1 {
       ...(base?.scoringRuleReleaseRef ? { releaseRef: base.scoringRuleReleaseRef } : {}),
     });
     if (!project) return undefined;
-    const capability =
+    const requiredAction =
       branch === "knowledge-modeling.submit-revision"
-        ? "knowledge-modeling.govern"
-        : "knowledge-modeling.read";
+        ? "submit-rule-and-knowledge-revision"
+        : "read-project-business-facts";
     const document = ProjectRuleSetDocumentV1Schema.parse(
       await this.#readArtifact(
         project.candidateArtifactRef,
         authorization,
         requestId,
         "knowledge-modeling.project-rule-set",
-        capability,
+        requiredAction,
       ),
     );
     const row = await this.options.db
@@ -1266,7 +1271,7 @@ export class PostgresProjectRuleStoreV1 {
         authorization,
         requestId,
         "knowledge-modeling.project-rule-clause-inventory",
-        capability,
+        requiredAction,
       ),
     );
     if (
@@ -1281,7 +1286,7 @@ export class PostgresProjectRuleStoreV1 {
 
   async #assertSources(
     manifest: RuleCompilationManifestV1,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     requestId: string,
   ) {
     const materialIds = new Set<string>();
@@ -1377,7 +1382,7 @@ export class PostgresProjectRuleStoreV1 {
     code: "AUTHORIZATION_DENIED" | "STALE_VERSION" | "BUSINESS_BLOCKED" | "ENTITY_NOT_FOUND",
     requestId: string,
     target: string,
-    requiredCapability: ModuleCapabilityV1 = "knowledge-modeling.govern",
+    requiredAction: ActionV1 = "submit-rule-and-knowledge-revision",
   ): never {
     const common = {
       code,
@@ -1391,7 +1396,7 @@ export class PostgresProjectRuleStoreV1 {
         ? {
             ...common,
             category: "authorization",
-            requiredCapability,
+            requiredActions: [requiredAction],
             authorizationPolicyRef: ACCESS_POLICY_REF_V1,
           }
         : code === "BUSINESS_BLOCKED"
@@ -1418,11 +1423,11 @@ export class PostgresProjectRuleStoreV1 {
   async #verify(
     projectId: string,
     requestId: string,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     branch: ModuleBranchV1,
   ) {
     if (authorization.projectId !== projectId)
-      this.#fail("AUTHORIZATION_DENIED", requestId, projectId, MODULE_BRANCH_CAPABILITY_V1[branch]);
+      this.#fail("AUTHORIZATION_DENIED", requestId, projectId, MODULE_BRANCH_ACTION_V1[branch][0]);
     const decision = await this.options.access.verify({
       authorizationContextRef: authorization.authorizationContextRef,
       invocationId: requestId,
@@ -1437,17 +1442,17 @@ export class PostgresProjectRuleStoreV1 {
       decision.context.projectId !== projectId ||
       decision.context.actorId !== authorization.actorId
     )
-      this.#fail("AUTHORIZATION_DENIED", requestId, projectId, MODULE_BRANCH_CAPABILITY_V1[branch]);
+      this.#fail("AUTHORIZATION_DENIED", requestId, projectId, MODULE_BRANCH_ACTION_V1[branch][0]);
     return decision.context;
   }
 
   async #readArtifact(
     ref: ContentArtifactRefV1,
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     requestId: string,
     purposeCode: string,
-    requiredCapability:
-      "knowledge-modeling.read" | "knowledge-modeling.govern" = "knowledge-modeling.govern",
+    /** 本次读凭哪个动作授权：必须与调用方已复验的分支动作一致，不由本方法推断。 */
+    requiredAction: ActionV1,
   ): Promise<unknown> {
     const readId = `rule-compilation-read:${sha256CanonicalJson({
       requestId,
@@ -1465,7 +1470,7 @@ export class PostgresProjectRuleStoreV1 {
         actorId: authorization.actorId,
         requestedAt: authorization.decidedAt,
         purposeCode,
-        requiredCapability,
+        requiredAction,
         authorization,
       }),
     );
@@ -1488,7 +1493,7 @@ export class PostgresProjectRuleStoreV1 {
     projectId: string;
     sessionId: string;
     requestId: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
   }) {
     await this.#verify(
       input.projectId,
@@ -1509,7 +1514,7 @@ export class PostgresProjectRuleStoreV1 {
   async readCompilation(input: {
     projectId: string;
     requestId: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     query: RuleCompilationQueryV1;
     readSourceLabel(
       source: Exclude<ProjectRuleSourceV1, { kind: "user-supplement" }>,
@@ -1569,7 +1574,7 @@ export class PostgresProjectRuleStoreV1 {
           authorization,
           input.requestId,
           "knowledge-modeling.project-rule-manifest",
-          "knowledge-modeling.read",
+          "read-project-business-facts",
         ),
       );
       const scopes = [
@@ -1689,7 +1694,7 @@ export class PostgresProjectRuleStoreV1 {
           authorization,
           input.requestId,
           "knowledge-modeling.project-rule-draft",
-          "knowledge-modeling.read",
+          "read-project-business-facts",
         ),
       ),
       inventory: RuleClauseInventoryV1Schema.parse(
@@ -1698,7 +1703,7 @@ export class PostgresProjectRuleStoreV1 {
           authorization,
           input.requestId,
           "knowledge-modeling.project-rule-clause-inventory",
-          "knowledge-modeling.read",
+          "read-project-business-facts",
         ),
       ),
     });
@@ -1839,7 +1844,7 @@ export class PostgresProjectRuleStoreV1 {
         authorization,
         input.requestId,
         "knowledge-modeling.project-rule-validation",
-        "knowledge-modeling.read",
+        "read-project-business-facts",
       ),
     );
     const sections = {
@@ -1898,7 +1903,7 @@ export class PostgresProjectRuleStoreV1 {
     projectId: string;
     reference: VersionReference;
     requestId: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
   }) {
     await this.#verify(
       input.projectId,
@@ -1919,7 +1924,7 @@ export class PostgresProjectRuleStoreV1 {
   async assertScoringCandidate(input: {
     projectId: string;
     requestId: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     provenance: ProjectRuleScoringProvenanceV1;
     artifactRef: ContentArtifactRefV1;
   }): Promise<void> {
@@ -1955,7 +1960,7 @@ export class PostgresProjectRuleStoreV1 {
     sessionId: string;
     expectedRevision: number;
     requestId: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
   }) {
     const session = await this.readSession(input);
     if (!session) this.#fail("ENTITY_NOT_FOUND", input.requestId, input.sessionId);
@@ -1997,7 +2002,7 @@ export class PostgresProjectRuleStoreV1 {
         input.authorization,
         input.requestId,
         "knowledge-modeling.project-rule-manifest",
-        "knowledge-modeling.read",
+        "read-project-business-facts",
       ),
     );
     const publishedBase = await this.#readPublicationBases(
@@ -2023,7 +2028,7 @@ export class PostgresProjectRuleStoreV1 {
   async mutate(input: {
     projectId: string;
     command: RuleCompilationCommandV1;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     artifactRef: ContentArtifactRefV1;
   }) {
     const command = RuleCompilationCommandV1Schema.parse(input.command);
@@ -2048,6 +2053,7 @@ export class PostgresProjectRuleStoreV1 {
       action.kind === "submit-feedback"
         ? "knowledge-modeling.project-rule-feedback"
         : "knowledge-modeling.project-rule-manifest",
+      MODULE_BRANCH_ACTION_V1["knowledge-modeling.submit-revision"][0],
     );
     if (action.kind === "submit-feedback") {
       if (
@@ -2082,7 +2088,7 @@ export class PostgresProjectRuleStoreV1 {
           artifactRef,
           projectId: input.projectId,
           authorization,
-          requiredCapability: "knowledge-modeling.govern",
+          requiredAction: "submit-rule-and-knowledge-revision",
           purposeCode:
             action.kind === "submit-feedback"
               ? "knowledge-modeling.project-rule-feedback"
@@ -2195,8 +2201,8 @@ export class PostgresProjectRuleStoreV1 {
   async confirmAndPublish(input: {
     projectId: string;
     command: RuleCompilationCommandV1;
-    authorization: AuthorizationContextV1;
-    authorize(requestId: string, branch: ModuleBranchV1): Promise<AuthorizationContextV1>;
+    authorization: AuthorizationContextV2;
+    authorize(requestId: string, branch: ModuleBranchV1): Promise<AuthorizationContextV2>;
   }) {
     const command = RuleCompilationCommandV1Schema.parse(input.command);
     const action = command.action;
@@ -2235,7 +2241,13 @@ export class PostgresProjectRuleStoreV1 {
     )
       this.#fail("BUSINESS_BLOCKED", command.commandId, "selected-scope-not-ready");
     const read = (ref: ContentArtifactRefV1, purpose: string) =>
-      this.#readArtifact(ref, authorization, command.commandId, purpose);
+      this.#readArtifact(
+        ref,
+        authorization,
+        command.commandId,
+        purpose,
+        MODULE_BRANCH_ACTION_V1["knowledge-modeling.publish-approved-release"][0],
+      );
     const draft = ProjectRuleDraftDocumentV1Schema.parse(
       await read(revision.draftArtifactRef, "knowledge-modeling.project-rule-draft"),
     );
@@ -2342,6 +2354,7 @@ export class PostgresProjectRuleStoreV1 {
       projectId: input.projectId,
       commandId: `${command.commandId}:selection`,
       authorization,
+      requiredAction: MODULE_BRANCH_ACTION_V1["knowledge-modeling.publish-approved-release"][0],
       purpose: "knowledge-modeling.project-rule-selection",
       value: action,
       parents: [
@@ -2514,6 +2527,7 @@ export class PostgresProjectRuleStoreV1 {
         projectId: input.projectId,
         commandId: `${command.commandId}:formal`,
         authorization,
+        requiredAction: MODULE_BRANCH_ACTION_V1["knowledge-modeling.publish-approved-release"][0],
         purpose: "knowledge-modeling.project-rule-set",
         value: document,
         parents: [selectionArtifactRef, revision.draftArtifactRef, ...action.selectedArtifactRefs],
@@ -2725,10 +2739,12 @@ export class PostgresProjectRuleStoreV1 {
   async #writeArtifact(input: {
     projectId: string;
     commandId: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     purpose: string;
     value: unknown;
     parents: ContentArtifactRefV1[];
+    /** 本次写凭哪个动作授权：必须与调用方已复验的分支动作一致，不由本方法推断。 */
+    requiredAction: ActionV1;
   }) {
     const writeId = `${input.commandId}:${sha256CanonicalJson(input.value)}`;
     const result = await this.options.artifacts.put(
@@ -2739,7 +2755,7 @@ export class PostgresProjectRuleStoreV1 {
         projectId: input.projectId,
         actorId: input.authorization.actorId,
         authorization: input.authorization,
-        requiredCapability: "knowledge-modeling.govern",
+        requiredAction: input.requiredAction,
         issuedAt: input.authorization.decidedAt,
         artifactId: writeId,
         artifactKind: "content",
@@ -2762,8 +2778,8 @@ export class PostgresProjectRuleStoreV1 {
     commandId: string;
     expectedRevision: number;
     revision: RuleCompilationRevisionV1;
-    authorization: AuthorizationContextV1;
-    workflowAuthorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
+    workflowAuthorization: AuthorizationContextV2;
   }) {
     const revision = RuleCompilationRevisionV1Schema.parse(input.revision);
     const authorization = await this.#verify(
@@ -2828,6 +2844,7 @@ export class PostgresProjectRuleStoreV1 {
         authorization,
         input.commandId,
         "knowledge-modeling.project-rule-input-snapshot",
+        MODULE_BRANCH_ACTION_V1["knowledge-modeling.submit-revision"][0],
       ),
     );
     if (
@@ -2845,18 +2862,21 @@ export class PostgresProjectRuleStoreV1 {
         authorization,
         input.commandId,
         "knowledge-modeling.project-rule-draft",
+        MODULE_BRANCH_ACTION_V1["knowledge-modeling.submit-revision"][0],
       ),
       this.#readArtifact(
         revision.clauseInventoryArtifactRef,
         authorization,
         input.commandId,
         "knowledge-modeling.project-rule-clause-inventory",
+        MODULE_BRANCH_ACTION_V1["knowledge-modeling.submit-revision"][0],
       ),
       this.#readArtifact(
         revision.validationRef,
         authorization,
         input.commandId,
         "knowledge-modeling.project-rule-validation",
+        MODULE_BRANCH_ACTION_V1["knowledge-modeling.submit-revision"][0],
       ),
     ]);
     const draft = ProjectRuleDraftDocumentV1Schema.parse(draftBody);
@@ -2889,6 +2909,7 @@ export class PostgresProjectRuleStoreV1 {
             authorization,
             input.commandId,
             "knowledge-modeling.structured-scoring-rule",
+            MODULE_BRANCH_ACTION_V1["knowledge-modeling.submit-revision"][0],
           ),
         );
         scoringBodies.set(artifactKey, scoring);
@@ -2954,7 +2975,7 @@ export class PostgresProjectRuleStoreV1 {
             artifactRef,
             projectId: input.projectId,
             authorization,
-            requiredCapability: "knowledge-modeling.govern",
+            requiredAction: "submit-rule-and-knowledge-revision",
             purposeCode,
           });
         await sql`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([input.projectId, sessionId])}, 0))`.execute(

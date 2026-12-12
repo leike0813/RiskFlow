@@ -296,7 +296,7 @@ describe("生产 API 全端口装配契约", () => {
       code: "AUTHORIZATION_DENIED",
       category: "authorization",
       retryable: false,
-      requiredCapability: "projection.query",
+      requiredActions: ["read-project-business-facts"],
       authorizationPolicyRef: { entityId: "access-policy", versionId: "v3" },
       stageCode: "risk-dashboard.source-authorization",
       occurredAt: "2026-10-19T00:00:00.000Z",
@@ -319,14 +319,14 @@ describe("生产 API 全端口装配契约", () => {
           projectAccessPresentation: stub(["read"]),
           authorizeBusinessAction: async (input) => ({
             context: {
-              schemaVersion: "1",
+              schemaVersion: "2",
               authorizationContextRef: {
                 kind: "authorization-context",
                 reference: { entityId: "auth-1", versionId: "1" },
               },
               actorId: "actor-1",
               projectId: "project-a",
-              grantedCapabilities: [input.capability],
+              grantedActions: [...input.actions],
               spatialScopeRefs: [],
               sourceAccessGrantRefs: [],
               authorizationPolicyRef: { entityId: "access-policy", versionId: "v3" },
@@ -374,14 +374,14 @@ describe("生产 API 全端口装配契约", () => {
         kind: "read",
         payload: {},
         authorization: {
-          schemaVersion: "1",
+          schemaVersion: "2",
           authorizationContextRef: {
             kind: "authorization-context",
             reference: { entityId: "auth-1", versionId: "1" },
           },
           actorId: "actor-1",
           projectId: "project-a",
-          grantedCapabilities: ["projection.query"],
+          grantedActions: ["read-project-business-facts"],
           spatialScopeRefs: [],
           sourceAccessGrantRefs: [],
           authorizationPolicyRef: { entityId: "access-policy", versionId: "v3" },

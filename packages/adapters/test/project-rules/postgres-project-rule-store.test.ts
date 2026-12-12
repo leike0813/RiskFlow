@@ -4,7 +4,7 @@ import type { VersionReference } from "@riskflow/contracts/common";
 import {
   ContentArtifactRefV1Schema,
   type AgentTaskRefV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
 } from "@riskflow/contracts/ports";
 import {
   StructuredScoringRuleSchema,
@@ -211,14 +211,14 @@ describe.sequential("工程规则编制会话持久化", () => {
       ),
     });
   const putAgentArtifact = async (
-    authorization: AuthorizationContextV1,
+    authorization: AuthorizationContextV2,
     artifactId: string,
     purposeCode: string,
     body: unknown,
     artifactKind: "content" | "diagnostic",
   ) => {
-    const capability = authorization.grantedCapabilities[0];
-    if (capability === undefined) throw new Error("agent authorization has no capability");
+    const action = authorization.grantedActions[0];
+    if (action === undefined) throw new Error("agent authorization has no action");
     return (
       await f.fixture.artifactStore.put(
         ArtifactPutCommandV1Schema.parse({
@@ -229,7 +229,7 @@ describe.sequential("工程规则编制会话持久化", () => {
           actorId: authorization.actorId,
           issuedAt: authorization.decidedAt,
           authorization,
-          requiredCapability: capability,
+          requiredAction: action,
           artifactId,
           artifactKind,
           purposeCode,

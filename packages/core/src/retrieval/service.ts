@@ -3,9 +3,10 @@ import { z } from "zod";
 import { isDeepStrictEqual } from "node:util";
 
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextSchema,
   KnowledgeRetrievalQueryV1Schema,
-  type AuthorizationContextV1,
+  MODULE_BRANCH_ACTION_V1,
+  type AuthorizationContext,
   type ContractReferenceV1,
   type DiagnosticArtifactRefV1,
   type KnowledgeQueryResultRefV1,
@@ -95,9 +96,13 @@ import {
  * 不访问网络、数据库或文件系统，全部外部事实经端口注入。
  */
 
-/** 授权范围摘要：只取资源范围，不取调用者身份，保证投影与查询可用同一摘要对账。 */
-export const authorizationScopeDigest = (authorization: AuthorizationContextV1): string => {
-  const parsed = AuthorizationContextV1Schema.parse(authorization);
+/**
+ * 授权范围摘要：只取资源范围，不取调用者身份，也不取策略版本，
+ * 保证投影与查询可用同一摘要对账（change 02 design D-11）。
+ * 入参同时接受历史 V1 与当前 V2 上下文。
+ */
+export const authorizationScopeDigest = (authorization: AuthorizationContext): string => {
+  const parsed = AuthorizationContextSchema.parse(authorization);
   return sha256CanonicalJson({
     projectId: parsed.projectId,
     spatialScopeRefs: [...parsed.spatialScopeRefs]
@@ -106,10 +111,6 @@ export const authorizationScopeDigest = (authorization: AuthorizationContextV1):
     sourceAccessGrantRefs: [...parsed.sourceAccessGrantRefs]
       .map((grant) => `${grant.reference.entityId}/${grant.reference.versionId}`)
       .sort(),
-    authorizationPolicyRef: {
-      entityId: parsed.authorizationPolicyRef.entityId,
-      versionId: parsed.authorizationPolicyRef.versionId,
-    },
   });
 };
 
@@ -1008,7 +1009,7 @@ export const mapHybridFailureToModuleError = (input: {
         code: "AUTHORIZATION_DENIED",
         category: "authorization",
         retryable: false,
-        requiredCapability: "knowledge-modeling.retrieve",
+        requiredActions: [...HYBRID_RETRIEVAL_ACTIONS_V1],
         authorizationPolicyRef: input.authorizationPolicyRef,
       };
     case "IDEMPOTENCY_CONFLICT":
@@ -1115,6 +1116,9 @@ const HybridQueryEnvelopeV1Schema = z.strictObject(
   KnowledgeRetrievalQueryV1Schema.options[0].shape,
 );
 
+/** 混合检索读面声明的动作：与 `knowledge-modeling.hybrid-evidence` 分支保持一致。 */
+const HYBRID_RETRIEVAL_ACTIONS_V1 = MODULE_BRANCH_ACTION_V1["knowledge-modeling.hybrid-evidence"];
+
 export class HybridRetrievalService {
   readonly #options: HybridRetrievalServiceOptionsV1;
   readonly #now: () => Date;
@@ -1132,7 +1136,9 @@ export class HybridRetrievalService {
       if (
         authorization.projectId !== hybridQuery.projectId ||
         authorization.actorId !== hybridQuery.actorId ||
-        !authorization.grantedCapabilities.includes("knowledge-modeling.retrieve")
+        !HYBRID_RETRIEVAL_ACTIONS_V1.every((action) =>
+          authorization.grantedActions.includes(action),
+        )
       ) {
         return this.#fail(hybridQuery, authorization.authorizationContextRef, {
           stage: "authorization",
@@ -1248,7 +1254,9 @@ export class HybridRetrievalService {
     if (
       frozen.authorization.projectId !== query.projectId ||
       frozen.authorization.actorId !== query.actorId ||
-      !frozen.authorization.grantedCapabilities.includes("knowledge-modeling.retrieve")
+      !HYBRID_RETRIEVAL_ACTIONS_V1.every((action) =>
+        frozen.authorization.grantedActions.includes(action),
+      )
     ) {
       return this.#fail(query, refs.inputSnapshotRef, {
         stage: "authorization",
@@ -1673,7 +1681,7 @@ export class HybridRetrievalService {
           projectId: query.projectId,
           actorId: query.actorId,
           authorization: frozen.authorization,
-          requiredCapability: "knowledge-modeling.retrieve",
+          requiredAction: HYBRID_RETRIEVAL_ACTIONS_V1[0],
           modelDeploymentRef: policy.modelDeploymentRef,
           budgetPolicyRef: this.#options.budgetPolicyRef,
           deadlineAt: new Date(now.getTime() + policy.embeddingTimeoutMs).toISOString(),
@@ -2002,7 +2010,7 @@ export class HybridRetrievalService {
           actorId: query.actorId,
           issuedAt: completedAt,
           authorization: frozen.authorization,
-          requiredCapability: "knowledge-modeling.retrieve",
+          requiredAction: HYBRID_RETRIEVAL_ACTIONS_V1[0],
           artifactId: `hybrid-retrieval-result-${query.queryId}`,
           artifactKind: "content",
           purposeCode: "hybrid-retrieval-query-result",

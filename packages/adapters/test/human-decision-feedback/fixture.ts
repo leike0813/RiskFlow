@@ -39,11 +39,11 @@ import {
 } from "@riskflow/core/workflow";
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
-  AuthorizationContextV1Schema,
+  AuthorizationContextV2Schema,
   ModuleErrorV1Schema,
   StartWorkflowRunCommandV1Schema,
   WarningResponseRecordCommandV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ActualAssessmentProofResultV1,
   type CancelWorkflowRunCommandV1,
   type CancelWorkflowRunResultV1,
@@ -131,7 +131,7 @@ export interface HumanDecisionProofRequestV1 {
   readonly responseRecommendationRef: ResponseRecommendationRefV1;
   readonly spatialScopeRef?: SpatialScopeRefV1;
   readonly actorId?: string;
-  readonly authorization?: AuthorizationContextV1;
+  readonly authorization?: AuthorizationContextV2;
 }
 
 /** 等待模式创建的真实运行引用：按「工程 + 业务幂等键 + 精确采纳建议」稳定派生（替身与用例共用）。 */
@@ -171,16 +171,16 @@ export interface C30WriteStandInDepsV1 {
   readonly transactionUnit: TransactionUnitV1;
   /** 按签发时的 invocationId 复验指定上下文：C05 要求复验 id 与签发 id 一致。 */
   readonly verifyAsIssued: (input: {
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly branch: ModuleBranchV1;
     readonly requestedAt: string;
-  }) => Promise<AuthorizationContextV1>;
+  }) => Promise<AuthorizationContextV2>;
   readonly authorizeFor: (input: {
     readonly branch: ModuleBranchV1;
     readonly invocationId: string;
     readonly spatialScopeRefs: readonly SpatialScopeRefV1[];
     readonly requestedAt: string;
-  }) => Promise<AuthorizationContextV1>;
+  }) => Promise<AuthorizationContextV2>;
 }
 
 /** C30 **写**入口替身：真实登记行 + 真实 C05 复验 + 调用日志（见文件头「替身面」）。 */
@@ -367,7 +367,7 @@ export class C30WriteStandIn implements WorkflowPortV1 {
   /** 一次动作的全部行 + run-state 正文在同一 C03 事务提交（与 C30 适配器登记契约一致）。 */
   async #registerWaitingRun(input: {
     readonly command: StartWorkflowRunCommandV1;
-    readonly verified: AuthorizationContextV1;
+    readonly verified: AuthorizationContextV2;
     readonly recommendationRef: ResponseRecommendationRefV1;
     readonly spatialScopeRef: SpatialScopeRefV1;
     readonly runRef: WorkflowRunRefV1;
@@ -580,7 +580,7 @@ export interface HumanDecisionFeedbackPostgresFixtureV1 {
     readonly invocationId: string;
     readonly spatialScopeRefs: readonly SpatialScopeRefV1[];
     readonly requestedAt?: string;
-  }): Promise<AuthorizationContextV1>;
+  }): Promise<AuthorizationContextV2>;
   readonly authorizeDownstream: HumanDecisionFeedbackDownstreamAuthorizerV1;
 
   adoptCommand(input: {
@@ -734,8 +734,8 @@ export const startHumanDecisionFeedbackFixture =
       readonly invocationId: string;
       readonly spatialScopeRefs: readonly SpatialScopeRefV1[];
       readonly requestedAt?: string;
-    }): Promise<AuthorizationContextV1> => {
-      const context = AuthorizationContextV1Schema.parse(
+    }): Promise<AuthorizationContextV2> => {
+      const context = AuthorizationContextV2Schema.parse(
         (
           await access.authorize({
             invocation: { kind: "human-session", sessionToken },
@@ -758,10 +758,10 @@ export const startHumanDecisionFeedbackFixture =
     };
 
     const verifyAsIssued = async (input: {
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
       readonly branch: ModuleBranchV1;
       readonly requestedAt: string;
-    }): Promise<AuthorizationContextV1> => {
+    }): Promise<AuthorizationContextV2> => {
       const issued = issuedInvocations.get(
         input.authorization.authorizationContextRef.reference.entityId,
       );
@@ -777,7 +777,7 @@ export const startHumanDecisionFeedbackFixture =
         requestedSourceVersionRefs: [],
         requestedAt: input.requestedAt,
       });
-      return AuthorizationContextV1Schema.parse(decision.context);
+      return AuthorizationContextV2Schema.parse(decision.context);
     };
 
     const authorizeDownstream: HumanDecisionFeedbackDownstreamAuthorizerV1 = async (request) => {

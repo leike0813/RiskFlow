@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   ReviewTodoItemV1Schema,
   ReviewTodoReadQueryV1Schema,
   ReviewTodoReadResultV1Schema,
@@ -20,11 +20,11 @@ const versionRef = (kind: string, entityId = "entity-1", versionId = "v1") => ({
 });
 
 const authorization = {
-  schemaVersion: "1",
+  schemaVersion: "2",
   authorizationContextRef: versionRef("authorization-context", "auth-1"),
   actorId: "actor-1",
   projectId: "project-1",
-  grantedCapabilities: ["projection.query", "review-todo.read"],
+  grantedActions: ["read-project-business-facts"],
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: { entityId: "policy-1", versionId: "v1" },
@@ -61,9 +61,9 @@ const transientFailure = {
 };
 
 describe("CH-9 搜索与待办只读契约", () => {
-  it("搜索分支复用既有投影读能力且不新增 capability 位", () => {
-    expect(MODULE_BRANCH_CAPABILITY_V1["projection.search"]).toBe("projection.query");
-    expect(MODULE_BRANCH_CAPABILITY_V1["review-todo.read"]).toBe("review-todo.read");
+  it("搜索分支复用既有投影读动作且不新增动作", () => {
+    expect(MODULE_BRANCH_ACTION_V1["projection.search"]).toEqual(["read-project-business-facts"]);
+    expect(MODULE_BRANCH_ACTION_V1["review-todo.read"]).toEqual(["read-project-business-facts"]);
   });
 
   it("搜索请求是 strict 载荷：关键词有界、游标互斥、契约外字段拒绝", () => {
@@ -250,7 +250,7 @@ describe("CH-9 搜索与待办只读契约", () => {
       ReviewTodoReadQueryV1Schema.safeParse({
         ...queryBase,
         kind: "todo-read",
-        payload: { source: "reviews", capability: "review-audit.decide" },
+        payload: { source: "reviews", action: "read-project-business-facts" },
       }).success,
     ).toBe(false);
   });

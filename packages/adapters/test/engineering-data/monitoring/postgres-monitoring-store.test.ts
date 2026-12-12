@@ -11,7 +11,7 @@ import type {
   ReviseMonitoringSeriesCommandV1,
 } from "@riskflow/core/engineering-data/monitoring";
 import type {
-  AuthorizationContextV1,
+  AuthorizationContextV2,
   EngineeringDataCommandV1,
   ProjectRevisionRefV1,
   SourceVersionRefV1,
@@ -38,8 +38,8 @@ describe("C14 PostgreSQL monitoring store", () => {
   };
   let managerSessionToken: string;
   let queryResultRef: QueryResultRefV1;
-  let queryAuthorization: AuthorizationContextV1;
-  let seriesReadAuthorization: AuthorizationContextV1;
+  let queryAuthorization: AuthorizationContextV2;
+  let seriesReadAuthorization: AuthorizationContextV2;
   let authorization: (
     id: string,
     branch:
@@ -49,7 +49,7 @@ describe("C14 PostgreSQL monitoring store", () => {
       | "engineering-data.monitoring-snapshot"
       | "engineering-data.monitoring-snapshot-query",
     sourceRefs?: readonly SourceVersionRefV1[],
-  ) => Promise<AuthorizationContextV1>;
+  ) => Promise<AuthorizationContextV2>;
 
   beforeAll(async () => {
     fixture = await startMonitoringFixture({ now: () => new Date(now) });
@@ -209,7 +209,7 @@ describe("C14 PostgreSQL monitoring store", () => {
       id: string,
       content: string,
       mediaType: string,
-      auth: AuthorizationContextV1,
+      auth: AuthorizationContextV2,
     ) =>
       fixture.artifactStore.put(
         ArtifactPutCommandV1Schema.parse({
@@ -220,7 +220,7 @@ describe("C14 PostgreSQL monitoring store", () => {
           actorId: managerId,
           issuedAt: now,
           authorization: auth,
-          requiredCapability: "engineering-data.write",
+          requiredAction: "register-source-and-monitoring",
           artifactId: `c14-${id}`,
           artifactKind: "content",
           purposeCode:
@@ -434,7 +434,7 @@ describe("C14 PostgreSQL monitoring store", () => {
         actorId: managerId,
         issuedAt: now,
         authorization: sampleAuth,
-        requiredCapability: "engineering-data.write",
+        requiredAction: "register-source-and-monitoring",
         artifactId: "c14-samples",
         artifactKind: "content",
         purposeCode: "engineering-data.register-monitoring-batch",
@@ -552,7 +552,7 @@ describe("C14 PostgreSQL monitoring store", () => {
           actorId: managerId,
           issuedAt: now,
           authorization: auth,
-          requiredCapability: "engineering-data.write",
+          requiredAction: "register-source-and-monitoring",
           artifactId: id,
           artifactKind: "content",
           purposeCode: "engineering-data.register-monitoring-batch",
@@ -1337,7 +1337,7 @@ describe("C14 PostgreSQL monitoring store", () => {
       direction: "baseline-minus-reading" as const,
       evidenceReferences: [baselineEvidence],
     };
-    const seriesCommand = (commandId: string, authorizationContext: AuthorizationContextV1) => ({
+    const seriesCommand = (commandId: string, authorizationContext: AuthorizationContextV2) => ({
       commandId,
       idempotencyKey: commandId,
       projectId,
@@ -1493,7 +1493,7 @@ describe("C14 PostgreSQL monitoring store", () => {
       id: string,
       isolationEnvelope: object,
       sampleLines: readonly object[],
-      authorizationContext: AuthorizationContextV1,
+      authorizationContext: AuthorizationContextV2,
     ) => {
       const stored = await fixture.artifactStore.put(
         ArtifactPutCommandV1Schema.parse({
@@ -1504,7 +1504,7 @@ describe("C14 PostgreSQL monitoring store", () => {
           actorId: managerId,
           issuedAt: now,
           authorization: authorizationContext,
-          requiredCapability: "engineering-data.write",
+          requiredAction: "register-source-and-monitoring",
           artifactId: id,
           artifactKind: "content",
           purposeCode: "engineering-data.register-monitoring-batch",
@@ -1670,7 +1670,7 @@ describe("C14 PostgreSQL monitoring store", () => {
       ),
     ).toMatchObject({ kind: "failed" });
 
-    const freeze = (id: string, authorizationContext: AuthorizationContextV1, cutoff = at(10)) =>
+    const freeze = (id: string, authorizationContext: AuthorizationContextV2, cutoff = at(10)) =>
       fixture.registry.freeze({
         commandId: id,
         idempotencyKey: id,
@@ -1937,7 +1937,7 @@ describe("C14 PostgreSQL monitoring store", () => {
           actorId: managerId,
           issuedAt: now,
           authorization: batchAuthorization,
-          requiredCapability: "engineering-data.write",
+          requiredAction: "register-source-and-monitoring",
           artifactId: id,
           artifactKind: "content",
           purposeCode: "engineering-data.register-monitoring-batch",
@@ -2189,7 +2189,7 @@ describe("C14 PostgreSQL monitoring store", () => {
         error: {
           code: "AUTHORIZATION_DENIED",
           category: "authorization",
-          requiredCapability: "engineering-data.read",
+          requiredActions: ["read-project-business-facts"],
           retryable: false,
         },
       });
@@ -2340,13 +2340,13 @@ describe("C14 PostgreSQL monitoring store", () => {
         | "engineering-data.monitoring-snapshot"
         | "engineering-data.monitoring-snapshot-query",
       sourceRefs: readonly SourceVersionRefV1[] = [],
-    ): Promise<AuthorizationContextV1> => ({
+    ): Promise<AuthorizationContextV2> => ({
       ...(await authorization(id, branch, sourceRefs)),
       actorId: forgedActorId,
     });
     const putSamples = async (
       id: string,
-      authorizationContext: AuthorizationContextV1,
+      authorizationContext: AuthorizationContextV2,
       samples: readonly { readonly second: number; readonly value: number }[],
     ) =>
       fixture.artifactStore.put(
@@ -2358,7 +2358,7 @@ describe("C14 PostgreSQL monitoring store", () => {
           actorId: managerId,
           issuedAt: now,
           authorization: authorizationContext,
-          requiredCapability: "engineering-data.write",
+          requiredAction: "register-source-and-monitoring",
           artifactId: id,
           artifactKind: "content",
           purposeCode: "engineering-data.register-monitoring-batch",
@@ -2992,7 +2992,7 @@ describe("C14 PostgreSQL monitoring store", () => {
           actorId: managerId,
           issuedAt: now,
           authorization: artifactAuth,
-          requiredCapability: "engineering-data.write",
+          requiredAction: "register-source-and-monitoring",
           artifactId: `c14-${suffix}`,
           artifactKind: "content",
           purposeCode: "engineering-data.register-monitoring-batch",
@@ -3104,7 +3104,7 @@ describe("C14 PostgreSQL monitoring store", () => {
     const readRevision = async (
       queryId: string,
       versionId: string,
-      authorizationContext: AuthorizationContextV1,
+      authorizationContext: AuthorizationContextV2,
     ) =>
       fixture.monitoringStore.readSeriesRevision({
         queryId,

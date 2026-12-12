@@ -21,7 +21,7 @@ const ref = (kind: string, entityId = "entity-1") => ({
 });
 const spatialScopeRef = ref("spatial-scope");
 const projectRevisionRef = ref("project-revision");
-const query = (kind: string, capability: string, payload: object) => ({
+const query = (kind: string, action: string, payload: object) => ({
   queryId: "query-1",
   projectId: "project-1",
   actorId: "actor-1",
@@ -29,11 +29,11 @@ const query = (kind: string, capability: string, payload: object) => ({
   kind,
   payload,
   authorization: {
-    schemaVersion: "1",
+    schemaVersion: "2",
     authorizationContextRef: ref("authorization-context"),
     actorId: "actor-1",
     projectId: "project-1",
-    grantedCapabilities: [capability],
+    grantedActions: [action],
     spatialScopeRefs: [spatialScopeRef],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: { entityId: "policy-1", versionId: "v1" },
@@ -82,7 +82,7 @@ describe("C34 评估候选输入接缝", () => {
   ])("按目录拥有的事实校验输入 %#", (payload, accepted) => {
     expect(
       AssessmentEntryContextReadQueryV1Schema.safeParse(
-        query("read-assessment-entry-context", "engineering-data.read", payload),
+        query("read-assessment-entry-context", "read-project-business-facts", payload),
       ).success,
     ).toBe(accepted);
   });
@@ -97,13 +97,13 @@ describe("C34 评估候选输入接缝", () => {
   ])("外部事件候选要求空间，风险记录可选空间 %#", (payload, accepted) => {
     expect(
       RiskAssessmentReadQueryV1Schema.safeParse(
-        query("read", "risk-assessment.read", { operation: "pending-catalog", ...payload }),
+        query("read", "read-project-business-facts", { operation: "pending-catalog", ...payload }),
       ).success,
     ).toBe(accepted);
   });
 
   it("入口组合保留独立游标及合法长工程标识", () => {
-    const value = query("read", "risk-assessment.read", {
+    const value = query("read", "read-project-business-facts", {
       operation: "entry-context",
       projectRevisionRef: ref("project-revision", "p".repeat(600)),
       spatialScopeRef,
@@ -128,7 +128,7 @@ describe("C34 评估候选输入接缝", () => {
   });
 
   it("来源定位复用原评估读授权，只接受空间且结果最多 256 项", () => {
-    const input = query("read-assessment-entry-source-versions", "risk-assessment.read", {
+    const input = query("read-assessment-entry-source-versions", "read-project-business-facts", {
       spatialScopeRef,
     });
     expect(AssessmentEntrySourceVersionsReadQueryV1Schema.safeParse(input).success).toBe(true);
@@ -166,11 +166,11 @@ describe("CH-7 处置任务关闭与精确定位契约", () => {
     actorId: "actor-1",
     issuedAt: "2026-10-21T00:00:00.000Z",
     authorization: {
-      schemaVersion: "1",
+      schemaVersion: "2",
       authorizationContextRef: ref("authorization-context"),
       actorId: "actor-1",
       projectId: "project-1",
-      grantedCapabilities: ["warning-response.record"],
+      grantedActions: ["adopt-and-close-response"],
       spatialScopeRefs: [spatialScopeRef],
       sourceAccessGrantRefs: [],
       authorizationPolicyRef: { entityId: "policy-1", versionId: "v1" },
@@ -299,7 +299,9 @@ describe("CH-7 处置任务关闭与精确定位契约", () => {
 
   it("单类关系、定位与决定读只接受闭合选择", () => {
     const relationQuery = (payload: object) =>
-      WarningResponseReadQueryV1Schema.safeParse(query("read", "warning-response.read", payload));
+      WarningResponseReadQueryV1Schema.safeParse(
+        query("read", "read-project-business-facts", payload),
+      );
     expect(
       relationQuery({
         operation: "task-relations",
@@ -377,7 +379,7 @@ describe("CH-7 处置任务关闭与精确定位契约", () => {
 
   it("任务正文读不再内联关系，附加来源各自独立成败", () => {
     const taskRead = WarningResponseReadQueryV1Schema.safeParse(
-      query("read", "warning-response.read", {
+      query("read", "read-project-business-facts", {
         operation: "task-read",
         warningResponseTaskRef: taskRef,
       }),

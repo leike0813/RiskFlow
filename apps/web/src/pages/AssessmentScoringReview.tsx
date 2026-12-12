@@ -242,7 +242,7 @@ export function ScoringReviewForm({
           <ConfirmButton
             label="保存修订候选"
             availability={availability}
-            requiredPermission={{ kind: "business", capability: "review-audit.decide" }}
+            requiredPermission={{ kind: "business", actions: ["accept-or-revise-scoring"] }}
             scope={scope}
             intentRevision={intentRevision}
             createPlan={createPlan}

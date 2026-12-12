@@ -510,19 +510,14 @@ test("处置任务按精确风险输入聚合，待办四来源独立失败", as
   }
 });
 
-test("只读角色不产生写命令，撤权后失败闭合且不披露名称与数量", async ({ page }) => {
+test("浏览不产生写命令，撤权后失败闭合且不披露名称与数量", async ({ page }) => {
   test.setTimeout(240_000);
   const commands = trackCommands(page);
   const scopeRef = scopeRefValue(server.assessStartInput.spatialScopeRef);
 
   await login(page, server.viewerLogin, withRange("/assessment", { scopeRef, mode: "start" }));
   await expect(page.locator("h1.page-title")).toHaveCount(1);
-  // 只读角色：写控件要么不渲染，要么不可用；全程不产生任何领域写命令。
-  const startButtons = page.getByRole("button", { name: "启动评估", exact: true });
-  const startCount = await startButtons.count();
-  for (let index = 0; index < startCount; index += 1) {
-    await expect(startButtons.nth(index)).toBeDisabled();
-  }
+  // 新角色平表下没有只读工程成员：这里只断言「只浏览不提交」不产生任何领域写命令。
   expect(commands).toEqual([]);
 
   // 撤权：同一账号的读取被关闭，页面失败闭合而不是回落为空态。

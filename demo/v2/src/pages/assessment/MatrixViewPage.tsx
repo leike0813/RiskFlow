@@ -1,6 +1,6 @@
 // P-RA-06 P/C 风险矩阵视图（B 详情骨架）。
 // 骨架：B 详情（标题区 + 字段分组卡 + 底部业务事件时间线）。
-// 数据 branch：risk-assessment.evaluate；页面级能力位：risk-assessment.read。
+// 数据 branch：risk-assessment.evaluate；页面级所需动作：read-project-business-facts。
 // 矩阵定义与落点全部数据驱动：RiskMatrixVersionChart + 版本化 config（fixture），
 // 落点来自评估记录 fixture；空阵也照常渲染。
 // 七态：非 ready 态由 PageFrame 承载；empty 态说明「暂无评估记录」。

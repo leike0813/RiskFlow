@@ -1,12 +1,12 @@
 // 应用入口与框架层注入：
 // - URL 解析（?state / ?roles / ?gaps / ?vp / ?safearea）只发生在本文件与 review-params.ts；
 // - 页面状态经 resolveFrameworkPageState 计算后经 RouteRenderInput.pageState 传给页面；
-// - 角色覆盖经 contract-mirror 的 capabilitiesForRoles 推导（多选取并集，默认 project-risk-manager）；
+// - 角色覆盖经 contract-mirror 的 actionsForPresetRoles 推导（历史角色名 → 工程角色 → 动作并集，默认 project-risk-manager）；
 // - /__review 为审阅控制台（内部设施），其余路径走 57 页 + 组合视图注册表。
 
 import { useEffect, useState } from 'react';
 import {
-  capabilitiesForRoles,
+  actionsForPresetRoles,
   type PresetRole,
 } from './app/contract-mirror';
 import { createRouterAdapter, detectHistoryMode, type HistoryAdapter } from './app/history';
@@ -47,7 +47,7 @@ export function App() {
   }, [pathOnly]);
 
   const roles = review.roles ?? DEFAULT_ROLES;
-  const granted = review.rolesInvalid ? null : capabilitiesForRoles(roles);
+  const granted = review.rolesInvalid ? null : new Set(actionsForPresetRoles(roles));
 
   const onContextChange = (selection: ContextSelection): void => {
     setContext((current) => ({
@@ -89,7 +89,7 @@ export function App() {
         pathname={pathOnly}
         title="页面不存在"
         activeSection={null}
-        capabilities={granted}
+        actions={granted}
         context={context}
         onContextChange={onContextChange}
         onNavigate={(path) => adapter.navigate(path)}
@@ -109,18 +109,18 @@ export function App() {
       ? null
       : buildForcedState(review.state, {
           branch: manifestPage?.branch ?? null,
-          capability: route.requiredViewCapability,
+          actions: route.requiredViewActions,
         });
   const pageState = resolveFrameworkPageState({
     forced,
-    requiredCapability: route.requiredViewCapability,
+    requiredActions: route.requiredViewActions,
     granted,
   });
 
   // PROTOTYPE · THROWAWAY — 票 05 的原型自带外壳，绕过 v2 AppShell，
   // 否则新设计会被套进旧深蓝左导航里（那正是要否掉的东西）。
   if (route.routeId === 'prototype.ui') {
-    return <>{route.render?.({ route, params, pathname: pathOnly, pageState, capabilities: granted })}</>;
+    return <>{route.render?.({ route, params, pathname: pathOnly, pageState, actions: granted })}</>;
   }
 
   return (
@@ -128,12 +128,12 @@ export function App() {
       pathname={pathOnly}
       title={route.title}
       activeSection={route.section}
-      capabilities={granted}
+      actions={granted}
       context={context}
       onContextChange={onContextChange}
       onNavigate={(path) => adapter.navigate(path)}
     >
-      {route.render?.({ route, params, pathname: pathOnly, pageState, capabilities: granted })}
+      {route.render?.({ route, params, pathname: pathOnly, pageState, actions: granted })}
       {review.gaps ? <GapsOverlay pageId={manifestPage?.pageId ?? null} /> : null}
       {overlays}
     </AppShell>

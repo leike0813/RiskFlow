@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import { isDeepStrictEqual, TextDecoder } from "node:util";
 
 import { sql, type InsertObject, type Kysely, type Transaction } from "kysely";
@@ -100,7 +101,7 @@ import {
   type MonitoringBatchCatalogItemV1,
   type MonitoringSnapshotCatalogItemV1,
   type MonitoringSeriesCatalogItemV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContractReferenceV1,
   type EngineeringDataApplyResultV1,
   type EngineeringDataCommandV1,
@@ -488,10 +489,7 @@ const moduleError = (
   code: ModuleErrorV1["code"],
   causalRunId: string,
   targetRef?: ContractReferenceV1,
-  requiredCapability:
-    | "engineering-data.write"
-    | "engineering-data.freeze"
-    | "engineering-data.read" = "engineering-data.read",
+  requiredAction: ActionV1 = "read-project-business-facts",
 ): ModuleErrorV1 => {
   const common = {
     stageCode: `engineering-data.monitoring.${code.toLowerCase()}`,
@@ -504,7 +502,7 @@ const moduleError = (
       code,
       category: "authorization",
       retryable: false,
-      requiredCapability,
+      requiredActions: [requiredAction],
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
     };
   }
@@ -582,7 +580,7 @@ const atomicCommand = (
     projectId: string;
     actorId: string;
     issuedAt: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
   },
   commandKind: string,
   payload: object,
@@ -605,7 +603,7 @@ const commit = (
     projectId: string;
     actorId: string;
     issuedAt: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
   },
   action: string,
   targetRef: ContractReferenceV1,
@@ -795,7 +793,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
     try {
       const decision = await this.#verify(
         valid,
-        "engineering-data.write",
+        "register-source-and-monitoring",
         [valid.spatialScopeRef],
         measurementTransformSourceVersionRefs(valid.measurementTransform),
       );
@@ -815,7 +813,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
           error,
           valid.commandId,
           "monitoring.series",
-          "engineering-data.write",
+          "register-source-and-monitoring",
         ),
       };
     }
@@ -838,7 +836,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       }
       const decision = await this.#verify(
         valid,
-        "engineering-data.write",
+        "register-source-and-monitoring",
         [series.spatialScopeRef],
         measurementTransformSourceVersionRefs(series.measurementTransform),
       );
@@ -858,7 +856,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
           error,
           valid.commandId,
           "monitoring.policy",
-          "engineering-data.write",
+          "register-source-and-monitoring",
         ),
       };
     }
@@ -888,7 +886,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       }
       const decision = await this.#verify(
         valid,
-        "engineering-data.write",
+        "register-source-and-monitoring",
         [revision.spatialScopeRef],
         measurementTransformSourceVersionRefs(revision.measurementTransform),
       );
@@ -898,7 +896,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
         throw domainFailure(moduleError("UNSUPPORTED_CONTRACT", valid.commandId));
       await this.#verify(
         verified,
-        "engineering-data.write",
+        "register-source-and-monitoring",
         [revision.spatialScopeRef],
         sourceVersionRefsFromJson([
           ...(artifact.envelope.schemaVersion === "3"
@@ -928,7 +926,12 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
     } catch (error) {
       return {
         kind: "failed",
-        error: this.#mapError(error, valid.commandId, "monitoring.batch", "engineering-data.write"),
+        error: this.#mapError(
+          error,
+          valid.commandId,
+          "monitoring.batch",
+          "register-source-and-monitoring",
+        ),
       };
     }
   }
@@ -1028,13 +1031,13 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
     projectId: string;
     actorId: string;
     issuedAt: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     delivery: NormalizedMonitoringDeliveryV1;
     fileSources?: MonitoringSampleArtifactEnvelopeV4["sources"];
     parentArtifactRefs?: readonly import("@riskflow/contracts/ports").ContentArtifactRefV1[];
   }): Promise<MonitoringDeliveryReceiptV1> {
     let supplied = NormalizedMonitoringDeliveryV1Schema.parse(command.delivery);
-    const decision = await this.#verify(command, "engineering-data.write", [], []);
+    const decision = await this.#verify(command, "register-source-and-monitoring", [], []);
     if (supplied.sourceRef.kind === "interface") {
       const source = supplied.sourceRef;
       const upstream = await this.#db
@@ -1150,7 +1153,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
         if (!revision) throw domainFailure(moduleError("AUTHORIZATION_DENIED", command.commandId));
         const scoped = await this.#verify(
           base,
-          "engineering-data.write",
+          "register-source-and-monitoring",
           [revision.spatialScopeRef],
           [
             ...sources.map((s) => s.sourceVersionRef),
@@ -1323,7 +1326,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
           error,
           command.commandId,
           "monitoring.delivery",
-          "engineering-data.write",
+          "register-source-and-monitoring",
         );
         const failureCommand = {
           ...sequenceCommand,
@@ -1368,7 +1371,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
     }
     return this.#deliveryReceipt(
       { ...base, deliveryId: delivery.deliveryId },
-      "engineering-data.write",
+      "register-source-and-monitoring",
     );
   }
 
@@ -1379,7 +1382,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       projectId: string;
       actorId: string;
       issuedAt: string;
-      authorization: AuthorizationContextV1;
+      authorization: AuthorizationContextV2;
     },
     artifactId: string,
     value: unknown,
@@ -1401,7 +1404,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
         idempotencyKey: artifactId + ":artifact",
         artifactId,
         artifactKind: "content",
-        requiredCapability: "engineering-data.write",
+        requiredAction: "register-source-and-monitoring",
         purposeCode: "engineering-data.register-monitoring-batch",
         mediaType: Array.isArray(value) ? "application/x-ndjson" : "application/json",
         parentArtifactRefs: parents,
@@ -1421,10 +1424,10 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
     projectId: string;
     actorId: string;
     issuedAt: string;
-    authorization: AuthorizationContextV1;
+    authorization: AuthorizationContextV2;
     deliveryId: string;
   }): Promise<MonitoringDeliveryReceiptV1> {
-    return this.#deliveryReceipt(input, "engineering-data.read");
+    return this.#deliveryReceipt(input, "read-project-business-facts");
   }
 
   /** 精确交付记录核查：只读取当前工程中指定交付版本与原始记录键的全部 V4 样本。 */
@@ -1433,11 +1436,11 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
     readonly projectId: string;
     readonly actorId: string;
     readonly issuedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly deliveryRef: MonitoringDeliveryRefV1;
     readonly recordKey: string;
   }): Promise<readonly MonitoringSampleVersionV4[]> {
-    await this.#verify(input, "engineering-data.read", [], []);
+    await this.#verify(input, "read-project-business-facts", [], []);
     if (input.recordKey.length === 0) return [];
     const delivery = await this.#db
       .selectFrom("business.monitoring_deliveries")
@@ -1513,7 +1516,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
     for (const source of evidenceSources) sourceVersions.set(refKey(source), source);
     await this.#verify(
       input,
-      "engineering-data.read",
+      "read-project-business-facts",
       [...spatialScopes.values()],
       [...sourceVersions.values()],
     );
@@ -1526,12 +1529,12 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       projectId: string;
       actorId: string;
       issuedAt: string;
-      authorization: AuthorizationContextV1;
+      authorization: AuthorizationContextV2;
       deliveryId: string;
     },
-    capability: "engineering-data.read" | "engineering-data.write",
+    action: ActionV1,
   ): Promise<MonitoringDeliveryReceiptV1> {
-    await this.#verify(input, capability, [], []);
+    await this.#verify(input, action, [], []);
     const delivery = await this.#db
       .selectFrom("business.monitoring_deliveries")
       .selectAll()
@@ -1569,7 +1572,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
                 : batch.deliverySource.sources.map((source) => source.sourceVersionRef)),
             );
         }
-        await this.#verify(input, capability, [revision.spatialScopeRef], sources);
+        await this.#verify(input, action, [revision.spatialScopeRef], sources);
       }
       sequences.push({
         monitoringSeriesRef,
@@ -1600,7 +1603,12 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
     const valid = parsed.data;
     try {
       // 冻结的精确范围只能在事务内解析，先以同一分支完成主体绑定再进入 C03 幂等。
-      const decision = await this.#verify(valid, "engineering-data.freeze", [], []);
+      const decision = await this.#verify(
+        valid,
+        "freeze-identification-and-assessment-input",
+        [],
+        [],
+      );
       const verified = { ...valid, actorId: decision.context.actorId };
       const atomic = atomicCommand(verified, "engineering-data.monitoring-snapshot.v1", verified);
       const receipt = await this.#transactionUnit.execute(
@@ -1640,7 +1648,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
           try {
             await this.#verify(
               verified,
-              "engineering-data.freeze",
+              "freeze-identification-and-assessment-input",
               [revision.spatialScopeRef],
               sourceVersionRefsFromJson([
                 ...(await this.#evidenceSourceRefs(
@@ -1661,7 +1669,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
                   error,
                   verified.commandId,
                   "monitoring.freeze",
-                  "engineering-data.freeze",
+                  "freeze-identification-and-assessment-input",
                 ),
               );
             }
@@ -1695,7 +1703,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
           error,
           valid.commandId,
           "monitoring.freeze",
-          "engineering-data.freeze",
+          "freeze-identification-and-assessment-input",
         ),
       };
     }
@@ -1722,7 +1730,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       );
       const decision = await this.#verify(
         { ...valid, commandId: valid.queryId },
-        "engineering-data.read",
+        "read-project-business-facts",
         snapshot.authorizationSnapshot.spatialScopeRefs,
         sourceVersionRefs,
       );
@@ -1757,7 +1765,12 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
     } catch (error) {
       return {
         kind: "failed",
-        error: this.#mapError(error, valid.queryId, "monitoring.read", "engineering-data.read"),
+        error: this.#mapError(
+          error,
+          valid.queryId,
+          "monitoring.read",
+          "read-project-business-facts",
+        ),
       };
     }
   }
@@ -1797,7 +1810,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
         };
       await this.#verify(
         { ...parsed.data, commandId: parsed.data.invocationId },
-        "engineering-data.read",
+        "read-project-business-facts",
         snapshot.authorizationSnapshot.spatialScopeRefs,
         await this.#evidenceSourceRefs(parsed.data.projectId, snapshot.evidenceReferences),
         // C32：目录只读面的调用方持有 `engineering-data.read-result` 精确上下文，复验必须使用
@@ -1828,7 +1841,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
           error,
           query.queryResultRef.reference.entityId,
           "monitoring.query",
-          "engineering-data.read",
+          "read-project-business-facts",
         ),
       };
     }
@@ -1856,7 +1869,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       // 通过后只追加一次独立访问审计：普通读取不占用 C03 命令去重键，也没有业务回执。
       const decision = await this.#verify(
         { ...valid, commandId: valid.queryId },
-        "engineering-data.read",
+        "read-project-business-facts",
         [revision.spatialScopeRef],
         measurementTransformSourceVersionRefs(revision.measurementTransform),
       );
@@ -1900,7 +1913,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
           error,
           valid.queryId,
           "monitoring.series-read",
-          "engineering-data.read",
+          "read-project-business-facts",
         ),
       };
     }
@@ -2198,9 +2211,9 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       commandId: string;
       projectId: string;
       actorId: string;
-      authorization: AuthorizationContextV1;
+      authorization: AuthorizationContextV2;
     },
-    branch: "engineering-data.write" | "engineering-data.freeze" | "engineering-data.read",
+    action: ActionV1,
     requestedSpatialScopeRefs: readonly SpatialScopeRefV1[],
     requestedSourceVersionRefs: readonly SourceVersionRefV1[],
     verifyBranch?: ModuleBranchV1,
@@ -2208,7 +2221,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
     if (
       command.projectId !== command.authorization.projectId ||
       command.actorId !== command.authorization.actorId ||
-      !command.authorization.grantedCapabilities.includes(branch)
+      !command.authorization.grantedActions.includes(action)
     ) {
       throw domainFailure(moduleError("AUTHORIZATION_DENIED", command.commandId));
     }
@@ -2218,9 +2231,9 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       projectId: command.projectId,
       branch:
         verifyBranch ??
-        (branch === "engineering-data.write"
+        (action === "register-source-and-monitoring"
           ? "engineering-data.register-monitoring-batch"
-          : branch === "engineering-data.freeze"
+          : action === "freeze-identification-and-assessment-input"
             ? "engineering-data.monitoring-snapshot"
             : "engineering-data.monitoring-snapshot-query"),
       requestedSpatialScopeRefs: [...requestedSpatialScopeRefs],
@@ -2437,7 +2450,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
         artifactRef: command.payload.sampleArtifactRef,
         projectId: command.projectId,
         purposeCode: "engineering-data.register-monitoring-batch",
-        requiredCapability: "engineering-data.write",
+        requiredAction: "register-source-and-monitoring",
         authorization: command.authorization,
       }),
     );
@@ -3336,7 +3349,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
       actorId: command.actorId,
       requestedAt: command.issuedAt,
       purposeCode: "engineering-data.register-monitoring-batch",
-      requiredCapability: "engineering-data.write",
+      requiredAction: "register-source-and-monitoring",
       authorization: command.authorization,
     });
     const handle = await this.#artifactStore.open(request);
@@ -3850,8 +3863,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
     error: unknown,
     causalRunId: string,
     stage: string,
-    requiredCapability:
-      "engineering-data.write" | "engineering-data.freeze" | "engineering-data.read",
+    requiredAction: ActionV1,
   ): ModuleErrorV1 {
     const monitoringError =
       error instanceof Error
@@ -3860,9 +3872,9 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
     if (monitoringError !== undefined) return monitoringError as ModuleErrorV1;
     if (error instanceof AccessServiceError) {
       if (error.details.code === "AUTHORIZATION_DENIED")
-        return moduleError("AUTHORIZATION_DENIED", causalRunId, undefined, requiredCapability);
+        return moduleError("AUTHORIZATION_DENIED", causalRunId, undefined, requiredAction);
       if (error.details.code === "SESSION_EXPIRED" || error.details.code === "SESSION_REVOKED")
-        return moduleError("AUTHORIZATION_DENIED", causalRunId, undefined, requiredCapability);
+        return moduleError("AUTHORIZATION_DENIED", causalRunId, undefined, requiredAction);
       if (error.details.code === "STALE_ACCESS_VERSION")
         return moduleError("STALE_VERSION", causalRunId, error.details.targetRef);
       if (error.details.code === "IDEMPOTENCY_CONFLICT")
@@ -3875,7 +3887,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
     if (error instanceof ArtifactStoreError) {
       return mapArtifactErrorToModuleError(error, {
         causalRunId,
-        requiredCapability,
+        requiredAction,
         authorizationPolicyRef: ACCESS_POLICY_REF_V1,
         schemaVersion: "1",
       });

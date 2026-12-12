@@ -7,10 +7,10 @@
 
 ## 1. 页面注册与事实源
 
-- `docs/page-manifest.json` 是 57 页的**单一事实源**：pageId / routeId / path / samplePath / title / domain / skeleton / change / branch / capability 全在其中。改页面元数据只改它。
+- `docs/page-manifest.json` 是 57 页的**单一事实源**：pageId / routeId / path / samplePath / title / domain / skeleton / change / branch / requiredActions 全在其中。改页面元数据只改它。
 - 路由由各域 `src/pages/<domain>/routes.tsx` 经 `routesForDomain('<domain>')` 程序化生成；M4 替换真实页面时，在对应域文件里把该页的 `render` 从 `PageScaffold` 换成真实组件，**不得**改 routeId / path。
 - 参数化路径风格对齐生产（如 `/identification/runs/:runId`）；静态段优先于参数段，新增同级静态路径不存在的冲突由 `resolveRoute` 的参数计数排序兜底。
-- `npm run check` 校验：57 条、ID/路径唯一、branch ∈ 53 个取值、capability ∈ 29 个取值、11 个域模块齐备。改完 manifest 必须跑。
+- `npm run check` 校验：57 条、ID/路径唯一、branch ∈ 84 个取值、requiredActions 全部 ∈ 27 个动作取值、11 个域模块齐备。改完 manifest 必须跑。
 
 ## 2. 骨架选用规则
 
@@ -41,12 +41,13 @@
 - 风险矩阵与等级**数据驱动**：行/列刻度、等级文案、落点全部来自矩阵版本 fixture，禁止硬编码 5×5 或 I–IV。
 - fixture 文案即页面可见文案，受文案红线约束（§7）。
 
-## 4. 能力门控做法
+## 4. 动作门控做法
 
-- 页面级：manifest.capability 即 `requiredViewCapability`，框架层自动门控（denied → forbidden 态置灰，unknown → unavailable「权限检查中」）。页面组件**不写**能力判断分支，也不读取 `?roles`。
-- 动作级：页内按钮按当前能力集三态渲染——allowed 可点；denied 置灰 + `aria-disabled` + visually-hidden 原因「需要能力 ×」；unknown 显示「权限检查中」。动作所需能力位从该动作对应 branch 在 `contract-mirror.data.json` 的映射取（例：发布新版本 → `knowledge-modeling.publish-approved-release` → `knowledge-modeling.govern`）。
-- 动作名不得自行发明：P-OP-01 用 `SYSTEM_ACCESS_ACTIONS`（6 项），P-PJ-03/04 用 `PROJECT_MANAGER_ACCESS_ACTIONS`（4 项），见 `src/app/contract-mirror.ts`。
-- `system-administrator` 是空能力集：任何「管理员可见全部」的写法都是错的。
+- 页面级：manifest.requiredActions 即 `requiredViewActions`，框架层自动门控（denied → forbidden 态置灰，unknown → unavailable「权限检查中」）。页面组件**不写**判权分支，也不读取 `?roles`。
+- 动作级：页内按钮按当前动作集三态渲染——allowed 可点；denied 置灰 + `aria-disabled` + visually-hidden 原因「需要动作 ×」；unknown 显示「权限检查中」。所需动作从该动作对应 branch 在 `contract-mirror.data.json` 的映射取（例：发布新版本 → `knowledge-modeling.publish-approved-release` → `publish-deactivate-and-rollback`）。
+- 判权单位是**动作**（27 项），不是能力位：一个入口或一个动作可声明多个所需动作，**必须全部持有**才放行（`requiredActions.every(a => granted.has(a))`）。
+- 动作名不得自行发明：P-OP-01 用 `SYSTEM_ACCESS_ACTIONS`（7 项），见 `src/app/contract-mirror.ts`；工程管理命令（revise-membership / revise-source-access / create-spatial-scope / revise-spatial-scope）是 access 模块命令名，不在 27 个判权动作内。
+- `system-administrator` 不映射任何工程角色，动作并集为空：任何「管理员可见全部」的写法都是错的。
 
 ## 5. 版本引用呈现（versionedRef）
 
@@ -65,8 +66,8 @@
 | ready | 真实内容 |
 | empty | 空态说明 + 如有时主操作（如「登记第一份资料」）；不给空表格 |
 | error | **只显示** code / retryable（可重试|不可重试）/ requestId / references.kind；不得出现堆栈、内部信息或自造错误文案 |
-| forbidden | 整页置灰 + 「需要能力 ×」；不显示任何业务数据 |
-| unavailable | 区分「路由未接入」（route-not-integrated）与「权限检查中」（capability-check-pending），列原因码 |
+| forbidden | 整页置灰 + 「需要动作 ×」；不显示任何业务数据 |
+| unavailable | 区分「路由未接入」（route-not-integrated）与「权限检查中」（action-check-pending），列原因码 |
 
 M4 页面组合自身数据状态时，以 `input.pageState` 为框架层覆盖（强制态 > 门控 > 页面自然态），页面自然 ready 才能渲染自有内容。
 

@@ -241,7 +241,7 @@
   margin: 0;
 }
 
-/* 动作按钮（能力三态） */
+/* 动作按钮（动作三态） */
 .rv-btn {
   display: inline-flex;
   align-items: center;

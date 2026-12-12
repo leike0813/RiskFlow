@@ -13,7 +13,7 @@ import {
 import {
   OpenWarningCommandV1Schema,
   WarningResponseRecordCommandV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ModuleBranchV1,
   type OpenWarningCommandV1,
   type RiskAssessmentRecordRefV1,
@@ -116,12 +116,12 @@ export interface WarningLifecyclePostgresFixtureV1 {
   readAuthorization(
     queryId: string,
     spatialScopeRefs?: readonly unknown[],
-  ): Promise<AuthorizationContextV1>;
+  ): Promise<AuthorizationContextV2>;
   /** 未获准空间的读授权：用于验证目标存在与否均不可枚举。 */
   restrictedReadAuthorization(
     queryId: string,
     spatialScopeRefs: readonly unknown[],
-  ): Promise<AuthorizationContextV1>;
+  ): Promise<AuthorizationContextV2>;
   /** 显式未接线的所属读依赖覆盖：按用例需要注入真实 C27／C28／C41 窄读。 */
   withOwningReaders(readers: {
     readonly recommendations?: WarningResponseRecommendationReaderV1;
@@ -263,7 +263,7 @@ export const startWarningLifecycleFixture = async (
     readonly branch: ModuleBranchV1;
     readonly invocationId: string;
     readonly spatialScopeRefs?: readonly unknown[];
-  }): Promise<AuthorizationContextV1> =>
+  }): Promise<AuthorizationContextV2> =>
     (
       await access.authorize({
         invocation: { kind: "human-session", sessionToken },
@@ -372,7 +372,7 @@ export const startWarningLifecycleFixture = async (
     readonly requestedAt: string;
     readonly requestedSpatialScopeRefs?: readonly SpatialScopeRefV1[];
     readonly requestedSourceVersionRefs?: readonly SourceVersionRefV1[];
-  }): Promise<AuthorizationContextV1> =>
+  }): Promise<AuthorizationContextV2> =>
     authorizationFor({
       branch: request.branch,
       invocationId: request.invocationId,
@@ -671,14 +671,21 @@ export const startWarningLifecycleFixture = async (
         actorId: c25.managerId,
         issuedAt: C26_FIXTURE_TIME,
         authorization: {
-          schemaVersion: "1",
+          schemaVersion: "2",
           authorizationContextRef: {
             kind: "authorization-context",
             reference: { entityId: `authorization-${FOREIGN_PROJECT_ID}`, versionId: "1" },
           },
           actorId: c25.managerId,
           projectId: FOREIGN_PROJECT_ID,
-          grantedCapabilities: ["warning-response.record"],
+          grantedActions: [
+            "propose-response-recommendation",
+            "acknowledge-warning",
+            "adopt-and-close-response",
+            "record-execution-and-feedback",
+            "submit-calibration-suggestion",
+            "approve-calibration",
+          ],
           spatialScopeRefs: [
             {
               kind: "spatial-scope",

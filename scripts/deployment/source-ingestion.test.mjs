@@ -175,7 +175,7 @@ const putOriginal = async (host, { artifactId, mediaType, bytes, authorization }
       projectId,
       actorId: authorization.actorId,
       authorization,
-      requiredCapability: "engineering-data.write",
+      requiredAction: "register-source-and-monitoring",
       artifactId,
       artifactKind: "content",
       purposeCode: "engineering-data.register-source-delivery",
@@ -207,7 +207,7 @@ const readArtifact = async (host, { artifactRef, authorization }) => {
       artifactRef,
       authorization,
       purposeCode: manifest.purposeCode,
-      requiredCapability: "engineering-data.write",
+      requiredAction: "register-source-and-monitoring",
     }),
   );
   const chunks = [];
@@ -225,7 +225,7 @@ const preflightParentArtifacts = async (request) => {
       manifest,
       request.projectId,
       manifest.purposeCode,
-      request.requiredCapability,
+      request.requiredAction,
       request.authorization,
     );
   }

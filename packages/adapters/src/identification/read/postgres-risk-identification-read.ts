@@ -28,7 +28,7 @@ import {
 import type { IdentificationGraphWorkPlanBodyV1 } from "@riskflow/core/identification/graph";
 import type { JsonValue } from "@riskflow/core/persistence";
 import {
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   IdentificationCandidateSetRefV1Schema,
   IdentificationInputSnapshotRefV1Schema,
   IdentificationWorkItemRefV1Schema,
@@ -46,7 +46,7 @@ import {
   StandardizedRiskRecordRefV1Schema,
   WorkflowRunRefV1Schema,
   type AgentTaskRefV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type AuthorizationContextRefV1,
   type IdentificationCandidateSetRefV1,
   type IdentificationInputSnapshotRefV1,
@@ -82,6 +82,7 @@ import {
   type WorkflowRunStatusV1,
 } from "@riskflow/contracts/ports";
 import { EvidenceReferenceSchema } from "@riskflow/contracts/common";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import { StandardizedRiskRecordEnvelopeSchema } from "@riskflow/contracts/records";
 
 import { IDENTIFICATION_GRAPH_BODY_PURPOSE_CODE_V1 } from "../graph/index.js";
@@ -95,7 +96,13 @@ const GRAPH_TABLE = "business.identification_graph_results";
 const FINALIZATION_TABLE = "business.identification_finalization_results";
 const RECORDS_TABLE = "business.standardized_risk_records";
 const STAGE_CODE_V1 = "risk-identification.read";
-const CAPABILITY_V1 = "risk-identification.read";
+const READ_ACTION_V1 = "read-project-business-facts";
+
+/** 调用方必须持有分支声明的全部动作，缺一即拒绝。 */
+const grantsBranch = (grantedActions: readonly ActionV1[], branch: ModuleBranchV1): boolean => {
+  const declared: readonly ActionV1[] = MODULE_BRANCH_ACTION_V1[branch];
+  return declared.every((action) => grantedActions.includes(action));
+};
 
 /** 仪表盘来源集合上界：与既有 256 项来源边界一致，溢出即该来源不可用（不部分披露）。 */
 const DASHBOARD_SOURCE_LIMIT_V1 = 256;
@@ -202,7 +209,7 @@ type RiskIdentificationReadDatabaseV1 = PostgresDatabase & {
   "business.standardized_risk_records": StandardizedRiskRecordDbRow;
 };
 
-type ResourceAuthorization = (ref: AuthorizationContextRefV1) => Promise<AuthorizationContextV1>;
+type ResourceAuthorization = (ref: AuthorizationContextRefV1) => Promise<AuthorizationContextV2>;
 
 type IdentificationWorkPlanV1 = IdentificationGraphWorkPlanBodyV1;
 
@@ -214,7 +221,7 @@ type ProcessNodeNameAuthorizationV1 = (input: {
   readonly requestedAt: string;
   readonly requestedSpatialScopeRefs?: readonly SpatialScopeRefV1[];
   readonly requestedSourceVersionRefs?: readonly SourceVersionRefV1[];
-}) => Promise<AuthorizationContextV1 | undefined>;
+}) => Promise<AuthorizationContextV2 | undefined>;
 
 interface ProcessNodeNameNeedV1 {
   readonly runId: string;
@@ -341,7 +348,7 @@ const readError = (
         code: value.code,
         category: "authorization",
         retryable: false,
-        requiredCapability: MODULE_BRANCH_CAPABILITY_V1[value.branch],
+        requiredActions: [...MODULE_BRANCH_ACTION_V1[value.branch]],
         authorizationPolicyRef: ACCESS_POLICY_REF_V1,
       });
     case "UNSUPPORTED_CONTRACT":
@@ -426,8 +433,8 @@ const readRequestDenied = (value: unknown): boolean => {
   ) {
     return true;
   }
-  const capabilities = context.grantedCapabilities;
-  return Array.isArray(capabilities) && !capabilities.includes(CAPABILITY_V1);
+  const capabilities = context.grantedActions;
+  return Array.isArray(capabilities) && !capabilities.includes(READ_ACTION_V1);
 };
 
 /**
@@ -474,7 +481,7 @@ export interface PostgresRiskIdentificationReadAdapterOptionsV1 {
      */
     filterVisibleSources?(input: {
       readonly branch: ModuleBranchV1;
-      readonly authorization: AuthorizationContextV1;
+      readonly authorization: AuthorizationContextV2;
       readonly sourceVersionRefs: readonly SourceVersionRefV1[];
     }): Promise<readonly SourceVersionRefV1[]>;
   };
@@ -556,11 +563,11 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
   async #verify(
     query: RiskIdentificationReadQueryV1,
     branch: ModuleBranchV1,
-  ): Promise<AuthorizationContextV1> {
+  ): Promise<AuthorizationContextV2> {
     if (
       query.projectId !== query.authorization.projectId ||
       query.actorId !== query.authorization.actorId ||
-      !query.authorization.grantedCapabilities.includes(MODULE_BRANCH_CAPABILITY_V1[branch])
+      !grantsBranch(query.authorization.grantedActions, branch)
     ) {
       throw new ReadDeniedError("risk-identification read authorization denied");
     }
@@ -577,7 +584,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       decision.redacted ||
       decision.context.actorId !== query.actorId ||
       decision.context.projectId !== query.projectId ||
-      !decision.context.grantedCapabilities.includes(MODULE_BRANCH_CAPABILITY_V1[branch])
+      !grantsBranch(decision.context.grantedActions, branch)
     ) {
       throw new ReadDeniedError("risk-identification read authorization denied");
     }
@@ -586,10 +593,10 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
 
   #resourceAuthorization(
     query: RiskIdentificationReadQueryV1,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): ResourceAuthorization {
     const authorize = createRegisteredResourceAuthorizerV1(this.#authorization);
-    const decisions = new Map<string, Promise<AuthorizationContextV1>>();
+    const decisions = new Map<string, Promise<AuthorizationContextV2>>();
     return (ref) => {
       const key = refKey(ref.reference);
       let decision = decisions.get(key);
@@ -609,7 +616,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     };
   }
 
-  #recordVisibility(query: RiskIdentificationReadQueryV1, verified: AuthorizationContextV1) {
+  #recordVisibility(query: RiskIdentificationReadQueryV1, verified: AuthorizationContextV2) {
     const decisions = new Map<string, Promise<boolean>>();
     return (item: RiskRecordCatalogItemV1): Promise<boolean> => {
       const sources = SourceVersionRefV1Schema.array()
@@ -624,7 +631,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
           .authorizeBusinessAction({
             projectId: query.projectId,
             actorId: query.actorId,
-            capability: CAPABILITY_V1,
+            actions: [...MODULE_BRANCH_ACTION_V1[READ_BRANCH_V1[query.kind]]],
             branch: READ_BRANCH_V1[query.kind],
             invocationId: query.queryId,
             authorizationContextRef: verified.authorizationContextRef,
@@ -636,7 +643,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
               !result.redacted &&
               result.context.actorId === query.actorId &&
               result.context.projectId === query.projectId &&
-              result.context.grantedCapabilities.includes(CAPABILITY_V1),
+              result.context.grantedActions.includes(READ_ACTION_V1),
           )
           .catch((error: unknown) => {
             // 只把真正的权限拒绝当作不可见；技术故障按原映射传播，不伪装成"没有这条记录"。
@@ -700,7 +707,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     readonly projectId: string;
     readonly actorId: string;
     readonly requestedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<unknown> {
     // 每次正文读取都是一次独立的受保护访问登记（C24 同形）：请求身份随机派生，重复读取同一
     // 工件不与历史访问记录冲突，重放同一性由输出内容保证而非读取请求身份。
@@ -715,7 +722,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
         actorId: input.actorId,
         requestedAt: input.requestedAt,
         purposeCode: input.purposeCode,
-        requiredCapability: CAPABILITY_V1,
+        requiredAction: READ_ACTION_V1,
         authorization: input.authorization,
       }),
     );
@@ -834,7 +841,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
   async #runStateOf(
     row: IdentificationGraphResultRowV1,
     query: { readonly projectId: string; readonly actorId: string; readonly requestedAt: string },
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<IdentificationGraphRunStateV1 | undefined> {
     const decoded = await this.#readBody({
       artifactRef: row.artifactRef,
@@ -855,7 +862,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
 
   async #runList(
     query: Extract<RiskIdentificationReadQueryV1, { kind: "run-list" }>,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<RiskIdentificationReadResultV1> {
     const cursor = decodeCursor(query.payload.cursor);
     if (cursor === "invalid")
@@ -1012,7 +1019,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     const authorize = this.#authorizeKnowledgeRead;
     if (read === undefined || authorize === undefined) return undefined;
     const queryId = `${query.queryId}:process-node-name:${refKey(release)}`;
-    let authorization: AuthorizationContextV1 | undefined;
+    let authorization: AuthorizationContextV2 | undefined;
     try {
       authorization = await authorize({
         branch: "knowledge-modeling.governance-read",
@@ -1029,9 +1036,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       authorization === undefined ||
       authorization.projectId !== query.projectId ||
       authorization.actorId !== query.actorId ||
-      !authorization.grantedCapabilities.includes(
-        MODULE_BRANCH_CAPABILITY_V1["knowledge-modeling.governance-read"],
-      )
+      !grantsBranch(authorization.grantedActions, "knowledge-modeling.governance-read")
     ) {
       return undefined;
     }
@@ -1083,7 +1088,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
   /** 目录当前页按 `(run, snapshot)` 去重取冻结计划，再按模型版本去重读取发布。 */
   async #catalogProcessNodeNames(
     query: RiskIdentificationReadQueryV1,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
     needs: readonly ProcessNodeNameNeedV1[],
   ): Promise<ReadonlyMap<string, string>> {
     if (
@@ -1163,7 +1168,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
 
   async #runRead(
     query: Extract<RiskIdentificationReadQueryV1, { kind: "run-read" }>,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<RiskIdentificationReadResultV1> {
     const branch = READ_BRANCH_V1["run-read"];
     const denied = () => failed(this.#denied(query.queryId, branch));
@@ -1684,7 +1689,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
 
   async #recordCatalog(
     query: Extract<RiskIdentificationReadQueryV1, { kind: "record-catalog" }>,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<RiskIdentificationReadResultV1> {
     const branch = READ_BRANCH_V1["record-catalog"];
     const cursor = decodeCursor(query.payload.cursor);
@@ -1790,7 +1795,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
    */
   async #riskMechanismContext(
     query: Extract<RiskIdentificationReadQueryV1, { kind: "record-read" }>,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
     record: StandardizedRiskRecordDbRow,
     runId: string,
   ): Promise<{
@@ -1839,7 +1844,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
 
   async #recordRead(
     query: Extract<RiskIdentificationReadQueryV1, { kind: "record-read" }>,
-    verified: AuthorizationContextV1,
+    verified: AuthorizationContextV2,
   ): Promise<RiskIdentificationReadResultV1> {
     const branch = READ_BRANCH_V1["record-read"];
     const denied = () => failed(this.#denied(query.queryId, branch));
@@ -1942,7 +1947,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       if (
         request.projectId !== request.authorization.projectId ||
         request.actorId !== request.authorization.actorId ||
-        !request.authorization.grantedCapabilities.includes(CAPABILITY_V1)
+        !grantsBranch(request.authorization.grantedActions, branch)
       ) {
         return denied();
       }
@@ -1960,7 +1965,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
         decision.redacted ||
         verified.actorId !== request.actorId ||
         verified.projectId !== request.projectId ||
-        !verified.grantedCapabilities.includes(CAPABILITY_V1)
+        !grantsBranch(verified.grantedActions, branch)
       ) {
         return denied();
       }
@@ -2229,11 +2234,11 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
   async #verifySearch(
     request: SearchSourceRequestV1,
     branch: ModuleBranchV1,
-  ): Promise<AuthorizationContextV1> {
+  ): Promise<AuthorizationContextV2> {
     if (
       request.projectId !== request.authorization.projectId ||
       request.actorId !== request.authorization.actorId ||
-      !request.authorization.grantedCapabilities.includes(MODULE_BRANCH_CAPABILITY_V1[branch])
+      !grantsBranch(request.authorization.grantedActions, branch)
     ) {
       throw new ReadDeniedError("risk identification search authorization denied");
     }
@@ -2250,7 +2255,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       decision.redacted ||
       decision.context.actorId !== request.actorId ||
       decision.context.projectId !== request.projectId ||
-      !decision.context.grantedCapabilities.includes(MODULE_BRANCH_CAPABILITY_V1[branch])
+      !grantsBranch(decision.context.grantedActions, branch)
     ) {
       throw new ReadDeniedError("risk identification search authorization denied");
     }

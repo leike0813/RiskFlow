@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   OpenWarningCommandV1Schema,
   RiskDashboardWarningsSourceResultV1Schema,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ExecutionRecordRefV1,
   type FeedbackRefV1,
   type ResponseRecommendationRefV1,
@@ -1793,7 +1793,7 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
       readonly spatialScopeRef?: NonNullable<
         RiskDashboardWarningsSourceRequestV1["spatialScopeRef"]
       >;
-      readonly authorization?: AuthorizationContextV1;
+      readonly authorization?: AuthorizationContextV2;
       readonly projectId?: string;
       readonly actorId?: string;
     },
@@ -2190,7 +2190,7 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
           assessmentRecordRef: await state.assessWithMissingAssessment(),
         })
       ).authorization;
-      expect(noCapability.grantedCapabilities).not.toContain("warning-response.read");
+      expect(noCapability.grantedActions).not.toContain("read-project-business-facts");
 
       const foreignProject = "project-c26-warning-foreign";
       const foreignAuthorization = {
@@ -2973,7 +2973,7 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
       readonly keyword: string;
       readonly pageSize?: number;
       readonly after?: SearchAfterV1;
-      readonly authorization?: AuthorizationContextV1;
+      readonly authorization?: AuthorizationContextV2;
     },
   ): Promise<SearchSourceRequestV1> => ({
     queryId: input.queryId,
@@ -3148,7 +3148,7 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
       );
       expect(updated.rowCount).toBe(1);
     };
-    const searchByTask = async (queryId: string, authorization?: AuthorizationContextV1) =>
+    const searchByTask = async (queryId: string, authorization?: AuthorizationContextV2) =>
       state.adapter.search(
         await searchRequest(state, {
           queryId,

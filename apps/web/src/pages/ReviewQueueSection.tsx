@@ -294,7 +294,15 @@ export default function ReviewQueueSection() {
               <ConfirmButton
                 label="通过"
                 availability={{ kind: "allowed" }}
-                requiredPermission={{ kind: "business", capability: "review-audit.decide" }}
+                requiredPermission={{
+                  kind: "business",
+                  actions: [
+                    "accept-identification-results",
+                    "accept-or-revise-scoring",
+                    "adopt-and-close-response",
+                    "approve-calibration",
+                  ],
+                }}
                 scope={scope}
                 intentRevision={`${taskEntityId(item)}|${approveOption.kind}`}
                 createPlan={() => {
@@ -337,7 +345,15 @@ export default function ReviewQueueSection() {
               <ConfirmButton
                 label="拒绝"
                 availability={{ kind: "allowed" }}
-                requiredPermission={{ kind: "business", capability: "review-audit.decide" }}
+                requiredPermission={{
+                  kind: "business",
+                  actions: [
+                    "accept-identification-results",
+                    "accept-or-revise-scoring",
+                    "adopt-and-close-response",
+                    "approve-calibration",
+                  ],
+                }}
                 scope={scope}
                 intentRevision={`${taskEntityId(item)}|${rejectOption.kind}`}
                 createPlan={() => {
@@ -519,7 +535,15 @@ export default function ReviewQueueSection() {
                   <ConfirmButton
                     label="批量通过"
                     availability={{ kind: "allowed" }}
-                    requiredPermission={{ kind: "business", capability: "review-audit.decide" }}
+                    requiredPermission={{
+                      kind: "business",
+                      actions: [
+                        "accept-identification-results",
+                        "accept-or-revise-scoring",
+                        "adopt-and-close-response",
+                        "approve-calibration",
+                      ],
+                    }}
                     scope={scope}
                     intentRevision={selectedItems.map((item) => taskEntityId(item)).join(",")}
                     createPlan={() => {

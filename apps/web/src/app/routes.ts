@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import type { ModuleCapabilityV1 } from "@riskflow/contracts/ports";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 
 import type { PageRegionDescriptorV1 } from "../shared/page-shells/index.js";
 import { IDENTIFICATION_ROUTE_TITLES } from "../pages/identificationShared.js";
@@ -56,7 +56,7 @@ export type WebRouteContributionV1 = Readonly<{
   section: WebNavigationIdV1 | null;
   regions: readonly PageRegionDescriptorV1[];
   contextRequirement: WebContextRequirementV1;
-  requiredViewCapability: ModuleCapabilityV1 | null;
+  requiredViewActions: readonly ActionV1[] | null;
   render: WebRouteRendererV1 | null;
 }>;
 
@@ -82,7 +82,7 @@ export const BASE_WEB_ROUTE_CONTRIBUTIONS_V1: readonly WebRouteContributionV1[] 
     section: null,
     regions: [{ key: "main", kind: "form" }],
     contextRequirement: "none",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     render: null,
   }),
   route({
@@ -92,7 +92,7 @@ export const BASE_WEB_ROUTE_CONTRIBUTIONS_V1: readonly WebRouteContributionV1[] 
     section: null,
     regions: [{ key: "main", kind: "form" }],
     contextRequirement: "none",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     render: null,
   }),
   route({
@@ -102,7 +102,7 @@ export const BASE_WEB_ROUTE_CONTRIBUTIONS_V1: readonly WebRouteContributionV1[] 
     section: "overview",
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
-    requiredViewCapability: "projection.query",
+    requiredViewActions: ["read-project-business-facts"],
     render: null,
   }),
   route({
@@ -112,7 +112,7 @@ export const BASE_WEB_ROUTE_CONTRIBUTIONS_V1: readonly WebRouteContributionV1[] 
     section: "projects",
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "project",
-    requiredViewCapability: "engineering-data.read",
+    requiredViewActions: ["read-project-business-facts", "read-source-content-and-originals"],
     render: null,
   }),
   route({
@@ -122,7 +122,7 @@ export const BASE_WEB_ROUTE_CONTRIBUTIONS_V1: readonly WebRouteContributionV1[] 
     section: "identification",
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "project",
-    requiredViewCapability: "risk-identification.read",
+    requiredViewActions: ["read-project-business-facts"],
     render: null,
   }),
   route({
@@ -132,7 +132,7 @@ export const BASE_WEB_ROUTE_CONTRIBUTIONS_V1: readonly WebRouteContributionV1[] 
     section: "assessment",
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "project",
-    requiredViewCapability: "risk-assessment.read",
+    requiredViewActions: ["read-project-business-facts"],
     render: null,
   }),
   route({
@@ -142,7 +142,7 @@ export const BASE_WEB_ROUTE_CONTRIBUTIONS_V1: readonly WebRouteContributionV1[] 
     section: "warnings",
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "project",
-    requiredViewCapability: "warning-response.read",
+    requiredViewActions: ["read-project-business-facts"],
     render: null,
   }),
   route({
@@ -154,7 +154,7 @@ export const BASE_WEB_ROUTE_CONTRIBUTIONS_V1: readonly WebRouteContributionV1[] 
     contextRequirement: "project",
     // 治理根只做工程上下文门禁：知识概览按自身服务端权限读取，
     // 不阻断有权的审计与报告入口（design D-02）。
-    requiredViewCapability: null,
+    requiredViewActions: null,
     render: null,
   }),
   route({
@@ -164,7 +164,7 @@ export const BASE_WEB_ROUTE_CONTRIBUTIONS_V1: readonly WebRouteContributionV1[] 
     section: "materials",
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "none",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     render: null,
   }),
   route({
@@ -176,7 +176,7 @@ export const BASE_WEB_ROUTE_CONTRIBUTIONS_V1: readonly WebRouteContributionV1[] 
     section: null,
     regions: [{ key: "main", kind: "review" }],
     contextRequirement: "project",
-    requiredViewCapability: "review-audit.read",
+    requiredViewActions: ["read-audit-and-trace"],
     render: null,
   }),
 ]);

@@ -1,5 +1,5 @@
 // P-PJ-09 监测概览：A 列表骨架。
-// 数据：engineering-data.monitoring-snapshot-query；页面级能力位 engineering-data.read（框架层门控）。
+// 数据：engineering-data.monitoring-snapshot-query；页面级所需动作 read-project-business-facts（框架层门控）。
 // 每行给出最新样本的双时间（数据时间 / 接入时间）与越限状态（文字徽标）。
 
 import { useState } from 'react';

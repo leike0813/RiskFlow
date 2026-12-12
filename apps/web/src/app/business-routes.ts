@@ -5,7 +5,7 @@ import {
   type WebRouteContributionV1,
   type WebRouteRegistryV1,
 } from "./routes.js";
-import type { ModuleCapabilityV1 } from "@riskflow/contracts/ports";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import { IDENTIFICATION_ROUTE_TITLES } from "../pages/identificationShared.js";
 import { ASSESSMENT_ROUTE_TITLES } from "../pages/assessmentShared.js";
 
@@ -32,7 +32,7 @@ interface BusinessRouteSeedV1 {
   readonly section: WebRouteContributionV1["section"];
   readonly regions: WebRouteContributionV1["regions"];
   readonly contextRequirement: WebRouteContributionV1["contextRequirement"];
-  readonly requiredViewCapability: ModuleCapabilityV1 | null;
+  readonly requiredViewActions: readonly ActionV1[] | null;
   readonly load: () => Promise<{ default: ComponentType }>;
 }
 
@@ -47,7 +47,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "projects",
     regions: [{ key: "main", kind: "governance" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/ProjectRuleCompilationPage.js"),
   },
   {
@@ -57,7 +57,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "materials",
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "none",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/MaterialLibraryPage.js"),
   },
   // 会话门禁：登录与首次改密共用同一份表单，仍经唯一 C09 客户端与 Cookie 会话。
@@ -68,7 +68,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: null,
     regions: [{ key: "main", kind: "form" }],
     contextRequirement: "none",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/LoginPage.js"),
   },
   {
@@ -78,7 +78,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: null,
     regions: [{ key: "main", kind: "form" }],
     contextRequirement: "none",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/ChangePasswordPage.js"),
   },
 
@@ -90,7 +90,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "overview",
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/RiskOverviewPage.js"),
   },
   {
@@ -100,7 +100,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "projects",
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/ProjectOverviewPage.js"),
   },
   {
@@ -110,7 +110,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "projects",
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/DocumentListPage.js"),
   },
   {
@@ -120,7 +120,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "projects",
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/DocumentDetailPage.js"),
   },
   {
@@ -130,7 +130,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "projects",
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/MonitoringDetailPage.js"),
   },
   {
@@ -140,7 +140,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "projects",
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/MonitoringDetailPage.js"),
   },
   // CH-4 工程工作区新增承载：上下文维护、成员与资料访问、开通与接入任务。
@@ -151,7 +151,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "projects",
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/project/ProjectContextPage.js"),
   },
   // S02：单元与工序的规范承载。旧空间区段地址按永久别名解析到此路径。
@@ -162,7 +162,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "projects",
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/scope/ScopeUnitsPage.js"),
   },
   {
@@ -172,7 +172,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "projects",
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/project/ProjectMembersPage.js"),
   },
   {
@@ -183,7 +183,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     regions: [{ key: "main", kind: "form" }],
     // 开通按系统管理身份决定，不要求当前工程。
     contextRequirement: "none",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/project/ProjectOpeningPage.js"),
   },
   {
@@ -193,7 +193,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "projects",
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/project/IngestionPage.js"),
   },
 
@@ -205,7 +205,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "identification",
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/IdentificationRunsPage.js"),
   },
   {
@@ -215,7 +215,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "identification",
     regions: [{ key: "main", kind: "run" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/IdentificationRunPage.js"),
   },
   {
@@ -225,7 +225,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "identification",
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/RiskRecordListPage.js"),
   },
   {
@@ -235,7 +235,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "identification",
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/RiskDetailPage.js"),
   },
   {
@@ -245,7 +245,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "identification",
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/AssociationGraphPage.js"),
   },
   {
@@ -255,7 +255,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "identification",
     regions: [{ key: "main", kind: "governance" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/ProcessModelPage.js"),
   },
 
@@ -267,7 +267,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "assessment",
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/PendingAssessmentPage.js"),
   },
   {
@@ -277,7 +277,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "assessment",
     regions: [{ key: "main", kind: "run" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/AssessmentRunPage.js"),
   },
   {
@@ -287,7 +287,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "assessment",
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/AssessmentRecordsPage.js"),
   },
   {
@@ -297,7 +297,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "assessment",
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/AssessmentRecordPage.js"),
   },
   {
@@ -307,7 +307,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "assessment",
     regions: [{ key: "main", kind: "governance" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/AssessmentMatrixPage.js"),
   },
 
@@ -319,7 +319,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "warnings",
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/WarningCenterPage.js"),
   },
   {
@@ -329,7 +329,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "warnings",
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/ResponseTasksPage.js"),
   },
   {
@@ -339,7 +339,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "warnings",
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/WarningTaskPage.js"),
   },
   {
@@ -349,7 +349,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "warnings",
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/WarningDetailPage.js"),
   },
   {
@@ -359,7 +359,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "warnings",
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/ResponseRecordEntryPage.js"),
   },
   {
@@ -369,7 +369,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "warnings",
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/ResponseRecordEntryPage.js"),
   },
   {
@@ -379,7 +379,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "warnings",
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/ResponseRecordEntryPage.js"),
   },
   {
@@ -389,7 +389,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "warnings",
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/ResponseRecordEntryPage.js"),
   },
   {
@@ -399,7 +399,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "warnings",
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/ResponseRecordEntryPage.js"),
   },
 
@@ -411,7 +411,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "knowledge",
     regions: [{ key: "main", kind: "governance" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/GovernanceWorkspacePage.js"),
   },
   {
@@ -421,7 +421,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "knowledge",
     regions: [{ key: "main", kind: "governance" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/MechanismLibraryPage.js"),
   },
   {
@@ -431,7 +431,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "knowledge",
     regions: [{ key: "main", kind: "governance" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/RuleSetsPage.js"),
   },
   {
@@ -441,7 +441,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "knowledge",
     regions: [{ key: "main", kind: "governance" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/IndicatorConfigurationPage.js"),
   },
   {
@@ -451,7 +451,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "knowledge",
     regions: [{ key: "main", kind: "governance" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/RiskMatrixPage.js"),
   },
   {
@@ -461,7 +461,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "knowledge",
     regions: [{ key: "main", kind: "governance" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/MeasureLibraryPage.js"),
   },
   {
@@ -471,7 +471,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "knowledge",
     regions: [{ key: "main", kind: "governance" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/ProcessModelGovernancePage.js"),
   },
   {
@@ -481,7 +481,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "knowledge",
     regions: [{ key: "main", kind: "governance" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/StandardLibraryPage.js"),
   },
   {
@@ -491,7 +491,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "knowledge",
     regions: [{ key: "main", kind: "governance" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/CaseLibraryPage.js"),
   },
   {
@@ -501,7 +501,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "knowledge",
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/RetrievalResultPage.js"),
   },
 
@@ -513,7 +513,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "overview",
     regions: [{ key: "main", kind: "review" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/ReviewDetailPage.js"),
   },
   {
@@ -523,7 +523,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "knowledge",
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/AuditLogPage.js"),
   },
   {
@@ -533,7 +533,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "overview",
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/TraceRedirectPage.js"),
   },
   {
@@ -543,7 +543,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: "knowledge",
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/ReportExportPage.js"),
   },
 
@@ -555,7 +555,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: null,
     regions: [{ key: "main", kind: "run" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/AgentWorkbenchPage.js"),
   },
   {
@@ -565,7 +565,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: null,
     regions: [{ key: "main", kind: "detail" }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/AgentTaskDetailPage.js"),
   },
 
@@ -577,7 +577,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: null,
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "none",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/ops/AccessPage.js"),
   },
   {
@@ -587,7 +587,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: null,
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "none",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/ops/DataSourcesPage.js"),
   },
   {
@@ -597,7 +597,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: null,
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "none",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/ops/HealthPage.js"),
   },
   {
@@ -607,7 +607,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: null,
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "none",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/ops/ModelVersionsPage.js"),
   },
   {
@@ -617,7 +617,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: null,
     regions: [{ key: "main", kind: "list" }],
     contextRequirement: "none",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/ops/BackupPage.js"),
   },
   {
@@ -627,7 +627,7 @@ const BUSINESS_ROUTE_SEEDS_V1 = Object.freeze<BusinessRouteSeedV1[]>([
     section: null,
     regions: [{ key: "main", kind: "governance" }],
     contextRequirement: "none",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     load: () => import("../pages/ops/WorkflowManagementPage.js"),
   },
 ]);
@@ -646,7 +646,7 @@ const lazyRoutes = BUSINESS_ROUTE_SEEDS_V1.map((seed): WebRouteContributionV1 =>
     section: seed.section,
     regions: seed.regions,
     contextRequirement: seed.contextRequirement,
-    requiredViewCapability: seed.requiredViewCapability,
+    requiredViewActions: seed.requiredViewActions,
     render: (): ReactNode => createElement(Component),
   });
 });

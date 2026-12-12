@@ -321,7 +321,7 @@ export const startProjectRuleFixture = async () => {
   const authorizeMaterial = (
     scope: { kind: "system" } | { kind: "project"; projectId: string },
     actorId: string,
-    capability: "material-library.read" | "material-library.maintain",
+    action: "read-source-content-and-originals" | "manage-system",
     materialIds: readonly string[],
     invocationId: string,
     requestedArtifactRefs: readonly import("@riskflow/contracts/ports").ContentArtifactRefV1[] = [],
@@ -329,7 +329,7 @@ export const startProjectRuleFixture = async () => {
     materialAccess.authorizeMaterialBusinessAction({
       principal: { actorId },
       ownerScope: scope,
-      capability,
+      action,
       materialIds,
       requestedArtifactRefs,
       invocationId,
@@ -355,7 +355,7 @@ export const startProjectRuleFixture = async () => {
     const access = await authorizeMaterial(
       input.scope,
       input.actorId,
-      "material-library.maintain",
+      "manage-system",
       [input.materialId],
       `${input.artifactId}:access`,
     );
@@ -368,7 +368,7 @@ export const startProjectRuleFixture = async () => {
         actorId: input.actorId,
         issuedAt: now().toISOString(),
         authorization: access.context,
-        requiredCapability: "material-library.maintain",
+        requiredAction: "manage-system",
         materialAccessDecisions: [access],
         artifactId: input.artifactId,
         artifactKind: "content",
@@ -496,9 +496,9 @@ export const startProjectRuleFixture = async () => {
   });
   const parseAuthorization = {
     ...standardOriginalArtifact.access.context,
-    grantedCapabilities: [
-      ...standardOriginalArtifact.access.context.grantedCapabilities,
-      "engineering-data.write" as const,
+    grantedActions: [
+      ...standardOriginalArtifact.access.context.grantedActions,
+      "register-source-and-monitoring" as const,
     ],
   };
   const conversionCommand = StructuredDocumentConversionCommandV1Schema.parse({
@@ -585,7 +585,7 @@ export const startProjectRuleFixture = async () => {
         artifactRef: standardOriginalArtifact.artifactRef,
         projectId: SYSTEM_NAMESPACE,
         purposeCode: "engineering-data.register-source-delivery",
-        requiredCapability: "material-library.maintain",
+        requiredAction: "manage-system",
         authorization: standardOriginalArtifact.access.context,
         materialAccessDecisions: [standardOriginalArtifact.access],
       });
@@ -668,7 +668,7 @@ export const startProjectRuleFixture = async () => {
   const standardReadAccess = await authorizeMaterial(
     { kind: "system" },
     adoptionAuthorization.actorId,
-    "material-library.read",
+    "read-source-content-and-originals",
     [standardMaterialId],
     "project-rule-standard:adopt-material",
     [
@@ -855,7 +855,7 @@ export const startProjectRuleFixture = async () => {
         actorId: authorization.actorId,
         issuedAt: CLEANING_TEST_TIMESTAMP,
         authorization,
-        requiredCapability: "knowledge-modeling.govern",
+        requiredAction: "submit-rule-and-knowledge-revision",
         artifactId: id,
         artifactKind: "content",
         purposeCode,

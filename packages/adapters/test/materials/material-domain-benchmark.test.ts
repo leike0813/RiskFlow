@@ -23,7 +23,7 @@ import {
   type MaterialCatalogQueryV1,
 } from "@riskflow/contracts/materials";
 import { MaterialDocumentQueryV1Schema } from "@riskflow/contracts/engineering-workspace";
-import type { AuthorizationContextV1, SpatialScopeRefV1 } from "@riskflow/contracts/ports";
+import type { AuthorizationContextV2, SpatialScopeRefV1 } from "@riskflow/contracts/ports";
 
 import {
   PostgresMaterialCatalogReaderV1,
@@ -145,7 +145,7 @@ describe.sequential("资料领域真实规模基准", () => {
   let store: PostgresMaterialStoreV1;
   let ruleStore: PostgresProjectRuleStoreV1;
   let rootScopeRef: SpatialScopeRefV1;
-  let managerAuthorization: AuthorizationContextV1;
+  let managerAuthorization: AuthorizationContextV2;
   const recorder = createQueryRecorder();
   let authorizationCount = 0;
 
@@ -426,7 +426,8 @@ describe.sequential("资料领域真实规模基准", () => {
     fixture = await startMaterialMigrationFixture(67);
     // 既有 fixture 的历史登记：迁移后形成真实原件与两次解析成果。
     await seedLegacyMaterialSnapshot(fixture);
-    await fixture.migrateTo(74);
+    // 迁移到当前最新：成员修订角色已按单值角色模型落库，开通工程写入的是新角色名。
+    await fixture.migrateTo(76);
 
     benchPool = new Pool(fixture.postgres.app);
     benchDb = new Kysely<PostgresDatabase>({

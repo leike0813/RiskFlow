@@ -175,7 +175,7 @@ export const safeHttpErrorOf = (error: unknown): SafeHttpErrorV1 =>
 
 const stateForFailure = (error: unknown): QualityPageStateV1 =>
   error instanceof C09HttpError && FORBIDDEN_ERROR_CODES.includes(error.error.code)
-    ? { kind: "forbidden", requiredCapability: "projection.query" }
+    ? { kind: "forbidden", requiredActions: ["read-project-business-facts"] }
     : { kind: "error", error: safeHttpErrorOf(error) };
 
 /**
@@ -254,7 +254,7 @@ export const QualityPage = ({
 };
 
 /**
- * 替换 base 的 `/assessment` 贡献：客户端不做授权声明（requiredViewCapability 固定 null），
+ * 替换 base 的 `/assessment` 贡献：客户端不做授权声明（requiredViewActions 固定 null），
  * 由服务端按 `projection.query` 判定，页面把拒绝映射为 forbidden。
  * 这里的 render 是不经上下文注入时的独立入口；`App` 的 `routeContent` 会传入实时上下文。
  */
@@ -275,7 +275,7 @@ export const createQualityAssessmentRouteContribution = (input: {
     section: "assessment",
     regions: [{ key: "main", kind: "list" as const }],
     contextRequirement: "project",
-    requiredViewCapability: null,
+    requiredViewActions: null,
     render: (): ReactNode => (
       <QualityPage
         client={input.client}

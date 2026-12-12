@@ -15,8 +15,8 @@ import {
   type SessionResultV1,
 } from "./schema.js";
 import type {
-  AuthorizationContextV1,
-  ProjectAccessPresentationV1,
+  AuthorizationContextV2,
+  ProjectAccessPresentationV2,
   SourceVersionRefV1,
 } from "@riskflow/contracts/ports";
 import {
@@ -58,7 +58,7 @@ export class AccessServiceError extends Error {
 export interface LocalIdentityAccessV1 {
   filterVisibleSources?(input: {
     readonly branch?: "knowledge-modeling.hybrid-evidence" | "risk-assessment.read";
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly sourceVersionRefs: readonly SourceVersionRefV1[];
   }): Promise<readonly SourceVersionRefV1[]>;
   administerIdentity(command: IdentityAdministrationCommandV1): Promise<AccessCommandResultV1>;
@@ -84,7 +84,7 @@ export interface LocalIdentityAccessV1 {
  * 真实实现由 PostgresLocalIdentityAccess.projectAccessPresentation 单独返回。
  */
 export interface ProjectAccessPresentationPortV1 {
-  read(request: ProjectAccessPresentationRequestV1): Promise<ProjectAccessPresentationV1>;
+  read(request: ProjectAccessPresentationRequestV1): Promise<ProjectAccessPresentationV2>;
   list?(
     request: Omit<ProjectAccessPresentationRequestV1, "projectId"> & { readonly cursor?: string },
   ): Promise<import("@riskflow/contracts/ports").MemberProjectPageV1>;

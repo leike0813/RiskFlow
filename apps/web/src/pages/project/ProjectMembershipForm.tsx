@@ -31,7 +31,7 @@ export interface WorkspaceMembershipOptionV1 {
   readonly membershipRef: WorkspaceRefV1;
   readonly accountRef: WorkspaceRefV1;
   readonly displayName: string;
-  readonly roles: readonly string[];
+  readonly role: string;
   readonly spatialScopeRefs: readonly WorkspaceKindRefV1[];
   readonly status: string;
 }
@@ -40,7 +40,7 @@ export interface WorkspaceMembershipInputV1 {
   readonly membershipId: string;
   readonly accountId: string;
   readonly expectedVersion: WorkspaceRefV1;
-  readonly roles: readonly string[];
+  readonly role: string;
   readonly spatialScopeRefs: readonly WorkspaceKindRefV1[];
   readonly status: "active" | "removed";
 }
@@ -53,12 +53,9 @@ export interface ProjectMembershipFormPropsV1 {
   readonly onDraftChange?: () => void;
 }
 
-const PRESET_ROLE_OPTIONS = [
-  { value: "project-risk-manager", label: "工程风险负责人" },
-  { value: "reviewer", label: "复核人" },
-  { value: "field-responder", label: "现场处置人" },
-  { value: "business-viewer", label: "业务查看人" },
-  { value: "system-administrator", label: "系统管理员（预设角色）" },
+const PROJECT_ROLE_OPTIONS = [
+  { value: "project-administrator", label: "项目管理员" },
+  { value: "operator", label: "操作员" },
 ] as const;
 
 export interface WorkspaceDirectoryV1<T> {
@@ -204,7 +201,7 @@ export function ProjectMembershipForm({
   onDraftChange,
 }: ProjectMembershipFormPropsV1) {
   const [membershipId, setMembershipId] = useState("");
-  const [roles, setRoles] = useState<readonly string[]>([]);
+  const [role, setRole] = useState("");
   const [scopeRefs, setScopeRefs] = useState<readonly WorkspaceKindRefV1[]>([]);
   const [status, setStatus] = useState<"active" | "removed">("active");
   const [touched, setTouched] = useState(false);
@@ -221,7 +218,7 @@ export function ProjectMembershipForm({
 
   const issues: string[] = [];
   if (selected === undefined) issues.push("请选择要修改的现有工程成员");
-  if (selected !== undefined && roles.length === 0) issues.push("至少保留一个预设角色");
+  if (selected !== undefined && role === "") issues.push("请选择工程角色");
   if (selected !== undefined && scopeRefs.length === 0) issues.push("至少保留一个空间范围");
 
   const refLabel = (ref: WorkspaceKindRefV1 | WorkspaceScopeOptionV1): string => {
@@ -242,7 +239,7 @@ export function ProjectMembershipForm({
             );
             setMembershipId(event.target.value);
             // 保留该成员的真实角色与真实空间范围，不预填首空间。
-            setRoles(next?.roles ?? []);
+            setRole(next?.role ?? "");
             setScopeRefs(next?.spatialScopeRefs ?? []);
             setStatus(next?.status === "removed" ? "removed" : "active");
             setTouched(false);
@@ -261,28 +258,24 @@ export function ProjectMembershipForm({
         ) : null}
       </div>
       <div className="pjwf-field">
-        <label htmlFor="pjwf-roles">预设角色</label>
+        <label htmlFor="pjwf-role">工程角色</label>
         <select
-          id="pjwf-roles"
-          multiple
-          value={[...roles]}
-          aria-invalid={touched && roles.length === 0}
+          id="pjwf-role"
+          value={role}
+          aria-invalid={touched && role === ""}
           onChange={(event) => {
             markEdited();
-            setRoles(
-              Array.from(event.target.selectedOptions, (option) => option.value).slice(0, 4),
-            );
+            setRole(event.target.value);
           }}
         >
-          {PRESET_ROLE_OPTIONS.map((role) => (
-            <option key={role.value} value={role.value}>
-              {role.label}
+          <option value="">请选择工程角色</option>
+          {PROJECT_ROLE_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
             </option>
           ))}
         </select>
-        {touched && roles.length === 0 ? (
-          <span className="pjwf-field-error">至少保留一个预设角色</span>
-        ) : null}
+        {touched && role === "" ? <span className="pjwf-field-error">请选择工程角色</span> : null}
       </div>
       <div className="pjwf-field">
         <label htmlFor="pjwf-scopes">空间范围</label>
@@ -361,7 +354,7 @@ export function ProjectMembershipForm({
               entityId: selected.membershipRef.entityId,
               versionId: selected.membershipRef.versionId,
             },
-            roles,
+            role,
             spatialScopeRefs: scopeRefs,
             status,
           });

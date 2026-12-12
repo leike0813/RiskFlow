@@ -1,14 +1,15 @@
+import { type ActionV1 } from "@riskflow/contracts/vocabulary";
 import {
   ContractReferenceV1Schema,
   type AuthorizationContextRefV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ContentArtifactRefV1,
   type KnowledgeReleaseRefV1,
   type KnowledgeRevisionRefV1,
-  type ModuleCapabilityV1,
   type ContractReferenceV1,
   type ModuleErrorV1,
   type ProjectRevisionRefV1,
+  MODULE_BRANCH_ACTION_V1,
 } from "@riskflow/contracts/ports";
 import type { DomainEventV1 } from "@riskflow/contracts/events";
 
@@ -66,7 +67,7 @@ export interface SubmitAssessmentConfigurationRevisionV1 {
   readonly definitionType: AssessmentConfigurationDefinitionTypeV1;
   readonly candidateArtifactRef: ContentArtifactRefV1;
   /** C06-verified authorization context for the submit command. */
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
 }
 
 export interface AssessmentConfigurationRevisionAppendV1 {
@@ -79,7 +80,7 @@ export interface AssessmentConfigurationRevisionAppendV1 {
 export interface AssessmentConfigurationRevisionMetadataAssertionV1 {
   readonly projectId: string;
   readonly revisionRef: KnowledgeRevisionRefV1;
-  readonly authorization: AuthorizationContextV1;
+  readonly authorization: AuthorizationContextV2;
 }
 
 export interface PublishOrRollbackAssessmentConfigurationV1 {
@@ -131,8 +132,8 @@ export interface AssessmentConfigurationArtifactReadInputV1 {
   readonly requestId: string;
   readonly idempotencyKey: string;
   readonly requestedAt: string;
-  readonly requiredCapability: ModuleCapabilityV1;
-  readonly authorization: AuthorizationContextV1;
+  readonly requiredAction: ActionV1;
+  readonly authorization: AuthorizationContextV2;
 }
 
 const artifactFailure = (
@@ -221,7 +222,7 @@ export const readPreparedAssessmentConfiguration = async (
         actorId: input.actorId,
         requestedAt: input.requestedAt,
         purposeCode: ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1,
-        requiredCapability: input.requiredCapability,
+        requiredAction: input.requiredAction,
         authorization: input.authorization,
       }),
     )
@@ -311,7 +312,7 @@ export interface AssessmentConfigurationResolverPortsV1 {
     readonly requiredDefinitionTypes: readonly AssessmentConfigurationDefinitionTypeV1[];
     readonly requiredAt: string;
     readonly asOfRecordedAt: string;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   }): Promise<AssessmentConfigurationMemberResolutionV1>;
   appendConfigurationSet(
     context: TransactionContextV1,
@@ -319,7 +320,8 @@ export interface AssessmentConfigurationResolverPortsV1 {
   ): Promise<void>;
 }
 
-const REQUIRED_RESOLUTION_CAPABILITY_V1: ModuleCapabilityV1 = "knowledge-modeling.read";
+const REQUIRED_RESOLUTION_ACTIONS_V1 =
+  MODULE_BRANCH_ACTION_V1["knowledge-modeling.assessment-basis"];
 
 const sameVersionReference = (
   left: { entityId: string; versionId: string },
@@ -353,7 +355,11 @@ export class AssessmentConfigurationResolverV1 {
         "AUTHORIZATION_DENIED",
       );
     }
-    if (!request.authorization.grantedCapabilities.includes(REQUIRED_RESOLUTION_CAPABILITY_V1)) {
+    if (
+      !REQUIRED_RESOLUTION_ACTIONS_V1.every((action) =>
+        request.authorization.grantedActions.includes(action),
+      )
+    ) {
       failAssessmentConfiguration(
         "assessment-configuration-capability-required",
         ASSESSMENT_CONFIGURATION_SET_TARGET_REF_V1,
@@ -404,7 +410,7 @@ export class AssessmentConfigurationResolverV1 {
     }
     const documents: AssessmentConfigurationDocumentV1[] = [];
     const members: AssessmentConfigurationMemberV1[] = [];
-    const requiredCapability: ModuleCapabilityV1 = "knowledge-modeling.read";
+    const requiredAction: ActionV1 = REQUIRED_RESOLUTION_ACTIONS_V1[0];
     for (const member of ordered) {
       if (
         !sameVersionReference(member.configurationSetRef, head.configurationSetRef) ||
@@ -426,7 +432,7 @@ export class AssessmentConfigurationResolverV1 {
         requestId: `${valid.requestId}:${member.definitionType}`,
         idempotencyKey: `${valid.idempotencyKey}:${member.definitionType}`,
         requestedAt: valid.requestedAt,
-        requiredCapability,
+        requiredAction,
         authorization: valid.authorization,
       });
       if (prepared.contentDigest !== member.contentDigest) {

@@ -21,6 +21,14 @@ import {
 import { availabilityFromBusiness } from "../shared/actions";
 import "./RuleFactsReview.css";
 
+/** 复核决定分支声明的四个审批动作（review-audit.decide-review）。 */
+const RULE_FACT_REVISION_ACTIONS = [
+  "accept-identification-results",
+  "accept-or-revise-scoring",
+  "adopt-and-close-response",
+  "approve-calibration",
+] as const;
+
 const SOURCE_LABEL: Readonly<Record<RuleRuntimeFactSourceV1["kind"] | "human-statement", string>> =
   {
     "monitoring-sample": "监测实测",
@@ -297,10 +305,13 @@ function FactEvidence({
 export function RuleFactsReview({
   target,
   availability = "business-unavailable",
+  reasonCode,
   onRevised,
 }: {
   readonly target: RuleFactReviewTargetV1;
   readonly availability?: "allowed" | "denied" | "hidden" | "business-unavailable";
+  /** 服务端给出的业务不可用原因码；与无权态分开呈现。 */
+  readonly reasonCode?: string | undefined;
   readonly onRevised?: (
     candidateRef: ContentArtifactRefV1 | undefined,
     revisionRef?: ContentArtifactRefV1,
@@ -593,10 +604,11 @@ export function RuleFactsReview({
               <ConfirmButton<PreparedRuleFactRevisionV1>
                 label={`保存修订（${Object.keys(edits).length}项）`}
                 scope={scope}
-                requiredPermission={{ kind: "business", capability: "review-audit.decide" }}
+                requiredPermission={{ kind: "business", actions: RULE_FACT_REVISION_ACTIONS }}
                 availability={availabilityFromBusiness(
                   canSave ? availability : "business-unavailable",
-                  { kind: "business", capability: "review-audit.decide" },
+                  { kind: "business", actions: RULE_FACT_REVISION_ACTIONS },
+                  canSave ? reasonCode : undefined,
                 )}
                 intentRevision={JSON.stringify([key, edits, reason])}
                 createPlan={() => {

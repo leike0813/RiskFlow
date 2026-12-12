@@ -27,11 +27,12 @@ import {
   type HybridRetrievalResultPayloadV1,
 } from "@riskflow/core/retrieval";
 import {
-  AuthorizationContextV1Schema,
-  type AuthorizationContextV1,
+  AuthorizationContextV2Schema,
+  type AuthorizationContextV2,
   type KnowledgeQueryResultRefV1,
   type KnowledgeRetrievalReadQueryV1,
 } from "@riskflow/contracts/ports";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 
 import { createFilesystemArtifactStore } from "../../../src/artifacts/filesystem-artifact-store.js";
 import { PostgresArtifactRegistry } from "../../../src/artifacts/postgres-artifact-registry.js";
@@ -122,13 +123,13 @@ const startRetrievalReadFixture = async (): Promise<RetrievalReadTestFixture> =>
 
 /** C06 替身：按上下文引用回表，一引用一调用绑定与 C06 精确复验语义一致。 */
 const accessDouble = () => {
-  const contexts = new Map<string, AuthorizationContextV1>();
+  const contexts = new Map<string, AuthorizationContextV2>();
   const boundInvocations = new Map<string, string>();
-  const keyOf = (ref: AuthorizationContextV1["authorizationContextRef"]) =>
+  const keyOf = (ref: AuthorizationContextV2["authorizationContextRef"]) =>
     `${ref.reference.entityId}:${ref.reference.versionId}`;
   const access: LocalIdentityAccessV1 = {
     verify: async (request: {
-      authorizationContextRef: AuthorizationContextV1["authorizationContextRef"];
+      authorizationContextRef: AuthorizationContextV2["authorizationContextRef"];
       invocationId?: string;
     }) => {
       const key = keyOf(request.authorizationContextRef);
@@ -144,23 +145,25 @@ const accessDouble = () => {
   } as unknown as LocalIdentityAccessV1;
   return {
     access,
-    register: (context: AuthorizationContextV1) =>
+    register: (context: AuthorizationContextV2) =>
       contexts.set(keyOf(context.authorizationContextRef), context),
   };
 };
 
 const retrievalAuthorization = (
-  overrides: { readonly policyVersion?: string; readonly capabilities?: readonly string[] } = {},
-): AuthorizationContextV1 =>
-  AuthorizationContextV1Schema.parse({
-    schemaVersion: "1",
+  overrides: { readonly policyVersion?: string; readonly actions?: readonly ActionV1[] } = {},
+): AuthorizationContextV2 =>
+  AuthorizationContextV2Schema.parse({
+    schemaVersion: "2",
     authorizationContextRef: refOf(
       "authorization-context",
       `authorization-c32-retrieval-${overrides.policyVersion ?? "v1"}`,
     ),
     actorId: ACTOR_ID,
     projectId: PROJECT_ID,
-    grantedCapabilities: [...(overrides.capabilities ?? ["knowledge-modeling.retrieve"])],
+    grantedActions: [
+      ...(overrides.actions ?? ["start-identification", "read-project-business-facts"]),
+    ],
     spatialScopeRefs: [],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: plainRef("authorization-policy", overrides.policyVersion ?? "v1"),
@@ -174,7 +177,7 @@ const putArtifact = async (
     readonly artifactId: string;
     readonly purposeCode: string;
     readonly content: Uint8Array;
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
   },
 ): Promise<ArtifactRefV1> => {
   const result = await fixture.artifactStore.put(
@@ -186,7 +189,7 @@ const putArtifact = async (
       actorId: ACTOR_ID,
       issuedAt: TIMESTAMP,
       authorization: input.authorization,
-      requiredCapability: "knowledge-modeling.retrieve",
+      requiredAction: "start-identification",
       artifactId: input.artifactId,
       artifactKind: "content",
       purposeCode: input.purposeCode,
@@ -215,7 +218,7 @@ const hybridResultRef = (
   );
 
 const hybridPayload = (
-  authorization: AuthorizationContextV1,
+  authorization: AuthorizationContextV2,
   requestDigest: string,
 ): HybridRetrievalResultPayloadV1 =>
   HybridRetrievalResultPayloadV1Schema.parse({
@@ -283,7 +286,7 @@ const relationshipResultRef = (requestDigest: string): KnowledgeQueryResultRefV1
     requestDigest,
   );
 
-const relationshipPayload = (authorization: AuthorizationContextV1, requestDigest: string) =>
+const relationshipPayload = (authorization: AuthorizationContextV2, requestDigest: string) =>
   RelationshipContextPayloadV1Schema.parse({
     schemaVersion: "1",
     projectId: PROJECT_ID,
@@ -361,7 +364,7 @@ const relationshipPayload = (authorization: AuthorizationContextV1, requestDiges
 const registerRelationshipResult = async (
   fixture: RetrievalReadTestFixture,
   input: {
-    readonly authorization: AuthorizationContextV1;
+    readonly authorization: AuthorizationContextV2;
     readonly requestDigest: string;
   },
 ): Promise<KnowledgeQueryResultRefV1> => {
@@ -431,7 +434,7 @@ const registerRelationshipResult = async (
 const queryFor = (
   queryId: string,
   knowledgeQueryResultRef: KnowledgeQueryResultRefV1,
-  authorization: AuthorizationContextV1,
+  authorization: AuthorizationContextV2,
 ): KnowledgeRetrievalReadQueryV1 => ({
   queryId,
   projectId: authorization.projectId,
@@ -663,7 +666,7 @@ describe("C32 PostgreSQL knowledge retrieval read adapter", () => {
     // 未持检索能力：契约层即拒绝，适配器按授权失败收口。
     const noCapability = retrievalAuthorization({
       policyVersion: "v-no-capability",
-      capabilities: ["knowledge-modeling.read"],
+      actions: ["assemble-applicable-rule-set"],
     });
     register(noCapability);
     const deniedResult = await adapter.read(
@@ -675,7 +678,7 @@ describe("C32 PostgreSQL knowledge retrieval read adapter", () => {
     }
 
     // 跨工程：授权与查询工程不一致，同形失败且不披露是否存在。
-    const otherProject = AuthorizationContextV1Schema.parse({
+    const otherProject = AuthorizationContextV2Schema.parse({
       ...authorization,
       projectId: "project-c32-other",
     });

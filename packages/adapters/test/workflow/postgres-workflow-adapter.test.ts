@@ -16,8 +16,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { AccessServiceError, type LocalIdentityAccessV1 } from "@riskflow/core/access";
 import type { ArtifactStoreV1 } from "@riskflow/core/artifacts";
 import {
-  AuthorizationContextV1Schema,
-  type AuthorizationContextV1,
+  AuthorizationContextV2Schema,
+  type AuthorizationContextV2,
   type ContractReferenceV1,
   type ModuleBranchV1,
   type ResponseWorkflowBindingProofQueryV1,
@@ -109,16 +109,16 @@ const BINDING_FROZEN_REFS = [
   SPATIAL_SCOPE_REF,
 ] as const;
 
-const authorizationFor = (overrides: Record<string, unknown> = {}): AuthorizationContextV1 =>
-  AuthorizationContextV1Schema.parse({
-    schemaVersion: "1",
+const authorizationFor = (overrides: Record<string, unknown> = {}): AuthorizationContextV2 =>
+  AuthorizationContextV2Schema.parse({
+    schemaVersion: "2",
     authorizationContextRef: {
       kind: "authorization-context",
       reference: { entityId: "authorization-c30", versionId: "v1" },
     },
     actorId: ACTOR_ID,
     projectId: PROJECT_ID,
-    grantedCapabilities: ["workflow.start"],
+    grantedActions: ["start-assessment"],
     spatialScopeRefs: [SPATIAL_SCOPE_REF],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: { entityId: "authorization-policy", versionId: "v1" },
@@ -136,7 +136,7 @@ const createAccess = () => {
   let revoked = false;
   let redacted = false;
   /** 不同窄读按各自用途分支签发；替身按当前绑定的上下文原样回放。 */
-  let contextOverride: AuthorizationContextV1 | undefined;
+  let contextOverride: AuthorizationContextV2 | undefined;
   /**
    * 真实 C05 要求 `authorization_contexts.invocation_id` 与请求 id 逐项一致（一个上下文一个 id），
    * 因此这里可绑定唯一合法 id：复验用别的 id 一律拒绝，证明类调用必须先满足该约束。
@@ -159,11 +159,11 @@ const createAccess = () => {
             reference: { entityId: "access-diagnostic", versionId: "1" },
           },
           contextRefs: [],
-          requiredCapability: "workflow.start",
+          requiredActions: ["start-assessment"],
           authorizationPolicyRef: { entityId: "authorization-policy", versionId: "v1" },
         });
       }
-      const result = AuthorizationContextV1Schema.safeParse(contextOverride ?? AUTHORIZATION);
+      const result = AuthorizationContextV2Schema.safeParse(contextOverride ?? AUTHORIZATION);
       if (!result.success) throw new TypeError("invalid test authorization");
       return {
         redacted,
@@ -186,7 +186,7 @@ const createAccess = () => {
     bindInvocationId: (invocationId: string | undefined) => {
       boundInvocationId = invocationId;
     },
-    setAuthorization: (value: AuthorizationContextV1 | undefined) => {
+    setAuthorization: (value: AuthorizationContextV2 | undefined) => {
       contextOverride = value;
     },
   };
@@ -1750,7 +1750,9 @@ describe("C30 workflow registration adapter", () => {
   });
 
   describe("D-12 入口元数据窄读", () => {
-    const ENTRIES_AUTHORIZATION = authorizationFor({ grantedCapabilities: ["projection.query"] });
+    const ENTRIES_AUTHORIZATION = authorizationFor({
+      grantedActions: ["read-project-business-facts"],
+    });
     const currentRecord = {
       kind: "risk-assessment-record" as const,
       reference: { entityId: "assessment-entries-current", versionId: "1" },
@@ -2077,7 +2079,7 @@ describe("C30 workflow registration adapter", () => {
   });
 
   describe("D-04 运行投影窄读", () => {
-    const RUN_AUTHORIZATION = authorizationFor({ grantedCapabilities: ["projection.query"] });
+    const RUN_AUTHORIZATION = authorizationFor({ grantedActions: ["read-project-business-facts"] });
     const GRAPH_VERSION = { entityId: "risk-flow-graph", versionId: "graph-v1" };
     const childStages = (runId: string) =>
       ["A0", "A5", "A9"].map((stage) => ({
@@ -2581,7 +2583,9 @@ describe("C30 workflow registration adapter", () => {
   });
 
   describe("D-21 A0 入口快照窄读", () => {
-    const ENTRY_AUTHORIZATION = authorizationFor({ grantedCapabilities: ["projection.query"] });
+    const ENTRY_AUTHORIZATION = authorizationFor({
+      grantedActions: ["read-project-business-facts"],
+    });
     type EntryInputKind =
       | "assessment-preparation-snapshot"
       | "response-forecast-input-snapshot"
@@ -2724,7 +2728,7 @@ describe("C30 workflow registration adapter", () => {
           await fixture.adapter.registrationStore.readAssessmentEntrySnapshot(readInput(runId)),
         ).toEqual(entryCase.expected);
         const current = authorizationFor({
-          grantedCapabilities: ["projection.query"],
+          grantedActions: ["read-project-business-facts"],
           sourceAccessGrantRefs: [
             {
               kind: "source-access-grant",

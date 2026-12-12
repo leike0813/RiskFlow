@@ -102,10 +102,10 @@ const materialDecision = MaterialAccessDecisionV1Schema.parse({
   context: {
     ...testRequestBase.authorization,
     projectId: "riskflow-system",
-    grantedCapabilities: ["material-library.read"],
+    grantedActions: ["read-source-content-and-originals"],
   },
   ownerScope: { kind: "system" },
-  capability: "material-library.read",
+  action: "read-source-content-and-originals",
   materialIds: ["public-standard"],
 });
 
@@ -116,7 +116,7 @@ const materialEmbeddingRequest = () =>
     idempotencyKey: "material-embedding",
     projectId: materialDecision.context.projectId,
     authorization: materialDecision.context,
-    requiredCapability: "material-library.read",
+    requiredAction: "read-source-content-and-originals",
     materialAccessDecisions: [materialDecision],
     modelDeploymentRef: ollamaDeployment().deploymentRef,
     texts: ["公共资料"],
@@ -574,7 +574,7 @@ describe("network API model gateway", () => {
     });
   });
 
-  it("rejects material decisions from another actor or owner before fetch", async () => {
+  it("rejects material decisions from another actor before fetch", async () => {
     const fetcher = new ScriptedFetch();
     const store = new ArtifactStoreLatch();
     const gatewayInstance = gateway(fetcher, [ollamaDeployment()], store);
@@ -584,18 +584,44 @@ describe("network API model gateway", () => {
       ...decision,
       context: { ...decision.context, actorId: "another-actor" },
     };
-    const wrongOwner = {
-      ...decision,
-      context: { ...decision.context, projectId: "another-project" },
-      ownerScope: { kind: "project" as const, projectId: "another-project" },
-    };
 
-    for (const materialAccessDecisions of [[wrongActor], [wrongOwner]])
-      await expect(
-        gatewayInstance.embed({ ...request, materialAccessDecisions }),
-      ).rejects.toMatchObject({ code: "MODEL_INPUT_INVALID" });
+    await expect(
+      gatewayInstance.embed({ ...request, materialAccessDecisions: [wrongActor] }),
+    ).rejects.toMatchObject({ code: "MODEL_INPUT_INVALID" });
     expect(fetcher.calls).toHaveLength(0);
     expect(store.commands).toHaveLength(0);
+  });
+
+  it("leaves the material decision owner binding to the artifact registry", async () => {
+    // 资料访问决定与工程的归属由资料清单侧的 materialAccessRequirements 强制；
+    // 请求级只约束决定主体与请求主体一致，不再按动作无条件要求资料访问决定。
+    const protocol = await startOllamaProtocol();
+    try {
+      const store = new ArtifactStoreLatch();
+      const gatewayInstance = createNetworkApiModelGateway({
+        deployments: [{ ...ollamaDeployment(), baseUrl: protocol.baseUrl }],
+        artifactStore: store,
+        now: () => new Date("2030-01-01T00:00:01.000Z"),
+      });
+      const request = materialEmbeddingRequest();
+      const decision = request.materialAccessDecisions![0]!;
+      const wrongOwner = {
+        ...decision,
+        context: { ...decision.context, projectId: "another-project" },
+        ownerScope: { kind: "project" as const, projectId: "another-project" },
+      };
+
+      const result = await gatewayInstance.embed({
+        ...request,
+        materialAccessDecisions: [wrongOwner],
+      });
+
+      expect(result.vectors[0]).toHaveLength(2560);
+      expect(store.commands).toHaveLength(1);
+      expect(store.commands[0]).toMatchObject({ materialAccessDecisions: [wrongOwner] });
+    } finally {
+      await protocol.close();
+    }
   });
 
   it.each([

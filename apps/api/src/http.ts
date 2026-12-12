@@ -126,7 +126,7 @@ import {
   KnowledgeRetrievalReadQueryV1Schema,
   KnowledgeRetrievalReadResultV1Schema,
   KnowledgeRetrievalResultV1Schema,
-  MODULE_BRANCH_CAPABILITY_V1,
+  MODULE_BRANCH_ACTION_V1,
   ModuleErrorV1Schema,
   OpenWarningCommandV1Schema,
   OpenWarningResultV1Schema,
@@ -203,7 +203,6 @@ import {
   type KnowledgeRetrievalReadPortV1,
   type KnowledgeRetrievalReadQueryV1,
   type ModuleBranchV1,
-  type ModuleCapabilityV1,
   type OpenWarningCommandV1,
   type ProjectionExportRequestV1,
   type ProjectionPortV1,
@@ -236,7 +235,7 @@ import {
   type WarningResponseReadPortV1,
   type WarningResponseReadQueryV1,
   type RunSubscriptionRequestV1,
-  type AuthorizationContextV1,
+  type AuthorizationContextV2,
   type ProjectionSubscriptionResultV1,
   type SpatialScopeRefV1,
   type SourceAccessGrantRefV1,
@@ -244,12 +243,13 @@ import {
   type StartAgentTaskCommandV1,
   type StartWorkflowRunCommandV1,
   type TraceQueryV1,
-  ProjectAccessPresentationV1Schema,
+  ProjectAccessPresentationV2Schema,
   MemberProjectPageV1Schema,
   type WarningResponsePortV1,
   type WarningResponseRecordCommandV1,
   type WorkflowPortV1,
 } from "@riskflow/contracts/ports";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import {
   AccessErrorV1Schema,
   AccessServiceError,
@@ -612,7 +612,7 @@ export interface ApiPortsV1 {
       authorizeEvent: (scope: {
         readonly spatialScopeRefs: readonly SpatialScopeRefV1[];
         readonly sourceVersionRefs: readonly SourceVersionRefV1[];
-      }) => Promise<{ readonly queryId: string; readonly authorization: AuthorizationContextV1 }>,
+      }) => Promise<{ readonly queryId: string; readonly authorization: AuthorizationContextV2 }>,
     ): Promise<ProjectionSubscriptionResultV1>;
   };
   // C32 只读面四条独立注入位；未注入时对应七条查询分支不激活（C32 接线 D 案）。
@@ -695,7 +695,8 @@ export type HttpRouteEntryV1 = Readonly<{
   mode: "command" | "query";
   branch: ModuleBranchV1;
   domainKind: string;
-  requiredCapability: ModuleCapabilityV1;
+  /** 本路由声明的动作：调用者必须持有全部，缺一即拒绝。 */
+  requiredActions: readonly ActionV1[];
   portKey: ApiPortKeyV1;
   /** 除 `portKey` 外仍可激活该路由的窄端口；不改变同路径只注册一条 entry 的约束。 */
   activationPortKeys: readonly ApiPortKeyV1[];
@@ -727,7 +728,7 @@ const route = (definition: RouteDefinitionV1): HttpRouteEntryV1 =>
     ...definition,
     method: "POST" as const,
     path: `/api/v1/projects/:projectId/${definition.mode === "command" ? "commands" : "queries"}/${definition.branch}`,
-    requiredCapability: MODULE_BRANCH_CAPABILITY_V1[definition.branch],
+    requiredActions: MODULE_BRANCH_ACTION_V1[definition.branch],
     activationPortKeys: [definition.portKey, ...definition.activationPortKeys],
     requestSchema:
       definition.transportPayloadSchema === undefined
@@ -2026,6 +2027,11 @@ export type HttpSystemRouteEntryV1 = Readonly<{
   method: "POST" | "GET";
   path: string;
   kind: HttpSessionRouteKindV1 | HttpSystemRouteKindV1 | "sse" | "source-original";
+  /**
+   * 本路由声明的动作（对照表 §2.11／§2.12）：调用者必须持有全部，缺一即拒绝；
+   * 骨架入口（认证、入口与文档）声明空数组，判权只校验会话。
+   */
+  requiredActions: readonly ActionV1[];
   requestSchema?: ZodType;
   resultSchema?: ZodType;
   requiresSession: boolean;
@@ -2037,11 +2043,16 @@ export type HttpSystemRouteEntryV1 = Readonly<{
   operationId?: string;
 }>;
 
+/** 系统路由条目：按共享条目类型校验字面量，含声明的动作。 */
+const systemRouteEntry = (entry: HttpSystemRouteEntryV1): HttpSystemRouteEntryV1 =>
+  Object.freeze(entry);
+
 export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = Object.freeze([
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/projects/:projectId/rule-compilation",
     kind: "rule-compilation-command" as const,
+    requiredActions: ["submit-rule-and-knowledge-revision"],
     operationId: "rule-compilation.execute",
     requestSchema: RuleCompilationCommandV1Schema,
     resultSchema: RuleCompilationCommandResultV1Schema,
@@ -2049,10 +2060,11 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["ruleCompilation"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "GET" as const,
     path: "/api/v1/projects/:projectId/rule-compilation",
     kind: "rule-compilation-query" as const,
+    requiredActions: ["read-project-business-facts"],
     operationId: "rule-compilation.read",
     requestSchema: RuleCompilationQueryV1Schema,
     resultSchema: RuleCompilationResultV1Schema,
@@ -2060,10 +2072,11 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["ruleCompilation"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/material-library/source-imports",
     kind: "material-import-command" as const,
+    requiredActions: ["manage-system"],
     operationId: "material-imports.execute",
     requestSchema: MaterialImportCommandV1Schema,
     resultSchema: MaterialImportResultV1Schema,
@@ -2071,10 +2084,11 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["materialImports"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "GET" as const,
     path: "/api/v1/material-library/source-imports",
     kind: "material-import-query" as const,
+    requiredActions: ["manage-system"],
     operationId: "material-imports.read",
     requestSchema: MaterialImportQueryV1Schema,
     resultSchema: MaterialImportResultV1Schema,
@@ -2082,10 +2096,11 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["materialImports"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "GET" as const,
     path: "/api/v1/projects/:projectId/material-adoptions",
     kind: "material-adoption-query" as const,
+    requiredActions: ["read-project-business-facts"],
     operationId: "material-adoptions.read",
     requestSchema: ProjectMaterialAdoptionQueryV1Schema,
     resultSchema: ProjectMaterialAdoptionResultV1Schema,
@@ -2093,10 +2108,11 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["materialAdoptionRead"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "GET" as const,
     path: "/api/v1/material-library/materials/:id/originals/:versionId",
     kind: "material-document-query" as const,
+    requiredActions: ["read-source-content-and-originals"],
     operationId: "material-library.document",
     requestSchema: MaterialDocumentQueryV1Schema,
     resultSchema: MaterialDocumentResultV1Schema,
@@ -2104,10 +2120,11 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["materialDocuments"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/material-library/commands",
     kind: "material-library-command" as const,
+    requiredActions: ["manage-system"],
     operationId: "material-library.execute",
     requestSchema: MaterialCommandV1Schema,
     resultSchema: AtomicCommitReceiptV1Schema,
@@ -2115,10 +2132,11 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["materialCommands"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/projects/:projectId/monitoring-deliveries",
     kind: "monitoring-delivery-command" as const,
+    requiredActions: ["register-source-and-monitoring"],
     operationId: "monitoring-deliveries.submit",
     requestSchema: MonitoringDeliveryCommandV1Schema,
     resultSchema: MonitoringDeliveryReceiptV1Schema,
@@ -2126,20 +2144,22 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["monitoringDeliveries"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "GET" as const,
     path: "/api/v1/projects/:projectId/monitoring-deliveries/:deliveryId",
     kind: "monitoring-delivery-query" as const,
+    requiredActions: ["read-project-business-facts"],
     operationId: "monitoring-deliveries.read",
     resultSchema: MonitoringDeliveryReceiptV1Schema,
     requiresSession: true,
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["monitoringDeliveries"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "GET" as const,
     path: "/api/v1/material-library/materials",
     kind: "material-catalog-query" as const,
+    requiredActions: ["read-source-content-and-originals"],
     operationId: "material-library.read",
     requestSchema: MaterialCatalogQueryV1Schema,
     resultSchema: MaterialCatalogPageV1Schema,
@@ -2147,10 +2167,11 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["materialCatalog"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/projects/:projectId/material-adoptions",
     kind: "material-adoption-command" as const,
+    requiredActions: ["assemble-applicable-rule-set"],
     operationId: "material-adoptions.execute",
     requestSchema: ProjectMaterialAdoptionCommandV1Schema,
     resultSchema: AtomicCommitReceiptV1Schema,
@@ -2158,10 +2179,11 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["materialAdoptions"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/projects/:projectId/rule-facts/queries",
     kind: "rule-fact-query" as const,
+    requiredActions: ["read-project-business-facts"],
     operationId: "rule-facts.read",
     requestSchema: RuleFactReviewQueryV1Schema,
     resultSchema: z.strictObject({
@@ -2172,10 +2194,11 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["ruleFactReview"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/projects/:projectId/rule-facts/revisions",
     kind: "rule-fact-revision" as const,
+    requiredActions: ["supplement-site-facts-and-corrections"],
     operationId: "rule-facts.revise",
     requestSchema: RuleFactRevisionCommandV1Schema,
     resultSchema: z.strictObject({
@@ -2186,10 +2209,11 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["ruleFactReview"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/projects/:projectId/monitoring-workspace/queries",
     kind: "monitoring-workspace-query" as const,
+    requiredActions: ["read-project-business-facts"],
     operationId: "monitoring-workspace.read",
     requestSchema: MonitoringWorkspaceQueryV1Schema,
     resultSchema: MonitoringWorkspaceResultV1Schema,
@@ -2197,10 +2221,14 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["monitoringWorkspace"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/projects/:projectId/monitoring-workspace/commands",
     kind: "monitoring-workspace-command" as const,
+    requiredActions: [
+      "register-source-and-monitoring",
+      "freeze-identification-and-assessment-input",
+    ],
     operationId: "monitoring-workspace.execute",
     requestSchema: MonitoringWorkspaceCommandV1Schema,
     resultSchema: MonitoringWorkspaceResultV1Schema,
@@ -2208,10 +2236,11 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["monitoringWorkspace"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/projects/:projectId/source-processing/queries",
     kind: "source-processing-read" as const,
+    requiredActions: ["read-project-business-facts"],
     operationId: "engineering-data.source-processing-read",
     requestSchema: SourceProcessingQueryV1Schema,
     resultSchema: SourceProcessingReadResultV1Schema,
@@ -2219,10 +2248,11 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["sourceProcessing"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/projects/:projectId/source-processing/commands",
     kind: "source-processing-command" as const,
+    requiredActions: ["register-source-and-monitoring"],
     operationId: "engineering-data.source-processing-command",
     requestSchema: SourceProcessingCommandV1Schema,
     resultSchema: SourceProcessingCommandResultV1Schema,
@@ -2230,91 +2260,101 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["sourceProcessing"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "GET" as const,
     path: "/api/v1/projects/:projectId/sources/:sourceId/versions/:versionId/original",
     kind: "source-original" as const,
+    requiredActions: ["read-source-content-and-originals"],
     requiresSession: true,
     mediaType: "application/octet-stream" as const,
     activationPortKeys: ["sourceOriginal"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/session/login",
     kind: "login" as const,
+    requiredActions: [],
     requestSchema: SessionLoginRequestV1Schema,
     resultSchema: SessionMetadataV1Schema,
     requiresSession: false,
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/session/change-password",
     kind: "change-password" as const,
+    requiredActions: [],
     requestSchema: SessionChangePasswordRequestV1Schema,
     resultSchema: SessionMetadataV1Schema,
     requiresSession: true,
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/session/logout",
     kind: "logout" as const,
+    requiredActions: [],
     requestSchema: SessionLogoutRequestV1Schema,
     requiresSession: true,
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
   }),
   // 自省走安全 Cookie：没有请求体、不接受客户端会话身份，缺 Cookie 时按匿名结果处理。
-  Object.freeze({
+  systemRouteEntry({
     method: "GET" as const,
     path: "/api/v1/session",
     kind: "introspect" as const,
+    requiredActions: [],
     resultSchema: SessionMetadataV1Schema,
     requiresSession: false,
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "GET" as const,
     path: "/api/v1/projects/:projectId/runs/:runId/events",
     kind: "sse" as const,
+    requiredActions: ["read-project-business-facts"],
     requiresSession: true,
     mediaType: HTTP_SSE_MEDIA_TYPE_V1,
   }),
   // C35 独立系统面四条固定路径（design D-12）：请求体只有身份与调用标识，
   // 会话 token 一律从唯一 Cookie 取得，客户端不得提交授权引用或连接凭证。
-  Object.freeze({
+  systemRouteEntry({
     method: "GET" as const,
     path: "/api/v1/administration",
     kind: "administration-identity" as const,
+    requiredActions: ["manage-system"],
     resultSchema: SystemAdministrationReadResultV1Schema,
     requiresSession: true,
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["systemAdministration"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/administration/queries",
     kind: "administration-queries" as const,
+    requiredActions: ["manage-system"],
     requestSchema: SystemAdministrationQueryRequestV1Schema,
     resultSchema: SystemAdministrationReadResultV1Schema,
     requiresSession: true,
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["systemAdministration"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/administration/commands",
     kind: "administration-commands" as const,
+    requiredActions: ["manage-system"],
     requestSchema: SystemAdministrationCommandRequestV1Schema,
     resultSchema: SystemAdministrationExecuteResultV1Schema,
     requiresSession: true,
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["systemAdministration"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/operations/queries",
     kind: "operations-queries" as const,
+    requiredActions: ["manage-system"],
     requestSchema: SystemOperationsQueryRequestV1Schema,
     resultSchema: SystemOperationsQueryResultEnvelopeV1Schema,
     requiresSession: true,
@@ -2322,20 +2362,22 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     activationPortKeys: ["systemAdministration", "systemOperationsRead"] as const,
   }),
   // CH-2 独立入口能力读面（design D-07）：只有路径上的工程，没有 body/query 参数；
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/operations/workflows/queries",
     kind: "workflow-management-query" as const,
+    requiredActions: ["manage-system"],
     requestSchema: WorkflowManagementQueryV1Schema,
     resultSchema: WorkflowManagementQueryResultV1Schema,
     requiresSession: true,
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["systemAdministration", "workflowManagement"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/operations/workflows/commands",
     kind: "workflow-management-command" as const,
+    requiredActions: ["manage-system"],
     requestSchema: WorkflowManagementCommandV1Schema,
     resultSchema: WorkflowManagementCommandResultV1Schema,
     requiresSession: true,
@@ -2343,38 +2385,42 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     activationPortKeys: ["systemAdministration", "workflowManagement"] as const,
   }),
   // 未注入真实 port 时该路由与对应 OpenAPI 操作都不注册。
-  Object.freeze({
+  systemRouteEntry({
     method: "GET" as const,
     path: "/api/v1/projects/:projectId/access",
     kind: "project-access" as const,
-    resultSchema: ProjectAccessPresentationV1Schema,
+    requiredActions: [],
+    resultSchema: ProjectAccessPresentationV2Schema,
     requiresSession: true,
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["projectAccessPresentation"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "GET" as const,
     path: "/api/v1/session/projects",
     kind: "member-projects" as const,
+    requiredActions: [],
     resultSchema: MemberProjectPageV1Schema,
     requiresSession: true,
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["projectAccessPresentation"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "GET" as const,
     path: "/api/v1/openapi.json",
     kind: "openapi" as const,
+    requiredActions: [],
     requiresSession: false,
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
   }),
   // 工程工作区四条专用路径（design D-05）：请求体只有业务载荷与调用标识，
   // 会话 token 与工程标识一律由服务端从 Cookie 与路径注入；不占用 ModuleBranch，
   // 也不进入任何 branch 对应的强制操作注册表。
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/projects/:projectId/engineering-workspace/commands",
     kind: "engineering-workspace-commands" as const,
+    requiredActions: ["manage-project"],
     operationId: "engineering-workspace.revise",
     requestSchema: EngineeringWorkspaceCommandRequestV1Schema,
     resultSchema: ContextSourceResultV1Schema,
@@ -2382,10 +2428,11 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["engineeringWorkspace"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/projects/:projectId/source-files",
     kind: "source-file-upload" as const,
+    requiredActions: ["register-source-and-monitoring"],
     operationId: "engineering-data.upload-source-file",
     requestSchema: SourceFileUploadRequestV1Schema,
     resultSchema: SourceFileUploadResultV1Schema,
@@ -2393,10 +2440,11 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["sourceFileUpload"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/projects/:projectId/source-ingestion/commands",
     kind: "source-ingestion-command" as const,
+    requiredActions: ["register-source-and-monitoring"],
     operationId: "engineering-data.source-ingestion",
     requestSchema: SourceIngestionCommandV1Schema,
     resultSchema: SourceIngestionResultV1Schema,
@@ -2404,10 +2452,11 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["sourceIngestion"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/projects/:projectId/source-ingestion/queries",
     kind: "source-ingestion-query" as const,
+    requiredActions: ["read-project-business-facts"],
     operationId: "engineering-data.source-ingestion-read",
     requestSchema: SourceIngestionQueryV1Schema,
     resultSchema: SourceIngestionResultV1Schema,
@@ -2415,10 +2464,11 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["sourceIngestion"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/projects/:projectId/source-imports/commands",
     kind: "source-import-command" as const,
+    requiredActions: ["register-source-and-monitoring"],
     operationId: "engineering-data.source-import",
     requestSchema: SourceImportCommandV1Schema,
     resultSchema: SourceImportResultV1Schema,
@@ -2426,10 +2476,11 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["sourceImports"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/projects/:projectId/source-imports/queries",
     kind: "source-import-query" as const,
+    requiredActions: ["read-project-business-facts"],
     operationId: "engineering-data.source-import-read",
     requestSchema: SourceImportQueryV1Schema,
     resultSchema: SourceImportResultV1Schema,
@@ -2437,10 +2488,11 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["sourceImports"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/projects/:projectId/source-documents/queries",
     kind: "source-document-query" as const,
+    requiredActions: ["read-source-content-and-originals"],
     operationId: "engineering-data.source-document-read",
     requestSchema: SourceDocumentQueryV1Schema,
     resultSchema: SourceDocumentResultV1Schema,
@@ -2448,10 +2500,11 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["sourceDocuments"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/projects/:projectId/engineering-workspace/queries",
     kind: "engineering-workspace-queries" as const,
+    requiredActions: ["read-project-business-facts"],
     operationId: "engineering-workspace.read",
     requestSchema: EngineeringWorkspaceReadRequestV1Schema,
     resultSchema: EngineeringWorkspaceReadResultV1Schema,
@@ -2459,10 +2512,11 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["engineeringWorkspace"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/projects/:projectId/access/queries",
     kind: "project-workspace-access-queries" as const,
+    requiredActions: ["manage-project"],
     operationId: "project-workspace-access.read",
     requestSchema: ProjectWorkspaceAccessReadPayloadV1Schema,
     resultSchema: ProjectWorkspaceAccessReadResultV1Schema,
@@ -2470,10 +2524,11 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["projectWorkspaceAccess"] as const,
   }),
-  Object.freeze({
+  systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/projects/:projectId/access/commands",
     kind: "project-workspace-access-commands" as const,
+    requiredActions: ["manage-project"],
     operationId: "project-workspace-access.execute",
     requestSchema: ProjectWorkspaceAccessCommandRequestV1Schema,
     resultSchema: ProjectWorkspaceAccessExecuteResultV1Schema,

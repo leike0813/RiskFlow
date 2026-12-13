@@ -1,19 +1,17 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { clientError } from "../api/client";
 import { Card } from "../components/Card";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { PageStateView } from "../components/PageStateView";
-import { SectionTabs } from "../components/SectionTabs";
 import { TechnicalDetails } from "../components/TechnicalDetails";
-import { usePageQuery, useProjectPath } from "../api/engineering";
+import { useCurrentUnit, usePageQuery, useProjectPath } from "../api/engineering";
+import { pages } from "../app/pageAddressTable";
 import { listIdentificationRuns, type IdentificationRunListPageView } from "../api/operations";
-import {
-  IDENTIFICATION_ROUTE_TITLES,
-  identificationTabs,
-  RUN_STATUS_LABEL,
-  RunStatusTag,
-  STAGE_LABEL,
-} from "./identificationShared";
+import { RUN_STATUS_LABEL, RunStatusTag, STAGE_LABEL } from "./identificationShared";
+import { UnitIdentificationControls } from "./identification/UnitIdentificationControls";
+import { SubjectSelector } from "./AssociationGraphPage";
+import ScopedIdentificationPage from "./identification/ScopedIdentificationPage";
 import "./IdentificationRunsPage.css";
 
 /** 运行状态筛选项：取值来自既有状态词表，不自造枚举。 */
@@ -23,15 +21,6 @@ const statusOptions = [
 ];
 
 /** 批次条目到范围化识别读面的入口：既有识别任务地址保持不变。 */
-function ScopedReadingEntry() {
-  const projectPath = useProjectPath();
-  return (
-    <Link to={projectPath("/identification/records")} className="runs-scoped-entry">
-      在风险记录中查看
-    </Link>
-  );
-}
-
 const columns: DataTableColumn[] = [
   {
     key: "task",
@@ -45,7 +34,6 @@ const columns: DataTableColumn[] = [
           <span className="runs-dim">
             {(row.startedAt as string).slice(0, 16).replace("T", " ")}
           </span>
-          <ScopedReadingEntry />
         </span>
       );
     },
@@ -78,41 +66,72 @@ const columns: DataTableColumn[] = [
 ];
 
 export default function IdentificationRunsPage() {
+  const [search] = useSearchParams();
+  return search.get("tab") === "trace" ? <SubjectSelector /> : <Runs />;
+}
+function Runs() {
   const navigate = useNavigate();
   const projectPath = useProjectPath();
-  const [cursor, setCursor] = useState<string | undefined>(undefined);
+  const currentUnit = useCurrentUnit();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const allScopes = searchParams.get("allScopes") === "1";
+  const [paging, setPaging] = useState<{ readonly key: string; readonly cursor?: string }>({
+    key: "",
+  });
   const [status, setStatus] = useState("");
+  const unitFilter = JSON.stringify(currentUnit);
+  const pagingKey = JSON.stringify([status, allScopes, unitFilter]);
+  const cursor = paging.key === pagingKey ? paging.cursor : undefined;
 
   const { state, retry } = usePageQuery<IdentificationRunListPageView>(
     (projectId, signal) =>
-      listIdentificationRuns(
-        projectId,
-        {
-          ...(cursor === undefined ? {} : { cursor }),
-          ...(status === "" ? {} : { status }),
-        },
-        signal,
-      ),
-    [cursor, status],
+      !allScopes && currentUnit === undefined
+        ? Promise.reject(clientError("CONTRACT_INVALID"))
+        : listIdentificationRuns(
+            projectId,
+            {
+              ...(cursor === undefined ? {} : { cursor }),
+              ...(status === "" ? {} : { status }),
+              ...(allScopes ? {} : { unit: currentUnit }),
+            },
+            signal,
+          ),
+    [cursor, status, allScopes, unitFilter],
   );
 
   // 筛选变化回到首屏：旧游标指向的页属于旧筛选范围，继续沿用会读出越界条目。
-  const resetPaging = () => setCursor(undefined);
+  const resetPaging = () => setPaging({ key: pagingKey });
 
   return (
     <>
       <div className="page">
         <header className="page-header">
           <div>
-            <h1 className="page-title">{IDENTIFICATION_ROUTE_TITLES["/identification"]}</h1>
+            <h1 className="page-title">{pages.S3.title}</h1>
             <p className="page-subtitle">按启动时间倒序查看当前工程的风险识别任务</p>
           </div>
         </header>
-        <SectionTabs items={identificationTabs} />
+        <label className="identification-all-scopes">
+          <input
+            type="checkbox"
+            checked={allScopes}
+            onChange={(event) => {
+              const next = new URLSearchParams(searchParams);
+              if (event.target.checked) next.set("allScopes", "1");
+              else next.delete("allScopes");
+              setSearchParams(next, { replace: true });
+            }}
+          />
+          查看全部范围（只读）
+        </label>
+        <UnitIdentificationControls
+          key={JSON.stringify([unitFilter, allScopes])}
+          allScopes={allScopes}
+        />
 
         <PageStateView
           state={state}
-          title={IDENTIFICATION_ROUTE_TITLES["/identification"]}
+          title={pages.S3.title}
           emptyMessage="当前工程暂无识别任务"
           onRetry={retry}
         >
@@ -126,7 +145,6 @@ export default function IdentificationRunsPage() {
                     value={status}
                     onChange={(e) => {
                       setStatus(e.target.value);
-                      resetPaging();
                     }}
                     aria-label="按状态筛选"
                   >
@@ -149,11 +167,11 @@ export default function IdentificationRunsPage() {
                   onRowClick={(row) =>
                     navigate(
                       projectPath(
-                        `/identification/runs/${encodeURIComponent(
+                        `${pages.S3.path}/runs/${encodeURIComponent(
                           (row.runRef as { reference: { entityId: string } }).reference.entityId,
                         )}?version=${encodeURIComponent(
                           (row.runRef as { reference: { versionId: string } }).reference.versionId,
-                        )}`,
+                        )}${allScopes ? "&allScopes=1" : ""}`,
                       ),
                     )
                   }
@@ -174,7 +192,7 @@ export default function IdentificationRunsPage() {
                   disabled={page.nextCursor === undefined}
                   onClick={() => {
                     if (page.nextCursor === undefined) return;
-                    setCursor(page.nextCursor);
+                    setPaging({ key: pagingKey, cursor: page.nextCursor });
                   }}
                 >
                   下一页
@@ -198,6 +216,7 @@ export default function IdentificationRunsPage() {
           )}
         </PageStateView>
       </div>
+      <ScopedIdentificationPage />
     </>
   );
 }

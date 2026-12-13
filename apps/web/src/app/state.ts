@@ -20,8 +20,7 @@ export type WebContextV1 = Readonly<{
   revision: number;
   projectId: string | null;
   spatialScopeRef: SpatialScopeRefV1 | null;
-  processNodeId: string | null;
-  engineeringProcessRef?: EngineeringProcessRefV1;
+  engineeringProcessRef?: EngineeringProcessRefV1 | undefined;
 }>;
 
 export type PageLoadStateV1<T> =
@@ -39,7 +38,7 @@ export const INITIAL_WEB_CONTEXT_V1: WebContextV1 = Object.freeze({
   revision: 0,
   projectId: null,
   spatialScopeRef: null,
-  processNodeId: null,
+  engineeringProcessRef: undefined,
 });
 
 export const WEB_PAGE_STATE_VALUES = [
@@ -56,7 +55,10 @@ export type WebPageStateKindV1 = (typeof WEB_PAGE_STATE_VALUES)[number];
 export type WebContextActionV1 =
   | Readonly<{ type: "project-selected"; projectId: string | null }>
   | Readonly<{ type: "spatial-scope-selected"; spatialScopeRef: SpatialScopeRefV1 | null }>
-  | Readonly<{ type: "process-node-selected"; processNodeId: string | null }>
+  | Readonly<{
+      type: "engineering-process-selected";
+      engineeringProcessRef: EngineeringProcessRefV1 | null;
+    }>
   | Readonly<{ type: "replace"; context: WebContextV1 }>
   | Readonly<{ type: "clear" }>;
 
@@ -100,7 +102,6 @@ const sameSpatialScope = (
 
 const sameContext = (left: WebContextV1, right: WebContextV1): boolean =>
   left.projectId === right.projectId &&
-  left.processNodeId === right.processNodeId &&
   left.engineeringProcessRef?.reference.entityId ===
     right.engineeringProcessRef?.reference.entityId &&
   left.engineeringProcessRef?.reference.versionId ===
@@ -129,12 +130,11 @@ export const reduceWebContext = (
     return changed(current, {
       projectId: null,
       spatialScopeRef: null,
-      processNodeId: null,
+      engineeringProcessRef: undefined,
     });
   if (action.type === "replace") {
     const projectId = action.context.projectId;
     const spatialScopeRef = action.context.spatialScopeRef;
-    const processNodeId = action.context.processNodeId;
     const process = EngineeringProcessRefV1Schema.optional().safeParse(
       action.context.engineeringProcessRef,
     );
@@ -142,12 +142,9 @@ export const reduceWebContext = (
     if (projectId !== null && !nonEmpty(projectId)) return current;
     if (spatialScopeRef !== null && !validSpatialScopeRef(spatialScopeRef)) return current;
     if (spatialScopeRef !== null && projectId === null) return current;
-    if (processNodeId !== null && !nonEmpty(processNodeId)) return current;
-    if (processNodeId !== null && projectId === null) return current;
     return changed(current, {
       projectId: projectId?.trim() ?? null,
       spatialScopeRef: spatialScopeRef === null ? null : freezeSpatialScopeRef(spatialScopeRef),
-      processNodeId: processNodeId?.trim() ?? null,
       ...(process.data ? { engineeringProcessRef: process.data } : {}),
     });
   }
@@ -157,7 +154,7 @@ export const reduceWebContext = (
     return changed(current, {
       projectId,
       spatialScopeRef: null,
-      processNodeId: null,
+      engineeringProcessRef: undefined,
     });
   }
   if (action.type === "spatial-scope-selected") {
@@ -168,16 +165,20 @@ export const reduceWebContext = (
       projectId: current.projectId,
       spatialScopeRef:
         action.spatialScopeRef === null ? null : freezeSpatialScopeRef(action.spatialScopeRef),
-      processNodeId: null,
+      engineeringProcessRef: undefined,
     });
   }
   if (current.projectId === null) return current;
-  const processNodeId = action.processNodeId?.trim() ?? null;
-  if (processNodeId !== null && !nonEmpty(processNodeId)) return current;
+  if (action.type !== "engineering-process-selected") return current;
+  const process =
+    action.engineeringProcessRef === null
+      ? { success: true as const, data: undefined }
+      : EngineeringProcessRefV1Schema.safeParse(action.engineeringProcessRef);
+  if (!process.success || (process.data && current.spatialScopeRef === null)) return current;
   return changed(current, {
     projectId: current.projectId,
     spatialScopeRef: current.spatialScopeRef,
-    processNodeId,
+    ...(process.data ? { engineeringProcessRef: process.data } : {}),
   });
 };
 
@@ -188,7 +189,7 @@ export type FrozenRunContextV1 = Readonly<{
   revision: number;
   projectId: string;
   spatialScopeRef: SpatialScopeRefV1 | null;
-  processNodeId: string | null;
+  engineeringProcessRef?: EngineeringProcessRefV1 | undefined;
 }>;
 
 export const freezeRunContext = (context: WebContextV1): FrozenRunContextV1 => {
@@ -197,7 +198,6 @@ export const freezeRunContext = (context: WebContextV1): FrozenRunContextV1 => {
     !nonEmpty(context.projectId) ||
     !Number.isSafeInteger(context.revision) ||
     context.revision < 0 ||
-    (context.processNodeId !== null && !nonEmpty(context.processNodeId)) ||
     (context.spatialScopeRef !== null && !validSpatialScopeRef(context.spatialScopeRef))
   )
     throw new Error("invalid running context");
@@ -206,7 +206,9 @@ export const freezeRunContext = (context: WebContextV1): FrozenRunContextV1 => {
     projectId: context.projectId.trim(),
     spatialScopeRef:
       context.spatialScopeRef === null ? null : freezeSpatialScopeRef(context.spatialScopeRef),
-    processNodeId: context.processNodeId?.trim() ?? null,
+    ...(context.engineeringProcessRef === undefined
+      ? {}
+      : { engineeringProcessRef: context.engineeringProcessRef }),
   });
 };
 
@@ -217,7 +219,10 @@ export const contextMatchesFrozenRun = (
   context.revision === frozen.revision &&
   context.projectId === frozen.projectId &&
   sameSpatialScope(context.spatialScopeRef, frozen.spatialScopeRef) &&
-  context.processNodeId === frozen.processNodeId;
+  context.engineeringProcessRef?.reference.entityId ===
+    frozen.engineeringProcessRef?.reference.entityId &&
+  context.engineeringProcessRef?.reference.versionId ===
+    frozen.engineeringProcessRef?.reference.versionId;
 
 export type RequestRevisionTokenV1 = Readonly<{
   requestId: number;

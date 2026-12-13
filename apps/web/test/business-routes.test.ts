@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BUSINESS_ROUTE_REGISTRY_V1, BUSINESS_ROUTE_PATHS_V1 } from "../src/app/business-routes.js";
-import {
-  createWebRouteRegistry,
-  resolveWebRoute,
-  WEB_LEGACY_PATH_ALIASES_V1,
-} from "../src/app/routes.js";
+import { createWebRouteRegistry, resolveWebRoute } from "../src/app/routes.js";
 import { WEB_NAV_ENTRIES_V1 } from "../src/shell/navigation.js";
 import {
   readEntryParam,
@@ -16,7 +12,7 @@ import {
 describe("C37 生产路由注册表", () => {
   it("公共资料中心独立于工程上下文", () => {
     expect(
-      resolveWebRoute("/materials?category=standard", BUSINESS_ROUTE_REGISTRY_V1),
+      resolveWebRoute("/ops/materials?category=standard", BUSINESS_ROUTE_REGISTRY_V1),
     ).toMatchObject({
       kind: "matched",
       route: {
@@ -34,14 +30,13 @@ describe("C37 生产路由注册表", () => {
     }
   });
 
-  it("已交付的导航条目指向已登记根路由，Agent 与系统管理不占导航", () => {
+  it("导航指向规范页面，系统管理独立于工程", () => {
     for (const entry of WEB_NAV_ENTRIES_V1) {
-      const resolution = resolveWebRoute(entry.path, BUSINESS_ROUTE_REGISTRY_V1);
-      if (!entry.available) {
-        // 未交付承载不注册路径：直接打开该地址得到统一未找到。
-        expect(resolution.kind, `${entry.path} 未交付时不得注册路径`).toBe("not-found");
-        continue;
-      }
+      if (entry.id === "quality") continue;
+      const resolution = resolveWebRoute(
+        entry.path.replace(/:[^/]+/g, "r1"),
+        BUSINESS_ROUTE_REGISTRY_V1,
+      );
       expect(resolution, `${entry.path} 应命中已登记路由`).toMatchObject({
         kind: "matched",
         route: { routeId: entry.routeId },
@@ -54,31 +49,34 @@ describe("C37 生产路由注册表", () => {
     }
   });
 
-  it("未交付条目位既不注册路径也不进入既有别名表", () => {
-    // 条目集合随承载交付状态变化，断言按条目表过滤结果计算，不钉死数量。
-    const unavailable = WEB_NAV_ENTRIES_V1.filter((entry) => !entry.available);
-    for (const entry of unavailable) {
-      expect(resolveWebRoute(entry.path, BUSINESS_ROUTE_REGISTRY_V1).kind).toBe("not-found");
-      expect(Object.keys(WEB_LEGACY_PATH_ALIASES_V1)).not.toContain(entry.path);
-      for (const [from, to] of Object.entries(WEB_LEGACY_PATH_ALIASES_V1)) {
-        expect(to, `${from} 不得指向未交付承载`).not.toBe(entry.path);
-      }
+  it("旧地址不再经别名命中，新地址按完整模板精确匹配", () => {
+    for (const legacyPath of [
+      "/project",
+      "/projects",
+      "/materials",
+      "/ops/backup",
+      "/response/executions/register",
+      "/knowledge/retrieval-result",
+      "/project/documents/doc-1",
+      "/assessment/quality-evaluation",
+      "/assessment/start",
+      "/assessment/reassessments",
+      "/review",
+      "/review-audit",
+      "/review/runs",
+      "/review-audit/runs",
+      "/projects/spatial-scopes",
+    ]) {
+      expect(
+        resolveWebRoute(`${legacyPath}?project=p1`, BUSINESS_ROUTE_REGISTRY_V1).kind,
+        legacyPath,
+      ).toBe("not-found");
     }
-  });
-
-  it("旧前缀别名指向新路径并保留 search", () => {
-    for (const [from, to] of Object.entries(WEB_LEGACY_PATH_ALIASES_V1)) {
-      const resolution = resolveWebRoute(`${from}?project=p1`, BUSINESS_ROUTE_REGISTRY_V1);
-      // 目标模板未在当前注册表登记时不重定向：别名不得先把用户送到不存在的页面。
-      const registered = BUSINESS_ROUTE_REGISTRY_V1.candidates.some(
-        (candidate) => candidate.route.path === to,
+    for (const path of BUSINESS_ROUTE_PATHS_V1) {
+      const probe = path.replace(/:[^/]+/g, "probe-1");
+      expect(resolveWebRoute(`${probe}?project=p1`, BUSINESS_ROUTE_REGISTRY_V1).kind, probe).toBe(
+        "matched",
       );
-      if (!registered) {
-        expect(resolution.kind, `${from} 的目标未注册时不应重定向`).toBe("not-found");
-        continue;
-      }
-      expect(resolution.kind, `${from} 应重定向`).toBe("redirect");
-      if (resolution.kind === "redirect") expect(resolution.to).toBe(`${to}?project=p1`);
     }
   });
 
@@ -127,7 +125,7 @@ describe("CH-2 精确模板匹配", () => {
     }
   });
 
-  it("相同静态形状的模板在注册期拒绝，base 同 ID 同路径替换仍可用", () => {
+  it("显式注册只包含传入项，并拒绝相同静态形状的模板", () => {
     expect(() =>
       createWebRouteRegistry([
         contribution("warnings.by-warning", "/warnings/:warningId"),
@@ -152,17 +150,15 @@ describe("CH-2 精确模板匹配", () => {
       expect(warning.params).toEqual({ warningId: "abc" });
     }
 
-    // base contribution 的同 ID 同路径精确替换仍然可用。
-    expect(() =>
-      createWebRouteRegistry([
-        { ...contribution("overview.root", "/overview"), render: () => null },
-      ]),
-    ).not.toThrow();
+    const isolated = createWebRouteRegistry([contribution("warnings.only", "/warnings/only")]);
+    expect(isolated.byPath("/warnings/only")).toBeDefined();
+    expect(isolated.byPath("/overview")).toBeUndefined();
+    expect(createWebRouteRegistry().byPath("/overview")).toBeDefined();
   });
 });
 
-describe("处置五类永久地址", () => {
-  it("五类永久处置模板精确匹配，未知后缀不吞入解析入口", () => {
+describe("处置子记录入口", () => {
+  it("退役的处置路径和未知后缀均不再匹配", () => {
     for (const path of [
       "/response/recommendations/rec-1",
       "/response/predictions/forecast-1",
@@ -170,7 +166,7 @@ describe("处置五类永久地址", () => {
       "/response/feedback/feedback-1",
       "/response/calibrations/cal-1",
     ]) {
-      expect(resolveWebRoute(path, BUSINESS_ROUTE_REGISTRY_V1).kind, path).toBe("matched");
+      expect(resolveWebRoute(path, BUSINESS_ROUTE_REGISTRY_V1).kind, path).toBe("not-found");
       expect(resolveWebRoute(`${path}/extra`, BUSINESS_ROUTE_REGISTRY_V1).kind, path).toBe(
         "not-found",
       );

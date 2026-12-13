@@ -1,7 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Card } from "../components/Card";
-import { ViewDisclosure } from "../components/ViewDisclosure.js";
 import { EvidenceLink } from "../components/EvidenceLink";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
@@ -20,7 +19,7 @@ import {
 import { AssessmentEvidenceCoverage, FieldRow } from "./assessmentResponseShared";
 import {
   ASSESSMENT_ROUTE_TITLES,
-  assessmentTabs,
+  assessmentTabsFor,
   parseAssessmentRecordSelection,
   triggerFactText,
 } from "./assessmentShared";
@@ -183,7 +182,7 @@ export default function AssessmentRecordPage() {
             <p className="page-subtitle">评估记录 · 冻结评分依据、轴贡献与矩阵落点</p>
           </div>
         </header>
-        <SectionTabs items={assessmentTabs} />
+        <SectionTabs items={assessmentTabsFor(searchParams.get("allScopes") === "1")} />
 
         <PageStateView
           state={recordView}
@@ -281,7 +280,7 @@ export default function AssessmentRecordPage() {
                   </dl>
                 </Card>
 
-                <Card simpleDisclosure title="适用条件" style={{ marginTop: 16 }}>
+                <Card title="适用条件" style={{ marginTop: 16 }}>
                   <dl className="ard-applicability">
                     <FieldRow label="施工方法">{value.applicability.constructionMethod}</FieldRow>
                     <FieldRow label="地层条件">{value.applicability.stratumCondition}</FieldRow>
@@ -289,7 +288,7 @@ export default function AssessmentRecordPage() {
                   </dl>
                 </Card>
 
-                <ViewDisclosure title="落点与矩阵" required={tab === "matrix"} lazy>
+                <TechnicalDetails title="落点与矩阵" open={tab === "matrix"}>
                   <section id={MATRIX_ANCHOR_ID} style={{ marginTop: 16 }}>
                     <h2 className="ar-card-title">落点与矩阵</h2>
                     <AssessmentMatrixSection
@@ -305,8 +304,8 @@ export default function AssessmentRecordPage() {
                       }}
                     />
                   </section>
-                </ViewDisclosure>
-                <Card simpleDisclosure title="指标取值与贡献" style={{ marginTop: 16 }}>
+                </TechnicalDetails>
+                <Card title="指标取值与贡献" style={{ marginTop: 16 }}>
                   <div
                     className="ar-table-scroll"
                     role="region"
@@ -457,7 +456,7 @@ export default function AssessmentRecordPage() {
                   )}
                 </Card>
 
-                <Card simpleDisclosure title="记录证据" style={{ marginTop: 16 }}>
+                <Card title="记录证据" style={{ marginTop: 16 }}>
                   {value.evidenceReferences.length === 0 ? (
                     <p className="ar-note">该记录未登记证据条目。</p>
                   ) : (
@@ -475,7 +474,7 @@ export default function AssessmentRecordPage() {
                   )}
                 </Card>
 
-                <Card simpleDisclosure title="追溯与重放" style={{ marginTop: 16 }}>
+                <Card title="追溯与重放" style={{ marginTop: 16 }}>
                   <TechnicalDetails
                     items={[
                       {

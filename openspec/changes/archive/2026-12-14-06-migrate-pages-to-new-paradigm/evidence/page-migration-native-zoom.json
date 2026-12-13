@@ -1,0 +1,2070 @@
+{
+  "change": "06-migrate-pages-to-new-paradigm",
+  "task": "8.4 / IP-25",
+  "date": "2026-12-13",
+  "qualification": "合成样本，待甲方复核",
+  "command": "xvfb-run -a -s '-screen 0 2560x1440x24' node apps/web/test/browser/page-migration-native-zoom.mjs",
+  "browser": "153.0.8010.12",
+  "method": {
+    "host": "startBusinessBrowserServer({pageMigration:true,secondUnitAcceptance:true})",
+    "window": "真实 Chromium 外窗口由 CDP Browser.setWindowBounds 设置并回读；viewport:null",
+    "zoom": "xdotool 向 --class=riskflow-page-migration-zoom 的 Chromium 窗口发送 Ctrl+0 与五次 Ctrl+plus；未模拟缩放",
+    "coverage": "17 个迁移页面 × 三种桌面外窗口 × 100%/200% 原生缩放"
+  },
+  "results": [
+    {
+      "window": {
+        "width": 1280,
+        "height": 720
+      },
+      "zoom": 100,
+      "browserBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1280,
+        "height": 720,
+        "windowState": "normal"
+      },
+      "pages": [
+        {
+          "page": "S1",
+          "url": "https://127.0.0.1:35543/overview?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 1155,
+          "metrics": {
+            "ratio": 1,
+            "width": 1280,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S2",
+          "url": "https://127.0.0.1:35543/projects/documents?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 220,
+          "metrics": {
+            "ratio": 1,
+            "width": 1280,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S3",
+          "url": "https://127.0.0.1:35543/identification?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 748,
+          "metrics": {
+            "ratio": 1,
+            "width": 1280,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S4",
+          "url": "https://127.0.0.1:35543/assessment?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 439,
+          "metrics": {
+            "ratio": 1,
+            "width": 1280,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S5",
+          "url": "https://127.0.0.1:35543/warnings?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 597,
+          "metrics": {
+            "ratio": 1,
+            "width": 1280,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S6",
+          "url": "https://127.0.0.1:35543/identification/records/risk-record%3Aworkflow-run%3Ademo-c32-project%3Acompleted%3Arecord-auto?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf&version=1",
+          "title": "RiskFlow",
+          "mainTextLength": 1140,
+          "metrics": {
+            "ratio": 1,
+            "width": 1280,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S7",
+          "url": "https://127.0.0.1:35543/warnings/tasks/3e8752c8-bc1a-429f-8586-95c83d7ea54e?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf&version=1",
+          "title": "RiskFlow",
+          "mainTextLength": 561,
+          "metrics": {
+            "ratio": 1,
+            "width": 1280,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S8",
+          "url": "https://127.0.0.1:35543/report/export?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 321,
+          "metrics": {
+            "ratio": 1,
+            "width": 1280,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S9",
+          "url": "https://127.0.0.1:35543/agent?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 905,
+          "metrics": {
+            "ratio": 1,
+            "width": 1280,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F1",
+          "url": "https://127.0.0.1:35543/decisions?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 1144,
+          "metrics": {
+            "ratio": 1,
+            "width": 1280,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F2",
+          "url": "https://127.0.0.1:35543/knowledge?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 286,
+          "metrics": {
+            "ratio": 1,
+            "width": 1280,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F3",
+          "url": "https://127.0.0.1:35543/projects/members?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 1331,
+          "metrics": {
+            "ratio": 1,
+            "width": 1280,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F4",
+          "url": "https://127.0.0.1:35543/review-audit/audit?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 1645,
+          "metrics": {
+            "ratio": 1,
+            "width": 1280,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F5",
+          "url": "https://127.0.0.1:35543/trace/risk-record%3Aworkflow-run%3Ademo-c32-project%3Acompleted%3Arecord-auto?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf&version=1",
+          "title": "RiskFlow",
+          "mainTextLength": 374,
+          "metrics": {
+            "ratio": 1,
+            "width": 1280,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F6",
+          "url": "https://127.0.0.1:35543/scope?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 636,
+          "metrics": {
+            "ratio": 1,
+            "width": 1280,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F7",
+          "url": "https://127.0.0.1:35543/assessment/quality?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 66,
+          "metrics": {
+            "ratio": 1,
+            "width": 1280,
+            "overflow": 0
+          },
+          "states": [
+            "empty",
+            "empty"
+          ],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F8",
+          "url": "https://127.0.0.1:35543/ops",
+          "title": "RiskFlow",
+          "mainTextLength": 43,
+          "metrics": {
+            "ratio": 1,
+            "width": 1280,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "window": {
+        "width": 1280,
+        "height": 720
+      },
+      "zoom": 200,
+      "browserBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1280,
+        "height": 720,
+        "windowState": "normal"
+      },
+      "pages": [
+        {
+          "page": "S1",
+          "url": "https://127.0.0.1:35543/overview?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 1155,
+          "metrics": {
+            "ratio": 2,
+            "width": 640,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S2",
+          "url": "https://127.0.0.1:35543/projects/documents?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 214,
+          "metrics": {
+            "ratio": 2,
+            "width": 640,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S3",
+          "url": "https://127.0.0.1:35543/identification?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 748,
+          "metrics": {
+            "ratio": 2,
+            "width": 640,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S4",
+          "url": "https://127.0.0.1:35543/assessment?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 439,
+          "metrics": {
+            "ratio": 2,
+            "width": 640,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S5",
+          "url": "https://127.0.0.1:35543/warnings?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 597,
+          "metrics": {
+            "ratio": 2,
+            "width": 640,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S6",
+          "url": "https://127.0.0.1:35543/identification/records/risk-record%3Aworkflow-run%3Ademo-c32-project%3Acompleted%3Arecord-auto?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf&version=1",
+          "title": "RiskFlow",
+          "mainTextLength": 1140,
+          "metrics": {
+            "ratio": 2,
+            "width": 640,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S7",
+          "url": "https://127.0.0.1:35543/warnings/tasks/3e8752c8-bc1a-429f-8586-95c83d7ea54e?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf&version=1",
+          "title": "RiskFlow",
+          "mainTextLength": 561,
+          "metrics": {
+            "ratio": 2,
+            "width": 640,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S8",
+          "url": "https://127.0.0.1:35543/report/export?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 321,
+          "metrics": {
+            "ratio": 2,
+            "width": 640,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S9",
+          "url": "https://127.0.0.1:35543/agent?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 905,
+          "metrics": {
+            "ratio": 2,
+            "width": 640,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F1",
+          "url": "https://127.0.0.1:35543/decisions?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 1144,
+          "metrics": {
+            "ratio": 2,
+            "width": 640,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F2",
+          "url": "https://127.0.0.1:35543/knowledge?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 286,
+          "metrics": {
+            "ratio": 2,
+            "width": 640,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F3",
+          "url": "https://127.0.0.1:35543/projects/members?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 1331,
+          "metrics": {
+            "ratio": 2,
+            "width": 640,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F4",
+          "url": "https://127.0.0.1:35543/review-audit/audit?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 1645,
+          "metrics": {
+            "ratio": 2,
+            "width": 640,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F5",
+          "url": "https://127.0.0.1:35543/trace/risk-record%3Aworkflow-run%3Ademo-c32-project%3Acompleted%3Arecord-auto?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf&version=1",
+          "title": "RiskFlow",
+          "mainTextLength": 374,
+          "metrics": {
+            "ratio": 2,
+            "width": 640,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F6",
+          "url": "https://127.0.0.1:35543/scope?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 636,
+          "metrics": {
+            "ratio": 2,
+            "width": 640,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F7",
+          "url": "https://127.0.0.1:35543/assessment/quality?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 66,
+          "metrics": {
+            "ratio": 2,
+            "width": 640,
+            "overflow": 0
+          },
+          "states": [
+            "empty",
+            "empty"
+          ],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F8",
+          "url": "https://127.0.0.1:35543/ops",
+          "title": "RiskFlow",
+          "mainTextLength": 43,
+          "metrics": {
+            "ratio": 2,
+            "width": 640,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "window": {
+        "width": 1440,
+        "height": 900
+      },
+      "zoom": 100,
+      "browserBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1440,
+        "height": 900,
+        "windowState": "normal"
+      },
+      "pages": [
+        {
+          "page": "S1",
+          "url": "https://127.0.0.1:35543/overview?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 1155,
+          "metrics": {
+            "ratio": 1,
+            "width": 1440,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S2",
+          "url": "https://127.0.0.1:35543/projects/documents?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 220,
+          "metrics": {
+            "ratio": 1,
+            "width": 1440,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S3",
+          "url": "https://127.0.0.1:35543/identification?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 748,
+          "metrics": {
+            "ratio": 1,
+            "width": 1440,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S4",
+          "url": "https://127.0.0.1:35543/assessment?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 439,
+          "metrics": {
+            "ratio": 1,
+            "width": 1440,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S5",
+          "url": "https://127.0.0.1:35543/warnings?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 597,
+          "metrics": {
+            "ratio": 1,
+            "width": 1440,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S6",
+          "url": "https://127.0.0.1:35543/identification/records/risk-record%3Aworkflow-run%3Ademo-c32-project%3Acompleted%3Arecord-auto?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf&version=1",
+          "title": "RiskFlow",
+          "mainTextLength": 1140,
+          "metrics": {
+            "ratio": 1,
+            "width": 1440,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S7",
+          "url": "https://127.0.0.1:35543/warnings/tasks/3e8752c8-bc1a-429f-8586-95c83d7ea54e?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf&version=1",
+          "title": "RiskFlow",
+          "mainTextLength": 561,
+          "metrics": {
+            "ratio": 1,
+            "width": 1440,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S8",
+          "url": "https://127.0.0.1:35543/report/export?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 321,
+          "metrics": {
+            "ratio": 1,
+            "width": 1440,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S9",
+          "url": "https://127.0.0.1:35543/agent?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 905,
+          "metrics": {
+            "ratio": 1,
+            "width": 1440,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F1",
+          "url": "https://127.0.0.1:35543/decisions?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 1144,
+          "metrics": {
+            "ratio": 1,
+            "width": 1440,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F2",
+          "url": "https://127.0.0.1:35543/knowledge?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 286,
+          "metrics": {
+            "ratio": 1,
+            "width": 1440,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F3",
+          "url": "https://127.0.0.1:35543/projects/members?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 1331,
+          "metrics": {
+            "ratio": 1,
+            "width": 1440,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F4",
+          "url": "https://127.0.0.1:35543/review-audit/audit?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 1645,
+          "metrics": {
+            "ratio": 1,
+            "width": 1440,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F5",
+          "url": "https://127.0.0.1:35543/trace/risk-record%3Aworkflow-run%3Ademo-c32-project%3Acompleted%3Arecord-auto?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf&version=1",
+          "title": "RiskFlow",
+          "mainTextLength": 374,
+          "metrics": {
+            "ratio": 1,
+            "width": 1440,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F6",
+          "url": "https://127.0.0.1:35543/scope?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 636,
+          "metrics": {
+            "ratio": 1,
+            "width": 1440,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F7",
+          "url": "https://127.0.0.1:35543/assessment/quality?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 66,
+          "metrics": {
+            "ratio": 1,
+            "width": 1440,
+            "overflow": 0
+          },
+          "states": [
+            "empty",
+            "empty"
+          ],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F8",
+          "url": "https://127.0.0.1:35543/ops",
+          "title": "RiskFlow",
+          "mainTextLength": 43,
+          "metrics": {
+            "ratio": 1,
+            "width": 1440,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "window": {
+        "width": 1440,
+        "height": 900
+      },
+      "zoom": 200,
+      "browserBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1440,
+        "height": 900,
+        "windowState": "normal"
+      },
+      "pages": [
+        {
+          "page": "S1",
+          "url": "https://127.0.0.1:35543/overview?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 1155,
+          "metrics": {
+            "ratio": 2,
+            "width": 720,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S2",
+          "url": "https://127.0.0.1:35543/projects/documents?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 220,
+          "metrics": {
+            "ratio": 2,
+            "width": 720,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S3",
+          "url": "https://127.0.0.1:35543/identification?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 748,
+          "metrics": {
+            "ratio": 2,
+            "width": 720,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S4",
+          "url": "https://127.0.0.1:35543/assessment?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 439,
+          "metrics": {
+            "ratio": 2,
+            "width": 720,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S5",
+          "url": "https://127.0.0.1:35543/warnings?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 597,
+          "metrics": {
+            "ratio": 2,
+            "width": 720,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S6",
+          "url": "https://127.0.0.1:35543/identification/records/risk-record%3Aworkflow-run%3Ademo-c32-project%3Acompleted%3Arecord-auto?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf&version=1",
+          "title": "RiskFlow",
+          "mainTextLength": 1140,
+          "metrics": {
+            "ratio": 2,
+            "width": 720,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S7",
+          "url": "https://127.0.0.1:35543/warnings/tasks/3e8752c8-bc1a-429f-8586-95c83d7ea54e?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf&version=1",
+          "title": "RiskFlow",
+          "mainTextLength": 561,
+          "metrics": {
+            "ratio": 2,
+            "width": 720,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S8",
+          "url": "https://127.0.0.1:35543/report/export?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 321,
+          "metrics": {
+            "ratio": 2,
+            "width": 720,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S9",
+          "url": "https://127.0.0.1:35543/agent?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 905,
+          "metrics": {
+            "ratio": 2,
+            "width": 720,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F1",
+          "url": "https://127.0.0.1:35543/decisions?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 1144,
+          "metrics": {
+            "ratio": 2,
+            "width": 720,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F2",
+          "url": "https://127.0.0.1:35543/knowledge?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 286,
+          "metrics": {
+            "ratio": 2,
+            "width": 720,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F3",
+          "url": "https://127.0.0.1:35543/projects/members?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 1331,
+          "metrics": {
+            "ratio": 2,
+            "width": 720,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F4",
+          "url": "https://127.0.0.1:35543/review-audit/audit?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 1645,
+          "metrics": {
+            "ratio": 2,
+            "width": 720,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F5",
+          "url": "https://127.0.0.1:35543/trace/risk-record%3Aworkflow-run%3Ademo-c32-project%3Acompleted%3Arecord-auto?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf&version=1",
+          "title": "RiskFlow",
+          "mainTextLength": 374,
+          "metrics": {
+            "ratio": 2,
+            "width": 720,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F6",
+          "url": "https://127.0.0.1:35543/scope?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 636,
+          "metrics": {
+            "ratio": 2,
+            "width": 720,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F7",
+          "url": "https://127.0.0.1:35543/assessment/quality?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 66,
+          "metrics": {
+            "ratio": 2,
+            "width": 720,
+            "overflow": 0
+          },
+          "states": [
+            "empty",
+            "empty"
+          ],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F8",
+          "url": "https://127.0.0.1:35543/ops",
+          "title": "RiskFlow",
+          "mainTextLength": 43,
+          "metrics": {
+            "ratio": 2,
+            "width": 720,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "window": {
+        "width": 1920,
+        "height": 1080
+      },
+      "zoom": 100,
+      "browserBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1920,
+        "height": 1080,
+        "windowState": "normal"
+      },
+      "pages": [
+        {
+          "page": "S1",
+          "url": "https://127.0.0.1:35543/overview?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 1155,
+          "metrics": {
+            "ratio": 1,
+            "width": 1920,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S2",
+          "url": "https://127.0.0.1:35543/projects/documents?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 220,
+          "metrics": {
+            "ratio": 1,
+            "width": 1920,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S3",
+          "url": "https://127.0.0.1:35543/identification?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 748,
+          "metrics": {
+            "ratio": 1,
+            "width": 1920,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S4",
+          "url": "https://127.0.0.1:35543/assessment?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 439,
+          "metrics": {
+            "ratio": 1,
+            "width": 1920,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S5",
+          "url": "https://127.0.0.1:35543/warnings?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 597,
+          "metrics": {
+            "ratio": 1,
+            "width": 1920,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S6",
+          "url": "https://127.0.0.1:35543/identification/records/risk-record%3Aworkflow-run%3Ademo-c32-project%3Acompleted%3Arecord-auto?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf&version=1",
+          "title": "RiskFlow",
+          "mainTextLength": 1140,
+          "metrics": {
+            "ratio": 1,
+            "width": 1920,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S7",
+          "url": "https://127.0.0.1:35543/warnings/tasks/3e8752c8-bc1a-429f-8586-95c83d7ea54e?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf&version=1",
+          "title": "RiskFlow",
+          "mainTextLength": 561,
+          "metrics": {
+            "ratio": 1,
+            "width": 1920,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S8",
+          "url": "https://127.0.0.1:35543/report/export?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 321,
+          "metrics": {
+            "ratio": 1,
+            "width": 1920,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S9",
+          "url": "https://127.0.0.1:35543/agent?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 905,
+          "metrics": {
+            "ratio": 1,
+            "width": 1920,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F1",
+          "url": "https://127.0.0.1:35543/decisions?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 1144,
+          "metrics": {
+            "ratio": 1,
+            "width": 1920,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F2",
+          "url": "https://127.0.0.1:35543/knowledge?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 286,
+          "metrics": {
+            "ratio": 1,
+            "width": 1920,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F3",
+          "url": "https://127.0.0.1:35543/projects/members?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 1331,
+          "metrics": {
+            "ratio": 1,
+            "width": 1920,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F4",
+          "url": "https://127.0.0.1:35543/review-audit/audit?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 1645,
+          "metrics": {
+            "ratio": 1,
+            "width": 1920,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F5",
+          "url": "https://127.0.0.1:35543/trace/risk-record%3Aworkflow-run%3Ademo-c32-project%3Acompleted%3Arecord-auto?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf&version=1",
+          "title": "RiskFlow",
+          "mainTextLength": 374,
+          "metrics": {
+            "ratio": 1,
+            "width": 1920,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F6",
+          "url": "https://127.0.0.1:35543/scope?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 636,
+          "metrics": {
+            "ratio": 1,
+            "width": 1920,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F7",
+          "url": "https://127.0.0.1:35543/assessment/quality?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 66,
+          "metrics": {
+            "ratio": 1,
+            "width": 1920,
+            "overflow": 0
+          },
+          "states": [
+            "empty",
+            "empty"
+          ],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F8",
+          "url": "https://127.0.0.1:35543/ops",
+          "title": "RiskFlow",
+          "mainTextLength": 43,
+          "metrics": {
+            "ratio": 1,
+            "width": 1920,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "window": {
+        "width": 1920,
+        "height": 1080
+      },
+      "zoom": 200,
+      "browserBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 1920,
+        "height": 1080,
+        "windowState": "normal"
+      },
+      "pages": [
+        {
+          "page": "S1",
+          "url": "https://127.0.0.1:35543/overview?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 1155,
+          "metrics": {
+            "ratio": 2,
+            "width": 960,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S2",
+          "url": "https://127.0.0.1:35543/projects/documents?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 220,
+          "metrics": {
+            "ratio": 2,
+            "width": 960,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S3",
+          "url": "https://127.0.0.1:35543/identification?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 748,
+          "metrics": {
+            "ratio": 2,
+            "width": 960,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S4",
+          "url": "https://127.0.0.1:35543/assessment?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 439,
+          "metrics": {
+            "ratio": 2,
+            "width": 960,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S5",
+          "url": "https://127.0.0.1:35543/warnings?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 597,
+          "metrics": {
+            "ratio": 2,
+            "width": 960,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S6",
+          "url": "https://127.0.0.1:35543/identification/records/risk-record%3Aworkflow-run%3Ademo-c32-project%3Acompleted%3Arecord-auto?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf&version=1",
+          "title": "RiskFlow",
+          "mainTextLength": 1140,
+          "metrics": {
+            "ratio": 2,
+            "width": 960,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S7",
+          "url": "https://127.0.0.1:35543/warnings/tasks/3e8752c8-bc1a-429f-8586-95c83d7ea54e?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf&version=1",
+          "title": "RiskFlow",
+          "mainTextLength": 561,
+          "metrics": {
+            "ratio": 2,
+            "width": 960,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S8",
+          "url": "https://127.0.0.1:35543/report/export?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 321,
+          "metrics": {
+            "ratio": 2,
+            "width": 960,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "S9",
+          "url": "https://127.0.0.1:35543/agent?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 905,
+          "metrics": {
+            "ratio": 2,
+            "width": 960,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F1",
+          "url": "https://127.0.0.1:35543/decisions?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 1144,
+          "metrics": {
+            "ratio": 2,
+            "width": 960,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F2",
+          "url": "https://127.0.0.1:35543/knowledge?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 286,
+          "metrics": {
+            "ratio": 2,
+            "width": 960,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F3",
+          "url": "https://127.0.0.1:35543/projects/members?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 1331,
+          "metrics": {
+            "ratio": 2,
+            "width": 960,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F4",
+          "url": "https://127.0.0.1:35543/review-audit/audit?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 1645,
+          "metrics": {
+            "ratio": 2,
+            "width": 960,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F5",
+          "url": "https://127.0.0.1:35543/trace/risk-record%3Aworkflow-run%3Ademo-c32-project%3Acompleted%3Arecord-auto?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf&version=1",
+          "title": "RiskFlow",
+          "mainTextLength": 374,
+          "metrics": {
+            "ratio": 2,
+            "width": 960,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F6",
+          "url": "https://127.0.0.1:35543/scope?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 636,
+          "metrics": {
+            "ratio": 2,
+            "width": 960,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F7",
+          "url": "https://127.0.0.1:35543/assessment/quality?project=demo-c32-project&scopeRef=scope-b5a30ec3-cab6-47f1-bb88-8a7191c1a4e1%40scope-revision-223960c3-0660-4b85-beec-1204c6c7c2af-next&processRef=6db5a8da-8f2c-4912-9680-6b501580ea2d%40d6f5f5bc-691d-4aa3-8703-6d11ed614baf",
+          "title": "RiskFlow",
+          "mainTextLength": 66,
+          "metrics": {
+            "ratio": 2,
+            "width": 960,
+            "overflow": 0
+          },
+          "states": [
+            "empty",
+            "empty"
+          ],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        },
+        {
+          "page": "F8",
+          "url": "https://127.0.0.1:35543/ops",
+          "title": "RiskFlow",
+          "mainTextLength": 43,
+          "metrics": {
+            "ratio": 2,
+            "width": 960,
+            "overflow": 0
+          },
+          "states": [],
+          "focus": {
+            "tag": "BUTTON",
+            "role": null,
+            "reachable": true
+          },
+          "errorState": 0,
+          "passed": true
+        }
+      ]
+    }
+  ],
+  "failures": [],
+  "uncovered": []
+}

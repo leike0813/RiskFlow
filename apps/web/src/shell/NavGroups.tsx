@@ -1,5 +1,6 @@
 import type { MouseEvent, ReactNode } from "react";
 
+import { navigationPath } from "../app/pageAddressTable";
 import { Icon } from "../components/icons.js";
 import { routePathFor, type WebRouteRegistryV1 } from "../app/routes.js";
 import type { ViewMode } from "../app/viewMode.js";
@@ -62,7 +63,7 @@ const navGroupsForMode = (
   entries: readonly WebNavEntryV1[],
   mode: ViewMode,
 ): readonly NavGroupV1[] => {
-  const rendered = navEntriesForMode(entries, mode);
+  const rendered = navEntriesForMode(entries, mode).filter((entry) => !entry.stageLink);
   const primary = rendered.filter((entry) => entry.modes.includes("simple"));
   const governance = rendered.filter((entry) => !entry.modes.includes("simple"));
   if (governance.length === 0)
@@ -75,7 +76,7 @@ const navGroupsForMode = (
   ]);
 };
 
-const NavEntry = ({
+export const NavEntry = ({
   entry,
   permission,
   active,
@@ -88,9 +89,9 @@ const NavEntry = ({
   registry: WebRouteRegistryV1;
   onNavigate?: ((routeId: string) => void) | undefined;
 }): ReactNode => {
-  const path = routePathFor(entry.routeId, registry) ?? entry.path;
+  const path = navigationPath(entry.routeId, routePathFor(entry.routeId, registry) ?? entry.path);
   // 资格未知不能渲染成永久的「权限检查中」：那会让界面说一件永远不成立的话。
-  if (permission === "denied")
+  if (permission === "denied" || path.includes(":"))
     return (
       <>
         <span
@@ -109,7 +110,9 @@ const NavEntry = ({
           <span className="app-nav-label">{entry.label}</span>
         </span>
         <span id={`${entry.id}-navigation-reason`} className="visually-hidden">
-          当前账号无法进入{entry.label}
+          {permission === "denied"
+            ? `当前账号无法进入${entry.label}`
+            : "请从风险记录中选择追溯对象"}
         </span>
       </>
     );

@@ -1,12 +1,7 @@
+import { pages } from "../app/pageAddressTable.js";
 import { StatusTag, type StatusTone } from "../components/StatusTag";
 
-/** 识别域四页共用的区段标签。 */
-export const identificationTabs = [
-  { to: "/identification", label: "识别任务" },
-  { to: "/identification/records", label: "风险记录" },
-  { to: "/identification/graph", label: "关联图谱" },
-  { to: "/identification/process-model", label: "工序模型" },
-];
+export const identificationTabs = [{ to: pages.S3.path, label: pages.S3.title }];
 
 /**
  * 识别域六条规范地址的业务标题：route seeds 与页面共用同一份名称，

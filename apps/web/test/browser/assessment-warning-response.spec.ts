@@ -1,7 +1,7 @@
 /**
- * C34 评估 + 预警处置 demo 浏览器验收（IP-12 / task 4.2）。
+ * 06 评估与处置页迁移后的浏览器验收。
  *
- * 覆盖 design D-02 的 17 条路由：每页用真实登录 + 真实读分支打开，断言页面渲染的是
+ * 覆盖唯一地址表中的评估、处置及其页内承载：每页用真实登录 + 真实读分支打开，断言页面渲染的是
  * 真实登记事实或诚实的七态骨架（empty / unavailable / forbidden / error+重试），
  * 不接受静态占位文案冒充数据。深链按精确 version 打开；写动作按 `actions` 门控呈现。
  *
@@ -17,7 +17,11 @@ import { startBusinessBrowserServer } from "./business-server.mjs";
 let server;
 
 test.beforeAll(async () => {
-  server = await startBusinessBrowserServer({ dashboardAcceptance: true });
+  server = await startBusinessBrowserServer({
+    dashboardAcceptance: true,
+    pageMigration: true,
+    secondUnitAcceptance: true,
+  });
 }, 600_000);
 
 test.afterAll(async () => {
@@ -28,16 +32,17 @@ test.beforeEach(async ({ page }) => {
   page.setDefaultTimeout(20_000);
 });
 
-/** design D-02 的业务路由，含根路径入口别名。 */
-const C34_ROUTES = [
+/** 当前唯一地址表中的评估、处置与入口页。 */
+const CANONICAL_ROUTES = [
   { key: "P-OV-01", path: "/" },
-  { key: "P-OV-01b", path: "/overview" },
   { key: "P-RA-01", path: "/assessment" },
-  { key: "P-RA-04", path: "/assessment/records" },
-  { key: "P-RA-06", path: "/assessment/matrix" },
+  { key: "P-RA-04", path: "/assessment?tab=records" },
+  { key: "P-RA-06", path: "/assessment?tab=matrix" },
   { key: "P-WR-01", path: "/warnings" },
   { key: "P-WR-03", path: "/warnings/tasks" },
 ];
+
+const unitParam = ({ reference }) => reference.entityId + "@" + reference.versionId;
 
 /** 范围条里的工程下拉取值：这是工程切换的真实可观察面。 */
 const selectedProjectValue = (page) =>
@@ -123,22 +128,41 @@ const selectFeedbackArtifact = (page) =>
     .getByRole("combobox", { name: "反馈资料", exact: true })
     .selectOption(JSON.stringify(server.feedbackArtifactRef));
 
-const withProject = (path, extraParams = {}) => {
+const withProject = (path, extraParams = {}, includeSources = true) => {
   const [base, existing = ""] = path.split("?");
   // 工程参数放首位：页面按 URL 自省工程上下文，深链的 version 只能跟在后面。
-  const params = new URLSearchParams({ project: server.projectId });
+  const params = new URLSearchParams({
+    project: server.projectId,
+    scopeRef: unitParam(server.unit.businessSpatialScopeRef),
+    processRef: unitParam(server.unit.engineeringProcessRef),
+  });
   for (const [key, value] of new URLSearchParams(existing)) params.set(key, value);
   for (const [key, value] of Object.entries(extraParams)) params.set(key, value);
-  params.set(
-    "assessmentSources",
-    JSON.stringify({
-      projectId: server.projectId,
-      revisionId: params.get("revision")?.split("@").at(-1) ?? null,
-      refs: server.assessmentSourceVersionRefs,
-    }),
-  );
+  if (includeSources)
+    params.set(
+      "assessmentSources",
+      JSON.stringify({
+        projectId: server.projectId,
+        revisionId: params.get("revision")?.split("@").at(-1) ?? null,
+        refs: server.assessmentSourceVersionRefs,
+      }),
+    );
   return `${base}?${params.toString()}`;
 };
+
+const responseWorkspace = (taskRef, tab, record, extraParams = {}) =>
+  withProject(`/warnings/tasks/${encodeURIComponent(taskRef.reference.entityId)}`, {
+    version: taskRef.reference.versionId,
+    tab,
+    ...(record === undefined
+      ? {}
+      : {
+          recordKind: record.kind,
+          recordId: record.reference.entityId,
+          recordVersion: record.reference.versionId,
+        }),
+    ...extraParams,
+  });
 
 /**
  * 表单里录入的发生时间取当前本地时间并保留毫秒。
@@ -158,8 +182,8 @@ const localDateTimeNow = (page) =>
     return input.value;
   });
 
-/** 唯一确认对话框是原生 `<dialog>`：按对话框角色定位，不再依赖任何自定义类名。 */
-const confirmationDialog = (page) => page.getByRole("dialog");
+/** 审批详情本身也是对话框，命令完成后仍应保持打开。 */
+const confirmationDialog = (page) => page.locator('dialog[aria-labelledby="confirmation-title"]');
 
 /**
  * 收口成功态对话框：提交成功后原生 dialog 仍留在页面上（只呈现「命令已提交」），
@@ -167,20 +191,15 @@ const confirmationDialog = (page) => page.getByRole("dialog");
  */
 const closeConfirmationDialog = async (page) => {
   const dialog = confirmationDialog(page);
-  // 提交成功后对话框有两种归宿：触发组件随刷新或导航卸载，或仍以成功态停留。
-  // 两种都收口到「对话框不再存在」——还在就按取消，仍在提交中就等它落定。
   await expect(async () => {
-    if (!(await dialog.isVisible().catch(() => false))) return;
-    const cancel = dialog.getByRole("button", { name: /^(关闭|取消)$/ });
-    if (!(await cancel.isEnabled().catch(() => false))) return;
-    await cancel.click({ timeout: 2_000 });
-    await expect(dialog).toHaveCount(0);
+    if (!(await dialog.isVisible())) return;
+    await dialog.getByRole("button", { name: "关闭", exact: true }).click({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
   await expect(dialog).toHaveCount(0);
 };
 
 test("资料来源由用户声明，修改范围重新读取，切换工程清除来源", async ({ page }) => {
-  await login(page, server.operatorLogin, `/assessment/records?project=${server.projectId}`);
+  await login(page, server.operatorLogin, withProject("/assessment?tab=records", {}, false));
   const engineeringMenu = page.locator("details.app-engineering-menu");
   await expect(engineeringMenu).not.toHaveAttribute("open", "");
   await openEngineeringMenu(page);
@@ -291,8 +310,8 @@ const expectResolvedState = async (page) => {
   await expect(page.getByText("正在读取")).toHaveCount(0);
 };
 
-test.describe("C34 评估与处置 17 页真实可达", () => {
-  for (const route of C34_ROUTES) {
+test.describe("评估与处置规范页真实可达", () => {
+  for (const route of CANONICAL_ROUTES) {
     test(`${route.key} ${route.path} 以真实读分支打开并落在诚实状态`, async ({ page }) => {
       const target = withProject(route.path);
       await login(page, server.operatorLogin, target);
@@ -319,17 +338,9 @@ test("评估记录深链页按精确 version 打开", async ({ page }) => {
 });
 
 test("处置域深链在无对应登记事实时诚实失败", async ({ page }) => {
-  // 七个深链逐个登录打开，每个都走一次完整首屏读取，120 秒不够。
+  // 两个规范深链逐个登录打开，每个都走一次完整首屏读取。
   test.setTimeout(300_000);
-  for (const path of [
-    "/warnings/demo-missing-warning",
-    "/warnings/tasks/demo-missing-task",
-    "/response/recommendations/demo-missing-recommendation",
-    "/response/predictions/demo-missing-forecast",
-    "/response/feedback/demo-missing-feedback",
-    "/response/calibrations/demo-missing-calibration",
-    "/response/executions/register",
-  ]) {
+  for (const path of ["/warnings/demo-missing-warning", "/warnings/tasks/demo-missing-task"]) {
     // 深链的受支持进入方式是「登录后回到原目标页」：登录门禁本身是 design D-02 的一部分。
     await login(page, server.operatorLogin, withProject(path));
     await expect(page.locator("h1.page-title"), `深链 ${path} 应渲染页面标题`).toHaveCount(1);
@@ -444,8 +455,8 @@ test("操作员在评估域看不到确认预警与采纳建议控件", async ({
 });
 
 test("工程切换后旧工程的迟到响应不得污染当前页面", async ({ page }) => {
-  await login(page, server.operatorLogin, withProject("/assessment/records"));
-  await expect(page.locator("h1.page-title")).toHaveText("评估记录");
+  await login(page, server.operatorLogin, withProject("/assessment?tab=records"));
+  await expect(page.locator("h1.page-title")).toHaveCount(1);
   await expectSelectedProject(page, server.projectId);
 
   // 通过真实 SPA 地址切换到另一个工程：旧工程的迟到响应不得污染当前页面。
@@ -461,7 +472,7 @@ test("矩阵来源请求失败时安全收口且不绘制空图", async ({ page 
   await page.route("**/queries/knowledge-modeling.governance-read", (route) =>
     route.abort("failed"),
   );
-  await login(page, server.responderLogin, withProject("/assessment/matrix"));
+  await login(page, server.responderLogin, withProject("/assessment?tab=matrix"));
   await expect(page.locator("h1.page-title")).toHaveCount(1);
   // 矩阵区自身失败闭合：不得绘制空图，也不得假装成功。
   await expect(page.getByRole("img", { name: "P/C 风险矩阵" })).toHaveCount(0);
@@ -469,29 +480,6 @@ test("矩阵来源请求失败时安全收口且不绘制空图", async ({ page 
     page.locator('[data-page-state="error"]').or(page.getByText("该矩阵发布读取失败")).first(),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "重试", exact: true })).toBeEnabled();
-});
-
-test("旧启动与重评地址永久解析到唯一规范承载", async ({ page }) => {
-  await login(page, server.operatorLogin, withProject("/assessment/start"));
-  // 旧启动地址 replace 到就地表单：工程选择器保留，表单展开且不自动提交。
-  await page.waitForURL(/\/assessment\?/, { timeout: 20_000 });
-  const started = new URL(page.url());
-  expect(started.pathname).toBe("/assessment");
-  expect(started.searchParams.get("mode")).toBe("start");
-  expect(started.searchParams.get("project")).toBe(server.projectId);
-  await expect(page.getByRole("button", { name: "启动评估", exact: true })).toHaveCount(0);
-
-  await login(page, server.operatorLogin, withProject("/assessment/reassessments"));
-  await page.waitForURL(/\/assessment\/records\?/, { timeout: 20_000 });
-  const reassessed = new URL(page.url());
-  expect(reassessed.pathname).toBe("/assessment/records");
-  expect(reassessed.searchParams.get("entryMode")).toBe("reassess");
-  expect(reassessed.searchParams.get("tab")).toBe("history");
-  expect(reassessed.searchParams.get("project")).toBe(server.projectId);
-
-  // 未知旧后缀不得被前缀别名换成另一个合法对象。
-  await login(page, server.operatorLogin, withProject("/assessment/unknown-child"));
-  await expect(page.getByText("页面不可用").first()).toBeVisible();
 });
 
 test("非法评估身份不回退到默认目录或裸身份解析", async ({ page }) => {
@@ -502,13 +490,11 @@ test("非法评估身份不回退到默认目录或裸身份解析", async ({ pa
     ["/assessment/records/missing", "version=one&version=two"],
     [`/assessment/runs/${runId}`, "version="],
     [`/assessment/runs/${runId}`, "assessmentRun=child"],
-    ["/assessment/records", "entryMode=unknown"],
-    ["/assessment/records", "riskKind=standardized-risk-record&riskId=r&riskVersion="],
-    ["/assessment/matrix", "record=r"],
-    ["/assessment/matrix", "matrix=m&matrixVersion="],
-    ["/assessment/matrix", "record=r&recordVersion=v&matrix=m"],
-    ["/assessment/reassessments", "entryMode=one&entryMode=two"],
-    ["/assessment/start", "riskKind=standardized-risk-record&riskId=r&riskVersion="],
+    ["/assessment?tab=records", "entryMode=unknown"],
+    ["/assessment?tab=records", "riskKind=standardized-risk-record&riskId=r&riskVersion="],
+    ["/assessment?tab=matrix", "record=r"],
+    ["/assessment?tab=matrix", "matrix=m&matrixVersion="],
+    ["/assessment?tab=matrix", "record=r&recordVersion=v&matrix=m"],
   ];
   const operations: string[] = [];
   page.on("request", (request) => {
@@ -778,12 +764,17 @@ const startRealAssessmentAndReadWarnings = async (page, suffix, options = {}) =>
   );
   expect(started.status, `真实初评应被受理，实际 ${JSON.stringify(started.body)}`).toBe(200);
 
+  return readAssessmentWarnings(page, suffix, options);
+};
+
+const readAssessmentWarnings = async (page, suffix, options) => {
   const catalog = await postBranch(
     page,
     "warning-response.read",
     {
       schemaVersion: "1",
       queryId: `spec-real-warnings-${suffix}`,
+      ...(options.unit ? { unit: options.unit } : {}),
       requestedAt: new Date().toISOString(),
       requestedSpatialScopeRefs: [],
       requestedSourceVersionRefs: [],
@@ -1394,12 +1385,7 @@ test("独立行动使用真实已发布措施，执行与反馈不产生预测�
   test.setTimeout(240_000);
   await login(page, server.operatorLogin, withProject("/warnings"));
   const real = await startRealAssessmentAndReadWarnings(page, "independent-action");
-  await page.goto(
-    `${server.origin}${withProject("/response/executions/register", {
-      task: real.taskRef.reference.entityId,
-      taskVersion: real.taskRef.reference.versionId,
-    })}`,
-  );
+  await page.goto(`${server.origin}${responseWorkspace(real.taskRef, "execution")}`);
   await page.getByLabel("执行来源").selectOption("independent-action");
   const measureChoice = page.getByRole("checkbox", { name: /^措施库 \d+ · 版本 / });
   await expect(measureChoice).toHaveCount(1);
@@ -1446,18 +1432,16 @@ test("独立行动使用真实已发布措施，执行与反馈不产生预测�
   }
   await executionResponse;
   await page.waitForTimeout(200);
-  expect(new URL(page.url()).searchParams.get("execution")).toBeNull();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   const executionRef = execution.result.executionRecordRef;
   await page.goto(
-    `${server.origin}${withProject("/response/executions/register", {
-      execution: executionRef.reference.entityId,
-      version: executionRef.reference.versionId,
-    })}`,
+    server.origin +
+      withProject("/warnings", {
+        recordKind: "execution-record",
+        recordId: executionRef.reference.entityId,
+        recordVersion: executionRef.reference.versionId,
+      }),
   );
-  await expect
-    .poll(() => new URL(page.url()).searchParams.get("version"))
-    .toBe(executionRef.reference.versionId);
   await selectFeedbackArtifact(page);
   await page
     .getByRole("combobox", { name: "处置后监测序列", exact: true })
@@ -1477,10 +1461,15 @@ test("独立行动使用真实已发布措施，执行与反馈不产生预测�
   const feedbackHttp = await feedbackResponse;
   const feedback = await feedbackHttp.json();
   expect(feedbackHttp.status(), JSON.stringify(feedback)).toBe(200);
-  // 独立行动反馈留在永久旧地址，共享入口按关系标签给出标题。
-  await expect(page.locator("h1.page-title")).toHaveText("反馈");
-  expect(new URL(page.url()).pathname).toBe(
-    `/response/feedback/${encodeURIComponent(feedback.result.feedbackRef.reference.entityId)}`,
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === "/warnings" &&
+      url.searchParams.get("recordVersion") === feedback.result.feedbackRef.reference.versionId &&
+      url.searchParams.get("recordKind") === "feedback",
+  );
+  expect(new URL(page.url()).searchParams.get("recordKind")).toBe("feedback");
+  expect(new URL(page.url()).searchParams.get("recordId")).toBe(
+    feedback.result.feedbackRef.reference.entityId,
   );
   const read = await postBranch(
     page,
@@ -1555,7 +1544,8 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
   await login(page, server.operatorLogin, withProject("/warnings"));
   // 本场景要断言的是「确认成立」，因此必须挑一条确定未被确认的预警：同一条风险记录
   // 在同一触发类型下复用同一条预警记录，前两个场景成立的确认事实会跟着这条记录被读到。
-  const real = await startRealAssessmentAndReadWarnings(page, "calibration", {
+  const real = await readAssessmentWarnings(page, "calibration", {
+    unit: server.unit,
     requirePending: true,
   });
   const riskEvent = await readAssessmentRiskEvent(page, real.assessmentRecordRef);
@@ -1637,17 +1627,33 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
   ).toBeGreaterThan(0);
   const recommendationRef = recommendationRefs[0];
 
-  // ---- 4. 人工采纳正式建议（C41：真实 routeDecisionRef + 内部起并恢复预测运行）----
+  // 建议通过三项校验后仍须提交，决定队列的目标是候选版本。
   await page.goto(
-    `${server.origin}${withProject(`/response/recommendations/${recommendationRef.reference.entityId}`, { version: recommendationRef.reference.versionId })}`,
+    server.origin + responseWorkspace(real.taskRef, "recommendation", recommendationRef),
   );
-  await expect(page.getByRole("button", { name: "采纳建议", exact: true })).toBeDisabled();
+  await page.getByLabel("提出理由").fill("现场沉降超限，请核查并调整推进速率");
+  await page.getByRole("button", { name: "提交建议", exact: true }).click();
+  const submission = page.waitForResponse((response) =>
+    response.url().endsWith("/commands/warning-response.submit-recommendation"),
+  );
+  await confirmationDialog(page).getByRole("button", { name: "确认提交" }).click();
+  const receipt = await submission;
+  const submitted = await receipt.json();
+  expect(receipt.status(), JSON.stringify(submitted)).toBe(200);
+  const { entityId, versionId } = submitted.result.approvalSubmissionRef.reference;
+  await page.getByRole("link", { name: "查看已提交的处置建议" }).click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === "/decisions/" + encodeURIComponent(entityId) &&
+      url.searchParams.get("version") === versionId,
+  );
   await page
     .getByRole("combobox", { name: "执行前监测序列", exact: true })
     .selectOption({ label: "地表沉降监测点 · 地表沉降" });
   await page
     .getByRole("combobox", { name: "执行前监测快照", exact: true })
     .selectOption(JSON.stringify(server.settlementMonitoringSnapshotRef));
+  await expect(page.getByRole("button", { name: "采纳建议", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "采纳建议", exact: true }).click();
   const adoptionResponse = page.waitForResponse((response) =>
     response.url().includes("/commands/warning-response.adopt-recommendation"),
@@ -1656,15 +1662,9 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
   const adoptionHttp = await adoptionResponse;
   const adopted = { status: adoptionHttp.status(), body: await adoptionHttp.json() };
   expect(adopted.status, `采纳应成立，实际 ${JSON.stringify(adopted.body)}`).toBe(200);
+  expect(adopted.body.result.kind, JSON.stringify(adopted.body)).toBe("adoption");
+  await expect(page.locator("[data-review-status=approved]")).toBeVisible();
   await closeConfirmationDialog(page);
-  await expect(page.getByText("已采纳", { exact: true })).toBeVisible();
-  const adoption = adopted.body?.result;
-  // 结果判别式本身就是决定事实：`adoption` 表示已采纳并已产生真实预测运行绑定，
-  // `decline` 表示终局拒绝且不返回运行引用。不另造一个与判别式重复的字段来断言。
-  expect(adoption?.kind, `采纳回执应为 adoption，实际 ${JSON.stringify(adopted.body)}`).toBe(
-    "adoption",
-  );
-  expect(adoption?.routeDecisionRef, "采纳必须产生真实 routeDecisionRef").toBeTruthy();
 
   // ---- 5. 采纳已真实跑通预测运行：回读任务关系拿到真实 effectForecastRef ----
   const forecastRead = await postBranch(
@@ -1693,12 +1693,7 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
   void forecastRefs[0];
 
   // ---- 6. 登记执行（正式建议来源 + 真实来源段证据）----
-  await page.goto(
-    `${server.origin}${withProject("/response/executions/register", {
-      task: real.taskRef.reference.entityId,
-      taskVersion: real.taskRef.reference.versionId,
-    })}`,
-  );
+  await page.goto(`${server.origin}${responseWorkspace(real.taskRef, "execution")}`);
   await page
     .getByRole("combobox", { name: "正式建议", exact: true })
     .selectOption(JSON.stringify(recommendationRef));
@@ -1716,8 +1711,9 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
   const executionRef = execution.body.result.executionRecordRef;
   await closeConfirmationDialog(page);
   await expect
-    .poll(() => new URL(page.url()).searchParams.get("version"))
+    .poll(() => new URL(page.url()).searchParams.get("recordVersion"))
     .toBe(executionRef.reference.versionId);
+  expect(new URL(page.url()).searchParams.get("recordKind")).toBe("execution-record");
 
   // ---- 7. 通过页面登记正式反馈：所有输入都是真实精确引用 ----
   await selectFeedbackArtifact(page);
@@ -1741,8 +1737,15 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
   const feedback = { status: feedbackHttp.status(), body: await feedbackHttp.json() };
   expect(feedback.status, JSON.stringify(feedback.body)).toBe(200);
   const feedbackRef = feedback.body.result.feedbackRef;
-  // 登记反馈后导航到规范承载地址：统一工作区标题落在真实风险名称。
-  await expect(page.locator("h1.page-title")).toHaveText(riskEvent);
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.get("recordId") === feedbackRef.reference.entityId,
+  );
+  expect(new URL(page.url()).pathname).toBe(
+    `/warnings/tasks/${encodeURIComponent(real.taskRef.reference.entityId)}`,
+  );
+  expect(new URL(page.url()).searchParams.get("tab")).toBe("feedback");
+  expect(new URL(page.url()).searchParams.get("recordKind")).toBe("feedback");
+  expect(new URL(page.url()).searchParams.get("recordId")).toBe(feedbackRef.reference.entityId);
 
   // ---- 8. 反馈分段由 C41 在登记反馈的同一命令内启动 ----
   //
@@ -1782,15 +1785,15 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
   const calibrationSuggestionRef = calibrationRefs[0];
 
   // ---- 10. 校准页读到真实偏差/操作/校验/状态，页面不显示已发布知识 ----
-  const calibrationPage = withProject(
-    `/response/calibrations/${encodeURIComponent(calibrationSuggestionRef.reference.entityId)}`,
-    { version: calibrationSuggestionRef.reference.versionId },
-  );
-  await login(page, server.operatorLogin, calibrationPage);
-  // 旧校准地址永久解析：有任务链时 replace 到规范承载地址，落地的是统一处置任务工作区。
+  const calibrationPage = responseWorkspace(real.taskRef, "calibration", calibrationSuggestionRef);
+  await page.goto(server.origin + calibrationPage);
+  // 校准建议在统一处置任务工作区按精确子记录引用打开。
   await expect(page.locator("h1.page-title")).toHaveText(riskEvent);
   expect(new URL(page.url()).pathname).toContain("/warnings/tasks/");
   expect(new URL(page.url()).searchParams.get("recordKind")).toBe("calibration-suggestion");
+  expect(new URL(page.url()).searchParams.get("recordId")).toBe(
+    calibrationSuggestionRef.reference.entityId,
+  );
   // 精确读取校准建议：状态为待复核、操作是放宽风险可接受阈值一档，且未发布为知识。
   const calibrationRead = await postBranch(
     page,
@@ -1810,6 +1813,7 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
     `校准建议应可读，实际 ${JSON.stringify(calibrationRead.body)}`,
   ).toBe(200);
   const calibrationView = calibrationRead.body?.result;
+  expect(calibrationView?.agentPolicy).toMatchObject({ kind: "succeeded" });
   expect(calibrationView?.status, `实际 ${JSON.stringify(calibrationRead.body)}`).toBeTruthy();
   // 逐项校验条目按 { operation, valid } 包装，变化摘要在 operation 之下。
   expect(
@@ -1822,55 +1826,19 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
     calibrationView?.knowledgeRevisionRef,
     "尚未批准草案时不得存在已发布知识修订",
   ).toBeUndefined();
-  // ---- 11. C07 真实批准后，以精确决定通过页面创建 C29/C16 未发布草案 ----
-  const queue = await postBranch(
-    page,
-    "review-audit.read",
-    {
-      schemaVersion: "1",
-      queryId: `spec-cal-review-${crypto.randomUUID()}`,
-      requestedAt: new Date().toISOString(),
-      requestedSpatialScopeRefs: [],
-      requestedSourceVersionRefs: [],
-      payload: {
-        kind: "decision-queue",
-        approvalPoint: "calibration-approval",
-        status: "submitted",
-        pageSize: 50,
-      },
-    },
-    "queries",
+  // 从真实反馈生成的审批提交进入决定队列，批准后只创建未发布草案。
+  await page.getByRole("link", { name: "查看校准建议提交" }).click();
+  await page.locator("[data-review-decision=approve-draft-creation] button").click();
+  const approval = page.waitForResponse((response) =>
+    response.url().endsWith("/commands/warning-response.approve-calibration"),
   );
-  expect(queue.status, JSON.stringify(queue.body)).toBe(200);
-  const approvalSubmission = queue.body.result.items.find(
-    (item) =>
-      item.approvalSubmissionRef.targetRef.reference.entityId ===
-      calibrationSuggestionRef.reference.entityId,
-  );
-  expect(approvalSubmission).toBeTruthy();
-  const decisionId = `spec-cal-approve-${crypto.randomUUID()}`;
-  const approved = await postBranch(
-    page,
-    "warning-response.approve-calibration",
-    {
-      schemaVersion: "1",
-      commandId: decisionId,
-      idempotencyKey: decisionId,
-      issuedAt: new Date().toISOString(),
-      requestedSpatialScopeRefs: [],
-      requestedSourceVersionRefs: [],
-      payload: {
-        approvalSubmissionRef: approvalSubmission.approvalSubmissionRef,
-        targetRef: approvalSubmission.approvalSubmissionRef.targetRef,
-        decision: { reviewType: "calibration-suggestion", kind: "approve-draft-creation" },
-      },
-    },
-    "commands",
-  );
-  expect(approved.status, JSON.stringify(approved.body)).toBe(200);
-  const reviewDecisionRef = approved.body.result.approvalDecisionRef;
-  await page.reload();
-  expect(reviewDecisionRef.kind).toBe("approval-decision");
+  await confirmationDialog(page).getByRole("button", { name: "确认提交" }).click();
+  const decision = await approval;
+  const approved = await decision.json();
+  expect(decision.status(), JSON.stringify(approved)).toBe(200);
+  expect(approved.result.approvalDecisionRef.kind).toBe("approval-decision");
+  await expect(page.locator("[data-review-status=approved]")).toBeVisible();
+  await page.goto(server.origin + calibrationPage);
   await page.getByRole("button", { name: "创建治理草案", exact: true }).click();
   const draftResponse = page.waitForResponse((response) =>
     response.url().includes("/commands/warning-response.calibration-governance-draft"),
@@ -2396,8 +2364,8 @@ test("启动向导以完整精确引用提交重评，返回真实重评运行",
   await expect(page.locator("dt", { hasText: "入口模式" }).locator("..")).toContainText("重新评估");
   const previous = payload.previousAssessmentRecordRef;
   await page.goto(
-    `${server.origin}${withProject("/assessment/records", {
-      tab: "history",
+    `${server.origin}${withProject("/assessment", {
+      tab: "records",
       riskKind: riskInput.kind,
       riskId: riskInput.reference.entityId,
       riskVersion: riskInput.reference.versionId,
@@ -2436,7 +2404,7 @@ test("同一定义发布新矩阵后历史落点按两个冻结版本分组", as
       })),
     }));
   };
-  await page.goto(`${server.origin}${withProject("/assessment/matrix")}`);
+  await page.goto(`${server.origin}${withProject("/assessment?tab=matrix")}`);
   await expect(page.getByRole("img", { name: "P/C 风险矩阵" })).toHaveCount(1);
   const originalGroup = page
     .getByRole("img", { name: "P/C 风险矩阵" })
@@ -2452,7 +2420,7 @@ test("同一定义发布新矩阵后历史落点按两个冻结版本分组", as
     },
   });
   const startedAt = Date.now();
-  await page.goto(`${server.origin}${withProject("/assessment/matrix")}`);
+  await page.goto(`${server.origin}${withProject("/assessment?tab=matrix")}`);
   await expect(page.getByRole("img", { name: "P/C 风险矩阵" })).toHaveCount(2);
   const groupFor = (releaseRef) =>
     page
@@ -2504,7 +2472,7 @@ test("同一定义发布新矩阵后历史落点按两个冻结版本分组", as
     domNodes: await page.locator("*").count(),
   });
   await page.goto(
-    `${server.origin}${withProject("/assessment/matrix", {
+    `${server.origin}${withProject("/assessment?tab=matrix", {
       record: real.assessmentRecordRef.reference.entityId,
       recordVersion: real.assessmentRecordRef.reference.versionId,
       matrix: refs.newReleaseRef.reference.entityId,
@@ -2512,10 +2480,10 @@ test("同一定义发布新矩阵后历史落点按两个冻结版本分组", as
     })}`,
   );
   await expect(page.locator('[data-page-state="unavailable"]')).toBeVisible();
-  expect(new URL(page.url()).pathname).toBe("/assessment/matrix");
+  expect(new URL(page.url()).pathname).toBe("/assessment");
 
   await page.goto(
-    `${server.origin}${withProject("/assessment/matrix", {
+    `${server.origin}${withProject("/assessment?tab=matrix", {
       matrix: refs.newReleaseRef.reference.entityId,
       matrixVersion: refs.newReleaseRef.reference.versionId,
     })}`,
@@ -2529,7 +2497,7 @@ test("同一定义发布新矩阵后历史落点按两个冻结版本分组", as
       ? route.abort("failed")
       : route.continue();
   });
-  await page.goto(`${server.origin}${withProject("/assessment/matrix")}`);
+  await page.goto(`${server.origin}${withProject("/assessment?tab=matrix")}`);
   await expect(page.getByRole("img", { name: "P/C 风险矩阵" })).toHaveCount(1);
   await expect(groupFor(refs.oldReleaseRef).getByRole("img")).toBeVisible();
   await expect(page.getByRole("button", { name: "重试", exact: true })).toBeVisible();
@@ -2680,7 +2648,7 @@ test("预警确认状态使用状态标签而不是风险等级徽章", async ({
 
 /** 矩阵图例与格子共用同一份受控等级配色，不出现第二套取模结果。 */
 test("矩阵等级图例与格子共用同一受控配色", async ({ page }) => {
-  await login(page, server.operatorLogin, withProject("/assessment/matrix"));
+  await login(page, server.operatorLogin, withProject("/assessment?tab=matrix"));
   await expect(page.locator("h1.page-title")).toHaveCount(1);
   await expectResolvedState(page);
 
@@ -2809,7 +2777,7 @@ test("总览接入与待办导航保留工程且零命令，无资料资格时�
   page.on("request", (request) => {
     if (request.url().includes("/commands/")) commands.push(request.url());
   });
-  // CH-9：总览的「查看复核队列」不再指向独立页面，旧 `/review-audit` 根永久解析回总览待办页签。
+  // 总览的「查看复核队列」由总览待办页签承载，不进入独立复核页面。
   for (const [name, pathname, tab] of [
     ["资料目录", "/projects/documents"],
     ["监测数据", "/projects/monitoring"],
@@ -3116,7 +3084,7 @@ test("矩阵与记录目录按真实游标续页，切换精确输入不会沿�
     await expect(await buttonForReference(riskInputCard, item.riskInput.reference)).toBeVisible();
   }
   let pageOutsideRecord;
-  for (const path of ["/assessment/matrix", "/assessment/records"]) {
+  for (const path of ["/assessment?tab=matrix", "/assessment?tab=records"]) {
     const firstRead = nextRead("record-catalog");
     await page.goto(`${server.origin}${withProject(path)}`);
     const first = await firstRead;
@@ -3140,7 +3108,7 @@ test("矩阵与记录目录按真实游标续页，切换精确输入不会沿�
     }
   }
   const riskInput = riskInputs[0];
-  const target = new URL(`${server.origin}${withProject("/assessment/matrix")}`);
+  const target = new URL(`${server.origin}${withProject("/assessment?tab=matrix")}`);
   target.searchParams.set("riskKind", riskInput.kind);
   target.searchParams.set("riskId", riskInput.reference.entityId);
   target.searchParams.set("riskVersion", riskInput.reference.versionId);
@@ -3174,7 +3142,7 @@ test("矩阵与记录目录按真实游标续页，切换精确输入不会沿�
     pageOutsideRecord.reference.versionId,
   );
 });
-test("两个旧运行地址保全历史修订，独立续页及精确详情不依赖当前上下文", async ({ page }) => {
+test("总览历史运行保全历史修订，独立续页及精确详情不依赖当前上下文", async ({ page }) => {
   const current = await server.advanceProjectRevision();
   expect(current.reference.versionId).not.toBe(server.projectRevisionRef.reference.versionId);
   const history = server.projectRevisionRef.reference;
@@ -3187,11 +3155,11 @@ test("两个旧运行地址保全历史修订，独立续页及精确详情不�
   await page.route("**/queries/engineering-data.context-read", (route) => route.abort("failed"));
   server.setDashboardSourceFailure("assessments");
   try {
-    for (const oldPath of ["/review-audit/runs", "/review/runs"]) {
+    for (const historyPath of ["/overview?tab=runs"]) {
       await login(
         page,
         server.operatorLogin,
-        withProject(oldPath, {
+        withProject(historyPath, {
           revision: `${server.projectId}@${history.versionId}`,
         }),
       );
@@ -3276,9 +3244,13 @@ test("任务关闭经高影响确认形成新版本，取消零写入且历史�
   test.setTimeout(600_000);
   // 历史修订场景会推进工程版本；关闭任务使用独立宿主，避免复用其它场景的旧启动输入。
   await server.close();
-  server = await startBusinessBrowserServer({ dashboardAcceptance: true });
+  server = await startBusinessBrowserServer({
+    dashboardAcceptance: true,
+    pageMigration: true,
+    secondUnitAcceptance: true,
+  });
   await login(page, server.operatorLogin, withProject("/warnings"));
-  const warning = await startRealAssessmentAndReadWarnings(page, "workspace-closure");
+  const taskRef = server.migrationTaskRef;
   const read = async (payload) => {
     const response = await postBranch(
       page,
@@ -3297,28 +3269,14 @@ test("任务关闭经高影响确认形成新版本，取消零写入且历史�
     expect(response.body.kind).toBe("succeeded");
     return response.body.result;
   };
-  const catalog = await read({ operation: "task-catalog", pageSize: 50 });
-  const current = catalog.items.find(
-    (item) => item.taskRef.reference.entityId === warning.taskRef.reference.entityId,
-  );
-  expect(current).toBeDefined();
-  const taskRef = current.taskRef;
-  const target = withProject(`/warnings/tasks/${encodeURIComponent(taskRef.reference.entityId)}`, {
-    version: taskRef.reference.versionId,
-    tab: "warning",
-    recordKind: "warning-record",
-    recordId: warning.warningRecordRef.reference.entityId,
-    recordVersion: warning.warningRecordRef.reference.versionId,
-  });
-  await page.goto(`${server.origin}${target}`);
-  await openTechnicalDetails(page.locator("main"), warning.warningRecordRef.reference.entityId);
-  await expect(
-    page
-      .locator("section.card")
-      .filter({ has: page.getByRole("heading", { name: "处置闭环", exact: true }) })
-      .getByText(warning.warningRecordRef.reference.entityId, { exact: false })
-      .first(),
-  ).toBeVisible();
+  const target = responseWorkspace(taskRef, "warning");
+  await page.goto(server.origin + target);
+  await expect(page.getByRole("button", { name: "关闭任务", exact: true })).toHaveCount(0);
+  await page.getByRole("link", { name: "到决定队列处理任务关闭" }).click();
+  await page
+    .locator("main")
+    .getByRole("button", { name: /过挖导致/ })
+    .click();
   let writes = 0;
   const count = (request) => {
     if (request.url().endsWith("/commands/warning-response.close-task")) writes += 1;
@@ -3347,9 +3305,7 @@ test("任务关闭经高影响确认形成新版本，取消零写入且历史�
   expect(closedRef.reference.entityId).toBe(taskRef.reference.entityId);
   expect(closedRef.reference.versionId).not.toBe(taskRef.reference.versionId);
   await closeConfirmationDialog(page);
-  await expect
-    .poll(() => new URL(page.url()).searchParams.get("version"))
-    .toBe(closedRef.reference.versionId);
+  await expect(page.getByLabel("关闭原因码")).toHaveCount(0);
   const closedRecord = await read({ operation: "task-read", warningResponseTaskRef: closedRef });
   expect(closedRecord.status).toBe("closed");
   expect(closedRecord.closure.previousTaskRef).toEqual(taskRef);

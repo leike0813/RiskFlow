@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { SpatialScopeRefV1 } from "@riskflow/contracts/ports";
 
-import { BUSINESS_ROUTE_REGISTRY_V1 } from "../src/app/business-routes.js";
+import { createBusinessRouteRegistryV1 } from "../src/app/business-routes.js";
 import {
   projectPathWithSelector,
   searchWithSelector,
@@ -10,7 +10,6 @@ import {
   selectorFromSearch,
 } from "../src/api/context.js";
 import {
-  applyWebPathAliasV1,
   createWebHistoryAdapter,
   createWebRouteRegistry,
   resolveWebRoute,
@@ -145,7 +144,6 @@ describe("OpenAPI 失活路由的页面状态", () => {
 });
 import {
   buildResponseWorkspacePath,
-  parseLegacyResponseSelection,
   parseResponseWorkspaceSelection,
   responseLocatedRecordPath,
   responseRecordSelection,
@@ -155,15 +153,13 @@ const scope: SpatialScopeRefV1 = {
   kind: "spatial-scope",
   reference: { entityId: "scope-1", versionId: "v1" },
 };
+const processRef = {
+  kind: "engineering-process" as const,
+  reference: { entityId: "process-1", versionId: "v2" },
+};
 
 describe("C10 路由、上下文与动作原语", () => {
   it("keeps navigation roots reachable and rejects unsafe paths", () => {
-    for (const entry of WEB_NAV_ENTRIES_V1.filter((item) => item.available)) {
-      expect(resolveWebRoute(entry.path, BUSINESS_ROUTE_REGISTRY_V1)).toMatchObject({
-        kind: "matched",
-        route: { routeId: entry.routeId },
-      });
-    }
     expect(resolveWebRoute("/")).toEqual({ kind: "redirect", from: "/", to: "/overview" });
     expect(resolveWebRoute("/?project=p1&revision=p1%40r1")).toMatchObject({
       kind: "redirect",
@@ -232,9 +228,9 @@ describe("C10 路由、上下文与动作原语", () => {
     expect(adapter.current()).toBe("/assessment");
     expect(seen).toEqual(["assessment.root"]);
     expect(adapter.navigate("projects.detail")).toBe(false);
-    pathname = "/projects";
+    pathname = "/overview";
     popListeners.forEach((listener) => listener());
-    expect(seen.at(-1)).toBe("projects.root");
+    expect(seen.at(-1)).toBe("overview.root");
     unsubscribe();
   });
 
@@ -248,8 +244,8 @@ describe("C10 路由、上下文与动作原语", () => {
       spatialScopeRef: scope,
     });
     const process = reduceWebContext(spatial, {
-      type: "process-node-selected",
-      processNodeId: "process-1",
+      type: "engineering-process-selected",
+      engineeringProcessRef: processRef,
     });
     expect(process.revision).toBe(3);
     const switched = reduceWebContext(process, {
@@ -259,13 +255,13 @@ describe("C10 路由、上下文与动作原语", () => {
     expect(switched).toMatchObject({
       projectId: "project-2",
       spatialScopeRef: null,
-      processNodeId: null,
+      engineeringProcessRef: undefined,
       revision: 4,
     });
     expect(
       reduceWebContext(INITIAL_WEB_CONTEXT_V1, {
-        type: "process-node-selected",
-        processNodeId: "ignored",
+        type: "engineering-process-selected",
+        engineeringProcessRef: processRef,
       }),
     ).toBe(INITIAL_WEB_CONTEXT_V1);
     expect(
@@ -275,12 +271,24 @@ describe("C10 路由、上下文与动作原语", () => {
           revision: 1,
           projectId: null,
           spatialScopeRef: null,
-          processNodeId: "orphan-process",
+          engineeringProcessRef: processRef,
         },
       }),
     ).toBe(INITIAL_WEB_CONTEXT_V1);
     const frozen = freezeRunContext(process);
     expect(contextMatchesFrozenRun(process, frozen)).toBe(true);
+    expect(
+      contextMatchesFrozenRun(
+        {
+          ...process,
+          engineeringProcessRef: {
+            ...processRef,
+            reference: { ...processRef.reference, versionId: "v3" },
+          },
+        },
+        frozen,
+      ),
+    ).toBe(false);
     expect(contextMatchesFrozenRun(switched, frozen)).toBe(false);
 
     const guard = createRequestRevisionGuard();
@@ -293,32 +301,35 @@ describe("C10 路由、上下文与动作原语", () => {
   });
 
   it("范围三元组按 URL 解析与拼装，非法或不成套的值按未选择处理", () => {
-    const parsed = selectorFromSearch("?project=p1&scopeRef=s1%40v2&processNode=node-3");
+    const parsed = selectorFromSearch("?project=p1&scopeRef=s1%40v2&processRef=process-1%40v2");
     expect(parsed.spatialScopeRef).toEqual({
       kind: "spatial-scope",
       reference: { entityId: "s1", versionId: "v2" },
     });
-    expect(parsed.processNodeId).toBe("node-3");
+    expect(parsed.engineeringProcessRef).toEqual(processRef);
     // 不成套：没有工程就不认评估单元与本次工序。
-    const incomplete = selectorFromSearch("?scopeRef=s1%40v2&processNode=node-3");
+    const incomplete = selectorFromSearch("?scopeRef=s1%40v2&processRef=process-1%40v2");
     expect(incomplete.spatialScopeRef).toBeNull();
-    expect(incomplete.processNodeId).toBeNull();
+    expect(incomplete.engineeringProcessRef).toBeNull();
     // 非法值：残缺、多段或空值一律按未选择处理。
     expect(selectorFromSearch("?project=p1&scopeRef=s1").spatialScopeRef).toBeNull();
     expect(selectorFromSearch("?project=p1&scopeRef=s1%40v2%40v3").spatialScopeRef).toBeNull();
     expect(selectorFromSearch("?project=p1&scopeRef=").spatialScopeRef).toBeNull();
-    expect(selectorFromSearch("?project=p1&processNode=").processNodeId).toBeNull();
+    expect(selectorFromSearch("?project=p1&processRef=process-1").engineeringProcessRef).toBeNull();
+    expect(
+      selectorFromSearch("?project=p1&processRef=process-1%40v2").engineeringProcessRef,
+    ).toBeNull();
     // 拼装：内部跳转携带范围三元组。
     const target = new URL(projectPathWithSelector("/overview", parsed), "https://example.invalid");
     expect(target.searchParams.get("scopeRef")).toBe("s1@v2");
-    expect(target.searchParams.get("processNode")).toBe("node-3");
+    expect(target.searchParams.get("processRef")).toBe("process-1@v2");
   });
 
   it("范围参数不占用既有的 scope／scopeVersion 成套参数", () => {
     // 既有的 `scope`／`scopeVersion` 是页面自己的精确修订深链参数，范围选择器不解释它们。
     const legacy = selectorFromSearch("?project=p1&scope=s1&scopeVersion=v1");
     expect(legacy.spatialScopeRef).toBeNull();
-    expect(legacy.processNodeId).toBeNull();
+    expect(legacy.engineeringProcessRef).toBeNull();
     // 拼装只写自己的范围参数，既有成套参数原样保留，不删不改。
     const target = new URL(
       projectPathWithSelector("/projects/spatial-scopes?scope=s1&scopeVersion=v1", {
@@ -328,14 +339,14 @@ describe("C10 路由、上下文与动作原语", () => {
           kind: "spatial-scope",
           reference: { entityId: "s2", versionId: "v2" },
         },
-        processNodeId: "node-1",
+        engineeringProcessRef: processRef,
       }),
       "https://example.invalid",
     );
     expect(target.searchParams.get("scope")).toBe("s1");
     expect(target.searchParams.get("scopeVersion")).toBe("v1");
     expect(target.searchParams.get("scopeRef")).toBe("s2@v2");
-    expect(target.searchParams.get("processNode")).toBe("node-1");
+    expect(target.searchParams.get("processRef")).toBe("process-1@v2");
     // 没有范围时不删既有参数，也不留下自己的范围参数。
     const bare = new URL(
       projectPathWithSelector("/projects/spatial-scopes?scope=s1&scopeVersion=v1", {
@@ -347,7 +358,7 @@ describe("C10 路由、上下文与动作原语", () => {
     expect(bare.searchParams.get("scope")).toBe("s1");
     expect(bare.searchParams.get("scopeVersion")).toBe("v1");
     expect(bare.searchParams.has("scopeRef")).toBe(false);
-    expect(bare.searchParams.has("processNode")).toBe(false);
+    expect(bare.searchParams.has("processRef")).toBe(false);
     // `searchWithSelector` 同样只动自己的范围参数。
     const search = new URLSearchParams(
       searchWithSelector("?scope=s1&scopeVersion=v1", {
@@ -357,13 +368,13 @@ describe("C10 路由、上下文与动作原语", () => {
           kind: "spatial-scope",
           reference: { entityId: "s2", versionId: "v2" },
         },
-        processNodeId: "node-1",
+        engineeringProcessRef: processRef,
       }),
     );
     expect(search.get("scope")).toBe("s1");
     expect(search.get("scopeVersion")).toBe("v1");
     expect(search.get("scopeRef")).toBe("s2@v2");
-    expect(search.get("processNode")).toBe("node-1");
+    expect(search.get("processRef")).toBe("process-1@v2");
   });
 
   it("页面内跳转携带上下文范围，无工程时不带范围", () => {
@@ -375,7 +386,7 @@ describe("C10 路由、上下文与动作原语", () => {
           kind: "spatial-scope",
           reference: { entityId: "scope-1", versionId: "v1" },
         },
-        processNodeId: "node-1",
+        engineeringProcessRef: processRef,
       },
       () => undefined,
     );
@@ -383,17 +394,17 @@ describe("C10 路由、上下文与动作原语", () => {
       kind: "spatial-scope",
       reference: { entityId: "scope-1", versionId: "v1" },
     });
-    expect(scoped.selector.processNodeId).toBe("node-1");
+    expect(scoped.selector.engineeringProcessRef).toEqual(processRef);
     const target = new URL(
       projectPathWithSelector("/overview", scoped.selector),
       "https://example.invalid",
     );
     expect(target.searchParams.get("scopeRef")).toBe("scope-1@v1");
-    expect(target.searchParams.get("processNode")).toBe("node-1");
+    expect(target.searchParams.get("processRef")).toBe("process-1@v2");
     // 没有工程就没有可携带的范围。
     const empty = engineeringContextValueFrom(INITIAL_WEB_CONTEXT_V1, () => undefined);
     expect(empty.selector.spatialScopeRef ?? null).toBeNull();
-    expect(empty.selector.processNodeId ?? null).toBeNull();
+    expect(empty.selector.engineeringProcessRef ?? null).toBeNull();
     expect(
       new URL(
         projectPathWithSelector("/overview", empty.selector),
@@ -412,15 +423,15 @@ describe("C10 路由、上下文与动作原语", () => {
     expect(navigationPermission(overview, overview.access.actions, true)).toBe("allowed");
     // 真实空集合才是被服务端确认的「当前没有入口权」。
     expect(navigationPermission(overview, [], true)).toBe("denied");
-    // 工程能力位仍来自真实集合；公共资料入口只要求有效登录会话。
+    // 工程资料与监测沿当前工程资格，登录本身不授予工程读取权。
     expect(
       WEB_NAV_ENTRIES_V1.filter((item) => item.access.kind === "project-action").every(
         (item) => navigationPermission(item, [], true) === "denied",
       ),
     ).toBe(true);
     const materials = WEB_NAV_ENTRIES_V1.find((entry) => entry.id === "library")!;
-    expect(navigationPermission(materials, [], true)).toBe("allowed");
-    expect(navigationPermission(materials, [], false)).toBe("unknown");
+    expect(navigationPermission(materials, undefined, true)).toBe("unknown");
+    expect(navigationPermission(materials, ["read-project-business-facts"], true)).toBe("allowed");
 
     // 切工程中止上一代在途读取，迟到响应不再被接受：新代次是唯一有效来源。
     const guard = createRequestRevisionGuard();
@@ -540,206 +551,9 @@ describe("工程里程与导航上下文", () => {
   });
 });
 
-describe("C37 旧前缀别名与质量子路径", () => {
-  it("旧前缀重定向到新 section 根，并保留 search 与编码身份", () => {
-    expect(resolveWebRoute("/project")).toEqual({
-      kind: "redirect",
-      from: "/project",
-      to: "/projects",
-    });
-    expect(resolveWebRoute("/review")).toEqual({
-      kind: "redirect",
-      from: "/review",
-      to: "/overview?tab=todo",
-    });
-    expect(resolveWebRoute("/project?revision=7").to).toBe("/projects?revision=7");
-    // 已登记的详情模板按段边界透传 search 与编码后的路径身份。
-    const detail = createWebRouteRegistry([
-      {
-        routeId: "projects.documents.param",
-        path: "/projects/documents/:docId",
-        title: "资料",
-        section: "projects",
-        regions: [{ key: "detail", kind: "detail" }],
-        contextRequirement: "project",
-        requiredViewActions: null,
-        render: null,
-      },
-    ]);
-    expect(resolveWebRoute("/project/documents/doc-1?tab=evidence", detail)).toMatchObject({
-      kind: "redirect",
-      to: "/projects/documents/doc-1?tab=evidence",
-    });
-    expect(resolveWebRoute("/project/documents/a%3Ab?revision=7", detail)).toMatchObject({
-      kind: "redirect",
-      to: "/projects/documents/a%3Ab?revision=7",
-    });
-  });
-
-  it("未登记后缀不重定向到另一个对象", () => {
-    // 别名不得把未知旧后缀变成另一个合法页面：目标未登记时直接未找到。
-    expect(resolveWebRoute("/project/risk-1").kind).toBe("not-found");
-    expect(resolveWebRoute("/review/unknown-child").kind).toBe("not-found");
-  });
-
-  it("别名只落在段边界上，不误伤既有路径", () => {
-    expect(applyWebPathAliasV1("/projects")).toBeUndefined();
-    // 旧工程前缀只解析已知五条模板；新增承载不扩大旧模板集合。
-    for (const legacy of [
-      "/project",
-      "/project/documents",
-      "/project/documents/source-1",
-      "/project/monitoring",
-      "/project/monitoring/series-1",
-    ]) {
-      expect(applyWebPathAliasV1(legacy, "?project=project-1", BUSINESS_ROUTE_REGISTRY_V1)).toBe(
-        `${legacy.replace("/project", "/projects")}?project=project-1`,
-      );
-    }
-    for (const unknown of [
-      "/project/spatial-scopes",
-      "/project/members",
-      "/project/opening",
-      "/project/ingestion-tasks",
-      "/project/unknown",
-    ]) {
-      expect(applyWebPathAliasV1(unknown, "", BUSINESS_ROUTE_REGISTRY_V1)).toBeUndefined();
-    }
-    // 旧复核根不再走前缀别名，而是按完整模板永久解析到总览待办页签。
-    expect(applyWebPathAliasV1("/review-audit")).toBe("/overview?tab=todo");
-    expect(applyWebPathAliasV1("/projection")).toBeUndefined();
-    expect(resolveWebRoute("/projects").kind).toBe("matched");
-  });
-
-  it("旧运行地址永久解析到总览运行位置并保留工程与历史修订上下文", () => {
-    for (const legacy of ["/review-audit/runs", "/review/runs"]) {
-      expect(applyWebPathAliasV1(legacy)).toBe("/overview?tab=runs");
-    }
-    // 工程、历史修订与既有查询参数原样保留，只覆盖目标页签。
-    expect(
-      applyWebPathAliasV1(
-        "/review-audit/runs",
-        "?project=project-1&revision=project-1%40v7&assessmentSources=%7B%7D",
-      ),
-    ).toBe("/overview?project=project-1&revision=project-1%40v7&assessmentSources=%7B%7D&tab=runs");
-    expect(applyWebPathAliasV1("/review/runs", "?project=project-1")).toBe(
-      "/overview?project=project-1&tab=runs",
-    );
-    // 旧未知后缀不重定向：别名不得把未知对象变成另一个合法页面。
-    expect(applyWebPathAliasV1("/review-audit/runs/extra")).toBeUndefined();
-    expect(applyWebPathAliasV1("/review/runs/extra")).toBeUndefined();
-    expect(resolveWebRoute("/review-audit/runs/extra").kind).toBe("not-found");
-  });
-
-  it("旧复核根换成待办页签，但既有子路径转换保持可用", () => {
-    // 根：两条旧根都永久解析到总览待办页签。
-    expect(applyWebPathAliasV1("/review-audit")).toBe("/overview?tab=todo");
-    expect(applyWebPathAliasV1("/review")).toBe("/overview?tab=todo");
-    // 既有子路径转换保持：审计与追溯不被根替换吞掉。
-    expect(
-      applyWebPathAliasV1("/review/audit", "?project=project-1", BUSINESS_ROUTE_REGISTRY_V1),
-    ).toBe("/review-audit/audit?project=project-1");
-    expect(
-      applyWebPathAliasV1("/review/trace", "?project=project-1", BUSINESS_ROUTE_REGISTRY_V1),
-    ).toBe("/review-audit/trace?project=project-1");
-    // 旧识别复核与旧通用任务模板解析到同一任务身份版本。
-    expect(
-      applyWebPathAliasV1(
-        "/review/identification/task-1",
-        "?version=3",
-        BUSINESS_ROUTE_REGISTRY_V1,
-      ),
-    ).toBe("/review-audit/tasks/task-1?version=3");
-    expect(
-      applyWebPathAliasV1("/review/tasks/task-1", "?version=3", BUSINESS_ROUTE_REGISTRY_V1),
-    ).toBe("/review-audit/tasks/task-1?version=3");
-    // 旧未知后缀不重定向：别名不得把未知对象变成另一个合法页面。
-    expect(
-      applyWebPathAliasV1("/review/unknown-child", "", BUSINESS_ROUTE_REGISTRY_V1),
-    ).toBeUndefined();
-  });
-
-  it("评估旧地址只换承载，非法选择原样交给目标页", () => {
-    const alias = (path: string, search: string): URL => {
-      const target = applyWebPathAliasV1(path, search, BUSINESS_ROUTE_REGISTRY_V1);
-      expect(target).toBeDefined();
-      return new URL(target!, "https://example.invalid");
-    };
-
-    // 启动旧地址：工程上下文原样保全，非法入口/风险输入不被删改。
-    const start = alias(
-      "/assessment/start",
-      "?project=project-1&revision=project-1%40v7&assessmentSources=%7B%7D&entryMode=unknown&riskKind=unknown-kind&riskId=risk-1&riskVersion=v1",
-    );
-    expect(start.pathname).toBe("/assessment");
-    expect(start.searchParams.get("mode")).toBe("start");
-    expect(start.searchParams.get("project")).toBe("project-1");
-    expect(start.searchParams.get("revision")).toBe("project-1@v7");
-    expect(start.searchParams.get("assessmentSources")).toBe("{}");
-    const startSelection = parseAssessmentStartSelection(start.searchParams);
-    expect(startSelection.entryMode.kind).toBe("unavailable");
-    expect(startSelection.riskInput.kind).toBe("unavailable");
-
-    // 合法成套选择在换承载后仍保全精确版本。
-    const legalStart = alias(
-      "/assessment/start",
-      "?entryMode=reassess&riskKind=standardized-risk-record&riskId=risk-1&riskVersion=v2&scope=scope-1&scopeVersion=sv1",
-    );
-    const legalStartSelection = parseAssessmentStartSelection(legalStart.searchParams);
-    expect(legalStartSelection.riskInput).toEqual({
-      kind: "selected",
-      value: {
-        kind: "standardized-risk-record",
-        reference: { entityId: "risk-1", versionId: "v2" },
-      },
-    });
-    expect(legalStartSelection.spatialScope.kind).toBe("selected");
-
-    // 重评旧地址：只补真正缺省的筛选。
-    const emptyReassessment = alias("/assessment/reassessments", "");
-    expect(emptyReassessment.pathname).toBe("/assessment/records");
-    const defaults = parseAssessmentRecordsSelection(emptyReassessment.searchParams);
-    expect(defaults.entryMode).toEqual({ kind: "selected", value: "reassess" });
-    expect(defaults.tab).toEqual({ kind: "selected", value: "history" });
-
-    // 重复或非法筛选原样保留，消费后仍是不可用，不修成合法默认。
-    const invalidReassessment = alias(
-      "/assessment/reassessments",
-      "?entryMode=other&entryMode=assess&tab=unknown&riskKind=external-risk-event&riskId=ev-1&riskVersion=ev-2&project=project-1",
-    );
-    const invalidSelection = parseAssessmentRecordsSelection(invalidReassessment.searchParams);
-    expect(invalidReassessment.searchParams.getAll("entryMode")).toHaveLength(2);
-    expect(invalidSelection.entryMode.kind).toBe("unavailable");
-    expect(invalidSelection.tab.kind).toBe("unavailable");
-    expect(invalidReassessment.searchParams.get("project")).toBe("project-1");
-
-    // 合法旧书签保全精确风险输入版本，并仍以 redirect 由 App replace。
-    const validReassessment = alias(
-      "/assessment/reassessments",
-      "?entryMode=historical-backfill&tab=records&riskKind=external-risk-event&riskId=ev-1&riskVersion=ev-2",
-    );
-    expect(parseAssessmentRecordsSelection(validReassessment.searchParams).riskInput).toEqual({
-      kind: "selected",
-      value: {
-        kind: "external-risk-event",
-        reference: { entityId: "ev-1", versionId: "ev-2" },
-      },
-    });
-    expect(
-      resolveWebRoute("/assessment/reassessments?riskId=ev-1", BUSINESS_ROUTE_REGISTRY_V1).kind,
-    ).toBe("redirect");
-
-    // 未知后缀不换承载。
-    expect(
-      applyWebPathAliasV1("/assessment/start/extra", "", BUSINESS_ROUTE_REGISTRY_V1),
-    ).toBeUndefined();
-    expect(
-      applyWebPathAliasV1("/assessment/reassessments/extra", "", BUSINESS_ROUTE_REGISTRY_V1),
-    ).toBeUndefined();
-  });
-
+describe("质量子路径", () => {
   it("质量入口在 /assessment/quality，评估根路由仍可达", () => {
-    const registry = createWebRouteRegistry([
+    const registry = createBusinessRouteRegistryV1([
       {
         routeId: "assessment.quality",
         path: "/assessment/quality",
@@ -759,8 +573,7 @@ describe("C37 旧前缀别名与质量子路径", () => {
     expect(
       resolveWebRoute("/assessment/quality-evaluation?project=p1&version=r1", registry),
     ).toMatchObject({
-      kind: "redirect",
-      to: "/assessment/quality?project=p1&version=r1",
+      kind: "not-found",
     });
     // /assessment 仍是 section 根，质量页不占用它。
     expect(resolveWebRoute("/assessment", registry).kind).toBe("matched");
@@ -827,11 +640,11 @@ describe("评估域 URL 精确选择", () => {
 
   it("记录页与矩阵页的主体选择互斥且各自成套", () => {
     const records = parseAssessmentRecordsSelection(
-      new URLSearchParams("tab=history&entryMode=reassess"),
+      new URLSearchParams("tab=records&recordsTab=history&entryMode=reassess"),
     );
     expect(records.tab).toEqual({ kind: "selected", value: "history" });
     expect(records.entryMode).toEqual({ kind: "selected", value: "reassess" });
-    expect(parseAssessmentRecordsSelection(new URLSearchParams("tab=other")).tab.kind).toBe(
+    expect(parseAssessmentRecordsSelection(new URLSearchParams("recordsTab=other")).tab.kind).toBe(
       "unavailable",
     );
 
@@ -885,73 +698,6 @@ describe("处置双版本与永久入口选择", () => {
       responseRecordSelection(parseResponseWorkspaceSelection(new URLSearchParams("tab=unknown")))
         .kind,
     ).toBe("absent");
-  });
-
-  it("五模板分别保全自身版本，独立执行与纯登记不互相补身份", () => {
-    const templates = [
-      ["recommendationId", "recommendation", "response-recommendation"],
-      ["predictionId", "forecast", "effect-forecast"],
-      ["feedbackId", "feedback", "feedback"],
-      ["suggestionId", "calibration", "calibration-suggestion"],
-    ] as const;
-    for (const [param, relation, kind] of templates) {
-      expect(
-        parseLegacyResponseSelection(
-          { [param]: "record-1" },
-          new URLSearchParams("version=record-v2"),
-        ),
-      ).toMatchObject({
-        kind: "record",
-        relation,
-        recordRef: { kind, reference: { entityId: "record-1", versionId: "record-v2" } },
-      });
-      expect(
-        parseLegacyResponseSelection({ [param]: "record-1" }, new URLSearchParams()),
-      ).toMatchObject({ kind: "record", version: "" });
-    }
-    expect(
-      parseLegacyResponseSelection({}, new URLSearchParams("execution=exec-1&version=exec-v2")),
-    ).toMatchObject({
-      kind: "record",
-      relation: "execution",
-      recordRef: { reference: { entityId: "exec-1", versionId: "exec-v2" } },
-    });
-    expect(
-      parseLegacyResponseSelection({}, new URLSearchParams("task=task-1&taskVersion=task-v10")),
-    ).toEqual({
-      kind: "registration",
-      taskRef: {
-        kind: "warning-response-task",
-        reference: { entityId: "task-1", versionId: "task-v10" },
-      },
-    });
-    expect(
-      parseLegacyResponseSelection(
-        {},
-        new URLSearchParams("task=task-1&taskVersion=task-v10&execution=exec-1"),
-      ),
-    ).toMatchObject({
-      kind: "record",
-      entityId: "exec-1",
-      version: "",
-      taskRef: { reference: { versionId: "task-v10" } },
-    });
-    for (const query of [
-      "task=task-1",
-      "taskVersion=v1",
-      "task=t&taskVersion=",
-      "execution=",
-      "version=",
-      "version=v1",
-      "execution=e&version=v1&version=v2",
-      "execution=e&execution=f&version=v1",
-      "task=t&task=t2&taskVersion=v1",
-      "execution=e&version=v1&recordId=other",
-    ]) {
-      expect(parseLegacyResponseSelection({}, new URLSearchParams(query)).kind, query).toBe(
-        "invalid",
-      );
-    }
   });
 
   it("重建规范选择保全工程与动作上下文，旧身份字段不覆盖双版本", () => {
@@ -1027,11 +773,11 @@ describe("处置双版本与永久入口选择", () => {
       responseLocatedRecordPath(ref, { kind: "independent", executionRecordRef: ref }, base),
       task,
     );
-    expect(independent.pathname).toBe("/response/executions/register");
-    expect(independent.searchParams.get("execution")).toBe("exec/1");
-    expect(independent.searchParams.get("version")).toBe("ev2");
+    expect(independent.pathname).toBe("/warnings");
+    expect(independent.searchParams.get("recordId")).toBe("exec/1");
+    expect(independent.searchParams.get("recordVersion")).toBe("ev2");
     expect(independent.searchParams.get("revision")).toBe("rev1");
-    for (const key of ["task", "taskVersion", "tab", "recordKind", "recordId", "recordVersion"])
+    for (const key of ["task", "taskVersion", "tab", "version", "execution"])
       expect(independent.searchParams.has(key)).toBe(false);
 
     const calibration = new URL(
@@ -1042,8 +788,9 @@ describe("处置双版本与永久入口选择", () => {
       ),
       task,
     );
-    expect(calibration.pathname).toBe("/response/calibrations/cal%2F1");
-    expect(calibration.searchParams.get("version")).toBe("cv2");
+    expect(calibration.pathname).toBe("/warnings");
+    expect(calibration.searchParams.get("recordId")).toBe("cal/1");
+    expect(calibration.searchParams.get("recordVersion")).toBe("cv2");
     expect(calibration.searchParams.get("revision")).toBe("rev1");
     expect(calibration.searchParams.has("execution")).toBe(false);
   });

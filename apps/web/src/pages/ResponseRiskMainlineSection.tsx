@@ -1,3 +1,4 @@
+import type { EvaluationUnitRefV1 } from "@riskflow/contracts/ports";
 /**
  * 风险主线面板（design D-02、D-03、D-04）。
  *
@@ -81,15 +82,18 @@ export function MainlinePaging({
  */
 export default function ResponseRiskMainlineSection({
   riskInput,
+  unit,
   taskRef,
   spaceName,
 }: {
+  readonly unit?: EvaluationUnitRefV1 | undefined;
   readonly riskInput: KindRef;
   readonly taskRef: KindRef;
   readonly spaceName?: string;
 }): ReactNode {
   const projectPath = useProjectPath();
   const riskScope = [
+    unit,
     riskInput.kind,
     riskInput.reference.entityId,
     riskInput.reference.versionId,
@@ -106,7 +110,7 @@ export default function ResponseRiskMainlineSection({
     (projectId, signal) =>
       readWarningTaskCatalog(
         projectId,
-        { riskInput, ...(taskCursor === undefined ? {} : { cursor: taskCursor }) },
+        { unit, riskInput, ...(taskCursor === undefined ? {} : { cursor: taskCursor }) },
         signal,
       ),
     [...riskScope, taskCursor],
@@ -115,13 +119,13 @@ export default function ResponseRiskMainlineSection({
     (projectId, signal) =>
       readWarningCatalog(
         projectId,
-        { riskInput, ...(warningCursor === undefined ? {} : { cursor: warningCursor }) },
+        { unit, riskInput, ...(warningCursor === undefined ? {} : { cursor: warningCursor }) },
         signal,
       ),
     [...riskScope, warningCursor],
   );
   const records = usePageQuery<RecordCatalogView>(
-    (projectId, signal) => readAssessmentRecordCatalog(projectId, { riskInput }, signal),
+    (projectId, signal) => readAssessmentRecordCatalog(projectId, { unit, riskInput }, signal),
     riskScope,
   );
 

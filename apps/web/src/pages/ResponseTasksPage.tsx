@@ -1,3 +1,4 @@
+import { UnitLabel, useWarningScope } from "./responseShared.js";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Card } from "../components/Card";
@@ -39,17 +40,21 @@ const WARNING_TABS = responseTabs.map((tab) => ({
 export default function ResponseTasksPage() {
   const projectPath = useProjectPath();
   const [status, setStatus] = useState("");
-  const [cursor, setCursor] = useState<string | undefined>(undefined);
+  const { unit, all, toggle } = useWarningScope();
+  const scopeKey = JSON.stringify(unit);
+  const [paging, setPaging] = useState<{ key: string; cursor: string | undefined }>();
+  const cursor = paging?.key === scopeKey ? paging.cursor : undefined;
+  const setCursor = (value: string | undefined) => setPaging({ key: scopeKey, cursor: value });
   const [selectedMainline, setSelectedMainline] = useState<string | undefined>(undefined);
 
   const { state, retry } = usePageQuery<WarningTaskCatalogView>(
     (projectId, signal) =>
       readWarningTaskCatalog(
         projectId,
-        { ...(status === "" ? {} : { status }), ...(cursor === undefined ? {} : { cursor }) },
+        { unit, ...(status === "" ? {} : { status }), ...(cursor === undefined ? {} : { cursor }) },
         signal,
       ),
-    [status, cursor],
+    [status, cursor, unit],
   );
 
   const columns: DataTableColumn[] = [
@@ -67,6 +72,7 @@ export default function ResponseTasksPage() {
             data-response-task-version={ref.reference.versionId}
             to={projectPath(
               buildResponseWorkspacePath({
+                ...(all ? { base: new URLSearchParams("allScopes=1") } : {}),
                 taskId: ref.reference.entityId,
                 version: ref.reference.versionId,
                 tab: RESPONSE_RELATION_KINDS[0],
@@ -77,6 +83,16 @@ export default function ResponseTasksPage() {
           </Link>
         );
       },
+    },
+    {
+      key: "unit",
+      title: "单元与工序",
+      render: (row) => (
+        <>
+          <UnitLabel unit={(row as unknown as WarningTaskCatalogItemView).unit} />
+          {row.basisSuperseded === true && <strong>依据已作废</strong>}
+        </>
+      ),
     },
     {
       key: "status",
@@ -140,6 +156,7 @@ export default function ResponseTasksPage() {
           </div>
         </header>
         <SectionTabs items={WARNING_TABS} />
+        {toggle}
 
         <PageStateView
           state={state}
@@ -230,6 +247,7 @@ export default function ResponseTasksPage() {
                           <ResponseRiskMainlineSection
                             riskInput={group.riskInput}
                             taskRef={first.taskRef}
+                            unit={first.unit}
                             {...(first.spatialScopeName === undefined
                               ? {}
                               : { spaceName: first.spatialScopeName })}

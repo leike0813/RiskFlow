@@ -673,6 +673,7 @@ const registerCandidateSets = async (
   fixture: ReadTestFixture,
   input: {
     readonly candidateSetRefs: readonly IdentificationCandidateSetRefV1[];
+    readonly validation?: ReturnType<typeof refOf>;
     readonly workItemRef: ReturnType<typeof refOf>;
     readonly inputSnapshotRef: ReturnType<typeof refOf>;
     readonly artifactRef: ArtifactRefV1;
@@ -703,6 +704,20 @@ const registerCandidateSets = async (
     }),
   );
   const head = rows[0] as (typeof rows)[number];
+  if (input.validation && head.resultKind === "candidate-set") {
+    const source = { ...head };
+    Reflect.deleteProperty(source, "modelContextArtifactSetRef");
+    rows.push(
+      RiskCandidateFinalizationResultRowV1Schema.parse({
+        ...source,
+        resultKind: "validated-candidate-set",
+        resultId: input.validation.reference.entityId,
+        resultVersionId: input.validation.reference.versionId,
+        requestDigest: sha("validation-" + input.commandSuffix),
+        validatedCandidateSetRef: input.validation,
+      }),
+    );
+  }
   const command: AtomicCommandV1 = {
     projectId: PROJECT_ID,
     commandKind: "identification.generate-candidates",
@@ -1559,6 +1574,15 @@ const seedCompletedRun = async (
       body: candidateBody(workItemRef, inputSnapshotRef),
     });
     await registerCandidateSets(fixture, {
+      ...(input.reviewCandidateBody
+        ? {
+            validation: refOf(
+              "validated-candidate-set",
+              `validated-candidate-set:${runId}:node-1`,
+              sha(`validated-${suffix}`),
+            ),
+          }
+        : {}),
       candidateSetRefs,
       workItemRef,
       inputSnapshotRef,
@@ -2939,6 +2963,14 @@ describe.sequential("PostgreSQL risk identification read adapter (C33)", () => {
       result: {
         reviewCandidates: [
           {
+            correctionSource: {
+              sourceCandidateSetRef: seeded.candidateSetRefs[0],
+              sourceValidatedCandidateSetRef: refOf(
+                "validated-candidate-set",
+                `validated-candidate-set:${seeded.runRef.reference.entityId}:node-1`,
+                sha("validated-review-body"),
+              ),
+            },
             candidateId: "candidate-c33",
             candidateVersion: 1,
             nodeId: "node-1",

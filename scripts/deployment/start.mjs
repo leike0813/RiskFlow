@@ -2603,6 +2603,7 @@ export const createDeploymentGraphsV1 = async (input) => {
           authorizeDownstream,
           routeDecisionsBinding: projectRoute,
           assessmentProof: assessment.compositions.riskAssessment,
+          recommendationForCandidate: assessment.compositions.recommendation,
           responseLifecycle: assessment.compositions.responseLifecycle,
           responseContext: assessment.readers.responseContext,
           resolveFeedbackPolicies: async (input) => {

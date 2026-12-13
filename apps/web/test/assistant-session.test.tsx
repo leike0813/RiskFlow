@@ -9,7 +9,6 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ViewModeProvider } from "../src/app/viewMode.js";
-import { viewDisclosureOpenV1, viewDisclosureToggleV1 } from "../src/components/ViewDisclosure.js";
 import { AgentTaskProvider } from "../src/agent/AgentTaskProvider.js";
 import {
   AssistantSession,
@@ -211,15 +210,11 @@ describe("助手会话默认呈现", () => {
     expect(html).toContain("input-1");
     // 工作结果留在首屏。
     expect(html).toContain('data-agent-segment="result"');
-    // 三个折叠区各自可展开。
     expect(hookValues(html, "data-assistant-region")).toEqual([
-      "actions",
       "candidates",
       "validation",
       "budget",
     ]);
-    // 默认折叠：四个折叠区的展开状态都是关闭。
-    expect(hookValues(html, "aria-expanded")).toEqual(["false", "false", "false"]);
     // 不呈现原模型响应或思维链。
     expect(html).not.toContain("raw-model-output");
     expect(html).not.toContain("chain-of-thought");
@@ -258,15 +253,13 @@ describe("助手会话默认呈现", () => {
       agentTaskRef,
       3,
     );
-    const fetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(
-        async () =>
-          new Response(JSON.stringify({ kind: "succeeded", result: { agentTaskRef } }), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          }),
-      );
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ kind: "succeeded", result: { agentTaskRef } }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
     expect(plan.inputVersions).toContainEqual({
       entityId: agentTaskRef.reference.entityId,
       versionId: "3",
@@ -385,8 +378,6 @@ describe("助手会话默认呈现", () => {
     // 失败原因在首屏结果段常显。
     expect(html).toContain('data-agent-failure="AGENT_LOOP_GENERATION_LIMIT"');
     expect(html).toContain('data-agent-result="failed"');
-    // 折叠区仍然关闭，失败没有被折叠藏起来。
-    expect(hookValues(html, "aria-expanded")).toEqual(["false", "false", "false"]);
   });
 
   it("预算耗尽按原策略与原台账比较得出，示例数值不冒充当前实例已启用", () => {
@@ -428,43 +419,11 @@ describe("完整视图下的会话折叠区", () => {
       onConfirmProposal: () => undefined,
     });
 
-  it("三个折叠区在完整视图下默认折叠且可展开", () => {
+  it("完整视图能查处理步骤，结果与待确认提案始终可见", () => {
     const html = renderSession(props(), { full: true });
-    // 会话三段都是可折叠区：完整视图不再强制展开。
-    expect(hookValues(html, "data-view-disclosure-collapsible")).toEqual(["true", "true", "true"]);
-    // 默认折叠：三段展开状态都是关闭。
-    expect(hookValues(html, "aria-expanded")).toEqual(["false", "false", "false"]);
-    // 可展开：点击标题后正文展开。
-    expect(
-      viewDisclosureOpenV1({
-        mode: "full",
-        required: false,
-        expanded: viewDisclosureToggleV1(false),
-        collapsible: true,
-      }),
-    ).toBe(true);
-    // 折叠不掩盖首屏事实：工作结果与待确认提案仍常显。
+    expect(hookValues(html, "data-assistant-region")).toContain("actions");
     expect(html).toContain('data-agent-segment="result"');
     expect(html).toContain('data-assistant-proposal-card="true"');
-  });
-
-  it("读取失败段仍自动展开，未声明可折叠的既有模式语义不变", () => {
-    // 折叠段读取失败沿既有 required 语义自动展开。
-    expect(
-      viewDisclosureOpenV1({ mode: "full", required: true, expanded: false, collapsible: true }),
-    ).toBe(true);
-    // 既有模式语义不变：未声明可折叠时完整视图恒展开、简洁视图默认折叠。
-    expect(
-      viewDisclosureOpenV1({ mode: "full", required: false, expanded: false, collapsible: false }),
-    ).toBe(true);
-    expect(
-      viewDisclosureOpenV1({
-        mode: "simple",
-        required: false,
-        expanded: false,
-        collapsible: false,
-      }),
-    ).toBe(false);
   });
 });
 

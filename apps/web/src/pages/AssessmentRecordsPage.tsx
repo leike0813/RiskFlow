@@ -6,7 +6,7 @@ import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { RiskBadge } from "../components/RiskBadge";
-import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
+import { useCurrentUnit, useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import {
   readAssessmentRecordCatalog,
   readReassessmentHistory,
@@ -19,7 +19,7 @@ import { ContractRefText, NextPageButton, tableRow } from "./assessmentResponseS
 import {
   ASSESSMENT_ROUTE_TITLES,
   assessmentRiskInputUpdate,
-  assessmentTabs,
+  assessmentTabsFor,
   parseAssessmentRecordsSelection,
   withAssessmentSelection,
 } from "./assessmentShared";
@@ -36,11 +36,18 @@ const groupKeyOf = (item: AssessmentRecordCatalogItemView): string =>
  * 重评历史按所选精确风险输入另读，两个读区各自持有状态与游标。
  * 入口筛选与精确风险输入写在 URL 上，筛选变化只重置所属读区。
  */
-export default function AssessmentRecordsPage() {
+export default function AssessmentRecordsPage({
+  embedded = false,
+}: {
+  readonly embedded?: boolean;
+}) {
   const { selector } = useEngineering();
+  const currentUnit = useCurrentUnit();
+  const currentUnitKey = JSON.stringify(currentUnit ?? null);
   const projectPath = useProjectPath();
   const [searchParams, setSearchParams] = useSearchParams();
   const selection = useMemo(() => parseAssessmentRecordsSelection(searchParams), [searchParams]);
+  const allScopes = searchParams.get("allScopes") === "1";
   const entryMode = selection.entryMode.kind === "selected" ? selection.entryMode.value : undefined;
   const riskInput: KindRef | null =
     selection.riskInput.kind === "selected" ? selection.riskInput.value : null;
@@ -60,6 +67,8 @@ export default function AssessmentRecordsPage() {
     selector.projectId,
     selector.revisionId,
     selector.assessmentSources,
+    allScopes,
+    currentUnitKey,
     selection.entryMode.kind,
     selection.riskInput.kind,
     entryMode,
@@ -79,13 +88,16 @@ export default function AssessmentRecordsPage() {
 
   const records = usePageQuery<RecordCatalogView | null>(
     (projectId, signal) =>
-      selectionUnavailable
+      selectionUnavailable || currentUnit === undefined
         ? Promise.resolve(null)
         : readAssessmentRecordCatalog(
             projectId,
             {
               ...(entryMode === undefined ? {} : { entryMode }),
               ...(riskInput === null ? {} : { riskInput }),
+              ...(!allScopes && riskInput === null && currentUnit !== undefined
+                ? { unit: currentUnit }
+                : {}),
               ...(recordsCursor === undefined ? {} : { cursor: recordsCursor }),
             },
             signal,
@@ -97,6 +109,8 @@ export default function AssessmentRecordsPage() {
       riskInput?.reference.versionId,
       recordsCursor,
       selectionUnavailable,
+      allScopes,
+      currentUnitKey,
     ],
   );
 
@@ -264,14 +278,18 @@ export default function AssessmentRecordsPage() {
 
   return (
     <>
-      <div className="page">
-        <header className="page-header">
-          <div>
-            <h1 className="page-title">{ASSESSMENT_ROUTE_TITLES["/assessment/records"]}</h1>
-            <p className="page-subtitle">已入库评估记录版本与其冻结落点</p>
-          </div>
-        </header>
-        <SectionTabs items={assessmentTabs} />
+      <div className={embedded ? "" : "page"}>
+        {!embedded && (
+          <>
+            <header className="page-header">
+              <div>
+                <h1 className="page-title">{ASSESSMENT_ROUTE_TITLES["/assessment?tab=records"]}</h1>
+                <p className="page-subtitle">已入库评估记录版本与其冻结落点</p>
+              </div>
+            </header>
+            <SectionTabs items={assessmentTabsFor(allScopes)} />
+          </>
+        )}
 
         <div className="wc-filter" role="group" aria-label="记录分区">
           <span className="wc-filter-label">分区</span>
@@ -285,7 +303,7 @@ export default function AssessmentRecordsPage() {
               key={value}
               type="button"
               className={`wc-chip${tab === value ? " wc-chip--active" : ""}`}
-              onClick={() => updateSelection({ tab: value })}
+              onClick={() => updateSelection({ recordsTab: value })}
             >
               {label}
             </button>

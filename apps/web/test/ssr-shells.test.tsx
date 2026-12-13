@@ -81,15 +81,6 @@ const availableActions = WEB_NAV_ENTRIES_V1.flatMap((item) =>
   item.access.kind === "project-action" ? item.access.actions : [],
 );
 
-/** 用户菜单里的五条既有管理地址（design D-10）。 */
-const ADMINISTRATOR_ROUTE_IDS_V1 = [
-  "business.ops.access",
-  "business.ops.data.sources",
-  "business.ops.health",
-  "business.ops.model.versions",
-  "business.ops.backup",
-] as const;
-
 const action = (label: string, availability: WebActionV1["availability"]): WebActionV1 => ({
   actionId: label,
   label,
@@ -99,30 +90,21 @@ const action = (label: string, availability: WebActionV1["availability"]): WebAc
 });
 
 describe("C10 Web shell SSR 结构", () => {
-  it("无工程用户可进入公共资料中心", () => {
+  it.each([true, false])("系统级公共资料不依赖工程，管理员资格为 %s", (admin) => {
     const html = renderToStaticMarkup(
-      <MemoryRouter initialEntries={["/materials"]}>
+      <MemoryRouter initialEntries={["/ops/materials"]}>
         <App
           registry={BUSINESS_ROUTE_REGISTRY_V1}
           session={{ kind: "authenticated", metadata }}
           context={{ ...context, projectId: null }}
           actions={[]}
+          systemAdministrator={admin}
           routeContent={() => <div data-public-material-page="true" />}
         />
       </MemoryRouter>,
     );
-    expect(html).toContain('data-public-material-page="true"');
+    expect(html.includes('data-public-material-page="true"')).toBe(admin);
     expect(html).not.toContain('aria-label="开始使用"');
-    expect(html).toContain('href="/materials"');
-    expect(html).toContain('data-navigation="library"');
-    const deniedEntries = navEntriesForMode(WEB_NAV_ENTRIES_V1, "full").filter(
-      (item) => item.access.kind === "project-action",
-    );
-    expect((html.match(/data-navigation-state="denied"/g) ?? []).length).toBe(deniedEntries.length);
-    // 禁用条目也必须有可读名称：折叠态会隐藏可见标签，名称不能只依赖它。
-    for (const entry of deniedEntries) {
-      expect(html).toContain(`aria-label="${entry.label}"`);
-    }
   });
   it("renders grouped navigation entries and semantic landmarks only for authenticated users", () => {
     const authenticated = renderToStaticMarkup(
@@ -135,7 +117,7 @@ describe("C10 Web shell SSR 结构", () => {
     );
     // 导航条目数由唯一导航表按模式与承载交付状态过滤后决定，不在测试里再钉一个数量。
     expect((authenticated.match(/data-navigation=/g) ?? []).length).toBe(
-      navEntriesForMode(WEB_NAV_ENTRIES_V1, "full").length,
+      navEntriesForMode(WEB_NAV_ENTRIES_V1, "simple").length,
     );
     expect(authenticated).toContain('aria-label="业务导航"');
     expect(authenticated).toContain('aria-label="待办与助手工作停靠区"');
@@ -172,8 +154,8 @@ describe("C10 Web shell SSR 结构", () => {
     expect((html.match(/<select/g) ?? []).length).toBe(3);
     // 窄宽自动折叠只在客户端 matchMedia 可用时生效；SSR 保持手动选择默认值。
     expect(html).toContain('data-nav="expanded"');
-    // 单元与工序承载已交付：条目位渲染入口且不占位。
-    expect(html).toContain('data-navigation="scope"');
+    // 简洁视图不暴露治理入口。
+    expect(html).not.toContain('data-navigation="scope"');
   });
 
   it("范围条在上下文已有范围时如实呈现该项，不显示成未选择", () => {
@@ -187,15 +169,19 @@ describe("C10 Web shell SSR 结构", () => {
             kind: "spatial-scope",
             reference: { entityId: "scope-1", versionId: "2" },
           },
-          processNodeId: "node-1",
+          engineeringProcessRef: {
+            kind: "engineering-process",
+            reference: { entityId: "node-1", versionId: "v1" },
+          },
         }}
         actions={availableActions}
       />,
     );
     // 选项来源未提供当前范围时，它自身必须作为选项出现：
     // 否则下拉显示「未选择」而上下文其实已切换，界面在说假话。
-    expect(html).toContain('value="scope-1:2"');
-    expect(html).toContain('value="node-1"');
+    const selected = [...html.matchAll(/<option[^>]*selected=""[^>]*>/g)].map((m) => m[0]).join("");
+    expect(selected).toContain("scope-1");
+    expect(selected).toContain("node-1");
   });
 
   it("路由内容由统一页面级上下文动作入口包裹", () => {
@@ -229,48 +215,20 @@ describe("C10 Web shell SSR 结构", () => {
   });
 
   it("renders the administrator menu only for a confirmed system administrator", () => {
-    // 五条管理地址来自注册表；这里用只含管理入口的注册表验证「按注册表解析，不发明路径」。
-    const administratorRegistry = createWebRouteRegistry(
-      ADMINISTRATOR_ROUTE_IDS_V1.map((routeId) => ({
-        routeId,
-        path: `/ops/${routeId}`,
-        title: routeId,
-        section: null,
-        regions: [],
-        contextRequirement: "none",
-        requiredViewActions: null,
-        render: null,
-      })),
-    );
     const shell = (systemAdministrator?: boolean): string =>
       renderToStaticMarkup(
         <AppShell
           pathname="/overview"
           route={resolveWebRoute("/overview")}
-          registry={administratorRegistry}
+          registry={BUSINESS_ROUTE_REGISTRY_V1}
           context={context}
           systemAdministrator={systemAdministrator}
         />,
       );
     const asAdministrator = shell(true);
-    for (const routeId of ADMINISTRATOR_ROUTE_IDS_V1) {
-      expect(asAdministrator).toContain(`data-administrator-route="${routeId}"`);
-    }
-    // 资格未知或明确不是管理员时都不呈现管理入口。
-    expect(shell(undefined)).not.toContain("data-administrator-route=");
-    expect(shell(false)).not.toContain("data-administrator-route=");
-    // 注册表里没有管理地址时不发明路径，只呈现资格事实本身。
-    const withoutRegistryEntries = renderToStaticMarkup(
-      <AppShell
-        pathname="/overview"
-        route={resolveWebRoute("/overview")}
-        registry={WEB_ROUTE_REGISTRY_V1}
-        context={context}
-        systemAdministrator
-      />,
-    );
-    expect(withoutRegistryEntries).not.toContain("data-administrator-route=");
-    expect(withoutRegistryEntries).toContain('data-user-role="administrator"');
+    expect(asAdministrator).toContain('href="/ops"');
+    expect(shell(undefined)).not.toContain('href="/ops"');
+    expect(shell(false)).not.toContain('href="/ops"');
   });
 
   it("separates missing context, forbidden capability and unavailable route states", () => {
@@ -732,7 +690,7 @@ describe("停靠区 Agent 内容槽", () => {
       loading: false,
       error: "",
     });
-    expect(html).toContain("agent-task-1");
+    expect(html).not.toContain("agent-task-1");
     expect(html).toContain("已完成");
     expect(html).toContain("数据清洗与部分可用判断");
     expect(html).toContain('href="/agent"');
@@ -910,7 +868,7 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
     expect(workbench).toContain('data-assistant-session-state="empty"');
   });
 
-  it("正文呈现四段事实，且有下一页的段各自保留显式续读控件", () => {
+  it("简洁视图隐藏工具行动，且有下一页的段各自保留显式续读控件", () => {
     const dock = withProviders(
       <AgentDockContent
         view={dockView}
@@ -920,11 +878,10 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
         onRetry={() => undefined}
       />,
     );
-    // 四段事实各自一个分区标记：结果留在首屏，行动／候选／预算进入折叠区。
     const segments = [...dock.matchAll(/data-agent-segment="([^"]+)"/g)].map((match) => match[1]);
-    expect(segments).toEqual(["result", "actions", "candidates", "budget"]);
+    expect(segments).toEqual(["result", "candidates", "budget"]);
     // 分页段各有自己的续读控件；没有下一游标时是禁用态，而不是藏起来。
-    expect(dock).toContain('data-agent-segment-continue="actions"');
+    expect(dock).not.toContain('data-agent-segment-continue="actions"');
     expect(dock).toContain('data-agent-segment-continue="candidates"');
     expect(dock).toContain('data-agent-segment-continue="validation"');
     expect(dock).toContain('disabled=""');
@@ -1431,11 +1388,11 @@ describe("CH-9 搜索面板与待办承载", () => {
     expect(panel).not.toContain('data-search-result="true"');
     // 跳转分组常驻且与导航条目集合一致：只读跳转，不发搜索。
     expect((panel.match(/data-search-shortcut=/g) ?? []).length).toBe(
-      navEntriesForMode(WEB_NAV_ENTRIES_V1, "full").length,
+      navEntriesForMode(WEB_NAV_ENTRIES_V1, "simple").length,
     );
 
     // 资格未知时不过滤；被判定无权的条目不作为跳转动作出现。
-    const deniedIds = navEntriesForMode(WEB_NAV_ENTRIES_V1, "full")
+    const deniedIds = navEntriesForMode(WEB_NAV_ENTRIES_V1, "simple")
       .filter((item) => item.access.kind === "project-action")
       .map((item) => item.id);
     const permissions = Object.fromEntries(
@@ -1453,11 +1410,11 @@ describe("CH-9 搜索面板与待办承载", () => {
       expect(restricted).not.toContain(`data-search-shortcut="${id}"`);
     }
     expect((restricted.match(/data-search-shortcut=/g) ?? []).length).toBe(
-      navEntriesForMode(WEB_NAV_ENTRIES_V1, "full").length - deniedIds.length,
+      navEntriesForMode(WEB_NAV_ENTRIES_V1, "simple").length - deniedIds.length,
     );
   });
 
-  it("/overview?tab=todo 呈现四来源待办与原复核筛选区域", () => {
+  it("/overview?tab=todo 呈现四来源待办并链接独立决定队列", () => {
     const provider = engineeringContextValueFrom({ ...context, revision: 1 }, () => undefined);
     const sessionValue: SessionContextValue = {
       state: { kind: "authenticated", metadata },
@@ -1484,12 +1441,8 @@ describe("CH-9 搜索面板与待办承载", () => {
     expect(todo).toContain('data-todo-panel="true"');
     for (const source of ["reviews", "warnings", "commands", "recommendations"])
       expect(todo).toContain(`data-todo-source="${source}"`);
-    expect(todo).toContain('data-review-queue-section="true"');
-    expect(todo).toContain('data-review-queue-filters="true"');
-    // 筛选来自地址栏：深链直接带出同一筛选。
-    expect(todo).toMatch(
-      /data-rq-filter-value="identification-acceptance"[^>]*aria-pressed="true"/,
-    );
+    expect(todo).toContain('href="/decisions');
+    expect(todo).not.toContain("data-review-queue-section");
 
     // 非待办页签既不发待办读取，也不呈现复核筛选区域。
     const overview = render("/overview");

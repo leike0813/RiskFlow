@@ -228,7 +228,7 @@ const AppRoot = (): ReactNode => {
       ...INITIAL_WEB_CONTEXT_V1,
       projectId: initialProjectId,
       spatialScopeRef: initial.spatialScopeRef ?? null,
-      processNodeId: initial.processNodeId ?? null,
+      engineeringProcessRef: initial.engineeringProcessRef ?? undefined,
     };
   });
   // C37：完整业务界面注册表 = 全部 C32–C36 页面路由 + 质量页二级入口。
@@ -325,7 +325,6 @@ const AppRoot = (): ReactNode => {
             ?.projectRevisionRef ??
           null
         }
-        spatialScopeRef={current.spatialScopeRef}
       />
     ) : undefined;
 
@@ -490,6 +489,9 @@ const AppRoot = (): ReactNode => {
     <ViewModeProvider
       accountId={session.kind === "authenticated" ? session.metadata.accountRef.entityId : null}
       systemAdministrator={systemAdministrator}
+      projectAdministrator={
+        projectActions.kind === "ready" && projectActions.actions.includes("manage-project")
+      }
     >
       <DesignSystemProvider>
         <SessionProvider value={sessionContextValue}>

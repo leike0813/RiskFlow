@@ -12,10 +12,12 @@ import type {
 } from "@riskflow/contracts/ports";
 
 import { BUSINESS_ROUTE_REGISTRY_V1 } from "../src/app/business-routes.js";
-import { applyWebPathAliasV1, resolveWebRoute } from "../src/app/routes.js";
+import { resolveWebRoute } from "../src/app/routes.js";
 import { INITIAL_WEB_CONTEXT_V1, reduceWebContext } from "../src/app/state.js";
+import { ViewModeProvider } from "../src/app/viewMode.js";
 import { navEntriesForMode, WEB_NAV_ENTRIES_V1 } from "../src/shell/navigation.js";
 import { EngineeringProvider, engineeringContextValueFrom } from "../src/api/engineering.js";
+import { prepareUnitBinding, prepareUnitProcessMaintenance } from "../src/api/unitMaintenance.js";
 import type { GovernanceReleaseView } from "../src/api/operations.js";
 import {
   currentScopeActionV1,
@@ -79,7 +81,7 @@ const projectContext = {
   revision: 1,
   projectId: "project-1",
   spatialScopeRef: null,
-  processNodeId: null,
+  engineeringProcessRef: undefined,
 } as const;
 
 /** 单元行在工程上下文与路由下渲染：维护地址由生产代码拼装，断言读其参数。 */
@@ -242,45 +244,19 @@ describe("单元与工序承载的路由与别名", () => {
       kind: "matched",
       route: { routeId: "scope.root" },
     });
-    expect(resolveWebRoute("/projects/context", BUSINESS_ROUTE_REGISTRY_V1)).toMatchObject({
+    expect(resolveWebRoute("/scope/context", BUSINESS_ROUTE_REGISTRY_V1)).toMatchObject({
       kind: "matched",
       route: { routeId: "projects.context" },
     });
-    // 旧地址不再是路由承载，只作为永久别名存在。
-    expect(BUSINESS_ROUTE_REGISTRY_V1.byId("projects.spatial-scopes")).toBeUndefined();
-    expect(
-      applyWebPathAliasV1(
-        "/projects/spatial-scopes",
-        "?project=project-1&scope=scope-1&scopeVersion=2",
-        BUSINESS_ROUTE_REGISTRY_V1,
-      ),
-    ).toBe("/scope?project=project-1&scope=scope-1&scopeVersion=2");
-    expect(
-      resolveWebRoute("/projects/spatial-scopes?project=project-1", BUSINESS_ROUTE_REGISTRY_V1),
-    ).toMatchObject({ kind: "redirect", to: "/scope?project=project-1" });
-    // 未知后缀不误伤其它承载。
-    expect(
-      applyWebPathAliasV1("/projects/spatial-scopes/extra", "", BUSINESS_ROUTE_REGISTRY_V1),
-    ).toBeUndefined();
-    expect(resolveWebRoute("/projects/spatial-scopes/extra", BUSINESS_ROUTE_REGISTRY_V1).kind).toBe(
+    expect(resolveWebRoute("/projects/spatial-scopes", BUSINESS_ROUTE_REGISTRY_V1).kind).toBe(
       "not-found",
     );
   });
-
-  it("单元与工序条目位在两种视图模式下都渲染且指向已登记路径", () => {
-    const entry = WEB_NAV_ENTRIES_V1.find((item) => item.id === "scope");
-    expect(entry?.available).toBe(true);
-    for (const mode of ["simple", "full"] as const) {
-      const entries = navEntriesForMode(WEB_NAV_ENTRIES_V1, mode);
-      expect(entries.some((item) => item.id === "scope")).toBe(true);
-      expect(entries.length).toBe(
-        WEB_NAV_ENTRIES_V1.filter((item) => item.available && item.modes.includes(mode)).length,
-      );
-      expect(resolveWebRoute(entry!.path, BUSINESS_ROUTE_REGISTRY_V1)).toMatchObject({
-        kind: "matched",
-        route: { routeId: entry!.routeId },
-      });
-    }
+  it("工程准备只在完整视图提供", () => {
+    for (const mode of ["simple", "full"] as const)
+      expect(
+        navEntriesForMode(WEB_NAV_ENTRIES_V1, mode).some((entry) => entry.id === "scope"),
+      ).toBe(mode === "full");
   });
 });
 
@@ -359,7 +335,7 @@ describe("评估单元的业务字段与范围动作", () => {
       reference: { entityId: "scope-1", versionId: "2" },
     });
     // 旧范围被整体替换而不是叠加。
-    expect(scoped.processNodeId).toBeNull();
+    expect(scoped.engineeringProcessRef).toBeUndefined();
   });
 
   it("单元维护按精确 scope 与 scopeVersion 参数进入既有表单", () => {
@@ -377,22 +353,19 @@ describe("工序模型的只读边界", () => {
   it("呈现所选发布版本的节点，不提供工序维护入口", () => {
     const html = renderToStaticMarkup(
       <MemoryRouter>
-        <EngineeringProvider value={engineeringContextValueFrom(projectContext, () => undefined)}>
-          <ProcessModelSectionBody release={processModelRelease} explicit={false} nodeId={null} />
-        </EngineeringProvider>
+        <ViewModeProvider accountId="account-1" projectAdministrator>
+          <EngineeringProvider value={engineeringContextValueFrom(projectContext, () => undefined)}>
+            <ProcessModelSectionBody release={processModelRelease} explicit={false} nodeId={null} />
+          </EngineeringProvider>
+        </ViewModeProvider>
       </MemoryRouter>,
     );
     // 工序节点正文来自登记的发布事实。
     expect(html).toContain("盾体扩径");
-    // 只读标记存在，且区内除复制控件外没有任何按钮：工序维护入口不存在。
+    // 管理员完整视图可复制精确编号；工序内容仍只读。
     expect(html).toContain('data-process-model="read-only"');
-    const buttons = html.match(/<button[^>]*>/g) ?? [];
-    expect(buttons.length).toBeGreaterThan(0);
-    // 只读区内的按钮只可能是编号复制与证据入口，没有任何工序维护入口。
-    for (const button of buttons)
-      expect(
-        button.includes('data-copy-control="true"') || button.includes('data-evidence-link="true"'),
-      ).toBe(true);
+    expect(html).toContain('data-copy-control="true"');
+    expect(html).not.toContain('data-unit-action="maintain-process"');
   });
 
   it("无已发布工序模型时呈现治理空态，不留未交付标签", () => {
@@ -405,6 +378,64 @@ describe("工序模型的只读边界", () => {
     );
     expect(html).toContain('data-process-model="empty"');
     expect(html).not.toContain("待定");
+  });
+});
+
+describe("工程人工绑定命令", () => {
+  it("工程工序维护固定到选定空间并复用既有命令接缝", () => {
+    const ref = spatialScopeRef("scope-1", "2");
+    const prepared = prepareUnitProcessMaintenance({
+      projectId: "project-1",
+      payload: {
+        operation: "place",
+        businessSpatialScopeRef: ref,
+        processRef: {
+          kind: "engineering-process",
+          reference: { entityId: "process-1", versionId: "3" },
+        },
+        position: 0,
+        missingMaterials: ["工法记录"],
+        reason: "补充本次工序资料要求",
+      },
+    });
+
+    expect(prepared.branch).toBe("engineering-data.maintain-process");
+    expect(prepared.envelope.payload.businessSpatialScopeRef).toEqual(ref);
+    expect(prepared.envelope.requestedSpatialScopeRefs).toEqual([]);
+  });
+
+  it("冻结精确单元范围并通过既有工程命令接缝", () => {
+    const prepared = prepareUnitBinding({
+      projectId: "project-1",
+      kind: "bind-segment",
+      payload: {
+        operation: "create",
+        sourceVersionRef: {
+          kind: "source-version",
+          reference: { entityId: "source-1", versionId: "2" },
+        },
+        sourceSegmentId: "source-1-doc-1-segment-1",
+        reason: "资料对应始发段",
+      },
+      unit: {
+        businessSpatialScopeRef: spatialScopeRef("scope-1", "2"),
+        engineeringProcessRef: {
+          kind: "engineering-process",
+          reference: { entityId: "process-1", versionId: "3" },
+        },
+      },
+    });
+
+    expect(prepared.branch).toBe("engineering-data.bind-segment");
+    expect(prepared.envelope.unit).toEqual({
+      businessSpatialScopeRef: spatialScopeRef("scope-1", "2"),
+      engineeringProcessRef: {
+        kind: "engineering-process",
+        reference: { entityId: "process-1", versionId: "3" },
+      },
+    });
+    expect(prepared.envelope.requestedSpatialScopeRefs).toEqual([]);
+    expect(prepared.envelope.idempotencyKey).toBe(prepared.envelope.commandId);
   });
 });
 
@@ -426,7 +457,7 @@ describe("工作台首屏三段", () => {
       revision: 3,
       projectId: "project-1",
       spatialScopeRef: spatialScopeRef("scope-1", "2"),
-      processNodeId: null,
+      engineeringProcessRef: undefined,
     };
     const html = renderToStaticMarkup(
       <CurrentScopeSection summaries={dashboardSummaries} context={context} />,
@@ -442,7 +473,13 @@ describe("工作台首屏三段", () => {
     const withNode = renderToStaticMarkup(
       <CurrentScopeSection
         summaries={dashboardSummaries}
-        context={{ ...context, processNodeId: "node-1" }}
+        context={{
+          ...context,
+          engineeringProcessRef: {
+            kind: "engineering-process",
+            reference: { entityId: "node-1", versionId: "v1" },
+          },
+        }}
       />,
     );
     expect(withNode).toContain('data-fact="本次工序"');

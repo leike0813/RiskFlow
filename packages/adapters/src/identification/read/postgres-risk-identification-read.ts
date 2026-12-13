@@ -36,6 +36,9 @@ import {
   requiredActionsForBranchV1,
   ReviewDecisionRefV1Schema,
   IdentificationCandidateSetRefV1Schema,
+  KnowledgeQueryResultRefV1Schema,
+  ValidatedCandidateSetRefV1Schema,
+  type KnowledgeQueryResultRefV1,
   IdentificationInputSnapshotRefV1Schema,
   IdentificationWorkItemRefV1Schema,
   KnowledgeReleaseRefV1Schema,
@@ -1306,6 +1309,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     // 阶段进度：已登记 stage-result 的阶段为完成（I1 的 waiting 判别不算完成）；
     // 当前阶段未完成时以 run-state 状态如实呈现，失败阶段携带错误码与可重试标记。
     const completedStages = new Set<IdentificationRunStageV1>();
+    const validations = new Set<string>();
     const agentTaskRefs = new Map<string, AgentTaskRefV1>();
     const approvalSubmissionRefs = new Map<string, ApprovalSubmissionRefV1>();
     const workItemFailures = new Map<
@@ -1348,6 +1352,9 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
             });
           }
         }
+      }
+      if (stageResult.stage === "I5" && stageResult.validatedCandidateSetRef) {
+        validations.add(refKey(stageResult.validatedCandidateSetRef.reference));
       }
       if (stageResult.stage === "I7") {
         for (const ref of stageResult.approvalSubmissionRefs) {
@@ -1577,6 +1584,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     // candidate_set_ref（实体 + 身份版本），不从 result_id/result_version_id 反解或重算版本。
     // 同一工作项的后续修正登记是新版本行，因此原候选集与修正候选集都在这一集合里。
     const revisedCandidateRefs = new Map<string, IdentificationCandidateSetRefV1>();
+    const retrieval = new Map<string, KnowledgeQueryResultRefV1>();
     const candidateWorkItems =
       reviewGroup === undefined
         ? workItems
@@ -1588,8 +1596,24 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
           );
     if (candidateWorkItems.length > 0) {
       const candidateRows = await this.#db
-        .selectFrom(FINALIZATION_TABLE)
-        .selectAll()
+        .selectFrom(`${FINALIZATION_TABLE} as c`)
+        .selectAll("c")
+        .select([
+          sql<unknown>`(SELECT m.relationship_query_result_ref FROM business.identification_context_results m
+            WHERE m.project_id=c.project_id AND m.result_kind='model-context'
+              AND m.input_snapshot_ref=c.input_snapshot_ref AND m.work_item_ref=c.work_item_ref
+              AND m.model_context_artifact_set_ref=c.model_context_artifact_set_ref AND m.persisted_at<=${bound})`.as(
+            "query_ref",
+          ),
+          sql<
+            unknown[]
+          >`ARRAY(SELECT v.validated_candidate_set_ref FROM business.identification_finalization_results v
+            WHERE v.project_id=c.project_id AND v.result_kind='validated-candidate-set'
+              AND v.input_snapshot_ref=c.input_snapshot_ref AND v.work_item_ref=c.work_item_ref
+              AND v.candidate_set_ref=c.candidate_set_ref AND v.persisted_at<=${bound} LIMIT 2)`.as(
+            "validated_refs",
+          ),
+        ])
         .where("project_id", "=", query.projectId)
         .where("result_kind", "=", "candidate-set")
         .where("persisted_at", "<=", bound)
@@ -1602,6 +1626,12 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
         .orderBy("result_id", "asc")
         .limit(RUN_READ_BOUNDS_V1.revisedCandidateRefs + 1)
         .execute();
+      const pending =
+        reviewGroupRef &&
+        runState.pendingGroupRefs.some(
+          (ref) => refKey(ref.reference) === refKey(reviewGroupRef.reference),
+        );
+      const ambiguous = new Set<number>();
       for (const row of candidateRows) {
         const stored = IdentificationCandidateSetRefV1Schema.safeParse(row.candidate_set_ref);
         // 登记行自称候选集引用却解析不出合法形状时不披露任何引用，交给调用方按不可信来源收口。
@@ -1630,6 +1660,34 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
           row.result_version_id !== stored.data.reference.versionId
         )
           return denied();
+        const resultRef = KnowledgeQueryResultRefV1Schema.safeParse(row.query_ref);
+        if (resultRef.success) retrieval.set(refKey(resultRef.data.reference), resultRef.data);
+        if (pending && reviewGroup && row.validated_refs.length === 1) {
+          const checked = ValidatedCandidateSetRefV1Schema.safeParse(row.validated_refs[0]);
+          if (checked.success && validations.has(refKey(checked.data.reference))) {
+            for (const [index, member] of reviewGroup.members.entries()) {
+              if (
+                refKey(member.workItemRef.reference) !== refKey(workItem.data.reference) ||
+                !body.data.candidates.some(
+                  (candidate) =>
+                    candidate.candidateId === member.candidateId &&
+                    candidate.candidateVersion === member.candidateVersion,
+                )
+              )
+                continue;
+              const target = reviewCandidates[index];
+              if (!target || ambiguous.has(index)) continue;
+              if (target.correctionSource) {
+                delete target.correctionSource;
+                ambiguous.add(index);
+              } else
+                target.correctionSource = {
+                  sourceCandidateSetRef: stored.data,
+                  sourceValidatedCandidateSetRef: checked.data,
+                };
+            }
+          }
+        }
         if (
           reviewGroup === undefined ||
           reviewGroup.members.some((member) =>
@@ -1668,6 +1726,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       runState.acceptedRiskRecordRefs.length > RUN_READ_BOUNDS_V1.acceptedRiskRecordRefs ||
       runState.pendingGroupRefs.length > RUN_READ_BOUNDS_V1.groupRefs ||
       runState.rejectedGroupRefs.length > RUN_READ_BOUNDS_V1.groupRefs ||
+      retrieval.size > RUN_READ_BOUNDS_V1.revisedCandidateRefs ||
       revisedCandidateRefs.size > RUN_READ_BOUNDS_V1.revisedCandidateRefs
     ) {
       return failed(this.#blocked("run-read-reference-overflow", query.queryId));
@@ -1714,6 +1773,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       acceptedRiskRecordRefs: [...runState.acceptedRiskRecordRefs],
       pendingReviewGroupRefs: [...runState.pendingGroupRefs],
       rejectedGroupRefs: [...runState.rejectedGroupRefs],
+      ...(retrieval.size ? { retrievalResultRefs: [...retrieval.values()] } : {}),
       ...(revisedCandidateRefs.size === 0
         ? {}
         : { revisedCandidateRefs: [...revisedCandidateRefs.values()] }),

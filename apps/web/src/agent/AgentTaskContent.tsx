@@ -1,3 +1,4 @@
+import { useViewMode } from "../app/viewMode.js";
 /**
  * CH-9 共享 Agent 任务正文（design D-09）。
  *
@@ -24,7 +25,6 @@ import { Link } from "react-router-dom";
 
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { TechnicalDetails } from "../components/TechnicalDetails";
-import { ViewDisclosure } from "../components/ViewDisclosure.js";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import {
   clientError,
@@ -671,6 +671,7 @@ export function AgentTaskContent({
   /** 精确任务详情深链；任务详情页自身不重复指向自己。 */
   readonly detailHref?: string | undefined;
 }): ReactElement {
+  const { mode } = useViewMode();
   const {
     actionPage,
     candidatePage,
@@ -837,35 +838,36 @@ export function AgentTaskContent({
           )}
         </section>
       </AgentCard>
-      <ViewDisclosure title="处理步骤" required={actionPage.failure !== undefined} collapsible>
-        <AgentCard title="处理步骤" extra={<span className="ag-muted">已登记的处理过程</span>}>
-          <section
-            className="agent-segment"
-            data-agent-segment="actions"
-            data-assistant-region="actions"
-            aria-label="已登记处理步骤"
-            aria-busy={actionPage.loading}
-          >
-            {actionPage.items.length === 0 ? (
-              <AgentEmpty>本次任务暂无已登记的处理步骤。</AgentEmpty>
-            ) : (
-              <DataTable
-                columns={actionColumns}
-                rows={actionPage.items.map((item) => ({ ...item }))}
+      {mode === "full" && (
+        <TechnicalDetails title="处理步骤" open={actionPage.failure !== undefined}>
+          <AgentCard title="处理步骤" extra={<span className="ag-muted">已登记的处理过程</span>}>
+            <section
+              className="agent-segment"
+              data-agent-segment="actions"
+              data-assistant-region="actions"
+              aria-label="已登记处理步骤"
+              aria-busy={actionPage.loading}
+            >
+              {actionPage.items.length === 0 ? (
+                <AgentEmpty>本次任务暂无已登记的处理步骤。</AgentEmpty>
+              ) : (
+                <DataTable
+                  columns={actionColumns}
+                  rows={actionPage.items.map((item) => ({ ...item }))}
+                />
+              )}
+              <SegmentFailure segmentId="actions" failure={actionPage.failure} />
+              <SegmentPaging segmentId="actions" page={actionPage} onContinue={continueActions} />
+              <TechnicalDetails
+                items={[{ label: "工具策略", value: versionValue(ref.toolPolicyRef) }]}
               />
-            )}
-            <SegmentFailure segmentId="actions" failure={actionPage.failure} />
-            <SegmentPaging segmentId="actions" page={actionPage} onContinue={continueActions} />
-            <TechnicalDetails
-              items={[{ label: "工具策略", value: versionValue(ref.toolPolicyRef) }]}
-            />
-          </section>
-        </AgentCard>
-      </ViewDisclosure>
-      <ViewDisclosure
+            </section>
+          </AgentCard>
+        </TechnicalDetails>
+      )}
+      <TechnicalDetails
         title="处理建议与规则校验"
-        required={candidatePage.failure !== undefined || validationPage.failure !== undefined}
-        collapsible
+        open={candidatePage.failure !== undefined || validationPage.failure !== undefined}
       >
         <AgentCard title="处理建议与规则校验">
           <section
@@ -934,8 +936,8 @@ export function AgentTaskContent({
             />
           </section>
         </AgentCard>
-      </ViewDisclosure>
-      <ViewDisclosure title="模型用量" collapsible>
+      </TechnicalDetails>
+      <TechnicalDetails title="模型用量">
         <AgentCard title="模型用量" extra={<span className="ag-muted">上限 / 已用 / 已预留</span>}>
           <section
             className="agent-segment"
@@ -991,7 +993,7 @@ export function AgentTaskContent({
             />
           </section>
         </AgentCard>
-      </ViewDisclosure>
+      </TechnicalDetails>
     </div>
   );
 }

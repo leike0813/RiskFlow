@@ -6370,9 +6370,14 @@ export const RiskIdentificationRunReadSuccessV1Schema = z.strictObject({
    * 因此这里给完整引用，不给裸标识符降级（design D-06）。
    */
   revisedCandidateRefs: z.array(IdentificationCandidateSetRefV1Schema).max(256).optional(),
+  retrievalResultRefs: z.array(KnowledgeQueryResultRefV1Schema).max(256).optional(),
   reviewCandidates: z
     .array(
       z.strictObject({
+        correctionSource: IdentificationCandidateRevisionV1Schema.pick({
+          sourceCandidateSetRef: true,
+          sourceValidatedCandidateSetRef: true,
+        }).optional(),
         candidateRef: ContentArtifactRefV1Schema,
         candidateId: IdentifierSchema,
         candidateVersion: z.number().int().positive(),

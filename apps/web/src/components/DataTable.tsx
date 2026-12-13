@@ -1,6 +1,5 @@
-import { useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Table, type TableColumnsType } from "antd";
-import { useViewMode } from "../app/viewMode.js";
 
 import "./DataTable.css";
 
@@ -10,7 +9,6 @@ export interface DataTableColumn {
   width?: number | string;
   align?: "left" | "center" | "right";
   render?: (row: Record<string, unknown>) => ReactNode;
-  secondary?: boolean;
 }
 
 type DataTableRow = Record<string, unknown>;
@@ -40,10 +38,7 @@ export function DataTable({
   rows: DataTableRow[];
   onRowClick?: (row: DataTableRow) => void;
 }) {
-  const { mode } = useViewMode();
-  const [allColumns, setAllColumns] = useState(false);
-  const visibleColumns = columns.filter((col) => mode === "full" || allColumns || !col.secondary);
-  const antdColumns: TableColumnsType<DataTableRow> = visibleColumns.map((col) => ({
+  const antdColumns: TableColumnsType<DataTableRow> = columns.map((col) => ({
     key: col.key,
     title: col.title,
     align: col.align ?? "left",
@@ -73,17 +68,6 @@ export function DataTable({
 
   return (
     <div className="data-table-host">
-      {mode === "simple" && columns.some((column) => column.secondary) ? (
-        <div className="data-table-options">
-          <button
-            type="button"
-            aria-pressed={allColumns}
-            onClick={() => setAllColumns(!allColumns)}
-          >
-            {allColumns ? "仅显示主要列" : "显示完整列"}
-          </button>
-        </div>
-      ) : null}
       <Table<DataTableRow>
         columns={antdColumns}
         dataSource={rows}

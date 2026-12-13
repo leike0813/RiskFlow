@@ -1758,6 +1758,7 @@ export const createDeploymentAssessmentV1 = (options) => {
     db,
     transactionUnit,
     access,
+    approval,
     reader: responseContext,
     // C28 预测策略正文只在运行期受权读取；宿主不预装第二份策略集合。
     forecastExecutors: createProductionEffectForecastExecutorResolverV1({

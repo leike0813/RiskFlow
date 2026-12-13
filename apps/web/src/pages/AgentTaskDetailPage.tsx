@@ -1,24 +1,17 @@
 /**
  * 智能助手任务详情。
  *
- * 页面只保留任务概况与固定依据；处理过程由共享 `AgentTaskContent` 渲染，
+ * 页面只保留任务概况与固定依据；处理过程由共享 `AssistantSession` 渲染，
  * 与停靠栏、工作台使用同一份精确任务事实。
  */
 import { useEffect, useMemo, type ReactElement } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import { Icon } from "../components/icons";
-import { useEngineering, useProjectPath } from "../api/engineering";
-import { type AgentLaunchContextView } from "../api/agentAuditOperations";
+import { useProjectPath } from "../api/engineering";
 import { useAgentTask } from "../agent/AgentTaskProvider";
 import { AssistantSession, assistantSessionPropsV1 } from "../agent/AssistantSession";
-import {
-  AGENT_TASK_TYPE_LABELS,
-  AgentActionAvailabilityList,
-  AgentCard,
-  AgentEmpty,
-  AgentLaunchPanel,
-} from "../agent/agentShared";
+import { AGENT_TASK_TYPE_LABELS, AgentCard, AgentEmpty } from "../agent/agentShared";
 import "../agent/AgentDock.css";
 import "./AgentWorkbenchPage.css";
 
@@ -30,12 +23,10 @@ const timeLabel = (value: string): string => value.replace("T", " ").replace(/\.
 export default function AgentTaskDetailPage(): ReactElement {
   const params = useParams<{ taskId: string }>();
   const [searchParams] = useSearchParams();
-  const { selector } = useEngineering();
   const projectPath = useProjectPath();
   const taskId = params.taskId ?? "";
   const taskVersion = searchParams.get("taskVersion") ?? "";
-  const { taskRef, detail, launchContext, openTask, refreshNow, loading, failure, sessionOrigin } =
-    useAgentTask();
+  const { taskRef, detail, openTask, refreshNow, loading, failure, sessionOrigin } = useAgentTask();
 
   const located = useMemo(
     () =>
@@ -68,9 +59,6 @@ export default function AgentTaskDetailPage(): ReactElement {
       ? detail
       : undefined;
 
-  const projectId = selector.projectId;
-  const launchOfCurrentTask: AgentLaunchContextView | undefined =
-    located === undefined ? undefined : launchContext;
   const title =
     currentDetail === undefined
       ? "智能助手任务"
@@ -117,28 +105,6 @@ export default function AgentTaskDetailPage(): ReactElement {
                 onConfirmProposal: () => refreshNow(),
               })}
             />
-            {currentDetail === undefined ? null : (
-              <AgentCard title="可执行操作">
-                <AgentActionAvailabilityList actions={currentDetail.actions} />
-                <div className="agd-launch">
-                  {launchOfCurrentTask === undefined ? (
-                    <AgentEmpty>正在读取启动信息…</AgentEmpty>
-                  ) : projectId === null ? (
-                    <AgentEmpty>尚未选择工程，无法启动交互任务。</AgentEmpty>
-                  ) : (
-                    <AgentLaunchPanel
-                      projectId={projectId}
-                      taskRef={currentDetail.summary.agentTaskRef}
-                      launchContext={launchOfCurrentTask}
-                      onStarted={refreshNow}
-                    />
-                  )}
-                </div>
-                <p className="ag-note">
-                  可执行操作由服务端按任务当前状态与当前账号权限判定；页面不会绕过确认或增加模型用量。
-                </p>
-              </AgentCard>
-            )}
           </div>
         )}
       </div>

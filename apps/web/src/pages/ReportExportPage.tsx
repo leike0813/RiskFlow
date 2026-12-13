@@ -4,7 +4,6 @@ import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { PageStateView } from "../components/PageStateView";
 import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
-import { ViewDisclosure } from "../components/ViewDisclosure.js";
 import { useEngineering, usePageQuery, useProjectPath, type PageState } from "../api/engineering";
 import { clientError } from "../api/client";
 import {
@@ -282,7 +281,7 @@ function ReportExportContent() {
     },
     {
       key: "technical",
-      secondary: true,
+
       title: "核对",
       width: 260,
       render: (row) => {
@@ -691,9 +690,9 @@ function ReportExportContent() {
                 )}
               </section>
 
-              <ViewDisclosure
+              <TechnicalDetails
                 title="历史报告"
-                required={
+                open={
                   historyQuery.state.kind !== "ready" ||
                   downloadFailure !== null ||
                   downloaded !== null
@@ -742,8 +741,8 @@ function ReportExportContent() {
                     下载内容来自服务端已登记的报告，内容与生成时一致；来源、合成样本标记与待甲方复核资格原样保留。
                   </p>
                 </section>
-              </ViewDisclosure>
-              <ViewDisclosure title="报告内容说明">
+              </TechnicalDetails>
+              <TechnicalDetails title="报告内容说明">
                 <section className="au-card" aria-label="报告内容说明">
                   <h3>报告内容说明</h3>
                   <ul className="au-list">
@@ -753,7 +752,7 @@ function ReportExportContent() {
                   </ul>
                   <StatusTag tone="neutral">正式报告</StatusTag>
                 </section>
-              </ViewDisclosure>
+              </TechnicalDetails>
             </div>
           )}
         </PageStateView>

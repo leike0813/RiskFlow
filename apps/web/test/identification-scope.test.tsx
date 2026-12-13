@@ -18,7 +18,13 @@ import ScopedIdentificationPage, {
   scopedFilterKeyV1,
   scopedRecordQueryV1,
 } from "../src/pages/identification/ScopedIdentificationPage.js";
-import type { IdentificationRunListItemView, RiskRecordDetailView } from "../src/api/operations.js";
+import { identificationUnitOptions } from "../src/pages/identification/UnitIdentificationControls.js";
+import { prepareIdentificationCandidateCorrection } from "../src/api/identificationSupplement.js";
+import type {
+  IdentificationReviewCandidateView,
+  IdentificationRunListItemView,
+  RiskRecordDetailView,
+} from "../src/api/operations.js";
 
 const scopedContext: WebContextV1 = {
   revision: 3,
@@ -27,7 +33,15 @@ const scopedContext: WebContextV1 = {
     kind: "spatial-scope",
     reference: { entityId: "scope-1", versionId: "2" },
   },
-  processNodeId: "node-1",
+  engineeringProcessRef: {
+    kind: "engineering-process",
+    reference: { entityId: "process-1", versionId: "4" },
+  },
+};
+
+const unit = {
+  businessSpatialScopeRef: scopedContext.spatialScopeRef!,
+  engineeringProcessRef: scopedContext.engineeringProcessRef!,
 };
 
 const runRef = (entityId: string, versionId: string) => ({
@@ -147,6 +161,52 @@ const fieldContent = (html: string, attribute: string): string => {
 };
 
 describe("识别读面的范围来源", () => {
+  it("单元选择只来自已登记的有效空间工序", () => {
+    const options = identificationUnitOptions([
+      {
+        spatialScopeRef: {
+          kind: "spatial-scope",
+          reference: { entityId: "scope-1", versionId: "2" },
+        },
+        name: "始发段",
+        processes: [
+          {
+            processRef: {
+              kind: "engineering-process",
+              reference: { entityId: "process-1", versionId: "4" },
+            },
+            name: "盾构始发",
+            status: "active",
+          },
+          {
+            processRef: {
+              kind: "engineering-process",
+              reference: { entityId: "process-2", versionId: "1" },
+            },
+            name: "未启用工序",
+            status: "inactive",
+          },
+        ],
+      },
+    ]);
+    expect(options).toEqual([
+      {
+        unit: {
+          businessSpatialScopeRef: {
+            kind: "spatial-scope",
+            reference: { entityId: "scope-1", versionId: "2" },
+          },
+          engineeringProcessRef: {
+            kind: "engineering-process",
+            reference: { entityId: "process-1", versionId: "4" },
+          },
+        },
+        label: "始发段 · 盾构始发",
+        key: "scope-1@2|process-1@4",
+      },
+    ]);
+  });
+
   it("范围只读自上下文，页面内没有工程、评估单元或工序的选择器", () => {
     const html = renderScoped(<ScopedIdentificationPage />);
     // 三项范围都按上下文呈现
@@ -158,37 +218,37 @@ describe("识别读面的范围来源", () => {
     expect(html).not.toContain("data-scope-write");
   });
 
-  it("评估单元只作阅读范围呈现，清单未按该单元收窄", () => {
+  it("默认按当前单元读取风险记录", () => {
     const html = renderScoped(<ScopedIdentificationPage />);
-    expect(html).toContain('data-scope-narrowed="false"');
+    expect(html).toContain('data-scope-narrowed="true"');
     expect(html).toContain('data-fact="当前评估单元"');
     // 请求条件里没有空间范围：评估单元没有对应的过滤条件
     const query = scopedRecordQueryV1({
-      processNodeId: "node-1",
+      unit,
       identificationRunRef: runItems[0]!.runRef,
       acceptanceKind: "",
       cursor: undefined,
     });
-    expect(Object.keys(query).sort()).toEqual(["identificationRunRef", "processNodeId"]);
+    expect(Object.keys(query).sort()).toEqual(["identificationRunRef", "unit"]);
   });
 
   it("清单请求只用读面支持的收窄条件", () => {
     const query = scopedRecordQueryV1({
-      processNodeId: "node-1",
+      unit,
       identificationRunRef: runItems[0]!.runRef,
       acceptanceKind: "review",
       cursor: "cursor-1",
     });
     expect(query).toEqual({
       cursor: "cursor-1",
-      processNodeId: "node-1",
+      unit,
       acceptanceKind: "review",
       identificationRunRef: runItems[0]!.runRef,
     });
     // 没有工序与批次时不过滤
     expect(
       scopedRecordQueryV1({
-        processNodeId: null,
+        unit: undefined,
         identificationRunRef: null,
         acceptanceKind: "",
         cursor: undefined,
@@ -198,17 +258,17 @@ describe("识别读面的范围来源", () => {
 
   it("条件变化回到首屏并清空旧游标", () => {
     const key = scopedFilterKeyV1({
-      processNodeId: "node-1",
+      unitKey: JSON.stringify(unit),
       batchKey: "",
       acceptanceKind: "",
       revision: 3,
     });
     expect(scopedCursorForV1({ key, cursor: "cursor-1" }, key)).toBe("cursor-1");
     expect(scopedCursorForV1({ key, cursor: "cursor-1" }, key + "|other")).toBeUndefined();
-    // 工序、批次与范围修订各自变化都得到新的条件键
+    // 单元、批次与范围修订各自变化都得到新的条件键
     expect(
       scopedFilterKeyV1({
-        processNodeId: "node-2",
+        unitKey: "another-unit",
         batchKey: "",
         acceptanceKind: "",
         revision: 3,
@@ -216,12 +276,87 @@ describe("识别读面的范围来源", () => {
     ).not.toBe(key);
     expect(
       scopedFilterKeyV1({
-        processNodeId: "node-1",
+        unitKey: JSON.stringify(unit),
         batchKey: "identification-run:run-3@1",
         acceptanceKind: "",
         revision: 3,
       }),
     ).not.toBe(key);
+  });
+});
+
+describe("识别候选修正命令", () => {
+  const candidate: IdentificationReviewCandidateView = {
+    candidateRef: {
+      kind: "content-artifact",
+      reference: { entityId: "candidate-1", versionId: "1" },
+    },
+    candidateId: "candidate-1",
+    candidateVersion: 1,
+    nodeId: "node-1",
+    output: {
+      riskSource: "地层",
+      riskFactor: "沉降",
+      riskEvent: "地表沉降超限",
+      riskElementRelations: [{ sourceElement: "地层", relation: "导致", targetElement: "沉降" }],
+      evidenceLocator: { sourceSegmentId: "segment-1" },
+      modelConfidence: 0.8,
+    },
+    correctionSource: {
+      sourceCandidateSetRef: {
+        kind: "identification-candidate-set",
+        reference: { entityId: "candidate-set-1", versionId: "1" },
+      },
+      sourceValidatedCandidateSetRef: {
+        kind: "validated-candidate-set",
+        reference: { entityId: "validated-set-1", versionId: "1" },
+      },
+    },
+  };
+  const groupRef = {
+    kind: "identification-group" as const,
+    reference: { entityId: "group-1", versionId: "1" },
+  };
+  const unit = {
+    businessSpatialScopeRef: {
+      kind: "spatial-scope" as const,
+      reference: { entityId: "scope-1", versionId: "1" },
+    },
+    engineeringProcessRef: {
+      kind: "engineering-process" as const,
+      reference: { entityId: "process-1", versionId: "1" },
+    },
+  };
+
+  it("uses the exact group, source sets, and candidate in the supplement command", () => {
+    const request = prepareIdentificationCandidateCorrection(
+      "project-1",
+      unit,
+      groupRef,
+      candidate,
+      {
+        riskEvent: "地表沉降达到控制阈值",
+      },
+    );
+    expect(request.branch).toBe("risk-identification.supplement");
+    expect(request.envelope.unit).toEqual(unit);
+    expect(request.envelope.payload).toMatchObject({
+      kind: "result-correction",
+      groupRef,
+      ...candidate.correctionSource,
+      candidateRef: candidate.candidateRef,
+      changes: { riskEvent: "地表沉降达到控制阈值" },
+    });
+  });
+
+  it("rejects candidates without their registered correction sources", () => {
+    const { correctionSource, ...withoutSources } = candidate;
+    expect(correctionSource).toBeDefined();
+    expect(() =>
+      prepareIdentificationCandidateCorrection("project-1", unit, groupRef, withoutSources, {
+        riskEvent: "修正事件",
+      }),
+    ).toThrow();
   });
 });
 
@@ -270,18 +405,18 @@ describe("识别批次的本次与历史回看", () => {
 
   it("批次选择只改变清单的批次引用，不改变范围条件", () => {
     const withoutBatch = scopedRecordQueryV1({
-      processNodeId: "node-1",
+      unit,
       identificationRunRef: null,
       acceptanceKind: "",
       cursor: undefined,
     });
     const withBatch = scopedRecordQueryV1({
-      processNodeId: "node-1",
+      unit,
       identificationRunRef: runItems[0]!.runRef,
       acceptanceKind: "",
       cursor: undefined,
     });
-    expect(withBatch.processNodeId).toBe(withoutBatch.processNodeId);
+    expect(withBatch.unit).toBe(withoutBatch.unit);
     expect(withBatch.identificationRunRef).toEqual(runItems[0]!.runRef);
     expect(scopedBatchKeyV1(runItems[0]!.runRef)).toBe("identification-run:run-3@1");
   });
@@ -302,12 +437,14 @@ describe("风险卡片与识别侧正文", () => {
         confidence={0.82}
         onOpenDetail={() => undefined}
       />,
+      scopedContext,
+      "full",
     );
     expect(html).toContain('data-risk-card="true"');
     expect(fieldContent(html, 'data-risk-card-field="title"')).toBe("开挖面失稳");
     // 首列不出现内部标识
     expect(fieldContent(html, 'data-risk-card-field="title"')).not.toContain("record-1");
-    // 内部编号与精确版本进入辅助详情并可复制
+    // 完整视图才展示内部编号与精确版本，并提供复制入口
     const technical = contentOf(html, 'data-risk-card-technical="true"');
     expect(technical).toContain("record-1");
     expect(technical).toContain("v2");
@@ -480,11 +617,26 @@ describe("依据抽屉的脱敏两态", () => {
 });
 
 describe("简洁视图下的范围化读面", () => {
-  it("范围读面、批次列表与辅助详情在简洁视图仍可达", () => {
+  it("简洁视图隐藏技术编号，完整视图提供复制入口", () => {
     const items = historyBatchItemsV1(runItems);
+    const card = (
+      <RiskCard
+        subject={{ kind: "standardized-risk-record", entityId: "record-1", versionId: "v2" }}
+        title="开挖面失稳"
+        summary="置信度依据：模型置信度"
+        level={undefined}
+        state="现行"
+        superseded={false}
+        processNodeName="始发段"
+        acceptanceKind="review"
+        confidence={0.82}
+        onOpenDetail={() => undefined}
+      />
+    );
     const html = renderScoped(
       <>
         <ScopedIdentificationPage />
+        {card}
         <HistoryBatchList
           items={items}
           activeRef={null}
@@ -500,7 +652,26 @@ describe("简洁视图下的范围化读面", () => {
     expect(html).toContain('data-fact="本次工序"');
     expect(html).toContain('data-batch-list="true"');
     expect(html).toContain('data-batch-group="history"');
-    // 被隐藏的内部编号与版本仍留在辅助详情中
-    expect(html).toContain('data-copy-control="true"');
+    // 简洁视图隐藏内部编号与复制控件。
+    expect(html).not.toContain('data-copy-control="true"');
+    expect(html).not.toContain("record-1");
+
+    const complete = renderScoped(
+      <>
+        <ScopedIdentificationPage />
+        {card}
+        <HistoryBatchList
+          items={items}
+          activeRef={null}
+          currentRef={items[0]!.batchRef}
+          onSelect={() => undefined}
+          state={{ kind: "ready", value: items }}
+        />
+      </>,
+      scopedContext,
+      "full",
+    );
+    expect(complete).toContain('data-copy-control="true"');
+    expect(complete).toContain("record-1");
   });
 });

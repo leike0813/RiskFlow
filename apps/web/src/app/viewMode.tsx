@@ -25,16 +25,20 @@ export const saveViewModePreference = (accountId: string | null, mode: ViewMode)
 
 const ViewModeContext = createContext<{
   mode: ViewMode;
+  canSwitch: boolean;
+  systemAdministrator: boolean;
   setMode: (mode: ViewMode) => void;
-}>({ mode: "full", setMode: () => undefined });
+}>({ mode: "simple", systemAdministrator: false, canSwitch: false, setMode: () => undefined });
 
 export function ViewModeProvider({
   accountId,
   systemAdministrator,
+  projectAdministrator,
   children,
 }: {
   accountId: string | null;
   systemAdministrator?: boolean | undefined;
+  projectAdministrator?: boolean | undefined;
   children: ReactNode;
 }) {
   const [preference, setPreference] = useState(() => ({
@@ -45,16 +49,21 @@ export function ViewModeProvider({
   if (preference.accountId !== accountId) {
     setPreference({ accountId, mode: readViewModePreference(accountId) });
   }
-  const mode =
-    preference.mode ?? (accountId === null || systemAdministrator === true ? "full" : "simple");
+  const canSwitch =
+    accountId !== null && (systemAdministrator === true || projectAdministrator === true);
+  const mode: ViewMode = canSwitch ? (preference.mode ?? "full") : "simple";
   const setMode = useCallback(
     (next: ViewMode) => {
+      if (!canSwitch) return;
       setPreference({ accountId, mode: next });
       saveViewModePreference(accountId, next);
     },
-    [accountId],
+    [accountId, canSwitch],
   );
-  const value = useMemo(() => ({ mode, setMode }), [mode, setMode]);
+  const value = useMemo(
+    () => ({ mode, setMode, canSwitch, systemAdministrator: systemAdministrator === true }),
+    [mode, setMode, canSwitch, systemAdministrator],
+  );
   return <ViewModeContext.Provider value={value}>{children}</ViewModeContext.Provider>;
 }
 

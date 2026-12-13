@@ -11,7 +11,6 @@ import {
 import type { EvidenceReference } from "@riskflow/contracts/common";
 import { Card } from "../components/Card";
 import { MissingItemsNotice } from "../components/MissingItemsNotice";
-import { ViewDisclosure } from "../components/ViewDisclosure.js";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { PageStateView } from "../components/PageStateView";
 import { TechnicalDetails } from "../components/TechnicalDetails";
@@ -179,6 +178,7 @@ interface MonitoringSelectionView {
  * 每序列显式选一个快照，页面不自动选最新快照，也没有目录权时只限制该可选区。
  */
 function MonitoringDirectory({
+  unit,
   selections,
   onSelect,
   seriesCursor,
@@ -186,6 +186,7 @@ function MonitoringDirectory({
   snapshotCursor,
   onSnapshotCursor,
 }: {
+  readonly unit: ReturnType<typeof useCurrentUnit>;
   readonly selections: Readonly<Record<string, MonitoringSelectionView>>;
   readonly onSelect: (seriesRef: KindRef, selection: MonitoringSelectionView | null) => void;
   readonly seriesCursor: string | undefined;
@@ -194,14 +195,18 @@ function MonitoringDirectory({
   readonly onSnapshotCursor: (cursor: string | undefined) => void;
 }) {
   const [activeSeries, setActiveSeries] = useState<KindRef | null>(null);
+  const unitKey = JSON.stringify(unit ?? null);
   const series = usePageQuery<MonitoringSeriesPageView>(
     (projectId, signal) =>
       listMonitoringSeries(
         projectId,
-        seriesCursor === undefined ? {} : { cursor: seriesCursor },
+        {
+          ...(unit === undefined ? {} : { unit }),
+          ...(seriesCursor === undefined ? {} : { cursor: seriesCursor }),
+        },
         signal,
       ),
-    [seriesCursor],
+    [unitKey, seriesCursor],
   );
   const detail = usePageQuery<MonitoringSeriesDetailView | null>(
     (projectId, signal) =>
@@ -582,6 +587,7 @@ function ChangedInputPicker({
 export default function AssessmentStartSection() {
   const { selector } = useEngineering();
   const unit = useCurrentUnit();
+  const unitKey = JSON.stringify(unit ?? null);
   const navigate = useNavigate();
   const projectPath = useProjectPath();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -748,6 +754,7 @@ export default function AssessmentStartSection() {
             {
               projectRevisionRef: revisionRef,
               spatialScopeRef: scope,
+              ...(unit === undefined ? {} : { unit }),
               ...(applicabilityCursor === undefined ? {} : { applicabilityCursor }),
             },
             signal,
@@ -758,6 +765,7 @@ export default function AssessmentStartSection() {
       revisionRef?.reference.versionId,
       scope?.reference.entityId,
       scope?.reference.versionId,
+      unitKey,
       applicabilityCursor,
     ],
   );
@@ -769,11 +777,14 @@ export default function AssessmentStartSection() {
         ? Promise.resolve(null)
         : readPendingRiskCatalog(
             projectId,
-            pendingCatalogQueryV1({
-              riskInputKind: riskKindFilter,
-              spatialScopeRef: scope,
-              cursor: riskCursor,
-            }),
+            {
+              ...pendingCatalogQueryV1({
+                riskInputKind: riskKindFilter,
+                spatialScopeRef: scope,
+                cursor: riskCursor,
+              }),
+              ...(unit === undefined ? {} : { unit }),
+            },
             signal,
           ),
     [
@@ -782,6 +793,7 @@ export default function AssessmentStartSection() {
       riskCursor,
       scope?.reference.entityId,
       scope?.reference.versionId,
+      unitKey,
     ],
   );
 
@@ -873,7 +885,12 @@ export default function AssessmentStartSection() {
       }
       const value = await readAssessmentEntryContext(
         projectId,
-        { projectRevisionRef: revisionRef, spatialScopeRef: scope, riskInput },
+        {
+          projectRevisionRef: revisionRef,
+          spatialScopeRef: scope,
+          riskInput,
+          ...(unit === undefined ? {} : { unit }),
+        },
         signal,
       );
       return (
@@ -888,6 +905,7 @@ export default function AssessmentStartSection() {
       riskInput?.reference.entityId,
       riskInput?.reference.versionId,
       fieldScopeKey,
+      unitKey,
     ],
   );
   const riskSourceVersionRefs = riskSources.state.kind === "ready" ? riskSources.state.value : null;
@@ -1029,53 +1047,44 @@ export default function AssessmentStartSection() {
 
   return (
     <>
-      <ViewDisclosure
-        title="工程与空间范围"
-        required={scope === null || context.state.kind !== "ready"}
-        summary={scope === null ? "请选择空间" : "已选择空间范围"}
-      >
-        <Card title="入口上下文" style={{ marginBottom: 16 }}>
-          <PageStateView
-            state={context.state}
-            title="空间范围"
-            emptyMessage="工程暂无已登记空间范围"
-          >
-            {(value) => (
-              <dl>
-                <FieldRow label="工程修订">
-                  {revisionRef === null ? (
-                    <span className="ar-note">工程尚未登记当前修订，无法构造入口</span>
-                  ) : (
-                    <VersionRefText reference={revisionRef.reference} />
-                  )}
-                </FieldRow>
-                <FieldRow label="空间范围">
-                  <select
-                    aria-label="空间范围"
-                    value={scope?.reference.entityId ?? ""}
-                    onChange={(event) => {
-                      const found = value.spatialScopes.find(
-                        (item) => item.spatialScopeRef.reference.entityId === event.target.value,
-                      );
-                      selectScope(found?.spatialScopeRef ?? null);
-                    }}
-                  >
-                    <option value="">请选择空间</option>
-                    {value.spatialScopes.map((item) => (
-                      <option
-                        key={item.spatialScopeRef.reference.entityId}
-                        value={item.spatialScopeRef.reference.entityId}
-                      >
-                        {item.name}
-                      </option>
-                    ))}
-                  </select>
-                </FieldRow>
-              </dl>
-            )}
-          </PageStateView>
-        </Card>
-      </ViewDisclosure>
+      <Card title="入口上下文" style={{ marginBottom: 16 }}>
+        <PageStateView state={context.state} title="空间范围" emptyMessage="工程暂无已登记空间范围">
+          {(value) => (
+            <dl>
+              <FieldRow label="工程修订">
+                {revisionRef === null ? (
+                  <span className="ar-note">工程尚未登记当前修订，无法构造入口</span>
+                ) : (
+                  <VersionRefText reference={revisionRef.reference} />
+                )}
+              </FieldRow>
+              <FieldRow label="空间范围">
+                <select
+                  aria-label="空间范围"
+                  value={scope?.reference.entityId ?? ""}
+                  onChange={(event) => {
+                    const found = value.spatialScopes.find(
+                      (item) => item.spatialScopeRef.reference.entityId === event.target.value,
+                    );
+                    selectScope(found?.spatialScopeRef ?? null);
+                  }}
+                >
+                  <option value="">请选择空间</option>
+                  {value.spatialScopes.map((item) => (
+                    <option
+                      key={item.spatialScopeRef.reference.entityId}
+                      value={item.spatialScopeRef.reference.entityId}
+                    >
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              </FieldRow>
+            </dl>
+          )}
+        </PageStateView>
+      </Card>
+
       {scope === null ? (
         <Card title="候选选择">
           <p className="ar-note">请先选择空间范围。</p>
@@ -1382,59 +1391,55 @@ export default function AssessmentStartSection() {
             <p role="status">请保存资料字段或放弃本次编辑后再启动评估。</p>
           )}
 
-          <ViewDisclosure
-            title="可选监测输入"
-            required={monitoringOpen}
-            summary={`已选择 ${monitoringSnapshotRefs.length} 个快照`}
-          >
-            <Card title="可选监测输入" style={{ marginTop: 16 }}>
-              <button
-                type="button"
-                className="ar-chip"
-                onClick={() => setMonitoringOpen((value) => !value)}
-              >
-                {monitoringOpen ? "收起监测输入" : "选择监测输入"}
-              </button>
-              {monitoringOpen && (
-                <MonitoringDirectory
-                  key={JSON.stringify(scope)}
-                  selections={monitoringSelections}
-                  onSelect={(seriesRef, selection) =>
-                    setMonitoringSelections((current) => {
-                      const next = { ...current };
-                      if (selection === null) delete next[seriesRef.reference.entityId];
-                      else next[seriesRef.reference.entityId] = selection;
-                      return next;
-                    })
-                  }
-                  seriesCursor={monitoringSeriesCursor}
-                  onSeriesCursor={setMonitoringSeriesCursor}
-                  snapshotCursor={monitoringSnapshotCursor}
-                  onSnapshotCursor={setMonitoringSnapshotCursor}
-                />
-              )}
-              {monitoringSnapshotRefs.length === 0 ? (
-                <p className="ar-note">尚未选择监测快照。</p>
-              ) : (
-                <ul className="ar-ref-list">
-                  {Object.values(monitoringSelections).map((selection) => (
-                    <li key={selection.seriesRef.reference.entityId}>
-                      {selection.monitoringObject} · {selection.monitoringIndicator} ·{" "}
-                      {displayRegisteredAt(selection.cutoff)}
-                      <TechnicalDetails
-                        items={[
-                          {
-                            label: "监测快照",
-                            value: referenceText(selection.snapshotRef.reference),
-                          },
-                        ]}
-                      />
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Card>
-          </ViewDisclosure>
+          <Card title="可选监测输入" style={{ marginTop: 16 }}>
+            <button
+              type="button"
+              className="ar-chip"
+              onClick={() => setMonitoringOpen((value) => !value)}
+            >
+              {monitoringOpen ? "收起监测输入" : "选择监测输入"}
+            </button>
+            {monitoringOpen && (
+              <MonitoringDirectory
+                key={JSON.stringify(scope)}
+                unit={unit}
+                selections={monitoringSelections}
+                onSelect={(seriesRef, selection) =>
+                  setMonitoringSelections((current) => {
+                    const next = { ...current };
+                    if (selection === null) delete next[seriesRef.reference.entityId];
+                    else next[seriesRef.reference.entityId] = selection;
+                    return next;
+                  })
+                }
+                seriesCursor={monitoringSeriesCursor}
+                onSeriesCursor={setMonitoringSeriesCursor}
+                snapshotCursor={monitoringSnapshotCursor}
+                onSnapshotCursor={setMonitoringSnapshotCursor}
+              />
+            )}
+            {monitoringSnapshotRefs.length === 0 ? (
+              <p className="ar-note">尚未选择监测快照。</p>
+            ) : (
+              <ul className="ar-ref-list">
+                {Object.values(monitoringSelections).map((selection) => (
+                  <li key={selection.seriesRef.reference.entityId}>
+                    {selection.monitoringObject} · {selection.monitoringIndicator} ·{" "}
+                    {displayRegisteredAt(selection.cutoff)}
+                    <TechnicalDetails
+                      items={[
+                        {
+                          label: "监测快照",
+                          value: referenceText(selection.snapshotRef.reference),
+                        },
+                      ]}
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+
           <MissingItemsNotice
             kinds={preparationMissingKinds}
             state={entry.state}

@@ -1,19 +1,19 @@
 import { expect, test } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { startBusinessBrowserServer } from "./business-server.mjs";
+import { startBusinessBrowserServer, unitParams } from "./business-server.mjs";
 
 let server: Awaited<ReturnType<typeof startBusinessBrowserServer>>;
 const evidence = resolve("test-results/simple-user-view/full-view-comparison");
 test.beforeAll(async () => {
-  server = await startBusinessBrowserServer({ dashboardAcceptance: true });
+  server = await startBusinessBrowserServer({ pageMigration: true, dashboardAcceptance: true });
   await mkdir(evidence, { recursive: true });
 }, 600_000);
 test.afterAll(async () => {
   await server?.close();
 });
 
-test("27个批准入口的生产对照及业务身份可读性", async ({ page }) => {
+test("当前入口的生产对照及业务身份可读性", async ({ page }) => {
   test.setTimeout(600_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const pageErrors: string[] = [];
@@ -48,7 +48,7 @@ test("27个批准入口的生产对照及业务身份可读性", async ({ page }
   );
   expect(started.status(), `真实评估准备失败: ${await started.text()}`).toBe(200);
   const params = new URLSearchParams({
-    project: server.projectId,
+    ...unitParams(server),
     assessmentSources: JSON.stringify({
       projectId: server.projectId,
       revisionId: null,
@@ -128,39 +128,36 @@ test("27个批准入口的生产对照及业务身份可读性", async ({ page }
   );
   const routes: [string, string][] = [
     ["overview", "/overview"],
-    ["engineering", "/projects"],
+    ["engineering", "/scope/context"],
     ["documentList", "/projects/documents"],
     [
       "documentDetail",
       `/projects/documents/${encodeURIComponent(server.sourceAVersionRef.reference.entityId)}?version=${server.sourceAVersionRef.reference.versionId}`,
     ],
-    ["monitoringList", "/projects/monitoring"],
+    ["monitoringList", "/projects/documents?tab=monitoring"],
     [
       "monitoringDetail",
-      `/projects/monitoring/${encodeURIComponent(server.seriesEntityId)}?version=${server.seriesVersionId}`,
+      `/projects/documents/monitoring/${encodeURIComponent(server.seriesEntityId)}?version=${server.seriesVersionId}`,
     ],
     ["idRunList", "/identification"],
     [
       "idRunDetail",
       `/identification/runs/${encodeURIComponent(server.identification.completedRunId)}?version=${server.identification.completedRunVersionId}`,
     ],
-    ["riskRecordList", "/identification/records"],
+    ["riskRecordList", "/identification"],
     [
       "riskRecordDetail",
       `/identification/records/${encodeURIComponent(server.identification.recordAutoId)}?version=1`,
     ],
-    [
-      "graph",
-      `/identification/graph?subject=${encodeURIComponent(server.identification.recordAutoId)}&version=1`,
-    ],
+    ["graph", `/trace/${encodeURIComponent(server.identification.recordAutoId)}?version=1`],
     ["processModel", "/identification/process-model"],
     ["pendingAssessment", "/assessment?tab=pending"],
-    ["assessmentList", "/assessment/records"],
+    ["assessmentList", "/assessment"],
     [
       "assessmentDetail",
       `/assessment/records/${encodeURIComponent(assessment.entityId)}?version=${assessment.versionId}`,
     ],
-    ["assessmentMatrix", "/assessment/matrix"],
+    ["assessmentMatrix", "/assessment?tab=matrix"],
     ["warningCenter", "/warnings"],
     [
       "warningDetail",
@@ -293,8 +290,7 @@ test("分组导航与常驻范围条，窄宽自动折叠并保留手动选择",
   await expect(
     page.locator('nav[aria-label="业务导航"] [data-navigation="governance-audit"]'),
   ).toBeVisible();
-  // 未交付条目位不渲染入口，也不留占位。
-  await expect(page.locator('[data-navigation="scope"]')).toHaveCount(0);
+  await expect(page.locator('[data-navigation="scope"]')).toBeVisible();
 
   // 窄宽自动折叠为 48px 形态，路由与上下文不变。
   await page.setViewportSize({ width: 1100, height: 900 });

@@ -8,7 +8,8 @@ import { TechnicalDetails } from "../components/TechnicalDetails";
 import { C09HttpError } from "../api/http";
 import { useEngineering, type PageState } from "../api/engineering";
 import { readRetrievalResult, type RetrievalResultView } from "../api/operations";
-import { GovernanceGroupNav } from "./GovernanceGroupNav";
+import { SectionTabs } from "../components/SectionTabs";
+import { identificationTabs } from "./identificationShared";
 import "./RetrievalResultPage.css";
 
 const SOURCE_KIND_LABEL: Record<string, string> = {
@@ -81,7 +82,7 @@ export default function RetrievalResultPage() {
           </div>
         </div>
 
-        <GovernanceGroupNav groupId="governance-mechanism" />
+        <SectionTabs items={identificationTabs} />
 
         {state.kind === "loading" && <Card title="检索结果">加载中…</Card>}
         {state.kind === "empty" && (

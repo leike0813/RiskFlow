@@ -1,12 +1,13 @@
 /**
  * C37 D-17 / S01 D-18：工程与范围选择器只由 URL 表达。
  *
- * 本模块只解析与拼装 `?project=…&revision=…&scopeRef=…&processNode=…`，并发出工程目录刷新通知；
+ * 本模块只解析与拼装 `?project=…&revision=…&scopeRef=…&processRef=…`，并发出工程目录刷新通知；
  * 不持有会话、不发起请求，也不提供第二套工程上下文。会话与工程上下文状态分别由
  * `app/state.ts` 与 `AppShell` 唯一拥有。
  */
 
 import type { SpatialScopeRefV1 } from "@riskflow/contracts/ports";
+import type { EngineeringProcessRefV1 } from "@riskflow/contracts/common";
 
 export interface EngineeringSelector {
   readonly projectId: string | null;
@@ -15,7 +16,7 @@ export interface EngineeringSelector {
   /** 评估单元精确引用；缺失、非法或不成套时按未选择处理。 */
   readonly spatialScopeRef?: SpatialScopeRefV1 | null;
   /** 本次工序；缺失、非法或不成套时按未选择处理。 */
-  readonly processNodeId?: string | null;
+  readonly engineeringProcessRef?: EngineeringProcessRefV1 | null;
 }
 
 /**
@@ -25,7 +26,7 @@ export interface EngineeringSelector {
  * 复用会删改别人的参数；评估单元精确引用与本次工序因此另起参数名。
  */
 const SCOPE_REF_PARAM = "scopeRef";
-const PROCESS_NODE_PARAM = "processNode";
+const PROCESS_REF_PARAM = "processRef";
 
 /**
  * URL 是否表达了范围三元组。
@@ -35,7 +36,7 @@ const PROCESS_NODE_PARAM = "processNode";
  */
 export const searchExpressesRange = (search: string): boolean => {
   const params = new URLSearchParams(search);
-  return params.has(SCOPE_REF_PARAM) || params.has(PROCESS_NODE_PARAM);
+  return params.has(SCOPE_REF_PARAM) || params.has(PROCESS_REF_PARAM);
 };
 
 /** 工程业务名称保存后，宿主重新读取其有界成员工程目录。 */
@@ -98,16 +99,20 @@ const spatialScopeRefFrom = (raw: string | null): SpatialScopeRefV1 | null => {
 };
 
 /** 本次工序：非空标识才算数。 */
-const processNodeFrom = (raw: string | null): string | null => {
+const engineeringProcessRefFrom = (raw: string | null): EngineeringProcessRefV1 | null => {
   if (raw === null) return null;
-  const trimmed = raw.trim();
-  return trimmed === "" ? null : trimmed;
+  const [entityId, versionId, ...extra] = raw.split("@").map((part) => part.trim());
+  return entityId && versionId && extra.length === 0
+    ? { kind: "engineering-process", reference: { entityId, versionId } }
+    : null;
 };
 
 export const selectorFromSearch = (search: string): EngineeringSelector => {
   const params = new URLSearchParams(search);
   const projectId = params.get("project");
   const normalizedProject = projectId !== null && projectId.trim().length > 0 ? projectId : null;
+  const spatialScopeRef =
+    normalizedProject === null ? null : spatialScopeRefFrom(params.get(SCOPE_REF_PARAM));
   // 范围三元组必须成套：没有工程就不认评估单元与本次工序。
   return {
     ...(params.has("assessmentSources")
@@ -116,10 +121,9 @@ export const selectorFromSearch = (search: string): EngineeringSelector => {
     projectId: normalizedProject,
     revisionId: revisionForProject(normalizedProject, params.getAll("revision")),
     // 只认本模块自己的范围参数：既有的 `scope`／`scopeVersion`／`process` 不解释。
-    spatialScopeRef:
-      normalizedProject === null ? null : spatialScopeRefFrom(params.get(SCOPE_REF_PARAM)),
-    processNodeId:
-      normalizedProject === null ? null : processNodeFrom(params.get(PROCESS_NODE_PARAM)),
+    spatialScopeRef,
+    engineeringProcessRef:
+      spatialScopeRef === null ? null : engineeringProcessRefFrom(params.get(PROCESS_REF_PARAM)),
   };
 };
 
@@ -127,7 +131,10 @@ export const selectorFromSearch = (search: string): EngineeringSelector => {
 export const selectorForProject = (
   contextProjectId: string | null,
   search: string,
-): Pick<EngineeringSelector, "projectId" | "revisionId" | "spatialScopeRef" | "processNodeId"> => {
+): Pick<
+  EngineeringSelector,
+  "projectId" | "revisionId" | "spatialScopeRef" | "engineeringProcessRef"
+> => {
   const fromUrl = selectorFromSearch(search);
   const projectId = contextProjectId ?? fromUrl.projectId;
   const sameProject = projectId !== null && fromUrl.projectId === projectId;
@@ -135,7 +142,7 @@ export const selectorForProject = (
     projectId,
     revisionId: sameProject ? fromUrl.revisionId : null,
     spatialScopeRef: sameProject ? (fromUrl.spatialScopeRef ?? null) : null,
-    processNodeId: sameProject ? (fromUrl.processNodeId ?? null) : null,
+    engineeringProcessRef: sameProject ? (fromUrl.engineeringProcessRef ?? null) : null,
   };
 };
 
@@ -145,7 +152,7 @@ export const searchWithSelector = (
     readonly project: string;
     readonly revision?: string | null;
     readonly spatialScopeRef?: SpatialScopeRefV1 | null;
-    readonly processNodeId?: string | null;
+    readonly engineeringProcessRef?: EngineeringProcessRefV1 | null;
   },
 ): string => {
   const params = new URLSearchParams(search);
@@ -163,11 +170,14 @@ export const searchWithSelector = (
   } else {
     params.delete(SCOPE_REF_PARAM);
   }
-  const processNodeId = selector.processNodeId ?? null;
-  if (processNodeId !== null) {
-    params.set(PROCESS_NODE_PARAM, processNodeId);
+  const processRef = selector.engineeringProcessRef ?? null;
+  if (processRef !== null) {
+    params.set(
+      PROCESS_REF_PARAM,
+      `${processRef.reference.entityId}@${processRef.reference.versionId}`,
+    );
   } else {
-    params.delete(PROCESS_NODE_PARAM);
+    params.delete(PROCESS_REF_PARAM);
   }
   return `?${params.toString()}`;
 };
@@ -200,11 +210,14 @@ export const projectPathWithSelector = (path: string, selector: EngineeringSelec
   } else {
     params.delete(SCOPE_REF_PARAM);
   }
-  const processNodeId = selector.processNodeId ?? null;
-  if (processNodeId !== null) {
-    params.set(PROCESS_NODE_PARAM, processNodeId);
+  const processRef = selector.engineeringProcessRef ?? null;
+  if (processRef !== null) {
+    params.set(
+      PROCESS_REF_PARAM,
+      `${processRef.reference.entityId}@${processRef.reference.versionId}`,
+    );
   } else {
-    params.delete(PROCESS_NODE_PARAM);
+    params.delete(PROCESS_REF_PARAM);
   }
   return `${pathname}?${params.toString()}`;
 };

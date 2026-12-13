@@ -1,3 +1,4 @@
+import { ViewModeProvider } from "../src/app/viewMode.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -23,8 +24,6 @@ import { DocumentReaderPane } from "../src/pages/documents/DocumentReaderPane";
 import MaterialLibraryPage, {
   MaterialAdoptionListPane,
   MaterialAdoptionSummary,
-  LIBRARY_PARTITION_PARAM_V1,
-  libraryPartitionFromSearchV1,
   materialAdoptionRevision,
   materialSelectionAfterPage,
   prepareMaterialAdoptionWithdrawal,
@@ -496,12 +495,14 @@ describe("工程采用读取、历史与撤回", () => {
 
   it("采用详情区分当前标签与历史缺项，精确引用仍在追溯详情", () => {
     const markup = renderToStaticMarkup(
-      <MaterialAdoptionSummary
-        adoption={adoption(2)}
-        name="现行施工规范"
-        scopes={{ "scope-1": "东区段" }}
-        detail
-      />,
+      <ViewModeProvider accountId="manager" projectAdministrator>
+        <MaterialAdoptionSummary
+          adoption={adoption(2)}
+          name="现行施工规范"
+          scopes={{ "scope-1": "东区段" }}
+          detail
+        />
+      </ViewModeProvider>,
     );
     expect(markup).toContain("现行施工规范");
     expect(markup).toContain("东区段");
@@ -533,7 +534,9 @@ describe("资料库分区", () => {
   /** 资料库承载的统一渲染：路由、工程上下文与会话按生产接线给出。 */
   const renderLibrary = (search: string, projectId: string | null): string =>
     renderToStaticMarkup(
-      <MemoryRouter initialEntries={[`/materials${search}`]}>
+      <MemoryRouter
+        initialEntries={[`${projectId ? "/scope/adoption" : "/ops/materials"}${search}`]}
+      >
         <SessionProvider value={librarySession}>
           <EngineeringProvider
             value={engineeringContextValueFrom(
@@ -552,35 +555,15 @@ describe("资料库分区", () => {
       match.slice(hook.length + 2, -1),
     );
 
-  it("分区是页面内视图状态：默认落在公共资料库，不占用范围参数", () => {
-    expect(LIBRARY_PARTITION_PARAM_V1).toBe("partition");
-    expect(libraryPartitionFromSearchV1("")).toBe("public");
-    expect(libraryPartitionFromSearchV1("?category=standard")).toBe("public");
-    expect(libraryPartitionFromSearchV1("?partition=public")).toBe("public");
-    expect(libraryPartitionFromSearchV1("?partition=engineering")).toBe("engineering");
-    // 分区参数与范围三元组参数互不占用。
-    expect(libraryPartitionFromSearchV1("?partition=engineering&scopeRef=scope-1@2")).toBe(
-      "engineering",
-    );
-  });
-
   it("公共资料库分区只读呈现：没有维护资格时不渲染任何写入口", () => {
     const html = renderLibrary("", null);
     expect(html).toContain('data-library-partition="public"');
     expect(hookValues(html, "data-library-entry")).toEqual([]);
   });
 
-  it("工程资料库分区按当前工程读取，未选择工程时停在真实空态", () => {
-    const html = renderLibrary("?partition=engineering", null);
-    expect(html).toContain('data-library-partition="engineering"');
-    expect(html).not.toContain('data-library-partition="public"');
-    // 未选工程是空态与引导，不回退到公共资料。
-    expect(html).toContain('data-page-state="idle"');
-  });
-
-  it("两个分区各自只读自己的作用域：工程分区不渲染公共资料目录", () => {
-    const html = renderLibrary("?partition=engineering", "project-1");
-    expect(html).toContain('data-library-partition="engineering"');
-    expect(html).not.toContain('aria-label="资料导航"');
+  it("工程采用不能通过分区参数进入维护模式", () => {
+    const html = renderLibrary("?partition=engineering&section=imports", "project-1");
+    expect(html).toContain('data-library-partition="public"');
+    expect(hookValues(html, "data-library-entry")).toEqual([]);
   });
 });

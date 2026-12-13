@@ -1629,6 +1629,10 @@ describe("C30 评估子图运行时（真实 PostgreSQL + 真实 LangGraph）", 
         schemaVersion: "1",
         projectRevisionRef: inputs.projectRevisionRef,
         spatialScopeRef: SPATIAL_SCOPE_REF,
+        unit: {
+          businessSpatialScopeRef: SPATIAL_SCOPE_REF,
+          engineeringProcessRef: { kind: "engineering-process", reference: versionRef("expand") },
+        },
         riskInput: inputs.riskInput,
         applicabilityMetadataSnapshotRef: inputs.applicabilityMetadataSnapshotRef,
         monitoringSnapshotRefs: [...inputs.monitoringSnapshotRefs].reverse(),
@@ -1694,6 +1698,7 @@ describe("C30 评估子图运行时（真实 PostgreSQL + 真实 LangGraph）", 
       const frozen = harness.world.calls.freeze[0];
       expect(frozen).toMatchObject({
         kind: "assessment-preparation",
+        unit: preparation.unit,
         payload: {
           sourceFieldFacts: preparation.sourceFieldFacts,
           supplementaryEvidenceReferences: preparation.sourceEvidenceReferences,

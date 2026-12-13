@@ -15,12 +15,10 @@ import type { AgentTaskRefView } from "../api/agentAuditOperations";
 import {
   AGENT_TASK_TYPE_LABELS,
   AGENT_TRIGGER_MODE_LABELS,
-  AgentActionAvailabilityList,
   AgentCard,
   AgentEmpty,
   AgentField,
   AgentFields,
-  AgentLaunchPanel,
   TaskStatusChip,
   agentTaskDetailPath,
 } from "../agent/agentShared";
@@ -40,7 +38,6 @@ export default function AgentWorkbenchPage() {
     list,
     taskRef,
     detail,
-    launchContext,
     openTask,
     refreshNow,
     continueList,
@@ -166,26 +163,6 @@ export default function AgentWorkbenchPage() {
               onConfirmProposal: () => refreshNow(),
             })}
           />
-
-          <AgentCard title="可执行操作">
-            {detail === undefined ? (
-              <AgentEmpty>选择任务后查看当前账号可执行的操作。</AgentEmpty>
-            ) : (
-              <AgentActionAvailabilityList actions={detail.actions} />
-            )}
-            <div className="awb-launch">
-              {taskRef === undefined || projectId === null || launchContext === undefined ? (
-                <AgentEmpty>选择任务后查看是否可以发起交互任务。</AgentEmpty>
-              ) : (
-                <AgentLaunchPanel
-                  projectId={projectId}
-                  taskRef={taskRef}
-                  launchContext={launchContext}
-                  onStarted={refreshNow}
-                />
-              )}
-            </div>
-          </AgentCard>
 
           <AgentCard title="读取状态">
             <AgentFields>

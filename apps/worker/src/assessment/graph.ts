@@ -34,7 +34,7 @@ import {
   type LangGraphRunnableConfig,
 } from "@langchain/langgraph";
 
-import type { VersionReference } from "@riskflow/contracts/common";
+import type { EvaluationUnitRefV1, VersionReference } from "@riskflow/contracts/common";
 import {
   ApplicabilityMetadataSnapshotRefV1Schema,
   AssessmentBasisReleaseSetRefV1Schema,
@@ -2179,6 +2179,7 @@ export const resolveAssessmentEntry = async (input: {
     }
     default: {
       const refs = entryRefsOf({ run, stage: "A0", occurredAt });
+      let unit: EvaluationUnitRefV1 | undefined;
       let sourceFieldFacts: readonly RiskInputFactFieldV1[] | undefined;
       let preparationEvidence: RiskInputFactFieldV1["evidenceReferences"] | undefined;
       const suppliedPreparation = optionalFrozenRef({
@@ -2272,6 +2273,7 @@ export const resolveAssessmentEntry = async (input: {
             }),
           );
         }
+        unit = preparation.unit;
         sourceFieldFacts = preparation.sourceFieldFacts;
         // 快照保留全部来源；C11 按当前可读的风险事实辨认哪些段属于补充。
         preparationEvidence = preparation.sourceEvidenceReferences;
@@ -2305,6 +2307,7 @@ export const resolveAssessmentEntry = async (input: {
         actorId: run.actorId,
         issuedAt: run.issuedAt,
         authorization: freezeAuthorization,
+        ...(unit && { unit }),
         kind: "assessment-preparation",
         payload: {
           riskInput: refs.riskInput,

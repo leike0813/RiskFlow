@@ -14,7 +14,7 @@
  */
 import { expect, test } from "@playwright/test";
 
-import { startBusinessBrowserServer } from "./business-server.mjs";
+import { startBusinessBrowserServer, unitParams } from "./business-server.mjs";
 
 /** @type {any} */
 let server;
@@ -30,7 +30,7 @@ let server;
 let fixture;
 
 test.beforeAll(async ({ browser }) => {
-  server = await startBusinessBrowserServer({ searchDockAcceptance: true });
+  server = await startBusinessBrowserServer({ pageMigration: true, searchDockAcceptance: true });
   // 验收事实由真实命令写下；beforeAll 里用独立上下文，避免与各用例的页面状态耦合。
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   try {
@@ -57,7 +57,7 @@ test.beforeEach(async ({ page }) => {
 const withProject = (path, extraParams = {}) => {
   const [base, existing = ""] = path.split("?");
   const params = new URLSearchParams(existing);
-  params.set("project", server.projectId);
+  for (const [key, value] of Object.entries(unitParams(server))) params.set(key, value);
   for (const [key, value] of Object.entries(extraParams)) params.set(key, value);
   params.set(
     "assessmentSources",
@@ -100,8 +100,6 @@ const login = async (page, loginName, targetPath, password = server.accountPassw
   await expect(loginGate(page)).toHaveCount(0, { timeout: 60_000 });
   const expectedPath = new URL(target).pathname;
   expect(new URL(page.url()).pathname).toBe(expectedPath);
-  const fullView = page.getByRole("button", { name: "完整视图", exact: true });
-  await fullView.evaluate((button) => button.click());
 };
 
 const openDetails = async (details) => {
@@ -497,7 +495,7 @@ test("五类搜索精确穿透：键盘搜索命中各自类型的原版本并�
       kind: "review-task",
       entityId: server.identification.pendingTask.reference.entityId,
       versionId: server.identification.pendingTask.reference.versionId,
-      pathPrefix: "/review-audit/tasks/",
+      pathPrefix: "/decisions/",
     },
     {
       kind: "risk-assessment-record",
@@ -689,7 +687,7 @@ test("已决定审批提交按精确 URL 打开详情并保留决定记录", asy
   await login(
     page,
     server.operatorLogin,
-    withProject(`/review-audit/tasks/${encodeURIComponent(taskId)}`, { version: versionId }),
+    withProject(`/decisions/${encodeURIComponent(taskId)}`, { version: versionId }),
   );
 
   // 不再是队列，而是同一份精确复核正文的全屏承载。
@@ -697,7 +695,7 @@ test("已决定审批提交按精确 URL 打开详情并保留决定记录", asy
   const detail = page.locator("[data-review-detail]");
   await expect(detail).toHaveAttribute("data-review-status", "decided");
   await expect(detail).toHaveAttribute("data-review-type", "identification-group");
-  expect(new URL(page.url()).pathname).toBe(`/review-audit/tasks/${encodeURIComponent(taskId)}`);
+  expect(new URL(page.url()).pathname).toBe(`/decisions/${encodeURIComponent(taskId)}`);
   expect(new URL(page.url()).searchParams.get("version")).toBe(versionId);
 
   // 已决定任务不提供任何可提交决定：每种分支都在，但全部不可提交。
@@ -806,14 +804,10 @@ test("分组导航与辅助入口：复核根不是一级入口，旧根永久�
   await expect(page.locator('[data-navigation="scope"]')).toBeVisible({ timeout: 60_000 });
   await expect(page.locator('[data-navigation="scope"]')).toHaveAttribute("href", "/scope");
 
-  // 旧根：两条都永久解析到总览的待办页签。
-  for (const legacy of ["/review-audit", "/review"]) {
-    await page.goto(`${server.origin}${withProject(`${legacy}?tab=runs`, {})}`);
-    await page.waitForURL(
-      (url) => url.pathname === "/overview" && url.searchParams.get("tab") === "todo",
-      { timeout: 60_000 },
-    );
-    await expect(page.locator('[data-overview-tab="todo"]')).toBeVisible();
+  for (const legacy of ["/review-audit", "/review", "/review-audit/trace"]) {
+    await page.goto(server.origin + withProject(legacy));
+    await expect(page.locator('section[data-page-state="unavailable"]')).toContainText("not-found");
+    expect(new URL(page.url()).pathname).toBe(legacy);
   }
 
   // 子路径不被根解析吞掉：审计与追溯仍解析到自己的承载。
@@ -822,12 +816,6 @@ test("分组导航与辅助入口：复核根不是一级入口，旧根永久�
     timeout: 60_000,
   });
   expect(new URL(page.url()).pathname).toBe("/review-audit/audit");
-
-  // 无主体的旧追溯地址永久解析到风险记录列表（自身的规范目标），而不是待办。
-  await page.goto(`${server.origin}${withProject("/review-audit/trace")}`);
-  await expect(page).toHaveURL((url) => url.pathname === "/identification/records", {
-    timeout: 60_000,
-  });
 
   // 辅助入口：Agent 与系统管理不在六项一级导航里，但仍作为独立入口可达。
   await page.goto(`${server.origin}${withProject("/agent")}`);
@@ -1080,7 +1068,7 @@ test("修正候选取上游精确引用进入确认，取消不提交", async ({
   await login(
     page,
     server.operatorLogin,
-    withProject(`/review-audit/tasks/${encodeURIComponent(task.reference.entityId)}`, {
+    withProject(`/decisions/${encodeURIComponent(task.reference.entityId)}`, {
       version: task.reference.versionId,
     }),
   );

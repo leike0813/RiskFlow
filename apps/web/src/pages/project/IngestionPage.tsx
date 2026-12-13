@@ -1,3 +1,4 @@
+import { pages } from "../../app/pageAddressTable.js";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
@@ -5,7 +6,12 @@ import { Card } from "../../components/Card";
 import { DataTable, type DataTableColumn } from "../../components/DataTable";
 import { PageStateView } from "../../components/PageStateView";
 import { SectionTabs } from "../../components/SectionTabs";
-import { useEngineering, usePageQuery, useProjectPath } from "../../api/engineering";
+import {
+  useCurrentUnit,
+  useEngineering,
+  usePageQuery,
+  useProjectPath,
+} from "../../api/engineering";
 import {
   listMonitoringSeries,
   listSourceCatalog,
@@ -14,7 +20,7 @@ import {
 } from "../../api/operations";
 import { readAgentTaskList, type AgentTaskListView } from "../../api/agentAuditOperations";
 import { useAgentTaskOptional } from "../../agent/AgentTaskProvider";
-import { agentTaskDetailPath } from "../../agent/agentShared";
+
 import { IngestionFacts } from "./IngestionFacts";
 import { PROJECT_INGESTION_NAVIGATION_ITEMS_V1 } from "./projectNavigation";
 import type { KindRefView } from "../../api/engineeringWorkspace";
@@ -79,6 +85,7 @@ const isIngestionKind = (value: string | null): value is IngestionKind =>
 export default function IngestionPage() {
   const { selector } = useEngineering();
   const projectId = selector.projectId;
+  const unit = useCurrentUnit();
   const projectPath = useProjectPath();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -99,7 +106,7 @@ export default function IngestionPage() {
       : null;
 
   const [paging, setPaging] = useState<{ readonly key: string; readonly cursor: string }>();
-  const listKey = `${projectId ?? ""}:${kind}`;
+  const listKey = JSON.stringify([projectId, kind, unit]);
   const cursor = paging?.key === listKey ? paging.cursor : undefined;
 
   const documents = usePageQuery<SourceCatalogPageView | null>(
@@ -107,14 +114,14 @@ export default function IngestionPage() {
       kind === "document"
         ? listSourceCatalog(id, cursor === undefined ? {} : { cursor }, signal)
         : Promise.resolve(null),
-    [kind, cursor],
+    [kind, cursor, unit],
   );
   const series = usePageQuery<MonitoringSeriesPageView | null>(
     (id, signal) =>
       kind === "monitoring"
-        ? listMonitoringSeries(id, cursor === undefined ? {} : { cursor }, signal)
+        ? listMonitoringSeries(id, { unit, ...(cursor === undefined ? {} : { cursor }) }, signal)
         : Promise.resolve(null),
-    [kind, cursor],
+    [kind, cursor, unit],
   );
 
   // 可选清洗任务沿用原 Agent 读取权限：未获准时这里不渲染区域，也不发请求。
@@ -327,7 +334,11 @@ export default function IngestionPage() {
                             status: item.status,
                             updatedAt: item.updatedAt,
                             link: (
-                              <Link to={projectPath(agentTaskDetailPath(item.agentTaskRef))}>
+                              <Link
+                                to={projectPath(
+                                  `${pages.S2.path}/ingestion/${encodeURIComponent(item.agentTaskRef.reference.entityId)}?taskVersion=${encodeURIComponent(item.agentTaskRef.reference.versionId)}`,
+                                )}
+                              >
                                 打开任务详情
                               </Link>
                             ),

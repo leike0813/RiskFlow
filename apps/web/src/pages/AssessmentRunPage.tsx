@@ -9,6 +9,7 @@ import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { RuleFactRunContinuation } from "../agent/AgentTaskContent";
 import { RUN_STATUS_LABEL } from "./identificationShared";
+import { pages } from "../app/pageAddressTable";
 import { useEngineering, usePageQuery, useProjectPath, type PageState } from "../api/engineering";
 import { clientError } from "../api/client";
 import { availabilityFromBusiness } from "../shared/actions.js";
@@ -36,7 +37,7 @@ import {
 import {
   ASSESSMENT_ROUTE_TITLES,
   ASSESSMENT_STAGE_LABELS,
-  assessmentTabs,
+  assessmentTabsFor,
   parseAssessmentRunSelection,
 } from "./assessmentShared";
 import "./assessment-response.css";
@@ -195,7 +196,7 @@ export default function AssessmentRunPage() {
             <p className="page-subtitle">登记阶段轨迹与已成立结果引用</p>
           </div>
         </header>
-        <SectionTabs items={assessmentTabs} />
+        <SectionTabs items={assessmentTabsFor(searchParams.get("allScopes") === "1")} />
 
         <PageStateView
           state={runState}
@@ -291,7 +292,7 @@ export default function AssessmentRunPage() {
                   </Card>
                 )}
 
-                <Card simpleDisclosure title="阶段轨迹" style={{ marginTop: 16 }}>
+                <Card title="阶段轨迹" style={{ marginTop: 16 }}>
                   {value.stages.length === 0 ? (
                     <p className="ar-note">
                       该运行尚未选中具体的评估子运行，请从下方子运行引用中选择后再查看阶段。
@@ -397,13 +398,7 @@ export default function AssessmentRunPage() {
                       <ul className="ar-ref-list">
                         {value.reviewTaskRefs.map((ref) => (
                           <li key={ref.reference.entityId}>
-                            <Link
-                              to={projectPath(
-                                `/review-audit/tasks/${encodeURIComponent(ref.reference.entityId)}?version=${encodeURIComponent(ref.reference.versionId)}`,
-                              )}
-                            >
-                              查看复核任务
-                            </Link>
+                            <Link to={projectPath(pages.F1.path)}>查看决定队列</Link>
                           </li>
                         ))}
                       </ul>

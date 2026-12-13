@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { Card } from "../../components/Card";
+import { APPLICABILITY_DIMENSIONS } from "../../app/scopeOptions";
 import { ConfirmButton, useProjectConfirmationScope } from "../../components/ConfirmButton";
 import { PageStateView } from "../../components/PageStateView";
 import { StatusTag } from "../../components/StatusTag";
@@ -40,6 +41,7 @@ import {
   useWorkspaceDirectory,
   type WorkspaceDirectoryV1,
 } from "../project/ProjectMembershipForm";
+import { ScopeBindings } from "./ScopeBindings";
 
 /**
  * 评估单元区（design D-05）。
@@ -56,13 +58,6 @@ const SPATIAL_STATUS_LABEL: Record<string, string> = {
 };
 
 type ApplicabilityKey = keyof SpatialBusinessRevisionView["applicabilityOverrides"];
-
-/** 三维适用性维度：只呈现已登记的维度，缺项不补默认值。 */
-const APPLICABILITY_DIMENSIONS: readonly (readonly [ApplicabilityKey, string])[] = [
-  ["constructionMethod", "施工方法"],
-  ["stratumCondition", "地层条件"],
-  ["engineeringStage", "工序阶段"],
-];
 
 /** 只接受数值米或 K 公里+米桩号；空串表示未填，非法写法返回 null。 */
 export const chainageMeters = (value: string): number | null | undefined => {
@@ -900,6 +895,18 @@ function SpatialRevision({
         >
           {() => null}
         </PageStateView>
+      )}
+
+      {current === null ? null : (
+        <ScopeBindings
+          key={`${current.spatialScopeRef.reference.entityId}@${current.spatialScopeRef.reference.versionId}`}
+          spatialScopeRef={current.spatialScopeRef}
+          onAppended={() => {
+            spatialRead.retry();
+            onAppended();
+          }}
+          readOnly={readOnly}
+        />
       )}
 
       {parentError !== null ? (

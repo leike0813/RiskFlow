@@ -5,8 +5,7 @@
  * 规则：
  * - 引用一律呈现 `entityId · versionId`，深链必须同时带实体标识与身份版本，不做「最新」查找；
  * - 预算按原策略上限与原台账用量分列呈现，不合并成任何「总预算」之类的虚构数字；
- * - 写动作只按服务端返回的四值可用性呈现，`business-unavailable` 置灰并给出真实 reasonCode，
- *   页面不据自身推断任何写动作已获授权；
+ * - 会话进度、必需回应、取消与确认提案由 `AssistantSession` 统一承载；
  * - 事实缺席时呈现诚实空态并说明原因，不用原型内容填充。
  */
 import type { ReactNode } from "react";
@@ -18,15 +17,11 @@ import type {
 import type { PreparedCommandV1 } from "../api/client";
 
 import { Card } from "../components/Card";
-import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { clientError, prepareCommand, sendPreparedCommand, unwrapQueryResult } from "../api/client";
 import { asContractReference } from "../api/operations";
 import type { CommandConfirmationScopeV1 } from "../shared/confirmation.js";
-import { permissionLabel, requiredActionsForBranch } from "../shared/actions";
 import type {
-  ActionAvailabilityView,
   AgentBudgetView,
-  AgentLaunchContextView,
   AgentTaskRefView,
   KindRef,
   VersionRef,
@@ -85,21 +80,6 @@ export const AGENT_ERROR_CODE_LABELS: Readonly<Record<string, string>> = {
   AGENT_LOOP_GENERATION_LIMIT: "单次生成超限",
   AGENT_TOOL_LOOP_DETECTED: "工具循环已熔断",
 };
-
-const AGENT_BRANCH_LABELS: Readonly<Record<string, string>> = {
-  "agent-task.start-task": "启动交互任务",
-  "agent-task.resume-task": "恢复任务",
-  "agent-task.cancel-task": "取消任务",
-  "agent-task.confirm-command": "确认或驳回当前提案",
-};
-
-/** 稳定渲染顺序：四个既有写分支，与服务端返回顺序无关。 */
-export const AGENT_ACTION_BRANCHES = [
-  "agent-task.start-task",
-  "agent-task.resume-task",
-  "agent-task.cancel-task",
-  "agent-task.confirm-command",
-] as const;
 
 /** 枚举值缺映射时原样显示标识，不猜测语义。 */
 const label = (labels: Readonly<Record<string, string>>, value: string): string =>
@@ -390,91 +370,6 @@ export function AgentBudgetCompare({ budget }: { readonly budget: AgentBudgetVie
   );
 }
 
-// ------------------------------------------------------------------ 动作可用性
-
-/** 动作可用性沿既有四值语义；只读面上只可能出现业务不可用，授权判定不在此推断。 */
-const AGENT_ACTION_AVAILABILITIES = [
-  "allowed",
-  "denied",
-  "business-unavailable",
-  "hidden",
-] as const;
-type AgentActionAvailability = (typeof AGENT_ACTION_AVAILABILITIES)[number];
-
-const agentActionAvailability = (
-  actions: readonly ActionAvailabilityView[],
-  branch: string,
-): AgentActionAvailability | string | null => {
-  const found = actions.find((action) => action.branch === branch);
-  if (found === undefined) return null;
-  return (AGENT_ACTION_AVAILABILITIES as readonly string[]).includes(found.availability)
-    ? (found.availability as AgentActionAvailability)
-    : found.availability;
-};
-
-/**
- * 写动作可用性：逐项呈现服务端返回的真实状态。
- * `business-unavailable` 置灰并显示真实 reasonCode；`hidden` 不呈现；
- * 只读授权不等于写权，页面不据自身推断任何动作已获授权。
- */
-export function AgentActionAvailabilityList({
-  actions,
-}: {
-  readonly actions: readonly ActionAvailabilityView[];
-}) {
-  return (
-    <ul className="ag-availability">
-      {AGENT_ACTION_BRANCHES.map((branch) => {
-        const availability = agentActionAvailability(actions, branch);
-        const reasonCode = actions.find((action) => action.branch === branch)?.reasonCode;
-        return (
-          <li key={branch} className="ag-availability-row" data-action-branch={branch}>
-            <span className="ag-availability-name">{AGENT_BRANCH_LABELS[branch] ?? branch}</span>
-            <AvailabilityBadge
-              availability={availability}
-              branch={branch}
-              reasonCode={reasonCode}
-            />
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-function AvailabilityBadge({
-  availability,
-  branch,
-  reasonCode,
-}: {
-  readonly availability: AgentActionAvailability | string | null;
-  readonly branch: string;
-  readonly reasonCode?: string | undefined;
-}) {
-  if (availability === null) {
-    return <span className="ag-chip ag-chip--status">服务端未报告业务不可用</span>;
-  }
-  if (availability === "hidden") return null;
-  if (availability === "allowed") return <span className="ag-chip ag-chip--pass">业务可执行</span>;
-  if (availability === "denied") {
-    const requiredActions = requiredActionsForBranch(branch);
-    return (
-      <span className="ag-chip ag-chip--fail">
-        {requiredActions.length === 0
-          ? "无权限"
-          : `无权限，需要动作：${permissionLabel({ kind: "business", actions: requiredActions })}`}
-      </span>
-    );
-  }
-  if (availability === "business-unavailable")
-    return (
-      <span className="ag-chip ag-chip--fail">
-        {reasonCode === undefined ? "业务不可用" : `业务不可用：${reasonCode}`}
-      </span>
-    );
-  return <span className="ag-chip ag-chip--status">{availability}</span>;
-}
-
 // ------------------------------------------------------------------ 深链
 
 /**
@@ -543,91 +438,6 @@ export function sameTaskResult(
   )
     throw clientError("CONTRACT_INVALID");
   return { kind: "reference" as const, resultRef: asContractReference(agentTaskRef) };
-}
-
-// ------------------------------------------------------------------ 启动上下文
-
-/**
- * 启动上下文：只有服务端确认定义支持交互启动时才给出入口。
- * 载荷逐项按服务端原值呈现，不在页面补模型、工具、提示模板或预算选择。
- */
-export function AgentLaunchPanel({
-  projectId,
-  taskRef,
-  launchContext,
-  onStarted,
-}: {
-  readonly projectId: string;
-  readonly taskRef: AgentTaskRefView;
-  readonly launchContext?: AgentLaunchContextView;
-  readonly onStarted: () => void;
-}) {
-  const scope = useProjectConfirmationScope();
-  if (launchContext === undefined) return <AgentEmpty>正在读取启动上下文…</AgentEmpty>;
-  if (!launchContext.supported) {
-    return (
-      <div className="ag-launch">
-        <AgentEmpty>
-          当前任务定义的启动上下文不可用（{launchContext.reasonCode ?? "未返回原因码"}
-          ），不提供交互启动入口。
-        </AgentEmpty>
-      </div>
-    );
-  }
-  const payload = launchContext.payload ?? {};
-  return (
-    <div className="ag-launch">
-      <ConfirmButton
-        label="启动交互任务"
-        availability={{ kind: "allowed" }}
-        requiredPermission={{ kind: "business", actions: ["manage-assistant-task"] }}
-        scope={scope}
-        intentRevision={`${projectId}|${taskRef.reference.entityId}|${taskRef.reference.versionId}`}
-        createPlan={() => {
-          // CH-2 D-10：启动载荷在打开确认这一刻定型，确认后由原启动端口复验定义与预算。
-          if (scope === undefined || scope.kind !== "project")
-            throw clientError("CONTRACT_INVALID");
-          const request = prepareCommand({
-            projectId: scope.projectId,
-            branch: "agent-task.start-task",
-            payload: payload as Record<string, unknown>,
-          });
-          const plan: CommandConfirmationScopeV1 = scope;
-          return {
-            confirmationId: `confirm-${request.envelope.commandId}`,
-            operationId: "agent-task.start-task",
-            scope: plan,
-            targets: [asContractReference(taskRef)],
-            inputVersions: [
-              {
-                entityId: taskRef.reference.entityId,
-                versionId: taskRef.reference.versionId,
-              },
-            ],
-            expectedFacts: [`agent-task:${taskRef.reference.entityId}`],
-            summary: {
-              action: "启动交互任务",
-              target: AGENT_TASK_TYPE_LABELS[taskRef.taskType] ?? "助手任务",
-              impact: "按选定输入和资源预算启动任务。",
-            },
-            externalEffects: ["按冻结定义启动一次交互 Agent 任务"],
-            impact: "standard",
-            commandId: request.envelope.commandId,
-            idempotencyKey: request.envelope.idempotencyKey,
-            request,
-          };
-        }}
-        submit={async (plan) => {
-          unwrapQueryResult(await sendPreparedCommand(plan.request));
-          return { kind: "command-result", result: { kind: "agent-task-started" } };
-        }}
-        onSucceeded={onStarted}
-      />
-      <p className="ag-note">
-        启动载荷由服务端按已登记定义与来源任务的冻结输入生成，确认后仍由原启动端口复验定义、上下文与预算。
-      </p>
-    </div>
-  );
 }
 
 // ------------------------------------------------------------------ 提案与结果

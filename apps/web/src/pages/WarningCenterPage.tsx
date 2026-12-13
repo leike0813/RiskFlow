@@ -1,3 +1,7 @@
+import { useSearchParams } from "react-router-dom";
+import { pages } from "../app/pageAddressTable.js";
+import ResponseRecordEntryPage from "./ResponseRecordEntryPage.js";
+import { UnitLabel, useWarningScope } from "./responseShared.js";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Card } from "../components/Card";
@@ -29,26 +33,39 @@ const referenceOf = (value: unknown): { entityId: string; versionId: string } =>
  * KPI 取 C26 的独立概览，不用列表长度在页面上推算统计口径。
  */
 export default function WarningCenterPage() {
+  const [query] = useSearchParams();
+  return ["recordKind", "recordId", "recordVersion"].some((key) => query.has(key)) ? (
+    <ResponseRecordEntryPage />
+  ) : (
+    <Warnings />
+  );
+}
+function Warnings() {
   const navigate = useNavigate();
   const projectPath = useProjectPath();
   const [triggerType, setTriggerType] = useState("");
-  const [cursor, setCursor] = useState<string | undefined>(undefined);
+  const { unit, all, toggle } = useWarningScope();
+  const scopeKey = JSON.stringify(unit);
+  const [paging, setPaging] = useState<{ key: string; cursor: string | undefined }>();
+  const cursor = paging?.key === scopeKey ? paging.cursor : undefined;
+  const setCursor = (value: string | undefined) => setPaging({ key: scopeKey, cursor: value });
 
   const { state, retry } = usePageQuery<WarningCatalogView>(
     (projectId, signal) =>
       readWarningCatalog(
         projectId,
         {
+          unit,
           ...(triggerType === "" ? {} : { triggerType }),
           ...(cursor === undefined ? {} : { cursor }),
         },
         signal,
       ),
-    [triggerType, cursor],
+    [triggerType, cursor, unit],
   );
   const overview = usePageQuery(
-    (projectId, signal) => readWarningResponseOverview(projectId, {}, signal),
-    [],
+    (projectId, signal) => readWarningResponseOverview(projectId, { unit }, signal),
+    [unit],
   );
   const columns: DataTableColumn[] = [
     {
@@ -61,7 +78,9 @@ export default function WarningCenterPage() {
           <div className="wc-id-cell">
             <Link
               className="mono"
-              to={projectPath(`warnings/${reference.entityId}?version=${reference.versionId}`)}
+              to={projectPath(
+                `${pages.S5.path}/${encodeURIComponent(reference.entityId)}?version=${encodeURIComponent(reference.versionId)}${all ? "&allScopes=1" : ""}`,
+              )}
             >
               {typeof row.riskEventSummary === "string"
                 ? row.riskEventSummary
@@ -70,6 +89,16 @@ export default function WarningCenterPage() {
           </div>
         );
       },
+    },
+    {
+      key: "unit",
+      title: "单元与工序",
+      render: (row) => (
+        <>
+          <UnitLabel unit={(row as unknown as WarningCatalogItemView).unit} />
+          {row.basisSuperseded === true && <strong>依据已作废</strong>}
+        </>
+      ),
     },
     {
       key: "warningLevel",
@@ -92,7 +121,7 @@ export default function WarningCenterPage() {
     },
     {
       key: "triggerType",
-      secondary: true,
+
       title: "触发类型",
       width: 180,
       render: (row) => String(row.triggerType),
@@ -124,6 +153,7 @@ export default function WarningCenterPage() {
             className="mono"
             to={projectPath(
               buildResponseWorkspacePath({
+                ...(all ? { base: new URLSearchParams("allScopes=1") } : {}),
                 taskId: reference.entityId,
                 version: reference.versionId,
                 tab: "warning",
@@ -153,6 +183,7 @@ export default function WarningCenterPage() {
         </header>
 
         <SectionTabs items={responseTabs.map((tab) => ({ to: tab.to, label: tab.label }))} />
+        {toggle}
 
         <div className="wc-kpis">
           <PageStateView state={overview.state} title="概览" emptyMessage="暂无概览统计">
@@ -204,7 +235,9 @@ export default function WarningCenterPage() {
                   onRowClick={(row) => {
                     const reference = referenceOf(row.warningRecordRef);
                     navigate(
-                      projectPath(`warnings/${reference.entityId}?version=${reference.versionId}`),
+                      projectPath(
+                        `${pages.S5.path}/${encodeURIComponent(reference.entityId)}?version=${encodeURIComponent(reference.versionId)}${all ? "&allScopes=1" : ""}`,
+                      ),
                     );
                   }}
                 />

@@ -1,3 +1,5 @@
+import { ObjectScope } from "./responseShared.js";
+import { pages, objectPath } from "../app/pageAddressTable.js";
 import { clientError } from "../api/client";
 import { AgentContextNote } from "../agent/AgentContextNote";
 import { useEffect, useState } from "react";
@@ -30,6 +32,7 @@ import {
   processNodeLabel,
 } from "./identificationShared";
 import { RiskIdentificationBody } from "../components/RiskDetailDrawer";
+import { GraphSection, SubjectSelector } from "./AssociationGraphPage";
 import { RiskTraceSection } from "./RiskTraceSection";
 import { inspectorVisibleForMode, ViewModeInspector } from "./InspectorPanel";
 import { RiskRecordActivities } from "./RiskRecordActivities";
@@ -260,7 +263,6 @@ export default function RiskDetailPage() {
 
 function RiskDetailContent() {
   const { recordId } = useParams<{ recordId: string }>();
-  // 完整模式同屏呈现追溯检查器，页签内追溯页签随之隐藏；简洁模式保持现状。
   const { mode } = useViewMode();
   const full = inspectorVisibleForMode(mode);
   const projectPath = useProjectPath();
@@ -269,11 +271,10 @@ function RiskDetailContent() {
   const [searchParams] = useSearchParams();
   const versions = searchParams.getAll("version");
   const versionKey = JSON.stringify(versions);
-  // 导航型未知页签回落到正文，不改动已读到的精确对象。
-  const tab = searchParams.get("tab") === "trace" ? "trace" : "details";
-  // 页签内追溯只留在简洁模式：完整模式由同屏检查器承载这条链，tab=trace 的地址
-  // 保持不变，但完整模式不再渲染第二套页签内追溯，检查器因此在该地址下依然可见。
-  const showInTabTrace = !full && tab === "trace";
+  const tracePage = location.pathname === objectPath(pages.F5.path, recordId ?? "");
+  const tab = tracePage ? "trace" : searchParams.get("tab");
+  const showInTabTrace = tab === "trace";
+  const graph = tab === "graph";
 
   const { state, retry } = usePageQuery<RiskDetailPageData>(
     async (projectId, signal) => {
@@ -307,14 +308,16 @@ function RiskDetailContent() {
 
   const resolvedVersion =
     state.kind === "ready" ? state.value.detail.riskRecordRef.reference.versionId : versions[0];
-  const recordPath = `/identification/records/${encodeURIComponent(recordId ?? "")}`;
+  const recordPath = objectPath(pages.S6.path, recordId ?? "");
   // 查询串按片段拼装：版本可能尚未解析，缺省时页签地址仍是一个合法 URL。
   const queryOf = (...parts: readonly (string | undefined)[]) =>
     `?${parts.filter((part) => part !== undefined && part !== "").join("&")}`;
   const versionPart =
     resolvedVersion === undefined ? undefined : `version=${encodeURIComponent(resolvedVersion)}`;
   const detailsHref = projectPath(`${recordPath}${queryOf(versionPart)}`);
-  const traceHref = projectPath(`${recordPath}${queryOf(versionPart, "tab=trace")}`);
+  const traceHref = projectPath(
+    `${full ? objectPath(pages.F5.path, recordId ?? "") : recordPath}${queryOf(versionPart, "tab=trace")}`,
+  );
   const record = state.kind === "ready" ? state.value.detail.record : undefined;
 
   return (
@@ -336,12 +339,12 @@ function RiskDetailContent() {
             <div className="rdp-header-tags">
               <StatusTag
                 tone={
-                  state.value.detail.acceptanceDecisionRef.kind === "review-decision"
+                  state.value.detail.acceptanceDecisionRef.kind !== "route-decision"
                     ? "review"
                     : "success"
                 }
               >
-                {state.value.detail.acceptanceDecisionRef.kind === "review-decision"
+                {state.value.detail.acceptanceDecisionRef.kind !== "route-decision"
                   ? ACCEPTANCE_KIND_LABEL.review
                   : ACCEPTANCE_KIND_LABEL.automatic}
               </StatusTag>
@@ -356,24 +359,29 @@ function RiskDetailContent() {
 
         <nav className="rdp-tabs" role="tablist" aria-label="风险记录页签">
           <Link
-            className={`rdp-tab${showInTabTrace ? "" : " rdp-tab--active"}`}
+            className={`rdp-tab${showInTabTrace || graph ? "" : " rdp-tab--active"}`}
             role="tab"
-            aria-selected={!showInTabTrace}
+            aria-selected={!showInTabTrace && !graph}
             to={detailsHref}
           >
             记录正文
           </Link>
-          {/* 完整模式同屏呈现追溯检查器，页签内追溯只留在简洁模式；地址本身不变。 */}
-          {!full && (
-            <Link
-              className={`rdp-tab${tab === "trace" ? " rdp-tab--active" : ""}`}
-              role="tab"
-              aria-selected={tab === "trace"}
-              to={traceHref}
-            >
-              追溯链
-            </Link>
-          )}
+          <Link
+            className={graph ? "rdp-tab rdp-tab--active" : "rdp-tab"}
+            role="tab"
+            aria-selected={graph}
+            to={projectPath(recordPath + queryOf(versionPart, "tab=graph"))}
+          >
+            关联图谱
+          </Link>
+          <Link
+            className={showInTabTrace ? "rdp-tab rdp-tab--active" : "rdp-tab"}
+            role="tab"
+            aria-selected={showInTabTrace}
+            to={traceHref}
+          >
+            追溯链
+          </Link>
         </nav>
 
         <PageStateView
@@ -384,10 +392,25 @@ function RiskDetailContent() {
           onRetry={retry}
         >
           {({ detail, evidenceSources }) => {
+            if (graph)
+              return (
+                <>
+                  <SubjectSelector subject={detail.riskRecordRef} />
+                  <GraphSection detail={detail} />
+                </>
+              );
             return showInTabTrace ? (
               <RiskTraceSection detail={detail} evidenceSources={evidenceSources} onRetry={retry} />
             ) : (
               <div className="rdp-grid">
+                <div>
+                  <ObjectScope unit={detail.placement?.unit} />
+                  {detail.engineeringProcessName ?? detail.placement?.engineeringProcessName}
+                  {detail.placement?.bindingStatus === "unbound" && " · 工序未绑定"}
+                  {detail.placement?.bindingStatus === "pending-review" && " · 工序待复核"}
+                  {detail.placement?.classification === "pending" && " · 待归类"}
+                  {detail.basisSuperseded && <strong>依据已作废</strong>}
+                </div>
                 <GovernanceStats
                   items={[
                     {
@@ -402,6 +425,15 @@ function RiskDetailContent() {
                   key={`${detail.riskRecordRef.reference.entityId}@${detail.riskRecordRef.reference.versionId}`}
                   riskRef={detail.riskRecordRef}
                 />
+                <Card title="识别来源">
+                  <Link
+                    to={projectPath(
+                      `/identification/runs/${encodeURIComponent(detail.identificationRunRef.reference.entityId)}?version=${encodeURIComponent(detail.identificationRunRef.reference.versionId)}`,
+                    )}
+                  >
+                    查看识别运行与检索结果
+                  </Link>
+                </Card>
                 <RiskIdentificationBody
                   detail={detail}
                   evidenceSources={evidenceSources}

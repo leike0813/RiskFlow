@@ -1,3 +1,4 @@
+import { pages } from "../app/pageAddressTable.js";
 /**
  * 治理分组事实源（S07 D-01～D-05）。
  *
@@ -32,62 +33,62 @@ export const GOVERNANCE_GROUPS_V1 = {
     root: {
       routeId: "knowledge.root",
       label: "治理",
-      path: "/knowledge",
+      path: pages.F2.path,
       context: "project",
     },
     entries: [
       {
         routeId: "business.knowledge.mechanisms",
         label: "风险源清单",
-        path: "/knowledge/mechanisms",
+        path: `${pages.F2.path}/mechanisms`,
         context: "project",
       },
       {
         routeId: "business.knowledge.rules",
         label: "评分规则",
-        path: "/knowledge/rules",
+        path: `${pages.F2.path}/rules`,
         context: "project",
       },
       {
         routeId: "business.knowledge.indicators",
         label: "指标体系与量化标准",
-        path: "/knowledge/indicators",
+        path: `${pages.F2.path}/indicators`,
         context: "project",
       },
       {
         routeId: "business.knowledge.measures",
         label: "措施库",
-        path: "/knowledge/measures",
+        path: `${pages.F2.path}/measures`,
         context: "project",
       },
       {
         routeId: "business.knowledge.matrix",
         label: "风险矩阵",
-        path: "/knowledge/matrix",
+        path: `${pages.F2.path}/matrix`,
         context: "project",
       },
       {
         routeId: "business.knowledge.process-model",
         label: "工序模型治理",
-        path: "/knowledge/process-model",
+        path: `${pages.F2.path}/process-model`,
         context: "project",
       },
       {
         routeId: "business.knowledge.standards",
         label: "规范标准库",
-        path: "/knowledge/standards",
+        path: `${pages.F2.path}/standards`,
         context: "project",
       },
       {
         routeId: "business.knowledge.cases",
         label: "类比工程案例库",
-        path: "/knowledge/cases",
+        path: `${pages.F2.path}/cases`,
         context: "project",
       },
       {
         routeId: "business.knowledge.retrieval.result",
         label: "检索结果",
-        path: "/knowledge/retrieval-result",
+        path: `${pages.S3.path}${pages.S3.children[1].suffix}`,
         context: "project",
       },
     ],
@@ -98,7 +99,7 @@ export const GOVERNANCE_GROUPS_V1 = {
     root: {
       routeId: "projects.members",
       label: "成员与资料访问",
-      path: "/projects/members",
+      path: pages.F3.path,
       context: "project",
     },
     entries: [
@@ -116,14 +117,14 @@ export const GOVERNANCE_GROUPS_V1 = {
     root: {
       routeId: "business.review.audit.audit",
       label: "版本与操作审计",
-      path: "/review-audit/audit",
+      path: pages.F4.path,
       context: "project",
     },
     entries: [
       {
         routeId: "business.report.export",
         label: "报告导出",
-        path: "/report/export",
+        path: pages.S8.path,
         context: "project",
       },
     ],

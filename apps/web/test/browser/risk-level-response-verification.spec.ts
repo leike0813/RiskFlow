@@ -237,9 +237,9 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
   // ---- 经真实 UI 登记执行：建议引用取页面按任务读回的权威关系，证据取真实资料段 ----
   await openWithLogin(
     page,
-    withProject("/response/executions/register", {
-      task: warning.taskRef.reference.entityId,
-      taskVersion: warning.taskRef.reference.versionId,
+    withProject(taskWorkspacePath, {
+      version: warning.taskRef.reference.versionId,
+      tab: "execution",
     }),
   );
   await page
@@ -324,15 +324,16 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
   const calibrationSuggestionRef = governance.calibrationRefs[0];
   expect(calibrationSuggestionRef, JSON.stringify(feedbackRead.body)).toBeTruthy();
 
-  // ---- 校准旧地址：入口定位到任务后 replace 到规范承载地址，正文由统一工作区提供 ----
+  // 任务与校准建议各自使用冻结版本。
   await openWithLogin(
     page,
-    withProject(
-      `/response/calibrations/${encodeURIComponent(calibrationSuggestionRef.reference.entityId)}`,
-      {
-        version: calibrationSuggestionRef.reference.versionId,
-      },
-    ),
+    withProject(taskWorkspacePath, {
+      version: warning.taskRef.reference.versionId,
+      tab: "calibration",
+      recordKind: "calibration-suggestion",
+      recordId: calibrationSuggestionRef.reference.entityId,
+      recordVersion: calibrationSuggestionRef.reference.versionId,
+    }),
   );
   await expect(page.locator("h1.page-title")).toBeVisible();
   await expect.poll(() => new URL(page.url()).pathname).toBe(taskWorkspacePath);

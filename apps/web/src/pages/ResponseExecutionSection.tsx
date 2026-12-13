@@ -38,7 +38,7 @@ import {
   type SourceSegmentView,
 } from "../api/operations";
 import { FieldCard, FieldRow, NextPageButton, VersionRefText } from "./assessmentResponseShared";
-import { buildResponseWorkspacePath } from "./responseShared";
+import { responseLocatedRecordPath } from "./responseShared";
 import "./assessment-response.css";
 
 export interface ResponseExecutionSectionContextV1 {
@@ -680,20 +680,11 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
     reference: KindRef["reference"],
     independent = false,
   ) =>
-    taskRef === undefined || independent
-      ? kind === "execution-record"
-        ? `response/executions/register?execution=${encodeURIComponent(reference.entityId)}&version=${encodeURIComponent(reference.versionId)}`
-        : `response/feedback/${encodeURIComponent(reference.entityId)}?version=${encodeURIComponent(reference.versionId)}`
-      : buildResponseWorkspacePath({
-          taskId: taskRef.reference.entityId,
-          version: taskRef.reference.versionId,
-          tab: kind === "execution-record" ? "execution" : "feedback",
-          record: {
-            recordKind: kind,
-            recordId: reference.entityId,
-            recordVersion: reference.versionId,
-          },
-        });
+    responseLocatedRecordPath(
+      { kind, reference },
+      taskRef === undefined || independent ? { kind: "independent" } : { kind: "task", taskRef },
+      new URLSearchParams(),
+    );
   const clearInputs = () => {
     setFeedbackArtifact(null);
     setArtifactCursor(undefined);

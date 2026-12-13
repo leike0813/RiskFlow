@@ -1,3 +1,4 @@
+import { pages } from "../app/pageAddressTable.js";
 import { randomId } from "../shared/randomId.js";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -1614,7 +1615,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
         <h1>工程规则</h1>
         <Space wrap>
           <a href={projectPath("/knowledge/rules")}>评分规则</a>
-          <a href="/materials">公共资料</a>
+          <a href={pages.F6.path + "/adoption"}>公共资料采用</a>
           <Button onClick={refresh}>刷新</Button>
           <Button
             disabled={list.state.kind !== "ready"}

@@ -10,6 +10,10 @@
 
 .technical-details > summary {
   cursor: pointer;
+  min-height: var(--control-height);
+  font-size: var(--text-md);
+  line-height: var(--text-md-lh);
+  color: var(--text);
 }
 .technical-details-row {
   display: flex;

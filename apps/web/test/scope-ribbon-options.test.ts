@@ -1,30 +1,12 @@
 /**
  * S09 范围条选项来源的稳定契约测试。
  *
- * 断言只落在可观察事实上：选项的精确引用、标识、顺序与缺项处理，以及读取组合只取当前
- * 发布集合的工序模型成员；不锁定文案、字段顺序或 HTML 结构。
+ * 断言选项来自当前精确空间内的有效工程工序，并保留精确工程工序引用。
  */
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import type {
-  EngineeringContextView,
-  GovernanceReleaseView,
-  ProcessModelNodeView,
-  SpatialScopeNodeView,
-} from "../src/api/operations.js";
-
-const { readCurrentReleaseSet, readKnowledgeRelease } = vi.hoisted(() => ({
-  readCurrentReleaseSet: vi.fn(),
-  readKnowledgeRelease: vi.fn(),
-}));
-
-vi.mock("../src/api/operations.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/api/operations.js")>();
-  return { ...actual, readCurrentReleaseSet, readKnowledgeRelease };
-});
-
-const { processNodeOptionsFrom, readProcessModelRelease, spatialScopeOptionsFrom } =
-  await import("../src/app/scopeOptions.js");
+import type { EngineeringContextView, SpatialScopeNodeView } from "../src/api/operations.js";
+import { engineeringProcessOptionsFrom, spatialScopeOptionsFrom } from "../src/app/scopeOptions.js";
 
 const scopeNode = (
   entityId: string,
@@ -43,27 +25,10 @@ const contextView = (spatialScopes: readonly SpatialScopeNodeView[]): Engineerin
   spatialScopes: [...spatialScopes],
 });
 
-const processNode = (nodeId: string, processKind: string): ProcessModelNodeView => ({
-  nodeId,
-  processKind,
-  inputs: [],
-  outputs: [],
-  equipmentRefs: [],
-  structuralComponentRefs: [],
-  stateParameters: [],
-  monitoringIndicators: [],
-  evidence: [],
-});
-
-const processModelRelease = (nodes: readonly ProcessModelNodeView[]): GovernanceReleaseView => ({
-  releaseRef: { kind: "knowledge-release", reference: { entityId: "pm", versionId: "1" } },
-  definitionRef: { kind: "process-model", reference: { entityId: "pm-def", versionId: "1" } },
-  definitionType: "process-model",
-  revisionRef: { kind: "knowledge-revision", reference: { entityId: "pm", versionId: "1" } },
-  effectiveFrom: "2026-01-01T00:00:00.000Z",
-  evidenceReferences: [],
-  body: { definitionType: "process-model", nodes: [...nodes], dependencyEdges: [] },
-});
+const scopeRef = {
+  kind: "spatial-scope" as const,
+  reference: { entityId: "scope-1", versionId: "2" },
+};
 
 describe("评估单元选项", () => {
   it("按读面顺序给出精确引用与业务名称", () => {
@@ -103,93 +68,62 @@ describe("评估单元选项", () => {
 });
 
 describe("本次工序选项", () => {
-  it("按发布正文顺序给出节点标识与工序名", () => {
-    const options = processNodeOptionsFrom(
-      processModelRelease([processNode("PN-1", "扩径准备"), processNode("PN-2", "刀盘扩径")]),
-    );
-    expect(options).toEqual([
-      { processNodeId: "PN-1", label: "扩径准备" },
-      { processNodeId: "PN-2", label: "刀盘扩径" },
+  it("只列出选中空间内有效工序及其工程精确引用", () => {
+    const view = contextView([
+      {
+        ...scopeNode("scope-1", "2", "始发段"),
+        processes: [
+          {
+            processRef: {
+              kind: "engineering-process",
+              reference: { entityId: "p1", versionId: "3" },
+            },
+            name: "扩径准备",
+            status: "active",
+          },
+          {
+            processRef: {
+              kind: "engineering-process",
+              reference: { entityId: "p2", versionId: "1" },
+            },
+            name: "已停用",
+            status: "inactive",
+          },
+        ],
+      },
+      {
+        ...scopeNode("scope-2", "1", "接收段"),
+        processes: [
+          {
+            processRef: {
+              kind: "engineering-process",
+              reference: { entityId: "p3", versionId: "4" },
+            },
+            name: "另一区段工序",
+            status: "active",
+          },
+        ],
+      },
     ]);
-  });
-
-  it("工序名缺项回落节点标识，空标识与重复节点不进入选项", () => {
-    const options = processNodeOptionsFrom(
-      processModelRelease([
-        processNode("PN-1", ""),
-        processNode("PN-1", "重复节点"),
-        processNode("  ", "缺节点标识"),
-      ]),
-    );
-    expect(options).toEqual([{ processNodeId: "PN-1", label: "PN-1" }]);
-  });
-
-  it("没有工序模型发布正文或正文类型不符时不给选项", () => {
-    expect(processNodeOptionsFrom(null)).toEqual([]);
-    const other: GovernanceReleaseView = {
-      releaseRef: { kind: "knowledge-release", reference: { entityId: "rm", versionId: "1" } },
-      definitionRef: { kind: "risk-mechanism", reference: { entityId: "rm-def", versionId: "1" } },
-      definitionType: "risk-mechanism",
-      revisionRef: { kind: "knowledge-revision", reference: { entityId: "rm", versionId: "1" } },
-      effectiveFrom: "2026-01-01T00:00:00.000Z",
-      evidenceReferences: [],
-      body: {
-        definitionType: "risk-mechanism",
-        processModelReleaseRef: {
-          kind: "knowledge-release",
-          reference: { entityId: "pm", versionId: "1" },
+    expect(engineeringProcessOptionsFrom(view, scopeRef)).toEqual([
+      {
+        engineeringProcessRef: {
+          kind: "engineering-process",
+          reference: { entityId: "p1", versionId: "3" },
         },
-        mechanisms: [],
-      },
-    };
-    expect(processNodeOptionsFrom(other)).toEqual([]);
-  });
-});
-
-describe("工序模型读取组合", () => {
-  it("只取当前发布集合的工序模型成员", async () => {
-    const release = processModelRelease([processNode("PN-1", "扩径准备")]);
-    readCurrentReleaseSet.mockResolvedValue([
-      {
-        definitionType: "risk-mechanism",
-        releaseRef: { kind: "knowledge-release", reference: { entityId: "rm", versionId: "1" } },
-      },
-      {
-        definitionType: "process-model",
-        releaseRef: { kind: "knowledge-release", reference: { entityId: "pm", versionId: "1" } },
+        label: "扩径准备",
       },
     ]);
-    readKnowledgeRelease.mockResolvedValue(release);
-
-    await expect(readProcessModelRelease("project-1", new AbortController().signal)).resolves.toBe(
-      release,
-    );
-    expect(readKnowledgeRelease).toHaveBeenCalledTimes(1);
-    expect(readKnowledgeRelease.mock.calls[0]?.[1]).toEqual({
-      kind: "knowledge-release",
-      reference: { entityId: "pm", versionId: "1" },
-    });
   });
 
-  it("集合里没有工序模型成员时不读发布正文，也不回落其它版本", async () => {
-    readCurrentReleaseSet.mockResolvedValue([
-      {
-        definitionType: "risk-mechanism",
-        releaseRef: { kind: "knowledge-release", reference: { entityId: "rm", versionId: "1" } },
-      },
-    ]);
-    readKnowledgeRelease.mockClear();
-
-    await expect(
-      readProcessModelRelease("project-1", new AbortController().signal),
-    ).resolves.toBeNull();
-    expect(readKnowledgeRelease).not.toHaveBeenCalled();
-  });
-
-  it("读取失败向上抛，不被当成没有工序", async () => {
-    readCurrentReleaseSet.mockRejectedValue(new Error("read failed"));
-    await expect(
-      readProcessModelRelease("project-1", new AbortController().signal),
-    ).rejects.toThrow("read failed");
+  it("未选择或无法精确匹配的空间不提供工序", () => {
+    const view = contextView([scopeNode("scope-1", "2", "始发段")]);
+    expect(engineeringProcessOptionsFrom(view, null)).toEqual([]);
+    expect(
+      engineeringProcessOptionsFrom(view, {
+        ...scopeRef,
+        reference: { ...scopeRef.reference, versionId: "stale" },
+      }),
+    ).toEqual([]);
   });
 });

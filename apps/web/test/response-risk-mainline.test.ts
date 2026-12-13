@@ -180,3 +180,27 @@ describe("措施状态与最新风险等级各取自己的来源", () => {
     expect(RESPONSE_MEASURE_STATUS_FIELD_LABEL).not.toBe(RESPONSE_LATEST_RISK_LEVEL_LABEL);
   });
 });
+
+it("同一风险在同一空间的不同工序分别呈现处置主线", () => {
+  const task = taskItem({
+    entityId: "a",
+    versionId: "v1",
+    status: "open",
+    warningCount: 1,
+    risk: { entityId: "risk", versionId: "v1" },
+  });
+  const entries = ["A", "B"].map((id) => ({
+    ...task,
+    unit: {
+      businessSpatialScopeRef: {
+        kind: "spatial-scope" as const,
+        reference: task.spatialScopeRef.reference,
+      },
+      engineeringProcessRef: {
+        kind: "engineering-process" as const,
+        reference: { entityId: id, versionId: "1" },
+      },
+    },
+  }));
+  expect(groupResponseTasksByRisk(entries)).toHaveLength(2);
+});

@@ -169,6 +169,11 @@ export const createDeploymentHumanDecisionFeedbackV1 = (options) => {
   }
   const adapter = createPostgresHumanDecisionFeedbackAdapter({
     approval: requiredMethod(options.approval, "approval", "decide"),
+    recommendationForCandidate: requiredMethod(
+      options.recommendationForCandidate,
+      "recommendationForCandidate",
+      "readFormalRecommendationForCandidate",
+    ),
     db: required(foundation.runtime?.db, "foundation.runtime.db"),
     transactionUnit: requiredMethod(
       foundation.transactionUnit,

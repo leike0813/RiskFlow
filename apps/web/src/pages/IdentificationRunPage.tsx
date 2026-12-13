@@ -1,3 +1,4 @@
+import { pages } from "../app/pageAddressTable.js";
 import { clientError } from "../api/client";
 import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -11,6 +12,7 @@ import { TechnicalDetails } from "../components/TechnicalDetails";
 import { AGENT_TASK_TYPE_LABELS } from "../agent/agentShared";
 import { RuleFactRunContinuation } from "../agent/AgentTaskContent";
 import { usePageQuery, useProjectPath } from "../api/engineering";
+import { IdentificationCandidateCorrection } from "./identification/IdentificationCandidateCorrection";
 import {
   readIdentificationRun,
   type IdentificationRunDetailView,
@@ -236,6 +238,17 @@ export default function IdentificationRunPage() {
           )}
         </header>
         <SectionTabs items={identificationTabs} />
+        {readyDetail?.processWorkItem && (
+          <p>
+            {readyDetail.processWorkItem.engineeringProcessName} ·{" "}
+            {
+              ({ bound: "已绑定", unbound: "工序未绑定", "pending-review": "工序待复核" } as const)[
+                readyDetail.processWorkItem.bindingStatus
+              ]
+            }{" "}
+            · 未绑定段落 {readyDetail.processWorkItem.unboundSegmentCount}
+          </p>
+        )}
 
         <PageStateView
           state={state}
@@ -266,11 +279,46 @@ export default function IdentificationRunPage() {
             const waitingWorkItems = new Set(
               detail.waitingRef?.workItemRefs?.map(({ reference }) => reference.versionId),
             );
+            const waitingAgentRef =
+              detail.waitingRef?.kind === "agent-task" ? detail.waitingRef.ref : undefined;
+            const waitingAgentTask =
+              waitingAgentRef === undefined
+                ? undefined
+                : detail.agentTaskRefs.find(
+                    ({ agentTaskRef }) =>
+                      agentTaskRef.reference.entityId === waitingAgentRef.reference.entityId &&
+                      agentTaskRef.reference.versionId === waitingAgentRef.reference.versionId,
+                  );
             return (
               <>
+                {detail.retrievalResultRefs?.map(({ reference }, index) => (
+                  <Link
+                    key={reference.entityId + "@" + reference.versionId}
+                    to={projectPath(
+                      pages.S3.path +
+                        pages.S3.children[1].suffix +
+                        "?" +
+                        new URLSearchParams({
+                          result: reference.entityId,
+                          version: reference.versionId,
+                        }),
+                    )}
+                  >
+                    查看检索结果 {index + 1}
+                  </Link>
+                ))}
                 {detail.waitingRef !== undefined && (
                   <Card title="当前等待">
                     <div className="idrun-waiting">{waitingDescription(detail.waitingRef)}</div>
+                    {waitingAgentTask === undefined ? null : (
+                      <Link
+                        to={projectPath(
+                          `/agent/tasks/${encodeURIComponent(waitingAgentTask.agentTaskRef.reference.entityId)}?taskVersion=${encodeURIComponent(waitingAgentTask.agentTaskRef.reference.versionId)}`,
+                        )}
+                      >
+                        查看并回应此任务
+                      </Link>
+                    )}
                     {waitingWorkItems.size > 0 && (
                       <p>
                         待核查工序：
@@ -285,7 +333,7 @@ export default function IdentificationRunPage() {
                     {detail.waitingRef.kind === "approval" && detail.waitingRef.ref && (
                       <Link
                         to={projectPath(
-                          `/review-audit/tasks/${encodeURIComponent(detail.waitingRef.ref.reference.entityId)}?version=${encodeURIComponent(detail.waitingRef.ref.reference.versionId)}`,
+                          `${pages.F1.path}/${encodeURIComponent(detail.waitingRef.ref.reference.entityId)}?version=${encodeURIComponent(detail.waitingRef.ref.reference.versionId)}`,
                         )}
                       >
                         查看审批
@@ -316,6 +364,16 @@ export default function IdentificationRunPage() {
                     onContinued={retry}
                   />
                 ) : null}
+
+                {detail.pendingReviewGroupRefs.length === 0 ||
+                detail.processWorkItem?.unit === undefined ? null : (
+                  <IdentificationCandidateCorrection
+                    runRef={detail.runRef}
+                    unit={detail.processWorkItem.unit}
+                    pendingReviewGroupRefs={detail.pendingReviewGroupRefs}
+                    onCorrected={retry}
+                  />
+                )}
 
                 <Card title="阶段推进">
                   <div className="idrun-stage">
@@ -423,11 +481,7 @@ export default function IdentificationRunPage() {
                   )}
                 </Card>
 
-                <Card
-                  simpleDisclosure
-                  disclosureRequired={detail.waitingRef?.kind === "approval"}
-                  title="相关任务"
-                >
+                <Card title="相关任务">
                   {detail.agentTaskRefs.length === 0 &&
                   detail.approvalSubmissionRefs.length === 0 ? (
                     <div className="idrun-dim">该识别任务未登记相关任务</div>
@@ -447,7 +501,7 @@ export default function IdentificationRunPage() {
                           <span>识别验收</span>
                           <Link
                             to={projectPath(
-                              `/review-audit/tasks/${encodeURIComponent(
+                              `${pages.F1.path}/${encodeURIComponent(
                                 ref.reference.entityId,
                               )}?version=${encodeURIComponent(ref.reference.versionId)}`,
                             )}
@@ -460,7 +514,7 @@ export default function IdentificationRunPage() {
                   )}
                   {detail.approvalSubmissionRefs.length > 0 && (
                     <div className="idrun-ref-more">
-                      <Link to={projectPath("/review-audit")}>前往决定队列</Link>
+                      <Link to={projectPath(pages.F1.path)}>前往决定队列</Link>
                     </div>
                   )}
                   <TechnicalDetails

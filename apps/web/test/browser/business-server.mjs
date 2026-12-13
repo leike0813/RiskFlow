@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import { chromium } from "@playwright/test";
 
+import { createPostgresQualityProjectionAdapter } from "../../../../packages/adapters/dist/quality/index.js";
 import { buildApi } from "../../../../apps/api/dist/index.js";
 import {
   bootstrapInitialSystemAdministrator,
@@ -30,6 +31,7 @@ import { createContentAddressedArtifactStore } from "../../../../packages/adapte
 import {
   createDeploymentAuthorizedArtifactStoreV1,
   createDeploymentAuthorizationScopeV1,
+  createDeploymentIdentificationAuthorizationV1,
   createDeploymentDocumentWorkspaceV1,
   createDeploymentToolObservationReaderV1,
 } from "../../../../scripts/deployment/start.mjs";
@@ -42,7 +44,10 @@ import {
   createDeploymentIdentificationRuleFactSourcesV1,
 } from "../../../../scripts/deployment/composition/project-rules.mjs";
 import { createRuleFactReviewAdapterV1 } from "../../../../packages/adapters/dist/project-rules/index.js";
-import { createPostgresEngineeringDataCatalogAdapter } from "../../../../packages/adapters/dist/engineering-data/catalog/index.js";
+import {
+  createEngineeringResultReader,
+  createPostgresEngineeringDataCatalogAdapter,
+} from "../../../../packages/adapters/dist/engineering-data/catalog/index.js";
 import {
   createAssessmentEntryContextReadPort,
   createPostgresEngineeringContextSourceRegistry,
@@ -81,6 +86,7 @@ import {
 import { createPostgresAssessmentConfigurationAdapter } from "../../../../packages/adapters/dist/assessment-config/index.js";
 import { createPostgresScoringRulesAdapter } from "../../../../packages/adapters/dist/scoring-rules/index.js";
 import { createAssessmentGraphComposition } from "../../../../apps/worker/dist/assessment/index.js";
+import { createIdentificationGraphComposition } from "../../../../apps/worker/dist/identification/graph/index.js";
 import { createRiskFlowGraphComposition } from "../../../../apps/worker/dist/risk-flow/index.js";
 import { createPostgresDataCleaningComposition } from "../../../../apps/worker/dist/engineering-data/cleaning/index.js";
 import { createAgentRuntimeRunner } from "../../../../apps/worker/dist/agent-runtime/index.js";
@@ -215,16 +221,14 @@ import {
   WorkflowGraphResultRowV1Schema,
 } from "../../../../packages/core/dist/workflow/index.js";
 import { createRiskDashboardReadService } from "../../../../packages/core/dist/risk-dashboard/index.js";
-import {
-  createReviewTodoReadService,
-  createSearchReadService,
-} from "../../../../packages/core/dist/search-dock/index.js";
+import { createSearchReadService } from "../../../../packages/core/dist/search-dock/index.js";
 import { StandardizedRiskRecordEnvelopeSchema } from "../../../../packages/contracts/dist/records/index.js";
 import {
   IdentificationInputSnapshotV1Schema,
   IdentificationInputSnapshotV2Schema,
 } from "../../../../packages/contracts/dist/workflows/index.js";
 
+import { warningResponseFor } from "../../../../scripts/deployment/composition/api-ports.mjs";
 import { startLoopbackTlsTermination } from "./server.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -570,44 +574,21 @@ const DEMO_IDENTIFICATION_VALIDATION_POLICY = IdentificationKnowledgeValidationP
 );
 
 /**
- * 评估执行（写）路径的部署注入接缝在本装配中不提供。
- *
- * C34 只读分支不消费这些接缝；一旦误被调用立即失败，而不是返回空集合或默认策略冒充
- * 「评估依据已就绪」——后者会把未执行伪装成已评估。
- */
-const unwiredWritePathSeam = (label) => () => {
-  throw new Error(`评估执行路径接缝未在演示装配中注入：${label}`);
-};
-
-/**
- * 未启用的版本化配置接缝：返回抛错的 Proxy，任何属性读取都立即失败。
- *
- * 与「返回 undefined / 空对象」的区别是——空配置会让下游安静地按「没有策略」运行，
- * 把未编制成功伪装成已配置。这里宁可炸也不静默降级。
- */
-// 刻意保留：任何未编制成功的能力一旦被读取就抛错，不静默降级。
-const unwiredConfigSeam = (label) =>
-  new Proxy(
-    {},
-    {
-      get(_target, property) {
-        throw new Error(`版本化配置接缝未在演示装配中登记：${label}.${String(property)}`);
-      },
-      has() {
-        throw new Error(`版本化配置接缝未在演示装配中登记：${label}`);
-      },
-    },
-  );
-// 本装配不消费该接缝；显式标注避免被误当成已接线能力。
-void unwiredConfigSeam;
-
-/**
  * 本装配真实注册进各 C08 注册表的任务定义（合成样本、待甲方复核）。
  *
  * 三个 C08 组合根各自持有一个注册表，运维面的模型版本读要跨表列任务类型，因此这里
  * 收集的是同一批定义对象本身——不是另抄一份元数据。少登记的定义就少列一行，不会补。
  */
 const registeredAgentTaskDefinitions = [];
+
+export function unitParams(server) {
+  const key = ({ reference }) => `${reference.entityId}@${reference.versionId}`;
+  return {
+    project: server.projectId,
+    scopeRef: key(server.unit.businessSpatialScopeRef),
+    processRef: key(server.unit.engineeringProcessRef),
+  };
+}
 
 /**
  * 启动真实服务：PostgreSQL + 生产迁移 + C04/C03/C06 组合 + C32 四条只读端口 + demo 生产构建。
@@ -624,6 +605,7 @@ export const startBusinessBrowserServer = async ({
   searchDockAcceptance = false,
   // 范围切换验收需要两个不同的评估单元；默认启动只登记一个区段业务修订。
   secondUnitAcceptance = false,
+  pageMigration = false,
 } = {}) => {
   if (!existsSync(WEB_DIST)) throw new Error(`apps/web production build is missing: ${WEB_DIST}`);
   if (!existsSync(MIGRATION_ROOT)) {
@@ -1013,7 +995,7 @@ export const startBusinessBrowserServer = async ({
       throw new Error("demo fixture project revision failed");
     }
     const projectRevisionRef = projectRevision.result.revision.projectRevisionRef;
-    const baseAuth = await operatorAuth("demo-browser-base", "engineering-data.context-read");
+    const baseAuth = await operatorAuth("demo-browser-base", "engineering-data.source-catalog");
     const spatialScopeRef = baseAuth.spatialScopeRefs[0];
 
     /**
@@ -1061,7 +1043,11 @@ export const startBusinessBrowserServer = async ({
           invocationId: request.invocationId,
           projectId: request.projectId,
           branch: request.branch,
-          requestedSpatialScopeRefs: [...(request.requestedSpatialScopeRefs ?? [spatialScopeRef])],
+          // C11 的工序修订与 C06 的访问修订独立，同一空间按访问身份签发。
+          requestedSpatialScopeRefs: (request.requestedSpatialScopeRefs ?? [spatialScopeRef]).map(
+            (ref) =>
+              ref.reference.entityId === spatialScopeRef.reference.entityId ? spatialScopeRef : ref,
+          ),
           requestedSourceVersionRefs: [
             ...(request.requestedSourceVersionRefs ?? downstreamSourceVersionRefs),
           ],
@@ -1222,7 +1208,7 @@ export const startBusinessBrowserServer = async ({
         );
       }
     }
-    const registerApplicabilitySnapshot = async (commandId) => {
+    const registerApplicabilitySnapshot = async (commandId, scope = businessSpatialScopeRef) => {
       const snapshot = await registry.createApplicabilitySnapshot({
         commandId,
         idempotencyKey: commandId,
@@ -1231,7 +1217,7 @@ export const startBusinessBrowserServer = async ({
         issuedAt: NOW,
         authorization: await writeAuth(commandId),
         projectRevisionRef,
-        spatialScopeRef: businessSpatialScopeRef,
+        spatialScopeRef: scope,
         formedAt: NOW,
       });
       if (snapshot.kind !== "succeeded" || snapshot.result.kind !== "applicability-snapshot")
@@ -2354,6 +2340,7 @@ export const startBusinessBrowserServer = async ({
           },
         ],
       },
+      pageMigration ? new Date().toISOString() : NOW,
     );
     const mechanismBody = {
       schemaVersion: "1",
@@ -2806,8 +2793,7 @@ export const startBusinessBrowserServer = async ({
       waitingRunVersionId,
       issuedAt: "2030-06-01T09:05:00.000Z",
     });
-    // 过期语义：同一目标实体先请求 v1（保持 pending），再从另一等待运行请求更晚的 v2 →
-    // v1 不被取代但目标版本已过期（stale），v2 为可决定的现行版本。
+    // 同一目标的新提交取代旧版本，只有 v2 留在待决定队列，v1 保留历史详情。
     const staleTargetEntityId = `identification-group:${PROJECT_ID}:stale-target`;
     const staleTaskRefV1 = await submitApproval("stale-v1", {
       targetEntityId: staleTargetEntityId,
@@ -3042,13 +3028,32 @@ export const startBusinessBrowserServer = async ({
     const acceptedGroupRef = groupRefFor(completedRunId, "group-accepted");
     const reviewedGroupRef = groupRefFor(completedRunId, "group-reviewed");
     const rejectedGroupRef = groupRefFor(completedRunId, "group-rejected");
-    const completedReviewTaskRef = {
-      kind: "review-task",
-      reference: versionRef(`review-task:${completedRunId}:group-reviewed`),
-      reviewType: "identification-group",
+    const completedSubmission = await submitApproval("completed-reviewed", {
+      targetEntityId: reviewedGroupRef.reference.entityId,
+      targetVersionId: reviewedGroupRef.reference.versionId,
+      waitingRunEntityId: completedRunId,
+      waitingRunVersionId: completedRunVersionId,
+      issuedAt: completedValidAt,
+    });
+    const approvalId = "demo-completed-approval";
+    const manager = await authorize(
+      viewerSession.sessionToken,
+      approvalId,
+      "risk-identification.approve-acceptance",
+    );
+    const approved = await approval.decide({
+      projectId: PROJECT_ID,
+      commandId: approvalId,
+      idempotencyKey: approvalId,
+      actorId: manager.actorId,
+      authorizationContextRef: manager.authorizationContextRef,
+      issuedAt: completedValidAt,
+      approvalSubmissionRef: completedSubmission,
       targetRef: reviewedGroupRef,
-      waitingRunRef: completedRunRef,
-    };
+      decision: { reviewType: "identification-group", kind: "approve-unchanged" },
+    });
+    if (approved.kind !== "succeeded") throw new Error("识别审批夹具决定失败 " + approved.code);
+    const approvalDecisionRef = approved.value.decision.approvalDecisionRef;
     const recordAutoRef = kindRef(
       "standardized-risk-record",
       `risk-record:${completedRunId}:record-auto`,
@@ -3063,11 +3068,6 @@ export const startBusinessBrowserServer = async ({
       "route-decision",
       `route-decision:${completedRunId}:group-accepted`,
       sha("route-decision-completed"),
-    );
-    const reviewDecisionRef = kindRef(
-      "review-decision",
-      `review-decision:${completedRunId}:group-reviewed`,
-      sha("review-decision-completed"),
     );
     const routeSetRef = kindRef(
       "acceptance-route-set",
@@ -3175,7 +3175,7 @@ export const startBusinessBrowserServer = async ({
             `validated-candidate-set:${completedRunId}:PN-EXPAND-02`,
             sha("validated-completed"),
           ),
-          reviewTaskRefs: [completedReviewTaskRef],
+          reviewTaskRefs: [],
         },
       },
       {
@@ -3183,7 +3183,7 @@ export const startBusinessBrowserServer = async ({
         body: {
           stage: "I7",
           acceptanceRouteSetRef: routeSetRef,
-          reviewTaskRefs: [completedReviewTaskRef],
+          approvalSubmissionRefs: [completedSubmission],
         },
       },
     ];
@@ -3244,7 +3244,7 @@ export const startBusinessBrowserServer = async ({
           groupVersionId: reviewedGroupRef.reference.versionId,
           groupRef: reviewedGroupRef,
           compositeConfidence: confidenceFixture(0.5),
-          reviewTaskRef: completedReviewTaskRef,
+          approvalSubmissionRef: completedSubmission,
           waitingRunRef: completedRunRef,
           validationSnapshotRef: kindRef(
             "validation-snapshot",
@@ -3475,7 +3475,7 @@ export const startBusinessBrowserServer = async ({
     // 第二条记录的人工验收路线 + 证据跨共享/受限两资料（A 段 2 可读、B 段 1 仅脱敏定位）。
     await insertRecord("record-review", {
       recordRef: recordReviewRef,
-      decisionRef: { reviewDecisionRef },
+      decisionRef: { approvalDecisionRef },
       groupId: "group-reviewed",
       groupRef: reviewedGroupRef,
       processNodeId: "PN-EXPAND-03",
@@ -3661,7 +3661,14 @@ export const startBusinessBrowserServer = async ({
     // 先建不带导出的读投影只为取得 `resultRead`，再建注入导出服务的最终投影。
     // 两个投影共享同一个 `db`、同一个 `registrationStore` 与同一套工件，没有第二份事实。
     const authorizeResource = createRegisteredResourceAuthorizerV1(access);
-    const projectionReader = createPostgresWorkflowProjection({
+    const projectionStores = {
+      engineeringResults: createEngineeringResultReader({
+        access,
+        resolvers: {
+          resolveReadQuery: registry.resolveReadQuery.bind(registry),
+          resolveSnapshotQuery: monitoringStore.resolveSnapshotQuery.bind(monitoringStore),
+        },
+      }),
       db: appRuntime.db,
       registrationStore: workflow.registrationStore,
       bodies: workflow.bodies,
@@ -3671,7 +3678,8 @@ export const startBusinessBrowserServer = async ({
         db: appRuntime.db,
         authorization: access,
       }),
-    });
+    };
+    const projectionReader = createPostgresWorkflowProjection(projectionStores);
     const reportExport = createPostgresReportExport({
       db: appRuntime.db,
       transactionUnit,
@@ -3684,16 +3692,7 @@ export const startBusinessBrowserServer = async ({
       exportPolicies: [DEMO_REPORT_EXPORT_POLICY],
     });
     const projection = createPostgresWorkflowProjection({
-      db: appRuntime.db,
-      registrationStore: workflow.registrationStore,
-      bodies: workflow.bodies,
-      authorizeResource,
-      authorization: access,
-      // 真实 C22 窄读：投影的追溯链/关联图/总览在补证据定位时经它复验授权并对账范围摘要。
-      riskRecordTrace: createPostgresRiskRecordTraceReader({
-        db: appRuntime.db,
-        authorization: access,
-      }),
+      ...projectionStores,
       reportExport: { exportReport: reportExport.exportReport },
     });
 
@@ -4062,6 +4061,7 @@ export const startBusinessBrowserServer = async ({
       authorize: (request) => authorizeDownstream(request),
     });
     const knowledgeGovernance = new PostgresKnowledgeGovernanceAdapter({
+      systemAdministration: access,
       db: appRuntime.db,
       transactionUnit,
       access,
@@ -4296,6 +4296,11 @@ export const startBusinessBrowserServer = async ({
     });
 
     const assessmentEngine = createPostgresRiskAssessmentEngine({
+      approval,
+      scoringTasks: scoringAgentTasksRef.current,
+      runStart: {
+        startRun: (command) => riskFlowComposition.runtime.workflowPort.startRun(command),
+      },
       db: appRuntime.db,
       transactionUnit,
       access,
@@ -4574,6 +4579,9 @@ export const startBusinessBrowserServer = async ({
           authorization,
           payload: {
             definitionType,
+            ...(definitionType === "process-model"
+              ? { baseReleaseRef: processModelReleaseRef }
+              : {}),
             candidateArtifactRef,
             evidenceReferences: [knowledgeEvidence],
           },
@@ -4980,39 +4988,42 @@ export const startBusinessBrowserServer = async ({
         ].map((ref) => [ref.reference.entityId, ref]),
       ).values(),
     ];
-    const preparationAuthorization = await operatorAuth(
+    const freezeAssessment = async (commandId, snapshot, unit) => {
+      const authorization = await operatorAuth(
+        commandId,
+        "engineering-data.assessment-preparation",
+        preparationSourceRefs,
+      );
+      const frozen = await registry.freeze({
+        commandId,
+        idempotencyKey: commandId,
+        projectId: PROJECT_ID,
+        actorId: authorization.actorId,
+        issuedAt: unit ? new Date().toISOString() : NOW,
+        authorization,
+        kind: "assessment-preparation",
+        ...(unit && { unit }),
+        payload: {
+          riskInput: { kind: "standardized-risk-record", reference: recordAutoRef.reference },
+          projectRevisionRef: { kind: "project-revision", reference: projectRevisionRef.reference },
+          spatialScopeRef: unit?.businessSpatialScopeRef ?? spatialScopeRef,
+          applicabilityMetadataSnapshotRef: snapshot,
+          entryMode: "assess",
+          triggerReasonCode: "demo-browser-preparation",
+          monitoringSnapshotRefs: [
+            settlementMonitoringSnapshotRef,
+            slurryPressureMonitoringSnapshotRef,
+          ],
+        },
+      });
+      if (frozen.kind !== "succeeded" || frozen.result.kind !== "assessment-preparation")
+        throw new Error(`C11 评估准备冻结失败: ${JSON.stringify(frozen).slice(0, 600)}`);
+      return frozen.result.assessmentPreparationSnapshotRef;
+    };
+    const preparationSnapshotRef = await freezeAssessment(
       preparationCommandId,
-      "engineering-data.assessment-preparation",
-      preparationSourceRefs,
+      applicabilitySnapshotRef,
     );
-    const preparationFrozen = await registry.freeze({
-      commandId: preparationCommandId,
-      idempotencyKey: preparationCommandId,
-      projectId: PROJECT_ID,
-      actorId: preparationAuthorization.actorId,
-      issuedAt: NOW,
-      authorization: preparationAuthorization,
-      kind: "assessment-preparation",
-      payload: {
-        riskInput: { kind: "standardized-risk-record", reference: recordAutoRef.reference },
-        projectRevisionRef: { kind: "project-revision", reference: projectRevisionRef.reference },
-        spatialScopeRef,
-        applicabilityMetadataSnapshotRef: applicabilitySnapshotRef,
-        entryMode: "assess",
-        triggerReasonCode: "demo-browser-preparation",
-        monitoringSnapshotRefs: [
-          settlementMonitoringSnapshotRef,
-          slurryPressureMonitoringSnapshotRef,
-        ],
-      },
-    });
-    if (
-      preparationFrozen.kind !== "succeeded" ||
-      preparationFrozen.result.kind !== "assessment-preparation"
-    ) {
-      throw new Error(`C11 评估准备冻结失败: ${JSON.stringify(preparationFrozen).slice(0, 600)}`);
-    }
-    const preparationSnapshotRef = preparationFrozen.result.assessmentPreparationSnapshotRef;
 
     // C19 组装适用规则集：消费准备快照投影与已发布配置，产出待发布的规则集修订。
     const assemblyCommandId = `${PROJECT_ID}:c19-assembly`;
@@ -5546,7 +5557,123 @@ export const startBusinessBrowserServer = async ({
     const ch9RecommendationRisk = searchDockAcceptance
       ? await registerExternalRiskEvent("ch9-acknowledged")
       : undefined;
+    // 合成样本，待甲方复核。新增工序使空间产生新修订，历史记录继续指向原版本。
+    let unit;
+    if (pageMigration) {
+      const issuedAt = new Date().toISOString();
+      const govern = async (commandId, action) => {
+        const result = await knowledgeGovernance.governSystem({
+          sessionToken: adminSession.sessionToken,
+          command: {
+            schemaVersion: "1",
+            scope: "system",
+            commandId,
+            idempotencyKey: commandId,
+            issuedAt,
+            action,
+          },
+        });
+        if (result.kind !== "succeeded") throw new Error(commandId + JSON.stringify(result.error));
+        return result.result;
+      };
+      const revision = await govern("demo-kind-submit", {
+        kind: "submit-revision",
+        definitionType: "engineering-process-kind",
+        subjectKey: "变径空间扩挖",
+        candidateArtifactRef: convertibleMetadataRef,
+        evidenceReferences: [sampleEvidence],
+      });
+      const published = await govern("demo-kind-publish", {
+        kind: "publish-approved-release",
+        revisionRef: revision.knowledgeRevisionRef,
+        effectiveFrom: issuedAt,
+        reason: "合成样本，待甲方复核",
+      });
+      const maintain = async (kind, payload, target) => {
+        const commandId = "demo-" + kind;
+        const authorization = await operatorAuth(
+          commandId,
+          "engineering-data." + kind,
+          payload.sourceVersionRef ? [payload.sourceVersionRef] : [],
+        );
+        const result = await registry.unitMaintenance({
+          kind,
+          commandId,
+          idempotencyKey: commandId,
+          projectId: PROJECT_ID,
+          actorId: authorization.actorId,
+          issuedAt: NOW,
+          authorization,
+          payload,
+          ...(target ? { unit: target } : {}),
+        });
+        if (result.kind !== "succeeded") throw new Error(commandId + JSON.stringify(result.error));
+        return result.result;
+      };
+      const saved = await maintain("maintain-process", {
+        operation: "save",
+        businessSpatialScopeRef,
+        position: 0,
+        missingMaterials: [],
+        reason: "合成样本，待甲方复核",
+        definition: {
+          name: "试验区段扩挖",
+          kindRef: published.knowledgeReleaseRef.reference,
+          ownership: "spatial",
+          status: "active",
+          effectivePeriod: { validFrom: issuedAt },
+        },
+      });
+      unit = {
+        businessSpatialScopeRef: saved.businessSpatialScopeRef,
+        engineeringProcessRef: saved.processRef,
+      };
+      const create = { operation: "create", reason: "合成样本，待甲方复核" };
+      const approvedModel = await publishApprovedRelease(
+        await submitIdentificationPackage("process-model", {
+          ...packageHeader,
+          definitionType: "process-model",
+          nodes: ["扩径准备", "变径空间扩挖", "刀盘扩径", "盾体扩径", "缩径转换"].map(
+            (kind, index) => ({
+              ...processNode("PN-EXPAND-0" + (index + 1), kind, ["准备"], ["完成"]),
+              evidence: [knowledgeEvidence],
+            }),
+          ),
+          dependencyEdges: [1, 2, 3, 4].map((n) => ({
+            edgeId: "step-" + n,
+            fromNodeId: "PN-EXPAND-0" + n,
+            toNodeId: "PN-EXPAND-0" + (n + 1),
+            relationType: "受力依赖关系",
+            evidence: [knowledgeEvidence],
+          })),
+        }),
+      );
+      await maintain("bind-process", {
+        ...create,
+        processRef: saved.processRef,
+        processModelReleaseRef: {
+          kind: "process-model-release",
+          reference: approvedModel.reference,
+        },
+        nodeId: "PN-EXPAND-02",
+      });
+      await maintain("bind-segment", { ...create, ...retainedSourceSegments[0] }, unit);
+      await maintain(
+        "bind-monitoring-series",
+        {
+          ...create,
+          monitoringSeriesRef: kindRef(
+            "monitoring-series",
+            seriesRef.reference.entityId,
+            settlementSeries.seriesVersionId,
+          ),
+        },
+        unit,
+      );
+    }
+
     const recommendation = createPostgresRecommendationAdapter({
+      approval,
       db: appRuntime.db,
       transactionUnit,
       access,
@@ -5570,7 +5697,7 @@ export const startBusinessBrowserServer = async ({
       policies: createRecommendationPolicies({
         projectId: PROJECT_ID,
         // 现场上下文必须与候选集合落在同一空间修订上，否则正式建议关闭失败。
-        spatialScopeRef,
+        spatialScopeRef: unit?.businessSpatialScopeRef ?? spatialScopeRef,
         // 生成策略按已入库的风险记录绑定风险事件分类；演示只登记自动路线那条。
         bindings: [
           {
@@ -5730,6 +5857,7 @@ export const startBusinessBrowserServer = async ({
       authorizeDownstream,
     });
     const responseLifecycle = createPostgresResponseLifecycleAdapter({
+      approval,
       db: appRuntime.db,
       transactionUnit,
       access,
@@ -5737,13 +5865,14 @@ export const startBusinessBrowserServer = async ({
       forecastExecutors,
     });
     const calibration = createPostgresCalibrationAdapter({
+      approval,
       db: appRuntime.db,
       transactionUnit,
       access,
       deviationFacts: responseLifecycle,
       inputSnapshots: assessmentEngine,
       basis: scoringRules,
-      artifactStore,
+      artifactStore: createDeploymentAuthorizedArtifactStoreV1({ store: artifactStore, access }),
       // C29 只消费 C07 的审批批准证明，不声明完整复核端口；治理只消费 C16
       // `submit-revision`，不触达发布、停用或回滚。三者都是本装配已有的真实适配器。
       agentResults: recommendationAgentTasks,
@@ -5752,6 +5881,8 @@ export const startBusinessBrowserServer = async ({
       authorizeDownstream,
     });
     const humanDecisionFeedback = createPostgresHumanDecisionFeedbackAdapter({
+      approval,
+      recommendationForCandidate: recommendation,
       db: appRuntime.db,
       transactionUnit,
       access,
@@ -5876,16 +6007,42 @@ export const startBusinessBrowserServer = async ({
       // 同一真实 C06 access：图按用途另签下游上下文（C11 冻结等），不复用运行上下文。
       authorizeDownstream,
     });
-    // 组合根构建成功即证明十八项依赖齐备；运行控制端口保持未接线。
-
-    /**
-     * 风险流程父图组合根（design D-11/D-08）：评估子运行面用上面刚建的评估组合根运行时，
-     * 人工采纳证明用真实 C41，重试预算只按冻结 `retryPolicyRef` 解析。
-     *
-     * 识别子运行面由 C24 自己的组合根提供（design D-02），本装配不代建；它以抛错标记
-     * 注入——父图一旦路由到识别子运行就立即失败，而不是拿一个不存在的子运行面跑出一段
-     * 无法追溯的父运行状态。
-     */
+    // 合成样本，待甲方复核。此工程未发布识别策略集。真实 C24 在 I1 登记
+    // knowledge-preparation 等待并保存检查点，不执行依赖该策略的检索与生成。
+    const identificationAuth = createDeploymentIdentificationAuthorizationV1({
+      access,
+      authorizationScope: { authorizeCurrent: authorizeDownstream, authorizeDownstream },
+    }).identificationGraph;
+    const unavailable = () => {
+      throw new Error("此验收工程尚未发布识别策略集");
+    };
+    const identification = createIdentificationGraphComposition({
+      db: appRuntime.db,
+      transactionUnit,
+      artifactStore,
+      checkpointer,
+      authorization: access,
+      runtimeAuthorization: identificationAuth.runtime,
+      authorizeDownstream,
+      issueReadContext: identificationAuth.issueReadContext,
+      policyProvider: { resolveExact: async () => undefined },
+      agentTasks: cleaning.agentTaskAdapter,
+      agentTaskReader: cleaning.agentTaskAdapter,
+      reviewDecisionReader: reviewAudit,
+      recoveryAuthorization: identificationAuth.resolveRecoveryAuthorization,
+      recoveryConsumer: { consume: unavailable },
+      reviewPolicy: unavailable,
+      basisResolver: { resolve: unavailable },
+      preparationReader: { readExactPreparation: unavailable },
+      knowledgeReleaseReader: { readExact: unavailable },
+      contextService: { prepareReview: unavailable, assembleContext: unavailable },
+      finalizationService: {
+        analyze: unavailable,
+        finalize: unavailable,
+        readZeroResult: unavailable,
+      },
+      acceptanceRoutes: { readExact: unavailable },
+    });
     const riskFlowComposition = createRiskFlowGraphComposition({
       db: appRuntime.db,
       transactionUnit,
@@ -5916,7 +6073,7 @@ export const startBusinessBrowserServer = async ({
       },
       humanDecisionProof: humanDecisionFeedback,
       checkpointer,
-      identificationRuntime: unwiredWritePathSeam("riskFlowIdentificationRuntime"),
+      identificationRuntime: identification.runtime,
       assessmentRuntime: assessmentComposition.runtime,
       // 空间配对只按调用方给出的精确来源解析，本装配不猜测验收风险的空间。
       riskSpatialPairing: { resolve: async () => undefined },
@@ -5924,9 +6081,6 @@ export const startBusinessBrowserServer = async ({
       subGraphVersions: DEMO_RISK_FLOW_CONFIG.subGraphVersions,
       retryPolicyRef: DEMO_RISK_FLOW_CONFIG.retryPolicyRef,
     });
-    // 两组合根构建成功即证明依赖齐备。`workflow` 写入口接父图运行时：`assess` 入口由父图
-    // 直接路由到评估子运行面，不经过识别子运行面，因此不需要 C24 的识别组合根。
-    // 识别子运行面仍保持抛错标记——真被路由到就立即失败，而不是跑出无法追溯的父运行状态。
 
     // ---- C35 窄读接缝：Agent 任务 / 复核与审计 / 报告导出 / 系统管理 / 运维 ----
     //
@@ -6201,7 +6355,7 @@ export const startBusinessBrowserServer = async ({
         reviews: {
           readTodo(request) {
             if (todoReviewFailure) throw new Error("synthetic-review-source-unavailable");
-            return dashboardSources.reviews.readTodo(request);
+            return reviewAuditRead.readTodo(request);
           },
         },
         warnings: warningLifecycle,
@@ -6880,9 +7034,22 @@ export const startBusinessBrowserServer = async ({
       await sourceImportOutbox.close();
     });
 
+    const isUnitRunActive = async (command) =>
+      riskFlowComposition.runtime.isUnitRunActive({
+        ...command,
+        authorization: await authorizeDownstream({
+          projectId: command.projectId,
+          actorId: command.actorId,
+          branch: "workflow.start-run",
+          invocationId: command.commandId,
+          requestedSpatialScopeRefs: command.authorization.spatialScopeRefs,
+          requestedSourceVersionRefs: [],
+        }),
+      });
     const api = buildApi({
       access,
       ports: {
+        qualityProjectionQuery: createPostgresQualityProjectionAdapter({ db: appRuntime.db }),
         workflowManagement: createPostgresWorkflowGovernance({
           db: appRuntime.db,
           transactionUnit,
@@ -6946,6 +7113,7 @@ export const startBusinessBrowserServer = async ({
         warningResponseRead: warningLifecycle,
         // CH-3 仪表盘公共读面：只组合六来源的所属窄读，不在夹具里另写聚合规则。
         riskDashboardRead: createRiskDashboardReadService({
+          todoSources: searchTodoSources.todoSources,
           // 来源按当前注入开关动态取：故障注入只影响指定来源，其余来源仍走真实 Adapter。
           sources: {
             get riskRecords() {
@@ -6972,27 +7140,29 @@ export const startBusinessBrowserServer = async ({
         }),
         // CH-9：搜索与待办公共读面；来源与仪表盘同一批真实适配器。
         searchRead: createSearchReadService(searchTodoSources),
-        reviewTodoRead: createReviewTodoReadService(searchTodoSources),
+        unitPreflight: (command) => registry.unitPreflight(command, isUnitRunActive),
+        startUnit: (command) =>
+          registry.startUnit(
+            command,
+            {
+              graphVersion: versionRef("demo-risk-flow", "1"),
+              retryPolicyRef: DEMO_RISK_FLOW_CONFIG.retryPolicyRef,
+            },
+            riskFlowComposition.runtime.workflowPort,
+            isUnitRunActive,
+          ),
+        unitMaintenance: (command) => registry.unitMaintenance(command),
         /**
          * C34 写命令接缝：HTTP 端口按公开命令联合分派到各领域适配器的真实方法。
          * 缺这一组注入，`warning-response.acknowledge` 等分支在 C30 直接 NOT_FOUND——
          * 页面上的确认控件永远不可用，而不是因为权限或业务前置条件。
          */
-        warningResponse: {
-          open: (command) => warningLifecycle.open(command),
-          recommend: (command) =>
-            command.kind === "create-candidate"
-              ? recommendation.createCandidate(command)
-              : recommendation.validateAndRecord(command),
-          record: (command) => {
-            if (command.kind === "acknowledge") return warningLifecycle.acknowledge(command);
-            if (command.kind === "close-task") return warningLifecycle.closeTask(command);
-            if (command.kind === "calculate-deviation") {
-              return responseLifecycle.calculateDeviation(command);
-            }
-            return calibration.createSuggestion(command);
-          },
-        },
+        warningResponse: warningResponseFor({
+          warningLifecycle,
+          recommendation,
+          responseLifecycle,
+          calibration,
+        }),
         humanDecisionFeedback: {
           record: (command) => humanDecisionFeedback.record(command),
         },
@@ -7072,6 +7242,63 @@ export const startBusinessBrowserServer = async ({
      * 成员修订号由 C06 自己递增，这里不猜版本。
      */
     let viewerMembershipVersion = "1";
+    const assessStartInput = {
+      graphVersion: DEMO_RISK_FLOW_CONFIG.subGraphVersions.assessment,
+      retryPolicyRef: DEMO_RISK_FLOW_CONFIG.retryPolicyRef,
+      riskInput: { kind: "standardized-risk-record", reference: recordAutoRef.reference },
+      spatialScopeRef,
+      projectRevisionRef,
+      applicabilityMetadataSnapshotRef: applicabilitySnapshotRef,
+      monitoringSnapshotRefs: [
+        settlementMonitoringSnapshotRef,
+        slurryPressureMonitoringSnapshotRef,
+      ],
+    };
+    let migrationTaskRef;
+    if (pageMigration) {
+      const snapshot = await registerApplicabilitySnapshot(
+        "demo-migration-applicability",
+        unit.businessSpatialScopeRef,
+      );
+      const preparation = await freezeAssessment("demo-migration-freeze", snapshot, unit);
+      const commandId = "demo-migration-assess";
+      const authorization = await operatorAuth(
+        commandId,
+        "risk-assessment.initial",
+        preparationSourceRefs,
+      );
+      const started = await assessmentEngine.start({
+        kind: "initial",
+        commandId,
+        idempotencyKey: commandId,
+        projectId: PROJECT_ID,
+        actorId: authorization.actorId,
+        issuedAt: new Date().toISOString(),
+        unit,
+        authorization,
+        payload: {
+          preparationSnapshotRef: preparation,
+          changedInputRefs: [snapshot],
+          reason: "applicability-metadata",
+        },
+      });
+      if (started.kind !== "succeeded")
+        throw new Error("评估启动失败 " + JSON.stringify(started.error));
+      const queryId = "demo-migration-tasks";
+      const tasks = await warningLifecycle.read({
+        kind: "read",
+        queryId,
+        projectId: PROJECT_ID,
+        actorId: baseAuth.actorId,
+        requestedAt: new Date().toISOString(),
+        authorization: await operatorAuth(queryId, "warning-response.read"),
+        unit,
+        payload: { operation: "task-catalog" },
+      });
+      migrationTaskRef = tasks.result?.items[0]?.taskRef;
+      if (!migrationTaskRef)
+        throw new Error("未生成处置任务 " + JSON.stringify({ started, tasks }).slice(0, 1200));
+    }
     const setViewerMembershipStatus = async (status, role = "project-administrator") => {
       const administration = await access.login({
         kind: "login",
@@ -7108,43 +7335,6 @@ export const startBusinessBrowserServer = async ({
         .send(body);
     };
     const indexHtml = resolve(WEB_DIST, "index.html");
-    const spaPaths = [
-      "/",
-      "/overview",
-      "/login",
-      "/change-password",
-      "/project",
-      "/project/documents",
-      "/project/monitoring",
-      "/identification",
-      "/identification/records",
-      "/identification/graph",
-      "/identification/process-model",
-      "/assessment",
-      "/assessment/start",
-      "/assessment/records",
-      "/assessment/matrix",
-      "/assessment/reassessments",
-      "/warnings",
-      "/warnings/tasks",
-      "/knowledge",
-      "/knowledge/mechanisms",
-      "/knowledge/rules",
-      "/knowledge/matrix",
-      "/knowledge/measures",
-      "/knowledge/retrieval-result",
-      "/review",
-      "/review/trace",
-      "/review/runs",
-      "/agent",
-    ];
-    for (const spaPath of spaPaths) {
-      api.get(spaPath, async (_request, reply) => sendFile(reply, indexHtml, 200));
-    }
-    // C37 D-17：生产路由已迁到 `/projects`、`/review-audit`、`/assessment/quality` 等
-    // 新前缀，逐个登记深链前缀迟早还会漏。这里按 SPA 语义统一回落：
-    // 任何非 `/api/`、非 `/assets/` 的 GET 都返回同一 index.html，由前端路由解析；
-    // `/api/` 下的未匹配请求仍走 404 JSON，不被 SPA 吞掉。
     const serveStatic = async (request, reply) => {
       const requested = request.url.split("?")[0];
       const candidate = resolve(WEB_DIST, `.${requested}`);
@@ -7170,7 +7360,9 @@ export const startBusinessBrowserServer = async ({
 
     return {
       origin: publicOrigin,
+      tlsCaPath: tls.certPath,
       projectId: PROJECT_ID,
+      unit,
       projectRevisionRef,
       dashboardRiskRefs,
       async readCompilationTask(sessionId, taskRef) {
@@ -7707,20 +7899,8 @@ export const startBusinessBrowserServer = async ({
        * 启动真实 `assess` 评估运行所需的冻结输入：全部是本装配登记的真实事实，
        * 不是为通过场景而拼的假引用。空间范围与适用性快照同源，评估子运行面据此推进。
        */
-      assessStartInput: {
-        graphVersion: DEMO_RISK_FLOW_CONFIG.subGraphVersions.assessment,
-        retryPolicyRef: DEMO_RISK_FLOW_CONFIG.retryPolicyRef,
-        riskInput: { kind: "standardized-risk-record", reference: recordAutoRef.reference },
-        spatialScopeRef,
-        projectRevisionRef: { kind: "project-revision", reference: projectRevisionRef.reference },
-        applicabilityMetadataSnapshotRef: applicabilitySnapshotRef,
-        // 评估准备按入口冻结的监测快照物化指标实际取值；不传就只剩风险记录自带字段，
-        // C25 会以 `risk-assessment-monitoring-snapshot-coverage` 关闭失败。
-        monitoringSnapshotRefs: [
-          settlementMonitoringSnapshotRef,
-          slurryPressureMonitoringSnapshotRef,
-        ],
-      },
+      assessStartInput,
+      migrationTaskRef,
       /**
        * 链运行登记的未确认预警：`warning-response.acknowledge` 的真实写入口，用于验收
        * 「完整信封冻结 + 响应丢失重试」——重试必须逐字节复用首次冻结的信封。

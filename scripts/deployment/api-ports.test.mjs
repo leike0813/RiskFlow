@@ -101,9 +101,10 @@ const providers = (overrides = {}) => {
       "measureCandidates",
       "createCandidate",
       "validateAndRecord",
+      "submitRecommendation",
       "readTodoCandidates",
     ]),
-    responseLifecycle: stub(["calculateDeviation"]),
+    responseLifecycle: stub(["calculateDeviation", "decideApproval"]),
     calibration: stub(["createSuggestion", "createGovernanceDraft", "recordReviewOutcome"]),
     transactionUnit: stub(["execute"]),
     workflowRegistrationStore: stub([
@@ -204,6 +205,7 @@ describe("生产 API 全端口装配契约", () => {
         },
         recommendation: {
           measureCandidates: () => undefined,
+          submitRecommendation: (command) => ({ submitted: command }),
           createCandidate: (command) => (
             calls.push(["recommendation.createCandidate", command.kind]),
             "candidate"
@@ -215,6 +217,7 @@ describe("生产 API 全端口装配契约", () => {
           readTodoCandidates: () => undefined,
         },
         responseLifecycle: {
+          decideApproval: (command) => ({ decision: command }),
           calculateDeviation: (command) => (
             calls.push(["responseLifecycle.calculateDeviation", command.kind]),
             "deviation"
@@ -234,6 +237,11 @@ describe("生产 API 全端口装配契约", () => {
     expect(ports.warningResponse.open({ kind: "open" })).toBe("opened");
     expect(ports.warningResponse.recommend({ kind: "create-candidate" })).toBe("candidate");
     expect(ports.warningResponse.recommend({ kind: "validate-and-record" })).toBe("recorded");
+    const submission = { kind: "submit-recommendation" };
+    expect(ports.warningResponse.recommend(submission)).toEqual({ submitted: submission });
+    for (const kind of ["withdraw-recommendation", "resubmit-recommendation"]) {
+      expect(ports.warningResponse.record({ kind })).toEqual({ decision: { kind } });
+    }
     expect(ports.warningResponse.record({ kind: "acknowledge" })).toBe("acked");
     expect(ports.warningResponse.record({ kind: "close-task" })).toBe("closed");
     expect(ports.warningResponse.record({ kind: "calculate-deviation" })).toBe("deviation");

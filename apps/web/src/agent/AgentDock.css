@@ -173,34 +173,6 @@
   font-size: 13px;
 }
 
-/* 动作可用性：只呈现服务端返回的真实状态与原因码 */
-.ag-availability {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.ag-availability-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  line-height: 20px;
-}
-
-.ag-availability-name {
-  min-width: 148px;
-}
-
-.ag-availability-reason {
-  font-size: 12px;
-  color: var(--text-2);
-}
-
 /* 游标分页：只回传服务端给出的 nextCursor */
 .ag-paging {
   display: flex;
@@ -245,10 +217,6 @@
   font-size: 13px;
   font-weight: 600;
   color: var(--text);
-}
-
-.ag-launch {
-  margin-top: 12px;
 }
 
 /* CH-9 共享正文：同一份四段事实在详细页、工作台与停靠栏内都是单列堆叠。 */

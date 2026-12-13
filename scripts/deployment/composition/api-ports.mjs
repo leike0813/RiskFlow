@@ -170,8 +170,13 @@ export const REQUIRED_API_PROVIDERS_V1 = Object.freeze({
     "readTodoWarnings",
     "readTodoRecommendations",
   ],
-  recommendation: ["measureCandidates", "createCandidate", "validateAndRecord"],
-  responseLifecycle: ["calculateDeviation"],
+  recommendation: [
+    "measureCandidates",
+    "createCandidate",
+    "validateAndRecord",
+    "submitRecommendation",
+  ],
+  responseLifecycle: ["calculateDeviation", "decideApproval"],
   calibration: ["createSuggestion", "createGovernanceDraft", "recordReviewOutcome"],
   transactionUnit: ["execute"],
   workflowRegistrationStore: [
@@ -236,7 +241,7 @@ const missingPorts = (ports) => {
 };
 
 /** D-21：warning.open、recommendation、responseLifecycle/calibration 三分支的类型化分派。 */
-const warningResponseFor = ({
+export const warningResponseFor = ({
   warningLifecycle,
   recommendation,
   responseLifecycle,
@@ -246,11 +251,15 @@ const warningResponseFor = ({
   recommend: (command) => {
     if (command?.kind === "create-candidate") return recommendation.createCandidate(command);
     if (command?.kind === "validate-and-record") return recommendation.validateAndRecord(command);
+    if (command?.kind === "submit-recommendation")
+      return recommendation.submitRecommendation(command);
     throw new TypeError(`DEPLOYMENT_API_WARNING_RECOMMEND_BRANCH_UNSUPPORTED:${command?.kind}`);
   },
   record: (command) => {
     if (command?.kind === "acknowledge") return warningLifecycle.acknowledge(command);
     if (command?.kind === "close-task") return warningLifecycle.closeTask(command);
+    if (command?.kind === "withdraw-recommendation" || command?.kind === "resubmit-recommendation")
+      return responseLifecycle.decideApproval(command);
     if (command?.kind === "calculate-deviation")
       return responseLifecycle.calculateDeviation(command);
     if (command?.kind === "create-calibration-suggestion")

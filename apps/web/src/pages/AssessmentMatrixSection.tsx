@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import type { EvaluationUnitRefV1 } from "@riskflow/contracts/ports";
 import { PageStateView } from "../components/PageStateView";
 import { RiskBadge } from "../components/RiskBadge";
 import { TechnicalDetails } from "../components/TechnicalDetails";
@@ -190,8 +191,10 @@ const groupByRelease = (items: readonly AssessmentRecordCatalogItemView[]): Matr
  */
 export default function AssessmentMatrixSection({
   target,
+  unit,
 }: {
   readonly target: AssessmentMatrixTargetV1;
+  readonly unit?: EvaluationUnitRefV1;
 }) {
   const { selector } = useEngineering();
   const projectPath = useProjectPath();
@@ -201,6 +204,7 @@ export default function AssessmentMatrixSection({
     selector.revisionId,
     selector.assessmentSources ?? null,
     targetKeyOf(target),
+    unit ?? null,
   ]);
   const [pageCursor, setPageCursor] = useState<{ readonly key: string; readonly cursor: string }>();
   const cursor =
@@ -245,6 +249,7 @@ export default function AssessmentMatrixSection({
           projectId,
           {
             ...(target.kind === "risk-input" ? { riskInput: target.riskInput } : {}),
+            ...(target.kind === "catalog" && unit !== undefined ? { unit } : {}),
             ...(cursor === undefined ? {} : { cursor }),
           },
           signal,

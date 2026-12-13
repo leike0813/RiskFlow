@@ -1,3 +1,4 @@
+import { pages } from "../app/pageAddressTable.js";
 import { useState, type MouseEvent } from "react";
 import { Link } from "react-router-dom";
 import { ResponseRecommendationSchema } from "@riskflow/contracts/records";
@@ -211,7 +212,8 @@ export default function ResponseRecommendationSection({
               (submitted?.forRecord === recordKey ? (
                 <Link
                   to={projectPath(
-                    "/review-audit/tasks/" +
+                    pages.F1.path +
+                      "/" +
                       encodeURIComponent(submitted.entityId) +
                       "?version=" +
                       encodeURIComponent(submitted.versionId),
@@ -290,7 +292,7 @@ export default function ResponseRecommendationSection({
                   </Card>
                 )
               ))}
-            <Card simpleDisclosure title="追溯与重放" style={{ marginTop: 16 }}>
+            <Card title="追溯与重放" style={{ marginTop: 16 }}>
               <p className="ar-note">以下为建议、政策与人工决定的精确引用，供审计核对。</p>
               <TechnicalDetails
                 items={[

@@ -16,7 +16,6 @@ import { AssistantSession, assistantSessionPropsV1 } from "./AssistantSession";
 import {
   AGENT_TASK_TYPE_LABELS,
   AGENT_TRIGGER_MODE_LABELS,
-  AgentActionAvailabilityList,
   AgentEmpty,
   TaskStatusChip,
   agentTaskDetailPath,
@@ -48,7 +47,7 @@ export type AgentDockViewV1 = Readonly<{
  * Agent 内容槽：RightDock 的「Agent」标签里呈现的真实任务事实。
  *
  * 开合由 RightDock 的面板状态唯一拥有，这里没有第二套开关；未选任务时列出当前工程的
- * 已登记任务并可选中，选中后与工作台、任务详情共用同一份精确任务、预算台账与动作可用性。
+ * 已登记任务并可选中；选中后与工作台、任务详情共用同一份精确任务进度与确认提案。
  * 不含自由输入区，也不在浏览器里执行任何工具。
  */
 export function AgentDockContent({
@@ -149,11 +148,6 @@ export function AgentDockContent({
             onConfirmProposal: () => onConfirmProposal(),
           })}
         />
-
-        <section className="ag-card" aria-label="可执行操作">
-          <h3 className="ag-card-title">可执行操作</h3>
-          <AgentActionAvailabilityList actions={detail.actions} />
-        </section>
       </div>
 
       <footer className="agent-dock-footer">

@@ -1,0 +1,922 @@
+import { useState } from "react";
+
+import { C09_CLIENT_V1 } from "../../api/http";
+import { useEngineering, usePageQuery } from "../../api/engineering";
+import { readEngineeringWorkspaceContext, type KindRefView } from "../../api/engineeringWorkspace";
+import {
+  readUnitBindings,
+  readEngineeringProcessKinds,
+  prepareUnitBinding,
+  prepareUnitProcessMaintenance,
+  sendUnitBinding,
+  sendUnitProcessMaintenance,
+} from "../../api/unitMaintenance";
+import { ConfirmButton, useProjectConfirmationScope } from "../../components/ConfirmButton";
+import { PageStateView } from "../../components/PageStateView";
+import { Card } from "../../components/Card";
+import {
+  listMonitoringSeries,
+  listSourceCatalog,
+  readCurrentReleaseSet,
+  readKnowledgeRelease,
+  readSourceSegments,
+  type GovernanceReleaseView,
+} from "../../api/operations";
+import type {
+  EngineeringProcessRefV1,
+  EvaluationUnitRefV1,
+  SpatialScopeRefV1,
+} from "@riskflow/contracts/common";
+import type {
+  MonitoringSeriesRefV1,
+  SourceVersionRefV1,
+  UnitBindingRevisionV1,
+} from "@riskflow/contracts/ports";
+import { WorkspacePageMore, useWorkspaceDirectory } from "../project/ProjectMembershipForm";
+
+const refKey = (ref: KindRefView): string => `${ref.reference.entityId}@${ref.reference.versionId}`;
+
+const readPublishedProcessModel = async (
+  projectId: string,
+  signal: AbortSignal,
+): Promise<GovernanceReleaseView | null> => {
+  const member = (await readCurrentReleaseSet(projectId, signal)).find(
+    (item) => item.definitionType === "process-model",
+  );
+  if (!member) return null;
+  const release = await readKnowledgeRelease(projectId, member.releaseRef, signal);
+  return release.definitionType === "process-model" ? release : null;
+};
+export function ScopeBindings({
+  spatialScopeRef,
+  readOnly = false,
+  onAppended,
+}: {
+  readonly spatialScopeRef: SpatialScopeRefV1;
+  readonly readOnly?: boolean;
+  readonly onAppended: () => void;
+}) {
+  const { selector, reload } = useEngineering();
+  const projectId = selector.projectId ?? "";
+  const confirmationScope = useProjectConfirmationScope();
+  const access = usePageQuery(
+    (id, signal) => C09_CLIENT_V1.readProjectAccessPresentation(id, signal),
+    [],
+  );
+  const writable =
+    !readOnly &&
+    access.state.kind === "ready" &&
+    access.state.value.actions.includes("manage-project");
+  const base = usePageQuery(
+    async (id, signal) => {
+      const [context, release] = await Promise.all([
+        readEngineeringWorkspaceContext(id, { spatialScopeRef }, signal),
+        readPublishedProcessModel(id, signal),
+      ]);
+      return { context, release };
+    },
+    [refKey(spatialScopeRef)],
+  );
+  const sources = useWorkspaceDirectory(
+    (id, signal, cursor) => listSourceCatalog(id, cursor === undefined ? {} : { cursor }, signal),
+    [refKey(spatialScopeRef)],
+  );
+  const series = useWorkspaceDirectory(
+    (id, signal, cursor) =>
+      listMonitoringSeries(id, cursor === undefined ? {} : { cursor }, signal),
+    [refKey(spatialScopeRef)],
+  );
+  const processKinds = useWorkspaceDirectory(
+    (id, signal, cursor) =>
+      writable ? readEngineeringProcessKinds(id, signal, cursor) : Promise.resolve({ items: [] }),
+    [refKey(spatialScopeRef), writable],
+  );
+  const facts = base.state.kind === "ready" ? base.state.value : null;
+  const sourceItems = sources.state.kind === "ready" ? sources.state.value : [];
+  const seriesItems = series.state.kind === "ready" ? series.state.value : [];
+  const processOptions = facts?.context.spatial?.processPlan ?? [];
+  const placedProcessKeys = new Set(processOptions.map((item) => refKey(item.processRef)));
+  const processCandidates = facts
+    ? [
+        ...new Map(
+          facts.context.spatialScopes
+            .flatMap((scope) => scope.processes ?? [])
+            .filter(
+              (process) =>
+                process.status === "active" &&
+                (process.ownership === "project" ||
+                  placedProcessKeys.has(refKey(process.processRef))),
+            )
+            .map((process) => [refKey(process.processRef), process] as const),
+        ).values(),
+      ]
+    : [];
+  const modelNodes =
+    facts?.release?.body.definitionType === "process-model" ? facts.release.body.nodes : [];
+  const [processChoice, setProcessChoice] = useState("");
+  const [nodeChoice, setNodeChoice] = useState("");
+  const [processBindingChoice, setProcessBindingChoice] = useState("");
+  const [sourceChoice, setSourceChoice] = useState("");
+  const [segmentChoice, setSegmentChoice] = useState("");
+  const [sourceBindingChoice, setSourceBindingChoice] = useState("");
+  const [seriesChoice, setSeriesChoice] = useState("");
+  const [seriesBindingChoice, setSeriesBindingChoice] = useState("");
+  const [reason, setReason] = useState("");
+  const [processPosition, setProcessPosition] = useState("0");
+  const [newProcessName, setNewProcessName] = useState("");
+  const [newProcessKind, setNewProcessKind] = useState("");
+  const [missingMaterials, setMissingMaterials] = useState("");
+  const chosenProcess = processCandidates.find((item) => refKey(item.processRef) === processChoice);
+  const processPlanEntry = processOptions.find((item) => refKey(item.processRef) === processChoice);
+  const chosenSource = sourceItems.find((item) => refKey(item.sourceVersionRef) === sourceChoice);
+  const chosenSeries = seriesItems.find(
+    (item) => refKey(item.monitoringSeriesRef) === seriesChoice,
+  );
+  const chosenNewProcessKind =
+    processKinds.state.kind === "ready"
+      ? processKinds.state.value.find(
+          (item) => `${item.kindRef.entityId}@${item.kindRef.versionId}` === newProcessKind,
+        )
+      : undefined;
+  const segments = usePageQuery(
+    async (id, signal) =>
+      chosenSource?.sourceSegmentSetRef
+        ? readSourceSegments(
+            id,
+            chosenSource.sourceSegmentSetRef,
+            chosenSource.sourceVersionRef,
+            signal,
+          )
+        : null,
+    [sourceChoice],
+  );
+  const processBindings = useWorkspaceDirectory(
+    (id, signal, cursor) =>
+      chosenProcess
+        ? readUnitBindings(id, chosenProcess.processRef, signal, cursor)
+        : Promise.resolve({ items: [] }),
+    [processChoice],
+  );
+  const sourceBindings = useWorkspaceDirectory(
+    (id, signal, cursor) =>
+      chosenSource
+        ? readUnitBindings(id, chosenSource.sourceVersionRef as SourceVersionRefV1, signal, cursor)
+        : Promise.resolve({ items: [] }),
+    [sourceChoice],
+  );
+  const seriesBindings = useWorkspaceDirectory(
+    (id, signal, cursor) =>
+      chosenSeries
+        ? readUnitBindings(
+            id,
+            chosenSeries.monitoringSeriesRef as MonitoringSeriesRefV1,
+            signal,
+            cursor,
+          )
+        : Promise.resolve({ items: [] }),
+    [seriesChoice],
+  );
+  const exactUnit = (process: EngineeringProcessRefV1): EvaluationUnitRefV1 => ({
+    businessSpatialScopeRef: spatialScopeRef,
+    engineeringProcessRef: process,
+  });
+  const bindingPlan = (
+    kind: "bind-process" | "bind-segment" | "bind-monitoring-series",
+    payload: Record<string, unknown>,
+    unit?: EvaluationUnitRefV1,
+  ) => {
+    const request = commit(kind, payload, unit);
+    return {
+      confirmationId: request.envelope.commandId,
+      operationId: `engineering-data.${kind}` as
+        | "engineering-data.bind-process"
+        | "engineering-data.bind-segment"
+        | "engineering-data.bind-monitoring-series",
+      scope: confirmationScope!,
+      targets: [],
+      inputVersions: [],
+      expectedFacts: [],
+      externalEffects: [],
+      impact: "standard" as const,
+      commandId: request.envelope.commandId,
+      idempotencyKey: request.envelope.idempotencyKey,
+      request,
+    };
+  };
+  const byVersion = (binding: UnitBindingRevisionV1) =>
+    `${binding.bindingRef.reference.entityId}@${binding.bindingRef.reference.versionId}`;
+  const processBinding =
+    processBindings.state.kind === "ready"
+      ? processBindings.state.value.find(
+          (binding) =>
+            binding.kind === "bind-process" && byVersion(binding) === processBindingChoice,
+        )
+      : undefined;
+  const existingSourceBinding =
+    sourceBindings.state.kind === "ready"
+      ? sourceBindings.state.value.find(
+          (binding) =>
+            binding.kind === "bind-segment" &&
+            binding.sourceSegmentId === segmentChoice &&
+            byVersion(binding) === sourceBindingChoice,
+        )
+      : undefined;
+  const existingSeriesBinding =
+    seriesBindings.state.kind === "ready"
+      ? seriesBindings.state.value.find(
+          (binding) =>
+            binding.kind === "bind-monitoring-series" && byVersion(binding) === seriesBindingChoice,
+        )
+      : undefined;
+  const commonReason = reason.trim();
+  const commit = (
+    kind: "bind-process" | "bind-segment" | "bind-monitoring-series",
+    payload: Record<string, unknown>,
+    unit?: EvaluationUnitRefV1,
+  ) => {
+    if (!writable || projectId === "" || commonReason === "") throw new Error("unavailable");
+    return prepareUnitBinding({
+      projectId,
+      kind,
+      payload: { ...payload, reason: commonReason },
+      ...(unit === undefined ? {} : { unit }),
+    });
+  };
+  const submit = async (plan: { request: ReturnType<typeof commit> }) => {
+    await sendUnitBinding(plan.request);
+    setReason("");
+    return { kind: "command-result" as const, result: { kind: "unit-binding" } };
+  };
+  const submitProcessPlan = async (plan: {
+    request: ReturnType<typeof prepareUnitProcessMaintenance>;
+  }) => {
+    await sendUnitProcessMaintenance(plan.request);
+    setReason("");
+    reload();
+    onAppended();
+    return { kind: "command-result" as const, result: { kind: "engineering-process" } };
+  };
+  const processPositionValue = processPosition.trim() === "" ? NaN : Number(processPosition);
+  const processPositionValid =
+    Number.isSafeInteger(processPositionValue) && processPositionValue >= 0;
+  const saveProcessPlan = () => {
+    if (!chosenProcess || !confirmationScope || !processPositionValid)
+      throw new Error("unavailable");
+    const request = prepareUnitProcessMaintenance({
+      projectId,
+      payload: {
+        operation: "place",
+        businessSpatialScopeRef: spatialScopeRef,
+        processRef: chosenProcess.processRef,
+        position: processPositionValue,
+        missingMaterials: missingMaterials
+          .split("\n")
+          .map((item) => item.trim())
+          .filter(Boolean),
+        reason: commonReason,
+      },
+    });
+    return {
+      confirmationId: request.envelope.commandId,
+      operationId: "engineering-data.maintain-process" as const,
+      scope: confirmationScope,
+      targets: [chosenProcess.processRef],
+      inputVersions: [spatialScopeRef.reference, chosenProcess.processRef.reference],
+      expectedFacts: [],
+      externalEffects: [],
+      impact: "standard" as const,
+      commandId: request.envelope.commandId,
+      idempotencyKey: request.envelope.idempotencyKey,
+      request,
+    };
+  };
+  const createNewProcessPlan = () => {
+    if (!chosenNewProcessKind || !confirmationScope || !newProcessName.trim() || !commonReason)
+      throw new Error("unavailable");
+    const request = prepareUnitProcessMaintenance({
+      projectId,
+      payload: {
+        operation: "save",
+        businessSpatialScopeRef: spatialScopeRef,
+        position: processOptions.length,
+        missingMaterials: [],
+        reason: commonReason,
+        definition: {
+          kindRef: chosenNewProcessKind.kindRef,
+          name: newProcessName.trim(),
+          ownership: "spatial",
+          status: "active",
+          effectivePeriod: { validFrom: new Date().toISOString() },
+        },
+      },
+    });
+    return {
+      confirmationId: request.envelope.commandId,
+      operationId: "engineering-data.maintain-process" as const,
+      scope: confirmationScope,
+      targets: [],
+      inputVersions: [spatialScopeRef.reference, chosenNewProcessKind.kindRef],
+      expectedFacts: [],
+      externalEffects: [],
+      impact: "standard" as const,
+      commandId: request.envelope.commandId,
+      idempotencyKey: request.envelope.idempotencyKey,
+      request,
+    };
+  };
+  const bindingLine = (binding: UnitBindingRevisionV1) => (
+    <li key={`${binding.bindingRef.reference.entityId}@${binding.versionNumber}`}>
+      {binding.kind === "bind-process"
+        ? `工序 ${refKey(binding.processRef)} → ${binding.nodeId}`
+        : binding.kind === "bind-segment"
+          ? `资料段 ${binding.sourceSegmentId} → ${refKey(binding.unit.businessSpatialScopeRef)} × ${refKey(binding.unit.engineeringProcessRef)}`
+          : `监测序列 ${refKey(binding.monitoringSeriesRef)} → ${refKey(binding.unit.businessSpatialScopeRef)} × ${refKey(binding.unit.engineeringProcessRef)}`}
+      <span>
+        {" "}
+        · {binding.status} · v{binding.versionNumber}
+      </span>
+    </li>
+  );
+  const targetNode = modelNodes.find((node) => node.nodeId === nodeChoice);
+  const createProcessPlan = () => {
+    if (!chosenProcess || !targetNode || !facts?.release || !confirmationScope)
+      throw new Error("unavailable");
+    return bindingPlan("bind-process", {
+      operation: processBinding?.kind === "bind-process" ? "adjust" : "create",
+      ...(processBinding?.kind === "bind-process" ? { previous: processBinding.bindingRef } : {}),
+      processRef: chosenProcess.processRef,
+      processModelReleaseRef: {
+        kind: "process-model-release",
+        reference: facts.release.releaseRef.reference,
+      },
+      nodeId: targetNode.nodeId,
+    });
+  };
+
+  if (facts === null)
+    return (
+      <PageStateView state={base.state} title="工程绑定" onRetry={base.retry}>
+        {() => null}
+      </PageStateView>
+    );
+
+  return (
+    <Card title="工程绑定">
+      <p className="pjwf-note">
+        绑定范围：{facts.context.spatial?.name ?? "所选空间"}（{refKey(spatialScopeRef)}
+        ）。仅使用当前工程已登记对象及发布版本。
+      </p>
+      {!writable ? <p className="pjwf-note">当前账号只读；项目管理员可维护绑定。</p> : null}
+      <div className="pjwf-form-grid">
+        <label>
+          工程工序
+          <select
+            value={processChoice}
+            onChange={(event) => {
+              const nextChoice = event.target.value;
+              const index = processOptions.findIndex(
+                (item) => refKey(item.processRef) === nextChoice,
+              );
+              const entry = processOptions[index];
+              setProcessChoice(nextChoice);
+              setProcessBindingChoice("");
+              setProcessPosition(String(index < 0 ? 0 : index));
+              setMissingMaterials(entry?.missingMaterials.join("\n") ?? "");
+            }}
+          >
+            <option value="">选择已登记工序</option>
+            {processCandidates.map((item) => (
+              <option key={refKey(item.processRef)} value={refKey(item.processRef)}>
+                {item.name} · {refKey(item.processRef)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          已发布泛化工序
+          <select value={nodeChoice} onChange={(event) => setNodeChoice(event.target.value)}>
+            <option value="">选择发布节点</option>
+            {modelNodes.map((node) => (
+              <option key={node.nodeId} value={node.nodeId}>
+                {node.processKind} · {node.nodeId}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          工程资料
+          <select
+            value={sourceChoice}
+            onChange={(event) => {
+              setSourceChoice(event.target.value);
+              setSourceBindingChoice("");
+              setSegmentChoice("");
+            }}
+          >
+            <option value="">选择资料版本</option>
+            {sourceItems
+              .filter((item) => item.sourceSegmentSetRef)
+              .map((item) => (
+                <option key={refKey(item.sourceVersionRef)} value={refKey(item.sourceVersionRef)}>
+                  {item.sourceName ?? item.sourceId} · {refKey(item.sourceVersionRef)}
+                </option>
+              ))}
+          </select>
+        </label>
+        <label>
+          资料段
+          <select
+            value={segmentChoice}
+            onChange={(event) => {
+              setSegmentChoice(event.target.value);
+              setSourceBindingChoice("");
+            }}
+            disabled={!chosenSource}
+          >
+            <option value="">选择资料段</option>
+            {segments.state.kind === "ready"
+              ? segments.state.value?.segments.map((segment) => (
+                  <option key={segment.sourceSegmentId} value={segment.sourceSegmentId}>
+                    {segment.chapterId} · {segment.segmentId} · {segment.sourceSegmentId}
+                  </option>
+                ))
+              : null}
+          </select>
+        </label>
+        <label>
+          监测序列
+          <select
+            value={seriesChoice}
+            onChange={(event) => {
+              setSeriesChoice(event.target.value);
+              setSeriesBindingChoice("");
+            }}
+          >
+            <option value="">选择监测序列</option>
+            {seriesItems.map((item) => (
+              <option
+                key={refKey(item.monitoringSeriesRef)}
+                value={refKey(item.monitoringSeriesRef)}
+              >
+                {item.monitoringObject} · {item.monitoringIndicator} ·{" "}
+                {refKey(item.monitoringSeriesRef)}
+              </option>
+            ))}
+          </select>
+        </label>
+        {writable ? (
+          <label>
+            维护理由
+            <input
+              value={reason}
+              maxLength={4000}
+              onChange={(event) => setReason(event.target.value)}
+            />
+          </label>
+        ) : null}
+      </div>
+      {writable ? (
+        <section>
+          <h3>新增工序</h3>
+          <label>
+            工序种类
+            <select
+              value={newProcessKind}
+              onChange={(event) => setNewProcessKind(event.target.value)}
+            >
+              <option value="">选择已发布工序种类</option>
+              {processKinds.state.kind === "ready"
+                ? processKinds.state.value.map((item) => (
+                    <option
+                      key={`${item.kindRef.entityId}@${item.kindRef.versionId}`}
+                      value={`${item.kindRef.entityId}@${item.kindRef.versionId}`}
+                    >
+                      {item.subjectKey}
+                    </option>
+                  ))
+                : null}
+            </select>
+          </label>
+          <label>
+            工序名称
+            <input
+              value={newProcessName}
+              maxLength={256}
+              onChange={(event) => setNewProcessName(event.target.value)}
+            />
+          </label>
+          <WorkspacePageMore
+            nextCursor={processKinds.nextCursor}
+            loading={processKinds.loadingMore}
+            error={processKinds.moreError}
+            label="加载更多工序种类"
+            onLoad={processKinds.loadMore}
+          />
+          {confirmationScope ? (
+            <ConfirmButton
+              label="新增工序"
+              availability={
+                newProcessName.trim() && chosenNewProcessKind && commonReason
+                  ? { kind: "allowed" }
+                  : { kind: "unavailable", reason: "context-incomplete" }
+              }
+              requiredPermission={{ kind: "business", actions: ["manage-project"] }}
+              scope={confirmationScope}
+              intentRevision={`${newProcessKind}|${newProcessName}|${commonReason}`}
+              createPlan={createNewProcessPlan}
+              submit={submitProcessPlan}
+            />
+          ) : null}
+          {processKinds.state.kind === "ready" &&
+          processKinds.state.value.length === 0 &&
+          processKinds.nextCursor === undefined ? (
+            <p className="pjwf-note">当前没有可选的已发布工序种类。</p>
+          ) : null}
+        </section>
+      ) : null}
+      {writable && chosenProcess ? (
+        <section>
+          <h3>工序维护</h3>
+          <label>
+            工序顺序
+            <input
+              type="number"
+              min="0"
+              step="1"
+              value={processPosition}
+              aria-invalid={!processPositionValid}
+              onChange={(event) => setProcessPosition(event.target.value)}
+            />
+          </label>
+          <label>
+            尚缺资料
+            <textarea
+              value={missingMaterials}
+              onChange={(event) => setMissingMaterials(event.target.value)}
+            />
+          </label>
+          {confirmationScope ? (
+            <ConfirmButton
+              label={processPlanEntry ? "更新工程工序" : "登记工程工序"}
+              availability={
+                commonReason && processPositionValid
+                  ? { kind: "allowed" }
+                  : { kind: "unavailable", reason: "context-incomplete" }
+              }
+              requiredPermission={{ kind: "business", actions: ["manage-project"] }}
+              scope={confirmationScope}
+              intentRevision={`${processChoice}|${processPosition}|${missingMaterials}|${commonReason}`}
+              createPlan={saveProcessPlan}
+              submit={submitProcessPlan}
+            />
+          ) : null}
+        </section>
+      ) : null}
+      <WorkspacePageMore
+        nextCursor={sources.nextCursor}
+        loading={sources.loadingMore}
+        error={sources.moreError}
+        label="加载更多工程资料"
+        onLoad={sources.loadMore}
+      />
+      <WorkspacePageMore
+        nextCursor={series.nextCursor}
+        loading={series.loadingMore}
+        error={series.moreError}
+        label="加载更多监测序列"
+        onLoad={series.loadMore}
+      />
+      <PageStateView
+        state={sources.state}
+        title="工程资料目录"
+        emptyMessage="当前工程尚无已登记资料"
+        onRetry={sources.retry}
+      >
+        {() => null}
+      </PageStateView>
+      <PageStateView
+        state={series.state}
+        title="监测序列目录"
+        emptyMessage="当前工程尚无已登记监测序列"
+        onRetry={series.retry}
+      >
+        {() => null}
+      </PageStateView>
+      {chosenProcess ? (
+        <section>
+          <h3>工序绑定</h3>
+          <PageStateView
+            state={processBindings.state}
+            title="工序绑定"
+            emptyMessage="当前工序尚无绑定"
+            onRetry={processBindings.retry}
+          >
+            {(rows) => (rows.length ? <ul>{rows.map(bindingLine)}</ul> : <p>当前工序尚无绑定。</p>)}
+          </PageStateView>
+          <label>
+            选择绑定版本
+            <select
+              value={processBindingChoice}
+              onChange={(event) => setProcessBindingChoice(event.target.value)}
+            >
+              <option value="">新建</option>
+              {processBindings.state.kind === "ready"
+                ? processBindings.state.value
+                    .filter((b) => b.kind === "bind-process")
+                    .map((b) => (
+                      <option key={byVersion(b)} value={byVersion(b)}>
+                        {b.kind === "bind-process" ? `${b.nodeId} · v${b.versionNumber}` : ""}
+                      </option>
+                    ))
+                : null}
+            </select>
+          </label>
+          <WorkspacePageMore
+            nextCursor={processBindings.nextCursor}
+            loading={processBindings.loadingMore}
+            error={processBindings.moreError}
+            label="加载更多工序绑定"
+            onLoad={processBindings.loadMore}
+          />
+          {processBindings.nextCursor !== undefined ? (
+            <p className="pjwf-note">请加载完绑定目录，再进行维护。</p>
+          ) : null}
+          {!processPlanEntry ? (
+            <p className="pjwf-note">请先将该工程工序登记到当前空间，再进行绑定。</p>
+          ) : null}
+          {writable &&
+          processPlanEntry &&
+          targetNode &&
+          confirmationScope &&
+          processBindings.nextCursor === undefined &&
+          (processBindings.state.kind === "ready" || processBindings.state.kind === "empty") ? (
+            <ConfirmButton
+              label="保存工序绑定"
+              availability={
+                commonReason
+                  ? { kind: "allowed" }
+                  : { kind: "unavailable", reason: "context-incomplete" }
+              }
+              requiredPermission={{ kind: "business", actions: ["manage-project"] }}
+              scope={confirmationScope}
+              intentRevision={`${processBindingChoice}|${processChoice}|${nodeChoice}|${commonReason}`}
+              createPlan={createProcessPlan}
+              submit={submit}
+              onSucceeded={() => processBindings.retry()}
+            />
+          ) : null}
+          {writable && processBinding?.kind === "bind-process" && confirmationScope ? (
+            <ConfirmButton
+              label="撤销所选工序绑定"
+              availability={
+                commonReason
+                  ? { kind: "allowed" }
+                  : { kind: "unavailable", reason: "context-incomplete" }
+              }
+              requiredPermission={{ kind: "business", actions: ["manage-project"] }}
+              scope={confirmationScope}
+              intentRevision={`${processBindingChoice}|revoke|${commonReason}`}
+              createPlan={() =>
+                bindingPlan("bind-process", {
+                  operation: "revoke",
+                  previous: processBinding.bindingRef,
+                  processRef: processBinding.processRef,
+                  processModelReleaseRef: processBinding.processModelReleaseRef,
+                  nodeId: processBinding.nodeId,
+                  reason: commonReason,
+                })
+              }
+              submit={submit}
+              onSucceeded={() => processBindings.retry()}
+            />
+          ) : null}
+        </section>
+      ) : null}
+      {chosenSource ? (
+        <section>
+          <h3>资料段与单元绑定</h3>
+          <PageStateView
+            state={sourceBindings.state}
+            title="资料段绑定"
+            emptyMessage="当前资料版本尚无绑定"
+            onRetry={sourceBindings.retry}
+          >
+            {(rows) => {
+              const bindings = rows.filter((binding) => binding.kind === "bind-segment");
+              return bindings.length ? (
+                <ul>{bindings.map(bindingLine)}</ul>
+              ) : (
+                <p>当前资料版本尚无绑定。</p>
+              );
+            }}
+          </PageStateView>
+          <label>
+            选择绑定版本
+            <select
+              value={sourceBindingChoice}
+              onChange={(event) => setSourceBindingChoice(event.target.value)}
+            >
+              <option value="">新建</option>
+              {sourceBindings.state.kind === "ready"
+                ? sourceBindings.state.value
+                    .filter((b) => b.kind === "bind-segment" && b.sourceSegmentId === segmentChoice)
+                    .map((b) => (
+                      <option key={byVersion(b)} value={byVersion(b)}>
+                        {b.kind === "bind-segment"
+                          ? `${b.sourceSegmentId} → ${refKey(b.unit.businessSpatialScopeRef)} × ${refKey(b.unit.engineeringProcessRef)} · v${b.versionNumber}`
+                          : ""}
+                      </option>
+                    ))
+                : null}
+            </select>
+          </label>
+          <WorkspacePageMore
+            nextCursor={sourceBindings.nextCursor}
+            loading={sourceBindings.loadingMore}
+            error={sourceBindings.moreError}
+            label="加载更多资料段绑定"
+            onLoad={sourceBindings.loadMore}
+          />
+          {sourceBindings.nextCursor !== undefined ? (
+            <p className="pjwf-note">请加载完绑定目录，再进行维护。</p>
+          ) : null}
+          {writable &&
+          processPlanEntry &&
+          chosenProcess &&
+          segmentChoice &&
+          confirmationScope &&
+          sourceBindings.nextCursor === undefined &&
+          (sourceBindings.state.kind === "ready" || sourceBindings.state.kind === "empty") ? (
+            <ConfirmButton
+              label="保存资料段绑定"
+              availability={
+                commonReason
+                  ? { kind: "allowed" }
+                  : { kind: "unavailable", reason: "context-incomplete" }
+              }
+              requiredPermission={{ kind: "business", actions: ["manage-project"] }}
+              scope={confirmationScope}
+              intentRevision={`${sourceBindingChoice}|${sourceChoice}|${segmentChoice}|${processChoice}|${commonReason}`}
+              createPlan={() => {
+                return bindingPlan(
+                  "bind-segment",
+                  {
+                    operation: existingSourceBinding ? "adjust" : "create",
+                    ...(existingSourceBinding
+                      ? { previous: existingSourceBinding.bindingRef }
+                      : {}),
+                    sourceVersionRef: chosenSource.sourceVersionRef,
+                    sourceSegmentId: segmentChoice,
+                  },
+                  exactUnit(chosenProcess.processRef),
+                );
+              }}
+              submit={submit}
+              onSucceeded={() => sourceBindings.retry()}
+            />
+          ) : null}
+          {writable && existingSourceBinding?.kind === "bind-segment" && confirmationScope ? (
+            <ConfirmButton
+              label="撤销所选资料段绑定"
+              availability={
+                commonReason
+                  ? { kind: "allowed" }
+                  : { kind: "unavailable", reason: "context-incomplete" }
+              }
+              requiredPermission={{ kind: "business", actions: ["manage-project"] }}
+              scope={confirmationScope}
+              intentRevision={`${sourceBindingChoice}|revoke|${commonReason}`}
+              createPlan={() =>
+                bindingPlan(
+                  "bind-segment",
+                  {
+                    operation: "revoke",
+                    previous: existingSourceBinding.bindingRef,
+                    sourceVersionRef: existingSourceBinding.sourceVersionRef,
+                    sourceSegmentId: existingSourceBinding.sourceSegmentId,
+                    reason: commonReason,
+                  },
+                  existingSourceBinding.unit,
+                )
+              }
+              submit={submit}
+              onSucceeded={() => sourceBindings.retry()}
+            />
+          ) : null}
+        </section>
+      ) : null}
+      {chosenSeries ? (
+        <section>
+          <h3>监测序列与单元绑定</h3>
+          <PageStateView
+            state={seriesBindings.state}
+            title="监测序列绑定"
+            emptyMessage="当前监测序列尚无绑定"
+            onRetry={seriesBindings.retry}
+          >
+            {(rows) => {
+              const bindings = rows.filter((binding) => binding.kind === "bind-monitoring-series");
+              return bindings.length ? (
+                <ul>{bindings.map(bindingLine)}</ul>
+              ) : (
+                <p>当前监测序列尚无绑定。</p>
+              );
+            }}
+          </PageStateView>
+          <label>
+            选择绑定版本
+            <select
+              value={seriesBindingChoice}
+              onChange={(event) => setSeriesBindingChoice(event.target.value)}
+            >
+              <option value="">新建</option>
+              {seriesBindings.state.kind === "ready"
+                ? seriesBindings.state.value
+                    .filter((b) => b.kind === "bind-monitoring-series")
+                    .map((b) => (
+                      <option key={byVersion(b)} value={byVersion(b)}>
+                        {b.kind === "bind-monitoring-series"
+                          ? `${refKey(b.unit.businessSpatialScopeRef)} × ${refKey(b.unit.engineeringProcessRef)} · v${b.versionNumber}`
+                          : ""}
+                      </option>
+                    ))
+                : null}
+            </select>
+          </label>
+          <WorkspacePageMore
+            nextCursor={seriesBindings.nextCursor}
+            loading={seriesBindings.loadingMore}
+            error={seriesBindings.moreError}
+            label="加载更多监测序列绑定"
+            onLoad={seriesBindings.loadMore}
+          />
+          {seriesBindings.nextCursor !== undefined ? (
+            <p className="pjwf-note">请加载完绑定目录，再进行维护。</p>
+          ) : null}
+          {writable &&
+          processPlanEntry &&
+          chosenProcess &&
+          confirmationScope &&
+          seriesBindings.nextCursor === undefined &&
+          (seriesBindings.state.kind === "ready" || seriesBindings.state.kind === "empty") ? (
+            <ConfirmButton
+              label="保存监测序列绑定"
+              availability={
+                commonReason
+                  ? { kind: "allowed" }
+                  : { kind: "unavailable", reason: "context-incomplete" }
+              }
+              requiredPermission={{ kind: "business", actions: ["manage-project"] }}
+              scope={confirmationScope}
+              intentRevision={`${seriesBindingChoice}|${seriesChoice}|${processChoice}|${commonReason}`}
+              createPlan={() => {
+                return bindingPlan(
+                  "bind-monitoring-series",
+                  {
+                    operation: existingSeriesBinding ? "adjust" : "create",
+                    ...(existingSeriesBinding
+                      ? { previous: existingSeriesBinding.bindingRef }
+                      : {}),
+                    monitoringSeriesRef: chosenSeries.monitoringSeriesRef,
+                  },
+                  exactUnit(chosenProcess.processRef),
+                );
+              }}
+              submit={submit}
+              onSucceeded={() => seriesBindings.retry()}
+            />
+          ) : null}
+          {writable &&
+          existingSeriesBinding?.kind === "bind-monitoring-series" &&
+          confirmationScope ? (
+            <ConfirmButton
+              label="撤销所选监测序列绑定"
+              availability={
+                commonReason
+                  ? { kind: "allowed" }
+                  : { kind: "unavailable", reason: "context-incomplete" }
+              }
+              requiredPermission={{ kind: "business", actions: ["manage-project"] }}
+              scope={confirmationScope}
+              intentRevision={`${seriesBindingChoice}|revoke|${commonReason}`}
+              createPlan={() =>
+                bindingPlan(
+                  "bind-monitoring-series",
+                  {
+                    operation: "revoke",
+                    previous: existingSeriesBinding.bindingRef,
+                    monitoringSeriesRef: existingSeriesBinding.monitoringSeriesRef,
+                    reason: commonReason,
+                  },
+                  existingSeriesBinding.unit,
+                )
+              }
+              submit={submit}
+              onSucceeded={() => seriesBindings.retry()}
+            />
+          ) : null}
+        </section>
+      ) : null}
+    </Card>
+  );
+}

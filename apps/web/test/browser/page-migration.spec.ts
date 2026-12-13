@@ -1,0 +1,318 @@
+/** 06 页面验收。合成样本，待甲方复核。 */
+import { expect, test, type Page } from "@playwright/test";
+import { startBusinessBrowserServer, unitParams } from "./business-server.mjs";
+
+let server: Awaited<ReturnType<typeof startBusinessBrowserServer>>;
+let query: string;
+test.beforeAll(async () => {
+  test.setTimeout(300_000);
+  server = await startBusinessBrowserServer({
+    pageMigration: true,
+    secondUnitAcceptance: true,
+    searchDockAcceptance: true,
+  });
+  query = "?" + new URLSearchParams(unitParams(server));
+  console.log("Chromium", test.info().project.name, "合成样本，待甲方复核");
+});
+test.afterAll(async () => server?.close());
+
+async function login(page: Page, role = "operator") {
+  await page.goto(server.origin + "/login");
+  await page.locator("input[name=loginName]").fill(server[role + "Login"]);
+  await page
+    .locator("input[name=password]")
+    .fill(role === "administrator" ? server.administratorPassword : server.accountPassword);
+  await page.locator("form button").click();
+  await expect(page.locator(".app-user-menu")).toBeVisible();
+  return page.locator("#main-content");
+}
+
+test("按精确单元预检并启动，父图与识别子图保存等待", async ({ page }) => {
+  const main = await login(page);
+  await page.goto(server.origin + "/identification" + query);
+  const preflight = page.waitForResponse((r) =>
+    r.url().endsWith("/risk-identification.preflight-unit"),
+  );
+  await main.getByRole("button", { name: /预检/ }).click();
+  const checked = await preflight;
+  expect(checked.request().postDataJSON().unit).toEqual(server.unit);
+  expect(checked.status()).toBe(200);
+  await main.locator("[data-unit-preflight] button").click();
+  const start = page.waitForResponse((r) => r.url().endsWith("/risk-identification.start-unit"));
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /确认提交/ })
+    .click();
+  const receipt = await start;
+  expect(receipt.request().postDataJSON().unit).toEqual(server.unit);
+  expect(await receipt.json()).toMatchObject({
+    kind: "waiting",
+    waiting: { kind: "knowledge-preparation" },
+    waitStateVersion: expect.any(String),
+    workflowRunRef: { kind: "workflow-run" },
+  });
+  await expect(main.locator('[data-unit-preflight] [role="status"]')).toBeVisible();
+});
+
+test("缺单元停读，旧地址不跳转，看板携带单元", async ({ page }) => {
+  const main = await login(page);
+  const requests: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST") requests.push(r.url());
+  });
+  for (const path of ["/identification", "/assessment", "/warnings", "/projects/documents"]) {
+    await page.goto(server.origin + path + "?project=" + server.projectId);
+    await expect(main.locator(".app-start-guide")).toBeVisible();
+  }
+  expect(
+    requests.filter((url) =>
+      /risk-identification.run-list|risk-identification.preflight-unit|source-catalog|risk-assessment.read/.test(
+        url,
+      ),
+    ),
+  ).toEqual([]);
+  for (const path of ["/ops/backup", "/review-audit", "/projects/overview"]) {
+    await page.goto(server.origin + path + query);
+    await expect(main.locator('section[data-page-state="unavailable"]')).toContainText("not-found");
+    expect(new URL(page.url()).pathname).toBe(path);
+  }
+  const dashboard = page.waitForRequest(
+    (r) => r.url().endsWith("/projection.dashboard-read") && r.postDataJSON()?.unit,
+  );
+  await page.goto(server.origin + "/overview" + query);
+  expect((await dashboard).postDataJSON().unit).toEqual(server.unit);
+  await expect(main.locator("[data-source-scope-state=ready]").first()).toBeVisible();
+});
+
+for (const [role, manager] of [
+  ["responder", false],
+  ["operator", true],
+] as const) {
+  test((manager ? "项目管理员" : "操作员") + "上传与维护工程资料", async ({ page }) => {
+    const main = await login(page, role);
+    await page.goto(server.origin + "/projects/documents" + query);
+    await expect(main.getByRole("button", { name: "导入文件" })).toBeEnabled();
+    await main
+      .getByText(/C34 清洗来源资料/)
+      .first()
+      .click();
+    await expect(main.getByRole("button", { name: "历史版本" })).toBeEnabled();
+    for (const name of ["适用范围", "登记解析纠错"]) {
+      await expect(main.getByRole("button", { name })).toBeEnabled({ enabled: manager });
+    }
+    await expect(page.locator(".view-mode-switch")).toHaveCount(manager ? 1 : 0);
+    if (manager) {
+      await main.getByRole("button", { name: "适用范围" }).click();
+      await page.getByLabel("资料适用状态").click();
+      await expect(page.getByText("已移除", { exact: true }).last()).toBeVisible();
+    }
+  });
+}
+
+test("系统管理员管理公共资料和工作流", async ({ page }) => {
+  const main = await login(page, "administrator");
+  await page.goto(server.origin + "/ops/materials");
+  await expect(main.getByRole("button", { name: "导入文件" })).toBeEnabled();
+  await page.goto(server.origin + "/ops/workflows");
+  await expect(main.getByRole("button", { name: "停用工作流" })).toBeEnabled();
+  await expect(page.locator('a[href^="/ops/backup"],a[href^="/ops/data-sources"]')).toHaveCount(0);
+});
+
+test("工程准备读取三类绑定和精确版本", async ({ page }) => {
+  const main = await login(page);
+  await page.goto(server.origin + "/scope" + query);
+  await main.getByText("维护修订", { exact: true }).last().click();
+  const select = (label: string) =>
+    main.locator("label").filter({ hasText: label }).locator("select").first();
+  await select("工程工序").selectOption({ index: 1 });
+  for (const [label, text] of [
+    ["工程资料", "C34 清洗来源资料"],
+    ["监测序列", "demo-c32-series-settlement"],
+  ]) {
+    const field = select(label);
+    const value = await field
+      .locator("option")
+      .filter({ hasText: text })
+      .first()
+      .getAttribute("value");
+    expect(value).toContain("@");
+    await field.selectOption(value!);
+  }
+  for (const name of ["工序绑定", "资料段与单元绑定", "监测序列与单元绑定"])
+    await expect(main.getByRole("heading", { name, exact: true })).toBeVisible();
+});
+
+test("评估依据、决定队列的全部范围只读", async ({ page }) => {
+  const main = await login(page);
+  await page.goto(server.origin + "/assessment" + query);
+  await main.locator('a[href*="/assessment/records/"]').first().click();
+  await expect(main.locator("[data-indicator-value-state]").first()).toBeVisible();
+  await page.goto(server.origin + "/decisions" + query);
+  await expect(main.locator("[data-rq-filter-value]")).toHaveCount(5);
+  await main.getByRole("checkbox", { name: /全部范围/ }).check();
+  await main.locator('a[href*="/decisions/"][href*="allScopes=1"]').first().click();
+  await expect(main.locator("[data-review-status=submitted]")).toBeVisible();
+  await expect(main.locator("[data-review-decision]")).toHaveCount(0);
+  await page.goto(server.origin + "/decisions" + query);
+  await main
+    .locator('a[href*="/decisions/"]')
+    .filter({ hasText: "synthetic-c25-scoring-candidate-missing-evidence" })
+    .first()
+    .click();
+  const revise = main.locator("[data-review-decision=return-for-revision] button");
+  await expect(revise).toBeDisabled();
+  await main.getByRole("textbox").fill("缺少实测依据，请补充测点及时间");
+  await revise.click();
+  const command = page.waitForResponse((r) =>
+    r.url().endsWith("/commands/risk-assessment.return-scoring"),
+  );
+  await page.getByRole("button", { name: "确认提交" }).click();
+  expect((await command).status()).toBe(200);
+  await expect(main.locator("[data-review-status=returned]")).toBeVisible();
+});
+
+test("按记录与任务的版本读取八段追溯和处置进度", async ({ page }) => {
+  const main = await login(page);
+  await page.goto(
+    server.origin +
+      "/trace/" +
+      encodeURIComponent(server.identification.recordAutoId) +
+      query +
+      "&version=1",
+  );
+  await expect(main.locator("[data-trace-node]")).toHaveCount(8);
+  const { entityId, versionId } = server.migrationTaskRef.reference;
+  await page.goto(
+    server.origin +
+      "/warnings/tasks/" +
+      encodeURIComponent(entityId) +
+      query +
+      "&version=" +
+      encodeURIComponent(versionId),
+  );
+  await expect(main.locator("[data-response-measure-status]").first()).toBeVisible();
+  await expect(main.locator('[data-response-latest-level-state="present"]').first()).toBeVisible();
+});
+
+test("建议经决定队列采纳，执行和反馈按各自版本回读", async ({ page }) => {
+  test.setTimeout(180_000);
+  const main = await login(page);
+  const { entityId, versionId } = server.migrationTaskRef.reference;
+  const task =
+    server.origin +
+    "/warnings/tasks/" +
+    encodeURIComponent(entityId) +
+    query +
+    "&version=" +
+    encodeURIComponent(versionId);
+  const field = (name: string) => main.getByRole("combobox", { name, exact: true });
+  async function submit(action: string, branch: string, kind: string) {
+    await main.getByRole("button", { name: action, exact: true }).click();
+    const response = page.waitForResponse((r) =>
+      r.url().endsWith("/commands/warning-response." + branch),
+    );
+    await page.getByRole("dialog").last().getByRole("button", { name: "确认提交" }).click();
+    const receipt = await response;
+    const body = await receipt.json();
+    expect(receipt.status(), JSON.stringify(body)).toBe(200);
+    expect(body.result.kind).toBe(kind);
+    return body.result;
+  }
+  const time = () =>
+    page.evaluate(() =>
+      new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19),
+    );
+  await page.goto(task + "&tab=recommendation");
+  await main.getByRole("button", { name: "建议 1", exact: true }).click();
+  await main.locator("textarea").fill("现场沉降超限，请核查并调整推进速率");
+  const submitted = await submit("提交建议", "submit-recommendation", "submitted");
+  await main.getByText("查看已提交的处置建议").click();
+  await expect(page).toHaveURL(
+    (url) => url.pathname === "/decisions/" + submitted.approvalSubmissionRef.reference.entityId,
+  );
+  const monitor = async (prefix: string) => {
+    await field(prefix + "监测序列").selectOption({ label: "地表沉降监测点 · 地表沉降" });
+    await field(prefix + "监测快照").selectOption(
+      JSON.stringify(server.settlementMonitoringSnapshotRef),
+    );
+  };
+  await monitor("执行前");
+  await submit("采纳建议", "adopt-recommendation", "adoption");
+  await expect(main.locator("[data-review-status=approved]")).toBeVisible();
+  await page.goto(task + "&tab=execution");
+  await field("正式建议").selectOption({ index: 1 });
+  await main.getByLabel("执行发生时间").fill(await time());
+  const group = main.getByRole("group", { name: "执行证据" });
+  const source = group.locator("option").filter({ hasText: "C32 验收资料 A" });
+  await group.locator("select").selectOption((await source.getAttribute("value"))!);
+  await group.getByRole("checkbox").first().check();
+  const execution = await submit("登记执行", "record-execution", "execution");
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.get("recordId") === execution.executionRecordRef.reference.entityId,
+  );
+  await field("反馈资料").selectOption(JSON.stringify(server.feedbackArtifactRef));
+  await monitor("处置后");
+  await field("实际评估记录").selectOption({ index: 1 });
+  await main.getByLabel("反馈发生时间").fill(await time());
+  const feedback = await submit("登记反馈", "record-feedback", "feedback");
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get("recordId") === feedback.feedbackRef.reference.entityId &&
+      url.searchParams.get("recordVersion") === feedback.feedbackRef.reference.versionId,
+  );
+  await page.goto(task + "&tab=calibration");
+  await main.getByRole("button", { name: "偏差校准 1", exact: true }).click();
+  await expect(main.getByRole("link", { name: "查看校准建议提交" })).toHaveAttribute(
+    "href",
+    /\/decisions\/[^?]+\?version=/,
+  );
+});
+
+test("助手回应现有提案，返回原单元不追加业务写入", async ({ page }) => {
+  const main = await login(page);
+  await page.goto(server.origin + "/decisions" + query);
+  await expect(main.locator("[data-rq-filter-value]")).toHaveCount(5);
+  const ref = server.searchDock.commandTasks[0].taskRef.reference;
+  const writes: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("/commands/")) writes.push(r.url());
+  });
+  await page.evaluate(
+    (url) => {
+      history.pushState({}, "", url);
+      dispatchEvent(new PopStateEvent("popstate"));
+    },
+    "/agent/tasks/" + encodeURIComponent(ref.entityId) + query + "&taskVersion=" + ref.versionId,
+  );
+  const proposal = main.locator("[data-assistant-proposal-card]");
+  await proposal.getByRole("button", { name: "拒绝提案" }).click();
+  expect(writes).toHaveLength(0);
+  const response = page.waitForResponse((r) =>
+    r.url().endsWith("/commands/agent-task.confirm-command"),
+  );
+  await page.getByRole("dialog").getByRole("button", { name: "确认提交" }).click();
+  expect((await response).status()).toBe(200);
+  await expect(proposal).toHaveCount(0);
+  await main.locator("[data-assistant-return]").click();
+  await expect(page).toHaveURL(server.origin + "/decisions" + query);
+  expect(writes).toHaveLength(1);
+});
+
+test("助手按任务进入并经确认取消排队任务", async ({ page }) => {
+  const main = await login(page);
+  await page.goto(server.origin + "/agent" + query);
+  await main
+    .getByRole("listitem")
+    .filter({ hasText: "排队中" })
+    .getByRole("button", { name: /非结构化知识/ })
+    .first()
+    .click();
+  const header = main.locator("[data-assistant-header]");
+  await expect(header).toContainText("排队中");
+  await main.getByRole("button", { name: "取消任务" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /确认提交/ })
+    .click();
+  await expect(header).toContainText("已取消");
+});

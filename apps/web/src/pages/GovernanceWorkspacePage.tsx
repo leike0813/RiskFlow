@@ -17,13 +17,7 @@ import "./governance.css";
  * 当前发布集合，无权区域不披露数量或名称，根页不加载全工程正文。
  */
 export default function GovernanceWorkspacePage() {
-  const { selector } = useEngineering();
   const projectPath = useProjectPath();
-
-  const { state, retry } = usePageQuery<readonly ReleaseSetMemberView[]>(
-    async (projectId, signal) => await readCurrentReleaseSet(projectId, signal),
-    [selector.projectId],
-  );
 
   return (
     <>
@@ -55,40 +49,51 @@ export default function GovernanceWorkspacePage() {
           );
         })}
 
-        <Card title="当前版本">
-          <PageStateView
-            state={state}
-            title="当前版本"
-            emptyMessage="当前工程尚无已发布知识版本"
-            onRetry={retry}
-          >
-            {(releases) =>
-              releases.length === 0 ? (
-                <div className="kme-empty">当前工程尚无已发布知识版本</div>
-              ) : (
-                <ul className="gov-releases">
-                  {releases.map((member) => (
-                    <li key={member.definitionType} className="gov-release">
-                      <span className="gov-release-type">
-                        {definitionTypeLabel(member.definitionType)}
-                      </span>
-                      <VersionTag>{member.releaseRef.reference.versionId}</VersionTag>
-                    </li>
-                  ))}
-                </ul>
-              )
-            }
-          </PageStateView>
-          {state.kind === "ready" && state.value.length > 0 && (
-            <TechnicalDetails
-              items={state.value.map((member) => ({
-                label: definitionTypeLabel(member.definitionType),
-                value: `${member.releaseRef.reference.entityId}@${member.releaseRef.reference.versionId}`,
-              }))}
-            />
-          )}
-        </Card>
+        <CurrentReleases />
       </div>
     </>
+  );
+}
+
+export function CurrentReleases() {
+  const { selector } = useEngineering();
+  const { state, retry } = usePageQuery<readonly ReleaseSetMemberView[]>(
+    async (projectId, signal) => await readCurrentReleaseSet(projectId, signal),
+    [selector.projectId],
+  );
+  return (
+    <Card title="当前版本">
+      <PageStateView
+        state={state}
+        title="当前版本"
+        emptyMessage="当前工程尚无已发布知识版本"
+        onRetry={retry}
+      >
+        {(releases) =>
+          releases.length === 0 ? (
+            <div className="kme-empty">当前工程尚无已发布知识版本</div>
+          ) : (
+            <ul className="gov-releases">
+              {releases.map((member) => (
+                <li key={member.definitionType} className="gov-release">
+                  <span className="gov-release-type">
+                    {definitionTypeLabel(member.definitionType)}
+                  </span>
+                  <VersionTag>{member.releaseRef.reference.versionId}</VersionTag>
+                </li>
+              ))}
+            </ul>
+          )
+        }
+      </PageStateView>
+      {state.kind === "ready" && state.value.length > 0 && (
+        <TechnicalDetails
+          items={state.value.map((member) => ({
+            label: definitionTypeLabel(member.definitionType),
+            value: `${member.releaseRef.reference.entityId}@${member.releaseRef.reference.versionId}`,
+          }))}
+        />
+      )}
+    </Card>
   );
 }

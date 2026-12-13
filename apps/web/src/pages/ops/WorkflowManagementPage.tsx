@@ -1,6 +1,7 @@
 import { randomId } from "../../shared/randomId.js";
 import { useEffect, useState } from "react";
 import { Modal } from "antd";
+import type { VersionReference } from "@riskflow/contracts/common";
 import {
   WorkflowPackageParameterV1Schema,
   type WorkflowManagementCommandV1,
@@ -50,6 +51,7 @@ export default function WorkflowManagementPage() {
   const [configuration, setConfiguration] = useState<WorkflowPackageConfigurationV1 | null>(null);
   const [pending, setPending] = useState(false);
   const [command, setCommand] = useState<WorkflowManagementCommandV1>();
+  const [reasonCode, setReasonCode] = useState("");
   const [outcome, setOutcome] = useState<WorkflowManagementCommandResultV1 | null>(null);
   const [commandFailed, setCommandFailed] = useState(false);
 
@@ -58,6 +60,7 @@ export default function WorkflowManagementPage() {
     setConfiguration(null);
     setOutcome(null);
     setCommand(undefined);
+    setReasonCode("");
     setCommandFailed(false);
   }, [selected]);
   useEffect(() => {
@@ -85,16 +88,49 @@ export default function WorkflowManagementPage() {
     );
   };
 
+  const prepareDecision = (
+    kind: "deactivate" | "rollback",
+    historicalReleaseRef?: VersionReference,
+  ) => {
+    if (
+      detail.state.kind !== "ready" ||
+      selected === null ||
+      pending ||
+      (kind === "rollback" && historicalReleaseRef === undefined)
+    )
+      return;
+    setReasonCode("");
+    const binding = {
+      workflowId: selected,
+      expectedReleaseRef: detail.state.value.effective.releaseRef,
+      idempotencyKey: `web-workflow-${randomId()}`,
+      reasonCode: "",
+    };
+    setCommand(
+      kind === "deactivate"
+        ? { kind, ...binding }
+        : { kind, ...binding, historicalReleaseRef: historicalReleaseRef! },
+    );
+  };
+
   const publish = async () => {
     if (!command || pending || !authorized) return;
     setPending(true);
     setOutcome(null);
     setCommandFailed(false);
     try {
-      const result = await sendWorkflowCommand(command);
+      const submittedCommand =
+        command.kind === "deactivate" || command.kind === "rollback"
+          ? { ...command, reasonCode: reasonCode.trim() }
+          : command;
+      const result = await sendWorkflowCommand(submittedCommand);
       setCommand(undefined);
       setOutcome(result);
-      if (result.kind === "published") {
+      if (
+        result.kind === "published" ||
+        result.kind === "deactivated" ||
+        result.kind === "rolled-back"
+      ) {
         setBeforeVersion(undefined);
         detail.reload();
         catalog.reload();
@@ -180,6 +216,17 @@ export default function WorkflowManagementPage() {
                                   </Field>
                                   <Field label="发布动作">{value.effective.action}</Field>
                                 </dl>
+                                {beforeVersion === undefined &&
+                                value.effective.action !== "deactivate" ? (
+                                  <button
+                                    className="op-btn"
+                                    type="button"
+                                    disabled={pending}
+                                    onClick={() => prepareDecision("deactivate")}
+                                  >
+                                    停用工作流
+                                  </button>
+                                ) : null}
                                 <h4>执行阶段</h4>
                                 <ol>
                                   {value.descriptor.stages.map((stage) => (
@@ -284,6 +331,10 @@ export default function WorkflowManagementPage() {
                                 ) : null}
                                 {outcome?.kind === "published" ? (
                                   <p role="status">已发布：{version(outcome.release.releaseRef)}</p>
+                                ) : outcome?.kind === "deactivated" ? (
+                                  <p role="status">已停用：{version(outcome.release.releaseRef)}</p>
+                                ) : outcome?.kind === "rolled-back" ? (
+                                  <p role="status">已回滚：{version(outcome.release.releaseRef)}</p>
                                 ) : outcome?.kind === "conflict" ? (
                                   <p role="alert">发布冲突：{outcome.code}，请刷新后重试。</p>
                                 ) : outcome?.kind === "invalid" ? (
@@ -299,6 +350,23 @@ export default function WorkflowManagementPage() {
                                     <li key={release.releaseRef.versionId}>
                                       {version(release.releaseRef)} · {release.action} ·{" "}
                                       {release.publishedAt ?? "时间未提供"}
+                                      {release.reasonCode ? ` · 原因码 ${release.reasonCode}` : ""}
+                                      {release.basedOnReleaseRef
+                                        ? ` · 来源 ${version(release.basedOnReleaseRef)}`
+                                        : ""}
+                                      {release.releaseRef.versionId ===
+                                      value.effective.releaseRef.versionId ? null : (
+                                        <button
+                                          className="op-btn"
+                                          type="button"
+                                          disabled={pending || beforeVersion !== undefined}
+                                          onClick={() =>
+                                            prepareDecision("rollback", release.releaseRef)
+                                          }
+                                        >
+                                          回滚到此版本
+                                        </button>
+                                      )}
                                     </li>
                                   ))}
                                 </ol>
@@ -336,17 +404,46 @@ export default function WorkflowManagementPage() {
       </SystemReadView>
       <Modal
         open={authorized && command !== undefined}
-        title={command?.kind === "restore-default" ? "确认恢复默认" : "确认发布工作流配置"}
+        title={
+          command?.kind === "restore-default"
+            ? "确认恢复默认"
+            : command?.kind === "deactivate"
+              ? "确认停用工作流"
+              : command?.kind === "rollback"
+                ? "确认回滚工作流"
+                : "确认发布工作流配置"
+        }
         okText={commandFailed ? "重试" : "确认"}
         cancelText="取消"
+        okButtonProps={{
+          disabled:
+            (command?.kind === "deactivate" || command?.kind === "rollback") &&
+            reasonCode.trim() === "",
+        }}
         onOk={() => void publish()}
         onCancel={() => {
           if (!pending) setCommand(undefined);
         }}
         confirmLoading={pending}
       >
-        <p>发布后，全系统的新运行将使用这个版本。</p>
-        {commandFailed ? <p role="alert">命令未完成，可重试同一次发布。</p> : null}
+        <p>
+          {command?.kind === "deactivate"
+            ? "停用将追加一条决定记录，不会改写历史运行。"
+            : command?.kind === "rollback"
+              ? "回滚将以选定历史版本的配置追加新版本，历史记录保持不变。"
+              : "发布后，全系统的新运行将使用这个版本。"}
+        </p>
+        {command?.kind === "deactivate" || command?.kind === "rollback" ? (
+          <label className="op-form-field">
+            <span>原因码</span>
+            <input
+              value={reasonCode}
+              disabled={pending || commandFailed}
+              onChange={(event) => setReasonCode(event.target.value)}
+            />
+          </label>
+        ) : null}
+        {commandFailed ? <p role="alert">命令未完成，可重试同一次命令。</p> : null}
       </Modal>
     </OpsPage>
   );

@@ -1,3 +1,4 @@
+import { pages } from "../app/pageAddressTable.js";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { ActionV1 } from "@riskflow/contracts/vocabulary";
@@ -13,12 +14,13 @@ import type { WebContextActionV1, WebContextV1 } from "../app/state.js";
 import { routePathFor, type WebRouteRegistryV1, type WebRouteResolutionV1 } from "../app/routes.js";
 import {
   navEntriesForMode,
+  activeNavEntryV1,
   navigationPermission,
   WEB_NAV_ENTRIES_V1,
   type NavigationPermissionStateV1,
   type WebNavEntryIdV1,
 } from "./navigation.js";
-import { NavGroups, navigateClick } from "./NavGroups.js";
+import { NavGroups, NavEntry, navigateClick } from "./NavGroups.js";
 import {
   ScopeRibbon,
   type WebProcessNodeOptionV1,
@@ -37,7 +39,6 @@ import { isSearchShortcutV1, SearchPanel } from "./SearchPanel.js";
 import "./AppShell.css";
 import { useViewMode } from "../app/viewMode.js";
 import { ModeSwitch } from "../components/ModeSwitch.js";
-import "../components/ViewDisclosure.css";
 
 /** 上下文证据：结构定位必有，正文只在真实未脱敏时存在。 */
 export type ContextEvidenceV1 =
@@ -136,22 +137,6 @@ const routeTitle = (route: WebRouteResolutionV1): string =>
     : route.kind === "redirect"
       ? "风险态势"
       : "页面不可用";
-
-/**
- * 系统管理地址。
- *
- * 全部来自已登记的业务路由（辅助入口，不占一级导航）。
- * 入口只对当前服务端确认的系统管理员呈现，且不依赖工程上下文。
- */
-const ADMINISTRATOR_MENU_V1: readonly Readonly<{ routeId: string; label: string }>[] =
-  Object.freeze([
-    Object.freeze({ routeId: "business.ops.access", label: "账号与权限" }),
-    Object.freeze({ routeId: "business.ops.data.sources", label: "数据来源" }),
-    Object.freeze({ routeId: "business.ops.health", label: "系统健康" }),
-    Object.freeze({ routeId: "business.ops.model.versions", label: "模型版本" }),
-    Object.freeze({ routeId: "business.ops.backup", label: "备份" }),
-    Object.freeze({ routeId: "business.ops.workflows", label: "工作流管理" }),
-  ]);
 
 const ContextEvidence = ({ content }: { readonly content: ContextEvidenceV1 }): ReactNode => {
   if (content.kind === "error") {
@@ -364,7 +349,7 @@ export const AppShell = ({
   relatedObjects,
   agentContribution,
 }: AppShellPropsV1): ReactNode => {
-  const { mode, setMode } = useViewMode();
+  const { mode, setMode, canSwitch } = useViewMode();
   // 注销生命周期：进行中禁止重复提交；失败保持现有会话并提供重试。
   const [logoutPending, setLogoutPending] = useState(false);
   const [logoutFailed, setLogoutFailed] = useState(false);
@@ -505,7 +490,11 @@ export const AppShell = ({
             ? renderedEntries[Number(event.key) - 1]
             : undefined;
         navigationPrefix.current = 0;
-        if (entry !== undefined && permissions[entry.id] !== "denied") {
+        if (
+          entry !== undefined &&
+          !entry.path.includes(":") &&
+          permissions[entry.id] !== "denied"
+        ) {
           event.preventDefault();
           onNavigate?.(entry.routeId);
           return;
@@ -570,19 +559,9 @@ export const AppShell = ({
     visibleEvidence !== undefined;
   const activeRouteId = route.kind === "matched" ? route.route.routeId : null;
   const title = routeTitle(route);
-  /**
-   * CH-9 D-10：系统管理入口是用户菜单里的五条既有管理地址。
-   *
-   * 路径只从注册表解析：未登记的条目不发明路径，也不退化成别的合法对象。
-   * 管理入口与工程上下文相互独立——没有工程时同样可达。
-   */
-  const administratorEntries =
-    systemAdministrator === true
-      ? ADMINISTRATOR_MENU_V1.map((entry) => ({
-          ...entry,
-          path: routePathFor(entry.routeId, registry),
-        })).filter((entry): entry is typeof entry & { path: string } => entry.path !== undefined)
-      : [];
+  const activeStage = activeNavEntryV1(renderedEntries, activeRouteId, registry);
+  const adminPath =
+    systemAdministrator === true ? routePathFor(pages.F8.routeId, registry) : undefined;
   return (
     <div
       className="app-shell"
@@ -633,7 +612,7 @@ export const AppShell = ({
             {/* 资料来源声明留在原工程菜单：它不是范围选择器，选择语义与评估页一致。 */}
             <AssessmentSourcePicker projectId={context.projectId} />
           </details>
-          <ModeSwitch mode={mode} onChange={setMode} />
+          {canSwitch && <ModeSwitch mode={mode} onChange={setMode} />}
           <details className="app-user-menu">
             <summary>用户</summary>
             <div className="app-user-popover">
@@ -644,23 +623,15 @@ export const AppShell = ({
               >
                 快捷键
               </button>
-              {systemAdministrator !== true ? null : administratorEntries.length === 0 ? (
-                <span data-user-role="administrator">系统管理员</span>
-              ) : (
-                <nav className="app-header-menu" aria-label="系统管理">
-                  {administratorEntries.map((entry) => (
-                    <a
-                      key={entry.routeId}
-                      className="app-header-link"
-                      data-user-role="administrator"
-                      data-administrator-route={entry.routeId}
-                      href={entry.path}
-                      onClick={(event) => navigateClick(event, entry.routeId, onNavigate)}
-                    >
-                      {entry.label}
-                    </a>
-                  ))}
-                </nav>
+              {adminPath && (
+                <a
+                  className="app-header-link"
+                  data-user-role="administrator"
+                  href={adminPath}
+                  onClick={(event) => navigateClick(event, pages.F8.routeId, onNavigate)}
+                >
+                  {pages.F8.title}
+                </a>
               )}
               {onLogout === undefined || sessionAuthenticated !== true ? null : (
                 <>
@@ -692,6 +663,20 @@ export const AppShell = ({
         onContextAction={(action) => onContextChange?.(action)}
         status={scopeStatus}
       />
+      <nav className="app-stages" aria-label="业务阶段">
+        {renderedEntries
+          .filter((entry) => entry.stageLink)
+          .map((entry) => (
+            <NavEntry
+              key={entry.id}
+              entry={entry}
+              permission={permissions[entry.id]}
+              active={activeStage?.id === entry.id}
+              registry={registry}
+              onNavigate={onNavigate}
+            />
+          ))}
+      </nav>
       <nav className="app-nav" aria-label="业务导航">
         <button
           type="button"

@@ -158,6 +158,7 @@ export const startLoopbackTlsTermination = async (upstreamOrigin) => {
   }
   return {
     origin: `https://127.0.0.1:${address.port}`,
+    certPath,
     close: async () => {
       server.closeAllConnections();
       await new Promise((done) => server.close(() => done()));

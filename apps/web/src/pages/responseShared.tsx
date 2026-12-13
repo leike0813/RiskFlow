@@ -1,3 +1,8 @@
+import { TechnicalDetails } from "../components/TechnicalDetails.js";
+import { pages, objectPath } from "../app/pageAddressTable.js";
+import type { EvaluationUnitRefV1 } from "@riskflow/contracts/ports";
+import { useCurrentUnit } from "../api/engineering.js";
+import { useScopeAction } from "../app/ScopeActionProvider.js";
 /**
  * 处置域共享界面件（design D-01、D-08、D-09）。
  *
@@ -20,8 +25,8 @@ import {
 
 /** 处置域两个二级入口；任务详情保留精确深链，不另占入口。 */
 export const responseTabs = [
-  { to: "/warnings", label: "预警" },
-  { to: "/warnings/tasks", label: "处置任务" },
+  { to: pages.S5.path, label: "预警" },
+  { to: pages.S5.path + pages.S5.children[1].suffix, label: "处置任务" },
 ] as const;
 
 /**
@@ -85,12 +90,20 @@ export interface ResponseRiskMainlineGroup<T> {
  * 插入顺序即输出顺序：同一风险输入的条目归到首次出现的位置，组内保持输入顺序。
  * 不同风险输入不会被并为一条，也不把组内计数折算成主线计数。
  */
-export const groupResponseTasksByRisk = <T extends { readonly riskInput: KindRef }>(
+export const groupResponseTasksByRisk = <
+  T extends { readonly riskInput: KindRef; readonly unit?: EvaluationUnitRefV1 },
+>(
   items: readonly T[],
 ): readonly ResponseRiskMainlineGroup<T>[] => {
   const groups = new Map<string, ResponseRiskMainlineGroup<T>>();
   for (const item of items) {
-    const key = responseRiskMainlineKey(item.riskInput);
+    const key = item.unit
+      ? JSON.stringify([
+          responseRiskMainlineKey(item.riskInput),
+          item.unit.businessSpatialScopeRef.reference,
+          item.unit.engineeringProcessRef.reference,
+        ])
+      : responseRiskMainlineKey(item.riskInput);
     const group = groups.get(key);
     if (group === undefined) {
       groups.set(key, { key, riskInput: item.riskInput, items: [item] });
@@ -323,7 +336,7 @@ export const buildResponseWorkspacePath = (input: {
     params.delete("recordId");
     params.delete("recordVersion");
   }
-  return `/warnings/tasks/${encodeURIComponent(input.taskId)}?${params.toString()}`;
+  return `${objectPath(pages.S7.path, input.taskId)}?${params.toString()}`;
 };
 
 /** 子记录三键到精确引用的转换；kind 与页签一致时才成立。 */
@@ -336,44 +349,6 @@ export const responseRecordRef = (selection: {
   reference: { entityId: selection.recordId, versionId: selection.recordVersion },
 });
 
-/**
- * 五类旧地址到规范选择的映射：旧地址只表达子记录，任务与版本由所属事实给出。
- * 纯登记地址（只带 task/taskVersion）不制造子记录。
- */
-export const RESPONSE_LEGACY_TEMPLATES = [
-  {
-    path: "/response/recommendations/:recommendationId",
-    relation: "recommendation",
-    recordKind: "response-recommendation",
-  },
-  {
-    path: "/response/predictions/:predictionId",
-    relation: "forecast",
-    recordKind: "effect-forecast",
-  },
-  {
-    path: "/response/executions/register",
-    relation: "execution",
-    recordKind: "execution-record",
-  },
-  {
-    path: "/response/feedback/:feedbackId",
-    relation: "feedback",
-    recordKind: "feedback",
-  },
-  {
-    path: "/response/calibrations/:suggestionId",
-    relation: "calibration",
-    recordKind: "calibration-suggestion",
-  },
-] as const;
-
-/** 旧地址的子记录参数名：版本沿原参数名，不与任务版本混用。 */
-export const RESPONSE_LEGACY_VERSION_PARAM = "version";
-export const RESPONSE_LEGACY_TASK_PARAM = "task";
-export const RESPONSE_LEGACY_TASK_VERSION_PARAM = "taskVersion";
-
-/** 定位成功后只替换业务身份；独立来源仍使用对应永久精确地址。 */
 export const responseLocatedRecordPath = (
   recordRef: KindRef,
   location: WarningResponseLocationView,
@@ -407,24 +382,13 @@ export const responseLocatedRecordPath = (
     "recordVersion",
   ])
     params.delete(key);
-  params.set("version", recordRef.reference.versionId);
-  const id = encodeURIComponent(recordRef.reference.entityId);
-  let path: string;
-  switch (recordKind) {
-    case "execution-record":
-      path = "/response/executions/register";
-      params.set("execution", recordRef.reference.entityId);
-      break;
-    case "feedback":
-      path = `/response/feedback/${id}`;
-      break;
-    case "calibration-suggestion":
-      path = `/response/calibrations/${id}`;
-      break;
-    default:
-      throw clientError("CONTRACT_INVALID");
-  }
-  return `${path}?${params.toString()}`;
+  if (!["execution-record", "feedback", "calibration-suggestion"].includes(recordKind))
+    throw clientError("CONTRACT_INVALID");
+  params.delete("version");
+  params.set("recordKind", recordKind);
+  params.set("recordId", recordRef.reference.entityId);
+  params.set("recordVersion", recordRef.reference.versionId);
+  return `${pages.S5.path}?${params}`;
 };
 
 /**
@@ -499,78 +463,109 @@ export function ResponseRecordLink({
   );
 }
 
-/** 永久旧模板只解析自己的身份字段；任务与记录版本不可互相补齐。 */
-export type LegacyResponseSelection =
-  | { readonly kind: "invalid" }
-  | { readonly kind: "registration"; readonly taskRef?: KindRef }
-  | {
-      readonly kind: "record";
-      readonly relation: ResponseRelationKind;
-      readonly targetKind: "recommendation" | "forecast" | "execution" | "feedback" | "calibration";
-      readonly entityId: string;
-      readonly version: string;
-      readonly recordRef?: KindRef;
-      readonly taskRef?: KindRef;
-    };
+export function useWarningScope() {
+  const [params, setParams] = useSearchParams();
+  const current = useCurrentUnit();
+  const all = params.get("allScopes") === "1";
+  const unit = all ? undefined : current;
+  const toggle = (
+    <label>
+      <input
+        type="checkbox"
+        checked={all}
+        onChange={(event) => {
+          const next = new URLSearchParams(params);
+          if (event.target.checked) next.set("allScopes", "1");
+          else next.delete("allScopes");
+          setParams(next);
+        }}
+      />
+      全部范围（只读）
+    </label>
+  );
+  return { unit, toggle, all };
+}
 
-export const parseLegacyResponseSelection = (
-  params: Record<string, string | undefined>,
-  search: URLSearchParams,
-): LegacyResponseSelection => {
-  const keys = ["version", "task", "taskVersion", "execution"] as const;
-  if (
-    keys.some((key) => {
-      const value = singleParam(search, key);
-      return value.present && !value.ok;
-    })
-  )
-    return { kind: "invalid" };
-  // 规范身份键不能覆盖旧模板自己的目标。
-  if (["recordKind", "recordId", "recordVersion", "tab"].some((key) => search.has(key)))
-    return { kind: "invalid" };
-  const version = search.get("version")?.trim() ?? "";
-  const task = search.get("task")?.trim() ?? "";
-  const taskVersion = search.get("taskVersion")?.trim() ?? "";
-  const execution = search.get("execution")?.trim() ?? "";
-  if ((task === "") !== (taskVersion === "")) return { kind: "invalid" };
-  const taskRef: KindRef | undefined =
-    task === ""
-      ? undefined
-      : {
-          kind: "warning-response-task",
-          reference: { entityId: task, versionId: taskVersion },
-        };
-  const templates = [
-    [params.recommendationId, "recommendation", "recommendation"],
-    [params.predictionId, "forecast", "forecast"],
-    [params.feedbackId, "feedback", "feedback"],
-    [params.suggestionId, "calibration", "calibration"],
-  ] as const;
-  const named = templates.find(([id]) => id !== undefined);
-  if (named !== undefined && (taskRef !== undefined || execution !== ""))
-    return { kind: "invalid" };
-  if (named === undefined && execution === "") {
-    if (version !== "") return { kind: "invalid" };
-    return { kind: "registration", ...(taskRef === undefined ? {} : { taskRef }) };
-  }
-  const entityId = named?.[0] ?? execution;
-  const relation = named?.[1] ?? "execution";
-  const targetKind = named?.[2] ?? "execution";
-  if (entityId === "") return { kind: "invalid" };
-  return {
-    kind: "record",
-    relation,
-    targetKind,
-    entityId,
-    version,
-    ...(version === ""
-      ? {}
-      : {
-          recordRef: {
-            kind: RESPONSE_RELATION_RECORD_KINDS[relation],
-            reference: { entityId, versionId: version },
+export function UnitLabel({ unit }: { unit?: EvaluationUnitRefV1 | undefined }) {
+  const { state } = useEngineering();
+  if (!unit) return <>未绑定</>;
+  const scope =
+    state.kind === "ready"
+      ? state.value.spatialScopes.find(
+          (s) =>
+            s.spatialScopeRef.reference.entityId ===
+              unit.businessSpatialScopeRef.reference.entityId &&
+            s.spatialScopeRef.reference.versionId ===
+              unit.businessSpatialScopeRef.reference.versionId,
+        )
+      : undefined;
+  const process = scope?.processes?.find(
+    (p) =>
+      p.processRef.reference.entityId === unit.engineeringProcessRef.reference.entityId &&
+      p.processRef.reference.versionId === unit.engineeringProcessRef.reference.versionId,
+  );
+  return (
+    <>
+      {scope?.name ?? "已绑定区段"} · {process?.name ?? "已绑定工序"}
+      <TechnicalDetails
+        items={[
+          {
+            label: "空间",
+            value:
+              unit.businessSpatialScopeRef.reference.entityId +
+              "@" +
+              unit.businessSpatialScopeRef.reference.versionId,
           },
-        }),
-    ...(taskRef === undefined ? {} : { taskRef }),
-  };
-};
+          {
+            label: "工序",
+            value:
+              unit.engineeringProcessRef.reference.entityId +
+              "@" +
+              unit.engineeringProcessRef.reference.versionId,
+          },
+        ]}
+      />
+    </>
+  );
+}
+
+export function ObjectScope({ unit }: { unit?: EvaluationUnitRefV1 | undefined }) {
+  const { context } = useEngineering();
+  const dispatch = useScopeAction();
+  const [params] = useSearchParams();
+  const same =
+    unit &&
+    unit.businessSpatialScopeRef.reference.entityId ===
+      context.spatialScopeRef?.reference.entityId &&
+    unit.businessSpatialScopeRef.reference.versionId ===
+      context.spatialScopeRef?.reference.versionId &&
+    unit.engineeringProcessRef.reference.entityId ===
+      context.engineeringProcessRef?.reference.entityId &&
+    unit.engineeringProcessRef.reference.versionId ===
+      context.engineeringProcessRef?.reference.versionId;
+  return (
+    <div>
+      所属范围 <UnitLabel unit={unit} />
+      {unit && (!same || params.get("allScopes") === "1") && (
+        <>
+          <span role="status">{same ? "全部范围只读" : "与当前范围不同"}</span>
+          <button
+            type="button"
+            onClick={() =>
+              dispatch({
+                type: "replace",
+                context: {
+                  ...context,
+                  spatialScopeRef: unit.businessSpatialScopeRef,
+                  engineeringProcessRef: unit.engineeringProcessRef,
+                },
+              })
+            }
+          >
+            切到该范围
+          </button>
+        </>
+      )}
+    </div>
+  );
+}

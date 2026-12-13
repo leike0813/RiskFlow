@@ -874,9 +874,11 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
       }
     | { readonly kind: "failed"; readonly error: ModuleErrorV1 }
   > {
+    // 审批已经占用原命令回执，预测运行沿用幂等键并单独登记启动命令。
+    const commandId = `${input.command.commandId}:forecast`;
     const authorization = await this.#issueAuthorization({
       branch: "workflow.start-run",
-      invocationId: input.command.commandId,
+      invocationId: commandId,
       projectId: input.command.projectId,
       actorId: input.command.actorId,
       requestedAt: input.command.issuedAt,
@@ -894,7 +896,7 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
     };
     const result = await this.#ports.workflow.startRun({
       kind: "start-run",
-      commandId: input.command.commandId,
+      commandId,
       idempotencyKey: input.command.idempotencyKey,
       projectId: input.command.projectId,
       actorId: input.command.actorId,

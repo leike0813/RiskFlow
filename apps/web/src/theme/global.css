@@ -1,5 +1,3 @@
-@import "./simple.css";
-
 /* 全局基础样式与页面级排版 */
 * {
   box-sizing: border-box;
@@ -115,4 +113,23 @@ textarea {
 }
 .agent-context-note p {
   color: var(--text-2);
+}
+
+:where(input, select, textarea, button, .ant-modal, .ant-drawer, dialog) {
+  font-size: var(--text-md);
+  line-height: var(--text-md-lh);
+}
+button,
+input:not([type="checkbox"]):not([type="radio"]),
+select {
+  min-height: var(--control-height);
+}
+button {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.chart-surface,
+.chart-frame {
+  max-width: 100%;
 }

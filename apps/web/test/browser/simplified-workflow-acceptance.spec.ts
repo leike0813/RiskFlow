@@ -15,13 +15,14 @@
  */
 import { expect, test } from "@playwright/test";
 
-import { startBusinessBrowserServer } from "./business-server.mjs";
+import { startBusinessBrowserServer, unitParams } from "./business-server.mjs";
 
 /** @type {Awaited<ReturnType<typeof startBusinessBrowserServer>>} */
 let server;
 
 test.beforeAll(async () => {
   server = await startBusinessBrowserServer({
+    pageMigration: true,
     dashboardAcceptance: true,
     searchDockAcceptance: true,
     // 迟到响应用例需要两个不同的评估单元才能验证范围切换。
@@ -42,16 +43,16 @@ const loginGate = (page) => page.locator('input[name="loginName"]');
 /** 深链必须带工程：直接拼接会在已有查询串后接出坏 URL。 */
 const withProject = (path, params = {}) =>
   `${path}?${new URLSearchParams({
-    project: server.projectId,
+    ...(path === "/scope" ? { project: server.projectId } : unitParams(server)),
     ...params,
   }).toString()}`;
 
 /**
- * 范围三元组按 context.ts 的参数名表达：scopeRef 与 processNode 只在有工程时成立。
+ * 范围三元组按 context.ts 的参数名表达：scopeRef 与 processRef 只在有工程时成立。
  * 页面自己的 scope／scopeVersion 是精确修订深链，不是范围三元组。
  */
 const withRange = (path, range = {}) => {
-  const params = { project: server.projectId };
+  const params = { ...unitParams(server) };
   for (const [key, value] of Object.entries(range)) {
     if (value !== undefined && value !== null) params[key] = value;
   }
@@ -95,7 +96,7 @@ const isAssessmentRead = (request, operation) =>
 const pendingCatalogScopeId = (request) => {
   const payload = queryPayload(request);
   if (payload?.operation !== "pending-catalog") return null;
-  return payload.spatialScopeRef?.reference?.entityId ?? null;
+  return request.postDataJSON().unit?.businessSpatialScopeRef?.reference?.entityId ?? null;
 };
 
 /**
@@ -216,7 +217,7 @@ const switchScope = async (page, scopeRef) => {
   await page.evaluate((next) => {
     const target = new URL(window.location.href);
     target.searchParams.set("scopeRef", next);
-    target.searchParams.delete("processNode");
+    target.searchParams.delete("processRef");
     window.history.pushState({}, "", target);
     window.dispatchEvent(new PopStateEvent("popstate"));
   }, scopeRef);
@@ -245,93 +246,27 @@ test("范围条提供既有读面的真实选项，选择写回地址栏、路�
   const commands = trackCommands(page);
   await login(page, server.operatorLogin, withProject("/scope"));
 
-  // 简洁模式是业务账号的默认呈现；范围条常驻且只有三项范围选择。
-  await expect(page.locator(".app-shell")).toHaveAttribute("data-view-mode", "simple");
-  const ribbon = page.locator('[data-scope-ribbon="true"]');
-  await expect(ribbon).toBeVisible();
-  const selects = ribbon.locator("select");
+  await expect(page.locator(".app-shell")).toHaveAttribute("data-view-mode", "full");
+  const selects = page.locator('[data-scope-ribbon="true"] select');
   await expect(selects).toHaveCount(3);
-  await expect.poll(() => selects.nth(0).inputValue()).toBe(server.projectId);
-  expect(await selects.nth(1).inputValue()).toBe("");
-  expect(await selects.nth(2).inputValue()).toBe("");
-
-  // 选项值按范围条自己的表达给出（评估单元为「实体:版本」），地址栏按 context.ts 的
-  // 「实体@版本」表达：两者是同一份精确引用，只是分隔符不同。
-  const optionValues = async (index) =>
-    selects
-      .nth(index)
-      .locator("option")
-      .evaluateAll((options) =>
-        options.map((option) => option.getAttribute("value") ?? "").filter((value) => value !== ""),
-      );
-  const toUrlScopeRef = (optionValue) => {
-    const separator = optionValue.lastIndexOf(":");
-    return `${optionValue.slice(0, separator)}@${optionValue.slice(separator + 1)}`;
-  };
-  const toRibbonValue = (scopeRef) => {
-    const separator = scopeRef.lastIndexOf("@");
-    return `${scopeRef.slice(0, separator)}:${scopeRef.slice(separator + 1)}`;
-  };
-
-  // 接线后两个范围选择器提供既有读面返回的真实选项：评估单元取工程上下文读，
-  // 本次工序取当前发布集合的工序模型节点；未选择时仍为空值。
-  await expect.poll(async () => (await optionValues(1)).length).toBeGreaterThan(0);
-  await expect.poll(async () => (await optionValues(2)).length).toBeGreaterThan(0);
-  const [unitOption] = await optionValues(1);
-  const [nodeOption] = await optionValues(2);
-
-  // 经范围条选择本次工序：写回地址栏、路径不变。
-  const before = new URL(page.url());
-  await selects.nth(2).selectOption(nodeOption);
-  await expect.poll(() => new URL(page.url()).searchParams.get("processNode")).toBe(nodeOption);
-  expect(new URL(page.url()).pathname).toBe(before.pathname);
-
-  // 经范围条选择评估单元：写回地址栏、路径不变，换单元即清掉本次工序。
-  await selects.nth(1).selectOption(unitOption);
-  await expect
-    .poll(() => new URL(page.url()).searchParams.get("scopeRef"))
-    .toBe(toUrlScopeRef(unitOption));
-  expect(new URL(page.url()).pathname).toBe(before.pathname);
-  expect(new URL(page.url()).searchParams.has("processNode")).toBe(false);
-  await expect.poll(() => selects.nth(1).inputValue()).toBe(unitOption);
-
-  // 单元页的「设为当前范围」仍是页面级写入口：经统一上下文动作写入，路径不变。
-  const units = page.locator('[data-unit-list="true"] li[data-unit-scope]');
-  await expect(units.first()).toBeVisible({ timeout: 60_000 });
-  const unitId = await units.first().getAttribute("data-unit-scope");
-  await units.first().locator('[data-unit-action="set-current-scope"]').click();
-  await expect.poll(() => new URL(page.url()).searchParams.get("scopeRef")).not.toBeNull();
-  const after = new URL(page.url());
-  expect(after.pathname).toBe(before.pathname);
-  const scopeRef = after.searchParams.get("scopeRef");
-  expect(scopeRef?.split("@")[0]).toBe(unitId);
-  expect(after.searchParams.has("processNode")).toBe(false);
-
-  // 范围深链必须恢复同一范围三元组：范围条按自己的选项值表达同一引用。
-  const nodeId = await page
-    .locator("[data-process-model-node]")
-    .first()
-    .getAttribute("data-process-model-node");
-  expect(nodeId, "工序模型必须给出可定位的节点标识").not.toBeNull();
-  await login(
-    page,
-    server.operatorLogin,
-    withRange("/assessment", { scopeRef, processNode: nodeId }),
-  );
-  const ribbonAfter = page.locator('[data-scope-ribbon="true"]');
-  await expect(ribbonAfter).toBeVisible();
-  await expect
-    .poll(() => ribbonAfter.locator("select").nth(1).inputValue())
-    .toBe(toRibbonValue(scopeRef));
-  await expect.poll(() => ribbonAfter.locator("select").nth(2).inputValue()).toBe(nodeId);
-
+  const { scopeRef, processRef } = unitParams(server);
+  const option = (ref) => JSON.stringify([ref.reference.entityId, ref.reference.versionId]);
+  await selects.nth(1).selectOption(option(server.unit.businessSpatialScopeRef));
+  await selects.nth(2).selectOption(option(server.unit.engineeringProcessRef));
+  await expect.poll(() => new URL(page.url()).searchParams.get("processRef")).toBe(processRef);
+  expect(new URL(page.url()).searchParams.get("scopeRef")).toBe(scopeRef);
+  await page.reload();
+  await expect(selects.nth(2)).toHaveValue(option(server.unit.engineeringProcessRef));
+  await selects.nth(1).selectOption("");
+  await expect.poll(() => new URL(page.url()).searchParams.has("processRef")).toBe(false);
+  await expect(selects.nth(2)).toHaveValue("");
   // 范围写入与深链恢复都不产生任何领域写命令。
   expect(commands).toEqual([]);
 });
 
 test("评估缺项只呈现读面给出的准备缺项种类，并列与批次按读面有界续读", async ({ page }) => {
   test.setTimeout(180_000);
-  const scopeRef = scopeRefValue(server.assessStartInput.spatialScopeRef);
+  const scopeRef = scopeRefValue(server.unit.businessSpatialScopeRef);
   const entryRead = page.waitForResponse(
     (response) => isAssessmentRead(response.request(), "entry-context"),
     { timeout: 60_000 },
@@ -377,7 +312,7 @@ test("评估缺项只呈现读面给出的准备缺项种类，并列与批次�
 test("新旧并列两侧各自冻结版本，重评预填只作候选且未确认零写命令", async ({ page }) => {
   test.setTimeout(180_000);
   const commands = trackCommands(page);
-  const scopeRef = scopeRefValue(server.assessStartInput.spatialScopeRef);
+  const scopeRef = scopeRefValue(server.unit.businessSpatialScopeRef);
   // 两侧目录读的监听先于导航挂载：并列区按真实读面事实分支。
   const catalogReads = trackCatalogReads(page);
   await login(page, server.operatorLogin, withRange("/assessment", { scopeRef }));
@@ -513,7 +448,7 @@ test("处置任务按精确风险输入聚合，待办四来源独立失败", as
 test("浏览不产生写命令，撤权后失败闭合且不披露名称与数量", async ({ page }) => {
   test.setTimeout(240_000);
   const commands = trackCommands(page);
-  const scopeRef = scopeRefValue(server.assessStartInput.spatialScopeRef);
+  const scopeRef = scopeRefValue(server.unit.businessSpatialScopeRef);
 
   await login(page, server.viewerLogin, withRange("/assessment", { scopeRef, mode: "start" }));
   await expect(page.locator("h1.page-title")).toHaveCount(1);
@@ -549,7 +484,7 @@ test("识别抽屉关闭归还焦点，助手会话返回原位置，确认卡�
   const commands = trackCommands(page);
 
   // 识别侧正文由抽屉承载：关闭后焦点归还打开它的卡片，路径与范围不变。
-  await login(page, server.operatorLogin, withProject("/identification/records"));
+  await login(page, server.operatorLogin, withProject("/identification"));
   const cards = page.locator('[data-risk-card="true"]');
   await expect(cards.first()).toBeVisible({ timeout: 60_000 });
   const title = cards.first().locator('[data-risk-card-field="title"]');
@@ -617,14 +552,15 @@ test("上下文切换后的迟到响应不污染当前范围", async ({ page }) 
   test.setTimeout(300_000);
   const refs = await readUnitRefs(page);
   expect(refs.length, "需要两个不同的评估单元才能验证范围切换").toBeGreaterThanOrEqual(2);
-  const [fromRef, toRef] = refs;
+  const fromRef = unitParams(server).scopeRef;
+  const toRef = refs.find((ref) => ref !== fromRef);
+  expect(refs).toContain(fromRef);
   const fromEntityId = fromRef.split("@")[0];
-  const toEntityId = toRef.split("@")[0];
 
-  await login(page, server.operatorLogin, withRange("/assessment", { scopeRef: fromRef }));
+  await page.goto(server.origin + withRange("/assessment"));
   await expect(page.locator('[data-scope-ribbon="true"]')).toBeVisible();
 
-  // 旧范围的在途读取挂起；新范围的读取照常返回。
+  // 挂起原单元的请求。切到未指定工序的空间后，门禁应阻止读取。
   let held = 0;
   let release;
   const gate = new Promise((resolve) => {
@@ -646,29 +582,19 @@ test("上下文切换后的迟到响应不污染当前范围", async ({ page }) 
   await page.getByRole("button", { name: "外部风险事件", exact: true }).click();
   await expect.poll(() => held).toBe(1);
 
-  const toRead = page.waitForResponse(
-    (response) => pendingCatalogScopeId(response.request()) === toEntityId,
-    { timeout: 60_000 },
-  );
-  await switchScope(page, toRef);
-  const toBody = await (await toRead).json();
-  const expected = new Set(
-    toBody.result.items.flatMap((item) =>
-      (item.spatialScopeRefs ?? []).map(
-        (ref) => `${ref.reference.entityId}@${ref.reference.versionId}`,
-      ),
-    ),
-  );
-
-  // 释放旧范围的迟到响应：当前范围的内容不得被它改写。
-  release();
-  await page.waitForTimeout(1_000);
-  const rendered = await page
-    .locator("[data-scope-ref]")
-    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-scope-ref")));
-  for (const ref of rendered) {
-    expect(expected.has(ref), `迟到响应不得写回旧范围 ${ref}`).toBe(true);
+  const nextReads = [];
+  page.on("request", (request) => {
+    if (pendingCatalogScopeId(request) === toRef.split("@")[0]) nextReads.push(request);
+  });
+  try {
+    await switchScope(page, toRef);
+    await expect(page.locator(".app-start-guide")).toBeVisible();
+  } finally {
+    release();
   }
+  await page.waitForLoadState("networkidle");
+  await expect(page.locator("[data-scope-ref]")).toHaveCount(0);
+  expect(nextReads).toHaveLength(0);
   expect(new URL(page.url()).searchParams.get("scopeRef")).toBe(toRef);
   await page.unroute("**/queries/risk-assessment.read");
 });
@@ -676,13 +602,7 @@ test("上下文切换后的迟到响应不污染当前范围", async ({ page }) 
 test("简化操作流承载页面的全部请求都落在部署 origin 内", async ({ page }) => {
   test.setTimeout(300_000);
   const foreign = trackForeignRequests(page);
-  for (const path of [
-    "/scope",
-    "/assessment",
-    "/identification/records",
-    "/warnings/tasks",
-    "/overview",
-  ]) {
+  for (const path of ["/scope", "/assessment", "/identification", "/warnings/tasks", "/overview"]) {
     await login(page, server.operatorLogin, withProject(path));
     await expect(page.locator("#main-content")).toBeVisible();
   }

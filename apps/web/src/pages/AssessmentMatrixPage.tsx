@@ -2,12 +2,12 @@ import { useEffect, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
-import { usePageQuery, useProjectPath } from "../api/engineering";
+import { useCurrentUnit, usePageQuery, useProjectPath } from "../api/engineering";
 import { readAssessmentRecord, type AssessmentRecordView } from "../api/operations";
 import { FieldCard } from "./assessmentResponseShared";
 import {
   ASSESSMENT_ROUTE_TITLES,
-  assessmentTabs,
+  assessmentTabsFor,
   parseAssessmentMatrixSelection,
 } from "./assessmentShared";
 import AssessmentMatrixSection from "./AssessmentMatrixSection";
@@ -19,10 +19,16 @@ import "./assessment-response.css";
  * 精确记录定位到该记录详情的矩阵区；只有精确矩阵发布或精确风险输入时按所给引用读取；
  * 没有引用时保留原当前页矩阵分组与合法空网格。记录与风险输入同时给出即不可定位。
  */
-export default function AssessmentMatrixPage() {
+export default function AssessmentMatrixPage({
+  embedded = false,
+}: {
+  readonly embedded?: boolean;
+}) {
   const navigate = useNavigate();
   const projectPath = useProjectPath();
   const [searchParams] = useSearchParams();
+  const currentUnit = useCurrentUnit();
+  const allScopes = searchParams.get("allScopes") === "1";
   const selection = useMemo(() => parseAssessmentMatrixSelection(searchParams), [searchParams]);
   const record = selection.record.kind === "selected" ? selection.record.value : null;
   const matrix = selection.matrix.kind === "selected" ? selection.matrix.value : null;
@@ -87,14 +93,18 @@ export default function AssessmentMatrixPage() {
 
   return (
     <>
-      <div className="page">
-        <header className="page-header">
-          <div>
-            <h1 className="page-title">{ASSESSMENT_ROUTE_TITLES["/assessment/matrix"]}</h1>
-            <p className="page-subtitle">按各记录冻结的矩阵版本分组解释已登记落点</p>
-          </div>
-        </header>
-        <SectionTabs items={assessmentTabs} />
+      <div className={embedded ? "" : "page"}>
+        {!embedded && (
+          <>
+            <header className="page-header">
+              <div>
+                <h1 className="page-title">{ASSESSMENT_ROUTE_TITLES["/assessment?tab=matrix"]}</h1>
+                <p className="page-subtitle">按各记录冻结的矩阵版本分组解释已登记落点</p>
+              </div>
+            </header>
+            <SectionTabs items={assessmentTabsFor(allScopes)} />
+          </>
+        )}
 
         {rejected ? (
           <PageStateView
@@ -120,7 +130,12 @@ export default function AssessmentMatrixPage() {
             )}
           </PageStateView>
         ) : (
-          <AssessmentMatrixSection target={target} />
+          <AssessmentMatrixSection
+            target={target}
+            {...(allScopes || target.kind !== "catalog" || currentUnit === undefined
+              ? {}
+              : { unit: currentUnit })}
+          />
         )}
       </div>
     </>

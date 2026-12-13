@@ -38,9 +38,11 @@ export function PageStateView<T>({
           <>
             <span>所需数据当前不可用</span>
             {state.reasons.length > 0 && (
-              <TechnicalDetails
-                items={state.reasons.map((reason) => ({ label: "不可用原因", value: reason.code }))}
-              />
+              <ul>
+                {state.reasons.map((reason) => (
+                  <li key={reason.code}>{reason.code}</li>
+                ))}
+              </ul>
             )}
             {onRetry !== undefined && (
               <button type="button" className="psv-retry" onClick={onRetry}>

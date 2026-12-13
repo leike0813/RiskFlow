@@ -646,42 +646,6 @@ export const readAgentCandidateValidation = async (
   };
 };
 
-/**
- * 启动上下文：只有来源任务仍可启动、定义仍注册且支持 interactive 时才拿到完整载荷。
- * 缺失定义或不支持时按稳定 reasonCode 呈现，界面不自行拼一份"看起来像"的启动参数。
- */
-export interface AgentLaunchContextView {
-  readonly supported: boolean;
-  readonly reasonCode?: string;
-  readonly payload?: Readonly<Record<string, unknown>>;
-}
-
-export const readAgentLaunchContext = async (
-  projectId: string,
-  sourceAgentTaskRef: AgentTaskRefView,
-  signal?: AbortSignal,
-): Promise<AgentLaunchContextView> => {
-  const result = asRecord(
-    await submitQuery({
-      projectId,
-      branch: AGENT_TASK_READ_BRANCH,
-      payload: { kind: "launch-context", sourceAgentTaskRef },
-      ...(signal === undefined ? {} : { signal }),
-    }),
-  );
-  if (result.kind !== "launch-context") throw drift();
-  const launchContext = asRecord(result.launchContext);
-  const supported = asBoolean(launchContext.supported);
-  if (!supported)
-    return {
-      supported,
-      ...(launchContext.reasonCode === undefined
-        ? {}
-        : { reasonCode: asString(launchContext.reasonCode) }),
-    };
-  return { supported, payload: asRecord(launchContext.payload) };
-};
-
 // ------------------------------------------------------------------ 审计活动
 
 export interface ReviewActivityView {

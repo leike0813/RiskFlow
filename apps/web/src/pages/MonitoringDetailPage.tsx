@@ -1,3 +1,6 @@
+import { pages } from "../app/pageAddressTable.js";
+import { monitoringImportPath } from "./project/projectNavigation.js";
+import { useCurrentUnit } from "../api/engineering.js";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Button, Drawer, Empty, Input, Select, Space, Table, Tag } from "antd";
@@ -403,7 +406,14 @@ export const parseMonitoringPolicyDraft = (draft: MonitoringPolicyDraftV1): Poli
 
 export default function MonitoringDetailPage() {
   const { seriesId } = useParams<{ seriesId: string }>();
-  return seriesId === "import" ? <MonitoringImport /> : <MonitoringDetailView />;
+  const [query] = useSearchParams();
+  return seriesId === undefined &&
+    query.get("mode") === "import" &&
+    query.get("allScopes") !== "1" ? (
+    <MonitoringImport />
+  ) : (
+    <MonitoringDetailView />
+  );
 }
 
 function MonitoringDetailView() {
@@ -447,7 +457,10 @@ function MonitoringDetailView() {
     readonly key: string;
     readonly cursor: string;
   }>();
-  const listKey = `${projectKey}:monitoring-series`;
+  const currentUnit = useCurrentUnit();
+  const allScopes = searchParams.get("allScopes") === "1";
+  const unit = allScopes ? undefined : currentUnit;
+  const listKey = JSON.stringify([projectKey, unit]);
   const listCursor = listPaging?.key === listKey ? listPaging.cursor : undefined;
 
   // 详情续页游标绑定工程 + 序列精确版本；换版本沿用旧游标会读到另一对象的页。
@@ -464,10 +477,10 @@ function MonitoringDetailView() {
         ? Promise.resolve(null)
         : listMonitoringSeries(
             projectId,
-            listCursor === undefined ? {} : { cursor: listCursor },
+            { unit, ...(listCursor === undefined ? {} : { cursor: listCursor }) },
             signal,
           ),
-    [seriesId, listCursor],
+    [seriesId, listCursor, unit],
   );
 
   // 窄解析只在没有版本时发生：它只用于把旧地址写回精确版本。
@@ -709,14 +722,29 @@ function MonitoringDetailView() {
                 : `${loadedDetail.monitoringIndicator} · 单位 ${loadedDetail.canonicalUnit}`}
             </p>
           </div>
-          {seriesId === undefined && (
-            <Link className="pjmon-action" to={projectPath("/projects/monitoring/import")}>
+          {seriesId === undefined && !allScopes && (
+            <Link className="pjmon-action" to={projectPath(monitoringImportPath)}>
               导入监测数据
             </Link>
           )}
         </header>
 
         <ProjectNavigationGroups />
+        {seriesId === undefined && (
+          <label>
+            <input
+              type="checkbox"
+              checked={allScopes}
+              onChange={(event) => {
+                const next = new URLSearchParams(searchParams);
+                if (event.target.checked) next.set("allScopes", "1");
+                else next.delete("allScopes");
+                setSearchParams(next);
+              }}
+            />
+            全部范围（只读）
+          </label>
+        )}
 
         {seriesId === undefined ? (
           <PageStateView
@@ -745,10 +773,7 @@ function MonitoringDetailView() {
                         <span>
                           当前页无登记监测序列。可从已解析的 CSV 或 XLSX 建立第一批监测数据。
                         </span>
-                        <Link
-                          className="pjmon-action"
-                          to={projectPath("/projects/monitoring/import")}
-                        >
+                        <Link className="pjmon-action" to={projectPath(monitoringImportPath)}>
                           导入监测数据
                         </Link>
                       </div>
@@ -761,7 +786,7 @@ function MonitoringDetailView() {
                           if (ref === null) return;
                           navigate(
                             projectPath(
-                              `/projects/monitoring/${encodeURIComponent(
+                              `${pages.S2.path}/monitoring/${encodeURIComponent(
                                 ref.reference.entityId,
                               )}?version=${encodeURIComponent(ref.reference.versionId)}`,
                             ),
@@ -848,7 +873,8 @@ function MonitoringDetailView() {
                         <Link
                           className="pjmon-action"
                           to={projectPath(
-                            "/projects/monitoring/import?series=" +
+                            monitoringImportPath +
+                              "&series=" +
                               encodeURIComponent(facts.monitoringSeriesRef.reference.entityId) +
                               "&version=" +
                               encodeURIComponent(facts.monitoringSeriesRef.reference.versionId),

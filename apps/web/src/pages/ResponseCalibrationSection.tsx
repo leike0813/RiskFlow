@@ -1,3 +1,5 @@
+import { Link, useSearchParams } from "react-router-dom";
+import { pages } from "../app/pageAddressTable";
 import { randomId } from "../shared/randomId.js";
 import { useState } from "react";
 import type { CalibrationChangeSummaryV1 } from "@riskflow/contracts/ports";
@@ -6,7 +8,7 @@ import { ConfirmButton, useProjectConfirmationScope } from "../components/Confir
 import { PageStateView } from "../components/PageStateView";
 import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
-import { useEngineering, usePageQuery } from "../api/engineering";
+import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import { clientError, type PreparedCommandV1 } from "../api/client";
 import { availabilityFromBusiness } from "../shared/actions.js";
 import type { CommandConfirmationPlanV1 } from "../shared/confirmation.js";
@@ -196,6 +198,8 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
   );
 
   const scope = useProjectConfirmationScope();
+  const projectPath = useProjectPath();
+  const [params] = useSearchParams();
 
   const calibrationPlan = (
     suggestionRef: KindRef,
@@ -271,6 +275,20 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
       {(value) => (
         <>
           <Card title="校准建议">
+            {approvalSubmissionRef && review.state.kind === "ready" && review.state.value && (
+              <Link
+                to={projectPath(
+                  pages.F1.path +
+                    "/" +
+                    encodeURIComponent(approvalSubmissionRef.reference.entityId) +
+                    "?version=" +
+                    encodeURIComponent(approvalSubmissionRef.reference.versionId) +
+                    (params.get("allScopes") === "1" ? "&allScopes=1" : ""),
+                )}
+              >
+                查看校准建议提交
+              </Link>
+            )}
             {value.rationale === "" ? null : (
               <p className="ar-note">
                 <strong>{value.rationale}</strong>

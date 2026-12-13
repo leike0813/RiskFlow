@@ -11,8 +11,8 @@
 }
 .original-located-region {
   position: absolute;
-  outline: 3px solid var(--primary, #1967d2);
-  background: color-mix(in srgb, var(--primary, #1967d2) 20%, transparent);
+  outline: 3px solid var(--blue);
+  background: color-mix(in srgb, var(--blue) 20%, transparent);
   pointer-events: none;
 }
 .original-page-text {

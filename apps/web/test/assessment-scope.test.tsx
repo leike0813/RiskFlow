@@ -6,6 +6,7 @@ import { EngineeringProvider, engineeringContextValueFrom } from "../src/api/eng
 import { makeSafeHttpError } from "../src/api/http.js";
 import type { WebContextV1 } from "../src/app/state.js";
 import { HistoryBatchList, batchGroupsV1 } from "../src/components/HistoryBatchList.js";
+import { pages } from "../src/app/pageAddressTable.js";
 import { MissingItemsNotice } from "../src/components/MissingItemsNotice.js";
 import { ObservationCompare } from "../src/components/ObservationCompare.js";
 import { assessmentBatchItemsV1 } from "../src/pages/PendingAssessmentPage.js";
@@ -13,6 +14,7 @@ import {
   ASSESSMENT_PREPARATION_MISSING_LABELS_V1,
   ASSESSMENT_SCAN_PAGE_BUDGET_V1,
   assessmentConclusionSideV1,
+  assessmentTabsFor,
   assessmentPreparationMissingLabel,
   assessmentReassessmentReasonCandidateV1,
   isMonitoringChangeReferenceV1,
@@ -97,6 +99,20 @@ const warningItem = (entityId: string, acknowledged: boolean): WarningCatalogIte
   warningLevel: "warning-level-3",
   occurredAt: "2026-03-04T08:00:00.000Z",
   acknowledged,
+});
+
+describe("S4 页内分区地址", () => {
+  it("记录和矩阵留在评估根地址，全部范围导航保持只读参数", () => {
+    const tabs = assessmentTabsFor(true);
+    expect(tabs.find((item) => item.label === "评估记录")?.to).toBe(
+      `${pages.S4.path}?tab=records&allScopes=1`,
+    );
+    expect(tabs.find((item) => item.label === "风险矩阵")?.to).toBe(
+      `${pages.S4.path}?tab=matrix&allScopes=1`,
+    );
+    expect(tabs.find((item) => item.label === "决定")?.to).toBe(`${pages.F1.path}?allScopes=1`);
+    expect(tabs.find((item) => item.label === "质量")?.to).toBe(pages.F7.path);
+  });
 });
 
 describe("候选目录的范围绑定", () => {

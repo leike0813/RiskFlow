@@ -11,6 +11,7 @@ import {
   type WorkflowReassessmentReasonV1,
 } from "@riskflow/contracts/vocabulary";
 import type { PageState } from "../api/engineering";
+import { pages } from "../app/pageAddressTable";
 import type {
   AssessmentRecordCatalogItemView,
   AssessmentRecordView,
@@ -63,12 +64,21 @@ export const triggerFactText = (
   };
 };
 
-/** 评估域三个二级入口；矩阵与运行保留精确深链，不占二级入口。 */
+/** 评估、质量与决定页签；矩阵作为评估域的页内分区。 */
 export const assessmentTabs = [
-  { to: "/assessment", label: "待评估风险" },
-  { to: "/assessment/records", label: "评估记录" },
-  { to: "/assessment/quality", label: "质量" },
+  { to: pages.S4.path, label: "待评估风险" },
+  { to: `${pages.S4.path}?tab=records`, label: "评估记录" },
+  { to: `${pages.S4.path}?tab=matrix`, label: "风险矩阵" },
+  { to: pages.F7.path, label: "质量" },
+  { to: pages.F1.path, label: "决定" },
 ];
+
+export const assessmentTabsFor = (allScopes: boolean) =>
+  assessmentTabs.map((item) =>
+    allScopes && (item.to.split("?")[0] === pages.S4.path || item.to === pages.F1.path)
+      ? { ...item, to: `${item.to}${item.to.includes("?") ? "&" : "?"}allScopes=1` }
+      : item,
+  );
 
 /**
  * 评估域规范地址的业务标题：route seeds 与页面共用同一份名称，
@@ -76,10 +86,10 @@ export const assessmentTabs = [
  */
 export const ASSESSMENT_ROUTE_TITLES = {
   "/assessment": "待评估风险",
-  "/assessment/records": "评估记录",
+  "/assessment?tab=records": "评估记录",
   "/assessment/records/:recordId": "评估记录详情",
   "/assessment/runs/:runId": "评估运行",
-  "/assessment/matrix": "风险矩阵",
+  "/assessment?tab=matrix": "风险矩阵",
   "/assessment/quality": "质量评估",
 } as const satisfies Record<string, string>;
 
@@ -477,7 +487,7 @@ export const parseAssessmentStartSelection = (
   };
 };
 
-/** `/assessment/records` 的本域选择：入口筛选、精确风险输入与记录／历史分区。 */
+/** `/assessment?tab=records` 的本域选择：入口筛选、精确风险输入与记录／历史分区。 */
 export type AssessmentRecordsSelectionV1 = {
   readonly entryMode: AssessmentSelectionV1<"assess" | "reassess" | "historical-backfill">;
   readonly riskInput: AssessmentSelectionV1<KindRef>;
@@ -489,7 +499,7 @@ export const parseAssessmentRecordsSelection = (
 ): AssessmentRecordsSelectionV1 => ({
   entryMode: enumParam(params, "entryMode", ["assess", "reassess", "historical-backfill"]),
   riskInput: riskInputParams(params),
-  tab: enumParam(params, "tab", ["records", "history"]),
+  tab: enumParam(params, "recordsTab", ["records", "history"]),
 });
 
 /** `/assessment/records/:recordId` 的本域选择：记录版本与详情／矩阵分区。 */
@@ -516,7 +526,7 @@ export const parseAssessmentRunSelection = (params: URLSearchParams): Assessment
   assessmentRun: refParams(params, "assessmentRun", "assessmentRunVersion", "workflow-run"),
 });
 
-/** `/assessment/matrix` 的本域选择：记录、矩阵发布与风险输入三种主体。 */
+/** `/assessment?tab=matrix` 的本域选择：记录、矩阵发布与风险输入三种主体。 */
 export type AssessmentMatrixSelectionV1 = {
   readonly record: AssessmentSelectionV1<KindRef>;
   readonly matrix: AssessmentSelectionV1<KindRef>;

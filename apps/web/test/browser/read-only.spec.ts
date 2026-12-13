@@ -5,7 +5,7 @@
  */
 import { expect, request, test } from "@playwright/test";
 
-import { startBusinessBrowserServer } from "./business-server.mjs";
+import { startBusinessBrowserServer, unitParams } from "./business-server.mjs";
 import {
   GOVERNANCE_GROUPS_V1,
   GOVERNANCE_GROUP_IDS_V1,
@@ -34,7 +34,7 @@ let server;
 
 test.beforeAll(async () => {
   // 分页验收登记 51 条真实资料与序列（第二页只在显式开启时出现），供消费者续页用例使用。
-  server = await startBusinessBrowserServer({ paginationAcceptance: true });
+  server = await startBusinessBrowserServer({ pageMigration: true, paginationAcceptance: true });
 }, 600_000);
 
 test.afterAll(async () => {
@@ -54,7 +54,15 @@ test.afterAll(async () => {
 const loginGate = (page) => page.locator('input[name="loginName"]');
 
 const login = async (page, loginName, targetPath, password = server.accountPassword) => {
-  const target = `${server.origin}${targetPath}`;
+  const address = new URL(targetPath, server.origin);
+  if (
+    address.pathname.startsWith("/projects/documents") ||
+    address.pathname.startsWith("/identification/")
+  ) {
+    for (const [key, value] of Object.entries(unitParams(server)))
+      if (!address.searchParams.has(key)) address.searchParams.set(key, value);
+  }
+  const target = address.href;
   await page.goto(target);
   // 启动先自省：只有 401 才落到登录表单。会话仍有效时表单不会出现，等它落定即可，
   // 同一个浏览器上下文里连续打开多个深页时不再重复登录。
@@ -95,8 +103,6 @@ const login = async (page, loginName, targetPath, password = server.accountPassw
     await page.goto(target);
   }
   expect(settled(currentPath())).toBe(true);
-  // 本文件核对完整领域事实；默认简洁视图的折叠行为由 view-mode 用例覆盖。
-  await page.getByRole("button", { name: "完整视图", exact: true }).click();
 };
 
 const openDetails = async (details) => {
@@ -134,18 +140,12 @@ const selectProject = async (page) => {
 };
 
 const expectProjectOverview = async (page) => {
-  const projectMenu = page.locator(".app-engineering-menu > summary");
-  await expect(projectMenu).not.toHaveText("工程上下文");
-  const projectName = (await projectMenu.innerText()).trim();
-  await expect(page.getByRole("heading", { name: projectName, level: 1 })).toBeVisible();
-  await expect(
-    page.locator("main .page").getByRole("heading", { name: "工程口径", exact: true }),
-  ).toBeVisible();
-  return projectName;
+  await expect(page.locator("main [data-fact=当前工程]")).toBeVisible();
+  await expect(page.locator("main [data-source-scope-state]").first()).toBeVisible();
 };
 
 test("未登录跳转登录页，登录后回到原目标页", async ({ page }) => {
-  await login(page, server.operatorLogin, `/projects?project=${server.projectId}`);
+  await login(page, server.operatorLogin, `/overview?project=${server.projectId}`);
   await expectProjectOverview(page);
   expect(new URL(page.url()).protocol).toBe("https:");
   const cookie = (await page.context().cookies()).find((item) => item.name === HTTP_COOKIE_NAME_V1);
@@ -158,19 +158,20 @@ test("未登录跳转登录页，登录后回到原目标页", async ({ page }) 
 });
 
 test("工程概览呈现真实上下文、适用性三维与发布集合", async ({ page }) => {
-  await login(page, server.operatorLogin, "/projects");
+  await login(page, server.operatorLogin, "/overview");
   await selectProject(page);
   // 页面事实与外壳 chrome 都要出现在同一工程上；断言限定在页面内容区，
   // 否则会先命中上下文栏里同名的 <option>。
   const content = page.locator("main .page");
   await expectProjectOverview(page);
-  await revealIdentifier(content, server.projectId);
-  await expect(page.getByText("变径盾构法")).toBeVisible();
-  await expect(page.getByText("富水软弱地层")).toBeVisible();
+  const profile = content.locator("section.card").filter({ hasText: "富水软弱地层" }).last();
+  await revealIdentifier(profile, server.projectId);
+  await expect(profile.getByText("变径盾构法")).toBeVisible();
+  await expect(profile.getByText("富水软弱地层")).toBeVisible();
   await expect(content.getByText("变径空间扩挖").first()).toBeVisible();
   await expect(content.getByText("站隧一体化试验区段").first()).toBeVisible();
-  await expect(content.getByRole("heading", { name: "知识版本", exact: true })).toBeVisible();
-  await expect(page.getByText("风险矩阵").first()).toBeVisible();
+  await expect(content.getByRole("heading", { name: "当前版本", exact: true })).toBeVisible();
+  await expect(content.locator(".gov-releases").getByText("风险矩阵").first()).toBeVisible();
 });
 
 test("资料目录与详情呈现登记事实，证据抽屉呈现定位", async ({ page }) => {
@@ -221,7 +222,11 @@ test("资料目录与详情呈现登记事实，证据抽屉呈现定位", async
 test("监测序列详情呈现冻结快照统计与批次事实", async ({ page }) => {
   // 该序列登记了两个真实批次（两个快照各一批），批次标识由服务端生成；按详情读面返回的
   // 精确批次引用核对表格与统计，既不假设只有一批，也不删掉任何一批。
-  await login(page, server.operatorLogin, `/projects/monitoring?project=${server.projectId}`);
+  await login(
+    page,
+    server.operatorLogin,
+    `/projects/documents?tab=monitoring&project=${server.projectId}`,
+  );
   await expect(page.getByRole("heading", { name: "监测数据", level: 1 })).toBeVisible();
   const detailResponse = page.waitForResponse((response) => {
     if (!response.url().endsWith("/queries/engineering-data.monitoring-catalog")) return false;
@@ -236,7 +241,7 @@ test("监测序列详情呈现冻结快照统计与批次事实", async ({ page 
     .first();
   await expect(seriesRow).toBeVisible();
   await seriesRow.click();
-  await page.waitForURL(new RegExp(`/projects/monitoring/${server.seriesEntityId}`));
+  await page.waitForURL(new RegExp(`/projects/documents/monitoring/${server.seriesEntityId}`));
   // CH-4：快照必须由用户选定；未选定时不擅自改成最新。
   await expect(page.getByRole("heading", { name: "快照目录", exact: true })).toBeVisible();
   const snapshotChoice = page.locator(".pjmon-snapshots button").first();
@@ -395,11 +400,7 @@ test("治理根与新增四个承载呈现真实目录、量化配置与只读�
 });
 
 test("工序模型页呈现已发布模型的节点、监测指标与依赖关系", async ({ page }) => {
-  await login(
-    page,
-    server.operatorLogin,
-    `/identification/process-model?project=${server.projectId}`,
-  );
+  await login(page, server.operatorLogin, `/scope?project=${server.projectId}`);
   // 五个必含工序节点按真实发布模型呈现。
   const nodeRows = page.locator(".pm-table tbody tr");
   await expect(nodeRows).toHaveCount(5);
@@ -423,7 +424,7 @@ test("工序模型页呈现已发布模型的节点、监测指标与依赖关�
 
 test("工序模型：显式发布版本与节点定位不被当前集合替换", async ({ page }) => {
   const release = server.identification.processModelRelease;
-  const base = `/identification/process-model?project=${server.projectId}&release=${encodeURIComponent(release.entityId)}&releaseVersion=${encodeURIComponent(release.versionId)}`;
+  const base = `/scope?project=${server.projectId}&release=${encodeURIComponent(release.entityId)}&releaseVersion=${encodeURIComponent(release.versionId)}`;
   await login(page, server.operatorLogin, `${base}&node=PN-EXPAND-03`);
   // 所选发布版本的真实节点呈现：定位到第三个工序节点。
   await revealIdentifier(page, "PN-EXPAND-03");
@@ -461,7 +462,7 @@ test("工序模型：显式发布版本与节点定位不被当前集合替换",
 });
 
 test("工序模型从缺省选择切到空发布参数时拒绝旧成功态", async ({ page }) => {
-  const base = `/identification/process-model?project=${server.projectId}`;
+  const base = `/scope?project=${server.projectId}`;
   await login(page, server.operatorLogin, base);
   await expect(page.locator(".pm-table tbody tr")).toHaveCount(5);
   await page.evaluate((path) => {
@@ -481,10 +482,10 @@ test("单元与工序承载：导航入口、旧单元地址、单元字段与�
   // 一级导航条目位渲染入口并指向规范承载。
   await expect(page.locator('[data-navigation="scope"]')).toHaveAttribute("href", "/scope");
 
-  // 旧单元地址永久解析到单元与工序承载，并保留工程与查询串。
+  const canonical = page.url();
   await page.goto(`${server.origin}/projects/spatial-scopes?project=${server.projectId}`);
-  await page.waitForURL((url) => url.pathname === "/scope", { timeout: 60_000 });
-  await expect(page.locator('[data-page="scope-units"]')).toBeVisible();
+  await expect(page.locator('section[data-page-state="unavailable"]')).toContainText("not-found");
+  await page.goto(canonical);
 
   // 单元按业务字段呈现；缺项字段不出现。
   const unit = page
@@ -549,7 +550,7 @@ test("无资料授权时证据抽屉呈现固定脱敏提示", async ({ page }) 
 });
 
 test("检索结果深链呈现关系上下文且不提供临时检索入口", async ({ page }) => {
-  const deepLink = `/knowledge/retrieval-result?project=${server.projectId}&result=${encodeURIComponent(
+  const deepLink = `/identification/retrieval-result?project=${server.projectId}&result=${encodeURIComponent(
     server.relationshipResult.entityId,
   )}&version=${encodeURIComponent(server.relationshipResult.versionId)}`;
   await login(page, server.operatorLogin, deepLink);
@@ -562,7 +563,7 @@ test("检索结果深链呈现关系上下文且不提供临时检索入口", as
 });
 
 test("非发起账号读取他人检索结果呈现权限骨架", async ({ page }) => {
-  const deepLink = `/knowledge/retrieval-result?project=${server.projectId}&result=${encodeURIComponent(
+  const deepLink = `/identification/retrieval-result?project=${server.projectId}&result=${encodeURIComponent(
     server.relationshipResult.entityId,
   )}&version=${encodeURIComponent(server.relationshipResult.versionId)}`;
   // 新角色平表下两种工程角色都持有读工程业务事实，检索结果不再能按角色关闭；
@@ -634,7 +635,7 @@ const fulfillTransient = (route) =>
   });
 
 test("启动恢复正式会话：硬刷新保持会话且恢复前不装载业务页", async ({ page }) => {
-  const deepLink = `/projects?project=${server.projectId}#evidence`;
+  const deepLink = `/overview?project=${server.projectId}#evidence`;
   await login(page, server.operatorLogin, deepLink);
 
   await test.step("硬刷新停在恢复检查态，恢复完成前不装载业务页", async () => {
@@ -654,7 +655,7 @@ test("启动恢复正式会话：硬刷新保持会话且恢复前不装载业�
 });
 
 test("受限会话恢复后先改密，改密前无业务请求且完成后回到原深链", async ({ page }) => {
-  const deepLink = `/projects?project=${server.projectId}#evidence`;
+  const deepLink = `/overview?project=${server.projectId}#evidence`;
   await page.context().clearCookies();
   await page.goto(`${server.origin}${deepLink}`);
   await page.waitForURL(/\/login\?next=/);
@@ -681,7 +682,7 @@ test("受限会话恢复后先改密，改密前无业务请求且完成后回�
 });
 
 test("恢复故障按可重试失败呈现而不是匿名，重试后恢复真实会话", async ({ page }) => {
-  const deepLink = `/projects?project=${server.projectId}`;
+  const deepLink = `/overview?project=${server.projectId}`;
   await login(page, server.operatorLogin, deepLink);
 
   let injected = 0;
@@ -709,7 +710,7 @@ test("恢复故障按可重试失败呈现而不是匿名，重试后恢复真�
 });
 
 test("会话自省严格拒绝畸形响应，真实确认失效的注销进入匿名", async ({ page }) => {
-  const deepLink = `/projects?project=${server.projectId}#evidence`;
+  const deepLink = `/overview?project=${server.projectId}#evidence`;
   await login(page, server.operatorLogin, deepLink);
 
   const validMetadata = {
@@ -776,7 +777,7 @@ test("会话自省严格拒绝畸形响应，真实确认失效的注销进入�
 });
 
 test("注销失败保持现有会话并可重试，真实注销后才进入匿名", async ({ page }) => {
-  const deepLink = `/projects?project=${server.projectId}`;
+  const deepLink = `/overview?project=${server.projectId}`;
   await login(page, server.operatorLogin, deepLink);
   // C37 D-17：会话是否保持，由宿主真实可观察面判断——登出入口与业务页标题都还在。
   const accountId = null;
@@ -809,7 +810,7 @@ test("注销失败保持现有会话并可重试，真实注销后才进入匿�
 });
 
 test("注销进行中不重复提交，延迟成功响应只结束一次会话", async ({ page }) => {
-  const deepLink = `/projects?project=${server.projectId}`;
+  const deepLink = `/overview?project=${server.projectId}`;
   await login(page, server.operatorLogin, deepLink);
 
   // 第一次注销挂起；第二次以更新代次立即失败，使「会话保留 + 重试入口」成为可见基线。
@@ -855,7 +856,11 @@ test("生产页面取统一令牌着色，且不请求原型目录或外部 CDN"
     if (url.origin !== server.origin) foreign.push(request.url());
   });
 
-  await login(page, server.operatorLogin, `/projects/monitoring?project=${server.projectId}`);
+  await login(
+    page,
+    server.operatorLogin,
+    `/projects/documents?tab=monitoring&project=${server.projectId}`,
+  );
   await selectProject(page);
   await expect(page.getByRole("heading", { name: "监测数据", level: 1 })).toBeVisible();
 
@@ -948,7 +953,11 @@ const nextMonitoringCatalog = (page) =>
 
 test("共享表格保留当前页全部行与行身份，且不引入第二套客户端分页", async ({ page }) => {
   const catalogRead = nextMonitoringCatalog(page);
-  await login(page, server.operatorLogin, `/projects/monitoring?project=${server.projectId}`);
+  await login(
+    page,
+    server.operatorLogin,
+    `/projects/documents?tab=monitoring&project=${server.projectId}`,
+  );
   await selectProject(page);
   await expect(page.getByRole("heading", { name: "监测数据", level: 1 })).toBeVisible();
 
@@ -986,7 +995,8 @@ test("共享表格保留当前页全部行与行身份，且不引入第二套�
     await page.keyboard.press(index % 2 === 0 ? "Enter" : "Space");
     await expect(page).toHaveURL(
       (url) =>
-        url.pathname === `/projects/monitoring/${item.monitoringSeriesRef.reference.entityId}` &&
+        url.pathname ===
+          `/projects/documents/monitoring/${item.monitoringSeriesRef.reference.entityId}` &&
         url.searchParams.get("version") === item.monitoringSeriesRef.reference.versionId,
     );
     await page.goBack();
@@ -995,7 +1005,11 @@ test("共享表格保留当前页全部行与行身份，且不引入第二套�
 });
 
 test("可点击行可用键盘聚焦并触发行操作", async ({ page }) => {
-  await login(page, server.operatorLogin, `/projects/monitoring?project=${server.projectId}`);
+  await login(
+    page,
+    server.operatorLogin,
+    `/projects/documents?tab=monitoring&project=${server.projectId}`,
+  );
   await selectProject(page);
   await expect(page.getByRole("heading", { name: "监测数据", level: 1 })).toBeVisible();
 
@@ -1005,12 +1019,16 @@ test("可点击行可用键盘聚焦并触发行操作", async ({ page }) => {
   await clickable.focus();
   await expect(clickable).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/\/projects\/monitoring\/[^/]+/);
+  await expect(page).toHaveURL(/\/projects\/documents\/monitoring\/[^/]+/);
 });
 
 test("减弱动态效果时非必要动画停用且状态仍可读", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await login(page, server.operatorLogin, `/projects/monitoring?project=${server.projectId}`);
+  await login(
+    page,
+    server.operatorLogin,
+    `/projects/documents?tab=monitoring&project=${server.projectId}`,
+  );
   await selectProject(page);
   await expect(page.getByRole("heading", { name: "监测数据", level: 1 })).toBeVisible();
 
@@ -1090,7 +1108,11 @@ test("减弱动态效果时非必要动画停用且状态仍可读", async ({ pa
 
 test("缩小视口时二维表格在自身区域滚动，操作控件不被裁掉", async ({ page }) => {
   const catalogRead = nextMonitoringCatalog(page);
-  await login(page, server.operatorLogin, `/projects/monitoring?project=${server.projectId}`);
+  await login(
+    page,
+    server.operatorLogin,
+    `/projects/documents?tab=monitoring&project=${server.projectId}`,
+  );
   await selectProject(page);
   await expect(page.getByRole("heading", { name: "监测数据", level: 1 })).toBeVisible();
 
@@ -1133,16 +1155,13 @@ test("缩小视口时二维表格在自身区域滚动，操作控件不被裁�
   });
   expect(visible).toBe(true);
   await page.keyboard.press("Space");
-  await expect(page).toHaveURL(/\/projects\/monitoring\/[^/]+/);
+  await expect(page).toHaveURL(/\/projects\/documents\/monitoring\/[^/]+/);
   await expect(page.getByRole("heading", { name: sourceName!, level: 1 })).toBeVisible();
 });
 
 test("工程入口能力随路由与前台更新，同代在途合并且故障可重试", async ({ page }) => {
-  await login(page, server.operatorLogin, `/projects?project=${server.projectId}`);
-  await expect(page.locator('[data-navigation="preparation"]')).toHaveAttribute(
-    "href",
-    "/projects",
-  );
+  await login(page, server.operatorLogin, `/overview?project=${server.projectId}`);
+  await expect(page.locator('[data-navigation="workbench"]')).toHaveAttribute("href", "/overview");
   let reads = 0;
   let release: (() => void) | undefined;
   let failNext = false;
@@ -1175,10 +1194,7 @@ test("工程入口能力随路由与前台更新，同代在途合并且故障�
   await failure.getByRole("button", { name: "重试", exact: true }).click();
   await expect(failure).toHaveCount(0);
   expect(reads).toBe(3);
-  await expect(page.locator('[data-navigation="preparation"]')).toHaveAttribute(
-    "href",
-    "/projects",
-  );
+  await expect(page.locator('[data-navigation="workbench"]')).toHaveAttribute("href", "/overview");
 });
 
 /**
@@ -1194,7 +1210,7 @@ const monitoringDetailLink = ({ version = server.seriesVersionId, snapshot, snap
   });
   if (snapshot !== undefined) params.set("snapshot", snapshot);
   if (snapshotVersion !== undefined) params.set("snapshotVersion", snapshotVersion);
-  return `/projects/monitoring/${encodeURIComponent(server.seriesEntityId)}?${params.toString()}`;
+  return `/projects/documents/monitoring/${encodeURIComponent(server.seriesEntityId)}?${params.toString()}`;
 };
 
 test("监测精确版本直达直接读该版本，非最新历史快照不被改写", async ({ page }) => {
@@ -1306,7 +1322,7 @@ test("接入任务按 URL 恢复精确来源，排除范围引用正式清洗结
     queries.push(request.postDataJSON().payload);
   });
 
-  const target = `/projects/ingestion-tasks?project=${server.projectId}&kind=document&source=${encodeURIComponent(c34.reference.entityId)}&version=${encodeURIComponent(c34.reference.versionId)}`;
+  const target = `/projects/documents?tab=ingestion&project=${server.projectId}&kind=document&source=${encodeURIComponent(c34.reference.entityId)}&version=${encodeURIComponent(c34.reference.versionId)}`;
   await login(page, server.operatorLogin, target);
   await expect(page.getByRole("heading", { name: "接入事实", exact: true })).toBeVisible();
   // 接入事实与 Agent 任务列表是两个独立区域：后者是已登记的清洗任务清单，允许合法出现
@@ -1378,7 +1394,7 @@ test("接入任务按 URL 恢复精确来源，排除范围引用正式清洗结
 });
 
 test("接入任务监测来源呈现已登记批次与快照阶段", async ({ page }) => {
-  const target = `/projects/ingestion-tasks?project=${server.projectId}&kind=monitoring&source=${encodeURIComponent(server.seriesEntityId)}&version=${encodeURIComponent(server.seriesVersionId)}`;
+  const target = `/projects/documents?tab=ingestion&project=${server.projectId}&kind=monitoring&source=${encodeURIComponent(server.seriesEntityId)}&version=${encodeURIComponent(server.seriesVersionId)}`;
   await login(page, server.operatorLogin, target);
   await expect(page.getByText("监测批次").first()).toBeVisible();
   await expect(page.getByText("监测快照").first()).toBeVisible();
@@ -1388,7 +1404,7 @@ test("接入来源与监测目录按服务端游标续页，续页行仍按真�
   await login(
     page,
     server.operatorLogin,
-    `/projects/ingestion-tasks?project=${server.projectId}&kind=document`,
+    `/projects/documents?tab=ingestion&project=${server.projectId}&kind=document`,
   );
   await expect(page.getByText(/共 \d+ 条 · 当前页 \d+ 条/)).toBeVisible();
   const sourcePage = page.waitForResponse((response) => {
@@ -1409,7 +1425,9 @@ test("接入来源与监测目录按服务端游标续页，续页行仍按真�
       url.searchParams.get("version") === expectedSource.sourceVersionRef.reference.versionId,
   );
 
-  await page.goto(`${server.origin}/projects/monitoring?project=${server.projectId}`);
+  await page.goto(
+    `${server.origin}/projects/documents?tab=monitoring&${new URLSearchParams(unitParams(server))}`,
+  );
   await expect(page.getByRole("heading", { name: "监测数据", level: 1 })).toBeVisible();
   const seriesPage = page.waitForResponse((response) => {
     if (!response.url().endsWith("/queries/engineering-data.monitoring-catalog")) return false;
@@ -1426,7 +1444,7 @@ test("接入来源与监测目录按服务端游标续页，续页行仍按真�
   await secondPageSeries.click();
   await page.waitForURL(
     new RegExp(
-      `/projects/monitoring/${expectedSeries.monitoringSeriesRef.reference.entityId}(\\?|$)`,
+      `/projects/documents/monitoring/${expectedSeries.monitoringSeriesRef.reference.entityId}(\\?|$)`,
     ),
   );
   await expect(page).toHaveURL(
@@ -1440,7 +1458,7 @@ test("获准 Agent 读取时独立列出数据清洗任务并给出精确链接"
   await login(
     page,
     server.operatorLogin,
-    `/projects/ingestion-tasks?project=${server.projectId}&kind=document`,
+    `/projects/documents?tab=ingestion&project=${server.projectId}&kind=document`,
   );
   await expect(page.getByRole("heading", { name: "可选清洗任务（Agent）" })).toBeVisible();
   await expect(page.getByRole("link", { name: "打开任务详情" }).first()).toHaveAttribute(

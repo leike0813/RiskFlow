@@ -1,3 +1,4 @@
+import { pages } from "../app/pageAddressTable.js";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { KnowledgeReleaseRefV1 } from "@riskflow/contracts/ports";
@@ -176,7 +177,7 @@ export const buildTraceChainNodes = (
           <Link
             className="et-name et-jump"
             to={projectPath(
-              `/identification/process-model?node=${encodeURIComponent(detail.record.processNodeId)}`,
+              `${pages.F2.path}/process-model?node=${encodeURIComponent(detail.record.processNodeId)}`,
             )}
           >
             查看工序模型

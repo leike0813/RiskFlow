@@ -28,13 +28,11 @@ import {
   readAgentTaskActions,
   readAgentTaskCandidates,
   readAgentTaskDetail,
-  readAgentLaunchContext,
   readAgentTaskList,
   type AgentActionEntryView,
   type AgentCandidateEntryView,
   type AgentReadFailureView,
   type AgentValidationCheckView,
-  type AgentLaunchContextView,
   type AgentTaskDetailView,
   type AgentTaskListView,
   type AgentTaskRefView,
@@ -57,7 +55,6 @@ export interface AgentTaskSnapshot {
   readonly taskRef?: AgentTaskRefView;
   readonly list?: AgentTaskListView;
   readonly detail?: AgentTaskDetailView;
-  readonly launchContext?: AgentLaunchContextView;
   readonly loading: boolean;
   /** 既有外壳契约：失败时是错误码字符串，没有失败是空串。 */
   readonly error?: string;
@@ -461,15 +458,11 @@ export function AgentTaskProvider(props: {
             ? {}
             : await read(() => readAgentTaskDetail(projectId, selected, controller.signal));
         const selectedRef = detailed.value?.summary.agentTaskRef;
-        const launched: AgentReadOutcome<AgentLaunchContextView> =
-          selectedRef === undefined
-            ? {}
-            : await read(() => readAgentLaunchContext(projectId, selectedRef, controller.signal));
         // 代际不匹配说明工程已切换或会话已注销；中止的读同样不写回。
         if (generation !== generationRef.current || controller.signal.aborted) return;
         // 段的窄读需要完整任务身份；迟到或中止的响应不更新这份引用。
         taskRefValueRef.current = selectedRef;
-        const failure = listed.failure ?? detailed.failure ?? launched.failure;
+        const failure = listed.failure ?? detailed.failure;
         const lastUpdatedAt = new Date().toISOString();
         if (failure !== undefined) {
           // 失败如实结束加载并保留已读到的事实；下一轮节拍或重试再读。
@@ -480,7 +473,6 @@ export function AgentTaskProvider(props: {
                   generation,
                   ...(listed.value === undefined ? {} : { list: listed.value }),
                   ...(detailed.value === undefined ? {} : { detail: detailed.value }),
-                  ...(launched.value === undefined ? {} : { launchContext: launched.value }),
                   loading: false,
                   error: failure.code,
                   failure,
@@ -495,7 +487,6 @@ export function AgentTaskProvider(props: {
             ? {
                 generation,
                 ...(listed.value === undefined ? {} : { list: listed.value }),
-                ...(launched.value === undefined ? {} : { launchContext: launched.value }),
                 // 关闭任务后不再回填上一份任务与详情：段落、正文同时归零。
                 ...(selectedRef === undefined || detailed.value === undefined
                   ? {}

@@ -1,13 +1,14 @@
+import { pages } from "../app/pageAddressTable.js";
+import { ProjectNavigationGroups } from "./project/ProjectNavigationGroups.js";
 import { randomId } from "../shared/randomId.js";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
-import { Button, Drawer, Empty, Input, Modal, Segmented, Select, Space, Tabs, Tag } from "antd";
+import { useLocation, useSearchParams } from "react-router-dom";
+import { Button, Drawer, Empty, Input, Modal, Select, Space, Tabs, Tag } from "antd";
 import {
   SOURCE_IMPORT_LIMITS_V1,
   type MaterialImportCommandV1,
   type MaterialImportBatchV1,
   type SourceDocumentBlockV1,
-  type SourceDocumentLibraryItemV1,
 } from "@riskflow/contracts/engineering-workspace";
 import type {
   MaterialCatalogEntryV1,
@@ -44,9 +45,8 @@ import {
   sourceFileIssueV1,
   sourceFileMediaTypeV1,
 } from "../api/sourceUpload";
-import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
-import { readSourceDocument } from "../api/documentWorkspace";
-import { PageStateView } from "../components/PageStateView";
+import { useEngineering } from "../api/engineering";
+
 import {
   listWorkspaceSpatialScopes,
   readEngineeringWorkspaceContext,
@@ -61,10 +61,7 @@ import {
 import type { CommandConfirmationPlanV1, CommandConfirmationScopeV1 } from "../shared/confirmation";
 import { SystemReadView, useSystemRead } from "./ops/opsShared";
 import { SourceDocumentContent } from "./SourceDocumentContent";
-import {
-  DocumentLibraryPane,
-  type DocumentLibraryItemViewV1,
-} from "./documents/DocumentLibraryPane";
+import { DocumentLibraryPane } from "./documents/DocumentLibraryPane";
 import { DocumentReaderPane } from "./documents/DocumentReaderPane";
 import { documentTypeOptions } from "./SourceIngestionReview";
 import "./DocumentWorkspace.css";
@@ -331,55 +328,11 @@ export function MaterialAdoptionListPane({
   );
 }
 
-// ------------------------------------------------------------------ 资料库分区
-
-/** 资料库分区参数：只表达页面内视图状态，不写范围上下文。 */
-export const LIBRARY_PARTITION_PARAM_V1 = "partition";
-
-export type LibraryPartitionV1 = "engineering" | "public";
-
-/**
- * 分区选择：默认落在公共资料库分区，旧地址与既有深链继续由该分区承接。
- * 分区不是业务范围，因此不写 `WebContextV1`，页面内也不新增范围选择器。
- */
-export const libraryPartitionFromSearchV1 = (search: string): LibraryPartitionV1 =>
-  new URLSearchParams(search).get(LIBRARY_PARTITION_PARAM_V1) === "engineering"
-    ? "engineering"
-    : "public";
-
-/** 分区切换：只改视图状态，不产生写命令，也不改写工程上下文。 */
-function PartitionSwitch({ partition }: { readonly partition: LibraryPartitionV1 }) {
-  const [, setParams] = useSearchParams();
-  return (
-    <div data-library-partition-switch="true">
-      <Segmented
-        aria-label="资料库分区"
-        value={partition}
-        options={[
-          { value: "engineering", label: "工程资料库" },
-          { value: "public", label: "公共资料库" },
-        ]}
-        onChange={(value) =>
-          setParams((current) => {
-            const next = new URLSearchParams(current);
-            next.set(LIBRARY_PARTITION_PARAM_V1, String(value));
-            return next;
-          })
-        }
-      />
-    </div>
-  );
-}
-
 export default function MaterialLibraryPage() {
-  const [params] = useSearchParams();
-  const partition = libraryPartitionFromSearchV1(params.toString());
-  return partition === "engineering" ? <EngineeringLibraryPartition /> : <PublicLibraryPartition />;
-}
-
-function PublicLibraryPartition() {
+  const system = useLocation().pathname.startsWith(pages.F8.path + "/");
   const [params, setParams] = useSearchParams();
-  const sessionScope = useSystemConfirmationScope();
+  const accountScope = useSystemConfirmationScope();
+  const sessionScope = system ? accountScope : undefined;
   const maintenance = useSystemRead(
     async (signal) =>
       !!sessionScope &&
@@ -388,8 +341,10 @@ function PublicLibraryPartition() {
   );
   const scope =
     maintenance.state.kind === "ready" && maintenance.state.value ? sessionScope : undefined;
-  const { selector } = useEngineering();
-  const projectScope = useProjectConfirmationScope();
+  const engineering = useEngineering();
+  const selector = system ? { projectId: null } : engineering.selector;
+  const projectConfirmation = useProjectConfirmationScope();
+  const projectScope = system ? undefined : projectConfirmation;
   const [tick, setTick] = useState(0);
   const [files, setFiles] = useState<readonly File[]>([]);
   const [fileError, setFileError] = useState<string>();
@@ -432,7 +387,7 @@ function PublicLibraryPartition() {
     complete?.();
   };
   const category = params.get("category") === "standard" ? "standard" : "reference";
-  const section = params.get("section") === "imports" ? "imports" : "library";
+  const section = system && params.get("section") === "imports" ? "imports" : "library";
   const id = params.get("original"),
     version = params.get("version");
   const parseId = params.get("parse"),
@@ -450,7 +405,7 @@ function PublicLibraryPartition() {
   const tableId = params.get("table") ?? undefined;
   const rowOffset = Number(params.get("row") ?? 0);
   const historyCursor = params.get("historyCursor") ?? undefined;
-  const showAdoptions = params.get("panel") === "adoptions";
+  const showAdoptions = !system && params.get("panel") === "adoptions";
   const adoptionCursor = params.get("adoptionCursor") ?? undefined;
   const selectedAdoptionId = params.get("adoption") ?? undefined;
   const selectedAdoptionRevision = materialAdoptionRevision(params.get("adoptionRevision"));
@@ -873,13 +828,13 @@ function PublicLibraryPartition() {
       onDragOver={(event) => event.preventDefault()}
       onDrop={(event) => {
         event.preventDefault();
-        chooseFiles(Array.from(event.dataTransfer.files));
+        if (scope) chooseFiles(Array.from(event.dataTransfer.files));
       }}
     >
       <header className="dw-toolbar">
-        <h1>资料库</h1>
+        <h1>{system ? "公共资料" : "公共资料采用"}</h1>
         <Space wrap>
-          <PartitionSwitch partition="public" />
+          {!system && <ProjectNavigationGroups />}
           <Select
             aria-label="资料分类"
             value={category}
@@ -904,19 +859,21 @@ function PublicLibraryPartition() {
           >
             刷新
           </Button>
-          <Button
-            disabled={!selector.projectId}
-            onClick={() =>
-              update({
-                panel: showAdoptions ? undefined : "adoptions",
-                adoption: undefined,
-                adoptionRevision: undefined,
-                adoptionCursor: undefined,
-              })
-            }
-          >
-            工程已采用
-          </Button>
+          {!system && (
+            <Button
+              disabled={!selector.projectId}
+              onClick={() =>
+                update({
+                  panel: showAdoptions ? undefined : "adoptions",
+                  adoption: undefined,
+                  adoptionRevision: undefined,
+                  adoptionCursor: undefined,
+                })
+              }
+            >
+              工程已采用
+            </Button>
+          )}
           {/* 写入口按资格呈现：没有维护资格时入口整体不渲染。 */}
           {scope ? (
             <Button data-library-entry="import" onClick={() => input.current?.click()}>
@@ -1862,139 +1819,6 @@ function PublicLibraryPartition() {
       <Modal title="重新解析" open={!!intent} footer={null} onCancel={() => setIntent(undefined)}>
         {intent && action("reparse-confirm", "确认重新解析", () => intent)}
       </Modal>
-    </section>
-  );
-}
-
-// ------------------------------------------------------------------ 工程资料库分区
-
-/** 工程资料目录项的稳定键：精确来源版本引用，不做「最新」查找。 */
-const engineeringSourceKeyV1 = (ref: {
-  readonly reference: { readonly entityId: string; readonly versionId: string };
-}): string => `${ref.reference.entityId}@${ref.reference.versionId}`;
-
-/** 工程资料目录项：名称、真实版本与解析状态原样呈现。 */
-const engineeringLibraryItemsV1 = (
-  items: readonly SourceDocumentLibraryItemV1[],
-): readonly DocumentLibraryItemViewV1[] =>
-  items.map((entry) => ({
-    key: engineeringSourceKeyV1(entry.sourceVersionRef),
-    name: entry.name,
-    ...(entry.fileName === undefined ? {} : { fileName: entry.fileName }),
-    detail: `${entry.fileName ?? entry.category} · 版本 ${entry.versionSequence}`,
-    status: (
-      <Tag>
-        {entry.parseStatus === "parsed"
-          ? "已解析"
-          : entry.parseStatus === "failed"
-            ? "解析失败"
-            : "未解析"}
-      </Tag>
-    ),
-  }));
-
-/**
- * 工程资料库分区：只读当前工程已登记资料。
- *
- * 未选择工程时停在真实空态与引导，不发请求，也不读取其它工程或公共资料；
- * 选中资料进入既有 `/projects/documents/:docId` 深链，工程资料工作区行为不变。
- */
-function EngineeringLibraryPartition() {
-  const projectPath = useProjectPath();
-  const navigate = useNavigate();
-  const [params, setParams] = useSearchParams();
-  const search = params.get("docSearch") ?? "";
-  const cursor = params.get("docCursor") ?? undefined;
-  const library = usePageQuery(
-    (projectId, signal) =>
-      readSourceDocument(
-        projectId,
-        {
-          kind: "library",
-          search: search || undefined,
-          status: "all",
-          ...(cursor === undefined ? {} : { cursor }),
-        },
-        signal,
-      ),
-    [search, cursor],
-  );
-  const value = library.state.kind === "ready" ? library.state.value : undefined;
-  const items = value !== undefined && value.kind === "library" ? value.items : [];
-  const nextCursor = value !== undefined && value.kind === "library" ? value.nextCursor : undefined;
-  const update = (changes: Record<string, string | undefined>) =>
-    setParams((current) => {
-      const next = new URLSearchParams(current);
-      for (const [key, nextValue] of Object.entries(changes)) {
-        if (nextValue === undefined) next.delete(key);
-        else next.set(key, nextValue);
-      }
-      return next;
-    });
-  return (
-    <section className="dw-workspace" data-library-partition="engineering">
-      <header className="dw-toolbar">
-        <h1>资料库</h1>
-        <Space wrap>
-          <PartitionSwitch partition="engineering" />
-          <Input.Search
-            aria-label="搜索工程资料"
-            value={search}
-            onChange={(event) => update({ docSearch: event.target.value, docCursor: undefined })}
-          />
-        </Space>
-        <Space wrap>
-          <Button onClick={library.retry}>刷新</Button>
-        </Space>
-      </header>
-      <div className="dw-body">
-        <aside className="dw-library" aria-label="工程资料导航">
-          <PageStateView state={library.state} title="工程资料列表" onRetry={library.retry}>
-            {() => (
-              <DocumentLibraryPane
-                items={engineeringLibraryItemsV1(items)}
-                selectedKeys={[]}
-                selectedCount={0}
-                selectable={false}
-                onOpen={(key) => {
-                  const target = items.find(
-                    (entry) => engineeringSourceKeyV1(entry.sourceVersionRef) === key,
-                  );
-                  if (target === undefined) return;
-                  const reference = target.sourceVersionRef.reference;
-                  navigate(
-                    projectPath(
-                      `/projects/documents/${encodeURIComponent(reference.entityId)}?version=${encodeURIComponent(reference.versionId)}`,
-                    ),
-                  );
-                }}
-                onToggle={() => undefined}
-                onTogglePage={() => undefined}
-                onShowSelection={() => undefined}
-                emptyDescription={search ? "没有匹配的资料" : "暂无资料"}
-                canFirst={cursor !== undefined}
-                canNext={nextCursor !== undefined}
-                onFirst={() => update({ docCursor: undefined })}
-                onNext={() => update({ docCursor: nextCursor })}
-              />
-            )}
-          </PageStateView>
-        </aside>
-        <DocumentReaderPane
-          selected={false}
-          title="工程资料"
-          view="original"
-          onViewChange={() => undefined}
-          original={null}
-          parsed={null}
-          welcome={
-            <div className="dw-welcome">
-              <h2>选择工程资料</h2>
-              <p>选中后进入工程资料工作区查看原件与解析结果。</p>
-            </div>
-          }
-        />
-      </div>
     </section>
   );
 }

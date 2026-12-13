@@ -1,3 +1,4 @@
+import { reviewAuditPath } from "../../api/searchDock.js";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
@@ -60,7 +61,7 @@ export const reviewTodoItemPath = (item: ReviewTodoItemV1): string => {
   switch (item.source) {
     case "reviews": {
       const { entityId, versionId } = item.subjectRef.reference;
-      return `/review-audit/tasks/${encode(entityId)}?version=${encode(versionId)}`;
+      return reviewAuditPath(entityId, versionId);
     }
     case "warnings": {
       // 处置类来源指向风险聚合后的规范承载：任务版本与子记录三键成套给出。

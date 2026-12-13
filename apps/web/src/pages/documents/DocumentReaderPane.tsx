@@ -31,7 +31,7 @@ export function DocumentReaderPane({
   welcome?: ReactNode;
 }) {
   return (
-    <main className="dw-reader">
+    <section className="dw-reader" aria-label="资料阅读">
       {!selected ? (
         (welcome ?? (
           <div className="dw-welcome">
@@ -63,6 +63,6 @@ export function DocumentReaderPane({
           </div>
         </>
       )}
-    </main>
+    </section>
   );
 }

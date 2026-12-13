@@ -243,7 +243,7 @@ export const SearchPanel = ({ projectId, onClose, permissions }: SearchPanelProp
         : {
             ...engineering.selector,
             spatialScopeRef: engineering.context.spatialScopeRef,
-            processNodeId: engineering.context.processNodeId,
+            engineeringProcessRef: engineering.context.engineeringProcessRef ?? null,
           },
     [engineering],
   );
@@ -251,7 +251,7 @@ export const SearchPanel = ({ projectId, onClose, permissions }: SearchPanelProp
   const jumpEntries = useMemo(
     () =>
       navEntriesForMode(WEB_NAV_ENTRIES_V1, mode).filter(
-        (entry) => permissions?.[entry.id] !== "denied",
+        (entry) => permissions?.[entry.id] !== "denied" && !entry.path.includes(":"),
       ),
     [mode, permissions],
   );

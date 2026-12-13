@@ -22,6 +22,7 @@ import {
   HistoricalReviewV1Schema,
   ApprovalSubmissionDetailV1Schema,
   EvaluationUnitRefV1Schema,
+  type EvaluationUnitRefV1,
   RecommendationCandidateRefV1Schema,
   ApprovalSubmissionRefV1Schema,
   DecisionQueuePageV1Schema,
@@ -42,18 +43,19 @@ import {
   type RiskInputFactFieldV1,
   RiskDashboardReadSuccessV1Schema,
   RiskRecordReadSuccessV1Schema,
+  RiskIdentificationRunReadSuccessV1Schema,
+  type RiskIdentificationRunReadSuccessV1,
   type ContentArtifactRefV1,
   type ContractReferenceV1,
   type ProjectRuleScoringProvenanceV1,
   type RiskDashboardReadSuccessV1,
   type RiskRecordReadSuccessV1,
   type SpatialScopeRefV1,
+  type EngineeringSpatialScopeNodeV1,
 } from "@riskflow/contracts/ports";
 import {
-  ModelOutputResultSchema,
   PartialAssessmentSummaryV1Schema,
   RiskAssessmentRecordSchema,
-  type ModelOutputResult,
   type RiskAssessmentRecord,
   type PartialAssessmentSummaryV1,
 } from "@riskflow/contracts/records";
@@ -192,10 +194,12 @@ export interface SpatialScopeNodeView {
   readonly parentSpatialScopeRef?: KindRef;
   readonly name: string;
   readonly worksiteLocation?: string;
+  readonly processes?: EngineeringSpatialScopeNodeV1["processes"];
 }
 
 export interface EngineeringContextView {
   readonly projectId: string;
+  readonly projectName?: string;
   readonly contextStatus: "preparing" | "active";
   readonly currentProjectRevisionRef?: KindRef;
   readonly applicabilityMetadata?: Record<string, unknown>;
@@ -214,6 +218,7 @@ export const readEngineeringContext = async (
     ...(result.project === null
       ? {}
       : {
+          projectName: result.project.name,
           currentProjectRevisionRef: result.project.projectRevisionRef,
           applicabilityMetadata: result.project.applicabilityMetadata,
         }),
@@ -224,6 +229,7 @@ export const readEngineeringContext = async (
         ? {}
         : { parentSpatialScopeRef: scope.parentSpatialScopeRef }),
       name: scope.name,
+      ...(scope.processes === undefined ? {} : { processes: scope.processes }),
       ...(scope.worksiteLocation === undefined ? {} : { worksiteLocation: scope.worksiteLocation }),
     })),
   };
@@ -400,13 +406,14 @@ export interface MonitoringSeriesDetailView {
 
 export const listMonitoringSeries = async (
   projectId: string,
-  options: { readonly cursor?: string } = {},
+  options: { readonly unit?: EvaluationUnitRefV1 | undefined; readonly cursor?: string } = {},
   signal?: AbortSignal,
 ): Promise<MonitoringSeriesPageView> => {
   const result = asRecord(
     await submitQuery({
       projectId,
       branch: "engineering-data.monitoring-catalog",
+      ...(options.unit ? { unit: options.unit } : {}),
       payload: {
         pageSize: 50,
         ...(options.cursor === undefined ? {} : { cursor: options.cursor }),
@@ -1992,13 +1999,18 @@ export interface IdentificationRunListPageView {
 
 export const listIdentificationRuns = async (
   projectId: string,
-  options: { readonly cursor?: string; readonly status?: string } = {},
+  options: {
+    readonly unit?: EvaluationUnitRefV1 | undefined;
+    readonly cursor?: string;
+    readonly status?: string;
+  } = {},
   signal?: AbortSignal,
 ): Promise<IdentificationRunListPageView> => {
   const result = asRecord(
     await submitQuery({
       projectId,
       branch: "risk-identification.run-list",
+      ...(options.unit ? { unit: options.unit } : {}),
       payload: {
         pageSize: 50,
         ...(options.cursor === undefined ? {} : { cursor: options.cursor }),
@@ -2136,15 +2148,15 @@ export interface IdentificationRunResultCountsView {
 }
 
 /** 运行读取按复核组返回的单个候选正文；模型输出直接沿用契约记录类型。 */
-export interface IdentificationReviewCandidateView {
-  readonly candidateRef: KindRef;
-  readonly candidateId: string;
-  readonly candidateVersion: number;
-  readonly nodeId: string;
-  readonly output: ModelOutputResult;
-}
+export type IdentificationReviewCandidateView = NonNullable<
+  RiskIdentificationRunReadSuccessV1["reviewCandidates"]
+>[number];
 
 export interface IdentificationRunDetailView {
+  readonly retrievalResultRefs?: NonNullable<
+    RiskIdentificationRunReadSuccessV1["retrievalResultRefs"]
+  >;
+  readonly processWorkItem?: RiskIdentificationRunReadSuccessV1["processWorkItem"];
   readonly runRef: KindRef;
   readonly stage: string;
   readonly status: string;
@@ -2176,12 +2188,6 @@ export type IdentificationRunIdentity = (
   readonly reviewGroupRef?: KindRef & { readonly kind: "identification-group" };
 };
 
-const asModelOutputResult = (value: unknown): ModelOutputResult => {
-  const parsed = ModelOutputResultSchema.safeParse(value);
-  if (!parsed.success) throw drift();
-  return parsed.data;
-};
-
 export const readIdentificationRun = async (
   projectId: string,
   identity: IdentificationRunIdentity,
@@ -2203,6 +2209,13 @@ export const readIdentificationRun = async (
   if (result.kind !== "run-read") throw drift();
   const counts = asRecord(result.resultCounts);
   return {
+    ...(result.processWorkItem === undefined
+      ? {}
+      : {
+          processWorkItem: RiskIdentificationRunReadSuccessV1Schema.shape.processWorkItem.parse(
+            result.processWorkItem,
+          ),
+        }),
     runRef: asKindRef(result.runRef),
     stage: asString(result.stage),
     status: asString(result.status),
@@ -2264,20 +2277,16 @@ export const readIdentificationRun = async (
     ...(result.reviewCandidates === undefined
       ? {}
       : {
-          reviewCandidates: asArray(result.reviewCandidates).map((candidate) => {
-            const record = asRecord(candidate);
-            const candidateRef = asKindRef(record.candidateRef);
-            if (candidateRef.kind !== "content-artifact") throw drift();
-            const candidateVersion = asNumber(record.candidateVersion);
-            if (!Number.isInteger(candidateVersion) || candidateVersion <= 0) throw drift();
-            return {
-              candidateRef,
-              candidateId: asString(record.candidateId),
-              candidateVersion,
-              nodeId: asString(record.nodeId),
-              output: asModelOutputResult(record.output),
-            };
-          }),
+          reviewCandidates: RiskIdentificationRunReadSuccessV1Schema.shape.reviewCandidates
+            .unwrap()
+            .parse(result.reviewCandidates),
+        }),
+    ...(result.retrievalResultRefs === undefined
+      ? {}
+      : {
+          retrievalResultRefs: RiskIdentificationRunReadSuccessV1Schema.shape.retrievalResultRefs
+            .unwrap()
+            .parse(result.retrievalResultRefs),
         }),
     ...(result.waitingRef === undefined ? {} : { waitingRef: asWaitingRef(result.waitingRef) }),
     startedBy: asString(result.startedBy),
@@ -2287,7 +2296,16 @@ export const readIdentificationRun = async (
 
 // ------------------------------------------------------------------ C33 风险记录只读（record-catalog / record-read）
 
-export interface RiskRecordCatalogItemView {
+type RiskPlacement = Pick<
+  RiskRecordReadSuccessV1,
+  "placement" | "engineeringProcessName" | "basisSuperseded"
+>;
+const riskPlacement = RiskRecordReadSuccessV1Schema.pick({
+  placement: true,
+  engineeringProcessName: true,
+  basisSuperseded: true,
+}).strip();
+export interface RiskRecordCatalogItemView extends RiskPlacement {
   readonly processNodeName?: string;
   readonly riskRecordRef: KindRef;
   readonly processNodeId: string;
@@ -2305,6 +2323,7 @@ export interface RiskRecordCatalogPageView {
 export const listRiskRecords = async (
   projectId: string,
   options: {
+    readonly unit?: EvaluationUnitRefV1 | undefined;
     readonly cursor?: string;
     readonly processNodeId?: string;
     readonly acceptanceKind?: string;
@@ -2316,6 +2335,7 @@ export const listRiskRecords = async (
     await submitQuery({
       projectId,
       branch: "risk-identification.record-catalog",
+      ...(options.unit ? { unit: options.unit } : {}),
       payload: {
         pageSize: 50,
         ...(options.cursor === undefined ? {} : { cursor: options.cursor }),
@@ -2333,6 +2353,7 @@ export const listRiskRecords = async (
     items: asArray(result.items).map((item) => {
       const record = asRecord(item);
       return {
+        ...riskPlacement.parse(record),
         riskRecordRef: asKindRef(record.riskRecordRef),
         processNodeId: asString(record.processNodeId),
         riskEventSummary: asString(record.riskEventSummary),
@@ -2367,7 +2388,7 @@ export interface RiskRecordBodyView {
   readonly modelConfidence: number;
 }
 
-export interface RiskRecordDetailView {
+export interface RiskRecordDetailView extends RiskPlacement {
   readonly processNodeName?: string;
   readonly riskRecordRef: KindRef;
   readonly record: RiskRecordBodyView;
@@ -2420,6 +2441,7 @@ export const readRiskRecord = async (
   const record = asRecord(result.record);
   const locator = asRecord(record.evidenceLocator);
   return {
+    ...riskPlacement.parse(result),
     ...(result.processNodeName === undefined
       ? {}
       : { processNodeName: asString(result.processNodeName) }),
@@ -2702,6 +2724,7 @@ export const readRiskOverviewRunPage = async (
 // ============================================================================
 
 export interface RiskDashboardReadInputV1 {
+  readonly unit?: EvaluationUnitRefV1;
   readonly spatialScopeRef?: SpatialScopeRefV1;
   readonly timelinePageSize?: number;
   readonly timelineCursor?: string;
@@ -2716,6 +2739,7 @@ export const readRiskDashboard = async (
     await submitQuery({
       projectId,
       branch: "projection.dashboard-read",
+      ...(input.unit ? { unit: input.unit } : {}),
       payload: {
         ...(input.spatialScopeRef === undefined ? {} : { spatialScopeRef: input.spatialScopeRef }),
         ...(input.timelinePageSize === undefined
@@ -3068,11 +3092,13 @@ const submitAssessmentRead = async (
   projectId: string,
   payload: Record<string, unknown>,
   signal?: AbortSignal,
+  unit?: EvaluationUnitRefV1,
 ): Promise<Record<string, unknown>> =>
   asRecord(
     await submitQuery({
       projectId,
       branch: C34_ASSESSMENT_READ_BRANCH,
+      ...(unit ? { unit } : {}),
       payload,
       ...(signal === undefined ? {} : { signal }),
     }),
@@ -3090,6 +3116,7 @@ export interface PendingCatalogView {
 export const readPendingRiskCatalog = async (
   projectId: string,
   input: {
+    readonly unit?: EvaluationUnitRefV1 | undefined;
     readonly riskInputKind: "risk-record" | "external-risk-event";
     readonly spatialScopeRef?: KindRef;
     readonly pageSize?: number;
@@ -3107,6 +3134,7 @@ export const readPendingRiskCatalog = async (
       ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
     },
     signal,
+    input.unit,
   );
   if (result.kind !== "pending-catalog") throw drift();
   return {
@@ -3171,6 +3199,7 @@ export interface EntryContextView {
 export const readAssessmentEntryContext = async (
   projectId: string,
   input: {
+    readonly unit?: EvaluationUnitRefV1 | undefined;
     readonly projectRevisionRef: KindRef;
     readonly spatialScopeRef: KindRef;
     readonly riskInput?: KindRef;
@@ -3196,6 +3225,7 @@ export const readAssessmentEntryContext = async (
         : { externalEventCursor: input.externalEventCursor }),
     },
     signal,
+    input.unit,
   );
   if (result.kind !== "entry-context") throw drift();
   return {
@@ -3233,6 +3263,7 @@ export interface RecordCatalogView {
 export const readAssessmentRecordCatalog = async (
   projectId: string,
   input: {
+    readonly unit?: EvaluationUnitRefV1 | undefined;
     readonly riskInput?: KindRef;
     readonly entryMode?: string;
     readonly riskMatrixVersion?: VersionRef;
@@ -3256,6 +3287,7 @@ export const readAssessmentRecordCatalog = async (
       ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
     },
     signal,
+    input.unit,
   );
   if (result.kind !== "record-catalog") throw drift();
   return {
@@ -3655,6 +3687,8 @@ export const readFeedbackArtifactCatalog = async (
 };
 
 export interface WarningCatalogItemView {
+  readonly basisSuperseded?: boolean;
+  readonly unit?: EvaluationUnitRefV1;
   readonly riskEventSummary?: string;
   readonly riskLevelOrdinal?: number;
   readonly warningRecordRef: KindRef;
@@ -3669,6 +3703,10 @@ export interface WarningCatalogItemView {
 const asWarningCatalogItem = (value: unknown): WarningCatalogItemView => {
   const record = asRecord(value);
   return {
+    ...(record.basisSuperseded === undefined
+      ? {}
+      : { basisSuperseded: asBoolean(record.basisSuperseded) }),
+    ...(record.unit === undefined ? {} : { unit: EvaluationUnitRefV1Schema.parse(record.unit) }),
     ...(record.riskEventSummary === undefined
       ? {}
       : { riskEventSummary: asString(record.riskEventSummary) }),
@@ -3686,6 +3724,8 @@ const asWarningCatalogItem = (value: unknown): WarningCatalogItemView => {
 };
 
 export interface WarningTaskCatalogItemView {
+  readonly basisSuperseded?: boolean;
+  readonly unit?: EvaluationUnitRefV1;
   readonly riskEventSummary?: string;
   readonly spatialScopeName?: string;
   readonly taskRef: KindRef;
@@ -3699,6 +3739,10 @@ export interface WarningTaskCatalogItemView {
 const asTaskCatalogItem = (value: unknown): WarningTaskCatalogItemView => {
   const record = asRecord(value);
   return {
+    ...(record.basisSuperseded === undefined
+      ? {}
+      : { basisSuperseded: asBoolean(record.basisSuperseded) }),
+    ...(record.unit === undefined ? {} : { unit: EvaluationUnitRefV1Schema.parse(record.unit) }),
     ...(record.riskEventSummary === undefined
       ? {}
       : { riskEventSummary: asString(record.riskEventSummary) }),
@@ -3726,6 +3770,7 @@ export interface WarningCatalogView {
 export const readWarningCatalog = async (
   projectId: string,
   input: {
+    readonly unit?: EvaluationUnitRefV1 | undefined;
     readonly riskInput?: KindRef;
     readonly spatialScopeRef?: KindRef;
     readonly triggerType?: string;
@@ -3738,6 +3783,7 @@ export const readWarningCatalog = async (
     await submitQuery({
       projectId,
       branch: C34_WARNING_READ_BRANCH,
+      ...(input.unit ? { unit: input.unit } : {}),
       payload: {
         operation: "warning-catalog",
         ...(input.riskInput === undefined ? {} : { riskInput: input.riskInput }),
@@ -3771,6 +3817,7 @@ export interface WarningTaskCatalogView {
 export const readWarningTaskCatalog = async (
   projectId: string,
   input: {
+    readonly unit?: EvaluationUnitRefV1 | undefined;
     readonly riskInput?: KindRef;
     readonly spatialScopeRef?: KindRef;
     readonly status?: string;
@@ -3783,6 +3830,7 @@ export const readWarningTaskCatalog = async (
     await submitQuery({
       projectId,
       branch: C34_WARNING_READ_BRANCH,
+      ...(input.unit ? { unit: input.unit } : {}),
       payload: {
         operation: "task-catalog",
         ...(input.riskInput === undefined ? {} : { riskInput: input.riskInput }),
@@ -3817,13 +3865,14 @@ export interface WarningResponseOverviewView {
 /** 概览计数注明统计口径：只统计已登记的开放任务与预警，不外推识别风险总数。 */
 export const readWarningResponseOverview = async (
   projectId: string,
-  input: { readonly spatialScopeRef?: KindRef },
+  input: { readonly unit?: EvaluationUnitRefV1 | undefined; readonly spatialScopeRef?: KindRef },
   signal?: AbortSignal,
 ): Promise<WarningResponseOverviewView> => {
   const result = asRecord(
     await submitQuery({
       projectId,
       branch: C34_WARNING_READ_BRANCH,
+      ...(input.unit ? { unit: input.unit } : {}),
       payload: {
         operation: "overview",
         ...(input.spatialScopeRef === undefined ? {} : { spatialScopeRef: input.spatialScopeRef }),
@@ -3866,6 +3915,7 @@ const asNotification = (value: unknown): WarningNotificationView => {
 };
 
 export interface WarningRecordView {
+  readonly unit?: EvaluationUnitRefV1;
   readonly kind: "warning-read";
   readonly actorId: string;
   /** C26 自有的预警记录正文；矩阵落点与触发事实属评估记录视图，不在这里编造。 */
@@ -3911,6 +3961,7 @@ export const readWarningRecord = async (
   return {
     kind: "warning-read",
     actorId: asString(result.actorId),
+    ...(result.unit === undefined ? {} : { unit: EvaluationUnitRefV1Schema.parse(result.unit) }),
     record: result.warningRecord,
     warningRecordRef: asKindRef(result.warningRecordRef),
     assessmentRecordRef: asKindRef(result.assessmentRecordRef),
@@ -3960,6 +4011,7 @@ export interface WarningTaskClosureView {
 }
 
 export interface WarningTaskView {
+  readonly unit?: EvaluationUnitRefV1;
   readonly kind: "task-read";
   readonly actorId: string;
   readonly taskRef: KindRef;
@@ -3991,6 +4043,7 @@ export const readWarningTask = async (
   return {
     kind: "task-read",
     actorId: asString(result.actorId),
+    ...(result.unit === undefined ? {} : { unit: EvaluationUnitRefV1Schema.parse(result.unit) }),
     taskRef: asKindRef(result.taskRef),
     status: asString(result.status),
     riskInput: asKindRef(result.riskInput),
@@ -4931,6 +4984,7 @@ export const sendWarningAcknowledgement = async (
 export const prepareWarningTaskClosure = (
   projectId: string,
   input: {
+    readonly unit: EvaluationUnitRefV1;
     readonly commandId: string;
     readonly warningResponseTaskRef: KindRef;
     readonly reasonCode: string;
@@ -4939,6 +4993,7 @@ export const prepareWarningTaskClosure = (
   prepareCommand({
     projectId,
     branch: "warning-response.close-task",
+    unit: input.unit,
     commandId: input.commandId,
     payload: {
       warningResponseTaskRef: input.warningResponseTaskRef,

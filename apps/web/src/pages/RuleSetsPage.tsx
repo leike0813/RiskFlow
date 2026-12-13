@@ -1,3 +1,4 @@
+import { pages } from "../app/pageAddressTable.js";
 import { AssociatedObjects } from "../components/AssociatedObjects";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { EvidenceLink } from "../components/EvidenceLink";
@@ -169,7 +170,7 @@ const scoringRuleColumns: DataTableColumn[] = [
   },
   {
     key: "ruleDetail",
-    secondary: true,
+
     title: "阈值·区间·例外",
     render: (row) => {
       const detail = row.ruleDetail as {
@@ -199,7 +200,7 @@ const scoringRuleColumns: DataTableColumn[] = [
   },
   {
     key: "evidenceReferences",
-    secondary: true,
+
     title: "来源与证据",
     width: 220,
     render: (row) => {
@@ -220,7 +221,7 @@ export default function RuleSetsPage() {
         <header className="page-header">
           <div>
             <h1 className="page-title">评分规则</h1>
-            <a href="/projects/rules">工程规则编制</a>
+            <a href={pages.F6.path + "/rules"}>工程规则编制</a>
             <p className="page-subtitle">结构化评分规则与适用规则集版本（只读）</p>
           </div>
         </header>

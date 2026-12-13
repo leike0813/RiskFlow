@@ -1,21 +1,19 @@
 import { useMemo } from "react";
 
-import { useEngineering, usePageQuery } from "../api/engineering.js";
-import { useSession } from "../api/session.js";
-import {
-  readCurrentReleaseSet,
-  readKnowledgeRelease,
-  type EngineeringContextView,
-  type GovernanceReleaseView,
-} from "../api/operations.js";
+import { useEngineering } from "../api/engineering.js";
+import type { EngineeringContextView } from "../api/operations.js";
 import type { WebProcessNodeOptionV1, WebSpatialScopeOptionV1 } from "../shell/ScopeRibbon.js";
+
+export const APPLICABILITY_DIMENSIONS = [
+  ["constructionMethod", "施工方法"],
+  ["stratumCondition", "地层条件"],
+  ["engineeringStage", "工序阶段"],
+] as const;
 
 /**
  * 范围条两个选择器的选项来源（S09 D-01～D-07）。
  *
- * 选项只来自既有读面：评估单元取工程上下文读的 `spatialScopes`，本次工序取当前发布
- * 集合里工序模型发布正文的节点。这里不新增读面、不发起写命令，也不按停用、层级或
- * 适用性过滤——读面给什么就呈现什么，缺项如实缺席。
+ * 选项只来自当前工程上下文读：工序按选中空间区段的精确工程工序引用呈现。
  */
 
 /** 评估单元选项：只接受空间范围种类的精确引用；名称缺项时回落实体标识，不伪造业务名称。 */
@@ -46,38 +44,44 @@ export const spatialScopeOptionsFrom = (
   return options;
 };
 
-/** 本次工序选项：只取工序模型发布正文的节点；节点名取工序种类，缺项时回落节点标识。 */
-export const processNodeOptionsFrom = (
-  release: GovernanceReleaseView | null,
+/** 当前评估单元中的有效工程工序；不把泛化工序模型节点当作工程工序。 */
+export const engineeringProcessOptionsFrom = (
+  view: EngineeringContextView | null,
+  spatialScopeRef: WebSpatialScopeOptionV1["ref"] | null,
 ): readonly WebProcessNodeOptionV1[] => {
-  if (release === null || release.body.definitionType !== "process-model") return [];
-  const options: WebProcessNodeOptionV1[] = [];
+  if (view === null || spatialScopeRef === null) return [];
+  const scope = view.spatialScopes.find(
+    (node) =>
+      node.spatialScopeRef.kind === "spatial-scope" &&
+      node.spatialScopeRef.reference.entityId === spatialScopeRef.reference.entityId &&
+      node.spatialScopeRef.reference.versionId === spatialScopeRef.reference.versionId,
+  );
+  if (scope === undefined) return [];
   const seen = new Set<string>();
-  for (const node of release.body.nodes) {
-    const processNodeId = node.nodeId.trim();
-    if (processNodeId === "" || seen.has(processNodeId)) continue;
-    seen.add(processNodeId);
-    const processKind = node.processKind.trim();
-    options.push({ processNodeId, label: processKind === "" ? processNodeId : processKind });
-  }
-  return options;
-};
-
-/**
- * 当前发布集合里的工序模型发布正文。
- *
- * 集合中没有工序模型成员时返回 `null`，不回落任何其它版本；读取失败按既有查询接缝向上抛，
- * 由调用方的有界读取收敛为失败态，而不是悄悄当成「没有工序」。
- */
-export const readProcessModelRelease = async (
-  projectId: string,
-  signal: AbortSignal,
-): Promise<GovernanceReleaseView | null> => {
-  const members = await readCurrentReleaseSet(projectId, signal);
-  const member = members.find((item) => item.definitionType === "process-model");
-  if (member === undefined) return null;
-  const release = await readKnowledgeRelease(projectId, member.releaseRef, signal);
-  return release.body.definitionType === "process-model" ? release : null;
+  return (scope.processes ?? []).flatMap((process) => {
+    const ref = process.processRef;
+    const entityId = ref.reference.entityId.trim();
+    const versionId = ref.reference.versionId.trim();
+    const key = `${entityId}@${versionId}`;
+    if (
+      ref.kind !== "engineering-process" ||
+      !entityId ||
+      !versionId ||
+      seen.has(key) ||
+      process.status !== "active"
+    )
+      return [];
+    seen.add(key);
+    return [
+      {
+        engineeringProcessRef: {
+          kind: "engineering-process" as const,
+          reference: { entityId, versionId },
+        },
+        label: process.name,
+      },
+    ];
+  });
 };
 
 export interface ScopeRibbonOptionsV1 {
@@ -88,30 +92,12 @@ export interface ScopeRibbonOptionsV1 {
 /**
  * 范围条选项钩子：必须在 `EngineeringProvider` 内使用。
  *
- * 评估单元复用宿主已发起的工程上下文读，不重复发读；本次工序经既有有界读取取当前发布
- * 集合的工序模型正文。读取未就绪、失败、无工程或非工序模型正文都收敛为空选项，范围条
- * 沿用上下文当前值兜底，不因此新增界面状态或文案。
+ * 评估单元与工序都复用宿主已发起的工程上下文读；读取未就绪、失败或无当前工序时返回空选项，
+ * 范围条沿用 URL 中的精确当前值，不另发工程治理查询。
  */
 export const useScopeRibbonOptions = (): ScopeRibbonOptionsV1 => {
   const engineering = useEngineering();
-  const session = useSession();
-  // 只有正式会话才允许发起业务读：会话建立前发出的读取必然鉴权失败，失败后按既有
-  // 收敛规则变成空选项，且不会随登录重试。会话键并入依赖，登录、登出与换账号即重取。
-  const authenticated = session.state.kind === "authenticated";
-  const sessionKey =
-    session.state.kind === "authenticated"
-      ? [
-          session.state.metadata.sessionRef.entityId,
-          session.state.metadata.sessionRef.versionId,
-          session.state.metadata.accountRef.entityId,
-          session.state.metadata.accountRef.versionId,
-        ].join("@")
-      : null;
-  const processModel = usePageQuery<GovernanceReleaseView | null>(
-    (projectId, signal) =>
-      authenticated ? readProcessModelRelease(projectId, signal) : Promise.resolve(null),
-    [sessionKey],
-  );
+  const { spatialScopeRef } = engineering.context;
   const spatialScopeOptions = useMemo(
     () =>
       spatialScopeOptionsFrom(engineering.state.kind === "ready" ? engineering.state.value : null),
@@ -119,8 +105,11 @@ export const useScopeRibbonOptions = (): ScopeRibbonOptionsV1 => {
   );
   const processNodeOptions = useMemo(
     () =>
-      processNodeOptionsFrom(processModel.state.kind === "ready" ? processModel.state.value : null),
-    [processModel.state],
+      engineeringProcessOptionsFrom(
+        engineering.state.kind === "ready" ? engineering.state.value : null,
+        spatialScopeRef,
+      ),
+    [engineering.state, spatialScopeRef],
   );
   return { spatialScopeOptions, processNodeOptions };
 };

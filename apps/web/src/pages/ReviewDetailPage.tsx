@@ -19,6 +19,7 @@ import { TechnicalDetails } from "../components/TechnicalDetails";
 import { usePageQuery, useProjectPath, type PageState } from "../api/engineering";
 import { clientError, prepareCommand, type PreparedCommandV1 } from "../api/client";
 import { availabilityFromBusiness } from "../shared/actions.js";
+import { pages, objectPath } from "../app/pageAddressTable";
 import type { CommandConfirmationPlanV1 } from "../shared/confirmation.js";
 import {
   asContractReference,
@@ -165,12 +166,13 @@ const actionAvailability = (detail: ApprovalSubmissionDetailV1, branch: ModuleBr
   );
 };
 
-type BodyProps = { detail: ApprovalSubmissionDetailV1; onDecided: () => void };
+type BodyProps = { detail: ApprovalSubmissionDetailV1; onDecided: () => void; readOnly?: boolean };
 
 export function ApprovalPanel({
   detail,
   onDecided,
   revisions = [],
+  readOnly = false,
 }: BodyProps & { revisions?: readonly KindRef[] }) {
   const navigate = useNavigate();
   const path = useProjectPath();
@@ -181,7 +183,7 @@ export function ApprovalPanel({
   const ref = detail.approvalSubmissionRef;
   const revision = revisions[index];
   const withdrawn = detail.status === "withdrawn";
-  if (!withdrawn && detail.status !== "submitted") return null;
+  if (readOnly || (!withdrawn && detail.status !== "submitted")) return null;
   const actions = (withdrawn ? ["resubmit"] : [...options[ref.approvalPoint], "withdraw"]).filter(
     (kind) =>
       (kind !== "approve-revised-candidate" || revision) &&
@@ -280,8 +282,7 @@ export function ApprovalPanel({
                     const { entityId, versionId } = result.resultRef.reference;
                     navigate(
                       path(
-                        "/review-audit/tasks/" +
-                          encodeURIComponent(entityId) +
+                        objectPath(pages.F1.path + pages.F1.children[0].suffix, entityId) +
                           "?version=" +
                           encodeURIComponent(versionId),
                       ),
@@ -531,7 +532,7 @@ export function CalibrationValidationPanel({ targetRef }: { readonly targetRef: 
   );
 }
 
-function IdentificationBody({ detail, onDecided }: BodyProps) {
+function IdentificationBody({ detail, onDecided, readOnly }: BodyProps) {
   const { approvalSubmissionRef: ref, waitingRunRef: run } = detail;
   const { state, retry } = usePageQuery(
     async (projectId, signal) => {
@@ -575,12 +576,17 @@ function IdentificationBody({ detail, onDecided }: BodyProps) {
           重试读取识别依据
         </button>
       )}
-      <ApprovalPanel detail={detail} revisions={revisions} onDecided={onDecided} />
+      <ApprovalPanel
+        detail={detail}
+        revisions={revisions}
+        onDecided={onDecided}
+        readOnly={readOnly ?? false}
+      />
     </>
   );
 }
 
-export function ApprovalBody({ detail, onDecided }: BodyProps) {
+export function ApprovalBody({ detail, onDecided, readOnly = false }: BodyProps) {
   const { approvalSubmissionRef: ref, decision } = detail;
   return (
     <div
@@ -620,22 +626,27 @@ export function ApprovalBody({ detail, onDecided }: BodyProps) {
       {ref.approvalPoint === "scoring-acceptance" && (
         <AssessmentScoringReview
           detail={detail}
-          availability={actionAvailability(detail, "risk-assessment.revise-scoring")}
+          availability={
+            readOnly
+              ? { kind: "unavailable", reason: "business-unavailable" }
+              : actionAvailability(detail, "risk-assessment.revise-scoring")
+          }
           onRevised={onDecided}
         />
       )}
       {ref.approvalPoint === "identification-acceptance" ? (
-        <IdentificationBody detail={detail} onDecided={onDecided} />
+        <IdentificationBody detail={detail} onDecided={onDecided} readOnly={readOnly} />
       ) : (
-        <ApprovalPanel detail={detail} onDecided={onDecided} />
+        <ApprovalPanel detail={detail} onDecided={onDecided} readOnly={readOnly} />
       )}
     </div>
   );
 }
 
 export default function ReviewDetailPage() {
-  const { taskId } = useParams();
+  const { submissionId: taskId } = useParams();
   const [search] = useSearchParams();
+  const allScopes = search.get("allScopes") === "1";
   const versionId = search.get("version");
   const projectPath = useProjectPath();
   const { state, retry } = usePageQuery(
@@ -649,7 +660,9 @@ export default function ReviewDetailPage() {
     <div className="page" data-review-detail="true">
       <header className="page-header">
         <h1 className="page-title">审批详情</h1>
-        <Link to={projectPath("/overview?tab=todo")}>返回决定队列</Link>
+        <Link to={projectPath(pages.F1.path + (allScopes ? "?allScopes=1" : ""))}>
+          返回决定队列
+        </Link>
       </header>
       <PageStateView
         state={state}
@@ -701,6 +714,7 @@ export default function ReviewDetailPage() {
               ])}
               detail={detail}
               onDecided={retry}
+              readOnly={allScopes}
             />
           )
         }

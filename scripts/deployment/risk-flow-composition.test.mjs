@@ -304,6 +304,7 @@ describe("C41 部署人工决定与反馈组合", () => {
         },
         authorizeDownstream: vi.fn(),
         approval: { decide: vi.fn() },
+        recommendationForCandidate: { readFormalRecommendationForCandidate: vi.fn() },
         assessmentProof,
         responseLifecycle,
         responseContext,
@@ -329,6 +330,7 @@ describe("C41 部署人工决定与反馈组合", () => {
     expect(humanDecisionFeedbackFactory.create).toHaveBeenCalledWith(
       expect.objectContaining({
         assessmentProof: input.assessmentProof,
+        recommendationForCandidate: input.options.recommendationForCandidate,
         responseLifecycle: input.responseLifecycle,
         responseContext: input.responseContext,
         workflowStartControl: input.options.workflowStartControl,

@@ -1,3 +1,4 @@
+import { navigationPath, pages, pageForRoute } from "./pageAddressTable.js";
 import { randomId } from "../shared/randomId.js";
 import {
   Fragment,
@@ -289,6 +290,8 @@ const routeContentFor = (input: {
   if (input.resolution.kind === "redirect")
     return <UnavailableRoute title="页面不可用" code="redirect-pending" />;
   const { route } = input.resolution;
+  if (pageForRoute(route.routeId) === pages.F8 && input.systemAdministrator !== true)
+    return <UnavailableRoute title={route.title} code="permission-required" />;
   if (route.requiredViewActions !== null) {
     if (input.actions === undefined)
       return (
@@ -325,6 +328,16 @@ const routeContentFor = (input: {
           )}
         </section>
       </>
+    );
+  if (
+    route.contextRequirement === "process" &&
+    (!input.context.spatialScopeRef || !input.context.engineeringProcessRef)
+  )
+    return (
+      <section className="app-start-guide">
+        <h1>{route.title}</h1>
+        <p>请在范围条选择评估单元和本次工序。没有可选工序时，请联系项目管理员在工程准备页登记。</p>
+      </section>
     );
   if (route.render === null) return <UnavailableRoute title={route.title} code="route-missing" />;
   const node =
@@ -401,7 +414,7 @@ const AppShellBody = ({
    * 关闭时回到该背景并重新读取。刷新或外部直达没有背景，仍用同一正文全屏呈现。
    * 切工程、注销与撤权清空背景，旧请求与旧选择因此不会跨工程复活。
    */
-  const reviewOverlayRouteId = "business.review.audit.tasksparam";
+  const reviewOverlayRouteId = pages.F1.children[0].routeId;
   const isReviewRoute =
     resolution.kind === "matched" && resolution.route.routeId === reviewOverlayRouteId;
   const sessionIdentity =
@@ -554,7 +567,7 @@ const AppShellBody = ({
           revision: context.revision,
           projectId: projectFromUrl,
           spatialScopeRef: fromUrl.spatialScopeRef ?? null,
-          processNodeId: fromUrl.processNodeId ?? null,
+          engineeringProcessRef: fromUrl.engineeringProcessRef ?? undefined,
         },
       });
       return;
@@ -565,10 +578,13 @@ const AppShellBody = ({
     // 精确修订深链参数，不是范围三元组，不能据此清掉上下文里已有的范围。
     if (!searchExpressesRange(search)) return;
     const scopeRef = fromUrl.spatialScopeRef ?? null;
-    const processNodeId = fromUrl.processNodeId ?? null;
+    const engineeringProcessRef = fromUrl.engineeringProcessRef ?? null;
     if (
       sameSpatialScope(scopeRef, context.spatialScopeRef) &&
-      processNodeId === context.processNodeId
+      engineeringProcessRef?.reference.entityId ===
+        context.engineeringProcessRef?.reference.entityId &&
+      engineeringProcessRef?.reference.versionId ===
+        context.engineeringProcessRef?.reference.versionId
     )
       return;
     contextChange({
@@ -577,21 +593,23 @@ const AppShellBody = ({
         revision: context.revision,
         projectId: context.projectId,
         spatialScopeRef: scopeRef,
-        processNodeId,
+        engineeringProcessRef: engineeringProcessRef ?? undefined,
       },
     });
   }, [routeTarget]);
 
   const navigate = (routeId: string): void => {
     const target = registry.byId(routeId);
-    if (target === undefined || target.path.includes(":")) return;
+    if (!target) return;
+    const path = navigationPath(routeId, target.path);
+    if (path.includes(":")) return;
     // 系统级承载（contextRequirement 为 none 且不属于任何业务分区）不带工程选择器；
     // 助手工作台虽不占业务分区（section 为 null）却要求工程上下文，必须带同一份
     // 选择器与范围，否则刷新后工程与范围三元组一起丢失。
     const targetPath =
       target.section === null && target.contextRequirement === "none"
-        ? target.path
-        : projectPathWithSelector(target.path, {
+        ? path
+        : projectPathWithSelector(path, {
             ...selectorForProject(
               context.projectId,
               routerSearch ?? (typeof window === "undefined" ? "" : window.location.search),
@@ -599,12 +617,12 @@ const AppShellBody = ({
             // 范围条是唯一写入入口，上下文是范围的真实来源：壳层跳转与页面内跳转
             // 必须带同一份范围。
             spatialScopeRef: context.spatialScopeRef ?? null,
-            processNodeId: context.processNodeId ?? null,
+            engineeringProcessRef: context.engineeringProcessRef ?? null,
           });
     if (inRouter) routerNavigate?.(targetPath);
     else {
       if (typeof window !== "undefined") window.history.pushState({}, "", targetPath);
-      setSelfPathname(target.path);
+      setSelfPathname(path);
     }
   };
   /**
@@ -625,7 +643,7 @@ const AppShellBody = ({
     // 上下文替换已经清掉它们，地址栏必须同步，否则刷新会把已清掉的范围读回来。
     // 只清本变更自己的范围参数；页面自己的 `scope`／`scopeVersion` 原样保留。
     params.delete("scopeRef");
-    params.delete("processNode");
+    params.delete("processRef");
     const query = params.toString();
     const target = `${window.location.pathname}${query === "" ? "" : `?${query}`}`;
     if (inRouter) routerNavigate?.(target, { replace: true });
@@ -637,7 +655,10 @@ const AppShellBody = ({
    * 范围条是唯一常驻范围入口，选择结果必须落在 URL 上：刷新与深链才能恢复同一范围。
    * 当前 pathname 保持不变，只替换范围参数。
    */
-  const writeScopeToUrl = (spatialScopeRef: SpatialScopeRefV1 | null): void => {
+  const writeScopeToUrl = (
+    spatialScopeRef: SpatialScopeRefV1 | null,
+    process?: WebContextV1["engineeringProcessRef"],
+  ): void => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     if (spatialScopeRef === null) params.delete("scopeRef");
@@ -646,18 +667,26 @@ const AppShellBody = ({
         "scopeRef",
         `${spatialScopeRef.reference.entityId}@${spatialScopeRef.reference.versionId}`,
       );
-    // 换评估单元即换本次工序：留着旧工序就是一份不成套的范围。
-    params.delete("processNode");
+    if (process)
+      params.set("processRef", process.reference.entityId + "@" + process.reference.versionId);
+    else params.delete("processRef");
+    params.delete("allScopes");
     const query = params.toString();
     const target = `${window.location.pathname}${query === "" ? "" : `?${query}`}`;
     if (inRouter) routerNavigate?.(target, { replace: true });
     else window.history.replaceState({}, "", target);
   };
-  const writeProcessToUrl = (processNodeId: string | null): void => {
+  const writeProcessToUrl = (
+    engineeringProcessRef: WebContextV1["engineeringProcessRef"] | null,
+  ): void => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
-    if (processNodeId === null) params.delete("processNode");
-    else params.set("processNode", processNodeId);
+    if (!engineeringProcessRef) params.delete("processRef");
+    else
+      params.set(
+        "processRef",
+        `${engineeringProcessRef.reference.entityId}@${engineeringProcessRef.reference.versionId}`,
+      );
     const query = params.toString();
     const target = `${window.location.pathname}${query === "" ? "" : `?${query}`}`;
     if (inRouter) routerNavigate?.(target, { replace: true });
@@ -671,11 +700,14 @@ const AppShellBody = ({
       props.onContextChange?.(next);
       return next;
     });
-    if (action.type === "project-selected") writeProjectToUrl(action.projectId ?? null);
+    if (action.type === "replace")
+      writeScopeToUrl(action.context.spatialScopeRef, action.context.engineeringProcessRef);
+    else if (action.type === "clear") writeProjectToUrl(null);
+    else if (action.type === "project-selected") writeProjectToUrl(action.projectId ?? null);
     else if (action.type === "spatial-scope-selected")
       writeScopeToUrl(action.spatialScopeRef ?? null);
-    else if (action.type === "process-node-selected")
-      writeProcessToUrl(action.processNodeId ?? null);
+    else if (action.type === "engineering-process-selected")
+      writeProcessToUrl(action.engineeringProcessRef ?? null);
   };
   if (session.kind !== "authenticated")
     return sessionContent({

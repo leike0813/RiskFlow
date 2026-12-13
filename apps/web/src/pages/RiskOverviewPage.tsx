@@ -1,3 +1,4 @@
+import { pages } from "../app/pageAddressTable.js";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { AgentContextNote } from "../agent/AgentContextNote";
@@ -24,8 +25,10 @@ import { KpiCard } from "../components/KpiCard";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { PageStateView } from "../components/PageStateView";
 import { Timeline, type TimelineItem } from "../components/Timeline";
-import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
-import { readRiskDashboard } from "../api/operations";
+import { useCurrentUnit, useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
+import { readRiskDashboard, type EngineeringContextView, type KindRef } from "../api/operations";
+import { APPLICABILITY_DIMENSIONS } from "../app/scopeOptions";
+import { CurrentReleases } from "./GovernanceWorkspacePage";
 import { PageRegions, type PageRegionV1 } from "../shared/page-shells/index.js";
 import { TodoPanel } from "../shell/dock/TodoPanel.js";
 import {
@@ -34,14 +37,12 @@ import {
   ProcessDistributionBars,
 } from "./RiskOverviewCharts";
 import { OverviewRunsSection } from "./OverviewRunsSection";
-import ReviewQueueSection from "./ReviewQueueSection";
 import { REVIEW_TYPE_LABEL } from "./identificationShared";
 import { SOURCE_PARSE_STATUS_LABEL, CLEANING_AVAILABILITY_LABEL } from "./ops/opsShared";
 import "./RiskOverviewPage.css";
 import "./assessment-response.css";
 import { useViewMode, type ViewMode } from "../app/viewMode.js";
 import type { WebContextV1 } from "../app/state.js";
-import { ViewDisclosure } from "../components/ViewDisclosure.js";
 
 /** 六个来源各自成功或失败；失败不折算成零，也不借另一来源冒充完整态势。 */
 type SourceSummaryV1<T> =
@@ -207,35 +208,45 @@ function MetricLine({
  * 当前范围状态：只读上下文给出的真实范围与各来源的真实统计口径、时点。
  * 未选择工序时不呈现工序项，也不推断就绪或覆盖状态。
  */
+const refLabel = (ref?: KindRef | null) =>
+  ref && `${ref.reference.entityId}@${ref.reference.versionId}`;
+
 export function CurrentScopeSection({
   summaries,
   context,
+  engineering,
 }: {
   readonly summaries: RiskDashboardReadSuccessV1["summaries"];
   readonly context: WebContextV1;
+  readonly engineering?: EngineeringContextView | undefined;
 }) {
+  const spatial = engineering?.spatialScopes.find(
+    (item) => refLabel(item.spatialScopeRef) === refLabel(context.spatialScopeRef),
+  );
+  const process = spatial?.processes?.find(
+    (item) => refLabel(item.processRef) === refLabel(context.engineeringProcessRef),
+  );
   return (
     <ul className="ov-status-list" aria-label="当前范围状态">
       <li>
         <span>工程</span>
         <span className="mono" data-fact="当前工程">
-          {context.projectId ?? "未选择工程"}
+          {engineering?.projectName ?? context.projectId ?? "未选择工程"}
         </span>
       </li>
       {context.spatialScopeRef === null ? null : (
         <li>
           <span>评估单元</span>
           <span className="mono" data-fact="当前评估单元">
-            {context.spatialScopeRef.reference.entityId}@
-            {context.spatialScopeRef.reference.versionId}
+            {spatial?.name ?? refLabel(context.spatialScopeRef)}
           </span>
         </li>
       )}
-      {context.processNodeId === null ? null : (
+      {!context.engineeringProcessRef ? null : (
         <li>
           <span>本次工序</span>
           <span className="mono" data-fact="本次工序">
-            {context.processNodeId}
+            {process?.name ?? refLabel(context.engineeringProcessRef)}
           </span>
         </li>
       )}
@@ -414,17 +425,14 @@ export const overviewSectionOrderV1 = (mode: ViewMode): readonly string[] =>
 
 export default function RiskOverviewPage() {
   const { mode } = useViewMode();
-  const { selector, context: webContext } = useEngineering();
+  const { selector, context: webContext, state: engineering, reload } = useEngineering();
   const projectPath = useProjectPath();
   const [searchParams] = useSearchParams();
   const runsHeading = useRef<HTMLHeadingElement>(null);
 
-  const spatialScopeRef = webContext.spatialScopeRef;
-  const scopeKey =
-    spatialScopeRef === null
-      ? "all"
-      : `${spatialScopeRef.reference.entityId}@${spatialScopeRef.reference.versionId}`;
-  const pageKey = `${selector.projectId ?? ""}|${scopeKey}`;
+  const unit = useCurrentUnit();
+  const spatialScopeRef = unit?.businessSpatialScopeRef;
+  const pageKey = JSON.stringify([selector.projectId, unit]);
 
   // 分页位置绑定工程与空间：上下文一变即丢弃旧游标，迟到响应由 usePageQuery 代次拦住。
   // later 记录当前页是否已翻到更早一页：最近结论固定取首页，翻页后不能把更早事件当作最近结论。
@@ -442,12 +450,12 @@ export default function RiskOverviewPage() {
       readRiskDashboard(
         projectId,
         {
-          ...(spatialScopeRef === null ? {} : { spatialScopeRef }),
+          ...(unit && spatialScopeRef ? { unit, spatialScopeRef } : {}),
           ...(timelineCursor === undefined ? {} : { timelineCursor }),
         },
         signal,
       ),
-    [scopeKey, timelineCursor],
+    [pageKey, timelineCursor],
   );
 
   // 首页时间线：翻到更早变化页后，最近结论仍以首页（最新一页）为准。
@@ -527,7 +535,13 @@ export default function RiskOverviewPage() {
       retryPage();
     };
 
-    const currentScopeContent = <CurrentScopeSection summaries={summaries} context={webContext} />;
+    const currentScopeContent = (
+      <CurrentScopeSection
+        summaries={summaries}
+        context={webContext}
+        engineering={engineering.kind === "ready" ? engineering.value : undefined}
+      />
+    );
     const recentConclusionsContent = (
       <RecentConclusionsSection
         timeline={conclusionTimelineV1({ timeline, onLaterPage, pinned: firstPage, pageKey })}
@@ -680,7 +694,7 @@ export default function RiskOverviewPage() {
               {(data: RiskDashboardReviewsDataV1) => (
                 <>
                   <MetricLine label="待决定复核任务" value={data.pendingCount} unit="项" />
-                  <ViewDisclosure title="复核分类">
+                  <TechnicalDetails title="复核分类">
                     <ul className="ov-status-list">
                       {data.reviewTypeCounts.map((entry) => (
                         <li key={entry.reviewType}>
@@ -692,8 +706,8 @@ export default function RiskOverviewPage() {
                     <p className="ov-note">
                       工程级待决定口径，包含已过期但仍待决定的复核；已过期不等于已决定，也不受空间筛选。
                     </p>
-                  </ViewDisclosure>
-                  <Link to={projectPath("/review-audit")}>查看复核队列</Link>
+                  </TechnicalDetails>
+                  <Link to={projectPath(pages.F1.path)}>查看复核队列</Link>
                 </>
               )}
             </SourceCard>
@@ -710,7 +724,7 @@ export default function RiskOverviewPage() {
                     value={data.unacknowledgedWarningCount}
                     unit="项"
                   />
-                  <ViewDisclosure title="预警等级分布">
+                  <TechnicalDetails title="预警等级分布">
                     <ul className="ov-status-list">
                       {data.unacknowledgedLevelCounts.map((entry) => (
                         <li key={entry.warningLevel}>
@@ -735,7 +749,7 @@ export default function RiskOverviewPage() {
                         </li>
                       ))}
                     </ul>
-                  </ViewDisclosure>
+                  </TechnicalDetails>
                   <Link to={projectPath("/warnings")}>查看预警目录</Link>
                 </>
               )}
@@ -749,7 +763,7 @@ export default function RiskOverviewPage() {
               {(data: RiskDashboardWarningsDataV1) => (
                 <>
                   <MetricLine label="开放处置任务" value={data.openTaskCount} unit="项" />
-                  <ViewDisclosure title="任务关联信息">
+                  <TechnicalDetails title="任务关联信息">
                     <MetricLine
                       label="开放任务关联预警"
                       value={data.openTaskWarningCount}
@@ -759,7 +773,7 @@ export default function RiskOverviewPage() {
                     <p className="ov-note">
                       任务开放不等于预警未确认，也不与复核、预警数量相加成风险事件总数。
                     </p>
-                  </ViewDisclosure>
+                  </TechnicalDetails>
                   <Link to={projectPath("/warnings/tasks")}>查看处置任务</Link>
                 </>
               )}
@@ -842,17 +856,19 @@ export default function RiskOverviewPage() {
           <section aria-label="态势分布">
             <h2 className="ov-section-title">态势分布</h2>
             {regions[0]!.content as ReactNode}
-            <ViewDisclosure title="工序风险分布">{regions[1]!.content as ReactNode}</ViewDisclosure>
-            <ViewDisclosure title="监测曲线" lazy>
+            <TechnicalDetails title="工序风险分布">
+              {regions[1]!.content as ReactNode}
+            </TechnicalDetails>
+            <TechnicalDetails title="监测曲线">
               <OverviewMonitoringChart scopeKey={pageKey} />
-            </ViewDisclosure>
+            </TechnicalDetails>
           </section>
         ),
       },
       "change-timeline": {
         ...regions[2]!,
         content: (
-          <ViewDisclosure title="变化时间线">{regions[2]!.content as ReactNode}</ViewDisclosure>
+          <TechnicalDetails title="变化时间线">{regions[2]!.content as ReactNode}</TechnicalDetails>
         ),
       },
       "todo-summary": {
@@ -876,12 +892,12 @@ export default function RiskOverviewPage() {
       "input-summary": {
         descriptor: { key: "input-summary", kind: "detail" },
         content: (
-          <ViewDisclosure title="资料与监测接入">
+          <TechnicalDetails title="资料与监测接入">
             <section aria-label="资料与监测接入">
               <h2 className="ov-section-title">资料与监测接入</h2>
               {regions[4]!.content as ReactNode}
             </section>
-          </ViewDisclosure>
+          </TechnicalDetails>
         ),
       },
     };
@@ -895,8 +911,7 @@ export default function RiskOverviewPage() {
       <div className="page ov-page">
         <header className="page-header ov-header">
           <div>
-            <h1 className="page-title">本工程风险态势</h1>
-            <p className="page-subtitle">按已入库记录统计的风险、评估、预警与接入态势</p>
+            <h1 className="page-title">{pages.S1.title}</h1>
           </div>
           <div className="ov-header-actions">
             <Link className="ov-action" to={projectPath("/overview?tab=todo")}>
@@ -914,7 +929,7 @@ export default function RiskOverviewPage() {
             )}
             {dashboard.state.kind === "ready" &&
             dashboard.state.value.summaries.monitoring.kind === "ready" ? (
-              <Link className="ov-action" to={projectPath("/projects/monitoring")}>
+              <Link className="ov-action" to={projectPath(pages.S2.path + "?tab=monitoring")}>
                 监测数据
               </Link>
             ) : (
@@ -1012,16 +1027,55 @@ export default function RiskOverviewPage() {
               待办
             </h2>
             <TodoPanel />
-            <ReviewQueueSection />
+            <Link to={projectPath(pages.F1.path)}>查看决定队列</Link>
           </section>
         ) : null}
 
-        <ViewDisclosure title="历史运行" required={tab === "runs"} lazy>
+        <PageStateView state={engineering} title="工程概况" onRetry={reload}>
+          {(project) => (
+            <Card title={project.projectName ?? "工程概况"}>
+              <ul className="ov-status-list">
+                {APPLICABILITY_DIMENSIONS.map(([key, label]) => {
+                  const value = project.applicabilityMetadata?.[key];
+                  return (
+                    <li key={key}>
+                      <span>{label}</span>
+                      <span>{typeof value === "string" && value.trim() ? value : "缺失"}</span>
+                    </li>
+                  );
+                })}
+                <li>
+                  <span>空间区段</span>
+                  <span>
+                    {project.spatialScopes.map((scope) => scope.name).join("、") || "尚未登记"}
+                  </span>
+                </li>
+              </ul>
+              <TechnicalDetails
+                items={[
+                  {
+                    label: "工程",
+                    value: refLabel(project.currentProjectRevisionRef) ?? project.projectId,
+                  },
+                  ...project.spatialScopes.map((scope) => ({
+                    label: scope.name,
+                    value: refLabel(scope.spatialScopeRef)!,
+                  })),
+                  ...(webContext.engineeringProcessRef
+                    ? [{ label: "本次工序", value: refLabel(webContext.engineeringProcessRef)! }]
+                    : []),
+                ]}
+              />
+            </Card>
+          )}
+        </PageStateView>
+        <CurrentReleases />
+        <TechnicalDetails title="历史运行" open={tab === "runs"}>
           <h2 className="ov-section-title" id="overview-runs" ref={runsHeading} tabIndex={-1}>
             历史运行
           </h2>
           <OverviewRunsSection />
-        </ViewDisclosure>
+        </TechnicalDetails>
       </div>
     </>
   );

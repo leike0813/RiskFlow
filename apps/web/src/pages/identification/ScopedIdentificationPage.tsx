@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
+import { clientError } from "../../api/client";
 
 import { Card } from "../../components/Card";
 import { PageStateView } from "../../components/PageStateView";
-import { SectionTabs } from "../../components/SectionTabs";
-import { ViewDisclosure } from "../../components/ViewDisclosure.js";
 import { RiskCard, type RiskCardSubjectV1 } from "../../components/RiskCard";
 import { RiskDetailDrawer } from "../../components/RiskDetailDrawer";
 import {
@@ -12,7 +11,8 @@ import {
   type HistoryBatchItemV1,
   type HistoryBatchRefV1,
 } from "../../components/HistoryBatchList";
-import { useEngineering, usePageQuery } from "../../api/engineering";
+import { useEngineering, useCurrentUnit, usePageQuery } from "../../api/engineering";
+import { useSearchParams } from "react-router-dom";
 import type { WebContextV1 } from "../../app/state.js";
 import {
   listIdentificationRuns,
@@ -27,11 +27,10 @@ import {
   ACCEPTANCE_KIND_LABEL,
   CONFIDENCE_BASIS_LABEL,
   IDENTIFICATION_ROUTE_TITLES,
-  IDENTIFICATION_SCOPE_NARROWING_NOTE,
   RECORD_EFFECT_LABEL,
   RunStatusTag,
-  identificationTabs,
 } from "../identificationShared";
+import "../RiskRecordListPage.css";
 import "./ScopedIdentificationPage.css";
 
 export interface ScopedPagingV1 {
@@ -41,21 +40,16 @@ export interface ScopedPagingV1 {
 }
 
 export interface ScopedRecordQueryInputV1 {
-  readonly processNodeId: string | null;
+  readonly unit?: ReturnType<typeof useCurrentUnit>;
   readonly identificationRunRef: KindRef | null;
   readonly acceptanceKind: string;
   readonly cursor: string | undefined;
 }
 
-/**
- * 清单请求条件。
- *
- * 只包含识别记录目录读面支持的收窄条件：工序节点、识别运行引用与验收方式。
- * 评估单元没有对应的过滤条件，因此不参与请求。
- */
+/** 单元放在读请求信封中，批次与验收方式用于目录筛选。 */
 export interface ScopedRecordQueryV1 {
   readonly cursor?: string;
-  readonly processNodeId?: string;
+  readonly unit?: ReturnType<typeof useCurrentUnit>;
   readonly acceptanceKind?: string;
   readonly identificationRunRef?: KindRef;
 }
@@ -63,9 +57,7 @@ export interface ScopedRecordQueryV1 {
 /** 清单请求条件：范围只来自上下文工序与页面内批次选择。 */
 export const scopedRecordQueryV1 = (input: ScopedRecordQueryInputV1): ScopedRecordQueryV1 => ({
   ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
-  ...(input.processNodeId === null || input.processNodeId === ""
-    ? {}
-    : { processNodeId: input.processNodeId }),
+  ...(input.unit ? { unit: input.unit } : {}),
   ...(input.acceptanceKind === "" ? {} : { acceptanceKind: input.acceptanceKind }),
   ...(input.identificationRunRef === null
     ? {}
@@ -74,14 +66,12 @@ export const scopedRecordQueryV1 = (input: ScopedRecordQueryInputV1): ScopedReco
 
 /** 筛选条件键：工序、批次、验收方式与范围修订共同决定清单归属。 */
 export const scopedFilterKeyV1 = (input: {
-  readonly processNodeId: string | null;
+  readonly unitKey: string;
   readonly batchKey: string;
   readonly acceptanceKind: string;
   readonly revision: number;
 }): string =>
-  [input.processNodeId ?? "", input.batchKey, input.acceptanceKind, String(input.revision)].join(
-    "|",
-  );
+  [input.unitKey, input.batchKey, input.acceptanceKind, String(input.revision)].join("|");
 
 /** 条件变化即回到首屏：旧游标属于旧条件，继续沿用会读出越界条目。 */
 export const scopedCursorForV1 = (paging: ScopedPagingV1, filterKey: string): string | undefined =>
@@ -119,9 +109,25 @@ const acceptanceOptions: { value: string; label: string }[] = [
 ];
 
 /** 当前阅读范围：只读上下文，页面内不提供工程、评估单元或工序的选择器。 */
-function ScopeReading({ context }: { readonly context: WebContextV1 }) {
+function ScopeReading({
+  context,
+  allScopes,
+}: {
+  readonly context: WebContextV1;
+  readonly allScopes: boolean;
+}) {
   return (
-    <section className="scope-reading" data-scope-reading="true" data-scope-narrowed="false">
+    <section
+      className="scope-reading"
+      data-scope-reading="true"
+      data-scope-narrowed={
+        !allScopes &&
+        context.spatialScopeRef !== null &&
+        context.engineeringProcessRef !== undefined
+          ? "true"
+          : "false"
+      }
+    >
       <ul className="scope-reading-facts">
         <li>
           <span>工程</span>
@@ -138,18 +144,16 @@ function ScopeReading({ context }: { readonly context: WebContextV1 }) {
             </span>
           </li>
         )}
-        {context.processNodeId === null ? null : (
+        {!context.engineeringProcessRef ? null : (
           <li>
             <span>本次工序</span>
             <span className="mono" data-fact="本次工序">
-              {context.processNodeId}
+              {context.engineeringProcessRef.reference.entityId}
             </span>
           </li>
         )}
       </ul>
-      {context.spatialScopeRef === null ? null : (
-        <p className="scope-reading-note">{IDENTIFICATION_SCOPE_NARROWING_NOTE}</p>
-      )}
+      {allScopes ? <p className="scope-reading-note">当前查看全部范围，只读。</p> : null}
     </section>
   );
 }
@@ -180,11 +184,15 @@ const subjectOf = (item: RiskRecordCatalogItemView): RiskCardSubjectV1 => ({
  * 范围化识别读面。
  *
  * 范围只读自上下文：工程、评估单元与本次工序都没有页面内选择器。
- * 清单按读面支持的工序节点与所选识别批次收窄；评估单元没有对应的过滤条件，
- * 因此只作阅读范围呈现，并如实说明清单未按该单元收窄。
+ * 默认按当前单元读取；URL 的 allScopes=1 只放宽读取，不允许执行写命令。
  */
 export default function ScopedIdentificationPage() {
   const { context } = useEngineering();
+  const currentUnit = useCurrentUnit();
+  const [searchParams] = useSearchParams();
+  const allScopes = searchParams.get("allScopes") === "1";
+  const unit = allScopes ? undefined : currentUnit;
+  const unitFilter = allScopes ? "all" : currentUnit ? JSON.stringify(currentUnit) : "none";
   const [acceptanceKind, setAcceptanceKind] = useState("");
   // 批次选择只是页面局部状态：不写 URL、不写范围上下文、不触发重算。
   const [batchSelection, setBatchSelection] = useState<{
@@ -201,7 +209,7 @@ export default function ScopedIdentificationPage() {
   const selectedBatch = batchSelection.revision === context.revision ? batchSelection.ref : null;
   const batchKey = selectedBatch === null ? "" : scopedBatchKeyV1(selectedBatch);
   const filterKey = scopedFilterKeyV1({
-    processNodeId: context.processNodeId,
+    unitKey: unitFilter,
     batchKey,
     acceptanceKind,
     revision: context.revision,
@@ -210,33 +218,37 @@ export default function ScopedIdentificationPage() {
 
   const { state: recordState, retry: retryRecords } = usePageQuery<RiskRecordCatalogPageView>(
     (projectId, signal) =>
-      listRiskRecords(
-        projectId,
-        scopedRecordQueryV1({
-          processNodeId: context.processNodeId,
-          identificationRunRef: selectedBatch,
-          acceptanceKind,
-          cursor,
-        }),
-        signal,
-      ),
-    [context.processNodeId, context.revision, batchKey, acceptanceKind, cursor],
+      !allScopes && unit === undefined
+        ? Promise.reject(clientError("CONTRACT_INVALID"))
+        : listRiskRecords(
+            projectId,
+            scopedRecordQueryV1({
+              unit,
+              identificationRunRef: selectedBatch,
+              acceptanceKind,
+              cursor,
+            }),
+            signal,
+          ),
+    [context.revision, batchKey, acceptanceKind, cursor, unitFilter],
   );
 
   // 批次列表同样有界续页：历史批次超过一页时必须能翻到，否则「允许选择任一批次」不成立。
   // 续页只替换当前页，不在客户端跨页拼接；范围变化即回到首屏。
   const [batchPaging, setBatchPaging] = useState<ScopedPagingV1>({ key: "" });
-  const batchFilterKey = String(context.revision);
+  const batchFilterKey = JSON.stringify([context.revision, unitFilter]);
   const batchCursor = scopedCursorForV1(batchPaging, batchFilterKey);
 
   const { state: runState, retry: retryRuns } = usePageQuery<IdentificationRunListPageView>(
     (projectId, signal) =>
-      listIdentificationRuns(
-        projectId,
-        batchCursor === undefined ? {} : { cursor: batchCursor },
-        signal,
-      ),
-    [context.revision, batchCursor],
+      !allScopes && unit === undefined
+        ? Promise.reject(clientError("CONTRACT_INVALID"))
+        : listIdentificationRuns(
+            projectId,
+            batchCursor === undefined ? { unit } : { unit, cursor: batchCursor },
+            signal,
+          ),
+    [context.revision, batchCursor, unitFilter],
   );
 
   // 本次批次固定取首屏第一条：翻到更早一页后不能把该页第一条当作本次批次。
@@ -281,16 +293,8 @@ export default function ScopedIdentificationPage() {
   const resetPaging = (key: string) => setPaging({ key });
 
   return (
-    <div className="page">
-      <header className="page-header">
-        <div>
-          <h1 className="page-title">{IDENTIFICATION_ROUTE_TITLES["/identification/records"]}</h1>
-          <p className="page-subtitle">按当前范围阅读已验收入库的风险记录</p>
-        </div>
-      </header>
-      <SectionTabs items={identificationTabs} />
-
-      <ScopeReading context={context} />
+    <div className="identification-records">
+      <ScopeReading context={context} allScopes={allScopes} />
 
       <section
         className="scoped-batches"
@@ -340,25 +344,8 @@ export default function ScopedIdentificationPage() {
       </section>
 
       <div className="scoped-filters" data-scoped-filters="true">
-        <ViewDisclosure
-          title="更多筛选"
-          summary={
-            acceptanceKind === "" ? undefined : (
-              <span>
-                {ACCEPTANCE_KIND_LABEL[acceptanceKind]}{" "}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAcceptanceKind("");
-                    resetPaging(filterKey);
-                  }}
-                >
-                  清除
-                </button>
-              </span>
-            )
-          }
-        >
+        <label>
+          按验收方式筛选
           <select
             className="records-filter"
             data-filter="acceptance-kind"
@@ -375,7 +362,7 @@ export default function ScopedIdentificationPage() {
               </option>
             ))}
           </select>
-        </ViewDisclosure>
+        </label>
       </div>
 
       <PageStateView
@@ -398,12 +385,26 @@ export default function ScopedIdentificationPage() {
                       summary={cardSummaryV1(item)}
                       level={undefined}
                       state={
-                        item.supersededBy === undefined
-                          ? RECORD_EFFECT_LABEL.current
-                          : RECORD_EFFECT_LABEL.superseded
+                        item.basisSuperseded
+                          ? "依据已作废"
+                          : item.supersededBy === undefined
+                            ? RECORD_EFFECT_LABEL.current
+                            : RECORD_EFFECT_LABEL.superseded
                       }
                       superseded={item.supersededBy !== undefined}
-                      processNodeName={item.processNodeName}
+                      processNodeName={
+                        [
+                          item.engineeringProcessName ?? item.placement?.engineeringProcessName,
+                          item.processNodeName,
+                          item.placement?.bindingStatus === "unbound"
+                            ? "工序未绑定"
+                            : item.placement?.bindingStatus === "pending-review"
+                              ? "工序待复核"
+                              : undefined,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ") || undefined
+                      }
                       acceptanceKind={item.acceptanceKind}
                       confidence={item.compositeConfidence.value}
                       onOpenDetail={(trigger) =>

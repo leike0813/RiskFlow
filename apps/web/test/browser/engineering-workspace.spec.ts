@@ -1,6 +1,6 @@
 /**
- * CH-4 工程工作区真实浏览器验收：工程概览的独立来源状态、工程上下文维护、成员与资料访问、
- * 接入任务、监测精确序列与快照选择，以及无工程也可达的工程开通入口。
+ * 06 工程工作区真实浏览器验收：工程全局看板、工程准备、成员与资料访问、
+ * 合并后的资料与监测页，以及规范深链上的精确序列与快照选择。
  *
  * 服务由 business-server.mjs 以真实 PostgreSQL / 迁移 / 会话 / 工件 / HTTP 接缝启动；
  * 页面只经生产 Web 构建访问，任何一步失败都计为失败，不以静态断言或关键 skip 代替。
@@ -9,6 +9,7 @@ import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
 import { startBusinessBrowserServer } from "./business-server.mjs";
+import { pages } from "../../src/app/pageAddressTable";
 import { governanceGroupEntriesV1 } from "../../src/pages/governanceGroups";
 
 /** 组内入口条实际指向的地址：按分组事实源核对，不写死条目数量。 */
@@ -29,9 +30,26 @@ const governanceGroupExpectedPaths = (groupId) =>
 
 /** @type {Awaited<ReturnType<typeof startBusinessBrowserServer>>} */
 let server;
+/** 当前工程、评估单元与本次工序；`pageMigration` 夹具给出真实单元引用。 */
+let unitQuery;
+
+const unitKey = ({ reference }) => reference.entityId + "@" + reference.versionId;
+
+const withUnit = (path) => path + (path.includes("?") ? "&" : "?") + unitQuery;
+
+const withProject = (path) =>
+  path + (path.includes("?") ? "&" : "?") + "project=" + server.projectId;
+
+const publicMaterialsPath = pages.F8.path + "/materials";
+const adoptionPath = pages.F6.path + pages.F6.children[2].suffix;
 
 test.beforeAll(async () => {
-  server = await startBusinessBrowserServer();
+  server = await startBusinessBrowserServer({ pageMigration: true });
+  unitQuery = new URLSearchParams({
+    project: server.projectId,
+    scopeRef: unitKey(server.unit.businessSpatialScopeRef),
+    processRef: unitKey(server.unit.engineeringProcessRef),
+  }).toString();
 }, 600_000);
 
 test.afterAll(async () => {
@@ -62,13 +80,6 @@ const login = async (page, loginName, targetPath, password = server.accountPassw
   expect(currentPath()).toBe(expectedPath);
   const fullView = page.getByRole("button", { name: "完整视图", exact: true });
   await fullView.evaluate((button) => button.click());
-};
-
-const selectProject = async (page) => {
-  // 工程切换由常驻范围条承担；顶栏工程菜单现在只承载资料来源声明。
-  const selector = page.locator('[data-scope-ribbon="true"] select').first();
-  await selector.selectOption(server.projectId);
-  await expect(selector).toHaveValue(server.projectId);
 };
 
 /** 事实单元格：页面为关键业务值标注稳定 data-fact，测试按语义取值而非整页文本。 */
@@ -259,26 +270,37 @@ const seedOffPageScopes = async (page, count) => {
   return ids;
 };
 
-test("工程概览按上下文、资料、监测与知识版本分别取数", async ({ page }) => {
-  await login(page, server.operatorLogin, `/projects?project=${server.projectId}`);
-  await selectProject(page);
+test("工程全局看板按当前范围分别取数并呈现知识与资料监测入口", async ({ page }) => {
+  await login(page, server.operatorLogin, withUnit(pages.S1.path));
   const content = page.locator("main .page");
   const projectName = (await page.locator(".app-engineering-menu > summary").innerText()).trim();
-  await expect(content.getByRole("heading", { name: projectName, level: 1 })).toBeVisible();
-  await expect(content.getByText("工程口径")).toBeVisible();
-  // 四个来源区域各自呈现：任一来源拒权或失败都不抹掉其它区域。
-  await expect(content.getByText("资料概况")).toBeVisible();
-  await expect(content.getByText("监测概况")).toBeVisible();
-  await expect(content.getByRole("heading", { name: "知识版本", exact: true })).toBeVisible();
-  await expect(content.getByRole("heading", { name: "工程业务版本", exact: true })).toBeVisible();
-  await expect(content.getByRole("heading", { name: "空间与适用性", exact: true })).toBeVisible();
-  await expect(content.getByRole("heading", { name: "获准成员", exact: true })).toBeVisible();
-  await expect(page.getByText("变径盾构法").first()).toBeVisible();
+  await expect(content.getByRole("heading", { name: pages.S1.title, level: 1 })).toBeVisible();
+  // 范围只读自上下文：工程、评估单元与本次工序三项都在当前范围状态中出现。
+  await expect(content.locator('[data-fact="当前工程"]')).toHaveText(projectName);
+  await expect(content.locator('[data-fact="当前评估单元"]')).toBeVisible();
+  await expect(content.locator('[data-fact="本次工序"]')).toBeVisible();
+  // 态势来源、当前知识版本与资料监测入口各自取数，不共用一个状态。
+  await expect(content.getByRole("heading", { name: "评估等级分布", exact: true })).toBeVisible();
+  const riskDistribution = content
+    .locator("details.technical-details")
+    .filter({ hasText: "工序风险分布" })
+    .first();
+  await riskDistribution.locator("summary").click();
+  await expect(
+    riskDistribution.getByRole("heading", { name: "工序风险记录分布", exact: true }),
+  ).toBeVisible();
+  await expect(content.getByRole("heading", { name: "当前版本", exact: true })).toBeVisible();
+  const inputDetails = content
+    .locator("details.technical-details")
+    .filter({ hasText: "资料与监测接入" });
+  await inputDetails.locator("summary").click();
+  await expect(inputDetails.getByRole("heading", { name: "资料接入", exact: true })).toBeVisible();
+  await expect(inputDetails.getByRole("heading", { name: "监测接入", exact: true })).toBeVisible();
+  await expect(content.getByText("历史运行", { exact: true }).first()).toBeVisible();
 });
 
 test("工程上下文可取消、按当前输入确认追加并保留真实版本", async ({ page }) => {
-  await login(page, server.operatorLogin, `/projects/context?project=${server.projectId}`);
-  await selectProject(page);
+  await login(page, server.operatorLogin, withUnit(pages.F6.path + pages.F6.children[0].suffix));
   await expect(page.getByRole("heading", { name: "工程上下文", level: 1 })).toBeVisible();
   await expect(page.getByRole("heading", { name: "工程业务修订", exact: true })).toBeVisible();
 
@@ -335,9 +357,8 @@ test("工程上下文按历史 URL 精确读取且只读，单元精确修订落
   await login(
     page,
     server.operatorLogin,
-    `/projects/context?project=${server.projectId}&revision=${revisionParam}`,
+    withUnit(`${pages.F6.path + pages.F6.children[0].suffix}?revision=${revisionParam}`),
   );
-  await selectProject(page);
   await expect(page.getByRole("heading", { name: "工程上下文", level: 1 })).toBeVisible();
 
   const projectFacts = page.locator(".pjwf-facts", { hasText: "工程名称" }).first();
@@ -350,7 +371,7 @@ test("工程上下文按历史 URL 精确读取且只读，单元精确修订落
 
   // 单元与工序承载：单元列表的维护入口按精确 scope／scopeVersion 参数进入既有表单；
   // 不带 scope 参数时不渲染任何单元修订表单，精确参数只能取自维护入口本身。
-  await page.goto(`${server.origin}/scope?project=${server.projectId}`);
+  await page.goto(`${server.origin}${withUnit(pages.F6.path)}`);
   await expect(page.locator('[data-page="scope-units"]')).toBeVisible();
   // 维护入口要等区段修订目录就绪才带精确版本：只认已登记业务修订的单元行。
   const maintain = page
@@ -380,7 +401,7 @@ test("工程上下文按历史 URL 精确读取且只读，单元精确修订落
     if (await dialog(page).isVisible()) {
       await dialog(page).getByRole("button", { name: "关闭", exact: true }).click();
     }
-    await page.goto(`${server.origin}/scope?project=${server.projectId}`);
+    await page.goto(`${server.origin}${withUnit(pages.F6.path)}`);
     await expect(page.locator('[data-page="scope-units"]')).toBeVisible();
   }
   await expect(maintain).toBeVisible({ timeout: 30_000 });
@@ -390,9 +411,11 @@ test("工程上下文按历史 URL 精确读取且只读，单元精确修订落
   expect(scopeId).toBeTruthy();
   expect(scopeVersion).toBeTruthy();
 
-  const scopeUrl = `/scope?project=${server.projectId}&scope=${encodeURIComponent(
-    scopeId,
-  )}&scopeVersion=${encodeURIComponent(scopeVersion)}`;
+  const scopeUrl = withUnit(
+    `${pages.F6.path}?scope=${encodeURIComponent(scopeId)}&scopeVersion=${encodeURIComponent(
+      scopeVersion,
+    )}`,
+  );
   await page.goto(`${server.origin}${scopeUrl}`);
   await expect(page.locator('[data-page="scope-units"]')).toBeVisible();
   await expect(factValue(page, "当前区段业务版本")).toHaveText(`${scopeId}@${scopeVersion}`);
@@ -411,7 +434,7 @@ test("工程上下文按历史 URL 精确读取且只读，单元精确修订落
   );
 
   // 历史工程修订下的单元承载保持只读：没有可写的单元修订表单。
-  await page.goto(`${server.origin}/scope?project=${server.projectId}&revision=${revisionParam}`);
+  await page.goto(`${server.origin}${withUnit(`${pages.F6.path}?revision=${revisionParam}`)}`);
   await expect(page.locator('[data-page="scope-units"]')).toBeVisible();
   await expect(
     page.locator('[data-form="spatial-revision"][data-form-state="editable"]'),
@@ -419,8 +442,7 @@ test("工程上下文按历史 URL 精确读取且只读，单元精确修订落
 });
 
 test("空间业务修订连续追加两次，C06 授权版本与 C11 业务版本互不混用", async ({ page }) => {
-  await login(page, server.operatorLogin, `/scope?project=${server.projectId}`);
-  await selectProject(page);
+  await login(page, server.operatorLogin, withUnit(pages.F6.path));
   await expect(page.locator('[data-page="scope-units"]')).toBeVisible();
 
   // 单元列表给出业务字段；维护入口按精确 scope／scopeVersion 参数进入既有表单。
@@ -503,8 +525,7 @@ test("空间业务修订连续追加两次，C06 授权版本与 C11 业务版�
 });
 
 test("成员修订保留真实空间范围并按精确版本真实提交", async ({ page }) => {
-  await login(page, server.operatorLogin, `/projects/members?project=${server.projectId}`);
-  await selectProject(page);
+  await login(page, server.operatorLogin, withProject(pages.F3.path));
   await expect(page.getByRole("heading", { name: "成员与资料访问", level: 1 })).toBeVisible();
   // 成员页呈现成员与授权组入口；系统级入口不携带工程选择器。
   await expect(page.locator('[data-governance-group="governance-members"]')).toBeVisible();
@@ -571,8 +592,7 @@ test("成员修订保留真实空间范围并按精确版本真实提交", async
 });
 
 test("资料访问授权可收窄到本工程有效成员并读回新授权", async ({ page }) => {
-  await login(page, server.operatorLogin, `/projects/members?project=${server.projectId}`);
-  await selectProject(page);
+  await login(page, server.operatorLogin, withProject(pages.F3.path));
 
   const sourceOption = await page
     .locator("#pjwf-source option", { hasText: "C32 验收资料 B" })
@@ -638,13 +658,11 @@ test("资料访问授权可收窄到本工程有效成员并读回新授权", as
 });
 
 test("授权空间可新建与修订，并能选择目录页外的真实空间", async ({ page }) => {
-  await login(page, server.operatorLogin, `/projects/members?project=${server.projectId}`);
-  await selectProject(page);
+  await login(page, server.operatorLogin, withProject(pages.F3.path));
 
   // 目录页外空间：只经真实命令准备，之后必须由页面自己的游标续页选中。
   const seededIds = await seedOffPageScopes(page, 51);
   await page.reload();
-  await selectProject(page);
   const reviseSelect = page.locator("#pjwf-revise-scope");
   await expect(reviseSelect).toBeVisible({ timeout: 60_000 });
 
@@ -730,8 +748,7 @@ test("授权空间可新建与修订，并能选择目录页外的真实空间",
 
 test("资料工作区取消导入零写、批量草稿自动解析并保留原件、表格与历史修订", async ({ page }) => {
   page.setDefaultTimeout(15_000);
-  await login(page, server.operatorLogin, `/projects/documents?project=${server.projectId}`);
-  await selectProject(page);
+  await login(page, server.operatorLogin, withUnit(pages.S2.path));
   await expect(page.getByRole("heading", { name: "工程资料", level: 1 })).toBeVisible();
 
   const runId = Date.now().toString(36);
@@ -1026,8 +1043,7 @@ test("资料工作区取消导入零写、批量草稿自动解析并保留原�
 });
 
 test("接入任务呈现已登记来源的解析与清洗事实", async ({ page }) => {
-  await login(page, server.operatorLogin, `/projects/ingestion-tasks?project=${server.projectId}`);
-  await selectProject(page);
+  await login(page, server.operatorLogin, withUnit(pages.S2.path + "?tab=ingestion"));
   await expect(page.getByRole("heading", { name: "接入任务", level: 1 })).toBeVisible();
   await expect(page.getByRole("heading", { name: "接入来源", exact: true })).toBeVisible();
   // 「接入事实」卡片内的阶段项才代表该来源的登记关系；页面下方的 Agent 清洗任务区
@@ -1062,11 +1078,7 @@ test("接入任务呈现已登记来源的解析与清洗事实", async ({ page 
 });
 
 test("手工与标准接口监测交付沿真实序列确认，取消零写且上游重投复用", async ({ page }) => {
-  await login(
-    page,
-    server.operatorLogin,
-    `/projects/monitoring/import?project=${server.projectId}`,
-  );
+  await login(page, server.operatorLogin, withUnit(pages.S2.path + "?tab=monitoring&mode=import"));
   const form = page
     .locator(".card")
     .filter({ has: page.getByText("手工录入与标准接口交付", { exact: true }) });
@@ -1146,9 +1158,8 @@ test("监测详情按精确序列读取并提供快照选择", async ({ page }) 
   await login(
     page,
     server.operatorLogin,
-    `/projects/monitoring/${encodeURIComponent(server.seriesEntityId)}?project=${server.projectId}`,
+    withUnit(`${pages.S2.path}/monitoring/${encodeURIComponent(server.seriesEntityId)}`),
   );
-  await selectProject(page);
   await expect(page.getByRole("heading", { name: "地表沉降监测点", level: 1 })).toBeVisible();
   // 无版本旧地址由所属目录窄解析后写回精确版本，刷新仍重建同一目标。
   await expect(page).toHaveURL(/version=/, { timeout: 30_000 });
@@ -1158,8 +1169,7 @@ test("监测详情按精确序列读取并提供快照选择", async ({ page }) 
 test("监测导入经资料智能整理核对、固定分类与单位换算登记批次、策略和快照", async ({ page }) => {
   test.setTimeout(240_000);
   page.setDefaultTimeout(15_000);
-  await login(page, server.operatorLogin, `/projects/documents?project=${server.projectId}`);
-  await selectProject(page);
+  await login(page, server.operatorLogin, withUnit(pages.S2.path));
   await expect(page.getByRole("heading", { name: "工程资料", level: 1 })).toBeVisible();
 
   const runId = Date.now().toString(36);
@@ -1503,35 +1513,11 @@ test("监测导入经资料智能整理核对、固定分类与单位换算登�
   expect(new URL(page.url()).pathname).toBe("/projects/documents");
 });
 
-test("资料库按工程资料与公共资料分区呈现，分区切换只改视图状态", async ({ page }) => {
-  await login(page, server.operatorLogin, `/materials?project=${server.projectId}`);
-  const writes = [];
-  const capture = (request) => {
-    if (request.method() === "POST" && new URL(request.url()).pathname.includes("/commands"))
-      writes.push(request.url());
-  };
-  page.on("request", capture);
-  // 默认落在公共资料库分区。
-  await expect(page.locator('[data-library-partition="public"]')).toHaveCount(1);
-  const partitionSwitch = page.locator('[data-library-partition-switch="true"]');
-  await partitionSwitch.getByText("工程资料库", { exact: true }).click();
-  await expect(page.locator('[data-library-partition="engineering"]')).toHaveCount(1);
-  // 两个分区互不拼接：工程分区不呈现公共资料目录。
-  await expect(page.locator('[data-library-partition="public"]')).toHaveCount(0);
-  expect(new URL(page.url()).searchParams.get("partition")).toBe("engineering");
-  // 分区切换只发生读面读取，没有任何写命令。
-  expect(writes).toHaveLength(0);
-  await partitionSwitch.getByText("公共资料库", { exact: true }).click();
-  await expect(page.locator('[data-library-partition="public"]')).toHaveCount(1);
-  expect(writes).toHaveLength(0);
-  page.off("request", capture);
-});
-
 test("公共资料稀疏搜索的空窗口仍可翻页，修改条件回到首窗", async ({ page }) => {
   await login(
     page,
     server.administratorLogin,
-    "/materials?category=reference",
+    publicMaterialsPath + "?category=reference",
     server.administratorPassword,
   );
   const runId = Date.now().toString(36);
@@ -1554,7 +1540,7 @@ test("公共资料稀疏搜索的空窗口仍可翻页，修改条件回到首�
     expect(result.status, JSON.stringify(result.body)).toBe(200);
   }
   await page.goto(
-    `${server.origin}/materials?category=reference&search=${encodeURIComponent(`case%_tail-${runId}`)}`,
+    `${server.origin}${publicMaterialsPath}?category=reference&search=${encodeURIComponent(`case%_tail-${runId}`)}`,
   );
   await expect(page.getByText("本页无匹配资料", { exact: true })).toBeVisible();
   const next = page.getByRole("button", { name: "下一批", exact: true });
@@ -1574,7 +1560,7 @@ test("PDF原件不依赖解析服务即可预览缩放，损坏文件保留下�
   await login(
     page,
     server.administratorLogin,
-    "/materials?category=reference",
+    publicMaterialsPath + "?category=reference",
     server.administratorPassword,
   );
   const valid = await readFile(
@@ -1594,7 +1580,7 @@ test("PDF原件不依赖解析服务即可预览缩放，损坏文件保留下�
     ["multipage", multipage],
     ["damaged", Buffer.from("%PDF-1.4\ninvalid")],
   ] as const) {
-    await page.goto(`${server.origin}/materials?category=reference`);
+    await page.goto(`${server.origin}${publicMaterialsPath}?category=reference`);
     const name = `pdf-${kind}-${Date.now()}.pdf`;
     const chooser = page.waitForEvent("filechooser");
     await page.getByRole("button", { name: "导入文件", exact: true }).click();
@@ -1616,7 +1602,7 @@ test("PDF原件不依赖解析服务即可预览缩放，损坏文件保留下�
     await closeConfirmation(page);
     const ref = item.originalRef.reference;
     await page.goto(
-      `${server.origin}/materials?category=reference&view=original&original=${encodeURIComponent(ref.entityId)}&version=${encodeURIComponent(ref.versionId)}`,
+      `${server.origin}${publicMaterialsPath}?category=reference&view=original&original=${encodeURIComponent(ref.entityId)}&version=${encodeURIComponent(ref.versionId)}`,
     );
     const original = page.getByRole("region", { name: "资料原件" });
     if (kind === "valid") {
@@ -1653,10 +1639,10 @@ test("公共资料无工程导入可取消，规范发布后可采用、撤回�
   await login(
     page,
     server.administratorLogin,
-    "/materials?category=standard",
+    publicMaterialsPath + "?category=standard",
     server.administratorPassword,
   );
-  await expect(page.getByRole("heading", { name: "资料库", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "公共资料", exact: true })).toBeVisible();
   await expect(page.locator('[data-library-partition="public"]')).toHaveCount(1);
   const fileName = `public-standard-${Date.now().toString(36)}.txt`;
   const content = `合成公共规范资料 ${fileName}，待甲方复核。`;
@@ -1749,10 +1735,9 @@ test("公共资料无工程导入可取消，规范发布后可采用、撤回�
   await closeConfirmation(page);
 
   await page.context().clearCookies();
-  const adoptedPath = `${selected.pathname}?${selected.searchParams.toString()}&project=${server.projectId}`;
-  await login(page, server.operatorLogin, adoptedPath);
-  await selectProject(page);
-  await page.locator(".app-engineering-menu").locator("summary").click();
+  // 公共资料维护在系统管理页；工程采用是工程准备页的独立承载。
+  const adoptedPath = `${adoptionPath}?${selected.searchParams.toString()}`;
+  await login(page, server.operatorLogin, withUnit(adoptedPath));
   await expect(page.getByText(content, { exact: true }).first()).toBeVisible();
   await page.getByRole("button", { name: "采用到当前工程", exact: true }).click();
   const adoptionModal = page.getByRole("dialog", { name: "采用到当前工程", exact: true });
@@ -1825,7 +1810,7 @@ test("公共资料按指定账号发布，取消保留范围且未列入账号�
   await login(
     page,
     server.administratorLogin,
-    "/materials?category=reference",
+    publicMaterialsPath + "?category=reference",
     server.administratorPassword,
   );
   const fileName = `specified-reference-${Date.now().toString(36)}.txt`;
@@ -1860,7 +1845,7 @@ test("公共资料按指定账号发布，取消保留范围且未列入账号�
     )
     .toBe("succeeded");
   await page.goto(
-    `${server.origin}/materials?category=reference&original=${encodeURIComponent(item.originalRef.reference.entityId)}&version=${encodeURIComponent(item.originalRef.reference.versionId)}`,
+    `${server.origin}${publicMaterialsPath}?category=reference&original=${encodeURIComponent(item.originalRef.reference.entityId)}&version=${encodeURIComponent(item.originalRef.reference.versionId)}`,
   );
   await page.getByRole("button", { name: "资料信息", exact: true }).click();
   await page.getByRole("combobox", { name: "资料可见范围", exact: true }).click();
@@ -1900,7 +1885,7 @@ test("公共资料按指定账号发布，取消保留范围且未列入账号�
   page.off("request", capture);
   expect(writes).toBe(1);
   await page.context().clearCookies();
-  await login(page, server.operatorLogin, "/materials?category=reference");
+  await login(page, server.operatorLogin, withUnit(adoptionPath + "?category=reference"));
   const allowed = await page.request.get(`${server.origin}${base}?kind=metadata`);
   expect(allowed.status()).toBe(200);
   expect((await allowed.json()).publication.visibility).toEqual({
@@ -1908,14 +1893,11 @@ test("公共资料按指定账号发布，取消保留范围且未列入账号�
     accountIds: [server.operatorAccountId],
   });
   await page.context().clearCookies();
-  await login(page, server.viewerLogin, `/overview?project=${server.projectId}`);
+  await login(page, server.viewerLogin, withUnit(pages.S1.path));
   expect((await page.request.get(`${server.origin}${base}?kind=metadata`)).status()).toBe(404);
   expect((await page.request.get(`${server.origin}${base}?kind=original`)).status()).toBe(404);
-  const maintenance = page.waitForResponse((response) =>
-    response.url().includes("/material-library/source-imports?kind=list"),
-  );
-  await page.goto(`${server.origin}/materials?project=${server.projectId}`);
-  expect((await maintenance).status()).toBe(404);
+  // 工程侧只保留采用入口；公共资料维护入口仍不向普通工程账号渲染。
+  await page.goto(`${server.origin}${withUnit(adoptionPath)}`);
   await expect(page.getByRole("button", { name: "导入文件", exact: true })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "导入记录", exact: true })).toHaveCount(0);
 });
@@ -1923,7 +1905,7 @@ test("公共资料按指定账号发布，取消保留范围且未列入账号�
 test("工程规则编制读取精确来源、覆盖与差异，停靠区意见续编且取消发布零写", async ({ page }) => {
   page.setDefaultTimeout(15000);
   const sessionId = await server.createCompilationSession(Date.now().toString(36));
-  const route = `/projects/rules?project=${server.projectId}&session=${sessionId}`;
+  const route = withProject(`${pages.F6.path + pages.F6.children[1].suffix}?session=${sessionId}`);
   await login(page, server.operatorLogin, route);
   await expect(page.getByRole("heading", { name: "工程规则", exact: true })).toBeVisible();
   const read = () =>
@@ -2153,10 +2135,3 @@ for (const scenario of ["return", "partial"] as const) {
     expect((await read()).budgetUsage.modelInvocations).toBe(usageBeforeRevision);
   });
 }
-
-test("工程开通入口在没有当前工程时仍然可达", async ({ page }) => {
-  await login(page, server.administratorLogin, "/projects/opening", server.administratorPassword);
-  await expect(page.getByRole("heading", { name: "工程开通", level: 1 })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "开通工程", exact: true })).toBeVisible();
-  await expect(page.getByLabel("初始工程风险负责人")).toBeVisible();
-});

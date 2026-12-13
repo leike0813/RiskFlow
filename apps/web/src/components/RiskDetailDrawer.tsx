@@ -130,11 +130,7 @@ export function RiskIdentificationBody({
         </dl>
       </Card>
 
-      <Card
-        simpleDisclosure
-        disclosureRequired={mechanismContext.kind !== "ready"}
-        title="记录信息"
-      >
+      <Card title="记录信息">
         <dl className="rdp-fields" data-risk-body-envelope="identification">
           <div className="rdp-field">
             <dt>风险机理条目</dt>

@@ -13,7 +13,8 @@ import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
-import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
+import { pages } from "../app/pageAddressTable";
+import { useCurrentUnit, useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import {
   readAssessmentEntryContext,
   readAssessmentRecord,
@@ -31,7 +32,7 @@ import {
   ASSESSMENT_ROUTE_TITLES,
   ASSESSMENT_SCAN_PAGE_BUDGET_V1,
   assessmentConclusionSideV1,
-  assessmentTabs,
+  assessmentTabsFor,
   latestUnacknowledgedWarningV1,
   mapPageStateV1,
   parseAssessmentStartSelection,
@@ -41,6 +42,8 @@ import {
   type ScannedFirstV1,
 } from "./assessmentShared";
 import AssessmentStartSection from "./AssessmentStartSection";
+import AssessmentMatrixPage from "./AssessmentMatrixPage";
+import AssessmentRecordsPage from "./AssessmentRecordsPage";
 import "./assessment-response.css";
 
 /** 评估批次条目：逐条对应评估记录目录当前页的记录版本，不跨读面拼接。 */
@@ -86,10 +89,31 @@ export const assessmentBatchItemsV1 = (
  * 服务端按范围过滤发生在候选页之后，因此当前页条数不是范围内总量。
  */
 export default function PendingAssessmentPage() {
+  const [params] = useSearchParams();
+  const allScopes = params.get("allScopes") === "1";
+  const tab = params.get("tab");
+  if (tab === "records" || tab === "matrix") {
+    return (
+      <div className="page">
+        <header className="page-header">
+          <h1 className="page-title">{ASSESSMENT_ROUTE_TITLES["/assessment"]}</h1>
+        </header>
+        <SectionTabs items={assessmentTabsFor(allScopes)} />
+        {tab === "records" ? <AssessmentRecordsPage embedded /> : <AssessmentMatrixPage embedded />}
+      </div>
+    );
+  }
+  return <PendingAssessmentQueue />;
+}
+
+function PendingAssessmentQueue() {
   const { context, state: engineering } = useEngineering();
+  const currentUnit = useCurrentUnit();
+  const currentUnitKey = JSON.stringify(currentUnit ?? null);
   const projectPath = useProjectPath();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const allScopes = searchParams.get("allScopes") === "1";
   const [riskInputKind, setRiskInputKind] = useState<"risk-record" | "external-risk-event">(
     "risk-record",
   );
@@ -100,9 +124,11 @@ export default function PendingAssessmentPage() {
     startSelection.spatialScope.kind === "selected"
       ? startSelection.spatialScope.value
       : startSelection.spatialScope.kind === "absent"
-        ? context.spatialScopeRef
+        ? allScopes
+          ? null
+          : (currentUnit?.businessSpatialScopeRef ?? context.spatialScopeRef)
         : null;
-  const queryKey = JSON.stringify([riskInputKind, spatialScope]);
+  const queryKey = JSON.stringify([riskInputKind, spatialScope, allScopes, currentUnitKey]);
   const [pageCursor, setPageCursor] = useState<{ key: string; cursor: string | undefined }>();
   const cursor = pageCursor?.key === queryKey ? pageCursor.cursor : undefined;
   const setCursor = (next: string | undefined) => setPageCursor({ key: queryKey, cursor: next });
@@ -110,14 +136,25 @@ export default function PendingAssessmentPage() {
   // 候选目录：两类风险输入都带同一范围引用；外部事件没有精确空间时不发查询。
   const pending = usePageQuery<PendingCatalogView | null>(
     (projectId, signal) =>
-      riskInputKind === "external-risk-event" && spatialScope === null
+      currentUnit === undefined ||
+      (riskInputKind === "external-risk-event" && spatialScope === null && !allScopes)
         ? Promise.resolve(null)
         : readPendingRiskCatalog(
             projectId,
-            pendingCatalogQueryV1({ riskInputKind, spatialScopeRef: spatialScope, cursor }),
+            {
+              ...pendingCatalogQueryV1({ riskInputKind, spatialScopeRef: spatialScope, cursor }),
+              ...(!allScopes && currentUnit !== undefined ? { unit: currentUnit } : {}),
+            },
             signal,
           ),
-    [riskInputKind, cursor, spatialScope?.reference.entityId, spatialScope?.reference.versionId],
+    [
+      riskInputKind,
+      cursor,
+      spatialScope?.reference.entityId,
+      spatialScope?.reference.versionId,
+      allScopes,
+      currentUnitKey,
+    ],
   );
 
   // 准备缺项：入口上下文只在工程修订与范围都精确可用时才读。
@@ -125,11 +162,15 @@ export default function PendingAssessmentPage() {
     engineering.kind === "ready" ? (engineering.value.currentProjectRevisionRef ?? null) : null;
   const entry = usePageQuery<EntryContextView | null>(
     (projectId, signal) =>
-      revisionRef === null || spatialScope === null
+      currentUnit === undefined || revisionRef === null || spatialScope === null || allScopes
         ? Promise.resolve(null)
         : readAssessmentEntryContext(
             projectId,
-            { projectRevisionRef: revisionRef, spatialScopeRef: spatialScope },
+            {
+              projectRevisionRef: revisionRef,
+              spatialScopeRef: spatialScope,
+              ...(!allScopes && currentUnit !== undefined ? { unit: currentUnit } : {}),
+            },
             signal,
           ),
     [
@@ -137,12 +178,16 @@ export default function PendingAssessmentPage() {
       revisionRef?.reference.versionId,
       spatialScope?.reference.entityId,
       spatialScope?.reference.versionId,
+      allScopes,
+      currentUnitKey,
     ],
   );
 
   const scopeKey = JSON.stringify([
     spatialScope?.reference.entityId,
     spatialScope?.reference.versionId,
+    allScopes,
+    currentUnitKey,
   ]);
 
   // 评估记录目录：批次区按游标有界续页，只替换当前页、不跨页拼接。
@@ -150,17 +195,24 @@ export default function PendingAssessmentPage() {
   const batchCursor = batchPaging?.key === scopeKey ? batchPaging.cursor : undefined;
   const records = usePageQuery<RecordCatalogView | null>(
     (projectId, signal) =>
-      spatialScope === null
+      currentUnit === undefined || (spatialScope === null && !allScopes)
         ? Promise.resolve(null)
         : readAssessmentRecordCatalog(
             projectId,
             {
-              spatialScopeRef: spatialScope,
+              ...(spatialScope === null ? {} : { spatialScopeRef: spatialScope }),
+              ...(!allScopes && currentUnit !== undefined ? { unit: currentUnit } : {}),
               ...(batchCursor === undefined ? {} : { cursor: batchCursor }),
             },
             signal,
           ),
-    [spatialScope?.reference.entityId, spatialScope?.reference.versionId, batchCursor],
+    [
+      spatialScope?.reference.entityId,
+      spatialScope?.reference.versionId,
+      batchCursor,
+      allScopes,
+      currentUnitKey,
+    ],
   );
 
   // 并列两侧的有界扫描：范围过滤与确认状态都发生在读面分页之后，命中项可能不在首页；
@@ -173,37 +225,55 @@ export default function PendingAssessmentPage() {
 
   const conclusionScan = usePageQuery<ScannedFirstV1<AssessmentRecordCatalogItemView> | null>(
     (projectId, signal) =>
-      spatialScope === null
+      currentUnit === undefined || (spatialScope === null && !allScopes)
         ? Promise.resolve(null)
         : scanFirstPageV1(
             (cursor) =>
               readAssessmentRecordCatalog(
                 projectId,
-                { spatialScopeRef: spatialScope, ...(cursor === undefined ? {} : { cursor }) },
+                {
+                  ...(!allScopes && currentUnit !== undefined ? { unit: currentUnit } : {}),
+                  ...(cursor === undefined ? {} : { cursor }),
+                },
                 signal,
               ),
             (items) => items[0],
             scanBudget,
           ),
-    [spatialScope?.reference.entityId, spatialScope?.reference.versionId, scanBudget],
+    [
+      spatialScope?.reference.entityId,
+      spatialScope?.reference.versionId,
+      scanBudget,
+      allScopes,
+      currentUnitKey,
+    ],
   );
 
   // 预警目录：最新未确认预警按目录顺序有界扫描到第一条未确认项。
   const warningScan = usePageQuery<ScannedFirstV1<LatestWarningSideV1> | null>(
     (projectId, signal) =>
-      spatialScope === null
+      currentUnit === undefined || (spatialScope === null && !allScopes)
         ? Promise.resolve(null)
         : scanFirstPageV1(
             (cursor) =>
               readWarningCatalog(
                 projectId,
-                { spatialScopeRef: spatialScope, ...(cursor === undefined ? {} : { cursor }) },
+                {
+                  ...(!allScopes && currentUnit !== undefined ? { unit: currentUnit } : {}),
+                  ...(cursor === undefined ? {} : { cursor }),
+                },
                 signal,
               ),
             (items) => latestUnacknowledgedWarningV1(items) ?? undefined,
             scanBudget,
           ),
-    [spatialScope?.reference.entityId, spatialScope?.reference.versionId, scanBudget],
+    [
+      spatialScope?.reference.entityId,
+      spatialScope?.reference.versionId,
+      scanBudget,
+      allScopes,
+      currentUnitKey,
+    ],
   );
 
   // 冻结版本：规则与权重版本只来自该记录自身的读取结果，不取当前发布版本。
@@ -231,7 +301,7 @@ export default function PendingAssessmentPage() {
             <Link
               className="mono"
               to={projectPath(
-                `assessment/records?riskKind=${encodeURIComponent(riskInput.kind)}` +
+                `${pages.S4.path}?tab=records&riskKind=${encodeURIComponent(riskInput.kind)}` +
                   `&riskId=${encodeURIComponent(riskInput.reference.entityId)}` +
                   `&riskVersion=${encodeURIComponent(riskInput.reference.versionId)}`,
               )}
@@ -414,7 +484,23 @@ export default function PendingAssessmentPage() {
             <p className="page-subtitle">已入库风险输入的评估候选队列</p>
           </div>
         </header>
-        <SectionTabs items={assessmentTabs} />
+        <SectionTabs items={assessmentTabsFor(allScopes)} />
+        <label className="wc-filter" style={{ margin: "12px 0" }}>
+          <input
+            type="checkbox"
+            checked={allScopes}
+            onChange={(event) => {
+              const next = new URLSearchParams(searchParams);
+              if (event.target.checked) next.set("allScopes", "1");
+              else next.delete("allScopes");
+              setSearchParams(next, { replace: true });
+              setCursor(undefined);
+              setBatchPaging(undefined);
+              setScanState(undefined);
+            }}
+          />
+          全部范围（只读）
+        </label>
 
         <PageStateView
           state={pending.state}
@@ -452,7 +538,9 @@ export default function PendingAssessmentPage() {
               {page === null ? (
                 <p className="ar-note">
                   请先在启动表单中选择空间范围。
-                  {!formOpen && <Link to={projectPath("assessment?mode=start")}>选择空间</Link>}
+                  {!formOpen && !allScopes && (
+                    <Link to={projectPath(`${pages.S4.path}?mode=start`)}>选择空间</Link>
+                  )}
                 </p>
               ) : (
                 <>
@@ -471,10 +559,13 @@ export default function PendingAssessmentPage() {
           )}
         </PageStateView>
 
-        {formOpen && (
+        {formOpen && !allScopes && (
           <div style={{ marginTop: 16 }}>
             <AssessmentStartSection />
           </div>
+        )}
+        {allScopes && formOpen && (
+          <p className="ar-note">全部范围为只读，请回到具体单元启动评估。</p>
         )}
 
         {pending.state.kind === "ready" && pending.state.value !== null && (
@@ -492,30 +583,34 @@ export default function PendingAssessmentPage() {
           </Card>
         )}
 
-        <div style={{ marginTop: 16 }}>
-          <MissingItemsNotice
-            kinds={preparationMissingKinds}
-            state={entry.state}
-            onRetry={entry.retry}
-          />
-        </div>
+        {!allScopes && (
+          <div style={{ marginTop: 16 }}>
+            <MissingItemsNotice
+              kinds={preparationMissingKinds}
+              state={entry.state}
+              onRetry={entry.retry}
+            />
+          </div>
+        )}
 
-        <div style={{ marginTop: 16 }}>
-          <ObservationCompare
-            previous={previousSide}
-            latest={latestSide}
-            state={compareState}
-            onRetryPrevious={() => {
-              conclusionScan.retry();
-              latestRecord.retry();
-            }}
-            onRetryLatest={warningScan.retry}
-            previousUnresolved={previousUnresolved}
-            latestUnresolved={latestUnresolved}
-            onContinuePrevious={continueScan}
-            onContinueLatest={continueScan}
-          />
-        </div>
+        {spatialScope !== null && (
+          <div style={{ marginTop: 16 }}>
+            <ObservationCompare
+              previous={previousSide}
+              latest={latestSide}
+              state={compareState}
+              onRetryPrevious={() => {
+                conclusionScan.retry();
+                latestRecord.retry();
+              }}
+              onRetryLatest={warningScan.retry}
+              previousUnresolved={previousUnresolved}
+              latestUnresolved={latestUnresolved}
+              onContinuePrevious={continueScan}
+              onContinueLatest={continueScan}
+            />
+          </div>
+        )}
 
         {spatialScope !== null && (
           <section className="ar-compare" data-assessment-batches="true" style={{ marginTop: 16 }}>

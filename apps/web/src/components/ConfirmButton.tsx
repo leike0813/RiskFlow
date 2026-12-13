@@ -46,7 +46,7 @@ export type ConfirmButtonPropsV1<TRequest> = Readonly<{
 export function ConfirmButton<TRequest>({
   label,
   tone = "primary",
-  availability,
+  availability: permission,
   requiredPermission,
   createPlan,
   submit,
@@ -61,6 +61,10 @@ export function ConfirmButton<TRequest>({
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const location = useContext(UNSAFE_LocationContext);
   const pathname = location?.location.pathname;
+  const readOnly =
+    requiredPermission.kind === "business" &&
+    new URLSearchParams(location?.location.search).get("allScopes") === "1";
+  const availability: WebActionAvailabilityV1 = readOnly ? { kind: "hidden" } : permission;
   const autoOpened = useRef(false);
   const onClosedRef = useRef(onClosed);
   onClosedRef.current = onClosed;

@@ -76,3 +76,8 @@
 .data-table-host .ant-table-tbody > tr.data-table-row--clickable:hover > td {
   background: var(--page-bg);
 }
+
+.data-table tbody td,
+.data-table-host .ant-table-tbody > tr > td {
+  height: var(--row-height);
+}

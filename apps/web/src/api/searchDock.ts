@@ -1,3 +1,4 @@
+import { pages, objectPath } from "../app/pageAddressTable.js";
 /**
  * CH-9 搜索与待办的客户端接缝（design D-07、D-08）。
  *
@@ -94,14 +95,26 @@ export const searchItemPath = (item: SearchItemV1): string => {
   const encoded = encodeURIComponent(entityId);
   switch (item.subjectRef.kind) {
     case "standardized-risk-record":
-      return `/identification/records/${encoded}?version=${encodeURIComponent(versionId)}`;
+      return `${objectPath(pages.S6.path, entityId)}?version=${encodeURIComponent(versionId)}`;
     case "source-version":
-      return `/projects/documents/${encoded}?version=${encodeURIComponent(versionId)}`;
+      return `${pages.S2.path}/${encoded}?version=${encodeURIComponent(versionId)}`;
     case "warning-response-task":
-      return `/warnings/tasks/${encoded}?version=${encodeURIComponent(versionId)}`;
+      return `${objectPath(pages.S7.path, entityId)}?version=${encodeURIComponent(versionId)}`;
     case "review-task":
-      return `/review-audit/tasks/${encoded}?version=${encodeURIComponent(versionId)}`;
+      return reviewAuditPath(entityId, versionId);
     case "risk-assessment-record":
-      return `/assessment/records/${encoded}?version=${encodeURIComponent(versionId)}`;
+      return `${pages.S4.path}/records/${encoded}?version=${encodeURIComponent(versionId)}`;
   }
 };
+
+export function reviewAuditPath(entityId: string, versionId: string) {
+  return (
+    pages.F4.path +
+    "?" +
+    new URLSearchParams({
+      subjectKind: "review-task",
+      subjectId: entityId,
+      subjectVersion: versionId,
+    })
+  );
+}

@@ -1,3 +1,7 @@
+import { useViewMode } from "../app/viewMode.js";
+import { pages } from "../app/pageAddressTable.js";
+import { ProjectNavigationGroups } from "./project/ProjectNavigationGroups.js";
+import { monitoringImportPath } from "./project/projectNavigation.js";
 import { randomId } from "../shared/randomId.js";
 import { lazy, Suspense, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -29,10 +33,7 @@ import type { SourceDocumentTypeV1 } from "@riskflow/contracts/vocabulary";
 import { sourceOriginalPath } from "../api/client";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import { C09_CLIENT_V1 } from "../api/http";
-import {
-  readEngineeringWorkspaceContext,
-  listWorkspaceSpatialScopes,
-} from "../api/engineeringWorkspace";
+import { readEngineeringWorkspaceContext } from "../api/engineeringWorkspace";
 import {
   prepareSourceImport,
   readSourceDocument,
@@ -53,7 +54,6 @@ import {
   prepareMaterialMaintenance,
   sendMaterialMaintenance,
   prepareMaterialCommand,
-  readMaterialImports,
   sendMaterialCommand,
 } from "../api/materials";
 import {
@@ -289,7 +289,12 @@ export const documentWorkspaceParams = (input: {
 
 export default function DocumentWorkspace() {
   const { selector } = useEngineering();
-  return <Workspace key={selector.projectId ?? "none"} />;
+  return (
+    <>
+      <ProjectNavigationGroups />
+      <Workspace key={selector.projectId ?? "none"} />
+    </>
+  );
 }
 
 function Workspace() {
@@ -297,7 +302,7 @@ function Workspace() {
   const projectId = selector.projectId;
   const navigate = useNavigate();
   const path = useProjectPath();
-  const { docId } = useParams<{ docId: string }>();
+  const { documentId: docId } = useParams<{ documentId: string }>();
   const [params, setParams] = useSearchParams();
   const confirmationScope = useProjectConfirmationScope();
 
@@ -328,7 +333,6 @@ function Workspace() {
 
   const [revision, setRevision] = useState(0);
   const [originalRevision, setOriginalRevision] = useState(0);
-  const [scopeCursor, setScopeCursor] = useState<string>();
   const [maximized, setMaximized] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const [fileError, setFileError] = useState<string>();
@@ -440,42 +444,28 @@ function Workspace() {
     return () => window.removeEventListener("beforeunload", before);
   }, [dirty]);
 
-  const base = usePageQuery(
-    async (id, signal) => {
-      const [access, context, scopes] = await Promise.all([
-        C09_CLIENT_V1.readProjectAccessPresentation(id, signal),
-        readEngineeringWorkspaceContext(id, {}, signal),
-        listWorkspaceSpatialScopes(id, signal, scopeCursor ? { cursor: scopeCursor } : {}),
-      ]);
-      const named = await Promise.all(
-        scopes.items.map(async (scope) => {
-          const business = await readEngineeringWorkspaceContext(
-            id,
-            { scopeId: scope.scopeRef.entityId },
-            signal,
-          );
-          return {
-            ...scope,
-            name: business.spatial?.name ?? "业务区段",
-            businessRef: business.spatial?.spatialScopeRef,
-          };
-        }),
-      );
-      return { access, context, scopes: { ...scopes, items: named } };
-    },
-    [scopeCursor],
-  );
+  const base = usePageQuery(async (id, signal) => {
+    const [access, context] = await Promise.all([
+      C09_CLIENT_V1.readProjectAccessPresentation(id, signal),
+      readEngineeringWorkspaceContext(id, {}, signal),
+    ]);
+    return { access, context };
+  }, []);
+  const scopes = base.state.kind === "ready" ? base.state.value.context.spatialScopes : [];
+  const scopeOptions = scopes.map(({ spatialScopeRef, name }) => ({
+    value: spatialScopeRef.reference.entityId,
+    label: name,
+  }));
   const writable =
     base.state.kind === "ready" &&
     base.state.value.access.actions.includes("register-source-and-monitoring");
   const canMaintain =
     base.state.kind === "ready" && base.state.value.access.actions.includes("manage-project");
-  const shareEligible = usePageQuery(async (id, signal) => {
-    const access = await C09_CLIENT_V1.readProjectAccessPresentation(id, signal);
-    if (!access.actions.includes("submit-rule-and-knowledge-revision")) return false;
-    await readMaterialImports({ kind: "list", limit: 1 }, signal);
-    return true;
-  }, []);
+  const { systemAdministrator } = useViewMode();
+  const shareEligible =
+    systemAdministrator &&
+    base.state.kind === "ready" &&
+    base.state.value.access.actions.includes("submit-rule-and-knowledge-revision");
   const published = usePageQuery(
     async (id, signal) => (shareOpen ? readCurrentReleaseSet(id, signal) : []),
     [shareOpen, revision],
@@ -859,9 +849,7 @@ function Workspace() {
       setShowEditor(false);
       setMaintenance(undefined);
       const query = documentQuery(target, selectedLibrary);
-      navigate(
-        path(`/projects/documents/${encodeURIComponent(target.reference.entityId)}?${query}`),
-      );
+      navigate(path(`${pages.S2.path}/${encodeURIComponent(target.reference.entityId)}?${query}`));
     });
   };
   const returnToLibrary = (): void => {
@@ -878,7 +866,7 @@ function Workspace() {
       });
       for (const value of selectedLibrary) query.append("selection", value);
       const queryText = query.toString();
-      navigate(path(`/projects/documents${queryText ? `?${queryText}` : ""}`));
+      navigate(path(`${pages.S2.path}${queryText ? `?${queryText}` : ""}`));
     });
   };
   const chooseFiles = (incoming: File[]): void => {
@@ -1065,9 +1053,7 @@ function Workspace() {
         setSelectionParam([targetKey]);
         const query = documentQuery(revisionRef, [targetKey]);
         navigate(
-          path(
-            `/projects/documents/${encodeURIComponent(revisionRef.reference.entityId)}?${query}`,
-          ),
+          path(`${pages.S2.path}/${encodeURIComponent(revisionRef.reference.entityId)}?${query}`),
         );
       }
       refresh();
@@ -1346,9 +1332,7 @@ function Workspace() {
         </div>
         <div className="dw-toolbar-controls">
           {returnToMonitoring && (
-            <Button onClick={() => navigate(path("/projects/monitoring/import"))}>
-              返回监测导入
-            </Button>
+            <Button onClick={() => navigate(path(monitoringImportPath))}>返回监测导入</Button>
           )}
           <Input.Search
             aria-label="搜索资料"
@@ -1394,7 +1378,7 @@ function Workspace() {
               导入文件
             </Button>
           )}
-          {projectId && shareEligible.state.kind === "ready" && shareEligible.state.value && (
+          {projectId && shareEligible && (
             <Button onClick={() => setShareOpen(true)}>共享摘要</Button>
           )}
           <Button onClick={() => setMaximized((value) => !value)}>
@@ -1587,7 +1571,7 @@ function Workspace() {
                                     else if (entry.ingestionRef)
                                       navigate(
                                         path(
-                                          `/projects/monitoring/import?ingestion=${encodeURIComponent(entry.ingestionRef.reference.entityId)}&ingestionRevision=${encodeURIComponent(entry.ingestionRef.reference.versionId)}&return=${returnToMonitoring ? "monitoring-import" : "documents"}`,
+                                          `${monitoringImportPath}&ingestion=${encodeURIComponent(entry.ingestionRef.reference.entityId)}&ingestionRevision=${encodeURIComponent(entry.ingestionRef.reference.versionId)}&return=${returnToMonitoring ? "monitoring-import" : "documents"}`,
                                         ),
                                       );
                                   }}
@@ -1663,7 +1647,7 @@ function Workspace() {
                                       onClick={() =>
                                         navigate(
                                           path(
-                                            `/projects/monitoring/import?ingestion=${encodeURIComponent(entry.ingestionRef!.reference.entityId)}&ingestionRevision=${encodeURIComponent(entry.ingestionRef!.reference.versionId)}&return=${returnToMonitoring ? "monitoring-import" : "documents"}`,
+                                            `${monitoringImportPath}&ingestion=${encodeURIComponent(entry.ingestionRef!.reference.entityId)}&ingestionRevision=${encodeURIComponent(entry.ingestionRef!.reference.versionId)}&return=${returnToMonitoring ? "monitoring-import" : "documents"}`,
                                           ),
                                         )
                                       }
@@ -1825,19 +1809,11 @@ function Workspace() {
               style={{ width: "100%" }}
               value={placementScopes.map((scope) => scope.reference.entityId)}
               options={[
-                ...(base.state.kind === "ready"
-                  ? base.state.value.scopes.items.map((entry) => ({
-                      value: entry.scopeRef.entityId,
-                      label: entry.name,
-                    }))
-                  : []),
+                ...scopeOptions,
                 ...placementScopes
                   .filter(
                     (scope) =>
-                      base.state.kind !== "ready" ||
-                      !base.state.value.scopes.items.some(
-                        (entry) => entry.scopeRef.entityId === scope.reference.entityId,
-                      ),
+                      !scopeOptions.some((entry) => entry.value === scope.reference.entityId),
                   )
                   .map((scope) => ({
                     value: scope.reference.entityId,
@@ -1851,32 +1827,15 @@ function Workspace() {
                       (scope) => scope.reference.entityId === id,
                     );
                     if (existing) return existing;
-                    const entry =
-                      base.state.kind === "ready"
-                        ? base.state.value.scopes.items.find(
-                            (scope) => scope.scopeRef.entityId === id,
-                          )
-                        : undefined;
-                    if (!entry?.businessRef) throw new Error("SOURCE_SCOPE_UNAVAILABLE");
-                    return entry.businessRef;
+                    const entry = scopes.find(
+                      (scope) => scope.spatialScopeRef.reference.entityId === id,
+                    );
+                    if (!entry) throw new Error("SOURCE_SCOPE_UNAVAILABLE");
+                    return entry.spatialScopeRef;
                   }),
                 )
               }
             />
-            <Space>
-              <Button onClick={() => setScopeCursor(undefined)} disabled={!scopeCursor}>
-                空间开头
-              </Button>
-              <Button
-                disabled={base.state.kind !== "ready" || !base.state.value.scopes.nextCursor}
-                onClick={() => {
-                  if (base.state.kind === "ready")
-                    setScopeCursor(base.state.value.scopes.nextCursor);
-                }}
-              >
-                下一批空间
-              </Button>
-            </Space>
             <Select
               aria-label="资料适用状态"
               value={placementStatus}
@@ -2265,33 +2224,13 @@ function Workspace() {
               value={metadata.spatialScopeRef?.reference.entityId}
               placeholder="选择覆盖区段"
               disabled={!writable || editingFormal}
-              options={
-                base.state.kind === "ready"
-                  ? base.state.value.scopes.items.map((scope) => ({
-                      value: scope.scopeRef.entityId,
-                      label: scope.name,
-                    }))
-                  : []
-              }
+              options={scopeOptions}
               onChange={(scopeId) => {
                 if (!scopeId) return;
                 void applyScope(scopeId);
               }}
             />
           </label>
-          <Space>
-            <Button disabled={!scopeCursor} onClick={() => setScopeCursor(undefined)}>
-              首批区段
-            </Button>
-            <Button
-              disabled={base.state.kind !== "ready" || !base.state.value.scopes.nextCursor}
-              onClick={() => {
-                if (base.state.kind === "ready") setScopeCursor(base.state.value.scopes.nextCursor);
-              }}
-            >
-              更多区段
-            </Button>
-          </Space>
         </form>
         <Space wrap>
           {editingFormal ? (

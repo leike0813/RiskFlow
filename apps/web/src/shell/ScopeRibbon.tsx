@@ -1,12 +1,16 @@
 import type { ChangeEvent, ReactNode } from "react";
 
 import type { SpatialScopeRefV1 } from "@riskflow/contracts/ports";
+import type { EngineeringProcessRefV1 } from "@riskflow/contracts/common";
 
 import type { WebContextActionV1, WebContextV1 } from "../app/state.js";
 
 export type WebProjectOptionV1 = Readonly<{ projectId: string; label: string }>;
 export type WebSpatialScopeOptionV1 = Readonly<{ ref: SpatialScopeRefV1; label: string }>;
-export type WebProcessNodeOptionV1 = Readonly<{ processNodeId: string; label: string }>;
+export type WebProcessNodeOptionV1 = Readonly<{
+  engineeringProcessRef: EngineeringProcessRefV1;
+  label: string;
+}>;
 
 export type ScopeRibbonPropsV1 = Readonly<{
   context: WebContextV1;
@@ -18,8 +22,8 @@ export type ScopeRibbonPropsV1 = Readonly<{
   status?: ReactNode | undefined;
 }>;
 
-const scopeValue = (ref: SpatialScopeRefV1): string =>
-  `${ref.reference.entityId}:${ref.reference.versionId}`;
+const scopeValue = (ref: SpatialScopeRefV1 | EngineeringProcessRefV1): string =>
+  JSON.stringify([ref.reference.entityId, ref.reference.versionId]);
 
 /**
  * 常驻范围条（design D-06、D-07）。
@@ -53,10 +57,19 @@ export const ScopeRibbon = ({
       ? spatialScopes
       : [{ ref: context.spatialScopeRef, label: "当前评估单元" }, ...spatialScopes];
   const visibleProcessNodes =
-    context.processNodeId === null ||
-    processNodes.some((option) => option.processNodeId === context.processNodeId)
+    context.engineeringProcessRef === undefined ||
+    processNodes.some(
+      (option) =>
+        option.engineeringProcessRef.reference.entityId ===
+          context.engineeringProcessRef?.reference.entityId &&
+        option.engineeringProcessRef.reference.versionId ===
+          context.engineeringProcessRef?.reference.versionId,
+    )
       ? processNodes
-      : [{ processNodeId: context.processNodeId, label: "当前工序节点" }, ...processNodes];
+      : [
+          { engineeringProcessRef: context.engineeringProcessRef, label: "当前工序" },
+          ...processNodes,
+        ];
 
   const onProjectChange = (event: ChangeEvent<HTMLSelectElement>): void =>
     onContextAction({ type: "project-selected", projectId: event.currentTarget.value || null });
@@ -69,8 +82,11 @@ export const ScopeRibbon = ({
   };
   const onProcessChange = (event: ChangeEvent<HTMLSelectElement>): void =>
     onContextAction({
-      type: "process-node-selected",
-      processNodeId: event.currentTarget.value || null,
+      type: "engineering-process-selected",
+      engineeringProcessRef:
+        visibleProcessNodes.find(
+          (option) => scopeValue(option.engineeringProcessRef) === event.currentTarget.value,
+        )?.engineeringProcessRef ?? null,
     });
   return (
     <div className="scope-ribbon" role="region" aria-label="当前业务范围" data-scope-ribbon="true">
@@ -104,13 +120,16 @@ export const ScopeRibbon = ({
       <label>
         本次工序
         <select
-          value={context.processNodeId ?? ""}
+          value={context.engineeringProcessRef ? scopeValue(context.engineeringProcessRef) : ""}
           onChange={onProcessChange}
-          disabled={context.projectId === null}
+          disabled={!context.spatialScopeRef}
         >
-          <option value="">未选择工序节点</option>
+          <option value="">未选择工序</option>
           {visibleProcessNodes.map((option) => (
-            <option key={option.processNodeId} value={option.processNodeId}>
+            <option
+              key={scopeValue(option.engineeringProcessRef)}
+              value={scopeValue(option.engineeringProcessRef)}
+            >
               {option.label}
             </option>
           ))}

@@ -1,3 +1,4 @@
+import { pages } from "../app/pageAddressTable.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -1464,7 +1465,8 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
         item.status === "succeeded" ? (
           <Link
             to={path(
-              "/projects/monitoring/" +
+              pages.S2.path +
+                "/monitoring/" +
                 encodeURIComponent(item.monitoringSeriesRef.reference.entityId) +
                 "?version=" +
                 encodeURIComponent(item.monitoringSeriesRef.reference.versionId),
@@ -1566,11 +1568,11 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
         </div>
         <Space wrap>
           {searchParams.get("return") === "documents" && (
-            <Link className="mjimp-link-button" to={path("/projects/documents?section=drafts")}>
+            <Link className="mjimp-link-button" to={path(pages.S2.path + "?section=drafts")}>
               返回资料目录
             </Link>
           )}
-          <Link className="mjimp-link-button" to={path("/projects/monitoring")}>
+          <Link className="mjimp-link-button" to={path(pages.S2.path + "?tab=monitoring")}>
             返回监测目录
           </Link>
         </Space>
@@ -1914,7 +1916,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
               <Button onClick={() => openFilePicker("related")}>选择关联基准资料</Button>
               <Link
                 className="mjimp-link-button"
-                to={path("/projects/documents?section=library&return=monitoring-import")}
+                to={path(pages.S2.path + "?section=library&return=monitoring-import")}
               >
                 导入新资料
               </Link>
@@ -2412,7 +2414,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
         </PageStateView>
         <Link
           className="mjimp-link-button"
-          to={path("/projects/documents?section=library&return=monitoring-import")}
+          to={path(pages.S2.path + "?section=library&return=monitoring-import")}
           onClick={() => setSourceDrawerOpen(false)}
         >
           从资料入口导入新文件

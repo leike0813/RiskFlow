@@ -3,7 +3,6 @@ import { useSearchParams } from "react-router-dom";
 
 import { StatusTag, type StatusTone } from "../components/StatusTag";
 import { Card } from "../components/Card";
-import { ViewDisclosure } from "../components/ViewDisclosure.js";
 import { DataTable } from "../components/DataTable";
 import { PageStateView } from "../components/PageStateView";
 import { TechnicalDetails } from "../components/TechnicalDetails";
@@ -590,9 +589,9 @@ function GovernanceCatalogContent({
                 {value.effectiveFrom !== undefined && <span>生效 {value.effectiveFrom}</span>}
                 {value.deactivatedAt !== undefined && <span>停用 {value.deactivatedAt}</span>}
               </div>
-              <ViewDisclosure title={`${title}详细内容`} required={searchParams.has("entry")}>
+              <TechnicalDetails title={`${title}详细内容`} open={searchParams.has("entry")}>
                 {renderBody(value.body, value.ref)}
-              </ViewDisclosure>
+              </TechnicalDetails>
               <TechnicalDetails
                 items={[
                   {

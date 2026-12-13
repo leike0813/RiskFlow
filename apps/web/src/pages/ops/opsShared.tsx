@@ -1,3 +1,4 @@
+import { pages } from "../../app/pageAddressTable.js";
 /**
  * 系统管理域共享件（IP-10，design D-10/D-11）。
  *
@@ -83,13 +84,10 @@ export function useSystemRead<T>(
 
 // ------------------------------------------------------------------ 页面外框
 
-const OPS_TABS = [
-  { to: "/ops/access", label: "账号与工程开通" },
-  { to: "/ops/data-sources", label: "数据源" },
-  { to: "/ops/health", label: "运行健康" },
-  { to: "/ops/model-versions", label: "模型版本" },
-  { to: "/ops/backup", label: "备份与恢复" },
-];
+export const OPS_TABS = pages.F8.children.map((child) => ({
+  to: pages.F8.path + child.suffix,
+  label: child.title,
+}));
 
 /**
  * 系统页只保留页面内容；导航与上下文由唯一的生产壳层提供。

@@ -1,28 +1,21 @@
-import { randomId } from "../shared/randomId.js";
-import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { pages } from "../app/pageAddressTable";
+import { ObjectScope } from "./responseShared.js";
+import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Card } from "../components/Card";
-import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { PageStateView } from "../components/PageStateView";
 import { RiskBadge } from "../components/RiskBadge";
 import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
-import { clientError, type PreparedCommandV1 } from "../api/client";
-import { availabilityFromBusiness } from "../shared/actions.js";
-import type { CommandConfirmationPlanV1 } from "../shared/confirmation.js";
 import {
-  actionAvailability,
-  asContractReference,
   locateWarningResponseRecord,
-  prepareWarningTaskClosure,
   readAssessmentRecordCatalog,
   readWarningDecision,
   readRiskRecord,
   readWarningResponseResolve,
   readWarningTask,
   readWarningTaskRelations,
-  sendWarningTaskClosure,
   type KindRef,
   type RecordCatalogView,
   type RiskRecordDetailView,
@@ -93,7 +86,6 @@ export default function WarningTaskPage() {
   ]);
   const [cursorState, setCursorState] = useState<{ key: string; value: string }>();
   const cursor = cursorState?.key === relationContext ? cursorState.value : undefined;
-  const [tick, setTick] = useState(0);
 
   const taskRef: KindRef | null =
     invalidSelection || taskId === undefined || selection.version.kind !== "selected"
@@ -113,7 +105,6 @@ export default function WarningTaskPage() {
       invalidSelection,
       selection.version.kind === "selected" ? selection.version.value : "",
       context.revision,
-      tick,
     ],
   );
 
@@ -230,23 +221,6 @@ export default function WarningTaskPage() {
     ],
   );
 
-  const scope = useProjectConfirmationScope();
-  const closeAvailability =
-    task.state.kind === "ready"
-      ? actionAvailability(task.state.value.actions, "warning-response.close-task")
-      : "denied";
-  const [closeReason, setCloseReason] = useState("");
-  const closeCommand = useRef({ identity: "", id: "" });
-  // 关闭确认身份包含完整工程上下文、空间／工序修订、任务引用与原因。
-  const closeContext = JSON.stringify([selector, context.revision, taskRef]);
-  useEffect(() => {
-    setCloseReason("");
-  }, [closeContext]);
-  const closeIdentity = JSON.stringify([closeContext, closeReason]);
-  if (closeCommand.current.identity !== closeIdentity) {
-    closeCommand.current = { identity: closeIdentity, id: randomId() };
-  }
-
   const selectTab = (tab: ResponseRelationKind): void => {
     const next = new URLSearchParams(searchParams);
     next.set("tab", tab);
@@ -276,43 +250,6 @@ export default function WarningTaskPage() {
     next.set("recordId", ref.reference.entityId);
     next.set("recordVersion", ref.reference.versionId);
     setSearchParams(next, { replace: false });
-  };
-
-  /**
-   * 关闭计划（design D-02）：高影响确认——关闭终止该任务后续预警归集，
-   * 目标版本、原因码与预计事实在打开确认这一刻定型，此后不再重算。
-   */
-  const closePlan = (taskRef: KindRef): CommandConfirmationPlanV1<PreparedCommandV1> => {
-    if (scope === undefined || scope.kind !== "project") throw clientError("CONTRACT_INVALID");
-    if (closeReason.trim() === "") throw clientError("CONTRACT_INVALID");
-    const request = prepareWarningTaskClosure(scope.projectId, {
-      commandId: `warning-task-close-${closeCommand.current.id}`,
-      warningResponseTaskRef: taskRef,
-      reasonCode: closeReason.trim(),
-    });
-    return {
-      confirmationId: `confirm-${request.envelope.commandId}`,
-      operationId: "warning-response.close-task",
-      scope,
-      targets: [asContractReference(taskRef)],
-      inputVersions: [
-        {
-          entityId: taskRef.reference.entityId,
-          versionId: taskRef.reference.versionId,
-        },
-      ],
-      expectedFacts: ["warning-response-task-closure:v1"],
-      summary: {
-        action: "关闭处置任务",
-        target: "当前处置任务",
-        impact: "关闭后停止归集后续预警；风险状态及既有记录保留。",
-      },
-      externalEffects: ["停止该处置任务后续预警归集；不表示风险解除，不取消既有运行"],
-      impact: "high",
-      commandId: request.envelope.commandId,
-      idempotencyKey: request.envelope.idempotencyKey,
-      request,
-    };
   };
 
   return (
@@ -349,6 +286,7 @@ export default function WarningTaskPage() {
             >
               {(value) => (
                 <Card title={riskEvent ?? "任务概览"}>
+                  <ObjectScope unit={value.unit} />
                   <p className="ar-note">
                     {value.status === "open"
                       ? "该任务正在接收后续预警归集。"
@@ -383,64 +321,17 @@ export default function WarningTaskPage() {
                       </>
                     )}
                   </dl>
-                  {value.closure === undefined ? (
-                    <p className="ar-note" style={{ marginTop: 12 }}>
-                      关闭只终止该任务后续预警归集，不代表风险解除，也不取消既有运行。
-                    </p>
-                  ) : null}
-                  {value.closure === undefined ? (
-                    <div className="ar-form" style={{ marginTop: 12 }}>
-                      <label className="ar-field">
-                        <span>关闭原因码</span>
-                        <input
-                          value={closeReason}
-                          onChange={(event) => setCloseReason(event.target.value)}
-                          disabled={closeAvailability !== "allowed"}
-                        />
-                      </label>
-                      <ConfirmButton
-                        label="关闭任务"
-                        tone="danger"
-                        availability={availabilityFromBusiness(closeAvailability, {
-                          kind: "business",
-                          actions: ["adopt-and-close-response"],
-                        })}
-                        requiredPermission={{
-                          kind: "business",
-                          actions: ["adopt-and-close-response"],
-                        }}
-                        createPlan={() => closePlan(value.taskRef)}
-                        submit={async (plan) => {
-                          const result = await sendWarningTaskClosure(plan.request);
-                          setTick((current) => current + 1);
-                          return {
-                            kind: "command-result" as const,
-                            result: {
-                              kind: "task-closure",
-                              resultRef: asContractReference(result.warningResponseTaskRef),
-                            },
-                          };
-                        }}
-                        scope={scope}
-                        intentRevision={closeIdentity}
-                        onSucceeded={(result) => {
-                          // 关闭后当前任务版本失效：选择新 closed 版本，旧记录选择随之失效。
-                          if (
-                            result.kind !== "command-result" ||
-                            result.result.kind !== "task-closure" ||
-                            result.result.resultRef?.kind !== "warning-response-task"
-                          )
-                            return;
-                          const next = new URLSearchParams(searchParams);
-                          next.set("version", result.result.resultRef.reference.versionId);
-                          next.delete("recordKind");
-                          next.delete("recordId");
-                          next.delete("recordVersion");
-                          setSearchParams(next, { replace: true });
-                        }}
-                      />
-                    </div>
-                  ) : null}
+                  {value.closure === undefined &&
+                    value.actions.some(
+                      (action) =>
+                        action.branch === "warning-response.close-task" &&
+                        action.availability === "allowed",
+                    ) &&
+                    searchParams.get("allScopes") !== "1" && (
+                      <Link to={projectPath(pages.F1.path + "?approvalPoint=response-adoption")}>
+                        到决定队列处理任务关闭
+                      </Link>
+                    )}
                   <TechnicalDetails
                     items={[
                       {

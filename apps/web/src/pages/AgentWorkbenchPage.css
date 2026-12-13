@@ -87,12 +87,6 @@
   font-weight: 600;
 }
 
-.awb-launch {
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px dashed var(--border);
-}
-
 /* ---- 任务详情页 ---- */
 .agd-page {
   display: flex;
@@ -137,12 +131,6 @@
 
 .agd-refs {
   margin-top: 12px;
-}
-
-.agd-launch {
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px dashed var(--border);
 }
 
 .agd-nav {

@@ -6,7 +6,7 @@ import {
   useViewMode,
   ViewModeProvider,
 } from "../src/app/viewMode.js";
-import { ViewDisclosure } from "../src/components/ViewDisclosure.js";
+import { TechnicalDetails } from "../src/components/TechnicalDetails.js";
 import { DataTable } from "../src/components/DataTable.js";
 import { App } from "../src/app/App.js";
 import type { ActionV1 } from "@riskflow/contracts/vocabulary";
@@ -36,6 +36,19 @@ describe("账号视图偏好", () => {
       </ViewModeProvider>,
     );
     expect(output).toContain(administrator === true ? "full" : "simple");
+  });
+
+  it("项目管理员默认完整，撤权后即便本机保存了完整偏好也只能使用简洁视图", () => {
+    memoryStorage();
+    const render = (admin: boolean) =>
+      renderToStaticMarkup(
+        <ViewModeProvider accountId="member" projectAdministrator={admin}>
+          <Mode />
+        </ViewModeProvider>,
+      );
+    expect(render(true)).toContain("full");
+    saveViewModePreference("member", "full");
+    expect(render(false)).toContain("simple");
   });
 
   it("手动选择覆盖角色默认且按稳定账号隔离", () => {
@@ -75,41 +88,35 @@ describe("账号视图偏好", () => {
 });
 
 describe("简洁信息层级", () => {
-  it("只隐藏显式次要列，保留状态和完整列入口", () => {
+  it("显示调用者提供的业务列", () => {
     const output = renderToStaticMarkup(
       <ViewModeProvider accountId="member">
         <DataTable
           columns={[
             { key: "name", title: "事项" },
             { key: "status", title: "状态" },
-            { key: "confidence", title: "置信度", secondary: true },
+            { key: "confidence", title: "置信度" },
           ]}
           rows={[{ name: "风险A", status: "已取代", confidence: "0.91" }]}
         />
       </ViewModeProvider>,
     );
     expect(output).toContain("已取代");
-    expect(output).not.toContain("0.91");
-    expect(output).toContain('aria-pressed="false"');
+    expect(output).toContain("0.91");
   });
 
-  it("保留普通折叠内容，独立延迟内容不提前渲染，必填组可见", () => {
+  it("简洁视图保留依据与出错的输入，隐藏技术编号", () => {
     const output = renderToStaticMarkup(
       <ViewModeProvider accountId="member">
-        <ViewDisclosure title="输入">
-          <input defaultValue="草稿" />
-        </ViewDisclosure>
-        <ViewDisclosure title="曲线" lazy>
-          <span>尚未加载的曲线</span>
-        </ViewDisclosure>
-        <ViewDisclosure title="必填" required>
-          <input required />
-        </ViewDisclosure>
+        <TechnicalDetails items={[{ label: "版本", value: "private-id" }]} />
+        <TechnicalDetails title="依据" open>
+          <input defaultValue="草稿" required />
+        </TechnicalDetails>
       </ViewModeProvider>,
     );
     expect(output).toContain('value="草稿"');
-    expect(output).not.toContain("尚未加载的曲线");
-    expect(output).toContain('aria-expanded="true"');
+    expect(output).toMatch(/<details[^>]+open/);
+    expect(output).not.toContain("private-id");
   });
 });
 
@@ -126,7 +133,7 @@ describe("简洁视图停靠默认", () => {
     revision: 1,
     projectId: "project-1",
     spatialScopeRef: null,
-    processNodeId: null,
+    engineeringProcessRef: undefined,
   } as const;
 
   const renderShell = (actions: readonly ActionV1[]): string =>

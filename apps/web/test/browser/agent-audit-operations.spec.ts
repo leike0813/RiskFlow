@@ -61,7 +61,7 @@ const loginGate = (page) => page.locator('input[name="loginName"]');
 
 const openDetails = async (details) => {
   if (!(await details.evaluate((node) => node.hasAttribute("open")))) {
-    await details.locator("summary").click();
+    await details.locator(":scope > summary").click();
   }
   await expect(details).toHaveAttribute("open", "");
 };
@@ -130,8 +130,6 @@ const login = async (page, loginName, password, targetPath) => {
     await page.goto(target);
   }
   expect(settled(currentPath())).toBe(true);
-  const fullView = page.getByRole("button", { name: "完整视图", exact: true });
-  await fullView.evaluate((button) => button.click());
   const reviewOverlay = page.locator('dialog[data-review-overlay="true"]');
   if (await reviewOverlay.isVisible()) {
     // 复核深链是模态工作区，壳层菜单被模态层按设计隔离；此处以覆盖层确认已进入正式会话页面。
@@ -451,25 +449,14 @@ test("助手会话默认呈现指令、消息与结果，确认卡确认前零�
       confirmWrites.push(request.url());
   });
   // 从业务页面进入助手会话：会话记录进入前的原位置。
-  await loginOperator(page, withProject("/review-audit"));
+  await loginOperator(page, withProject("/decisions"));
   await gotoSpa(page, withProject("/agent"));
   // 三视图渲染同一个会话视图。
   await expect(page.locator('[data-assistant-session="true"]')).toHaveCount(1);
-  // 首屏给出用户指令、助手消息与工作结果。
-  await expect(page.locator('[data-assistant-message="user"]')).toHaveCount(1);
-  await expect(page.locator('[data-assistant-message="agent"]')).toHaveCount(1);
-  await expect(page.locator('[data-agent-segment="result"]')).toHaveCount(1);
-  // 工具行动、逐项校验与用量明细各自一个折叠区。
-  for (const region of ["actions", "candidates", "budget"]) {
-    await expect(page.locator(`[data-assistant-region="${region}"]`)).toHaveCount(1);
-  }
-  // 完整视图下折叠区仍默认折叠，并可按需展开。
-  await page.getByRole("button", { name: "完整视图", exact: true }).click();
-  const collapsible = page.locator('main [data-view-disclosure-collapsible="true"]');
-  await expect(collapsible).toHaveCount(3);
-  await expect(collapsible.locator('button[aria-expanded="false"]')).toHaveCount(3);
-  await collapsible.locator("button").first().click();
-  await expect(collapsible.locator('button[aria-expanded="true"]')).toHaveCount(1);
+  await expect(page.locator("[data-assistant-message]")).toHaveCount(0);
+  await expect(page.locator('[data-agent-segment="result"]')).toBeVisible();
+  await expect(page.locator('[data-assistant-region="actions"]')).toHaveCount(0);
+  await expect(page.locator('[data-assistant-region="launch"]')).toHaveCount(0);
   // 确认卡只绑定已登记的当前提案；确认前没有任何领域写命令。
   const card = page.locator('[data-assistant-proposal-card="true"]');
   if ((await card.count()) > 0) {
@@ -486,7 +473,7 @@ test("助手会话默认呈现指令、消息与结果，确认卡确认前零�
   const back = page.locator('[data-assistant-return="true"]');
   await expect(back).toHaveCount(1);
   await back.click();
-  await expect.poll(() => new URL(page.url()).pathname).toBe("/review-audit");
+  await expect.poll(() => new URL(page.url()).pathname).toBe("/decisions");
   // 切工程后原位置属于旧工程：会话不再提供返回旧位置的入口。
   await gotoSpa(page, withProject("/agent"));
   await expect(page.locator('[data-assistant-return="true"]')).toHaveCount(1);
@@ -560,12 +547,9 @@ test("项目管理员仍能打开精确复核和原决定确认", async ({ page 
     await page.keyboard.press("Escape");
     await gotoSpa(
       page,
-      withProject(
-        `/review-audit/tasks/${encodeURIComponent(audit().approvalSubmission.entityId)}`,
-        {
-          version: audit().approvalSubmission.versionId,
-        },
-      ),
+      withProject(`/decisions/${encodeURIComponent(audit().approvalSubmission.entityId)}`, {
+        version: audit().approvalSubmission.versionId,
+      }),
     );
     await revealReviewDetailIdentity(page, audit().approvalSubmission.entityId);
   } finally {
@@ -574,7 +558,7 @@ test("项目管理员仍能打开精确复核和原决定确认", async ({ page 
 });
 
 test("识别分组复核：按类型呈现分支、不自造候选，决定经队列落库后可见", async ({ page }) => {
-  const taskDetailPath = `/review-audit/tasks/${encodeURIComponent(audit().approvalSubmission.entityId)}`;
+  const taskDetailPath = `/decisions/${encodeURIComponent(audit().approvalSubmission.entityId)}`;
   await loginOperator(
     page,
     withProject(taskDetailPath, { version: audit().approvalSubmission.versionId }),
@@ -838,6 +822,7 @@ test("报告导出：登记策略、范围预览与真实 JSON 下载，下载�
     audit().reportExportPolicyRef.entityId,
   );
   // 真实登记的导出工件出现在导出历史里，来源引用是同一次 risk-overview 登记。
+  await openDetails(page.locator('details:has(> section[aria-label="历史报告"])'));
   const historyDetails = await openTechnicalDetails(
     page.locator('section[aria-label="历史报告"]'),
     audit().reportExportArtifactRef.reference.entityId,

@@ -13,6 +13,8 @@ import {
   VersionReferenceSchema,
 } from "@riskflow/contracts/common";
 import {
+  ApprovalDecisionRefV1Schema,
+  ApprovalSubmissionRefV1Schema,
   AuditTrailRefV1Schema,
   EffectForecastRefV1Schema,
   ExecutionRecordRefV1Schema,
@@ -56,6 +58,9 @@ export const HumanResponseDecisionV1Schema = z
     /** C41 自有决定身份（`route-decision` 形态）：由工程、建议精确版本与命令身份确定。 */
     decisionRef: RouteDecisionRefV1Schema,
     responseRecommendationRef: ResponseRecommendationRefV1Schema,
+    /** C41 终局对应的处置审批提交与决定；历史决定可缺席。 */
+    approvalSubmissionRef: ApprovalSubmissionRefV1Schema.optional(),
+    approvalDecisionRef: ApprovalDecisionRefV1Schema.optional(),
     spatialScopeRef: SpatialScopeRefV1Schema,
     state: HumanResponseDecisionStateV1Schema,
     reasonCode: IdentifierSchema,
@@ -79,6 +84,13 @@ export const HumanResponseDecisionV1Schema = z
     resumedAt: IsoDateTimeSchema.optional(),
   })
   .superRefine((row, context) => {
+    if ((row.approvalSubmissionRef === undefined) !== (row.approvalDecisionRef === undefined)) {
+      context.addIssue({
+        code: "custom",
+        path: ["approvalDecisionRef"],
+        message: "approval submission and decision references must be present together",
+      });
+    }
     const settled = row.state === "adopted";
     if (settled && (row.routeDecisionRef === undefined || row.forecastRunRef === undefined)) {
       context.addIssue({
@@ -174,6 +186,7 @@ export const HUMAN_DECISION_FEEDBACK_FAILURE_CODES_V1 = [
   "human-decision-feedback-policy-unavailable",
   "human-decision-feedback-frozen-input-unavailable",
   "human-decision-feedback-frozen-input-conflict",
+  "human-decision-feedback-recommendation-unresolved",
   "human-decision-feedback-downstream-unavailable",
   "human-decision-feedback-contract-drift",
 ] as const;
@@ -185,7 +198,7 @@ export type HumanDecisionFeedbackFailureCodeV1 = z.infer<
 >;
 
 export type HumanDecisionFeedbackFailureKindV1 =
-  "authorization" | "business-blocked" | "idempotency" | "terminal";
+  "authorization" | "business-blocked" | "idempotency" | "unsupported-contract" | "terminal";
 
 export interface HumanDecisionFeedbackFailureV1 {
   readonly code: HumanDecisionFeedbackFailureCodeV1;
@@ -247,6 +260,15 @@ export const toHumanDecisionFeedbackModuleError = (
       retryable: false,
       idempotencyKey: causalRunId,
       priorCommandId: code,
+    });
+  }
+  if (kind === "unsupported-contract") {
+    return ModuleErrorV1Schema.parse({
+      ...common,
+      code: "UNSUPPORTED_CONTRACT",
+      category: "technical",
+      retryable: false,
+      schemaVersion: "1",
     });
   }
   if (kind === "business-blocked") {

@@ -178,16 +178,7 @@ describe("agent runtime core", () => {
       ...artifact("diagnostic-artifact", "review-resume"),
       kind: "diagnostic-artifact" as const,
     };
-    const reviewTaskRef = {
-      kind: "review-task" as const,
-      reference: ref("actual-review"),
-      reviewType: "rule-facts" as const,
-      targetRef: {
-        ...artifact("content-artifact", "candidate"),
-        kind: "content-artifact" as const,
-      },
-      waitingRunRef: snapshot.envelope.parentRunRef,
-    };
+    const revisionRef = artifact("content-artifact", "actual-revision");
     let received: Parameters<AgentTaskStoreV1["resumeTask"]>[0] | undefined;
     const unused = async (): Promise<never> => {
       throw new Error("unused test port");
@@ -199,7 +190,7 @@ describe("agent runtime core", () => {
       confirmCommand: unused,
       prepareRuleFactReview: async (command) => {
         expect(command.payload).toMatchObject({
-          ruleFactReview: { expectedTaskVersion: 3, reviewTaskRef },
+          ruleFactReview: { expectedTaskVersion: 3, revisionRef },
         });
         return evidence;
       },
@@ -220,7 +211,7 @@ describe("agent runtime core", () => {
       payload: {
         agentTaskRef: snapshot.envelope.agentTaskRef,
         resumeReason: "user-confirmed",
-        ruleFactReview: { expectedTaskVersion: 3, reviewTaskRef },
+        ruleFactReview: { expectedTaskVersion: 3, revisionRef },
       },
     });
     expect(result.kind).toBe("succeeded");
@@ -228,7 +219,7 @@ describe("agent runtime core", () => {
       taskRef: snapshot.envelope.agentTaskRef,
       evidenceRef: evidence,
       expectedTaskVersion: 3,
-      expectedReviewTaskRef: reviewTaskRef,
+      expectedRuleFactRevisionRef: revisionRef,
     });
   });
   const harness = AgentHarnessPolicyV1Schema.parse({

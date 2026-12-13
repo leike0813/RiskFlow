@@ -3,7 +3,7 @@ import { TextEncoder } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 import {
   AgentTaskTypeV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
 } from "../../packages/contracts/dist/ports/index.js";
 
 import {
@@ -204,7 +204,7 @@ describe("冻结运行事实来源（合成领域读取）", () => {
       authorize: async (request) => ({
         ...task.envelope.authorization,
         sourceAccessGrantRefs: request.requestedSourceAccessGrantRefs ?? [],
-        grantedActions: [...MODULE_BRANCH_ACTION_V1[request.branch]],
+        grantedActions: [...requiredActionsForBranchV1(request.branch)],
       }),
     };
     const runtime = createDeploymentIdentificationRuleFactsV1(options);
@@ -911,7 +911,7 @@ const governedInputFixture = () => {
       authorizationContextRef: ref("authorization-context", invocationId),
       actorId: input.actorId,
       projectId,
-      grantedActions: [...MODULE_BRANCH_ACTION_V1[branch]],
+      grantedActions: [...requiredActionsForBranchV1(branch)],
       spatialScopeRefs: scopes,
       sourceAccessGrantRefs: [],
       authorizationPolicyRef: reference("policy", "1"),

@@ -11,6 +11,8 @@ import {
 } from "@riskflow/contracts/common";
 import {
   AssessmentInputSnapshotRefV1Schema,
+  ApprovalDecisionRefV1Schema,
+  ApprovalSubmissionRefV1Schema,
   AuthorizationContextV2Schema,
   ContentArtifactRefV1Schema,
   ContractReferenceV1Schema,
@@ -96,27 +98,50 @@ export type VerifiedResponseWorkflowBindingV1 = z.infer<
 /* 私有命令：只补公共命令未表达的接缝字段                                        */
 /* -------------------------------------------------------------------------- */
 
-/** D-01：采纳/拒绝公开命令 + D-04 绑定；`declined` 到此结束，不产生预测输入或效果预测。 */
+/** C41 把真实审批决定解析为建议精确引用后交给 C28；C28 只形成采纳领域事实。 */
+export const ResponseAdoptionDecisionPayloadV1Schema = z.strictObject({
+  responseRecommendationRef: z.strictObject({
+    kind: z.literal("response-recommendation"),
+    reference: VersionReferenceSchema,
+  }),
+  approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
+  approvalDecisionRef: ApprovalDecisionRefV1Schema,
+  decision: z.literal("adopted"),
+  reasonCode: IdentifierSchema,
+  preActionMonitoringSnapshotRef: MonitoringSnapshotRefV1Schema.optional(),
+});
+export type ResponseAdoptionDecisionPayloadV1 = z.infer<
+  typeof ResponseAdoptionDecisionPayloadV1Schema
+>;
+
+/** D-01：已审批的采纳命令 + D-04 绑定；`declined` 到此结束，不产生预测输入或效果预测。 */
 export const ResponseAdoptionDecisionCommandV1Schema = z
   .strictObject({
     schemaVersion: z.literal(RESPONSE_LIFECYCLE_SCHEMA_VERSION_V1),
     binding: VerifiedResponseWorkflowBindingV1Schema,
-    command: WarningResponseRecordCommandV1Schema,
+    command: CommandEnvelopeSchema.extend({
+      authorization: AuthorizationContextV2Schema,
+      payload: ResponseAdoptionDecisionPayloadV1Schema,
+    }),
   })
   .superRefine((value, context) => {
-    if (value.command.kind !== "adopt-recommendation") {
+    if (
+      value.command.payload.decision !== "adopted" ||
+      value.command.payload.responseRecommendationRef.reference.entityId !==
+        value.binding.responseRecommendationRef.reference.entityId ||
+      value.command.payload.responseRecommendationRef.reference.versionId !==
+        value.binding.responseRecommendationRef.reference.versionId
+    ) {
       context.addIssue({
         code: "custom",
-        path: ["command", "kind"],
-        message: "only the adopt-recommendation branch forms a decision",
+        path: ["command", "payload"],
+        message: "decision mismatch",
       });
     }
   });
-export type ResponseAdoptionDecisionCommandV1 = {
-  readonly schemaVersion: "1";
-  readonly binding: VerifiedResponseWorkflowBindingV1;
-  readonly command: Extract<WarningResponseRecordCommandV1, { kind: "adopt-recommendation" }>;
-};
+export type ResponseAdoptionDecisionCommandV1 = z.infer<
+  typeof ResponseAdoptionDecisionCommandV1Schema
+>;
 
 /** D-01/D-05：内部预测入口不开放 HTTP DTO；正文是 C30 冻结的公共预测输入快照。 */
 export const ForecastResponseCommandV1Schema = CommandEnvelopeSchema.extend({

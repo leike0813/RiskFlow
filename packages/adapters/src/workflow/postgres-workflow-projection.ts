@@ -12,6 +12,7 @@ import type {
   AuthorizationContextV2,
   ContentArtifactRefV1,
   ContractReferenceV1,
+  EvaluationUnitRefV1,
   ModuleErrorV1,
   ModuleBranchV1,
   ProjectionExportRequestV1,
@@ -23,10 +24,8 @@ import type {
   ProjectionResultReadPortV1,
   ProjectionResultReadRequestV1,
   ProjectionResultReadResultV1,
-  ProjectionSubscriptionResultV1,
   RiskRecordTraceReadPortV1,
   RiskRecordTraceReadResultV1,
-  RunSubscriptionRequestV1,
   SpatialScopeRefV1,
   StandardizedRiskRecordRefV1,
 } from "@riskflow/contracts/ports";
@@ -40,6 +39,7 @@ import { grantsBranchActions, type LocalIdentityAccessV1 } from "@riskflow/core/
 import { sha256CanonicalJson } from "@riskflow/core/persistence";
 import { authorizationScopeDigest } from "@riskflow/core/retrieval";
 import type { RegisteredResourceAuthorizerV1 } from "../auth/deployment-authorization.js";
+import type { EngineeringResultReaderV1 } from "../engineering-data/catalog/engineering-result-read.js";
 import {
   type WorkflowGraphArtifactBodyV1,
   type WorkflowGraphBodyPortV1,
@@ -59,6 +59,11 @@ import {
   type WorkflowGraphResultDbRow,
 } from "./postgres-workflow-adapter.js";
 import type { PostgresDatabase } from "../postgres/types.js";
+import {
+  placementsOutsideUnit,
+  unitPlacementFactKey,
+  type UnitPlacementFactV1,
+} from "../evaluation-units/unit-placement.js";
 
 const RESULTS_TABLE = "business.workflow_graph_results";
 const LINKS_TABLE = "business.workflow_graph_links";
@@ -188,6 +193,41 @@ interface ProjectionReportScopeV1 {
 type ProjectionBoundedReadV1<T> =
   { readonly kind: "ok"; readonly value: T } | { readonly kind: "overflow" };
 
+/** 版本化引用的落位事实身份；不是版本化引用的对象不参与单元判定。 */
+const unitFactOfRef = (ref: unknown): UnitPlacementFactV1 | undefined => {
+  if (typeof ref !== "object" || ref === null) return undefined;
+  const candidate = ref as {
+    readonly kind?: unknown;
+    readonly reference?: { readonly entityId?: unknown; readonly versionId?: unknown } | undefined;
+  };
+  const reference = candidate.reference;
+  if (
+    typeof candidate.kind !== "string" ||
+    reference === undefined ||
+    typeof reference.entityId !== "string" ||
+    typeof reference.versionId !== "string"
+  ) {
+    return undefined;
+  }
+  return {
+    factKind: candidate.kind,
+    entityId: reference.entityId,
+    versionId: reference.versionId,
+  };
+};
+
+/**
+ * 条目参与单元判定的必需引用：可选的补充引用不参与，避免因附属指针隐藏整个条目。
+ * 工程数据结果条目不由本投影展开，按无引用处理。
+ */
+const itemUnitRefs = (item: ProjectionResultItemV1): readonly unknown[] => {
+  if (item.kind === "run-summary") return [item.workflowRunRef];
+  if (item.kind === "trace-link") return [item.fromRef, item.toRef];
+  if (item.kind === "report-fact") return [item.workflowRunRef, item.factRef];
+  if (item.kind === "report-absence") return [item.workflowRunRef];
+  return [];
+};
+
 export interface PostgresWorkflowProjectionOptionsV1 {
   /** 传 `runtime.db` 即可；类型为 `Kysely<PostgresDatabase & WorkflowGraphProjectionDatabaseV1>`。 */
   readonly db: unknown;
@@ -210,6 +250,11 @@ export interface PostgresWorkflowProjectionOptionsV1 {
       request: ProjectionExportRequestV1,
     ) => Promise<ProjectionExportResultV1>;
   };
+  /**
+   * 工程数据已登记查询的结果读取（IP-05／IP-13）：登记仍由工程数据侧拥有方写入，
+   * 本投影只在自有登记未命中时把取结果委派给该读取器；未注入即按同形安全失败收口。
+   */
+  readonly engineeringResults?: EngineeringResultReaderV1;
   readonly now?: () => Date;
 }
 
@@ -235,6 +280,7 @@ class WorkflowGraphProjection {
         ) => Promise<ProjectionExportResultV1>;
       }
     | undefined;
+  readonly #engineeringResults: EngineeringResultReaderV1 | undefined;
   readonly #now: () => Date;
 
   constructor(options: PostgresWorkflowProjectionOptionsV1) {
@@ -246,6 +292,7 @@ class WorkflowGraphProjection {
     this.#trace = options.riskRecordTrace;
     this.#projectRuleBases = options.projectRuleBases;
     this.#reportExport = options.reportExport;
+    this.#engineeringResults = options.engineeringResults;
     this.#now = options.now ?? (() => new Date());
   }
 
@@ -468,14 +515,6 @@ class WorkflowGraphProjection {
     }
   }
 
-  subscribe(request: RunSubscriptionRequestV1): Promise<ProjectionSubscriptionResultV1> {
-    void request;
-    return Promise.resolve({
-      kind: "failed",
-      error: unsupportedBranch("projection-subscribe", this.#now().toISOString()),
-    });
-  }
-
   export(request: ProjectionExportRequestV1): Promise<ProjectionExportResultV1> {
     const report = this.#reportExport;
     if (report === undefined) {
@@ -588,7 +627,12 @@ class WorkflowGraphProjection {
       queryResultVersionId: queryResultRef.reference.versionId,
     });
     if (registration === undefined) {
-      return { kind: "failed", error: this.#notFound("read-page") };
+      // 工程数据三条登记查询的结果由同一取结果通路承载；登记仍在工程数据侧拥有方。
+      const engineering = this.#engineeringResults;
+      if (engineering === undefined) {
+        return { kind: "failed", error: this.#notFound("read-page") };
+      }
+      return engineering.readPage(parsed.data);
     }
     const verified = await this.#authorizeResource({
       authorization: parsed.data.authorization,
@@ -650,6 +694,7 @@ class WorkflowGraphProjection {
         sortKey,
         actorId: verified.actorId,
         authorization: verified,
+        unit: request.unit,
       });
     }
     if (registration.queryType === "association-graph") {
@@ -660,6 +705,7 @@ class WorkflowGraphProjection {
         sortKey,
         authorization: verified,
         invocationId: request.queryId,
+        unit: request.unit,
       });
     }
     if (registration.queryType === "risk-overview") {
@@ -670,6 +716,7 @@ class WorkflowGraphProjection {
         sortKey,
         authorization: verified,
         invocationId: request.queryId,
+        unit: request.unit,
       });
     }
     if (registration.queryType !== "trace-chain") {
@@ -682,7 +729,42 @@ class WorkflowGraphProjection {
       sortKey,
       authorization: verified,
       invocationId: request.queryId,
+      unit: request.unit,
     });
+  }
+
+  /**
+   * 单元过滤（任务 5.2）：候选条目的必需引用只要有一个登记在其它单元上，该条目不进入分页；
+   * 未登记落位的事实保持可见，单元缺省恒真。游标校验仍在未过滤的候选上执行。
+   */
+  async #filterByUnit<T>(input: {
+    readonly projectId: string;
+    readonly unit: EvaluationUnitRefV1 | undefined;
+    readonly candidates: readonly T[];
+    readonly refsOf: (candidate: T) => readonly unknown[];
+  }): Promise<readonly T[]> {
+    if (input.unit === undefined || input.candidates.length === 0) return input.candidates;
+    const facts: UnitPlacementFactV1[] = [];
+    for (const candidate of input.candidates) {
+      for (const ref of input.refsOf(candidate)) {
+        const fact = unitFactOfRef(ref);
+        if (fact !== undefined) facts.push(fact);
+      }
+    }
+    // 投影的数据库类型是 `PostgresDatabase` 的超集；按落位表的读写形状收窄后调用。
+    const outside = await placementsOutsideUnit(this.#db as unknown as Kysely<PostgresDatabase>, {
+      projectId: input.projectId,
+      unit: input.unit,
+      facts,
+    });
+    if (outside.size === 0) return input.candidates;
+    return input.candidates.filter(
+      (candidate) =>
+        !input.refsOf(candidate).some((ref) => {
+          const fact = unitFactOfRef(ref);
+          return fact !== undefined && outside.has(unitPlacementFactKey(fact));
+        }),
+    );
   }
 
   async #readRunView(input: {
@@ -697,6 +779,7 @@ class WorkflowGraphProjection {
     readonly sortKey: string | undefined;
     readonly actorId: string;
     readonly authorization: AuthorizationContextV2;
+    readonly unit: EvaluationUnitRefV1 | undefined;
   }): Promise<ProjectionResultReadResultV1> {
     const rootRunId = input.registration.runId as string;
     const ordered = await this.#runSummaries({
@@ -706,7 +789,13 @@ class WorkflowGraphProjection {
       actorId: input.actorId,
       authorization: input.authorization,
     });
-    const remaining = ordered.filter(
+    const visible = await this.#filterByUnit({
+      projectId: input.registration.projectId,
+      unit: input.unit,
+      candidates: ordered,
+      refsOf: (entry) => itemUnitRefs(entry.item),
+    });
+    const remaining = visible.filter(
       (entry) => input.sortKey === undefined || entry.sortKey > input.sortKey,
     );
     const page = remaining.slice(0, input.limit);
@@ -817,6 +906,7 @@ class WorkflowGraphProjection {
     readonly sortKey: string | undefined;
     readonly authorization: AuthorizationContextV2;
     readonly invocationId: string;
+    readonly unit: EvaluationUnitRefV1 | undefined;
   }): Promise<ProjectionResultReadResultV1> {
     const links = await this.#linksForSubject({
       projectId: input.registration.projectId,
@@ -839,7 +929,13 @@ class WorkflowGraphProjection {
     const keyed = links
       .map((link) => ({ key: `${link.recordedAt}/${link.linkId}`, link }))
       .sort((left, right) => (left.key < right.key ? -1 : 1));
-    const remaining = keyed.filter(
+    const visible = await this.#filterByUnit({
+      projectId: input.registration.projectId,
+      unit: input.unit,
+      candidates: keyed,
+      refsOf: (entry) => [entry.link.fromRef, entry.link.toRef],
+    });
+    const remaining = visible.filter(
       (entry) => input.sortKey === undefined || entry.key > input.sortKey,
     );
     const page = remaining.slice(0, input.limit);
@@ -978,6 +1074,7 @@ class WorkflowGraphProjection {
     readonly sortKey: string | undefined;
     readonly authorization: AuthorizationContextV2;
     readonly invocationId: string;
+    readonly unit: EvaluationUnitRefV1 | undefined;
   }): Promise<ProjectionResultReadResultV1> {
     const seeded = await this.#linksForSubject({
       projectId: input.registration.projectId,
@@ -1017,7 +1114,13 @@ class WorkflowGraphProjection {
     if (input.sortKey !== undefined && !keyed.some((entry) => entry.key === input.sortKey)) {
       return { kind: "failed", error: this.#blocked("read-page", "cursor-invalid") };
     }
-    const remaining = keyed.filter(
+    const visible = await this.#filterByUnit({
+      projectId: input.registration.projectId,
+      unit: input.unit,
+      candidates: keyed,
+      refsOf: (entry) => [entry.link.fromRef, entry.link.toRef],
+    });
+    const remaining = visible.filter(
       (entry) => input.sortKey === undefined || entry.key > input.sortKey,
     );
     const page = remaining.slice(0, Math.min(input.limit, MAX_GRAPH_PAGE_SIZE_V1));
@@ -1183,6 +1286,7 @@ class WorkflowGraphProjection {
     readonly sortKey: string | undefined;
     readonly authorization: AuthorizationContextV2;
     readonly invocationId: string;
+    readonly unit: EvaluationUnitRefV1 | undefined;
   }): Promise<ProjectionResultReadResultV1> {
     const scope: ProjectionReportScopeV1 = {
       projectId: input.registration.projectId,
@@ -1222,7 +1326,13 @@ class WorkflowGraphProjection {
     ) {
       return { kind: "failed", error: this.#blocked("read-page", "cursor-invalid") };
     }
-    const remaining = expanded.entries.filter(
+    const visible = await this.#filterByUnit({
+      projectId: input.registration.projectId,
+      unit: input.unit,
+      candidates: expanded.entries,
+      refsOf: (entry) => itemUnitRefs(entry.item),
+    });
+    const remaining = visible.filter(
       (entry) => entry.key > (cursor?.runId === runId ? cursor.itemKey : ""),
     );
     const page = remaining.slice(0, Math.min(input.limit, MAX_PAGE_SIZE_V1));
@@ -1632,7 +1742,6 @@ export const createPostgresWorkflowProjection = (
     },
     queryProjection: {
       query: (request) => projection.query(request),
-      subscribe: (request) => projection.subscribe(request),
       export: (request) => projection.export(request),
     },
     resultRead: {

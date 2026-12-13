@@ -1,4 +1,4 @@
-import type { ReviewAuditPortV1 } from "@riskflow/contracts/ports";
+import type { ApprovalDecisionWritePortV1 } from "@riskflow/core/review-audit";
 import type { IdentificationReviewRevisionPortV1 } from "@riskflow/core/identification/candidate-finalization";
 import {
   IdentificationHumanReviewService,
@@ -16,7 +16,7 @@ export interface IdentificationHumanReviewCompositionOptionsV1 {
   /** C22 候选修订与确定性重校验接缝。 */
   readonly reviewRevision: IdentificationReviewRevisionPortV1;
   /** C07 正式人工决定公共分支；C23 不新增任务表、事件或工作流恢复通道。 */
-  readonly review: Pick<ReviewAuditPortV1, "decideReview">;
+  readonly approval: ApprovalDecisionWritePortV1;
   readonly now?: () => Date;
 }
 
@@ -25,7 +25,7 @@ export interface IdentificationHumanReviewCompositionV1 {
 }
 
 /** 全部必需项；任何一项缺失即拒绝构造，避免出现半组合的生产接线。 */
-const REQUIRED_DEPENDENCIES_V1 = ["pendingReviewReader", "reviewRevision", "review"] as const;
+const REQUIRED_DEPENDENCIES_V1 = ["pendingReviewReader", "reviewRevision", "approval"] as const;
 
 export const createIdentificationHumanReviewComposition = (
   options: IdentificationHumanReviewCompositionOptionsV1,
@@ -40,7 +40,7 @@ export const createIdentificationHumanReviewComposition = (
   const service = new IdentificationHumanReviewService({
     pendingReviewReader: options.pendingReviewReader,
     reviewRevision: options.reviewRevision,
-    review: options.review,
+    approval: options.approval,
     ...(options.now === undefined ? {} : { now: options.now }),
   });
   return { service };

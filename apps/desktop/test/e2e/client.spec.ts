@@ -934,7 +934,7 @@ test("资料：同次正式回执登记的资料可回查，且不伪造 UI 上�
   const sourceVersionRef = acceptanceTarget.bindings.sourceVersionRef;
   const { app, window } = await launchClientV1(envPathV1(DESKTOP_ACCEPTANCE_ENV_V1.buildConfig));
   try {
-    // 当前 HTTP 没有上传入口：测试也不得伪造上传请求。
+    // 本场景只读取已登记的原件。
     const uploadCalls: string[] = [];
     window.on("request", (request) => {
       if (/upload/i.test(new URL(request.url()).pathname)) uploadCalls.push(request.url());
@@ -1035,16 +1035,6 @@ test("原件下载：同次登记的资料原件真实落盘，字节与授权�
       operator.password,
     );
 
-    // 登记的正式原件事实：名称、类型与字节数来自 C11/C04 精确来源，测试不补造。
-    const info = await queryV1(window, projectId, "engineering-data.source-original-read", {
-      sourceVersionRef,
-    });
-    expect(info.status, "同次登记的原件必须可读").toBe(200);
-    const original = info.body?.result;
-    expect(original?.kind).toBe("source-original");
-    expect(original?.byteLength, "原件必须有真实字节").toBeGreaterThan(0);
-    expect(String(original?.fileName ?? "").length, "服务端必须给定安全下载名").toBeGreaterThan(0);
-
     // 目录里必须能看到这份登记资料；精确版本用产品深链指定（列表行只标资料标识，
     // 同一资料的历史版本共用它，无法从行文本区分）。
     await expect(window.locator("tr", { hasText: sourceId }).first()).toBeVisible({
@@ -1072,6 +1062,10 @@ test("原件下载：同次登记的资料原件真实落盘，字节与授权�
       const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
       return {
         status: response.status,
+        declaredLength: Number(response.headers.get("content-length")),
+        fileName: decodeURIComponent(
+          response.headers.get("content-disposition")?.split("filename*=UTF-8''")[1] ?? "",
+        ),
         byteLength: bytes.byteLength,
         sha256: Array.from(digest)
           .map((value) => value.toString(16).padStart(2, "0"))
@@ -1079,17 +1073,19 @@ test("原件下载：同次登记的资料原件真实落盘，字节与授权�
       };
     }, originalPath + "?disposition=attachment");
     expect(baseline.status, "原件附件必须可读").toBe(200);
+    expect(baseline.declaredLength).toBeGreaterThan(0);
+    expect(baseline.fileName.length).toBeGreaterThan(0);
 
     const download = await captureDownloadV1(app, () =>
       originalView.getByRole("link", { name: "下载原件", exact: true }).click(),
     );
     const saved = download.bytes;
-    expect(saved.byteLength, "落盘字节数必须与登记一致").toBe(original.byteLength);
+    expect(saved.byteLength, "落盘字节数必须与登记一致").toBe(baseline.declaredLength);
     expect(saved.byteLength).toBe(baseline.byteLength);
     expect("sha256:" + createHash("sha256").update(saved).digest("hex")).toBe(
       "sha256:" + baseline.sha256,
     );
-    expect(extensionOfV1(download.filename)).toBe(extensionOfV1(String(original.fileName)));
+    expect(extensionOfV1(download.filename)).toBe(extensionOfV1(baseline.fileName));
 
     // 越界路径：批准 origin 上的非登记地址不得产生下载，策略在下载开始前取消。
     await app.evaluate(({ session }) => {

@@ -22,7 +22,7 @@ import {
   AgentTaskResultRefV1Schema,
   AuthorizationContextV2Schema,
   ModuleErrorV1Schema,
-  ReviewDecisionRefV1Schema,
+  ApprovalDecisionRefV1Schema,
   type AgentTaskRefV1,
   type AgentTaskResultRefV1,
   type AuthorizationContextV2,
@@ -209,7 +209,7 @@ const authorizationFor = (
     invocation: { kind: "human" },
   });
 
-/** 分支 → 动作（`MODULE_BRANCH_ACTION_V1` 的逆映射）：复验替身按请求分支回填动作。 */
+/** 分支 → 动作（`BRANCH_REQUIRED_ACTIONS_V1` 的逆映射）：复验替身按请求分支回填动作。 */
 const ACTIONS_BY_BRANCH: Readonly<Record<string, readonly ActionV1[]>> = {
   "workflow.start-run": ["start-assessment"],
   "workflow.resume-run": ["manage-assistant-task"],
@@ -339,7 +339,7 @@ const createIdentificationRuntimeStub = (options: {
       stage: "I5",
       agentTaskRefs: [],
       acceptedRiskRecordRefs: [...acceptedRiskRecordRefs],
-      reviewTaskRefs: [],
+      approvalSubmissionRefs: [],
       rejectedGroupRefs: [],
       failedWorkItemRefs: [],
       ...(input.waiting === undefined ? {} : { waitingRef: input.waiting }),
@@ -1547,13 +1547,12 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
     }
   });
 
-  it("IP06 父图评估复核等待按等待运行事实接收决定并转交原复核任务", async () => {
-    const reviewDecisionRef = ReviewDecisionRefV1Schema.parse({
-      kind: "review-decision",
+  it("IP06 父图按原评分提交转交审批决定", async () => {
+    const approvalDecisionRef = ApprovalDecisionRefV1Schema.parse({
+      kind: "approval-decision",
       reference: { entityId: "review-decision-c30-ip06", versionId: "v1" },
     });
     const run = assessmentRunCommandFor("ip06-review-resolved");
-    // 复核任务等待的就是这个评估子运行：父图只按等待运行事实判定这份决定落在本运行内。
     const childIdentity = segmentedAssessmentSubRunIdentityFor({
       projectId: PROJECT_ID,
       parentRunRef: run.runRef,
@@ -1561,16 +1560,15 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
       entryIdentity: run.entryIdentity,
     });
     const waiting: WaitingRefV1 = {
-      kind: "review",
-      reviewTaskRef: {
-        kind: "review-task",
+      kind: "approval",
+      approvalSubmissionRef: {
+        kind: "approval-submission",
         reference: { entityId: "review-task-c30-ip06", versionId: "v1" },
-        reviewType: "assessment-scoring",
+        approvalPoint: "scoring-acceptance",
         targetRef: {
           kind: "content-artifact",
           reference: { entityId: "candidate-c30-ip06", versionId: "v1" },
         },
-        waitingRunRef: childIdentity.runRef,
       },
     };
     const { started, child, childState, resumed, original } = await startWaitingOnAssessmentTask({
@@ -1583,7 +1581,11 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
         runRef: run.runRef,
         stateVersion: started.runVersionId,
         key: "ip06-review-resolved",
-        resumeCause: { kind: "review-resolved", reviewDecisionRef },
+        resumeCause: {
+          kind: "review-resolved",
+          approvalDecisionRef,
+          approvalSubmissionRef: waiting.approvalSubmissionRef,
+        },
       });
       const outcome = await harness.riskFlowRuntime.workflowPort.resumeRun(command);
       expect(outcome.kind).toBe("waiting");
@@ -1591,7 +1593,11 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
       expect(resumed.mock.calls[0]?.[0]).toMatchObject({
         runRef: child.runRef,
         expectedRunVersionId: childState!.runVersionId,
-        resumeCause: { kind: "review-resolved", reviewDecisionRef },
+        resumeCause: {
+          kind: "review-resolved",
+          approvalDecisionRef,
+          approvalSubmissionRef: waiting.approvalSubmissionRef,
+        },
         issuedInvocationId: command.commandId,
         authorizationBranch: "workflow.resume-run",
       });
@@ -1635,50 +1641,39 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
     "IP06 评估等待与恢复原因不符时拒绝推进：%s",
     async (mismatch) => {
       const agentTaskRef = scoringAgentTaskRef();
-      const reviewDecisionRef = ReviewDecisionRefV1Schema.parse({
-        kind: "review-decision",
+      const approvalDecisionRef = ApprovalDecisionRefV1Schema.parse({
+        kind: "approval-decision",
         reference: { entityId: "review-decision-c30-ip06-mismatch", versionId: "v1" },
       });
       const run = assessmentRunCommandFor(`ip06-mismatch-${mismatch}`);
+      const approvalSubmissionRef = {
+        kind: "approval-submission",
+        reference: { entityId: "submission-ip06-mismatch", versionId: "v1" },
+        approvalPoint: "scoring-acceptance",
+        targetRef: {
+          kind: "content-artifact",
+          reference: { entityId: "candidate-c30-ip06-mismatch", versionId: "v1" },
+        },
+      } as const;
       const { started, resumed, original } = await startWaitingOnAssessmentTask({
         run,
-        waiting: (started) =>
+        waiting: () =>
           mismatch === "review-on-task"
             ? { kind: "agent-task", agentTaskRef }
-            : {
-                kind: "review",
-                reviewTaskRef: {
-                  kind: "review-task",
-                  reference: { entityId: "review-task-c30-ip06-mismatch", versionId: "v1" },
-                  reviewType: "assessment-scoring",
-                  targetRef: {
-                    kind: "content-artifact",
-                    reference: { entityId: "candidate-c30-ip06-mismatch", versionId: "v1" },
-                  },
-                  // 别的运行的复核等待：这份决定不落在本运行内。
-                  waitingRunRef:
-                    mismatch === "foreign-review"
-                      ? {
-                          kind: "workflow-run",
-                          reference: {
-                            entityId: "risk-flow-run:other-ip06",
-                            versionId: sha("other-ip06"),
-                          },
-                        }
-                      : started.runRef,
-                },
-              },
+            : { kind: "approval", approvalSubmissionRef },
       });
       try {
         const resumeCause: ResumeCauseV1 =
-          mismatch === "review-on-task"
-            ? { kind: "review-resolved", reviewDecisionRef }
-            : mismatch === "task-on-review"
-              ? {
-                  kind: "agent-task-failed",
-                  agentTaskRef: agentTaskRef,
-                }
-              : { kind: "review-resolved", reviewDecisionRef };
+          mismatch === "task-on-review"
+            ? { kind: "agent-task-failed", agentTaskRef }
+            : {
+                kind: "review-resolved",
+                approvalDecisionRef,
+                approvalSubmissionRef: {
+                  ...approvalSubmissionRef,
+                  reference: { entityId: "foreign-submission", versionId: "v1" },
+                },
+              };
         const outcome = await harness.riskFlowRuntime.workflowPort.resumeRun(
           publicResumeCommandFor({
             runRef: run.runRef,
@@ -1896,22 +1891,21 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
       ],
     });
     harness.identification.setReviewWaiting({
-      kind: "review",
-      reviewTaskRef: {
-        kind: "review-task",
+      kind: "approval",
+      approvalSubmissionRef: {
+        kind: "approval-submission",
         reference: { entityId: "review-task-c30", versionId: "v1" },
-        reviewType: "identification-group",
+        approvalPoint: "identification-acceptance",
         targetRef: {
           kind: "identification-group",
           reference: { entityId: "identification-group-pending", versionId: "v1" },
         },
-        waitingRunRef: pendingRun.runRef,
       },
     });
     const pendingOutcome = await startAndApplyPreparation(pendingRun);
     expect(pendingOutcome.status).toBe("waiting");
     expect(pendingOutcome.stage).toBe("identification");
-    expect(pendingOutcome.lastWaitingRef?.kind).toBe("review");
+    expect(pendingOutcome.lastWaitingRef?.kind).toBe("approval");
     expect(pendingOutcome.assessmentRunRefs).toEqual([]);
     expect(harness.assessment.commands).toEqual([]);
     expect(
@@ -2212,16 +2206,15 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
     });
     harness.identification.setAcceptedRiskRecordRefs([]);
     harness.identification.setReviewWaiting({
-      kind: "review",
-      reviewTaskRef: {
-        kind: "review-task",
+      kind: "approval",
+      approvalSubmissionRef: {
+        kind: "approval-submission",
         reference: { entityId: "review-task-inputs-ready", versionId: "v1" },
-        reviewType: "identification-group",
+        approvalPoint: "identification-acceptance",
         targetRef: {
           kind: "identification-group",
           reference: { entityId: "identification-group-inputs-ready", versionId: "v1" },
         },
-        waitingRunRef: run.runRef,
       },
     });
     const started = await harness.riskFlowRuntime.start(run);
@@ -2663,16 +2656,15 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
           state: {
             ...result.state,
             status: "completed",
-            reviewTaskRefs: [
+            approvalSubmissionRefs: [
               {
-                kind: "review-task",
+                kind: "approval-submission",
                 reference: { entityId: "ip12-historical-review", versionId: "v1" },
-                reviewType: "identification-group",
+                approvalPoint: "identification-acceptance",
                 targetRef: {
                   kind: "identification-group",
                   reference: { entityId: "ip12-group", versionId: "v1" },
                 },
-                waitingRunRef: result.state.runRef,
               },
             ],
           },
@@ -3150,37 +3142,38 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
   );
 
   it("D54 review-resolved 恢复沿用精确 C24 子运行与原公开命令身份", async () => {
-    const reviewDecisionRef = ReviewDecisionRefV1Schema.parse({
-      kind: "review-decision",
+    const approvalDecisionRef = ApprovalDecisionRefV1Schema.parse({
+      kind: "approval-decision",
       reference: { entityId: "review-decision-c30-d54", versionId: "v1" },
     });
+    const approvalSubmissionRef = {
+      kind: "approval-submission",
+      reference: { entityId: "review-task-c30-d54", versionId: "v1" },
+      approvalPoint: "identification-acceptance",
+      targetRef: {
+        kind: "identification-group",
+        reference: { entityId: "identification-group-c30-d54", versionId: "v1" },
+      },
+    } as const;
     const { run, stateVersion } = await startWaitingOnIdentificationTask({
       key: "d54-review-resolved",
-      waitingFor: (runRef) => ({
-        kind: "review",
-        reviewTaskRef: {
-          kind: "review-task",
-          reference: { entityId: "review-task-c30-d54", versionId: "v1" },
-          reviewType: "identification-group",
-          targetRef: {
-            kind: "identification-group",
-            reference: { entityId: "identification-group-c30-d54", versionId: "v1" },
-          },
-          waitingRunRef: runRef,
-        },
-      }),
+      waitingFor: () => ({ kind: "approval", approvalSubmissionRef }),
     });
     const command = publicResumeCommandFor({
       runRef: run.runRef,
       stateVersion,
       key: "review-resolved",
-      resumeCause: { kind: "review-resolved", reviewDecisionRef },
+      resumeCause: { kind: "review-resolved", approvalDecisionRef, approvalSubmissionRef },
     });
 
     expect((await harness.riskFlowRuntime.workflowPort.resumeRun(command)).kind).toBe("succeeded");
     expect(harness.identification.resumes).toHaveLength(1);
     const child = harness.identification.resumes[0]!;
-    expect(child.resumeCause).toEqual({ kind: "review-resolved", reviewDecisionRef });
+    expect(child.resumeCause).toEqual({
+      kind: "review-resolved",
+      approvalDecisionRef,
+      approvalSubmissionRef,
+    });
     const childStart = harness.identification.startOutcomes.at(-1)!;
     expect(child.runRef).toEqual(childStart.state.runRef);
     expect(child.expectedRunVersionId).toBe(childStart.runVersionId);
@@ -3852,17 +3845,16 @@ describe("C30 风险验收入口（写路由前的精确子运行与取消态核
       (row) => row.resultKind === "route-decision" && row.routeKind === "risk-record-accepted",
     );
 
-  const reviewWaitingFor = (runKey: string, runRef: WorkflowRunRefV1): WaitingRefV1 => ({
-    kind: "review",
-    reviewTaskRef: {
-      kind: "review-task",
+  const reviewWaitingFor = (runKey: string): WaitingRefV1 => ({
+    kind: "approval",
+    approvalSubmissionRef: {
+      kind: "approval-submission",
       reference: { entityId: `review-task-${runKey}`, versionId: "v1" },
-      reviewType: "identification-group",
+      approvalPoint: "identification-acceptance",
       targetRef: {
         kind: "identification-group",
         reference: { entityId: `identification-group-${runKey}`, versionId: "v1" },
       },
-      waitingRunRef: runRef,
     },
   });
 
@@ -3882,7 +3874,7 @@ describe("C30 风险验收入口（写路由前的精确子运行与取消态核
       ],
     });
     harness.identification.setAcceptedRiskRecordRefs([]);
-    harness.identification.setReviewWaiting(reviewWaitingFor(input.runKey, run.runRef));
+    harness.identification.setReviewWaiting(reviewWaitingFor(input.runKey));
     await harness.riskFlowRuntime.start(run);
     const applied = await harness.riskFlowRuntime.applyIdentificationPreparation({
       projectId: PROJECT_ID,

@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   ReviewTodoItemV1Schema,
-  ReviewTodoReadQueryV1Schema,
-  ReviewTodoReadResultV1Schema,
   ReviewTodoSourceStatusV1Schema,
   ReviewTodoSourcesV1Schema,
   SearchItemV1Schema,
@@ -61,9 +59,11 @@ const transientFailure = {
 };
 
 describe("CH-9 搜索与待办只读契约", () => {
-  it("搜索分支复用既有投影读动作且不新增动作", () => {
-    expect(MODULE_BRANCH_ACTION_V1["projection.search"]).toEqual(["read-project-business-facts"]);
-    expect(MODULE_BRANCH_ACTION_V1["review-todo.read"]).toEqual(["read-project-business-facts"]);
+  it("搜索分支复用既有投影读动作且不新增动作，待办读分支已退场", () => {
+    expect(requiredActionsForBranchV1("projection.search")).toEqual([
+      "read-project-business-facts",
+    ]);
+    expect(() => requiredActionsForBranchV1("review-todo.read")).toThrowError(/retired branch/);
   });
 
   it("搜索请求是 strict 载荷：关键词有界、游标互斥、契约外字段拒绝", () => {
@@ -217,62 +217,22 @@ describe("CH-9 搜索与待办只读契约", () => {
     ).toBe(true);
   });
 
-  it("待办请求是 strict 载荷：来源闭合、游标互斥、契约外字段拒绝", () => {
-    expect(
-      ReviewTodoReadQueryV1Schema.safeParse({
-        ...queryBase,
-        kind: "todo-read",
-        payload: { source: "reviews", pageSize: 20 },
-      }).success,
-    ).toBe(true);
-    expect(
-      ReviewTodoReadQueryV1Schema.safeParse({
-        ...queryBase,
-        kind: "todo-read",
-        payload: { source: "agent-tasks" },
-      }).success,
-    ).toBe(false);
-    expect(
-      ReviewTodoReadQueryV1Schema.safeParse({
-        ...queryBase,
-        kind: "todo-read",
-        payload: { source: "reviews", cursor: "c1", retryCursor: "c1" },
-      }).success,
-    ).toBe(false);
-    expect(
-      ReviewTodoReadQueryV1Schema.safeParse({
-        ...queryBase,
-        kind: "todo-read",
-        payload: { source: "reviews", cursor: "c1", retryCursor: "c2" },
-      }).success,
-    ).toBe(false);
-    expect(
-      ReviewTodoReadQueryV1Schema.safeParse({
-        ...queryBase,
-        kind: "todo-read",
-        payload: { source: "reviews", action: "read-project-business-facts" },
-      }).success,
-    ).toBe(false);
-  });
-
   it("待办事项按来源判别且各自保留原形状", () => {
     const reviewItem = {
       source: "reviews",
-      subjectRef: versionRef("review-task", "task-1"),
+      subjectRef: versionRef("approval-submission", "submission-1"),
       submittedAt: asOf,
-      summary: "识别复核待决",
+      summary: "识别验收待决",
       item: {
-        reviewTaskRef: {
-          kind: "review-task",
-          reference: { entityId: "task-1", versionId: "v1" },
-          waitingRunRef: versionRef("workflow-run", "run-1"),
-          reviewType: "identification-group",
+        approvalSubmissionRef: {
+          kind: "approval-submission",
+          reference: { entityId: "submission-1", versionId: "v1" },
+          approvalPoint: "identification-acceptance",
           targetRef: versionRef("identification-group", "group-1"),
         },
-        reviewType: "identification-group",
+        submittedByActorId: "actor-1",
         submittedAt: "2026-10-22T00:00:00.000Z",
-        status: "pending",
-        stale: false,
+        status: "submitted",
       },
     };
     expect(ReviewTodoItemV1Schema.safeParse(reviewItem).success).toBe(true);
@@ -356,22 +316,20 @@ describe("CH-9 搜索与待办只读契约", () => {
     // 关联故障只收口在关联上，不抹掉合法正文。
     const withAssociation = {
       source: "reviews",
-      subjectRef: versionRef("review-task", "task-1"),
+      subjectRef: versionRef("approval-submission", "submission-1"),
       submittedAt: asOf,
-      summary: "识别复核待决",
+      summary: "识别验收待决",
       agentAssociation: { kind: "unavailable", error: transientFailure },
       item: {
-        reviewTaskRef: {
-          kind: "review-task",
-          reference: { entityId: "task-1", versionId: "v1" },
-          waitingRunRef: versionRef("workflow-run", "run-1"),
-          reviewType: "identification-group",
+        approvalSubmissionRef: {
+          kind: "approval-submission",
+          reference: { entityId: "submission-1", versionId: "v1" },
+          approvalPoint: "identification-acceptance",
           targetRef: versionRef("identification-group", "group-1"),
         },
-        reviewType: "identification-group",
+        submittedByActorId: "actor-1",
         submittedAt: "2026-10-22T00:00:00.000Z",
-        status: "pending",
-        stale: false,
+        status: "submitted",
       },
     };
     expect(ReviewTodoItemV1Schema.safeParse(withAssociation).success).toBe(true);
@@ -391,29 +349,5 @@ describe("CH-9 搜索与待办只读契约", () => {
       false,
     );
     expect(ReviewTodoSourcesV1Schema.safeParse({ ...all, agentTasks: status }).success).toBe(false);
-  });
-
-  it("待办结果携带四来源状态与固定时间上界", () => {
-    const result = {
-      kind: "succeeded",
-      result: {
-        kind: "todo-read",
-        schemaVersion: "1",
-        asOf,
-        sources: {
-          reviews: { kind: "ready", items: [], pageCount: 0 },
-          warnings: { kind: "forbidden" },
-          commands: { kind: "forbidden" },
-          recommendations: { kind: "forbidden" },
-        },
-      },
-    };
-    expect(ReviewTodoReadResultV1Schema.safeParse(result).success).toBe(true);
-    expect(
-      ReviewTodoReadResultV1Schema.safeParse({
-        kind: "failed",
-        error: transientFailure,
-      }).success,
-    ).toBe(true);
   });
 });

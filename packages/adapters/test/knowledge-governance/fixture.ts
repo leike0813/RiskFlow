@@ -2,8 +2,6 @@ import { vi } from "vitest";
 
 import {
   PostgresKnowledgeGovernanceAdapter,
-  type KnowledgeGovernanceReviewAuthorizationProviderV1,
-  type KnowledgeGovernanceReviewAuthorizationRequestV1,
   type PostgresKnowledgeGovernanceAdapterOptionsV1,
 } from "../../src/knowledge-governance/index.js";
 import {
@@ -15,7 +13,7 @@ import {
   type ReviewAuditPostgresFixture,
 } from "../review-audit/fixture.js";
 import {
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   type AuthorizationContextV2,
   type ModuleBranchV1,
 } from "@riskflow/contracts/ports";
@@ -68,32 +66,6 @@ export const reviewAuthorizationFor = (projectId: string, actorId = "manager-1")
     "approve-calibration",
   ]);
 
-/**
- * D-11：C16→C07 结构化授权 provider。它只按请求中的精确分支签发唯一动作，不改写
- * invocationId、工程或 actor；每个 invocation 使用独立上下文引用，模拟 C06「一调用一绑定」。
- */
-export const reviewAuthorizationProviderFor = (options?: {
-  readonly register?: (
-    context: AuthorizationContextV2,
-    input: KnowledgeGovernanceReviewAuthorizationRequestV1,
-  ) => void;
-}): KnowledgeGovernanceReviewAuthorizationProviderV1 => ({
-  authorize: async (input) => {
-    const context = contextFor(input.projectId, input.actorId, [
-      ...MODULE_BRANCH_ACTION_V1[input.branch],
-    ]);
-    const bound = {
-      ...context,
-      authorizationContextRef: {
-        kind: "authorization-context" as const,
-        reference: { entityId: `${input.projectId}:${input.invocationId}`, versionId: "1" },
-      },
-    };
-    options?.register?.(bound, input);
-    return bound;
-  },
-});
-
 export interface KnowledgeGovernancePostgresFixture {
   readonly postgres: ReviewAuditPostgresFixture["postgres"];
   readonly runtime: ReviewAuditPostgresFixture["runtime"];
@@ -102,8 +74,6 @@ export interface KnowledgeGovernancePostgresFixture {
   readonly reviewAudit: PostgresReviewAuditAdapter;
   readonly adapter: PostgresKnowledgeGovernanceAdapter;
   setVerifiedContext(context: AuthorizationContextV2): void;
-  /** 与夹具 C06 替身共享绑定表的复核授权 provider：复验按精确 invocation 生效。 */
-  reviewAuthorizationProvider(): KnowledgeGovernanceReviewAuthorizationProviderV1;
   close(): Promise<void>;
 }
 
@@ -142,7 +112,7 @@ export const startKnowledgeGovernanceFixture = async (options?: {
             requiredActions:
               request.branch === undefined
                 ? ["submit-rule-and-knowledge-revision"]
-                : [...MODULE_BRANCH_ACTION_V1[request.branch]],
+                : [...requiredActionsForBranchV1(request.branch)],
             authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
           }),
         );
@@ -165,25 +135,11 @@ export const startKnowledgeGovernanceFixture = async (options?: {
     now: () => new Date("2030-01-01T00:00:01.000Z"),
   };
   const reviewAudit = new PostgresReviewAuditAdapter(reviewAuditOptions);
-  /** provider 签发的上下文同时进入 C06 替身的结果表与 invocation 绑定表。 */
-  const registerReviewContext = (
-    context: AuthorizationContextV2,
-    input: KnowledgeGovernanceReviewAuthorizationRequestV1,
-  ): void => {
-    verifiedContexts.set(contextKey(context.authorizationContextRef), context);
-    boundInvocations.set(contextKey(context.authorizationContextRef), input.invocationId);
-  };
-  const reviewAuthorizationProvider = reviewAuthorizationProviderFor({
-    register: registerReviewContext,
-  });
   const adapterOptions: PostgresKnowledgeGovernanceAdapterOptionsV1 = {
     db: base.runtime.db,
     transactionUnit: base.transactionUnit,
     access,
-    reviewAudit,
-    projectRuleReview: reviewAudit,
     now: () => new Date("2030-01-01T00:00:01.000Z"),
-    reviewAuthorizationProvider,
     ...(options?.assessmentConfigurationPolicy === undefined
       ? {}
       : { assessmentConfigurationPolicy: options.assessmentConfigurationPolicy }),
@@ -204,9 +160,6 @@ export const startKnowledgeGovernanceFixture = async (options?: {
     adapter,
     setVerifiedContext(context) {
       verifiedContexts.set(contextKey(context.authorizationContextRef), context);
-    },
-    reviewAuthorizationProvider() {
-      return reviewAuthorizationProviderFor({ register: registerReviewContext });
     },
     async close() {
       await base.close();

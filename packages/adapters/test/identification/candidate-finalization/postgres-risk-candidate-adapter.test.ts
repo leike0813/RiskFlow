@@ -69,6 +69,7 @@ import {
   down as riskRecordAssessmentScopeDown,
   up as riskRecordAssessmentScopeUp,
 } from "../../../src/postgres/migrations/risk-identification/deliver-assessment-warning-and-response-ui/000054_risk_record_assessment_scope.js";
+import * as approvalMigration from "../../../src/postgres/migrations/review-audit/reshape-command-and-read-surfaces/000077_approval_submissions_and_decisions.js";
 import { runPostgresMigrations } from "../../../src/postgres/migrations/run.js";
 import { createPostgresRuntime, type PostgresRuntime } from "../../../src/postgres/pool.js";
 import { PostgresTransactionUnit } from "../../../src/postgres/transaction-unit.js";
@@ -603,7 +604,7 @@ const recordWrite = (input: {
   readonly riskRecordId: string;
   readonly requestDigest: string;
   readonly versionId: string;
-  readonly decisionSource: "route-decision" | "review-decision";
+  readonly decisionSource: "route-decision" | "approval-decision";
   readonly evidenceReferences?: StandardizedRiskRecordWriteV1["evidenceReferences"];
   readonly sourceSegmentIds?: readonly string[];
 }): StandardizedRiskRecordWriteV1 =>
@@ -632,8 +633,8 @@ const recordWrite = (input: {
           ),
         }
       : {
-          reviewDecisionRef: {
-            kind: "review-decision" as const,
+          approvalDecisionRef: {
+            kind: "approval-decision" as const,
             reference: plainRef("review-decision-1"),
           },
         }),
@@ -920,6 +921,7 @@ describe("PostgreSQL risk candidate finalization persistence", () => {
 
     // 按迁移栈逆序退回：`000054` 撤销自己的三列，`000049` 只撤销自己的列、索引与类别，
     // `000042` 再退掉两张表；重放时同序补回，后一条迁移不会自动重建前一条加的列。
+    await approvalMigration.down(migrator);
     await riskRecordAssessmentScopeDown(migrator);
     expect(await recordScopeColumnExists(fixture!, "spatial_scope_refs")).toBe(false);
     await formalZeroResultDown(migrator);
@@ -935,6 +937,7 @@ describe("PostgreSQL risk candidate finalization persistence", () => {
     await formalZeroResultUp(migrator);
     await riskRecordAssessmentScopeUp(migrator);
     await riskRecordAssessmentScopeUp(migrator);
+    await approvalMigration.up(migrator);
     expect(await tableExists(fixture!, "business.identification_finalization_results")).toBe(true);
     expect(await tableExists(fixture!, "business.standardized_risk_records")).toBe(true);
     expect(await resultsColumnExists(fixture!, "zero_result_ref")).toBe(true);
@@ -1311,7 +1314,7 @@ describe("PostgreSQL risk candidate finalization persistence", () => {
       riskRecordId: "risk-record-replay",
       versionId: sha("risk-record-version-replay"),
       requestDigest: sha("risk-record-request-replay"),
-      decisionSource: "review-decision",
+      decisionSource: "approval-decision",
     });
     const envelope = recordEnvelope(write.riskRecordId, write.versionId);
 
@@ -1347,7 +1350,7 @@ describe("PostgreSQL risk candidate finalization persistence", () => {
       riskRecordId: write.riskRecordId,
       versionId: sha("risk-record-version-conflict"),
       requestDigest: sha("risk-record-request-conflict"),
-      decisionSource: "review-decision",
+      decisionSource: "approval-decision",
     });
     const conflicted = await insertRecordsThroughTransaction(fixture!, {
       rows: [conflicting],

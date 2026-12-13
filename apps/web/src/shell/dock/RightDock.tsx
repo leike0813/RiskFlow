@@ -37,7 +37,7 @@ export type RightDockPropsV1 = Readonly<{
 /**
  * CH-2 D-08 / CH-9 D-08：停靠贡献按入口资格独立筛选。
  *
- * 待办读 `review-todo.read`、助手读 `agent-task.read`；两类入口权相互独立，
+ * 待办读 `projection.dashboard-read`、助手读 `agent-task.read`；两类入口权相互独立，
  * 一项被拒只移除自己的页签，不影响另一项。能力未知（尚未读取）保留两个位置与原因；
  * 只有两项都被当前工程确认拒绝时，停靠区才整体收起。
  */

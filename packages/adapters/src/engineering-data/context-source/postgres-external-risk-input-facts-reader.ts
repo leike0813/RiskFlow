@@ -30,7 +30,7 @@ import {
 import {
   ContentArtifactRefV1Schema,
   ExternalRiskEventRefV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   ModuleErrorV1Schema,
   SourceVersionRefV1Schema,
   SpatialScopeRefV1Schema,
@@ -112,7 +112,7 @@ const failure = (
         code,
         category: "authorization",
         retryable: false,
-        requiredActions: [...MODULE_BRANCH_ACTION_V1[READ_BRANCH_V1]],
+        requiredActions: [...requiredActionsForBranchV1(READ_BRANCH_V1)],
         authorizationPolicyRef: ACCESS_POLICY_REF_V1,
       });
     case "UNSUPPORTED_CONTRACT":
@@ -352,7 +352,7 @@ export const createPostgresExternalRiskInputFactsReader = (
             actorId: request.authorization.actorId,
             requestedAt: request.requestedAt,
             purposeCode: ARTIFACT_PURPOSE_CODE_V1,
-            requiredAction: MODULE_BRANCH_ACTION_V1[READ_BRANCH_V1][0],
+            requiredAction: requiredActionsForBranchV1(READ_BRANCH_V1)[0],
             authorization: request.authorization,
           }),
         );

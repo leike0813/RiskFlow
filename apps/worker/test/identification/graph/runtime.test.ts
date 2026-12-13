@@ -632,7 +632,7 @@ describe("C24 识别子图运行时（真实 LangGraph + PostgreSQL checkpointer
     expect(runResult.workPlanRef.reference.entityId).toBe(WORK_PLAN_ENTITY_ID);
     expect(runResult.acceptedRiskRecordRefs).toEqual([riskRecordRefFor(AUTO_GROUP)]);
     expect(runResult.rejectedGroupRefs).toEqual([]);
-    expect(runResult.pendingReviewTaskRefs).toEqual([]);
+    expect(runResult.pendingApprovalSubmissionRefs).toEqual([]);
     expect(runResult.failedWorkItemRefs).toEqual([]);
     expect(runResult.skippedWorkItemRefs).toEqual([]);
     expect(outcome.state.resultRef?.reference.versionId).toBe(row.resultVersionId);
@@ -1402,7 +1402,7 @@ describe("C24 识别子图运行时（真实 LangGraph + PostgreSQL checkpointer
       expect(outcome.state.status).toBe("completed");
       expect(outcome.state.failedWorkItemRefs).toEqual([workItemCurrentFor(run)]);
       // 技术/确定性失败不得转换为人工通过路线：没有复核任务、没有等待。
-      expect(outcome.state.reviewTaskRefs).toEqual([]);
+      expect(outcome.state.approvalSubmissionRefs).toEqual([]);
       expect(outcome.state.waitingRef).toBeUndefined();
       expect(await harness.rows(run, "waiting")).toHaveLength(0);
       const i5StageResult = await stageResultOf(harness, run, "I5");
@@ -1459,6 +1459,26 @@ describe("C24 识别子图运行时（真实 LangGraph + PostgreSQL checkpointer
     if (i8StageResult.stage !== "I8") throw new TypeError("last stage result must be I8");
     expect(i8StageResult.standardizedRiskRecordRefs).toEqual([riskRecordRefFor(AUTO_GROUP)]);
     expect(i8StageResult.eventRefs).toEqual([acceptedEventRefFor(AUTO_GROUP)]);
+  }, 120_000);
+
+  it("保持分立后按新路线验收，原组不记为拒绝", async () => {
+    const { world } = harness;
+    const run = harness.scope("reroute-separate");
+    const original = reviewRouteFor(WORK_PLAN_ENTITY_ID, REVIEW_GROUP, run.runRef);
+    world.routes = [original];
+    world.reviewDecisions.set(original.groupRef.reference.entityId, {
+      kind: "keep-separate",
+      ref: reviewDecisionRefFor(REVIEW_GROUP),
+    });
+    world.reroutedRoutes = ["first", "second"].map((id) =>
+      automaticRouteFor(WORK_PLAN_ENTITY_ID, id),
+    );
+    const outcome = await harness.runtime.start(harness.startCommand(run));
+    expect(outcome.state.status).toBe("completed");
+    expect(outcome.state.rejectedGroupRefs).toEqual([]);
+    expect(outcome.state.acceptedRiskRecordRefs).toEqual(
+      ["first", "second"].map((id) => riskRecordRefFor(id)),
+    );
   }, 120_000);
 
   it("I8 收集后到达的新决定在原预算内重读，合格组与拒绝组正常收口", async () => {
@@ -1564,7 +1584,8 @@ describe("C24 识别子图运行时（真实 LangGraph + PostgreSQL checkpointer
       expectedRunVersionId: waitingCursor.runVersionId,
       resumeCause: {
         kind: "review-resolved",
-        reviewDecisionRef: reviewDecisionRefFor(REVIEW_GROUP),
+        approvalSubmissionRef: reviewRoute.approvalSubmissionRef,
+        approvalDecisionRef: reviewDecisionRefFor(REVIEW_GROUP),
       },
     });
     const resumed = await harness.runtime.resume(resumeCommand);
@@ -1582,7 +1603,7 @@ describe("C24 识别子图运行时（真实 LangGraph + PostgreSQL checkpointer
       riskRecordRefFor(REVIEW_GROUP).reference.entityId,
     ]);
     expect(runResult.rejectedGroupRefs).toEqual([rejectedRoute.groupRef]);
-    expect(runResult.pendingReviewTaskRefs).toEqual([]);
+    expect(runResult.pendingApprovalSubmissionRefs).toEqual([]);
 
     // 重复事件：同一恢复命令身份重放返回原回执且不产生新的业务事实。
     const replayed = await harness.runtime.resume(resumeCommand);
@@ -1697,7 +1718,7 @@ describe("C24 识别子图运行时（真实 LangGraph + PostgreSQL checkpointer
       ]);
       expect(runResult.failedWorkItemRefs).toEqual([workItemNeighborFor(run)]);
       expect(runResult.skippedWorkItemRefs).toEqual([]);
-      expect(runResult.pendingReviewTaskRefs).toEqual([]);
+      expect(runResult.pendingApprovalSubmissionRefs).toEqual([]);
       expect(outcome.state.failedWorkItemRefs).toEqual([workItemNeighborFor(run)]);
       expect(outcome.state.rejectedGroupRefs.map((ref) => ref.reference.entityId)).toEqual([
         rejectedRoute.groupRef.reference.entityId,

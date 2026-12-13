@@ -142,7 +142,10 @@ const identificationRunRow = (page, status) =>
   page.getByRole("table").locator("tbody tr", { hasText: status }).first();
 
 const reviewTaskRow = (queue, taskId) =>
-  queue.locator(`tbody tr:has(a[href*="${encodeURIComponent(taskId)}"])`).first();
+  queue
+    .locator("li.rq-item")
+    .filter({ has: queue.locator(`a[href*=${JSON.stringify(encodeURIComponent(taskId))}]`) })
+    .first();
 
 test("识别域页面未登录跳转登录页，登录后回到原目标页", async ({ page }) => {
   await login(page, server.operatorLogin, withProject("/identification"));
@@ -700,37 +703,35 @@ test("关联图无主体时呈现引导与真实主体选择；带主体时呈�
   );
 });
 
-test("复核队列呈现真实任务、过期禁决定与筛选空态", async ({ page }) => {
+test("决定队列呈现真实审批提交、过期状态与审批点筛选", async ({ page }) => {
   await login(page, server.operatorLogin, todoEntry());
   const queue = reviewQueue(page);
   await expect(queue).toBeVisible();
-  await expect(queue.getByRole("heading", { name: "复核任务", exact: true })).toBeVisible();
-  const queueDetails = await openTechnicalDetails(queue, "复核任务 1");
-  await expect(queueDetails).toContainText(ids().pendingTask.reference.entityId);
-  await expect(queueDetails).toContainText(ids().staleTask.reference.entityId);
-  await expect(queue.getByText("识别候选复核").first()).toBeVisible();
-  // 触发原因缺省呈现「—」，不伪造。
-  await expect(queue.getByText("—").first()).toBeVisible();
+  await expect(queue.getByRole("heading", { name: "决定队列", exact: true })).toBeVisible();
+  await expect(reviewTaskRow(queue, ids().pendingTask.reference.entityId)).toBeVisible();
+  await expect(reviewTaskRow(queue, ids().staleTask.reference.entityId)).toContainText(
+    "版本已变更",
+  );
 
-  // 过期任务：按钮禁用并提示目标版本已被取代。
-  const staleRow = reviewTaskRow(queue, ids().staleTask.reference.entityId);
-  await expect(staleRow.getByText("已过期")).toBeVisible();
-  await expect(staleRow.getByRole("button", { name: "通过" })).toBeDisabled();
-  await expect(staleRow.getByRole("button", { name: "拒绝" })).toBeDisabled();
-  await expect(staleRow.getByText("目标版本已被取代，请重新领取")).toBeVisible();
+  const staleLink = reviewTaskRow(queue, ids().staleTask.reference.entityId).getByRole("link");
+  await staleLink.click();
+  await expect(page.locator('[data-review-detail="true"]')).toBeVisible();
+  await expect(page.locator("[data-review-status='submitted']")).toBeVisible();
+  await expect(page.locator("[data-review-decision]")).toHaveCount(0);
 
-  // 类型筛选空态：校准建议复核无任务。筛选落在 URL 的 reviewType 参数上。
-  await queue.getByRole("button", { name: "校准建议复核" }).click();
-  await expect(queue.getByText("当前筛选下暂无复核任务")).toBeVisible();
+  // 校准审批点没有本夹具提交，筛选仍经 URL 明确表达审批点。
+  await gotoSpa(page, todoEntry());
+  await queue.locator('[data-rq-filter-value="calibration-approval"]').click();
+  await expect(queue.locator("li.rq-item")).toHaveCount(0);
   await expect(page).toHaveURL(
-    (url) => url.searchParams.get("reviewType") === "calibration-suggestion",
+    (url) => url.searchParams.get("approvalPoint") === "calibration-approval",
   );
 });
 
 test("评分复核呈现候选与证据，改分生成新工件后可批准修订候选", async ({ page }) => {
   test.setTimeout(180_000);
   const fixture = server.scoringReview.withEvidence;
-  await login(page, server.operatorLogin, scoringTaskPath(fixture.reviewTaskRef));
+  await login(page, server.operatorLogin, scoringTaskPath(fixture.approvalSubmissionRef));
 
   const detail = page.locator('[data-review-detail="true"]');
   await expect(detail).toHaveAttribute("data-review-type", "assessment-scoring");
@@ -793,7 +794,7 @@ test("评分复核呈现候选与证据，改分生成新工件后可批准修�
   await expect(approveDialog).toBeVisible();
   const approveResponsePromise = page.waitForResponse(
     (response) =>
-      response.url().includes("/commands/review-audit.decide-review") &&
+      response.url().includes("/commands/risk-assessment.accept-scoring") &&
       response.request().method() === "POST",
   );
   await approveDialog.getByRole("button", { name: "确认提交" }).click();
@@ -810,14 +811,12 @@ test("评分复核呈现候选与证据，改分生成新工件后可批准修�
     },
   });
   await closeConfirmationDialog(page);
-  await expect(
-    page.locator(".rv-outcomes li").filter({ hasText: "批准修订评分：已登记决定" }).first(),
-  ).toBeVisible();
+  await expect(detail).toHaveAttribute("data-review-status", "approved");
 });
 
 test("评分复核缺少资料时呈现证据提示并可退回补资料", async ({ page }) => {
   const fixture = server.scoringReview.missingEvidence;
-  await login(page, server.operatorLogin, scoringTaskPath(fixture.reviewTaskRef));
+  await login(page, server.operatorLogin, scoringTaskPath(fixture.approvalSubmissionRef));
 
   const review = page.locator('[data-assessment-scoring-review="true"]');
   await expect(review).toHaveAttribute("data-assessment-scoring-state", "ready");
@@ -831,7 +830,7 @@ test("评分复核缺少资料时呈现证据提示并可退回补资料", async
   await expect(dialog).toBeVisible();
   const responsePromise = page.waitForResponse(
     (response) =>
-      response.url().includes("/commands/review-audit.decide-review") &&
+      response.url().includes("/commands/risk-assessment.return-scoring") &&
       response.request().method() === "POST",
   );
   await dialog.getByRole("button", { name: "确认提交" }).click();
@@ -843,9 +842,10 @@ test("评分复核缺少资料时呈现证据提示并可退回补资料", async
     kind: "return-for-revision",
   });
   await closeConfirmationDialog(page);
-  await expect(
-    page.locator(".rv-outcomes li").filter({ hasText: "退回补资料：已登记决定" }).first(),
-  ).toBeVisible();
+  await expect(page.locator('[data-review-detail="true"]')).toHaveAttribute(
+    "data-review-status",
+    "returned",
+  );
 });
 
 test("复核决定：通过、拒绝、批量通过与重复提交幂等", async ({ page }) => {
@@ -858,20 +858,25 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
   // 同时拦截并原样留存命令信封，供下方同幂等键重放（逐字节一致才构成服务端重放）。
   let approveRequestBody = "";
   let approveRequests = 0;
-  await page.route("**/commands/review-audit.decide-review", async (route) => {
+  await page.route("**/commands/risk-identification.approve-acceptance", async (route) => {
     approveRequests += 1;
     approveRequestBody = route.request().postData() ?? "";
     await route.continue();
   });
   const pendingRow = reviewTaskRow(queue, ids().pendingTask.reference.entityId);
-  await pendingRow.getByRole("button", { name: "通过" }).click();
+  await pendingRow.getByRole("link").click();
+  const approvalDetail = page.locator('[data-review-detail="true"]');
+  const approveUnchanged = approvalDetail
+    .locator('[data-review-decision="approve-unchanged"]')
+    .getByRole("button");
+  await approveUnchanged.click();
   const cancelledDialog = page.getByRole("dialog");
   await expect(cancelledDialog).toBeVisible();
   await cancelledDialog.getByRole("button", { name: "取消", exact: true }).click();
   await expect(cancelledDialog).toHaveCount(0);
   expect(approveRequests).toBe(0);
 
-  await pendingRow.getByRole("button", { name: "通过" }).click();
+  await approveUnchanged.click();
   const approveDialog = page.getByRole("dialog");
   await expect(approveDialog).toBeVisible();
   // summary 文案仍在收口；行为测试只依赖确认框结构与技术详情中的冻结命令身份。
@@ -881,33 +886,17 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
   const summaryRow = (label) => approveDetails.locator(`dl > div:has(> dt:text-is("${label}"))`);
   const summaryValue = (label) => summaryRow(label).locator("dd");
   await expect(summaryValue("作用域")).toHaveText(server.projectId);
-  await expect(summaryValue("命令")).toHaveText("review-audit.decide-review");
+  await expect(summaryValue("命令")).toHaveText("risk-identification.approve-acceptance");
   const commandId = await summaryValue("命令标识").innerText();
-  expect(commandId).toContain(`decide-${ids().pendingTask.reference.entityId}-`);
   // 幂等键由请求信封携带，不在确认框中作为用户字段展示。
   await expect(approveDialog.getByText("幂等键", { exact: true })).toHaveCount(0);
   await expect(approveDialog.locator("section[aria-label='预计事实']")).toContainText(
-    `review-decision:${ids().pendingTask.reference.entityId}`,
+    "approval.decided",
   );
   await approveDialog.getByRole("button", { name: "确认提交" }).click();
-  // 决定成立的证据是队列登记项与幂等重放，不是对话框文案：
-  // 成功态对话框会随本次命令带来的上下文修订刷新而自行失效。
   await closeConfirmationDialog(page);
-  const successfulOutcomes = queue.locator(".rq-outcomes li").filter({ hasText: /已登记（决定/ });
-  const approveOutcome = successfulOutcomes.first();
-  await expect(approveOutcome.getByText(/已登记（决定 /)).toBeVisible();
-  const outcomeText = (await approveOutcome.textContent()) ?? "";
-  const decisionRefId = /决定 ([^）]+)）/.exec(outcomeText)?.[1];
-  expect(decisionRefId).toBeTruthy();
-  // 「查看等待运行」深链穿透到等待运行详情。
-  await approveOutcome.getByRole("link", { name: "查看等待运行" }).click();
-  await page.waitForURL(
-    new RegExp(`/identification/runs/${encodeURIComponent(ids().waitingRunId)}`),
-  );
-  await expect(page.getByText("该识别任务暂停，等待人工复核")).toBeVisible();
-  await page.goBack();
-  await expect(queue.getByRole("heading", { name: "复核任务", exact: true })).toBeVisible();
-  await page.unroute("**/commands/review-audit.decide-review");
+  await expect(approvalDetail).toHaveAttribute("data-review-status", "approved");
+  await page.unroute("**/commands/risk-identification.approve-acceptance");
   expect(approveRequestBody.length).toBeGreaterThan(0);
   const sentCommand = JSON.parse(approveRequestBody);
   expect(sentCommand.commandId).toBe(commandId);
@@ -917,7 +906,7 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
   const replay = await page.evaluate(
     async ({ projectId, body }) => {
       const response = await fetch(
-        `/api/v1/projects/${encodeURIComponent(projectId)}/commands/review-audit.decide-review`,
+        `/api/v1/projects/${encodeURIComponent(projectId)}/commands/risk-identification.approve-acceptance`,
         {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -929,37 +918,33 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
     { projectId: server.projectId, body: approveRequestBody },
   );
   expect(replay.status).toBe(200);
-  expect(replay.body.result.reviewDecisionRef.reference.entityId).toBe(decisionRefId);
+  expect(replay.body.result.approvalDecisionRef).toBeTruthy();
 
   // 拒绝：freshTask（stale 系列的现行版本）。
   const freshRow = reviewTaskRow(queue, ids().freshTask.reference.entityId);
-  await freshRow.getByRole("button", { name: "拒绝" }).click();
+  await freshRow.getByRole("link").click();
+  const reject = approvalDetail.locator('[data-review-decision="reject"] button');
+  await expect(reject).toBeVisible();
+  await approvalDetail.getByLabel("理由（退回或拒绝时必填）").fill("合成验收拒绝理由");
+  await reject.click();
   const rejectDialog = page.getByRole("dialog");
   await expect(rejectDialog).toBeVisible();
-  // 单条决定是标准影响面：无需额外勾选即可提交。
   await expect(rejectDialog.getByLabel("我已确认高影响操作")).toHaveCount(0);
   await rejectDialog.getByRole("button", { name: "确认提交" }).click();
   await closeConfirmationDialog(page);
-  await expect(successfulOutcomes.first()).toContainText("拒绝");
-  await expect(successfulOutcomes.first().getByText(/已登记（决定 /)).toBeVisible();
+  await expect(approvalDetail).toHaveAttribute("data-review-status", "returned");
 
   // 批量通过：勾选两个可决定任务，逐项原样通过。
-  const decidedStatuses = queue.getByRole("table").getByText("已决定", { exact: true });
-  const actionableRows = queue.getByRole("table").locator('tbody input[type="checkbox"]');
-  const decidedBeforeBatch = await decidedStatuses.count();
-  const actionableBeforeBatch = await actionableRows.count();
+  await gotoSpa(page, todoEntry());
   for (const task of ids().batchTasks) {
-    await page.getByLabel(`选择 ${task.reference.entityId}`).check();
+    await page.getByLabel("选择 " + task.targetRef.reference.entityId).check();
   }
-  await page.getByRole("button", { name: "批量通过" }).click();
+  await page.getByRole("button", { name: "批量通过（2）" }).click();
   const batchDialog = page.getByRole("dialog");
   await expect(batchDialog).toBeVisible();
-  // 目标对象逐项如实列出两条被选中的复核任务，不合并成计数文案。
-  await openTechnicalDetails(batchDialog, "目标引用");
-  await expect(batchDialog.locator("section[aria-label='目标对象'] li")).toHaveCount(2);
   for (const task of ids().batchTasks) {
     await expect(batchDialog.locator("section[aria-label='预计事实']")).toContainText(
-      `review-decision:${task.reference.entityId}`,
+      "approval.decided:" + task.reference.entityId,
     );
   }
   // 批量是高影响动作：未显式确认时提交按钮禁用，勾选后才可用。
@@ -969,7 +954,7 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
   await batchAcknowledge.check();
   await expect(batchDialog.getByRole("button", { name: "确认提交" })).toBeEnabled();
   const batchAttempts: string[] = [];
-  const branchPath = "**/commands/review-audit.decide-review";
+  const branchPath = "**/commands/risk-identification.approve-acceptance";
   await page.route(branchPath, async (route) => {
     batchAttempts.push(route.request().postData() ?? "");
     if (batchAttempts.length === 2) await route.abort();
@@ -983,19 +968,36 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
   expect(batchAttempts).toHaveLength(3);
   expect(batchAttempts[2]).toBe(batchAttempts[1]);
   await page.unroute(branchPath);
-  expect(await successfulOutcomes.count()).toBeGreaterThanOrEqual(2);
-  await expect(successfulOutcomes.first()).toContainText("已登记（决定 ");
-  await expect(successfulOutcomes.nth(1)).toContainText("已登记（决定 ");
-  // 已决定任务不再呈现操作按钮；队列如实刷新为已决定。
-  await expect.poll(() => decidedStatuses.count()).toBe(decidedBeforeBatch + 2);
-  await expect.poll(() => actionableRows.count()).toBe(actionableBeforeBatch - 2);
-  const decidedRows = queue.getByRole("table").getByRole("row").filter({ hasText: "已决定" });
-  expect(await decidedRows.locator("button").count()).toBe(0);
+  for (const task of ids().batchTasks) {
+    const read = await page.evaluate(
+      async ({ projectId, approvalSubmissionRef }) => {
+        const response = await fetch(
+          "/api/v1/projects/" + encodeURIComponent(projectId) + "/queries/review-audit.read",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              schemaVersion: "1",
+              queryId: "browser-batch-detail-" + Date.now(),
+              requestedAt: new Date().toISOString(),
+              requestedSpatialScopeRefs: [],
+              requestedSourceVersionRefs: [],
+              payload: { kind: "submission-detail", approvalSubmissionRef },
+            }),
+          },
+        );
+        return { status: response.status, body: await response.json() };
+      },
+      { projectId: server.projectId, approvalSubmissionRef: task },
+    );
+    expect(read.status).toBe(200);
+    expect(read.body.result.status).toBe("approved");
+  }
 });
 
 test("responder 无复核队列读取权限，但识别运行列表可读（降级按分支粒度）", async ({ page }) => {
   await login(page, server.responderLogin, todoEntry());
-  await expect(reviewQueue(page).getByText("当前角色不具备复核队列的读取权限")).toBeVisible();
+  await expect(reviewQueue(page).getByText("无法读取决定队列")).toBeVisible();
   // responder 仍具备识别只读分支：识别运行列表正常呈现。
   await gotoSpa(page, withProject("/identification"));
   await expect(identificationRunRow(page, "已完成")).toBeVisible();

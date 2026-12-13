@@ -12,7 +12,7 @@ import {
 } from "@riskflow/core/assessment-config";
 import type { LocalIdentityAccessV1 } from "@riskflow/core/access";
 import {
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   type AuthorizationContextV2,
   type ContentArtifactRefV1,
   type ModuleBranchV1,
@@ -35,7 +35,6 @@ import {
 import {
   GOVERNANCE_TEST_TIMESTAMP,
   governanceAuthorizationFor,
-  reviewAuthorizationProviderFor,
 } from "../knowledge-governance/fixture.js";
 
 export const ASSESSMENT_CONFIGURATION_TEST_TIMESTAMP = GOVERNANCE_TEST_TIMESTAMP;
@@ -115,7 +114,7 @@ export const startAssessmentConfigurationFixture =
               governanceAuthorizationFor(request.projectId).actorId,
               request.branch === undefined
                 ? governanceAuthorizationFor(request.projectId).grantedActions
-                : [...MODULE_BRANCH_ACTION_V1[request.branch]],
+                : [...requiredActionsForBranchV1(request.branch)],
             ),
             authorizationContextRef: request.authorizationContextRef,
           });
@@ -165,7 +164,6 @@ export const startAssessmentConfigurationFixture =
         access,
         reviewAudit,
         now,
-        reviewAuthorizationProvider: reviewAuthorizationProviderFor(),
         assessmentConfigurationPolicy: configuration,
       });
       governanceRef.current = governance;

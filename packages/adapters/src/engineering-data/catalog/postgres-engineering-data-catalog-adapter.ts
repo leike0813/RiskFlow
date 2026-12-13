@@ -3,13 +3,13 @@ import { z } from "zod";
 
 import { sql, type Kysely, type SqlBool } from "kysely";
 
+import type { EvaluationUnitRefV1 } from "@riskflow/contracts/common";
+import { placedOutsideUnitPredicate } from "../../evaluation-units/unit-placement.js";
+
 import {
   EngineeringDataCatalogQueryV1Schema,
-  EngineeringDataCatalogSuccessV1Schema,
-  EngineeringReadEvidenceSuccessV1Schema,
-  EngineeringReadMonitoringSnapshotSuccessV1Schema,
-  EngineeringReadSegmentSetSuccessV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  MonitoringSeriesObservationsPageV1Schema,
+  requiredActionsForBranchV1,
   ModuleErrorV1Schema,
   RiskDashboardDocumentsSourceRequestV1Schema,
   RiskDashboardDocumentsSourceResultV1Schema,
@@ -24,7 +24,6 @@ import {
   type EngineeringDataCatalogQueryV1,
   type EngineeringDataCatalogResultV1,
   type EngineeringDataCatalogSuccessV1,
-  type EngineeringReadSourceSegmentV1,
   type ModuleBranchV1,
   type ModuleErrorV1,
   type MonitoringSnapshotCatalogItemV1,
@@ -45,8 +44,7 @@ import {
   SourceAccessGrantRefV1Schema,
   type SpatialScopeRefV1,
 } from "@riskflow/contracts/ports";
-import { ApplicabilityMetadataSchema } from "@riskflow/contracts/records";
-import type { ActionV1, ApplicabilityMetadataDimension } from "@riskflow/contracts/vocabulary";
+import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import {
   ACCESS_POLICY_REF_V1,
   AccessServiceError,
@@ -61,16 +59,11 @@ import {
 } from "@riskflow/core/engineering-data/cleaning";
 import {
   SourceDeliveryDescriptorV1Schema,
-  type EngineeringDataReadResolutionResultV1,
-  type ResolveEngineeringDataReadQueryV1,
   type SourceDeliveryDescriptorV1,
 } from "@riskflow/core/engineering-data/context-source";
-import type {
-  MonitoringResultV1,
-  ResolveMonitoringSnapshotQueryV1,
-} from "@riskflow/core/engineering-data/monitoring";
 import type { PostgresDatabase } from "../../postgres/types.js";
 import type { PostgresLocalIdentityAccess } from "../../auth/postgres-local-identity-access.js";
+import type { MonitoringSeriesObservationsReaderV1 } from "../monitoring/series-observations-reader.js";
 
 type TimestampColumn = Date | string;
 
@@ -268,20 +261,13 @@ const catalogError = (
 };
 
 const CATALOG_BRANCH = {
-  "context-read": "engineering-data.context-read",
   "source-catalog": "engineering-data.source-catalog",
   "monitoring-catalog": "engineering-data.monitoring-catalog",
-  "read-result": "engineering-data.read-result",
+  "series-observations": "engineering-data.monitoring-catalog",
 } as const satisfies Record<EngineeringDataCatalogQueryV1["kind"], ModuleBranchV1>;
 
-const APPLICABILITY_DIMENSION_BY_FIELD = {
-  constructionMethod: "施工工法数据",
-  stratumCondition: "地层条件数据",
-  engineeringStage: "工程阶段数据",
-} as const satisfies Record<string, ApplicabilityMetadataDimension>;
-
 const readDenied = (queryId: string, kind: EngineeringDataCatalogQueryV1["kind"]) =>
-  catalogError("AUTHORIZATION_DENIED", queryId, MODULE_BRANCH_ACTION_V1[CATALOG_BRANCH[kind]]);
+  catalogError("AUTHORIZATION_DENIED", queryId, requiredActionsForBranchV1(CATALOG_BRANCH[kind]));
 
 const failed = (error: ModuleErrorV1): EngineeringDataCatalogResultV1 => ({
   kind: "failed",
@@ -316,36 +302,16 @@ const asVersionedRef = (value: unknown): VersionedRefValue | undefined => {
   };
 };
 
-/** read-result 的登记引用按既有固定前缀分发；其它前缀与伪造引用同形拒绝。 */
-const READ_RESULT_OWNER = {
-  "source-segments-": "registry",
-  "evidence-access-": "registry",
-  "monitoring-": "monitoring",
-} as const;
-
-const readResultOwnerOf = (entityId: string): "registry" | "monitoring" | undefined => {
-  for (const [prefix, owner] of Object.entries(READ_RESULT_OWNER)) {
-    if (entityId.startsWith(prefix)) return owner as "registry" | "monitoring";
-  }
-  return undefined;
-};
-
-export interface EngineeringDataReadResolversV1 {
-  readonly resolveReadQuery: (
-    query: ResolveEngineeringDataReadQueryV1,
-    options?: { readonly verifyBranch?: ModuleBranchV1 },
-  ) => Promise<EngineeringDataReadResolutionResultV1>;
-  readonly resolveSnapshotQuery: (
-    query: ResolveMonitoringSnapshotQueryV1,
-    options?: { readonly verifyBranch?: ModuleBranchV1 },
-  ) => Promise<MonitoringResultV1>;
-}
-
+/**
+ * 测点查看的窄读接缝：观测取数、序列级授权与脱敏仍由监测模块拥有，
+ * 目录适配器只按 `engineering-data.monitoring-catalog` 分支分派。
+ */
 export interface PostgresEngineeringDataCatalogAdapterOptionsV1 {
   readonly db: Kysely<PostgresDatabase>;
   readonly access: LocalIdentityAccessV1 & Pick<PostgresLocalIdentityAccess, "workspaceVisibility">;
   readonly artifactStore: ArtifactStoreV1;
-  readonly resolvers: EngineeringDataReadResolversV1;
+  /** 测点查看窄读；未注入时该查询种类按端口未装配失败。 */
+  readonly seriesObservations?: MonitoringSeriesObservationsReaderV1;
   /** 仪表盘概况的统计时点；缺省取系统时钟。 */
   readonly now?: () => Date;
 }
@@ -489,14 +455,14 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
   readonly #db: Kysely<CatalogDatabase>;
   readonly #access: PostgresEngineeringDataCatalogAdapterOptionsV1["access"];
   readonly #artifactStore: ArtifactStoreV1;
-  readonly #resolvers: EngineeringDataReadResolversV1;
+  readonly #seriesObservations: MonitoringSeriesObservationsReaderV1 | undefined;
   readonly #now: () => Date;
 
   constructor(options: PostgresEngineeringDataCatalogAdapterOptionsV1) {
     this.#db = options.db as unknown as Kysely<CatalogDatabase>;
     this.#access = options.access;
     this.#artifactStore = options.artifactStore;
-    this.#resolvers = options.resolvers;
+    this.#seriesObservations = options.seriesObservations;
     this.#now = options.now ?? (() => new Date());
   }
 
@@ -519,14 +485,12 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
     try {
       const decision = await this.#verify(valid, branch, [], []);
       switch (valid.kind) {
-        case "context-read":
-          return await this.#readContext(valid, decision);
         case "source-catalog":
           return await this.#readSourceCatalog(valid, decision);
         case "monitoring-catalog":
           return await this.#readMonitoringCatalog(valid, decision);
-        case "read-result":
-          return await this.#readResult(valid);
+        case "series-observations":
+          return await this.#readSeriesObservations(valid);
       }
     } catch {
       return failed(readDenied(valid.queryId, valid.kind));
@@ -865,7 +829,7 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
     try {
       const decision = await this.#verifyDashboard(valid, "engineering-data.monitoring-catalog");
       const covered = await this.#coveredScopeEntityIds(valid.projectId, decision);
-      const counts = await this.#visibleMonitoringSeries(valid.projectId, covered)
+      const counts = await this.#visibleMonitoringSeries(valid.projectId, covered, valid.unit)
         .select([
           sql<string>`count(*)`.as("series_count"),
           sql<string>`count(*) FILTER (WHERE EXISTS (
@@ -951,7 +915,11 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
         );
   }
 
-  #visibleMonitoringSeries(projectId: string, covered: ReadonlySet<string> | null) {
+  #visibleMonitoringSeries(
+    projectId: string,
+    covered: ReadonlySet<string> | null,
+    unit?: EvaluationUnitRefV1 | undefined,
+  ) {
     const query = this.#db
       .selectFrom("business.monitoring_series as s")
       .innerJoin("business.monitoring_series_revisions as r", (join) =>
@@ -960,7 +928,16 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
           .onRef("r.series_id", "=", "s.series_id")
           .onRef("r.revision_id", "=", "s.current_revision_id"),
       )
-      .where("s.project_id", "=", projectId);
+      .where("s.project_id", "=", projectId)
+      .where(
+        placedOutsideUnitPredicate({
+          projectId,
+          factKind: "monitoring-series",
+          factEntityId: sql<string>`r.monitoring_series_ref -> 'reference' ->> 'entityId'`,
+          factVersionId: sql<string>`r.monitoring_series_ref -> 'reference' ->> 'versionId'`,
+          unit,
+        }),
+      );
     return covered === null
       ? query
       : query.where(
@@ -998,90 +975,6 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
       }
     }
     return covered;
-  }
-
-  async #readContext(
-    query: Extract<EngineeringDataCatalogQueryV1, { kind: "context-read" }>,
-    decision: AuthorizationDecisionV1,
-  ): Promise<EngineeringDataCatalogResultV1> {
-    const identity = await this.#db
-      .selectFrom("business.engineering_projects")
-      .selectAll()
-      .where("project_id", "=", query.projectId)
-      .executeTakeFirst();
-    if (identity === undefined)
-      return succeeded(
-        EngineeringDataCatalogSuccessV1Schema.parse({
-          kind: "context-read",
-          projectId: query.projectId,
-          contextStatus: "preparing",
-          missingApplicabilityDimensions: Object.values(APPLICABILITY_DIMENSION_BY_FIELD),
-          spatialScopes: [],
-        }),
-      );
-    const revision = await this.#db
-      .selectFrom("business.engineering_project_revisions")
-      .selectAll()
-      .where("project_id", "=", query.projectId)
-      .where("revision_id", "=", identity.current_revision_id)
-      .executeTakeFirst();
-    if (revision === undefined) return failed(readDenied(query.queryId, query.kind));
-    const covered = await this.#coveredScopeEntityIds(query.projectId, decision);
-    const scopeRows = await this.#db
-      .selectFrom("business.engineering_spatial_segment_revisions")
-      .selectAll()
-      .where("project_id", "=", query.projectId)
-      .execute();
-    const spatialScopes = scopeRows
-      .filter((row) => row.status === "active" && (covered === null || covered.has(row.scope_id)))
-      .map((row) => {
-        const parent = asVersionedRef(row.parent_scope_ref);
-        return {
-          spatialScopeRef: row.spatial_scope_ref,
-          ...(parent === undefined
-            ? {}
-            : {
-                parentSpatialScopeRef: {
-                  kind: "spatial-scope",
-                  reference: parent.reference,
-                },
-              }),
-          name: row.name,
-          ...(row.worksite_location === "" ? {} : { worksiteLocation: row.worksite_location }),
-        };
-      });
-    const metadataCandidate = ApplicabilityMetadataSchema.safeParse(
-      revision.applicability_metadata,
-    );
-    const missing = (
-      Object.entries(APPLICABILITY_DIMENSION_BY_FIELD) as [
-        keyof typeof APPLICABILITY_DIMENSION_BY_FIELD,
-        ApplicabilityMetadataDimension,
-      ][]
-    )
-      .filter(([field]) => {
-        const value = (revision.applicability_metadata as Record<string, unknown> | null)?.[field];
-        return typeof value !== "string" || value.trim() === "";
-      })
-      .map(([, dimension]) => dimension);
-    const contextRef = asVersionedRef(revision.project_revision_ref);
-    const result = EngineeringDataCatalogSuccessV1Schema.parse({
-      kind: "context-read",
-      projectId: query.projectId,
-      contextStatus: revision.lifecycle === "active" ? "active" : "preparing",
-      ...(contextRef === undefined
-        ? {}
-        : {
-            currentProjectRevisionRef: {
-              kind: "project-revision",
-              reference: contextRef.reference,
-            },
-          }),
-      ...(metadataCandidate.success ? { applicabilityMetadata: metadataCandidate.data } : {}),
-      missingApplicabilityDimensions: missing,
-      spatialScopes,
-    });
-    return succeeded(result);
   }
 
   async #readSourceCatalog(
@@ -1425,7 +1318,7 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
     if (cursor === "invalid") {
       return failed(readDenied(query.queryId, query.kind));
     }
-    const seriesRows = await this.#visibleMonitoringSeries(query.projectId, covered)
+    const seriesRows = await this.#visibleMonitoringSeries(query.projectId, covered, query.unit)
       .selectAll("s")
       .orderBy("s.series_id", "asc")
       .execute();
@@ -1511,6 +1404,15 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
       .selectAll()
       .where("project_id", "=", query.projectId)
       .where(sql<boolean>`monitoring_series_ref = ${JSON.stringify(seriesRef)}::jsonb`)
+      .where(
+        placedOutsideUnitPredicate({
+          projectId: query.projectId,
+          factKind: "monitoring-series",
+          factEntityId: sql<string>`monitoring_series_ref -> 'reference' ->> 'entityId'`,
+          factVersionId: sql<string>`monitoring_series_ref -> 'reference' ->> 'versionId'`,
+          unit: query.unit,
+        }),
+      )
       .executeTakeFirst();
     if (revision === undefined) return failed(readDenied(query.queryId, query.kind));
     const scopeRef = asVersionedRef(revision.spatial_scope_ref);
@@ -1571,149 +1473,31 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
     } as EngineeringDataCatalogSuccessV1);
   }
 
-  async #readResult(
-    query: Extract<EngineeringDataCatalogQueryV1, { kind: "read-result" }>,
+  /**
+   * 测点查看（IP-13）：观测取数、序列级授权与脱敏由监测模块拥有，
+   * 本适配器只按目录分支复验后分派，不再自持第二套监测序列读取实现。
+   */
+  async #readSeriesObservations(
+    query: Extract<EngineeringDataCatalogQueryV1, { kind: "series-observations" }>,
   ): Promise<EngineeringDataCatalogResultV1> {
-    const entityId = query.payload.queryResultRef.reference.entityId;
-    const owner = readResultOwnerOf(entityId);
-    if (owner === undefined) return failed(readDenied(query.queryId, query.kind));
-    if (owner === "registry") {
-      // 下游拥有方会自行复验（含空间与来源目标），必须传调用方原始的 authorize 签发上下文；
-      // verify 收窄后的上下文只含成员根范围，无法通过目标级空间核对。
-      const resolved = await this.#resolvers.resolveReadQuery(
-        {
-          queryResultRef: query.payload.queryResultRef,
-          invocationId: query.queryId,
-          projectId: query.projectId,
-          actorId: query.actorId,
-          requestedAt: query.requestedAt,
-          authorization: query.authorization,
-        },
-        { verifyBranch: "engineering-data.read-result" },
+    const reader = this.#seriesObservations;
+    if (reader === undefined) {
+      return failed(
+        catalogError("UNSUPPORTED_CONTRACT", query.queryId, ["read-project-business-facts"]),
       );
-      if (resolved.kind !== "succeeded") {
-        return failed(readDenied(query.queryId, query.kind));
-      }
-      const payload = mapRegistryReadResult(resolved.result);
-      if (payload === undefined) {
-        return failed(readDenied(query.queryId, query.kind));
-      }
-      return succeeded({ kind: "read-result", result: payload });
     }
-    const resolved = await this.#resolvers.resolveSnapshotQuery(
-      {
-        queryResultRef: query.payload.queryResultRef,
-        invocationId: query.queryId,
-        projectId: query.projectId,
-        actorId: query.actorId,
-        requestedAt: query.requestedAt,
-        authorization: query.authorization,
-      },
-      { verifyBranch: "engineering-data.read-result" },
-    );
-    if (resolved.kind !== "succeeded" || resolved.result.kind !== "snapshot-query") {
-      return failed(readDenied(query.queryId, query.kind));
-    }
-    const snapshot = resolved.result.query.snapshot;
-    const payload = EngineeringReadMonitoringSnapshotSuccessV1Schema.safeParse({
-      kind: "monitoring-snapshot",
-      queryResultRef: query.payload.queryResultRef,
-      snapshot: {
-        monitoringSnapshotRef: snapshot.monitoringSnapshotRef,
-        monitoringSeriesRef: snapshot.monitoringSeriesRef,
-        cutoff: snapshot.cutoff,
-        recordedAt: snapshot.recordedAt,
-        window: snapshot.window,
-        availabilityPolicyRef: snapshot.availabilityPolicyRef,
-        availability: snapshot.availability,
-        coverageRatio: snapshot.coverageRatio,
-        availabilityReasons: snapshot.availabilityReasons,
-        alignedPoints: snapshot.alignedPoints.map((point) => ({
-          sampledAt: point.sampledAt,
-          value: point.value,
-          unit: point.unit,
-          status: point.status,
-          ...(point.reasonCode === undefined ? {} : { reasonCode: point.reasonCode }),
-        })),
-        features: {
-          shortTermSlope: mapFeature(snapshot.features.shortTermSlope),
-          acceleration: mapFeature(snapshot.features.acceleration),
-          dominantFrequency: mapFeature(snapshot.features.dominantFrequency),
-          anomalyScore: mapFeature(snapshot.features.anomalyScore),
-        },
-        monitoringBatchRefs: snapshot.monitoringBatchRefs.slice(0, 100),
-        evidenceReferences: snapshot.evidenceReferences.slice(0, 256),
-      },
+    const page = await reader.readSeriesObservations({
+      queryId: query.queryId,
+      projectId: query.projectId,
+      actorId: query.actorId,
+      requestedAt: query.requestedAt,
+      authorization: query.authorization,
+      monitoringSeriesRef: query.payload.monitoringSeriesRef,
+      ...(query.payload.before === undefined ? {} : { before: query.payload.before }),
     });
-    if (!payload.success) {
-      return failed(readDenied(query.queryId, query.kind));
-    }
-    return succeeded({ kind: "read-result", result: payload.data });
+    return succeeded(MonitoringSeriesObservationsPageV1Schema.parse(page));
   }
 }
-
-const mapFeature = (feature: {
-  readonly featureType: string;
-  readonly value?: number | undefined;
-  readonly unit?: string | undefined;
-  readonly status: string;
-  readonly reasonCode?: string | undefined;
-}) => ({
-  featureType: feature.featureType,
-  ...(feature.value === undefined ? {} : { value: feature.value }),
-  ...(feature.unit === undefined ? {} : { unit: feature.unit }),
-  status: feature.status,
-  ...(feature.reasonCode === undefined ? {} : { reasonCode: feature.reasonCode }),
-});
-
-const mapSegment = (segment: {
-  readonly spatialScopeRefs: readonly SpatialScopeRefV1[];
-  readonly sourceSegmentId: string;
-  readonly chapterId: string;
-  readonly segmentId: string;
-  readonly kind: string;
-  readonly locator: unknown;
-}): EngineeringReadSourceSegmentV1 => ({
-  spatialScopeRefs: [...segment.spatialScopeRefs],
-  sourceSegmentId: segment.sourceSegmentId,
-  chapterId: segment.chapterId,
-  segmentId: segment.segmentId,
-  kind: segment.kind as EngineeringReadSourceSegmentV1["kind"],
-  locator: segment.locator as EngineeringReadSourceSegmentV1["locator"],
-});
-
-const mapRegistryReadResult = (
-  result: Extract<EngineeringDataReadResolutionResultV1, { kind: "succeeded" }>["result"],
-) => {
-  if (result.kind === "source-segments") {
-    const parsed = EngineeringReadSegmentSetSuccessV1Schema.safeParse({
-      kind: "source-segments",
-      queryResultRef: result.queryResultRef,
-      segmentSet: {
-        sourceSegmentSetRef: result.segmentSet.sourceSegmentSetRef,
-        sourceVersionRef: result.segmentSet.sourceVersionRef,
-        sourceId: result.segmentSet.sourceId,
-        segments: result.segmentSet.segments.map(mapSegment),
-        recordedAt: result.segmentSet.recordedAt,
-      },
-      sourceAccessGrantRef: result.sourceAccessGrantRef,
-    });
-    return parsed.success ? parsed.data : undefined;
-  }
-  const parsed = EngineeringReadEvidenceSuccessV1Schema.safeParse({
-    kind: "evidence-access",
-    queryResultRef: result.queryResultRef,
-    purposeCode: result.purposeCode,
-    items: result.items.map((item) => ({
-      evidenceReference: item.evidenceReference,
-      sourceVersionRef: item.sourceVersionRef,
-      sourceSegmentSetRef: item.sourceSegmentSetRef,
-      sourceAccessGrantRef: item.sourceAccessGrantRef,
-      segment: mapSegment(item.segment),
-    })),
-  });
-  return parsed.success ? parsed.data : undefined;
-};
 
 const decodeCursor = (cursor: string | undefined): number | "invalid" => {
   if (cursor === undefined) return 0;

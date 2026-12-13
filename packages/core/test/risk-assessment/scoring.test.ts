@@ -353,7 +353,8 @@ describe("assessment scoring contracts", () => {
       ],
     });
     const validate = (evidenceIds: string[], judgedValue?: number) => {
-      const { unit: _unit, ...item } = modelCandidate().items[0]!;
+      const item = { ...modelCandidate().items[0]! };
+      delete item.unit;
       return validateAssessmentScoringCandidate(
         frozen,
         materializeAssessmentScoringCandidate(frozen, contextRef, agentTaskRef, {

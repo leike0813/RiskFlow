@@ -1431,8 +1431,7 @@ export const createDeploymentAssessmentV1 = (options) => {
   const registry = requiredMethod(options.registry, "registry", "register");
   const checkpointer = requiredMethod(options.checkpointer, "checkpointer", "getTuple");
   const basis = requiredMethod(options.basis, "basis", "readAssessmentBasisReleaseSet");
-  const review = requiredMethod(options.review, "review", "requestReview");
-  requiredMethod(review, "review", "verifyCalibrationSuggestionApproval");
+  const review = requiredMethod(options.review, "review", "verifyCalibrationSuggestionApproval");
   const workflowAdapter = required(options.workflowAdapter, "workflowAdapter");
   requiredMethod(
     workflowAdapter.entriesRead,
@@ -1464,11 +1463,10 @@ export const createDeploymentAssessmentV1 = (options) => {
     "taskAuthorization",
     "authorize",
   );
-  const reviewAuthorization = requiredMethod(
-    options.reviewAuthorization,
-    "reviewAuthorization",
-    "authorize",
-  );
+  const approval = requiredMethod(options.approval, "approval", "submit");
+  requiredMethod(approval, "approval", "decide");
+  requiredMethod(approval, "approval", "readSubmissionForRun");
+  requiredMethod(approval, "approval", "readDecisionForWaiting");
   const measureReleaseReader = requiredMethod(
     options.measureReleaseReader,
     "measureReleaseReader",
@@ -1587,7 +1585,8 @@ export const createDeploymentAssessmentV1 = (options) => {
     }),
     scoringPolicy: (projectId) => projects.get(projectId)?.policies["assessment-scoring"],
     scoringTasks: agentTasks,
-    scoringReview: review,
+    approval,
+    runStart: options.runStart,
     db,
     transactionUnit,
     access,
@@ -1671,35 +1670,33 @@ export const createDeploymentAssessmentV1 = (options) => {
         },
       });
     },
-    async requestReview({ run, candidateRef, contextRef }) {
-      const identity = `${run.runRef.reference.entityId}:assessment-scoring-review`;
+    async readAccepted({ run, approvalSubmissionRef, candidateRef, contextRef }) {
+      const proof = await options.approval.readDecisionForWaiting(
+        run.projectId,
+        approvalSubmissionRef,
+        run.runRef,
+      );
+      if (!proof) return;
+      const commandId = `${run.runRef.reference.entityId}:scoring:${approvalSubmissionRef.reference.entityId}`;
       const authorization = await authorizeDownstream({
         projectId: run.projectId,
         actorId: run.actorId,
-        branch: "review-audit.request-review",
-        invocationId: identity,
+        branch: "risk-assessment.submit-scoring",
+        invocationId: commandId,
         requestedSpatialScopeRefs: run.authorization.spatialScopeRefs,
       });
-      const requested = await review.requestReview({
-        kind: "request-review",
-        commandId: identity,
-        idempotencyKey: identity,
-        projectId: run.projectId,
-        actorId: run.actorId,
-        issuedAt: run.issuedAt,
-        authorization,
-        payload: {
-          reviewType: "assessment-scoring",
-          targetRef: candidateRef,
-          validationSnapshotRef: candidateRef,
-          evidenceSnapshotRef: contextRef,
-          waitingRunRef: run.runRef,
-          reviewPolicyRef: projects.get(run.projectId).policies["assessment-runtime"]
-            .reviewPolicyRef,
+      return riskAssessment.readAcceptedScoring(
+        {
+          projectId: run.projectId,
+          actorId: run.actorId,
+          commandId,
+          issuedAt: run.issuedAt,
+          authorization,
         },
-      });
-      if (requested.kind !== "succeeded") throw new TypeError("ASSESSMENT_SCORING_REVIEW_FAILED");
-      return requested.result.reviewTaskRef;
+        candidateRef,
+        contextRef,
+        proof,
+      );
     },
   };
 
@@ -1738,9 +1735,8 @@ export const createDeploymentAssessmentV1 = (options) => {
       resolveDeploymentPolicies.reader,
     ),
     agentTasks,
-    reviewAudit: review,
+    approval,
     taskAuthorization,
-    reviewAuthorization,
   });
   recommendationAdapterRef.current = recommendation;
 
@@ -1781,6 +1777,7 @@ export const createDeploymentAssessmentV1 = (options) => {
     artifactStore,
     agentResults: agentTasks,
     reviews: review,
+    approval,
     governance: { govern: (command) => governance.govern(command) },
     authorizeDownstream,
   });

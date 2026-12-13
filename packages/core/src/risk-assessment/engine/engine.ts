@@ -543,6 +543,9 @@ const collectIndicatorActualValues = (
                 historicalObservation: history.observation,
                 monitoringSnapshotRef: history.snapshotRef,
               }),
+          ...(accepted.approvalDecisionRef
+            ? { approvalDecisionRef: accepted.approvalDecisionRef }
+            : {}),
           ...(accepted.reviewDecisionRef === undefined
             ? {}
             : { reviewDecisionRef: accepted.reviewDecisionRef }),
@@ -967,6 +970,9 @@ const scoreAxis = (
               candidateRef: source.candidateRef,
               acceptedScoringRef: source.acceptedScoringRef,
               agentTaskId: source.agentTaskId,
+              ...(source.approvalDecisionRef
+                ? { approvalDecisionRef: source.approvalDecisionRef }
+                : {}),
               ...(source.reviewDecisionRef === undefined
                 ? {}
                 : { reviewDecisionRef: source.reviewDecisionRef }),

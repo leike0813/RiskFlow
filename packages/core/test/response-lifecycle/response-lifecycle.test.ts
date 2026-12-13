@@ -398,21 +398,32 @@ describe("C28 私有 Schema 与稳定引用", () => {
       issuedAt: "2029-12-31T22:00:00.000Z",
       authorization,
     };
-    expect(
-      ResponseAdoptionDecisionCommandV1Schema.safeParse({
-        schemaVersion: "1",
-        binding,
-        command: {
-          ...envelope,
-          kind: "adopt-recommendation",
-          payload: {
-            responseRecommendationRef: binding.responseRecommendationRef,
-            decision: "adopted",
-            reasonCode: "field-verified",
+    const adoptionCommand = ResponseAdoptionDecisionCommandV1Schema.safeParse({
+      schemaVersion: "1",
+      binding,
+      command: {
+        ...envelope,
+        payload: {
+          responseRecommendationRef: binding.responseRecommendationRef,
+          approvalSubmissionRef: {
+            kind: "approval-submission",
+            reference: { entityId: "approval-submission-1", versionId: "1" },
+            approvalPoint: "response-adoption",
+            targetRef: {
+              kind: "response-candidate",
+              reference: binding.responseRecommendationRef.reference,
+            },
           },
+          approvalDecisionRef: {
+            kind: "approval-decision",
+            reference: { entityId: "approval-decision-1", versionId: "1" },
+          },
+          decision: "adopted",
+          reasonCode: "field-verified",
         },
-      }).success,
-    ).toBe(true);
+      },
+    });
+    expect(adoptionCommand.success).toBe(true);
     expect(
       ResponseAdoptionDecisionCommandV1Schema.safeParse({
         schemaVersion: "1",

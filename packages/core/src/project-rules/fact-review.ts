@@ -40,8 +40,8 @@ export interface RuleFactReviewBundleV1 {
   readonly factSet?: RuleRuntimeFactSetV1;
   readonly partialResultRef?: ContentArtifactRefV1;
   readonly resultRef?: ContentArtifactRefV1;
-  readonly reviewTaskRef?: RuleRuntimeFactRevisionV1["reviewTaskRef"];
-  readonly reviewStatus?: "pending" | "decided" | "superseded";
+  readonly agentTaskRef?: RuleFactReviewTargetV1["agentTaskRef"];
+  readonly revisionRef?: ContentArtifactRefV1;
 }
 export interface RuleFactReviewSourcesV1 extends RuleRuntimeFactValidationPortsV1 {
   listSources(input: {
@@ -82,6 +82,10 @@ export const createRuleFactReviewServiceV1 = (ports: {
   load(
     context: RuleFactReviewContextV1,
     target: RuleFactReviewTargetV1,
+  ): Promise<RuleFactReviewBundleV1>;
+  loadCandidate(
+    context: RuleFactReviewContextV1,
+    candidateRef: ContentArtifactRefV1,
   ): Promise<RuleFactReviewBundleV1>;
   loadRevision(
     context: RuleFactReviewContextV1,
@@ -142,9 +146,7 @@ export const createRuleFactReviewServiceV1 = (ports: {
     if (query.revisionRef) {
       const revised = await ports.loadRevision(context, query.revisionRef);
       requireRuleFactReview(
-        query.target.kind === "review" &&
-          isDeepStrictEqual(revised.revision.reviewTaskRef, query.target.reviewTaskRef) &&
-          isDeepStrictEqual(revised.revision.originalCandidateRef, bundle.candidateRef) &&
+        isDeepStrictEqual(revised.revision.originalCandidateRef, bundle.candidateRef) &&
           isDeepStrictEqual(revised.revision.manifestRef, bundle.manifestRef),
         "RULE_FACT_REVISION_BINDING_MISMATCH",
       );
@@ -167,7 +169,6 @@ export const createRuleFactReviewServiceV1 = (ports: {
       ...(validationRef ? { validationRef } : {}),
       ...(bundle.partialResultRef ? { partialResultRef: bundle.partialResultRef } : {}),
       ...(bundle.resultRef ? { resultRef: bundle.resultRef } : {}),
-      ...(bundle.reviewTaskRef ? { reviewTaskRef: bundle.reviewTaskRef } : {}),
       ...(query.revisionRef ? { revisionRef: query.revisionRef } : {}),
       totalCount,
       ...(end < totalCount ? { nextOffset: end } : {}),
@@ -193,12 +194,7 @@ export const createRuleFactReviewServiceV1 = (ports: {
   async revise(context, input) {
     const command = RuleFactRevisionCommandV1Schema.parse(input);
     return ports.save(context, command, async () => {
-      const bundle = await ports.load(context, {
-        kind: "review",
-        reviewTaskRef: command.reviewTaskRef,
-      });
-      if (bundle.reviewStatus !== "pending")
-        throw new RuleFactReviewError("STALE_VERSION", "RULE_FACT_REVIEW_NOT_PENDING");
+      const bundle = await ports.loadCandidate(context, command.candidateRef);
       requireRuleFactReview(
         bundle.manifest.projectId === context.projectId &&
           bundle.candidate &&

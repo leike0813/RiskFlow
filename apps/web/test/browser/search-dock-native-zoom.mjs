@@ -217,7 +217,15 @@ const buildFacts = async (page, server) => {
   throw new Error("真实初评没有产出可读预警");
 };
 
-const runCombination = async ({ page, cdp, server, facts, windowSize, zoom, reviewTask }) => {
+const runCombination = async ({
+  page,
+  cdp,
+  server,
+  facts,
+  windowSize,
+  zoom,
+  approvalSubmission,
+}) => {
   const metrics = await page.evaluate(() => ({
     outer: [globalThis.outerWidth, globalThis.outerHeight],
     inner: [globalThis.innerWidth, globalThis.innerHeight],
@@ -295,8 +303,8 @@ const runCombination = async ({ page, cdp, server, facts, windowSize, zoom, revi
   await capture("todo");
 
   // ---- 精确复核：全屏覆盖层可打开并承载同一份精确正文。
-  const taskId = reviewTask.reference.entityId;
-  const versionId = reviewTask.reference.versionId;
+  const taskId = approvalSubmission.reference.entityId;
+  const versionId = approvalSubmission.reference.versionId;
   await page
     .locator(`[data-todo-item-ref="${taskId}"]`)
     .getByRole("link", { name: "详情" })
@@ -304,7 +312,7 @@ const runCombination = async ({ page, cdp, server, facts, windowSize, zoom, revi
   await expect(page.locator("[data-review-overlay]")).toBeVisible({ timeout: 60_000 });
   await expect(page.locator("[data-review-detail]")).toHaveAttribute(
     "data-review-status",
-    "pending",
+    "submitted",
     { timeout: 60_000 },
   );
   await capture("review-overlay");
@@ -339,7 +347,7 @@ const runCombination = async ({ page, cdp, server, facts, windowSize, zoom, revi
   await capture("review-cancelled");
   await queueDecision.click();
   const submitted = page.waitForResponse((response) =>
-    response.url().includes("/commands/review-audit.decide-review"),
+    response.url().includes("/commands/risk-identification.approve-acceptance"),
   );
   await page
     .getByRole("dialog", { name: "确认命令" })
@@ -408,8 +416,8 @@ export const runNativeZoomEvidence = async () => {
     await login(page, server);
     const facts = { warning: await buildFacts(page, server) };
     // 每个组合用一条不同的待决复核任务确认：确认是真实写命令，不能在同一任务上重放。
-    const reviewTasks = server.searchDock.pagedReviewTasks.slice(1, 7);
-    expect(reviewTasks.length).toBe(6);
+    const approvalSubmissions = server.searchDock.pagedApprovalSubmissions.slice(1, 7);
+    expect(approvalSubmissions.length).toBe(6);
     let reviewIndex = 0;
     for (const windowSize of WINDOWS) {
       for (const zoom of ZOOMS) {
@@ -424,7 +432,7 @@ export const runNativeZoomEvidence = async () => {
             facts,
             windowSize,
             zoom,
-            reviewTask: reviewTasks[reviewIndex],
+            approvalSubmission: approvalSubmissions[reviewIndex],
           }),
         );
         reviewIndex += 1;

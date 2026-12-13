@@ -22,7 +22,8 @@ import {
   type EvidenceReference,
 } from "@riskflow/contracts/common";
 import {
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
+  ApprovalDecisionRefV1Schema,
   ModuleErrorV1Schema,
   ReviewDecisionRefV1Schema,
   RouteDecisionRefV1Schema,
@@ -63,6 +64,7 @@ interface StandardizedRiskRecordScopeRow {
   identification_run_ref: JsonValue;
   route_decision_ref: JsonValue | null;
   review_decision_ref: JsonValue | null;
+  approval_decision_ref: JsonValue | null;
   spatial_scope_refs: JsonValue | null;
   source_version_refs: JsonValue | null;
   evidence_references: JsonValue | null;
@@ -90,7 +92,7 @@ const failure = (
         code,
         category: "authorization",
         retryable: false,
-        requiredActions: [...MODULE_BRANCH_ACTION_V1[READ_BRANCH_V1]],
+        requiredActions: [...requiredActionsForBranchV1(READ_BRANCH_V1)],
         authorizationPolicyRef: ACCESS_POLICY_REF_V1,
       });
     case "UNSUPPORTED_CONTRACT":
@@ -283,7 +285,9 @@ export const createPostgresStandardizedRiskInputFactsReader = (
         (row.route_decision_ref !== null &&
           RouteDecisionRefV1Schema.safeParse(row.route_decision_ref).success) ||
         (row.review_decision_ref !== null &&
-          ReviewDecisionRefV1Schema.safeParse(row.review_decision_ref).success);
+          ReviewDecisionRefV1Schema.safeParse(row.review_decision_ref).success) ||
+        (row.approval_decision_ref !== null &&
+          ApprovalDecisionRefV1Schema.safeParse(row.approval_decision_ref).success);
       if (!accepted) {
         return { kind: "failed", error: denied(causalRunId, occurredAt) };
       }

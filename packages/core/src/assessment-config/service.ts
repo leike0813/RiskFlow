@@ -9,7 +9,7 @@ import {
   type ContractReferenceV1,
   type ModuleErrorV1,
   type ProjectRevisionRefV1,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
 } from "@riskflow/contracts/ports";
 import type { DomainEventV1 } from "@riskflow/contracts/events";
 
@@ -320,8 +320,9 @@ export interface AssessmentConfigurationResolverPortsV1 {
   ): Promise<void>;
 }
 
-const REQUIRED_RESOLUTION_ACTIONS_V1 =
-  MODULE_BRANCH_ACTION_V1["knowledge-modeling.assessment-basis"];
+const REQUIRED_RESOLUTION_ACTIONS_V1 = requiredActionsForBranchV1(
+  "knowledge-modeling.assessment-basis",
+);
 
 const sameVersionReference = (
   left: { entityId: string; versionId: string },

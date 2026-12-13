@@ -19,7 +19,11 @@
 import { clearTimeout, setTimeout } from "node:timers";
 import { createRegisteredResourceAuthorizerV1 } from "../../../packages/adapters/dist/auth/index.js";
 import { createRuleFactReviewAdapterV1 } from "../../../packages/adapters/dist/project-rules/index.js";
-import { createPostgresEngineeringDataCatalogAdapter } from "../../../packages/adapters/dist/engineering-data/catalog/index.js";
+import {
+  createEngineeringResultReader,
+  createPostgresEngineeringDataCatalogAdapter,
+} from "../../../packages/adapters/dist/engineering-data/catalog/index.js";
+import { createSeriesObservationsReader } from "../../../packages/adapters/dist/engineering-data/monitoring/index.js";
 import { createPostgresEngineeringWorkspaceAdapter } from "../../../packages/adapters/dist/engineering-data/workspace/index.js";
 import { createPostgresKnowledgeGovernanceReadAdapter } from "../../../packages/adapters/dist/knowledge-governance/index.js";
 import { createPostgresKnowledgeRetrievalReadAdapter } from "../../../packages/adapters/dist/identification/context/index.js";
@@ -34,10 +38,7 @@ import {
 import { createPostgresQualityProjectionAdapter } from "../../../packages/adapters/dist/quality/index.js";
 import { ReportExportPolicyV1Schema } from "../../../packages/core/dist/workflow/index.js";
 import { createRiskDashboardReadService } from "../../../packages/core/dist/risk-dashboard/index.js";
-import {
-  createReviewTodoReadService,
-  createSearchReadService,
-} from "../../../packages/core/dist/search-dock/index.js";
+import { createSearchReadService } from "../../../packages/core/dist/search-dock/index.js";
 import {
   SYSTEM_OPERATIONS_REASON_CODES_V1,
   SYSTEM_OPERATIONS_COMPONENT_IDS_V1,
@@ -62,15 +63,15 @@ export const REQUIRED_API_PORT_METHODS_V1 = Object.freeze({
   knowledgeGovernanceRead: ["read"],
   knowledgeRetrievalRead: ["read"],
   riskIdentification: ["plan", "analyze", "finalize"],
+  identificationSupplement: ["supplement"],
   riskIdentificationRead: ["read"],
-  riskAssessment: ["prepare", "evaluate"],
+  riskAssessment: ["start", "scoring"],
   riskAssessmentRead: ["read"],
   warningResponse: ["open", "recommend", "record"],
   warningResponseRead: ["read"],
   humanDecisionFeedback: ["record"],
   calibrationGovernance: ["createGovernanceDraft", "recordReviewOutcome"],
-  reviewAudit: ["requestReview", "decideReview", "trace"],
-  reviewQueueRead: ["read"],
+  reviewAudit: ["trace"],
   reviewAuditRead: ["read"],
   agentTask: [
     "startTask",
@@ -81,8 +82,7 @@ export const REQUIRED_API_PORT_METHODS_V1 = Object.freeze({
     "readTodoAssociation",
   ],
   agentTaskRead: ["read"],
-  workflow: ["startRun", "resumeRun", "cancelRun"],
-  projection: ["query", "subscribe", "export"],
+  projection: ["query", "export"],
   runEventSubscription: ["subscribeWithSourceAuthorization"],
   projectionResultRead: ["readPage"],
   projectionReportRead: ["read"],
@@ -96,7 +96,6 @@ export const REQUIRED_API_PORT_METHODS_V1 = Object.freeze({
   // CH-9：搜索与待办公共读面由五个搜索来源与四个待办来源的所属窄读组合而成，
   // 缺任一来源即拒绝装配，不补空来源冒充「无事项」。
   searchRead: ["read"],
-  reviewTodoRead: ["read"],
   // CH-4 工程工作区：修订与精确读来自真实工作区适配器，缺真实实例即拒绝装配。
   engineeringWorkspace: ["revise", "read"],
   // CH-4 工程访问维护：经理作用域目录与四类动作来自 C06 真实实现。
@@ -144,13 +143,13 @@ export const REQUIRED_API_PROVIDERS_V1 = Object.freeze({
   knowledgeModeling: ["govern", "resolve", "retrieve"],
   applicableRuleSetAssembly: ["assemble"],
   riskIdentification: ["plan", "analyze", "finalize"],
+  identificationSupplement: ["supplement"],
   // CH-3：三个所属窄读方法是仪表盘来源的实现本体，缺任一即拒绝装配。
   riskIdentificationRead: ["read", "readDashboard", "search"],
-  riskAssessment: ["prepare", "evaluate"],
+  riskAssessment: ["start", "scoring"],
   riskAssessmentRead: ["read", "readDashboard", "search"],
-  workflow: ["startRun", "resumeRun", "cancelRun"],
   humanDecisionFeedback: ["record"],
-  reviewAudit: ["requestReview", "decideReview", "trace"],
+  reviewAudit: ["trace"],
   agentTask: [
     "startTask",
     "resumeTask",
@@ -194,7 +193,7 @@ export const REQUIRED_API_PROVIDERS_V1 = Object.freeze({
     "readResultExclusions",
   ],
   riskRecordTrace: ["readBatch"],
-  runEvents: ["subscribe", "subscribeWithSourceAuthorization"],
+  runEvents: ["subscribeWithSourceAuthorization"],
   projectPolicies: ["resolveProject"],
   systemOperations: ["probe", "readModelVersions"],
   // C32 检索结果再读取的两条既有窄读：关系上下文结果与正式混合结果读取。
@@ -291,6 +290,16 @@ export const createDeploymentApiReadProvidersV1 = (options) => {
     authorizeResource: createRegisteredResourceAuthorizerV1(options.access),
     riskRecordTrace: options.riskRecordTrace,
     projectRuleBases: options.projectRuleBases,
+    // 工程数据已登记查询的结果读取：登记仍由工程数据侧拥有方写入，取结果统一由投影结果读取承载。
+    engineeringResults: createEngineeringResultReader({
+      access: options.access,
+      resolvers: {
+        resolveReadQuery: options.contextSource.resolveReadQuery.bind(options.contextSource),
+        resolveSnapshotQuery: options.monitoringStore.resolveSnapshotQuery.bind(
+          options.monitoringStore,
+        ),
+      },
+    }),
   };
   const projectionRead = createPostgresWorkflowProjection(projectionStores);
   const reportExport = createPostgresReportExport({
@@ -306,10 +315,6 @@ export const createDeploymentApiReadProvidersV1 = (options) => {
   const projection = createPostgresWorkflowProjection({
     ...projectionStores,
     reportExport,
-  });
-  const projectionPort = Object.freeze({
-    ...projection.queryProjection,
-    subscribe: (request) => options.runEvents.subscribe(request),
   });
   const qualityProjection = createPostgresQualityProjectionAdapter({ db: options.db });
 
@@ -389,7 +394,7 @@ export const createDeploymentApiReadProvidersV1 = (options) => {
   });
 
   return Object.freeze({
-    projection: projectionPort,
+    projection: projection.queryProjection,
     projectionResultRead: projection.resultRead,
     projectionReportRead: reportExport.reportRead,
     qualityProjectionQuery: qualityProjection,
@@ -413,13 +418,11 @@ export const createDeploymentApiPortsV1 = (options) => {
     db: options.db,
     access: options.access,
     artifactStore: options.artifactStore,
-    // catalog 的两条原解析器：来源读取走 context-source registry，监测快照走 monitoring store。
-    resolvers: {
-      resolveReadQuery: options.contextSource.resolveReadQuery.bind(options.contextSource),
-      resolveSnapshotQuery: options.monitoringStore.resolveSnapshotQuery.bind(
-        options.monitoringStore,
-      ),
-    },
+    // 测点查看的观测取数、序列级授权与脱敏由监测模块拥有，目录只分派。
+    seriesObservations: createSeriesObservationsReader({
+      access: options.access,
+      monitoring: options.monitoringStore,
+    }),
   });
   const knowledgeGovernanceRead = createPostgresKnowledgeGovernanceReadAdapter({
     db: options.db,
@@ -459,11 +462,18 @@ export const createDeploymentApiPortsV1 = (options) => {
       documents: engineeringDataCatalog,
       monitoring: engineeringDataCatalog,
     },
+    // 待办四来源各自注入所属窄读：复核取决定队列的待决提交，其余取预警与 Agent 任务。
+    todoSources: {
+      reviews: reviewAuditRead,
+      warnings: options.warningLifecycle,
+      commands: options.agentTask,
+      recommendations: options.warningLifecycle,
+    },
     authorizeBusinessAction: (input) => options.access.authorizeBusinessAction(input),
     ...(options.now === undefined ? {} : { now: options.now }),
   });
-  // CH-9：搜索与待办只组合所属来源的窄读方法，不在此处另写聚合规则或 SQL。
-  const searchDockOptions = {
+  // CH-9：搜索只组合所属来源的窄读方法，不在此处另写聚合规则或 SQL。
+  const searchRead = createSearchReadService({
     searchSources: {
       riskRecords: options.riskIdentificationRead,
       sourceVersions: engineeringDataCatalog,
@@ -471,19 +481,9 @@ export const createDeploymentApiPortsV1 = (options) => {
       reviewTasks: reviewQueueRead,
       assessmentRecords: options.riskAssessmentRead,
     },
-    todoSources: {
-      reviews: reviewQueueRead,
-      warnings: options.warningLifecycle,
-      commands: options.agentTask,
-      // 建议待办由处置域读面组合：C27 候选页经 C26 接缝折算为待办来源结果。
-      recommendations: options.warningLifecycle,
-    },
-    reviewAssociations: { runs: options.riskIdentificationRead, tasks: options.agentTask },
     authorizeBusinessAction: (input) => options.access.authorizeBusinessAction(input),
     ...(options.now === undefined ? {} : { now: options.now }),
-  };
-  const searchRead = createSearchReadService(searchDockOptions);
-  const reviewTodoRead = createReviewTodoReadService(searchDockOptions);
+  });
 
   const ports = {
     ...(options.ruleFactSources === undefined
@@ -494,29 +494,8 @@ export const createDeploymentApiPortsV1 = (options) => {
             artifacts: options.artifactStore,
             transactions: options.transactionUnit,
             access: options.access,
-            reviews: reviewAuditRead,
             tasks: options.agentTask,
             sources: options.ruleFactSources,
-            assertPendingReview: (transaction, input) =>
-              options.reviewAudit.assertPendingRuleFactRevision(transaction, input),
-            async authorizeReviewRead(context) {
-              const decision = await options.access.authorizeBusinessAction({
-                actorId: context.actorId,
-                projectId: context.projectId,
-                invocationId: `${context.requestId}:review-read`,
-                branch: "review-audit.read",
-                actions: ["read-audit-and-trace"],
-                requestedSpatialScopeRefs: context.authorization.spatialScopeRefs,
-                requestedSourceVersionRefs: [],
-                requestedSourceAccessGrantRefs: context.authorization.sourceAccessGrantRefs,
-              });
-              if (decision.redacted) throw new TypeError("RULE_FACT_REVIEW_ACCESS_DENIED");
-              return {
-                ...context,
-                requestId: `${context.requestId}:review-read`,
-                authorization: decision.context,
-              };
-            },
           }),
         }),
     ...(options.sourceProcessing === undefined
@@ -529,6 +508,7 @@ export const createDeploymentApiPortsV1 = (options) => {
     // engineeringData 端口就是同一真实 context-source registry 的原端口。
     engineeringData: options.contextSource,
     engineeringDataCatalog,
+    systemKnowledgeGovernance: options.systemKnowledgeGovernance,
     knowledgeModeling: {
       govern: (command) => options.knowledgeModeling.govern(command),
       resolve: (command) => options.knowledgeModeling.resolve(command),
@@ -541,6 +521,7 @@ export const createDeploymentApiPortsV1 = (options) => {
     knowledgeGovernanceRead,
     knowledgeRetrievalRead,
     riskIdentification: options.riskIdentification,
+    identificationSupplement: options.identificationSupplement,
     riskIdentificationRead: options.riskIdentificationRead,
     riskAssessment: options.riskAssessment,
     riskAssessmentRead: options.riskAssessmentRead,
@@ -549,37 +530,9 @@ export const createDeploymentApiPortsV1 = (options) => {
     humanDecisionFeedback: options.humanDecisionFeedback,
     calibrationGovernance: options.calibration,
     reviewAudit: options.reviewAudit,
-    reviewQueueRead,
-    reviewAuditRead:
-      options.reviewDecisionAvailability === undefined
-        ? reviewAuditRead
-        : {
-            async read(query) {
-              const result = await reviewAuditRead.read(query);
-              if (
-                result.kind !== "succeeded" ||
-                result.result.kind !== "task-detail" ||
-                result.result.status !== "pending"
-              )
-                return result;
-              const allowed = await options.reviewDecisionAvailability(query);
-              return {
-                ...result,
-                result: {
-                  ...result.result,
-                  actions: [
-                    {
-                      branch: "review-audit.decide-review",
-                      availability: allowed ? "allowed" : "denied",
-                    },
-                  ],
-                },
-              };
-            },
-          },
+    reviewAuditRead,
     agentTask: options.agentTask,
     agentTaskRead: options.agentTaskRead,
-    workflow: options.workflow,
     runEventSubscription: options.runEvents,
     ...createDeploymentApiReadProvidersV1(options),
     systemAdministration: options.access.systemAdministration,
@@ -591,9 +544,8 @@ export const createDeploymentApiPortsV1 = (options) => {
     projectAccessPresentation: options.access.projectAccessPresentation,
     // CH-3：仪表盘公共读面。
     riskDashboardRead,
-    // CH-9：搜索与待办公共读面；五个搜索来源与四个待办来源各自按当前分支判权。
+    // CH-9：搜索公共读面；五个搜索来源各自按当前分支判权。
     searchRead,
-    reviewTodoRead,
     // CH-4：工程工作区只组合所属领域的真实窄读，不在此处另造接入关系。
     engineeringWorkspace: createPostgresEngineeringWorkspaceAdapter({
       access: options.access,

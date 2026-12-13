@@ -17,15 +17,19 @@ import {
 } from "@riskflow/core/response-lifecycle";
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
+  ModuleErrorV1Schema,
   WarningResponseRecordCommandV1Schema,
   type ActualAssessmentProofPortV1,
+  type ApprovalDecisionRefV1,
+  type ApprovalSubmissionRefV1,
   type AuthorizationContextV2,
   type EffectForecastRefV1,
   type HumanDecisionFeedbackCommandV1,
   type HumanDecisionFeedbackPortV1,
   type ModuleBranchV1,
   type ModuleErrorV1,
+  type RecommendationCandidateRefV1,
   type ResponseRecommendationRefV1,
   type ResponseWorkflowBindingProofPortV1,
   type RiskAssessmentRecordRefV1,
@@ -38,6 +42,7 @@ import {
   type WorkflowRunCompletionProofPortV1,
   type WorkflowRunRefV1,
 } from "@riskflow/contracts/ports";
+import type { ApprovalDecisionWritePortV1 } from "../review-audit/approval.js";
 
 import {
   failHumanDecisionFeedback,
@@ -65,6 +70,27 @@ export interface HumanDecisionFeedbackAuthorizationRequestV1 {
 export type HumanDecisionFeedbackDownstreamAuthorizerV1 = (
   request: HumanDecisionFeedbackAuthorizationRequestV1,
 ) => Promise<AuthorizationContextV2>;
+
+/** 处置审批目标到正式建议的唯一窄读：工程与候选精确版本均匹配时最多返回一项。 */
+export interface ResponseRecommendationForCandidateReaderV1 {
+  readFormalRecommendationForCandidate(input: {
+    readonly projectId: string;
+    readonly actorId: string;
+    readonly requestedAt: string;
+    readonly invocationId: string;
+    readonly branch: ModuleBranchV1;
+    readonly authorization: AuthorizationContextV2;
+    readonly recommendationCandidateRef: RecommendationCandidateRefV1;
+  }): Promise<
+    | {
+        readonly kind: "succeeded";
+        readonly responseRecommendationRef: ResponseRecommendationRefV1;
+      }
+    | { readonly kind: "absent" }
+    | { readonly kind: "ambiguous" }
+    | { readonly kind: "failed"; readonly error: { readonly code: string } }
+  >;
+}
 
 /** C41 自有决定占位与终局化：唯一索引由实现方保证，异载荷与并发冲突在此收口（design D3）。 */
 export interface HumanResponseDecisionStoreV1 {
@@ -131,6 +157,10 @@ export interface HumanFeedbackSnapshotStoreV1 {
 export interface HumanDecisionFeedbackServicePortsV1 {
   readonly access: HumanDecisionFeedbackAccessV1;
   readonly authorizeDownstream: HumanDecisionFeedbackDownstreamAuthorizerV1;
+  /** 处置采纳与关闭审批点的决定写入端口。 */
+  readonly approval: ApprovalDecisionWritePortV1;
+  /** 按审批提交冻结的候选精确版本反查唯一正式建议。 */
+  readonly recommendationForCandidate: ResponseRecommendationForCandidateReaderV1;
   readonly decisions: HumanResponseDecisionStoreV1;
   readonly feedbackSnapshots: HumanFeedbackSnapshotStoreV1;
   /** C30 公共写入口：只用于创建等待中的真实运行与按人工决定恢复。 */
@@ -169,6 +199,7 @@ export interface HumanDecisionFeedbackServiceOptionsV1 {
 }
 
 const ADOPTION_BRANCH_V1 = "warning-response.adopt-recommendation" as const;
+const RETURN_RECOMMENDATION_BRANCH_V1 = "warning-response.return-recommendation" as const;
 const EXECUTION_BRANCH_V1 = "warning-response.record-execution" as const;
 const FEEDBACK_BRANCH_V1 = "warning-response.record-feedback" as const;
 const ASSESSMENT_READ_BRANCH_V1 = "risk-assessment.read-input-snapshot" as const;
@@ -176,6 +207,10 @@ const ASSESSMENT_READ_BRANCH_V1 = "risk-assessment.read-input-snapshot" as const
 type AdoptRecommendationCommandV1 = Extract<
   WarningResponseRecordCommandV1,
   { readonly kind: "adopt-recommendation" }
+>;
+type RecommendationApprovalCommandV1 = Extract<
+  WarningResponseRecordCommandV1,
+  { readonly kind: "adopt-recommendation" | "return-recommendation" }
 >;
 type RecordExecutionCommandV1 = Extract<
   WarningResponseRecordCommandV1,
@@ -198,6 +233,9 @@ const sameRef = (left: RefLikeV1, right: RefLikeV1): boolean =>
 export const decisionRefFor = (input: {
   readonly projectId: string;
   readonly responseRecommendationRef: ResponseRecommendationRefV1;
+  readonly recommendationCandidateRef: RecommendationCandidateRefV1;
+  readonly approvalSubmissionRef: ApprovalSubmissionRefV1;
+  readonly approvalDecisionRef: ApprovalDecisionRefV1;
   readonly commandId: string;
   readonly idempotencyKey: string;
   readonly decision: "adopted" | "declined";
@@ -210,6 +248,9 @@ export const decisionRefFor = (input: {
     versionId: sha256CanonicalJson({
       projectId: input.projectId,
       responseRecommendationRef: input.responseRecommendationRef,
+      recommendationCandidateRef: input.recommendationCandidateRef,
+      approvalSubmissionRef: input.approvalSubmissionRef,
+      approvalDecisionRef: input.approvalDecisionRef,
       commandId: input.commandId,
       idempotencyKey: input.idempotencyKey,
       decision: input.decision,
@@ -290,12 +331,15 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
       if (!parsed.success) {
         failHumanDecisionFeedback(
           "human-decision-feedback-command-unsupported",
-          "terminal",
+          "unsupported-contract",
           parsed.error,
         );
       }
-      if (parsed.data.kind === "adopt-recommendation") {
-        return await this.#adoptRecommendation(parsed.data);
+      if (
+        parsed.data.kind === "adopt-recommendation" ||
+        parsed.data.kind === "return-recommendation"
+      ) {
+        return await this.#applyRecommendationApproval(parsed.data);
       }
       if (parsed.data.kind === "record-execution") {
         return await this.#recordExecution(parsed.data);
@@ -303,7 +347,10 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
       if (parsed.data.kind === "record-feedback") {
         return await this.#recordFeedback(parsed.data);
       }
-      failHumanDecisionFeedback("human-decision-feedback-command-unsupported", "terminal");
+      failHumanDecisionFeedback(
+        "human-decision-feedback-command-unsupported",
+        "unsupported-contract",
+      );
     } catch (error: unknown) {
       return {
         kind: "failed",
@@ -323,7 +370,7 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
     },
     branch: ModuleBranchV1,
   ): Promise<AuthorizationContextV2> {
-    const actions = MODULE_BRANCH_ACTION_V1[branch];
+    const actions = requiredActionsForBranchV1(branch);
     if (
       command.projectId !== command.authorization.projectId ||
       command.actorId !== command.authorization.actorId ||
@@ -370,7 +417,7 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
       failHumanDecisionFeedback("human-decision-feedback-authorization-required", "authorization");
     }
     const context = await this.#ports.authorizeDownstream(input);
-    const actions = MODULE_BRANCH_ACTION_V1[input.branch];
+    const actions = requiredActionsForBranchV1(input.branch);
     const requestedScopeIds = new Set(
       input.requestedSpatialScopeRefs.map((scope) => scope.reference.entityId),
     );
@@ -388,21 +435,114 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
 
   // ------------------------------------------------------------------ 决定
 
-  /** 采纳/拒绝：先按授权读取建议链，再按 D1/D3 决定是否创建等待中的真实预测运行。 */
-  async #adoptRecommendation(
-    command: AdoptRecommendationCommandV1,
+  /**
+   * 处置审批：先以 C07 审批决定冻结批准或拒绝，再解析唯一正式建议并推进 C41。
+   * `return-upstream` 只保留退回语义，不写 C41 终局。
+   */
+  async #applyRecommendationApproval(
+    command: RecommendationApprovalCommandV1,
   ): Promise<WarningResponseRecordResultV1> {
-    const verified = await this.#verify(command, ADOPTION_BRANCH_V1);
-    const recommendationRef = command.payload.responseRecommendationRef;
+    const branch =
+      command.kind === "adopt-recommendation"
+        ? ADOPTION_BRANCH_V1
+        : RETURN_RECOMMENDATION_BRANCH_V1;
+    const verified = await this.#verify(command, branch);
+    const submissionTarget = command.payload.approvalSubmissionRef.targetRef;
+    if (
+      submissionTarget.kind !== command.payload.targetRef.kind ||
+      !sameRef(submissionTarget, command.payload.targetRef)
+    ) {
+      return {
+        kind: "failed",
+        error: ModuleErrorV1Schema.parse({
+          stageCode: "human-decision-feedback.approval-target-version-mismatch",
+          occurredAt: this.#nowIso(),
+          causalRunId: command.commandId,
+          code: "STALE_VERSION",
+          category: "concurrency",
+          retryable: false,
+          targetRef: command.payload.targetRef,
+        }),
+      };
+    }
+    if (
+      command.kind === "adopt-recommendation" &&
+      command.payload.decision.kind === "submit-revised-candidate" &&
+      (command.payload.targetRef.kind !== "recommendation-candidate" ||
+        !sameRef(command.payload.decision.revisedCandidateRef, command.payload.targetRef))
+    ) {
+      failHumanDecisionFeedback(
+        "human-decision-feedback-recommendation-unresolved",
+        "business-blocked",
+      );
+    }
+    const approval = await this.#ports.approval.decide({
+      projectId: command.projectId,
+      commandId: command.commandId,
+      idempotencyKey: command.idempotencyKey,
+      actorId: command.actorId,
+      issuedAt: command.issuedAt,
+      authorizationContextRef: verified.authorizationContextRef,
+      ...(command.unit === undefined ? {} : { unit: command.unit }),
+      approvalSubmissionRef: command.payload.approvalSubmissionRef,
+      targetRef: command.payload.targetRef,
+      decision: command.payload.decision,
+      ...(command.payload.reason === undefined ? {} : { reason: command.payload.reason }),
+    });
+    if (approval.kind === "failed") return approval;
+    const approvalDecisionRef = approval.value.decision.approvalDecisionRef;
+    if (command.payload.decision.kind === "return-upstream") {
+      return {
+        kind: "succeeded",
+        result: {
+          kind: "decided",
+          approvalSubmissionRef: approval.value.submission.approvalSubmissionRef,
+          approvalDecisionRef,
+        },
+      };
+    }
+    if (command.payload.targetRef.kind !== "recommendation-candidate") {
+      failHumanDecisionFeedback("human-decision-feedback-recommendation-unresolved");
+    }
+    const resolved = await this.#ports.recommendationForCandidate
+      .readFormalRecommendationForCandidate({
+        projectId: command.projectId,
+        actorId: command.actorId,
+        requestedAt: command.issuedAt,
+        invocationId: command.commandId,
+        branch,
+        authorization: verified,
+        recommendationCandidateRef: command.payload.targetRef,
+      })
+      .catch((error: unknown): never =>
+        failHumanDecisionFeedback(
+          "human-decision-feedback-recommendation-unresolved",
+          "business-blocked",
+          error,
+        ),
+      );
+    if (resolved.kind !== "succeeded") {
+      failHumanDecisionFeedback("human-decision-feedback-recommendation-unresolved");
+    }
+    const recommendationRef = resolved.responseRecommendationRef;
     const context = await this.#readRecommendation(command, verified, recommendationRef);
+    const declined = command.payload.decision.kind === "reject";
+    const preActionMonitoringSnapshotRef =
+      command.kind === "adopt-recommendation"
+        ? command.payload.preActionMonitoringSnapshotRef
+        : undefined;
+    const reasonCode = declined ? "approval-decision-rejected" : "approval-decision-approved";
     const decisionRef = decisionRefFor({
       projectId: command.projectId,
       responseRecommendationRef: recommendationRef,
+      recommendationCandidateRef: command.payload.targetRef,
+      approvalSubmissionRef: command.payload.approvalSubmissionRef,
+      approvalDecisionRef,
       commandId: command.commandId,
       idempotencyKey: command.idempotencyKey,
-      decision: command.payload.decision,
-      reasonCode: command.payload.reasonCode,
-      preActionMonitoringSnapshotRef: command.payload.preActionMonitoringSnapshotRef,
+      decision: declined ? "declined" : "adopted",
+      reasonCode,
+      preActionMonitoringSnapshotRef,
     });
     const commandDigest = sha256CanonicalJson({
       projectId: command.projectId,
@@ -411,9 +551,12 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
       idempotencyKey: command.idempotencyKey,
       actorId: verified.actorId,
       responseRecommendationRef: recommendationRef,
-      decision: command.payload.decision,
-      reasonCode: command.payload.reasonCode,
-      preActionMonitoringSnapshotRef: command.payload.preActionMonitoringSnapshotRef ?? null,
+      recommendationCandidateRef: command.payload.targetRef,
+      approvalSubmissionRef: command.payload.approvalSubmissionRef,
+      approvalDecisionRef,
+      decision: declined ? "declined" : "adopted",
+      reasonCode,
+      preActionMonitoringSnapshotRef: preActionMonitoringSnapshotRef ?? null,
     });
     const existing = await this.#ports.decisions.readDecision({
       projectId: command.projectId,
@@ -435,17 +578,24 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
         };
       }
       if (existing.state === "adopted") {
-        return await this.#settledOrResume(command, context, existing);
+        return await this.#settledOrResume(
+          command as AdoptRecommendationCommandV1,
+          context,
+          existing,
+        );
       }
       // 进行中的采纳（同身份被中断）：按原身份继续推进，不重复终局化（design D2）。
       return await this.#continueAdoption(
-        command,
+        command as AdoptRecommendationCommandV1,
         context,
         existing,
-        await this.#selectPreActionSnapshot({ command, context }),
+        await this.#selectPreActionSnapshot({
+          command: command as AdoptRecommendationCommandV1,
+          context,
+        }),
       );
     }
-    if (command.payload.decision === "declined") {
+    if (declined) {
       const declined = await this.#ports.decisions.declineDecision({
         authorization: verified,
         decision: {
@@ -453,9 +603,11 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
           projectId: command.projectId,
           decisionRef,
           responseRecommendationRef: recommendationRef,
+          approvalSubmissionRef: command.payload.approvalSubmissionRef,
+          approvalDecisionRef,
           spatialScopeRef: context.spatialScopeRef,
           state: "declined",
-          reasonCode: command.payload.reasonCode,
+          reasonCode,
           decidedBy: verified.actorId,
           decidedAt: command.issuedAt,
           commandId: command.commandId,
@@ -473,7 +625,11 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
       };
     }
     // 顺序固定：先证明该建议冻结评估输入中的执行前监测快照，再按原键占用 pending 决定。
-    const preActionSnapshotRef = await this.#selectPreActionSnapshot({ command, context });
+    const adoptCommand = command as AdoptRecommendationCommandV1;
+    const preActionSnapshotRef = await this.#selectPreActionSnapshot({
+      command: adoptCommand,
+      context,
+    });
     const reservation = await this.#ports.decisions.reserveAdoption({
       authorization: verified,
       decision: {
@@ -481,9 +637,11 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
         projectId: command.projectId,
         decisionRef,
         responseRecommendationRef: recommendationRef,
+        approvalSubmissionRef: command.payload.approvalSubmissionRef,
+        approvalDecisionRef,
         spatialScopeRef: context.spatialScopeRef,
         state: "pending-adoption",
-        reasonCode: command.payload.reasonCode,
+        reasonCode,
         decidedBy: verified.actorId,
         decidedAt: command.issuedAt,
         commandId: command.commandId,
@@ -500,7 +658,7 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
       failHumanDecisionFeedback("human-decision-feedback-decision-conflict", "business-blocked");
     }
     return await this.#continueAdoption(
-      command,
+      adoptCommand,
       context,
       reservation.decision,
       preActionSnapshotRef,
@@ -554,7 +712,17 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
         authorization,
       });
     }
-    return { kind: "succeeded", result: { kind: "adoption", routeDecisionRef, forecastRunRef } };
+    return {
+      kind: "succeeded",
+      result: {
+        kind: "adoption",
+        routeDecisionRef,
+        forecastRunRef,
+        ...(decision.approvalDecisionRef === undefined
+          ? {}
+          : { approvalDecisionRef: decision.approvalDecisionRef }),
+      },
+    };
   }
 
   /** 采纳主体流程：等待中的真实运行 → C30 精确绑定证明 → C28 决定 → C41 终局 → 恢复。 */
@@ -566,7 +734,7 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
       readonly reference: VersionReference;
     },
   ): Promise<WarningResponseRecordResultV1> {
-    const recommendationRef = command.payload.responseRecommendationRef;
+    const recommendationRef = decision.responseRecommendationRef;
     const started = await this.#startForecastRun({
       command,
       context,
@@ -606,10 +774,34 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
     // 复验过的那一份：同一调用身份再签一次会与命令级签发构成重放冲突，而且重新签发无法
     // 复述命令级请求的来源集。空间是否覆盖绑定由 C28 的绑定复验判定，不在签发处裁剪。
     const decisionAuthorization = await this.#verify(command, ADOPTION_BRANCH_V1);
+    const approvalDecisionRef = decision.approvalDecisionRef;
+    if (approvalDecisionRef === undefined) {
+      failHumanDecisionFeedback("human-decision-feedback-contract-drift", "terminal");
+    }
     const decided = await this.#ports.responseLifecycle.recordDecision({
       schemaVersion: "1",
       binding,
-      command: { ...command, authorization: decisionAuthorization },
+      command: {
+        commandId: command.commandId,
+        idempotencyKey: command.idempotencyKey,
+        projectId: command.projectId,
+        actorId: command.actorId,
+        issuedAt: command.issuedAt,
+        ...(command.unit === undefined ? {} : { unit: command.unit }),
+        authorization: decisionAuthorization,
+        payload: {
+          responseRecommendationRef: recommendationRef,
+          approvalSubmissionRef: command.payload.approvalSubmissionRef,
+          approvalDecisionRef,
+          decision: "adopted",
+          reasonCode: decision.reasonCode,
+          ...(command.payload.preActionMonitoringSnapshotRef === undefined
+            ? {}
+            : {
+                preActionMonitoringSnapshotRef: command.payload.preActionMonitoringSnapshotRef,
+              }),
+        },
+      },
     });
     if (decided.kind !== "succeeded") return decided;
     if (decided.result.kind !== "adoption") {
@@ -652,7 +844,17 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
       resumedAt: this.#nowIso(),
       authorization: resumeAuthorization,
     });
-    return { kind: "succeeded", result: { kind: "adoption", routeDecisionRef, forecastRunRef } };
+    return {
+      kind: "succeeded",
+      result: {
+        kind: "adoption",
+        routeDecisionRef,
+        forecastRunRef,
+        ...(decision.approvalDecisionRef === undefined
+          ? {}
+          : { approvalDecisionRef: decision.approvalDecisionRef }),
+      },
+    };
   }
 
   /** C30 等待中的真实运行：同键重放命中同一运行，命令身份与人工提交一致（design D2）。 */
@@ -1206,7 +1408,7 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
   // ------------------------------------------------------------------ 读取
 
   async #readRecommendation(
-    command: AdoptRecommendationCommandV1,
+    command: RecommendationApprovalCommandV1,
     verified: AuthorizationContextV2,
     recommendationRef: ResponseRecommendationRefV1,
   ): Promise<ResponseLifecycleFrozenContextV1> {

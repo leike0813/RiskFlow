@@ -122,6 +122,12 @@ describe("C11/C12 工程工作区窄读适配器", () => {
     if (result.result.kind !== "context") return;
     expect(result.result.project).toBeNull();
     expect(result.result.spatial).toBeNull();
+    expect(result.result.spatialScopes).toEqual([]);
+    expect(result.result.missingApplicabilityDimensions).toEqual([
+      "施工工法数据",
+      "地层条件数据",
+      "工程阶段数据",
+    ]);
   });
 
   it("基础维护不依赖清洗 reader，处理读取仍拒绝未登记来源", async () => {
@@ -178,6 +184,9 @@ describe("C11/C12 工程工作区窄读适配器", () => {
     expect(current.kind).toBe("succeeded");
     if (current.kind !== "succeeded" || current.result.kind !== "context") return;
     expect(current.result.project?.projectRevisionRef).toEqual(firstRevisionRef);
+    // 适用性维度随修订解析齐全；该修订尚未登记空间修订，空间区段树为空。
+    expect(current.result.missingApplicabilityDimensions).toEqual([]);
+    expect(current.result.spatialScopes).toEqual([]);
 
     const second = await workspace.revise({
       commandId: "workspace-revise-project-2",
@@ -303,6 +312,11 @@ describe("C11/C12 工程工作区窄读适配器", () => {
       kind: "succeeded",
       result: { spatial: { name: "一号区段第二修订" } },
     });
+    if (current.kind !== "succeeded" || current.result.kind !== "context") return;
+    // 空间区段树随上下文读一并给出，只含该工程修订下仍生效的空间修订。
+    expect(current.result.spatialScopes).toHaveLength(1);
+    expect(current.result.spatialScopes[0]).toMatchObject({ name: "一号区段第二修订" });
+    expect(current.result.missingApplicabilityDimensions).toEqual([]);
     expect(await readContext({ spatialScopeRef: firstRef })).toMatchObject({
       kind: "succeeded",
       result: { spatial: { name: "一号区段" } },

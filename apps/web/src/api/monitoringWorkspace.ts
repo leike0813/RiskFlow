@@ -15,9 +15,14 @@ import {
   type MonitoringWorkspaceQueryV1,
   type MonitoringWorkspaceResultV1,
 } from "@riskflow/contracts/engineering-workspace";
-import type { MonitoringBatchRefV1, MonitoringSeriesRefV1 } from "@riskflow/contracts/ports";
+import {
+  MonitoringSeriesObservationsPageV1Schema,
+  type MonitoringSeriesObservationsPageV1,
+  type MonitoringBatchRefV1,
+  type MonitoringSeriesRefV1,
+} from "@riskflow/contracts/ports";
 
-import { clientError, getRaw, nextCommandId, nextQueryId, postRaw } from "./client";
+import { clientError, getRaw, nextCommandId, nextQueryId, postRaw, submitQuery } from "./client";
 
 type QueryPayload = MonitoringWorkspaceQueryV1["payload"];
 type CommandPayload = MonitoringWorkspaceCommandV1["payload"];
@@ -112,21 +117,21 @@ export type MonitoringSamplePositionV1 = Readonly<{
   sampleVersionId: string;
 }>;
 export type MonitoringSampleView = ResultOf<"samples">["items"][number];
-export type MonitoringSeriesObservationView = ResultOf<"series-observations">["items"][number];
+export type MonitoringSeriesObservationView = MonitoringSeriesObservationsPageV1["items"][number];
 
 export const listMonitoringSeriesObservations = async (
   projectId: string,
   monitoringSeriesRef: MonitoringSeriesRefV1,
   before?: string,
   signal?: AbortSignal,
-): Promise<ResultOf<"series-observations">> =>
-  expectKind(
-    await read(
+): Promise<MonitoringSeriesObservationsPageV1> =>
+  MonitoringSeriesObservationsPageV1Schema.parse(
+    await submitQuery({
       projectId,
-      { kind: "series-observations", monitoringSeriesRef, ...(before ? { before } : {}) },
-      signal,
-    ),
-    "series-observations",
+      branch: "engineering-data.monitoring-catalog",
+      payload: { kind: "series-observations", monitoringSeriesRef, ...(before ? { before } : {}) },
+      ...(signal === undefined ? {} : { signal }),
+    }),
   );
 
 export const listMonitoringSamples = async (

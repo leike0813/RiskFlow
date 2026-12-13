@@ -1,7 +1,7 @@
 /**
  * demo 只读 operation 层：七条 C32 只读 branch 与既有 source-segments / monitoring-snapshot /
  * evidence-access / projection.query 查询，以及 C33 识别只读（run-list/run-read/record-catalog/
- * record-read）、复核队列只读（queue-read）与 decide-review 命令的请求构造与解码白名单。
+ * record-read）、审批提交与决定的请求构造与解码白名单。
  * 解码只提取契约内页面所需字段，形状漂移统一收敛为 TERMINAL_FAILURE，由浏览器验收在真实接缝上兜底。
  */
 import {
@@ -19,11 +19,20 @@ import {
 
 import {
   ContentArtifactRefV1Schema,
+  HistoricalReviewV1Schema,
+  ApprovalSubmissionDetailV1Schema,
+  EvaluationUnitRefV1Schema,
+  RecommendationCandidateRefV1Schema,
+  ApprovalSubmissionRefV1Schema,
+  DecisionQueuePageV1Schema,
+  type ApprovalSubmissionRefV1,
   KnowledgeGovernanceReadBodyV1Schema,
   type KnowledgeGovernanceReadBodyV1,
   ContractReferenceV1Schema,
   AssessmentSourceFieldFactsV1Schema,
   AssessmentPreparationSnapshotRefV1Schema,
+  AssessmentStartCommandV1Schema,
+  AssessmentBasisReleaseSetRefV1Schema,
   AssessmentRunOutcomesV1Schema,
   type AssessmentRunOutcomesV1,
   type AssessmentPreparationSnapshotRefV1,
@@ -48,7 +57,7 @@ import {
   type RiskAssessmentRecord,
   type PartialAssessmentSummaryV1,
 } from "@riskflow/contracts/records";
-import type { WorkflowReassessmentReasonV1 } from "@riskflow/contracts/vocabulary";
+import { readEngineeringWorkspaceContext } from "./engineeringWorkspace.js";
 import {
   EvidenceReferenceV2Schema,
   ScoringRuleEvidenceLocatorV1Schema,
@@ -198,40 +207,25 @@ export const readEngineeringContext = async (
   projectId: string,
   signal?: AbortSignal,
 ): Promise<EngineeringContextView> => {
-  const result = asRecord(
-    await submitQuery({
-      projectId,
-      branch: "engineering-data.context-read",
-      payload: {},
-      ...(signal === undefined ? {} : { signal }),
-    }),
-  );
-  if (result.kind !== "context-read") throw drift();
-  const status = asString(result.contextStatus);
-  if (status !== "preparing" && status !== "active") throw drift();
+  const result = await readEngineeringWorkspaceContext(projectId, {}, signal);
   return {
-    projectId: asString(result.projectId),
-    contextStatus: status,
-    ...(result.currentProjectRevisionRef === undefined
+    projectId: result.projectId,
+    contextStatus: result.project?.lifecycle === "active" ? "active" : "preparing",
+    ...(result.project === null
       ? {}
-      : { currentProjectRevisionRef: asKindRef(result.currentProjectRevisionRef) }),
-    ...(result.applicabilityMetadata === undefined
-      ? {}
-      : { applicabilityMetadata: asRecord(result.applicabilityMetadata) }),
-    missingApplicabilityDimensions: asStringArray(result.missingApplicabilityDimensions),
-    spatialScopes: asArray(result.spatialScopes).map((node) => {
-      const record = asRecord(node);
-      return {
-        spatialScopeRef: asKindRef(record.spatialScopeRef),
-        ...(record.parentSpatialScopeRef === undefined
-          ? {}
-          : { parentSpatialScopeRef: asKindRef(record.parentSpatialScopeRef) }),
-        name: asString(record.name),
-        ...(record.worksiteLocation === undefined
-          ? {}
-          : { worksiteLocation: asString(record.worksiteLocation) }),
-      };
-    }),
+      : {
+          currentProjectRevisionRef: result.project.projectRevisionRef,
+          applicabilityMetadata: result.project.applicabilityMetadata,
+        }),
+    missingApplicabilityDimensions: [...result.missingApplicabilityDimensions],
+    spatialScopes: result.spatialScopes.map((scope) => ({
+      spatialScopeRef: scope.spatialScopeRef,
+      ...(scope.parentSpatialScopeRef === undefined
+        ? {}
+        : { parentSpatialScopeRef: scope.parentSpatialScopeRef }),
+      name: scope.name,
+      ...(scope.worksiteLocation === undefined ? {} : { worksiteLocation: scope.worksiteLocation }),
+    })),
   };
 };
 
@@ -526,6 +520,28 @@ const registerEngineeringQuery = async (
   return asQueryResultRef(result.queryResultRef);
 };
 
+const readEngineeringResult = async (
+  projectId: string,
+  queryResultRef: QueryResultRefView,
+  queryType: "source-segments" | "evidence-access" | "monitoring-snapshot",
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> => {
+  const page = asRecord(
+    await submitQuery({
+      projectId,
+      branch: "projection.result-read",
+      payload: { queryResultRef, limit: 100 },
+      ...(signal === undefined ? {} : { signal }),
+    }),
+  );
+  if (page.kind !== "page" || page.queryType !== queryType) throw drift();
+  const item = asArray(page.items)
+    .map(asRecord)
+    .find((candidate) => candidate.kind === queryType);
+  if (!item) throw drift();
+  return item;
+};
+
 export interface SourceSegmentView {
   readonly spatialScopeRefs?: readonly KindRef[];
   readonly sourceSegmentId: string;
@@ -589,26 +605,15 @@ export const readSourceSegments = async (
     [sourceVersionRef],
     signal,
   );
-  const result = asRecord(
-    await submitQuery({
-      projectId,
-      branch: "engineering-data.read-result",
-      payload: { queryResultRef },
-      sourceVersionRefs: [asSourceVersionRef(sourceVersionRef)],
-      ...(signal === undefined ? {} : { signal }),
-    }),
-  );
-  if (result.kind !== "read-result") throw drift();
-  const inner = asRecord(result.result);
-  if (inner.kind !== "source-segments") throw drift();
-  const segmentSet = asRecord(inner.segmentSet);
+  const result = await readEngineeringResult(projectId, queryResultRef, "source-segments", signal);
+  const segmentSet = asRecord(result.segmentSet);
   return {
     sourceSegmentSetRef: asKindRef(segmentSet.sourceSegmentSetRef),
     sourceVersionRef: asKindRef(segmentSet.sourceVersionRef),
     sourceId: asString(segmentSet.sourceId),
     segments: asArray(segmentSet.segments).map(asSegment),
     recordedAt: asString(segmentSet.recordedAt),
-    sourceAccessGrantRef: asKindRef(inner.sourceAccessGrantRef),
+    sourceAccessGrantRef: asKindRef(result.sourceAccessGrantRef),
   };
 };
 
@@ -639,21 +644,8 @@ export const readEvidenceAccess = async (
     evidenceReferences.map((reference) => reference.sourceVersionRef),
     signal,
   );
-  const result = asRecord(
-    await submitQuery({
-      projectId,
-      branch: "engineering-data.read-result",
-      payload: { queryResultRef },
-      sourceVersionRefs: evidenceReferences.map((reference) =>
-        asSourceVersionRef(reference.sourceVersionRef),
-      ),
-      ...(signal === undefined ? {} : { signal }),
-    }),
-  );
-  if (result.kind !== "read-result") throw drift();
-  const inner = asRecord(result.result);
-  if (inner.kind !== "evidence-access") throw drift();
-  return asArray(inner.items).map((item) => {
+  const result = await readEngineeringResult(projectId, queryResultRef, "evidence-access", signal);
+  return asArray(result.items).map((item) => {
     const record = asRecord(item);
     return {
       evidenceReference: asEvidenceReference(record.evidenceReference),
@@ -725,19 +717,13 @@ export const readMonitoringSnapshot = async (
     sourceVersionRefs,
     signal,
   );
-  const result = asRecord(
-    await submitQuery({
-      projectId,
-      branch: "engineering-data.read-result",
-      payload: { queryResultRef },
-      sourceVersionRefs: sourceVersionRefs.map(asSourceVersionRef),
-      ...(signal === undefined ? {} : { signal }),
-    }),
+  const result = await readEngineeringResult(
+    projectId,
+    queryResultRef,
+    "monitoring-snapshot",
+    signal,
   );
-  if (result.kind !== "read-result") throw drift();
-  const inner = asRecord(result.result);
-  if (inner.kind !== "monitoring-snapshot") throw drift();
-  const snapshot = asRecord(inner.snapshot);
+  const snapshot = asRecord(result.snapshot);
   const window = asRecord(snapshot.window);
   const features = asRecord(snapshot.features);
   return {
@@ -2072,14 +2058,6 @@ export interface AgentTaskRefView {
   readonly triggerMode: string;
 }
 
-/** 复核任务引用：字段与契约 ReviewTaskRefV1 一一对应，可原样回构为 decide-review 命令载荷。 */
-export interface ReviewTaskRefView {
-  readonly reviewTaskRef: KindRef;
-  readonly waitingRunRef?: KindRef;
-  readonly reviewType: string;
-  readonly targetRef: KindRef;
-}
-
 const asAgentTaskRef = (value: unknown): AgentTaskRefView => {
   const record = asRecord(value);
   if (asString(record.kind) !== "agent-task") throw drift();
@@ -2087,21 +2065,6 @@ const asAgentTaskRef = (value: unknown): AgentTaskRefView => {
     agentTaskRef: { kind: "agent-task", reference: asVersionRef(record.reference) },
     taskType: asString(record.taskType),
     triggerMode: asString(record.triggerMode),
-  };
-};
-
-const asReviewTaskRef = (value: unknown): ReviewTaskRefView => {
-  const record = asRecord(value);
-  if (asString(record.kind) !== "review-task") throw drift();
-  if (record.waitingRunRef === undefined && record.reviewType !== "knowledge-revision")
-    throw drift();
-  return {
-    reviewTaskRef: { kind: "review-task", reference: asVersionRef(record.reference) },
-    ...(record.waitingRunRef === undefined
-      ? {}
-      : { waitingRunRef: asKindRef(record.waitingRunRef) }),
-    reviewType: asString(record.reviewType),
-    targetRef: asKindRef(record.targetRef),
   };
 };
 
@@ -2140,17 +2103,19 @@ const asWaitingRef = (value: unknown): WaitingRefView => {
         : { missingInputs: asStringArray(record.missingInputs) }),
     };
   const inner =
-    kind === "review"
-      ? record.reviewTaskRef
-      : kind === "agent-task"
-        ? record.agentTaskRef
-        : kind === "knowledge-preparation"
-          ? record.knowledgePreparationTaskRef
-          : kind === "user-confirmation"
-            ? record.userConfirmationRef
-            : kind === "human-decision"
-              ? record.routeDecisionRef
-              : undefined;
+    kind === "approval"
+      ? record.approvalSubmissionRef
+      : kind === "review"
+        ? record.reviewTaskRef
+        : kind === "agent-task"
+          ? record.agentTaskRef
+          : kind === "knowledge-preparation"
+            ? record.knowledgePreparationTaskRef
+            : kind === "user-confirmation"
+              ? record.userConfirmationRef
+              : kind === "human-decision"
+                ? record.routeDecisionRef
+                : undefined;
   return {
     kind,
     ...(inner === undefined ? {} : { ref: asKindRef(inner) }),
@@ -2187,7 +2152,7 @@ export interface IdentificationRunDetailView {
   readonly workItemCoverage: IdentificationWorkItemCoverageView[];
   readonly mergeGroups: IdentificationMergeGroupView[];
   readonly agentTaskRefs: AgentTaskRefView[];
-  readonly reviewTaskRefs: ReviewTaskRefView[];
+  readonly approvalSubmissionRefs: ApprovalSubmissionRefV1[];
   readonly resultCounts: IdentificationRunResultCountsView;
   readonly acceptedRiskRecordRefs: KindRef[];
   readonly pendingReviewGroupRefs: KindRef[];
@@ -2276,7 +2241,9 @@ export const readIdentificationRun = async (
       };
     }),
     agentTaskRefs: asArray(result.agentTaskRefs).map(asAgentTaskRef),
-    reviewTaskRefs: asArray(result.reviewTaskRefs).map(asReviewTaskRef),
+    approvalSubmissionRefs: ApprovalSubmissionRefV1Schema.array().parse(
+      result.approvalSubmissionRefs,
+    ),
     resultCounts: {
       plannedWorkItemCount: asNumber(counts.plannedWorkItemCount),
       completedWorkItemCount: asNumber(counts.completedWorkItemCount),
@@ -2485,111 +2452,70 @@ export const readRiskRecord = async (
   };
 };
 
-// ------------------------------------------------------------------ C33 复核队列只读（queue-read）与 decide-review 命令
-
-export interface ReviewQueueItemView {
-  readonly reviewTaskRef: ReviewTaskRefView;
-  readonly reviewType: string;
-  readonly knowledgeDefinitionType?: string;
-  /** 仅在服务端返回登记事实时存在；缺省页面呈现「—」。 */
-  readonly triggerReason?: string;
-  readonly submittedAt: string;
-  readonly status: string;
-  readonly stale: boolean;
-}
-
-export interface ReviewQueuePageView {
-  readonly items: ReviewQueueItemView[];
-  readonly nextCursor?: string;
-}
-
-export const readReviewQueue = async (
+export const readDecisionQueue = async (
   projectId: string,
-  options: {
-    readonly reviewType?: string;
-    readonly status?: string;
-    readonly cursor?: string;
-  } = {},
-  signal?: AbortSignal,
-): Promise<ReviewQueuePageView> => {
-  const result = asRecord(
+  filter: { approvalPoint?: string; cursor?: string },
+  signal: AbortSignal,
+  unit?: StartAssessmentInput["unit"],
+) =>
+  DecisionQueuePageV1Schema.parse(
     await submitQuery({
       projectId,
-      branch: "review-audit.queue-read",
-      payload: {
-        pageSize: 50,
-        ...(options.reviewType === undefined ? {} : { reviewType: options.reviewType }),
-        ...(options.status === undefined ? {} : { status: options.status }),
-        ...(options.cursor === undefined ? {} : { cursor: options.cursor }),
-      },
-      ...(signal === undefined ? {} : { signal }),
+      branch: "review-audit.read",
+      payload: { kind: "decision-queue", ...filter },
+      ...(unit ? { unit } : {}),
+      signal,
     }),
   );
-  if (result.kind !== "queue-read") throw drift();
-  return {
-    items: asArray(result.items).map((item) => {
-      const record = asRecord(item);
-      return {
-        reviewTaskRef: asReviewTaskRef(record.reviewTaskRef),
-        reviewType: asString(record.reviewType),
-        ...(record.knowledgeDefinitionType === undefined
-          ? {}
-          : { knowledgeDefinitionType: asString(record.knowledgeDefinitionType) }),
-        ...(record.triggerReason === undefined
-          ? {}
-          : { triggerReason: asString(record.triggerReason) }),
-        submittedAt: asString(record.submittedAt),
-        status: asString(record.status),
-        stale: asBoolean(record.stale),
-      };
-    }),
-    ...(result.nextCursor === undefined ? {} : { nextCursor: asString(result.nextCursor) }),
-  };
+
+export const readApprovalDetail = async (
+  projectId: string,
+  reference: VersionRef,
+  signal: AbortSignal,
+) => {
+  const result = await submitQuery({
+    projectId,
+    branch: "review-audit.read",
+    payload: {
+      kind: "submission-detail",
+      approvalSubmissionRef: { kind: "approval-submission", reference },
+    },
+    signal,
+  });
+  const historical = HistoricalReviewV1Schema.safeParse(result);
+  const detail = historical.success
+    ? historical.data
+    : ApprovalSubmissionDetailV1Schema.parse(result);
+  const actual =
+    detail.kind === "historical-review"
+      ? detail.reviewTaskRef.reference
+      : detail.approvalSubmissionRef.reference;
+  if (
+    detail.projectId !== projectId ||
+    actual.entityId !== reference.entityId ||
+    actual.versionId !== reference.versionId
+  )
+    throw drift();
+  return detail;
 };
 
-export interface ReviewDecisionSubmittedView {
-  readonly reviewDecisionRef: KindRef;
-}
-
-/**
- * 原样通过/拒绝：经既有 review-audit.decide-review 命令提交。decision 由调用方按复核类型
- * 构造（契约判别联合），commandId 作幂等键可重放；陈旧版本/无权由服务端失败闭合。
- */
-export const prepareReviewDecision = (
+export const readApprovalSubmission = async (
   projectId: string,
-  input: {
-    readonly reviewTaskRef: ReviewTaskRefView;
-    readonly decision: Record<string, unknown>;
-    readonly reasonCode: string;
-    readonly commandId?: string;
-  },
-): PreparedCommandV1 =>
-  prepareCommand({
-    projectId,
-    branch: "review-audit.decide-review",
-    payload: {
-      reviewTaskRef: {
-        kind: "review-task",
-        reference: input.reviewTaskRef.reviewTaskRef.reference,
-        ...(input.reviewTaskRef.waitingRunRef === undefined
-          ? {}
-          : { waitingRunRef: input.reviewTaskRef.waitingRunRef }),
-        reviewType: input.reviewTaskRef.reviewType,
-        targetRef: input.reviewTaskRef.targetRef,
-      },
-      targetRef: input.reviewTaskRef.targetRef,
-      decision: input.decision,
-      reasonCode: input.reasonCode,
-    },
-    ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
-  });
+  reference: VersionRef,
+  signal: AbortSignal,
+) => {
+  const detail = await readApprovalDetail(projectId, reference, signal);
+  if (detail.kind !== "submission-detail") throw drift();
+  return detail;
+};
 
-export const sendReviewDecision = async (
-  prepared: PreparedCommandV1,
-  signal?: AbortSignal,
-): Promise<ReviewDecisionSubmittedView> => {
-  const result = asRecord(unwrapQueryResult(await sendPreparedCommand(prepared, signal)));
-  return { reviewDecisionRef: asKindRef(result.reviewDecisionRef) };
+export const sendApproval = async (request: PreparedCommandV1) => {
+  const result = asRecord(unwrapQueryResult(await sendPreparedCommand(request)));
+  if (result.kind === "withdrawn" || result.kind === "resubmitted") {
+    const { kind, reference } = ApprovalSubmissionRefV1Schema.parse(result.approvalSubmissionRef);
+    return { kind, reference };
+  }
+  return asContractReference(result.approvalDecisionRef ?? result.routeDecisionRef);
 };
 
 // ------------------------------------------------------------------ 投影类型化读取（追溯链 / 关联图 / 运行记录页）
@@ -3001,6 +2927,7 @@ export interface AssessmentIndicatorExplanationView {
     readonly acceptedScoringRef: KindRef;
     readonly agentTaskId: string;
     readonly reviewDecisionRef?: KindRef;
+    readonly approvalDecisionRef?: KindRef;
   };
   readonly canonicalUnit?: string;
   readonly sourceReferences: readonly KindRef[];
@@ -3023,6 +2950,9 @@ const asJudgment = (
     candidateRef: asKindRef(item.candidateRef),
     acceptedScoringRef: asKindRef(item.acceptedScoringRef),
     agentTaskId: asString(item.agentTaskId),
+    ...(item.approvalDecisionRef === undefined
+      ? {}
+      : { approvalDecisionRef: asKindRef(item.approvalDecisionRef) }),
     ...(item.reviewDecisionRef === undefined
       ? {}
       : { reviewDecisionRef: asKindRef(item.reviewDecisionRef) }),
@@ -3222,26 +3152,6 @@ const asExternalEventCatalogItem = (value: unknown): ExternalEventCatalogItemVie
  * 部署注入的运行策略：不存在合格配置时为 unavailable，页面不得替用户补默认引用，
  * 也不得在没有精确版本的情况下启动。
  */
-export type EntryRunPolicyView =
-  | {
-      readonly kind: "available";
-      readonly graphVersion: VersionRef;
-      readonly retryPolicyRef: VersionRef;
-    }
-  | { readonly kind: "unavailable"; readonly reasonCode: string };
-
-const asRunPolicy = (value: unknown): EntryRunPolicyView => {
-  const record = asRecord(value);
-  const kind = asString(record.kind);
-  if (kind === "unavailable") return { kind, reasonCode: asString(record.reasonCode) };
-  if (kind !== "available") throw drift();
-  return {
-    kind,
-    graphVersion: asConfigRef(record.graphVersion),
-    retryPolicyRef: asConfigRef(record.retryPolicyRef),
-  };
-};
-
 export interface EntryContextView {
   readonly kind: "entry-context";
   readonly actorId: string;
@@ -3253,7 +3163,6 @@ export interface EntryContextView {
   readonly externalEventItems: readonly ExternalEventCatalogItemView[];
   readonly applicabilityNextCursor?: string;
   readonly externalEventNextCursor?: string;
-  readonly runPolicy: EntryRunPolicyView;
   readonly preparationMissingKinds: readonly string[];
   readonly actions: readonly ReadActionView[];
 }
@@ -3304,7 +3213,6 @@ export const readAssessmentEntryContext = async (
     ...(result.externalEventNextCursor === undefined
       ? {}
       : { externalEventNextCursor: asString(result.externalEventNextCursor) }),
-    runPolicy: asRunPolicy(result.runPolicy),
     preparationMissingKinds:
       result.preparationMissingKinds === undefined
         ? []
@@ -4301,6 +4209,8 @@ export interface RecommendationView {
   readonly kind: "recommendation-read";
   readonly actorId: string;
   readonly recommendation: unknown;
+  readonly recommendationCandidateRef: KindRef;
+  readonly unit?: import("@riskflow/contracts/ports").EvaluationUnitRefV1;
   readonly responseRecommendationRef: KindRef;
   readonly taskRef: KindRef;
   readonly validationResults: readonly {
@@ -4333,6 +4243,10 @@ export const readResponseRecommendation = async (
     kind: "recommendation-read",
     actorId: asString(result.actorId),
     recommendation: result.recommendation,
+    recommendationCandidateRef: RecommendationCandidateRefV1Schema.parse(
+      result.recommendationCandidateRef,
+    ),
+    ...(result.unit ? { unit: EvaluationUnitRefV1Schema.parse(result.unit) } : {}),
     responseRecommendationRef: asKindRef(result.responseRecommendationRef),
     taskRef: asKindRef(result.taskRef),
     validationResults: asArray(result.validationResults).map((item) => {
@@ -4624,6 +4538,8 @@ export interface CalibrationView {
     readonly reasonCode?: string;
   }[];
   readonly status: string;
+  readonly approvalSubmissionRef?: ApprovalSubmissionRefV1;
+  readonly approvalDecisionRef?: KindRef;
   readonly reviewTaskRef?: KindRef;
   readonly deviationRecordRef: KindRef;
   readonly deviationRecordVersionId: string;
@@ -4677,6 +4593,14 @@ export const readCalibrationSuggestion = async (
       };
     }),
     status: asString(result.status),
+    ...(result.approvalSubmissionRef === undefined
+      ? {}
+      : {
+          approvalSubmissionRef: ApprovalSubmissionRefV1Schema.parse(result.approvalSubmissionRef),
+        }),
+    ...(result.approvalDecisionRef === undefined
+      ? {}
+      : { approvalDecisionRef: asKindRef(result.approvalDecisionRef) }),
     ...(result.reviewTaskRef === undefined
       ? {}
       : { reviewTaskRef: asKindRef(result.reviewTaskRef) }),
@@ -4775,16 +4699,21 @@ export const readWarningResponseResolve = async (
 // commandId 由调用方给出并作幂等键，原载荷重试不改键；取消不得产生零提交。
 // ============================================================================
 
-/**
- * 初评/重评统一走 `workflow.start-run`：两种入口同一分支、同一控制字段，
- * 重评额外要求前驱、原因与变化集合，页面不得自行推断变化。
- */
-export type StartAssessmentEntryMode = "assess" | "reassess";
+/** Freeze the preparation input before the risk-assessment start command. */
+export type StartAssessmentEntryMode = "initial" | "reassessment" | "historical-backfill";
 
 export interface StartAssessmentInput {
   readonly commandId: string;
-  readonly graphVersion: VersionRef;
-  readonly retryPolicyRef: VersionRef;
+  readonly entryMode: StartAssessmentEntryMode;
+  readonly reason:
+    | "monitoring-snapshot"
+    | "applicability-metadata"
+    | "applicable-rule-set"
+    | "weight-or-strategy"
+    | "risk-matrix";
+  readonly changedInputRefs: readonly ContractReferenceV1[];
+  readonly effectiveAt?: string;
+  readonly unit: import("@riskflow/contracts/ports").EvaluationUnitRefV1;
   readonly riskInput: KindRef;
   readonly spatialScopeRef: KindRef;
   readonly projectRevisionRef?: KindRef;
@@ -4794,76 +4723,54 @@ export interface StartAssessmentInput {
   readonly supplementaryEvidenceReferences?: readonly EvidenceReference[];
   readonly riskSourceVersionRefs?: readonly KindRef[];
   readonly previousAssessmentRecordRef?: KindRef;
-  readonly reason?: WorkflowReassessmentReasonV1;
-  /** 变化引用是任意契约引用的 1～64 项集合：保留完整引用，不缩成种类枚举。 */
-  readonly changedInputRefs?: readonly ContractReferenceV1[];
 }
 
-type PreparedAssessmentStartV1 = PreparedCommandV1 & {
-  readonly preparationRequest?: PreparedCommandV1;
-};
+type PreparedAssessmentStartV1 = Readonly<{
+  readonly projectId: string;
+  readonly commandId: string;
+  readonly entryMode: StartAssessmentEntryMode;
+  readonly reason: StartAssessmentInput["reason"];
+  readonly changedInputRefs: readonly ContractReferenceV1[];
+  readonly effectiveAt?: string;
+  readonly unit: StartAssessmentInput["unit"];
+  readonly previousAssessmentRecordRef?: KindRef;
+  readonly preparationRequest: PreparedCommandV1;
+}>;
+
+/** Freeze the start envelope after preparation resolves so retries replay identical bytes. */
+const assessmentStartRequests = new WeakMap<PreparedAssessmentStartV1, PreparedCommandV1>();
 
 /** P-RA-02 启动初评或重评；返回登记的运行引用，页面据此跳运行深链。 */
 export const prepareStartAssessment = (
   projectId: string,
   input: StartAssessmentInput,
 ): PreparedAssessmentStartV1 => {
-  const reassess = input.previousAssessmentRecordRef !== undefined;
-  if (reassess && (input.reason === undefined || (input.changedInputRefs?.length ?? 0) === 0)) {
+  if (
+    !input.unit ||
+    input.unit.businessSpatialScopeRef.reference.entityId !==
+      input.spatialScopeRef.reference.entityId ||
+    input.unit.businessSpatialScopeRef.reference.versionId !==
+      input.spatialScopeRef.reference.versionId ||
+    input.changedInputRefs.length === 0 ||
+    (input.entryMode === "reassessment" && !input.previousAssessmentRecordRef) ||
+    (input.entryMode === "historical-backfill" && !input.effectiveAt)
+  )
     throw clientError("CONTRACT_INVALID");
-  }
-  const start = prepareCommand({
-    projectId,
-    branch: "workflow.start-run",
-    commandId: input.commandId,
-    payload: reassess
-      ? {
-          graphVersion: input.graphVersion,
-          retryPolicyRef: input.retryPolicyRef,
-          entryMode: "reassess",
-          previousAssessmentRecordRef: input.previousAssessmentRecordRef,
-          reason: input.reason,
-          changedInputRefs: [...(input.changedInputRefs ?? [])],
-          riskInput: input.riskInput,
-          spatialScopeRef: input.spatialScopeRef,
-          ...(input.projectRevisionRef === undefined
-            ? {}
-            : { projectRevisionRef: input.projectRevisionRef }),
-          applicabilityMetadataSnapshotRef: input.applicabilityMetadataSnapshotRef,
-          ...(input.monitoringSnapshotRefs === undefined
-            ? {}
-            : { monitoringSnapshotRefs: [...input.monitoringSnapshotRefs] }),
-        }
-      : {
-          graphVersion: input.graphVersion,
-          retryPolicyRef: input.retryPolicyRef,
-          entryMode: "assess",
-          riskInput: input.riskInput,
-          spatialScopeRef: input.spatialScopeRef,
-          ...(input.projectRevisionRef === undefined
-            ? {}
-            : { projectRevisionRef: input.projectRevisionRef }),
-          applicabilityMetadataSnapshotRef: input.applicabilityMetadataSnapshotRef,
-          ...(input.monitoringSnapshotRefs === undefined
-            ? {}
-            : { monitoringSnapshotRefs: [...input.monitoringSnapshotRefs] }),
-        },
-  });
-  if (input.sourceFieldFacts === undefined && !input.supplementaryEvidenceReferences?.length)
-    return start;
   const fields = input.sourceFieldFacts?.length
     ? AssessmentSourceFieldFactsV1Schema.safeParse(input.sourceFieldFacts)
     : { success: true as const, data: [] as RiskInputFactFieldV1[] };
   if (
     !fields.success ||
     input.projectRevisionRef === undefined ||
-    !input.riskSourceVersionRefs?.length
+    (((input.sourceFieldFacts?.length ?? 0) > 0 ||
+      !!input.supplementaryEvidenceReferences?.length) &&
+      !input.riskSourceVersionRefs?.length)
   )
     throw clientError("CONTRACT_INVALID");
   const sources = [
     ...new Map(
       [
-        ...input.riskSourceVersionRefs,
+        ...(input.riskSourceVersionRefs ?? []),
         ...fields.data.flatMap((field) =>
           field.evidenceReferences.map((evidence) => ({
             kind: "source-version",
@@ -4878,25 +4785,34 @@ export const prepareStartAssessment = (
     ).values(),
   ];
   return {
-    ...start,
-    envelope: {
-      ...start.envelope,
-      requestedSpatialScopeRefs: [input.spatialScopeRef],
-      requestedSourceVersionRefs: sources,
-    },
+    projectId,
+    commandId: input.commandId,
+    entryMode: input.entryMode,
+    reason: input.reason,
+    changedInputRefs: input.changedInputRefs,
+    ...(input.effectiveAt === undefined ? {} : { effectiveAt: input.effectiveAt }),
+    unit: input.unit,
+    ...(input.previousAssessmentRecordRef === undefined
+      ? {}
+      : { previousAssessmentRecordRef: input.previousAssessmentRecordRef }),
     preparationRequest: prepareCommand({
       projectId,
       branch: "engineering-data.assessment-preparation",
       commandId: `${input.commandId}:preparation`,
-      spatialScopeRefs: [input.spatialScopeRef],
       sourceVersionRefs: sources,
+      unit: input.unit,
       payload: {
         riskInput: input.riskInput,
         projectRevisionRef: input.projectRevisionRef,
         spatialScopeRef: input.spatialScopeRef,
         applicabilityMetadataSnapshotRef: input.applicabilityMetadataSnapshotRef,
-        entryMode: reassess ? "reassess" : "assess",
-        triggerReasonCode: reassess ? input.reason : "assess",
+        entryMode:
+          input.entryMode === "initial"
+            ? "assess"
+            : input.entryMode === "reassessment"
+              ? "reassess"
+              : "historical-backfill",
+        triggerReasonCode: input.reason,
         ...(input.previousAssessmentRecordRef === undefined
           ? {}
           : { previousAssessmentRecordRef: input.previousAssessmentRecordRef }),
@@ -4916,25 +4832,64 @@ export const sendStartAssessment = async (
   prepared: PreparedAssessmentStartV1,
   signal?: AbortSignal,
 ): Promise<{ readonly workflowRunRef: KindRef; readonly disposition: string }> => {
-  let start: PreparedCommandV1 = prepared;
-  if (prepared.preparationRequest !== undefined) {
-    const result = asRecord(
-      unwrapQueryResult(await sendPreparedCommand(prepared.preparationRequest, signal)),
+  const preparation = asRecord(
+    unwrapQueryResult(await sendPreparedCommand(prepared.preparationRequest, signal)),
+  );
+  if (preparation.kind !== "assessment-preparation") throw drift();
+  const preparationRef = AssessmentPreparationSnapshotRefV1Schema.safeParse(
+    preparation.assessmentPreparationSnapshotRef,
+  );
+  if (!preparationRef.success) throw drift();
+  let assessmentBasisReleaseSetRef;
+  if (prepared.entryMode === "historical-backfill") {
+    const basis = asRecord(
+      unwrapQueryResult(
+        await sendPreparedCommand(
+          prepareCommand({
+            projectId: prepared.projectId,
+            branch: "knowledge-modeling.assessment-basis",
+            commandId: `${prepared.commandId}:basis`,
+            payload: {
+              preparationSnapshotRef: preparationRef.data,
+              requiredAt: prepared.effectiveAt,
+            },
+          }),
+          signal,
+        ),
+      ),
     );
-    if (result.kind !== "assessment-preparation") throw drift();
-    const reference = AssessmentPreparationSnapshotRefV1Schema.safeParse(
-      result.assessmentPreparationSnapshotRef,
+    if (basis.kind !== "assessment-basis") throw drift();
+    assessmentBasisReleaseSetRef = AssessmentBasisReleaseSetRefV1Schema.parse(
+      basis.assessmentBasisReleaseSetRef,
     );
-    if (!reference.success) throw drift();
-    start = {
-      ...prepared,
-      envelope: {
-        ...prepared.envelope,
-        payload: { ...prepared.envelope.payload, assessmentPreparationSnapshotRef: reference.data },
-      },
-    };
   }
-  // 服务端只返回 workflowRunRef 与 disposition；入口模式由页面本地状态持有，不从结果反推。
+  const payload = {
+    preparationSnapshotRef: preparationRef.data,
+    changedInputRefs: [...prepared.changedInputRefs],
+    reason: prepared.reason,
+    ...(prepared.entryMode === "reassessment" && prepared.previousAssessmentRecordRef
+      ? { previousAssessmentRecordRef: prepared.previousAssessmentRecordRef }
+      : {}),
+    ...(prepared.entryMode === "historical-backfill"
+      ? { effectiveAt: prepared.effectiveAt, assessmentBasisReleaseSetRef }
+      : {}),
+  };
+  const commandSchema = AssessmentStartCommandV1Schema.options.find(
+    (option) => option.shape.kind.value === prepared.entryMode,
+  );
+  if (commandSchema === undefined) throw drift();
+  const commandPayload = commandSchema.shape.payload.parse(payload);
+  let start = assessmentStartRequests.get(prepared);
+  if (start === undefined) {
+    start = prepareCommand({
+      projectId: prepared.projectId,
+      branch: `risk-assessment.${prepared.entryMode}`,
+      commandId: prepared.commandId,
+      unit: prepared.unit,
+      payload: commandPayload as Record<string, unknown>,
+    });
+    assessmentStartRequests.set(prepared, start);
+  }
   const result = asRecord(unwrapQueryResult(await sendPreparedCommand(start, signal)));
   return {
     workflowRunRef: asKindRef(result.workflowRunRef),
@@ -5005,48 +4960,34 @@ export const sendWarningTaskClosure = async (
   };
 };
 
-/**
- * P-RS-01 采纳或拒绝正式建议：拒绝不启动预测。采纳必须带执行前监测快照的精确选择器，
- * 页面不提交“最新监测”。
- */
-export const prepareRecommendationDecision = (
+export const prepareRecommendationSubmission = (
   projectId: string,
-  input: {
-    readonly commandId: string;
-    readonly responseRecommendationRef: KindRef;
-    readonly decision: "adopted" | "declined";
-    readonly reasonCode: string;
-    readonly preActionMonitoringSnapshotRef?: KindRef;
-  },
-): PreparedCommandV1 => {
-  if (input.decision === "adopted" && input.preActionMonitoringSnapshotRef === undefined) {
+  view: RecommendationView,
+  reason: string,
+) => {
+  if (
+    !view.unit ||
+    !reason.trim() ||
+    view.decision.kind !== "succeeded" ||
+    view.decision.decision ||
+    view.validationResults.length !== 3 ||
+    view.validationResults.some((check) => !check.pass)
+  )
     throw clientError("CONTRACT_INVALID");
-  }
   return prepareCommand({
     projectId,
-    branch: "warning-response.adopt-recommendation",
-    commandId: input.commandId,
-    payload: {
-      responseRecommendationRef: input.responseRecommendationRef,
-      decision: input.decision,
-      reasonCode: input.reasonCode,
-      ...(input.preActionMonitoringSnapshotRef === undefined
-        ? {}
-        : { preActionMonitoringSnapshotRef: input.preActionMonitoringSnapshotRef }),
-    },
+    branch: "warning-response.submit-recommendation",
+    unit: view.unit,
+    payload: { recommendationCandidateRef: view.recommendationCandidateRef, reason: reason.trim() },
   });
 };
 
-export const sendRecommendationDecision = async (
-  prepared: PreparedCommandV1,
-  signal?: AbortSignal,
-): Promise<{ readonly routeDecisionRef: KindRef; readonly decision: "adopted" | "declined" }> => {
-  const result = asRecord(unwrapQueryResult(await sendPreparedCommand(prepared, signal)));
-  if (result.kind !== "adoption" && result.kind !== "decline") throw drift();
-  return {
-    routeDecisionRef: asKindRef(result.routeDecisionRef),
-    decision: result.kind === "adoption" ? "adopted" : "declined",
-  };
+export const sendRecommendationSubmission = async (request: PreparedCommandV1) => {
+  const result = asRecord(unwrapQueryResult(await sendPreparedCommand(request)));
+  if (result.kind !== "submitted") throw drift();
+  const ref = ApprovalSubmissionRefV1Schema.parse(result.approvalSubmissionRef);
+  if (ref.approvalPoint !== "response-adoption") throw drift();
+  return ref.reference;
 };
 
 /** 证据引用按公共 Schema 组装：`{locator, sourceVersion}`，页面传入已登记的精确来源段与来源版本。 */
@@ -5062,6 +5003,7 @@ export interface EvidenceReferenceInput {
 export const prepareExecutionRecord = (
   projectId: string,
   input: {
+    readonly unit: StartAssessmentInput["unit"];
     readonly commandId: string;
     readonly actionSource:
       | {
@@ -5078,6 +5020,7 @@ export const prepareExecutionRecord = (
   return prepareCommand({
     projectId,
     branch: "warning-response.record-execution",
+    unit: input.unit,
     commandId: input.commandId,
     payload: {
       actionSource: input.actionSource,
@@ -5101,6 +5044,7 @@ export const sendExecutionRecord = async (
 export const prepareResponseFeedback = (
   projectId: string,
   input: {
+    readonly unit: StartAssessmentInput["unit"];
     readonly commandId: string;
     readonly executionRecordRef: KindRef;
     readonly postActionMonitoringSnapshotRef: KindRef;
@@ -5112,6 +5056,7 @@ export const prepareResponseFeedback = (
   prepareCommand({
     projectId,
     branch: "warning-response.record-feedback",
+    unit: input.unit,
     commandId: input.commandId,
     payload: {
       executionRecordRef: input.executionRecordRef,
@@ -5148,7 +5093,7 @@ export const prepareCalibrationReviewOutcome = (
   input: {
     readonly commandId: string;
     readonly calibrationSuggestionRef: KindRef;
-    readonly reviewDecisionRef: KindRef;
+    readonly approvalDecisionRef: KindRef;
     readonly outcome: CalibrationReviewOutcomeV1;
   },
 ): PreparedCommandV1 =>
@@ -5159,7 +5104,7 @@ export const prepareCalibrationReviewOutcome = (
     payload: {
       schemaVersion: "1",
       calibrationSuggestionRef: input.calibrationSuggestionRef,
-      reviewDecisionRef: input.reviewDecisionRef,
+      approvalDecisionRef: input.approvalDecisionRef,
       outcome: input.outcome,
     },
   });
@@ -5195,7 +5140,7 @@ export const prepareCalibrationGovernanceDraft = (
   input: {
     readonly commandId: string;
     readonly calibrationSuggestionRef: KindRef;
-    readonly reviewDecisionRef: KindRef;
+    readonly approvalDecisionRef: KindRef;
   },
 ): PreparedCommandV1 =>
   prepareCommand({
@@ -5205,7 +5150,7 @@ export const prepareCalibrationGovernanceDraft = (
     payload: {
       schemaVersion: "1",
       calibrationSuggestionRef: input.calibrationSuggestionRef,
-      reviewDecisionRef: input.reviewDecisionRef,
+      approvalDecisionRef: input.approvalDecisionRef,
       outcome: "approve-draft-creation",
     },
   });
@@ -5314,7 +5259,6 @@ export const readRuleFactReview = async (
  */
 export const prepareRuleFactRevision = (input: {
   readonly projectId: string;
-  readonly reviewTaskRef: RuleFactRevisionCommandV1["reviewTaskRef"];
   readonly candidateRef: ContentArtifactRefV1;
   readonly replacements: readonly RuleFactReviewReplacementView[];
   readonly reason: string;
@@ -5325,7 +5269,6 @@ export const prepareRuleFactRevision = (input: {
     commandId,
     idempotencyKey: commandId,
     issuedAt: new Date().toISOString(),
-    reviewTaskRef: input.reviewTaskRef,
     candidateRef: input.candidateRef,
     replacements: input.replacements,
     reason: input.reason,

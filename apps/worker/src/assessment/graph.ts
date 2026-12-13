@@ -326,11 +326,12 @@ export interface AssessmentGraphPortsV1 {
       actionId: string;
       frozenInputRef: ContentArtifactRefV1;
     }): Promise<AssessmentGraphAgentOutcomeV1>;
-    requestReview(input: {
+    readAccepted(input: {
       run: AssessmentGraphRunContextV1;
-      candidateRef: ContentArtifactRefV1;
+      approvalSubmissionRef: import("@riskflow/contracts/ports").ApprovalSubmissionRefV1;
       contextRef: ContentArtifactRefV1;
-    }): Promise<import("@riskflow/contracts/ports").ReviewTaskRefV1>;
+      candidateRef: ContentArtifactRefV1;
+    }): Promise<ContentArtifactRefV1 | undefined>;
   };
   readonly transactionUnit: TransactionUnitV1;
   readonly registrationStore: AssessmentGraphRegistrationStorePortV1;
@@ -452,7 +453,7 @@ const channelsAnnotation = Annotation.Root({
   feedbackRef: Annotation<AssessmentGraphStateV1["feedbackRef"]>(),
   deviationRecordRef: Annotation<AssessmentGraphStateV1["deviationRecordRef"]>(),
   calibrationSuggestionRef: Annotation<AssessmentGraphStateV1["calibrationSuggestionRef"]>(),
-  reviewTaskRefs: Annotation<AssessmentGraphStateV1["reviewTaskRefs"]>(),
+  approvalSubmissionRefs: Annotation<AssessmentGraphStateV1["approvalSubmissionRefs"]>(),
   lastStageResultRef: Annotation<AssessmentGraphStateV1["lastStageResultRef"]>(),
   lastRouteDecisionRef: Annotation<AssessmentGraphStateV1["lastRouteDecisionRef"]>(),
   lastErrorRef: Annotation<AssessmentGraphStateV1["lastErrorRef"]>(),
@@ -512,7 +513,7 @@ const stateAsUpdate = (state: AssessmentGraphStateV1): GraphChannelsV1 => ({
   feedbackRef: state.feedbackRef,
   deviationRecordRef: state.deviationRecordRef,
   calibrationSuggestionRef: state.calibrationSuggestionRef,
-  reviewTaskRefs: state.reviewTaskRefs,
+  approvalSubmissionRefs: state.approvalSubmissionRefs,
   lastStageResultRef: state.lastStageResultRef,
   lastRouteDecisionRef: state.lastRouteDecisionRef,
   lastErrorRef: state.lastErrorRef,
@@ -1512,7 +1513,7 @@ interface StatePatchV1 {
   readonly feedbackRef?: AssessmentGraphStateV1["feedbackRef"];
   readonly deviationRecordRef?: AssessmentGraphStateV1["deviationRecordRef"];
   readonly calibrationSuggestionRef?: AssessmentGraphStateV1["calibrationSuggestionRef"];
-  readonly reviewTaskRefs?: AssessmentGraphStateV1["reviewTaskRefs"];
+  readonly approvalSubmissionRefs?: AssessmentGraphStateV1["approvalSubmissionRefs"];
   readonly resultRef?: AssessmentGraphStateV1["resultRef"];
 }
 
@@ -1691,7 +1692,7 @@ const advance = async (input: AdvanceInputV1): Promise<AssessmentGraphStateV1> =
     warningRecordRefs: patch.warningRecordRefs ?? state.warningRecordRefs,
     warningResponseTaskRefs: patch.warningResponseTaskRefs ?? state.warningResponseTaskRefs,
     agentTaskRefs: patch.agentTaskRefs ?? state.agentTaskRefs,
-    reviewTaskRefs: patch.reviewTaskRefs ?? state.reviewTaskRefs,
+    approvalSubmissionRefs: patch.approvalSubmissionRefs ?? state.approvalSubmissionRefs,
     ...((patch.assessmentInputSnapshotRef ?? state.assessmentInputSnapshotRef) === undefined
       ? {}
       : {
@@ -1861,8 +1862,8 @@ const waitFor = async (input: {
   });
   const actionId = actionIdFor(run, suffix);
   const waitingResultId =
-    waitingRef.kind === "review"
-      ? `assessment-waiting:review:${waitingRef.reviewTaskRef.reference.entityId}`
+    waitingRef.kind === "approval"
+      ? `assessment-waiting:review:${waitingRef.approvalSubmissionRef.reference.entityId}`
       : waitingRef.kind === "agent-task"
         ? `assessment-waiting:agent-task:${waitingRef.agentTaskRef.reference.entityId}`
         : `assessment-waiting:${run.runRef.reference.entityId}:${stage}`;
@@ -1915,7 +1916,7 @@ const waitFor = async (input: {
       status: "waiting",
       waitingRef,
       agentTaskRefs: patch.agentTaskRefs ?? state.agentTaskRefs,
-      reviewTaskRefs: patch.reviewTaskRefs ?? state.reviewTaskRefs,
+      approvalSubmissionRefs: patch.approvalSubmissionRefs ?? state.approvalSubmissionRefs,
     },
     occurredAt,
   );
@@ -2832,6 +2833,7 @@ const stageA2: StageHandlerV1 = async ({ ports, run, state }) => {
               preparationSnapshotRef,
               assessmentBasisReleaseSetRef: basisReleaseSetRef,
               previousAssessmentRecordRef,
+              changedInputRefs: reassessmentEntry!.changedInputRefs,
               reason: assessmentReasonForWorkflowReassessmentV1(
                 (reassessmentEntry as { readonly reason: WorkflowReassessmentReasonV1 }).reason,
               ),
@@ -3257,46 +3259,53 @@ const stageA3: StageHandlerV1 = async ({ ports, run, state }) => {
           ...(optional ? { scoringOptional: true as const } : {}),
           statePatch: { agentTaskRefs: appendRef(state.agentTaskRefs, task.agentTaskRef) },
         });
-      const reviewTaskRef = state.reviewTaskRefs.find(
-        (ref) => ref.reviewType === "assessment-scoring",
-      );
-      const acceptAction = `${scoringAction}:accept`;
-      const acceptAuthorization = await downstreamAuthorizationFor({
-        ports,
-        run,
-        branch: "risk-assessment.accept-scoring",
-        invocationId: acceptAction,
-      });
-      const accepted = await ports.riskAssessment.scoring({
-        kind: "accept-scoring",
-        commandId: acceptAction,
-        idempotencyKey: acceptAction,
-        projectId: run.projectId,
-        actorId: run.actorId,
-        issuedAt: run.issuedAt,
-        authorization: acceptAuthorization,
-        payload: {
-          contextRef: prepared.result.contextRef,
-          agentTaskRef: task.agentTaskRef,
-          ...(reviewTaskRef === undefined ? {} : { reviewTaskRef }),
-        },
-      });
-      if (accepted.kind !== "succeeded")
+      const result = task.agentTaskResultRef;
+      if (
+        result.status !== "completed" ||
+        result.agentTaskRef.taskType !== "assessment-scoring" ||
+        !("incrementRef" in result) ||
+        result.incrementRef?.kind !== "content-artifact"
+      )
         fail(
-          toAssessmentGraphError({
+          contractInvalid({
             stage: "A3",
-            error: accepted.kind === "failed" ? accepted.error : { code: "UPSTREAM_WAITING" },
+            detailCode: "assessment-scoring-candidate-missing",
             occurredAt,
           }),
         );
-      if (accepted.result.kind === "review-required") {
-        const review =
-          reviewTaskRef ??
-          (await ports.scoringAgent.requestReview({
-            run,
-            candidateRef: accepted.result.candidateRef,
-            contextRef: prepared.result.contextRef,
-          }));
+      const candidateRef = result.incrementRef;
+      const submitAction = `${scoringAction}:submit`;
+      const submission = await ports.riskAssessment.scoring({
+        kind: "submit-scoring",
+        commandId: submitAction,
+        idempotencyKey: submitAction,
+        projectId: run.projectId,
+        actorId: run.actorId,
+        issuedAt: run.issuedAt,
+        authorization: await downstreamAuthorizationFor({
+          ports,
+          run,
+          branch: "risk-assessment.submit-scoring",
+          invocationId: submitAction,
+        }),
+        payload: { scoringCandidateRef: candidateRef },
+      });
+      if (submission.kind !== "succeeded" || submission.result.kind !== "submitted")
+        fail(
+          toAssessmentGraphError({
+            stage: "A3",
+            error: submission.kind === "failed" ? submission.error : { code: "UPSTREAM_WAITING" },
+            occurredAt,
+          }),
+        );
+      const { approvalSubmissionRef } = submission.result;
+      const acceptedScoringRef = await ports.scoringAgent.readAccepted({
+        run,
+        approvalSubmissionRef,
+        candidateRef,
+        contextRef: prepared.result.contextRef,
+      });
+      if (!acceptedScoringRef)
         return waitFor({
           ports,
           run,
@@ -3304,25 +3313,16 @@ const stageA3: StageHandlerV1 = async ({ ports, run, state }) => {
           stage: "A3",
           cursor,
           suffix: "A3:scoring-review",
-          waitingRef: { kind: "review", reviewTaskRef: review },
+          waitingRef: { kind: "approval", approvalSubmissionRef },
           ...(optional ? { scoringOptional: true as const } : {}),
           statePatch: {
             agentTaskRefs: appendRef(state.agentTaskRefs, task.agentTaskRef),
-            reviewTaskRefs: appendRef(state.reviewTaskRefs, review),
+            approvalSubmissionRefs: appendRef(state.approvalSubmissionRefs, approvalSubmissionRef),
           },
         });
-      }
-      if (accepted.result.kind !== "accepted")
-        fail(
-          contractInvalid({
-            stage: "A3",
-            detailCode: "assessment-scoring-not-accepted",
-            occurredAt,
-          }),
-        );
       state = {
         ...state,
-        acceptedScoringRef: accepted.result.acceptedScoringRef,
+        acceptedScoringRef,
         agentTaskRefs: appendRef(state.agentTaskRefs, task.agentTaskRef),
       };
     }
@@ -3530,7 +3530,10 @@ const stageA4: StageHandlerV1 = async ({ ports, run, state }) => {
         deviationRecordRef,
         calibrationSuggestionRef,
         agentTaskRefs: appendRef(state.agentTaskRefs, task.agentTaskRef),
-        reviewTaskRefs: appendRef(state.reviewTaskRefs, suggestion.result.reviewTaskRef),
+        approvalSubmissionRefs: appendRef(
+          state.approvalSubmissionRefs,
+          suggestion.result.approvalSubmissionRef,
+        ),
       },
       links: () => [
         assessmentGraphLink({
@@ -3945,7 +3948,10 @@ const stageA8: StageHandlerV1 = async ({ ports, run, state }) => {
       siteContextRef,
     },
   });
-  if (recorded.kind === "failed") {
+  if (
+    recorded.kind === "failed" ||
+    (recorded.kind === "succeeded" && recorded.result.kind === "candidate")
+  ) {
     return await headToSummary({
       ports,
       run,
@@ -3967,19 +3973,6 @@ const stageA8: StageHandlerV1 = async ({ ports, run, state }) => {
       cursor,
       suffix: "A8",
       waitingRef: recorded.waiting,
-    });
-  }
-  if (recorded.result.kind === "waiting-review") {
-    const reviewTaskRef = recorded.result.reviewTaskRef;
-    return await waitFor({
-      ports,
-      run,
-      state,
-      stage: "A8",
-      cursor,
-      suffix: "A8",
-      waitingRef: { kind: "review", reviewTaskRef },
-      statePatch: { reviewTaskRefs: appendRef(state.reviewTaskRefs, reviewTaskRef) },
     });
   }
   if (recorded.result.kind !== "recorded") {

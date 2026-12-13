@@ -41,6 +41,10 @@ const defaultRelease = (descriptor: WorkflowPackageDescriptorV1): WorkflowReleas
 });
 const sameRef = (left: VersionReference, right: VersionReference) =>
   left.entityId === right.entityId && left.versionId === right.versionId;
+const resultKindFor = (
+  kind: WorkflowManagementCommandV1["kind"],
+): "published" | "deactivated" | "rolled-back" =>
+  kind === "deactivate" ? "deactivated" : kind === "rollback" ? "rolled-back" : "published";
 
 type StoredRelease = { revision: number; release: unknown };
 type ReleaseBindings = Partial<Record<WorkflowPackageIdV1, VersionReference>>;
@@ -140,23 +144,37 @@ export const createPostgresWorkflowGovernance = (options: {
       if (!identity) return undefined;
       const descriptor = descriptors.get(command.workflowId);
       if (!descriptor) return { kind: "invalid", code: "package-unavailable" };
-      const configuration =
-        command.kind === "restore-default"
-          ? descriptor.defaultConfiguration
-          : WorkflowPackageConfigurationV1Schema.parse(command.configuration);
-      for (const slot of Object.keys(configuration.prompts))
-        if (!Object.hasOwn(descriptor.defaultConfiguration.prompts, slot))
-          return { kind: "invalid", code: "unknown-prompt", field: slot };
-      for (const [key, value] of Object.entries(configuration.parameters)) {
-        const max = descriptor.parameterLimits[key as keyof typeof descriptor.parameterLimits];
-        if (value === undefined || max === undefined || value > max)
-          return { kind: "invalid", code: "parameter-out-of-range", field: key };
+      const configuration = await configurationFor(command, descriptor);
+      if (!configuration) return { kind: "invalid", code: "package-unavailable" };
+      // 停用与回滚不提交新配置：只追加决定，配置沿用被停用发布或历史发布的精确值。
+      if (command.kind === "publish" || command.kind === "restore-default") {
+        for (const slot of Object.keys(configuration.prompts))
+          if (!Object.hasOwn(descriptor.defaultConfiguration.prompts, slot))
+            return { kind: "invalid", code: "unknown-prompt", field: slot };
+        for (const [key, value] of Object.entries(configuration.parameters)) {
+          const max = descriptor.parameterLimits[key as keyof typeof descriptor.parameterLimits];
+          if (value === undefined || max === undefined || value > max)
+            return { kind: "invalid", code: "parameter-out-of-range", field: key };
+        }
       }
-      return publish(command, descriptor, configuration, identity, caller);
+      return appendRelease(command, descriptor, configuration, identity, caller);
     },
   };
 
-  async function publish(
+  const configurationFor = async (
+    command: WorkflowManagementCommandV1,
+    descriptor: WorkflowPackageDescriptorV1,
+  ): Promise<WorkflowReleaseV1["configuration"] | undefined> => {
+    if (command.kind === "restore-default") return descriptor.defaultConfiguration;
+    if (command.kind === "publish")
+      return WorkflowPackageConfigurationV1Schema.parse(command.configuration);
+    const source = await exact(
+      command.kind === "rollback" ? command.historicalReleaseRef : command.expectedReleaseRef,
+    );
+    return source?.configuration;
+  };
+
+  async function appendRelease(
     command: WorkflowManagementCommandV1,
     descriptor: WorkflowPackageDescriptorV1,
     configuration: WorkflowReleaseV1["configuration"],
@@ -203,6 +221,12 @@ export const createPostgresWorkflowGovernance = (options: {
             action: command.kind,
             actorId: identity.actorId,
             publishedAt: caller.issuedAt,
+            ...(command.kind === "deactivate" || command.kind === "rollback"
+              ? { reasonCode: command.reasonCode }
+              : {}),
+            ...(command.kind === "rollback"
+              ? { basedOnReleaseRef: command.historicalReleaseRef }
+              : {}),
           });
           await sql`INSERT INTO business.workflow_package_releases (workflow_id, revision, release)
           VALUES (${descriptor.id}, ${revision}, ${JSON.stringify(release)}::jsonb)`.execute(tx);
@@ -232,7 +256,7 @@ export const createPostgresWorkflowGovernance = (options: {
           ? await exact(receipt.resultRef.reference)
           : undefined;
       if (!release) throw makePersistenceError("TRANSACTION_FAILED", "workflow-package.readback");
-      return { kind: "published", release };
+      return { kind: resultKindFor(command.kind), release };
     } catch (error) {
       if (rejected === "authorization") return undefined;
       if (rejected === "stale-release") return { kind: "conflict", code: rejected };
@@ -268,15 +292,23 @@ export const createPostgresWorkflowGovernance = (options: {
         database,
       );
     } else {
-      const defaults = Object.fromEntries(
-        [...descriptors.values()].map((d) => [d.id, referenceFor(d, 0)]),
+      const rows = (
+        await sql<StoredRelease & { workflow_id: string }>`SELECT DISTINCT ON (workflow_id)
+          workflow_id, revision, release FROM business.workflow_package_releases
+          ORDER BY workflow_id, revision DESC`.execute(database)
+      ).rows;
+      const current = new Map(
+        rows.map((row) => [row.workflow_id, WorkflowReleaseV1Schema.parse(row.release)] as const),
       );
+      // 停用只追加决定：最新决定为停用的包不进入新运行绑定，已冻结运行仍按原引用解析。
+      const bindings = Object.fromEntries(
+        [...descriptors.values()]
+          .map((d) => current.get(d.id) ?? defaultRelease(d))
+          .filter((release) => release.action !== "deactivate")
+          .map((release) => [release.workflowId, release.releaseRef]),
+      ) as ReleaseBindings;
       await sql`INSERT INTO business.workflow_package_bindings (project_id, run_id, releases)
-        SELECT ${projectId}, ${runId}, ${JSON.stringify(defaults)}::jsonb ||
-          COALESCE(jsonb_object_agg(workflow_id, release->'releaseRef'), '{}'::jsonb)
-        FROM (SELECT DISTINCT ON (workflow_id) workflow_id, release FROM business.workflow_package_releases
-              ORDER BY workflow_id, revision DESC) AS active
-        WHERE workflow_id = ANY(${[...descriptors.keys()]}::text[]) ON CONFLICT DO NOTHING`.execute(
+        VALUES (${projectId}, ${runId}, ${JSON.stringify(bindings)}::jsonb) ON CONFLICT DO NOTHING`.execute(
         database,
       );
     }

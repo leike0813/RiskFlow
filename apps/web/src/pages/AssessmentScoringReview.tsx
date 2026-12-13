@@ -6,8 +6,9 @@
  * 人工改判必须引用冻结证据；资料仍不足时退回补充资料。
  *
  * 保存走既有确认控件：命令在打开确认这一刻定型，用户确认后才发出；
- * 取消确认不写任何业务事实。修订成功后由复核决定面板批准新候选。
+ * 取消确认不写任何业务事实。改判即为决定。
  */
+import type { ApprovalSubmissionDetailV1 } from "@riskflow/contracts/ports";
 import { useMemo, useState } from "react";
 
 import { Card } from "../components/Card";
@@ -26,7 +27,6 @@ import {
   scoringEvidenceIds,
   sendScoringRevision,
   type AssessmentScoringReviewView,
-  type ScoringArtifactRef,
   type ScoringCandidateItemView,
   type ScoringContextView,
   type ScoringIndicatorView,
@@ -34,12 +34,9 @@ import {
 } from "../api/assessmentScoring";
 
 export interface AssessmentScoringReviewProps {
-  readonly contextRef: ScoringArtifactRef;
-  readonly candidateRef: ScoringArtifactRef;
-  /** 修订命令的可用性取服务端对该复核任务的真实判定，界面不自行放行。 */
+  readonly detail: ApprovalSubmissionDetailV1;
   readonly availability: WebActionAvailabilityV1;
-  /** 修订成功后把新候选引用交给复核决定面板，由它提交批准决定。 */
-  readonly onRevised: (candidateRef: ScoringArtifactRef) => void;
+  readonly onRevised: () => void;
 }
 
 /** 草稿初值来自候选事实；证据要求覆盖不预选，由复核者逐项确认。 */
@@ -69,15 +66,14 @@ const initialDrafts = (
 };
 
 export function AssessmentScoringReview({
-  contextRef,
-  candidateRef,
+  detail,
   availability,
   onRevised,
 }: AssessmentScoringReviewProps) {
+  const candidateRef = detail.approvalSubmissionRef.targetRef.reference;
   const { state, retry } = usePageQuery(
-    (projectId, signal) =>
-      readAssessmentScoringReview(projectId, { contextRef, candidateRef }, signal),
-    [contextRef.entityId, contextRef.versionId, candidateRef.entityId, candidateRef.versionId],
+    (projectId, signal) => readAssessmentScoringReview(projectId, { candidateRef }, signal),
+    [candidateRef.entityId, candidateRef.versionId],
   );
   return (
     <div data-assessment-scoring-review="true" data-assessment-scoring-state={state.kind}>
@@ -90,12 +86,17 @@ export function AssessmentScoringReview({
       >
         {(review) => (
           <Card title="评分候选与依据">
-            <ScoringReviewForm
-              key={review.candidateRef.entityId + "@" + review.candidateRef.versionId}
-              review={review}
-              availability={availability}
-              onRevised={onRevised}
-            />
+            {detail.status === "submitted" && detail.unit && availability.kind === "allowed" ? (
+              <ScoringReviewForm
+                detail={detail}
+                key={review.candidateRef.entityId + "@" + review.candidateRef.versionId}
+                review={review}
+                availability={availability}
+                onRevised={onRevised}
+              />
+            ) : (
+              <ScoringCandidateTable context={review.context} candidate={review.candidate} />
+            )}
           </Card>
         )}
       </PageStateView>
@@ -104,18 +105,19 @@ export function AssessmentScoringReview({
 }
 
 export function ScoringReviewForm({
+  detail,
   review,
   availability,
   onRevised,
 }: {
   readonly review: AssessmentScoringReviewView;
+  readonly detail: ApprovalSubmissionDetailV1;
   readonly availability: WebActionAvailabilityV1;
-  readonly onRevised: (candidateRef: ScoringArtifactRef) => void;
+  readonly onRevised: () => void;
 }) {
   const [drafts, setDrafts] = useState<Readonly<Record<string, ScoringItemDraft>>>(() =>
     initialDrafts(review),
   );
-  const [savedRef, setSavedRef] = useState<ScoringArtifactRef | undefined>(undefined);
   const scope = useProjectConfirmationScope();
   const revision = useMemo(
     () => buildScoringRevision({ context: review.context, candidate: review.candidate, drafts }),
@@ -134,7 +136,8 @@ export function ScoringReviewForm({
 
   const createPlan = (): CommandConfirmationPlanV1<PreparedCommandV1> => {
     // 请求在打开确认这一刻定型：命令身份、幂等键与修订载荷此后不再重算。
-    if (scope === undefined || scope.kind !== "project") throw clientError("CONTRACT_INVALID");
+    if (scope === undefined || scope.kind !== "project" || scope.projectId !== detail.projectId)
+      throw clientError("CONTRACT_INVALID");
     const planned = buildScoringRevision({
       context: review.context,
       candidate: review.candidate,
@@ -142,9 +145,7 @@ export function ScoringReviewForm({
     });
     if (!planned.ok) throw clientError("CONTRACT_INVALID");
     const request = prepareScoringRevision({
-      projectId: scope.projectId,
-      contextRef: review.contextRef,
-      candidateRef: review.candidateRef,
+      detail,
       items: planned.items,
     });
     return {
@@ -165,10 +166,10 @@ export function ScoringReviewForm({
         { entityId: review.candidateRef.entityId, versionId: review.candidateRef.versionId },
       ],
       expectedFacts: ["assessment-scoring:v1"],
-      externalEffects: ["生成新的评分候选工件；原候选保持不变，仍需在复核决定中批准"],
+      externalEffects: ["改判后立即冻结评分并登记审批决定"],
       impact: "standard",
       summary: {
-        action: "保存评分修订",
+        action: "确认改判",
         target: "评分候选",
         impact: `修订 ${planned.items.length} 个指标的评分`,
       },
@@ -184,19 +185,7 @@ export function ScoringReviewForm({
     readonly kind: "reference";
     readonly resultRef: ReturnType<typeof asContractReference>;
   }> => {
-    const revised = await sendScoringRevision(confirmation.request);
-    setSavedRef(revised.candidateRef);
-    onRevised(revised.candidateRef);
-    return {
-      kind: "reference" as const,
-      resultRef: asContractReference({
-        kind: "content-artifact",
-        reference: {
-          entityId: revised.candidateRef.entityId,
-          versionId: revised.candidateRef.versionId,
-        },
-      }),
-    };
+    return { kind: "reference", resultRef: await sendScoringRevision(confirmation.request) };
   };
 
   return (
@@ -229,28 +218,20 @@ export function ScoringReviewForm({
             尚未改判任何指标。可接受原候选，或根据现有证据改判；资料不足时请退回补充资料。
           </p>
         )}
-        {savedRef === undefined ? null : (
-          <p className="rv-ok" data-scoring-revision-saved="true">
-            {"已生成修订候选 " +
-              savedRef.entityId +
-              "@" +
-              savedRef.versionId +
-              "，请在下方候选中选中该修订候选后提交「批准修订评分」。"}
-          </p>
-        )}
         {revision.ok ? (
           <ConfirmButton
-            label="保存修订候选"
+            label="确认改判"
             availability={availability}
             requiredPermission={{ kind: "business", actions: ["accept-or-revise-scoring"] }}
             scope={scope}
             intentRevision={intentRevision}
             createPlan={createPlan}
             submit={submit}
+            onSucceeded={onRevised}
           />
         ) : (
           <button type="button" className="rv-btn" disabled>
-            保存修订候选
+            确认改判
           </button>
         )}
       </div>

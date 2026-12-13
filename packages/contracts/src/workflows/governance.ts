@@ -53,9 +53,12 @@ export const WorkflowReleaseV1Schema = z.strictObject({
   workflowId: WorkflowPackageIdV1Schema,
   codeVersion: IdentifierSchema,
   configuration: WorkflowPackageConfigurationV1Schema,
-  action: z.enum(["default", "publish", "restore-default"]),
+  action: z.enum(["default", "publish", "restore-default", "deactivate", "rollback"]),
   actorId: IdentifierSchema.optional(),
   publishedAt: IsoDateTimeSchema.optional(),
+  // 停用与回滚追加的决定事实：原因码与回滚来源发布引用；发布与恢复默认不带这两个字段。
+  reasonCode: IdentifierSchema.optional(),
+  basedOnReleaseRef: VersionReferenceSchema.optional(),
 });
 
 export const WorkflowManagementQueryV1Schema = z.discriminatedUnion("kind", [
@@ -101,20 +104,57 @@ export const WorkflowManagementCommandV1Schema = z.discriminatedUnion("kind", [
     configuration: WorkflowPackageConfigurationV1Schema,
   }),
   z.strictObject({ kind: z.literal("restore-default"), ...publication }),
+  // 停用工作流包：只追加停用决定与原因，不删除也不改写既有发布与历史运行引用。
+  z.strictObject({
+    kind: z.literal("deactivate"),
+    ...publication,
+    reasonCode: IdentifierSchema,
+  }),
+  // 回滚到既有发布：以历史发布的精确配置追加一个新发布，历史发布与停用决定保持不变。
+  z.strictObject({
+    kind: z.literal("rollback"),
+    ...publication,
+    historicalReleaseRef: VersionReferenceSchema,
+    reasonCode: IdentifierSchema,
+  }),
 ]);
 
-export const WorkflowManagementCommandResultV1Schema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("published"), release: WorkflowReleaseV1Schema }),
-  z.strictObject({
-    kind: z.literal("conflict"),
-    code: z.enum(["stale-release", "idempotency-conflict"]),
-  }),
-  z.strictObject({
-    kind: z.literal("invalid"),
-    code: z.enum(["parameter-out-of-range", "unknown-prompt", "package-unavailable"]),
-    field: z.string().optional(),
-  }),
-]);
+export const WorkflowManagementCommandResultV1Schema = z
+  .discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("published"), release: WorkflowReleaseV1Schema }),
+    // 停用与回滚各自返回真实登记的发布引用，MUST NOT 以 published 结果或追加默认配置冒充。
+    z.strictObject({ kind: z.literal("deactivated"), release: WorkflowReleaseV1Schema }),
+    z.strictObject({ kind: z.literal("rolled-back"), release: WorkflowReleaseV1Schema }),
+    z.strictObject({
+      kind: z.literal("conflict"),
+      code: z.enum(["stale-release", "idempotency-conflict"]),
+    }),
+    z.strictObject({
+      kind: z.literal("invalid"),
+      code: z.enum(["parameter-out-of-range", "unknown-prompt", "package-unavailable"]),
+      field: z.string().optional(),
+    }),
+  ])
+  .superRefine((result, context) => {
+    // 结果种类与追加的发布决定必须一致：停用与回滚不得以发布结果或默认配置冒充。
+    const mismatch = {
+      code: "custom" as const,
+      path: ["release", "action"],
+      message: "release action does not match the command result",
+    };
+    if (result.kind === "deactivated" && result.release.action !== "deactivate") {
+      context.addIssue(mismatch);
+    }
+    if (result.kind === "rolled-back" && result.release.action !== "rollback") {
+      context.addIssue(mismatch);
+    }
+    if (
+      result.kind === "published" &&
+      (result.release.action === "deactivate" || result.release.action === "rollback")
+    ) {
+      context.addIssue(mismatch);
+    }
+  });
 
 export type WorkflowPackageIdV1 = z.infer<typeof WorkflowPackageIdV1Schema>;
 export type WorkflowPackageConfigurationV1 = z.infer<typeof WorkflowPackageConfigurationV1Schema>;

@@ -113,19 +113,19 @@ describe.sequential("IP-04 生产评估依据装配（真实 C06/C15/C16/C18/C19
     await requireFixture().close();
   });
 
-  it("C15 真实收口产出清洗任务，C18 十一类配置经 C16/C07 审核发布", async () => {
+  it("C15 真实收口产出清洗任务，C18 十一类配置经 C16 人工确认发布", async () => {
     const basis = requireWorld();
     const task = await basis.cleaningTaskAdapter.getTask(basis.dataCleaningTaskRef);
     expect(task?.state.status).toBe("completed");
 
-    // C18 十一类配置各自形成一个已发布配置发布集：发布是审核决定的产物，不存在独立入口。
+    // C18 十一类配置各自形成一个已发布配置发布集：确认理由与发布版本一同保存。
     const releases = await requireFixture().cleaning.postgres.adminPool.query<{
       definition_type: string;
       count: string;
     }>(
       `SELECT definition_type, count(*)::text AS count
          FROM business.knowledge_releases
-        WHERE project_id = $1 AND review_decision_ref IS NOT NULL
+        WHERE project_id = $1 AND confirmation_reason IS NOT NULL AND review_decision_ref IS NULL
         GROUP BY definition_type ORDER BY definition_type`,
       [basis.world.projectId],
     );

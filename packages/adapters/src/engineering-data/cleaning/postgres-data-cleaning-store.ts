@@ -129,7 +129,6 @@ const VALIDATION_PURPOSE = "agent-validation";
 const RESULT_PURPOSE = "engineering-data.data-cleaning-result";
 const PREPARATION_BRANCH = "engineering-data.identification-preparation" as const;
 const EVIDENCE_ACCESS_BRANCH = "engineering-data.evidence-access" as const;
-const MONITORING_BRANCH = "engineering-data.monitoring-snapshot" as const;
 const FREEZE_ACTION = "freeze-identification-and-assessment-input" as const;
 const MAX_MANIFEST_BYTES = 1_048_576;
 
@@ -1897,10 +1896,7 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
 
   async #verify(
     context: CleaningCommandContext,
-    branch:
-      | typeof PREPARATION_BRANCH
-      | typeof MONITORING_BRANCH
-      | "engineering-data.complete-identification-preparation",
+    branch: typeof PREPARATION_BRANCH | "engineering-data.complete-identification-preparation",
     spatialScopeRefs: readonly { reference: { entityId: string; versionId: string } }[],
     sourceVersionRefs: readonly SourceVersionRefV1[],
   ): Promise<EngineeringFreezeCommandV1["authorization"]> {
@@ -2009,18 +2005,15 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
         }),
       };
     }
-    const authorization = await this.#deriveMonitoringAuthorization(
-      context,
-      { sourceVersionRefs: command.payload.sourceVersionRefs },
-      monitoringPolicy.monitoringSeriesRef,
-    );
+    // C14 与 C15 共用冻结动作。沿用复验后的范围，C14 再按实际监测序列和证据校验。
     const frozen = await this.#monitoringStore.freezeSnapshot({
       commandId: `${command.commandId}:monitoring`,
       idempotencyKey: `${command.idempotencyKey}:monitoring`,
       projectId: command.projectId,
       actorId: command.actorId,
       issuedAt: command.issuedAt,
-      authorization,
+      authorization: context.authorization,
+      ...(command.unit ? { unit: command.unit } : {}),
       kind: "monitoring-snapshot",
       payload: {
         monitoringSeriesRef: monitoringPolicy.monitoringSeriesRef,
@@ -2058,41 +2051,6 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
         availability,
       },
     };
-  }
-
-  /**
-   * C06 授权上下文按 (invocationId, project, branch) 绑定，因此 C14 的冻结必须使用
-   * 以本次冻结为父上下文的窄化 system 授权，而不是直接复用 C15 自己的上下文。
-   */
-  async #deriveMonitoringAuthorization(
-    context: CleaningCommandContext,
-    request: { readonly sourceVersionRefs: readonly SourceVersionRefV1[] },
-    monitoringSeriesRef: MonitoringSeriesRefV1,
-  ): Promise<EngineeringFreezeCommandV1["authorization"]> {
-    const decision = await this.#access.authorize({
-      invocationId: `${context.commandId}:monitoring`,
-      projectId: context.projectId,
-      branch: MONITORING_BRANCH,
-      requestedSpatialScopeRefs: [...context.authorization.spatialScopeRefs] as never,
-      // 窄化到本次冻结命令的资料版本；C14 冻结仍会以监测样本的资料版本复验当前授权，
-      // 因此监测序列必须引用同一批资料版本，否则准备按授权失败阻断而不是放宽。
-      requestedSourceVersionRefs: request.sourceVersionRefs as never,
-      requestedAt: context.issuedAt,
-      invocation: {
-        kind: "system",
-        systemActorId: context.actorId,
-        reasonCode: "data-cleaning-monitoring-freeze",
-      },
-      parentContext: context.authorization,
-      causalRunRef: {
-        kind: "workflow-run",
-        reference: {
-          entityId: `data-cleaning-${referenceKey(monitoringSeriesRef)}`,
-          versionId: "1",
-        },
-      },
-    });
-    return decision.context;
   }
 
   async #startCleaningTask(

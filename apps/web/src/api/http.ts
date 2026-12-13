@@ -1,6 +1,6 @@
 import {
   AuthorizationContextRefV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  BRANCH_REQUIRED_ACTIONS_V1,
   ProjectAccessPresentationV2Schema,
 } from "@riskflow/contracts/ports";
 import type { ActionV1 } from "@riskflow/contracts/vocabulary";
@@ -426,6 +426,13 @@ const C09_INTROSPECT_OPERATION_V1 = C09_SESSION_OPERATIONS_V1[3] as C09Operation
   SessionMetadataViewV1
 >;
 
+/**
+ * 分支到动作的索引视图：已退场分支标识不在索引内，按未知分支收口。
+ * 索引只用于核对操作描述符，不用于签发；签发一律由服务端按解析入口判定。
+ */
+const branchRequiredActionsV1: Readonly<Record<string, readonly ActionV1[]>> =
+  BRANCH_REQUIRED_ACTIONS_V1;
+
 /** 分支声明的动作与操作描述符声明的动作必须逐项一致。 */
 const sameActions = (left: readonly ActionV1[], right: readonly ActionV1[]): boolean =>
   left.length === right.length && left.every((action, index) => action === right[index]);
@@ -462,9 +469,9 @@ const assertOperation = (operation: AnyC09OperationV1): void => {
   if (operation.method !== "POST") throw new Error("invalid C09 operation method");
   if (
     operation.branch === null ||
-    !Object.hasOwn(MODULE_BRANCH_ACTION_V1, operation.branch) ||
+    !Object.hasOwn(branchRequiredActionsV1, operation.branch) ||
     operation.requiredActions === null ||
-    !sameActions(MODULE_BRANCH_ACTION_V1[operation.branch], operation.requiredActions) ||
+    !sameActions(branchRequiredActionsV1[operation.branch] ?? [], operation.requiredActions) ||
     operation.path !== expectedProjectPath(operation.mode, operation.branch)
   )
     throw new Error("invalid C09 project operation");
@@ -483,7 +490,7 @@ export const createC09Operation = <TRequest, TResult>(input: {
     method: "POST" as const,
     path: expectedProjectPath(input.mode, input.branch),
     branch: input.branch,
-    requiredActions: MODULE_BRANCH_ACTION_V1[input.branch],
+    requiredActions: branchRequiredActionsV1[input.branch] ?? [],
     encode: input.encode,
     decode: input.decode,
   });

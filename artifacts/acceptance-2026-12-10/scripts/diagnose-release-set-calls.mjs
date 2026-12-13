@@ -19,7 +19,7 @@ const governance = [];
 page.on("response", async (response) => {
   const url = response.url();
   if (!url.includes("governance-read")) return;
-  let operation = null;
+  let operation;
   try {
     operation = response.request().postDataJSON()?.payload?.operation ?? null;
   } catch {

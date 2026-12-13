@@ -59,6 +59,7 @@ import {
   RetrievalArtifactSetRefV1Schema,
   ResponseRecommendationRefV1Schema,
   ReviewTaskRefV1Schema,
+  ApprovalSubmissionRefV1Schema,
   RiskAssessmentRecordRefV1Schema,
   RiskInputVersionRefV1Schema,
   RiskFlowRunResultRefV1Schema,
@@ -464,7 +465,7 @@ export const IdentificationStageResultV1Schema = z.discriminatedUnion("stage", [
     ...identificationStageBase,
     stage: z.literal("I7"),
     acceptanceRouteSetRef: AcceptanceRouteSetRefV1Schema,
-    reviewTaskRefs: z.array(ReviewTaskRefV1Schema),
+    approvalSubmissionRefs: z.array(ApprovalSubmissionRefV1Schema),
   }),
   z.strictObject({
     ...identificationStageBase,
@@ -508,6 +509,7 @@ const AssessmentA8StageResultV1Schema = z.discriminatedUnion("resultKind", [
     resultKind: z.literal("recorded"),
     responseRecommendationRef: ResponseRecommendationRefV1Schema,
   }),
+  // 旧运行的等待事实仅供重放。
   z.strictObject({
     ...assessmentStageBase,
     stage: z.literal("A8"),
@@ -663,7 +665,7 @@ export const IdentificationGraphStateV1Schema = z
     waitingRef: WaitingRefV1Schema.optional(),
     agentTaskRefs: z.array(AgentTaskRefV1Schema),
     acceptedRiskRecordRefs: z.array(StandardizedRiskRecordRefV1Schema),
-    reviewTaskRefs: z.array(ReviewTaskRefV1Schema),
+    approvalSubmissionRefs: z.array(ApprovalSubmissionRefV1Schema),
     rejectedGroupRefs: z.array(IdentificationGroupRefV1Schema),
     failedWorkItemRefs: z.array(IdentificationWorkItemRefV1Schema),
     lastStageResultRef: StageResultRefV1Schema.optional(),
@@ -704,7 +706,7 @@ export const AssessmentGraphStateV1Schema = z
     feedbackRef: FeedbackRefV1Schema.optional(),
     deviationRecordRef: DeviationRecordRefV1Schema.optional(),
     calibrationSuggestionRef: CalibrationSuggestionRefV1Schema.optional(),
-    reviewTaskRefs: z.array(ReviewTaskRefV1Schema),
+    approvalSubmissionRefs: z.array(ApprovalSubmissionRefV1Schema),
     lastStageResultRef: StageResultRefV1Schema.optional(),
     lastRouteDecisionRef: RouteDecisionRefV1Schema.optional(),
     lastErrorRef: WorkflowErrorRefV1Schema.optional(),

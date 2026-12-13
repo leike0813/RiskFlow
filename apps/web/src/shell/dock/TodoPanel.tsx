@@ -12,7 +12,7 @@ import { useEngineeringOptional } from "../../api/engineering.js";
 import { C09HttpError } from "../../api/http.js";
 import { readReviewTodo, type ReviewTodoRequestV1 } from "../../api/searchDock.js";
 import { TechnicalDetails } from "../../components/TechnicalDetails";
-import { REVIEW_TYPE_LABEL } from "../../pages/identificationShared";
+
 import {
   RESPONSE_RELATION_RECORD_KINDS,
   buildResponseWorkspacePath,
@@ -180,16 +180,8 @@ const TodoSourceBlock = ({
     readReviewTodo(projectId, request, controller.signal).then(
       (result) => {
         if (!current) return;
-        // 只读用例不接受等待分支；缺 result 的成功体按不可用收口。
-        if (result.kind !== "succeeded") {
-          setState({
-            kind: "unavailable",
-            code: result.kind === "failed" ? result.error.code : "CONTRACT_INVALID",
-          });
-          return;
-        }
         // 指定来源的读取只返回该键；缺键说明服务端没有按请求返回，按不可用收口。
-        const status = result.result.sources[source];
+        const status = result.sources[source];
         setState(
           status === undefined
             ? { kind: "unavailable", code: "CONTRACT_INVALID" }
@@ -273,7 +265,12 @@ const TodoSourceBlock = ({
                 >
                   <span className="todo-summary">
                     {item.source === "reviews"
-                      ? (REVIEW_TYPE_LABEL[item.item.reviewTaskRef.reviewType] ?? "复核任务")
+                      ? {
+                          "identification-acceptance": "识别结果",
+                          "scoring-acceptance": "指标评分",
+                          "response-adoption": "处置建议",
+                          "calibration-approval": "校准建议",
+                        }[item.item.approvalSubmissionRef.approvalPoint]
                       : item.source === "warnings"
                         ? (item.item.riskEventSummary ?? item.item.triggerType)
                         : item.source === "commands"

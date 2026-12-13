@@ -82,7 +82,7 @@ export const RuleFactExtractionPolicyV1Schema = z.strictObject({
 export type RuleFactExtractionPolicyV1 = z.infer<typeof RuleFactExtractionPolicyV1Schema>;
 
 export interface RuleFactExtractionTaskPortV1 {
-  requestReview(
+  prepareCandidateWait(
     candidate: RuleRuntimeFactCandidateV1,
     task: AgentTaskSnapshotV1,
     recordedCandidate: AgentCandidateVersionV1,
@@ -153,7 +153,11 @@ export const createRuleFactExtractionTaskDefinition = (
       return port.complete(RuleRuntimeFactCandidateV1Schema.parse(value), task, recordedCandidate);
     },
     requestDomainReview: (value, task, recordedCandidate) =>
-      port.requestReview(RuleRuntimeFactCandidateV1Schema.parse(value), task, recordedCandidate),
+      port.prepareCandidateWait(
+        RuleRuntimeFactCandidateV1Schema.parse(value),
+        task,
+        recordedCandidate,
+      ),
     resolveDomainReview: port.resolveReview,
   };
 };
@@ -294,7 +298,7 @@ export const prepareRuleRuntimeFactManifest = (input: {
   };
 };
 
-/** 候选校验不写接纳事实；语义陈述与估计必须继续取得实际复核证明。 */
+/** 候选校验不写接纳事实；语义陈述与估计必须经当前修订绑定的人工确认。 */
 export const validateRuleRuntimeFactCandidate = async (input: {
   readonly manifest: RuleRuntimeFactManifestV1;
   readonly manifestRef: ContentArtifactRefV1;
@@ -484,6 +488,7 @@ export const acceptRuleRuntimeFactCandidate = async (input: {
   readonly validationRef: ContentArtifactRefV1;
   readonly ports: RuleRuntimeFactValidationPortsV1;
   readonly review?: ReviewDecisionStateV1;
+  readonly revisionRef?: ContentArtifactRefV1;
   readonly revisedCandidate?: {
     readonly reference: ContentArtifactRefV1;
     readonly candidate: RuleRuntimeFactCandidateV1;
@@ -499,6 +504,7 @@ export const acceptRuleRuntimeFactCandidate = async (input: {
     throw new TypeError("RULE_FACT_TASK_BINDING_MISMATCH");
   const original = RuleRuntimeFactCandidateV1Schema.parse(input.candidate);
   const review = input.review;
+  const revisionRef = input.revisionRef;
   if (
     review !== undefined &&
     (review.projectId !== manifest.projectId ||
@@ -519,6 +525,8 @@ export const acceptRuleRuntimeFactCandidate = async (input: {
     review.decision.kind !== "approve-revised-candidate"
   )
     throw new TypeError("RULE_FACT_REVIEW_NOT_APPROVED");
+  if (revisionRef !== undefined && task.state.cancelRequested)
+    throw new TypeError("RULE_FACT_REVISION_BINDING_MISMATCH");
   let candidate = original;
   const revised = input.revisedCandidate;
   if (review?.decision.kind === "approve-revised-candidate") {
@@ -530,11 +538,24 @@ export const acceptRuleRuntimeFactCandidate = async (input: {
       !isDeepStrictEqual(candidate.manifestRef, original.manifestRef)
     )
       throw new TypeError("RULE_FACT_REVISION_BINDING_MISMATCH");
+  } else if (revisionRef !== undefined) {
+    if (revised) {
+      candidate = RuleRuntimeFactCandidateV1Schema.parse(revised.candidate);
+      if (
+        candidate.candidateVersion !== original.candidateVersion ||
+        !isDeepStrictEqual(candidate.manifestRef, original.manifestRef)
+      )
+        throw new TypeError("RULE_FACT_REVISION_BINDING_MISMATCH");
+    }
   } else if (revised !== undefined) throw new TypeError("RULE_FACT_UNCONFIRMED_REVISION");
   const checked = await validateRuleRuntimeFactCandidate({ ...input, candidate });
   if (!checked.valid || !checked.complete) throw new TypeError("RULE_FACT_CANDIDATE_INVALID");
-  if (!review && checked.outcomes.some((outcome) => outcome.status === "needs-review"))
-    throw new TypeError("RULE_FACT_REVIEW_REQUIRED");
+  if (
+    !review &&
+    revisionRef === undefined &&
+    checked.outcomes.some((outcome) => outcome.status === "needs-review")
+  )
+    throw new TypeError("RULE_FACT_CONFIRMATION_REQUIRED");
   const facts: RuleRuntimeFactSetV1["facts"] = [];
   const issues: RuleRuntimeFactSetV1["issues"] = [];
   const operations = new Map(candidate.operations.map((entry) => [entry.requirementId, entry]));
@@ -579,13 +600,15 @@ export const acceptRuleRuntimeFactCandidate = async (input: {
       value: proposal.value,
       ...(proposal.unit === undefined ? {} : { unit: proposal.unit }),
       acceptance:
-        review && (outcome.status === "needs-review" || changed)
-          ? {
-              kind: "human",
-              reviewTaskRef: review.reviewTaskRef,
-              reviewDecisionRef: review.reviewDecisionRef,
-            }
-          : { kind: "deterministic", validationRef },
+        revisionRef && (outcome.status === "needs-review" || changed)
+          ? { kind: "human", revisionRef }
+          : review && (outcome.status === "needs-review" || changed)
+            ? {
+                kind: "human",
+                reviewTaskRef: review.reviewTaskRef,
+                reviewDecisionRef: review.reviewDecisionRef,
+              }
+            : { kind: "deterministic", validationRef },
     });
   }
   const result = RuleRuntimeFactSetV1Schema.parse({

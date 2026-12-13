@@ -1,6 +1,8 @@
-import { MODULE_BRANCH_ACTION_V1, type ModuleBranchV1 } from "@riskflow/contracts/ports";
-
-import { ModuleBranchV1Schema } from "./schema.js";
+import {
+  BRANCH_REQUIRED_ACTIONS_V1,
+  requiredActionsForBranchV1,
+  type ModuleBranchV1,
+} from "@riskflow/contracts/ports";
 import {
   PresetRoleV1Schema,
   ProjectRoleV1Schema,
@@ -156,18 +158,16 @@ export const projectRolesFromStoredRoles = (roles: readonly string[]): readonly 
 export const isActionAllowed = (roles: readonly ProjectRoleV1[], action: ActionV1): boolean =>
   roles.some((role) => actionsForRole(role).includes(action));
 
-/** 分支声明的全部动作：过渡期唯一判权接缝。 */
-export const branchActions = (branch: ModuleBranchV1): readonly ActionV1[] => {
-  ModuleBranchV1Schema.parse(branch);
-  return MODULE_BRANCH_ACTION_V1[branch];
-};
+/** 分支声明的全部动作：分支到动作的唯一解析入口在契约层（design D-01／D-18）。 */
+export const branchActions = (branch: ModuleBranchV1): readonly ActionV1[] =>
+  requiredActionsForBranchV1(branch);
 
-/** 声明动作与给定动作完全一致的分支：过渡期按动作反查持久化用的分支标识。 */
+/** 声明动作与给定动作完全一致的分支：按动作反查持久化用的分支标识；已退场标识不可反查。 */
 export const branchesForActions = (actions: readonly ActionV1[]): readonly ModuleBranchV1[] => {
   const wanted = new Set(actions);
   return Object.freeze(
-    (Object.keys(MODULE_BRANCH_ACTION_V1) as ModuleBranchV1[]).filter((branch) => {
-      const declared = MODULE_BRANCH_ACTION_V1[branch];
+    (Object.keys(BRANCH_REQUIRED_ACTIONS_V1) as ModuleBranchV1[]).filter((branch) => {
+      const declared = requiredActionsForBranchV1(branch);
       return declared.length === wanted.size && declared.every((action) => wanted.has(action));
     }),
   );

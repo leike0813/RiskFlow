@@ -14,7 +14,7 @@ const requiredOptions = (): RiskCandidateFinalizationCompositionOptionsV1 =>
     transactionUnit: {},
     artifactStore: {},
     modelGateway: {},
-    review: {},
+    approval: {},
     modelContextReader: {
       readExact: async () => ({
         kind: "failed",
@@ -33,7 +33,7 @@ const REQUIRED_DEPENDENCIES = [
   "transactionUnit",
   "artifactStore",
   "modelGateway",
-  "review",
+  "approval",
   "modelContextReader",
   "workPlanReader",
   "policyProvider",

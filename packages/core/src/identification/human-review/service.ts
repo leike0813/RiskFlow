@@ -2,13 +2,12 @@ import { type ActionV1 } from "@riskflow/contracts/vocabulary";
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
   ModuleErrorV1Schema,
-  ReviewDecisionCommandV1Schema,
   type ContractReferenceV1,
   type IdentificationCandidateSetRefV1,
   type IdentificationGroupRefV1,
   type ModuleErrorV1,
   type ReviewDecisionV1,
-  type ReviewTaskRefV1,
+  type ApprovalSubmissionRefV1,
 } from "@riskflow/contracts/ports";
 
 import { branchActions } from "../../access/policy.js";
@@ -30,8 +29,10 @@ import {
 import type { IdentificationHumanReviewServiceOptionsV1 } from "./ports.js";
 
 const STAGE_PREFIX = IDENTIFICATION_HUMAN_REVIEW_STAGE_PREFIX_V1;
-/** C07 正式人工决定按分支 review-audit.decide-review 声明的审批动作判权。 */
-const REQUIRED_ACTIONS: readonly ActionV1[] = branchActions("review-audit.decide-review");
+/** 识别验收决定按存活分支 risk-identification.approve-acceptance 声明的动作判权。 */
+const REQUIRED_ACTIONS: readonly ActionV1[] = branchActions(
+  "risk-identification.approve-acceptance",
+);
 
 const diagnosticRef = (stage: string) => ({
   kind: "diagnostic-artifact" as const,
@@ -163,8 +164,8 @@ const publicDecisionFor = (
 
 /**
  * 识别人工复核深模块（design D-01/D-02/D-06/D-07）：只组合 C07 授权先行的待处理任务窄读、
- * C22 候选修订接缝与 C07 决定公共分支。六类决定最终只提交一次标准 `decideReview`，因此授权、
- * 幂等、逐项事务、审计与 `review.review-resolved.v1` 恢复信号全部由 C07 原子成立；C23 不实现
+ * C22 候选修订接缝与 C07 决定公共分支。六类决定最终只提交一次标准 审批决定，因此授权、
+ * 幂等、逐项事务、审计与 `approval.decided.v1` 恢复信号全部由 C07 原子成立；C23 不实现
  * 平行工作流状态机，也不在批量中建立跨任务事务，也不直接调用 workflow resume。
  */
 export class IdentificationHumanReviewService {
@@ -175,7 +176,7 @@ export class IdentificationHumanReviewService {
     const required: readonly (keyof IdentificationHumanReviewServiceOptionsV1)[] = [
       "pendingReviewReader",
       "reviewRevision",
-      "review",
+      "approval",
     ];
     for (const key of required) {
       if (options[key] === undefined) {
@@ -218,8 +219,16 @@ export class IdentificationHumanReviewService {
       const result = await this.decide(item);
       results.push(
         result.kind === "succeeded"
-          ? { kind: "succeeded", reviewTaskRef: item.reviewTaskRef, result: result.result }
-          : { kind: "failed", reviewTaskRef: item.reviewTaskRef, error: result.error },
+          ? {
+              kind: "succeeded",
+              approvalSubmissionRef: item.approvalSubmissionRef,
+              result: result.result,
+            }
+          : {
+              kind: "failed",
+              approvalSubmissionRef: item.approvalSubmissionRef,
+              error: result.error,
+            },
       );
     }
     return IdentificationHumanReviewBatchResultV1Schema.parse({ kind: "succeeded", results });
@@ -233,12 +242,10 @@ export class IdentificationHumanReviewService {
     command: IdentificationHumanReviewCommandV1,
   ): Promise<IdentificationHumanReviewResultV1> {
     const occurredAt = this.#now().toISOString();
-    if (command.reviewTaskRef.reviewType !== "identification-group")
-      throw new TypeError("identification review requires an identification task");
-    const causalRunId = command.reviewTaskRef.waitingRunRef.reference.entityId;
+    const causalRunId = command.commandId;
     const read = await this.#options.pendingReviewReader.readPendingIdentificationReview({
       projectId: command.projectId,
-      reviewTaskRef: command.reviewTaskRef,
+      approvalSubmissionRef: command.approvalSubmissionRef,
       authorization: command.authorization,
       idempotencyKey: command.idempotencyKey,
       invocationId: command.commandId,
@@ -246,7 +253,13 @@ export class IdentificationHumanReviewService {
     });
     if (read.kind === "blocked") {
       return this.#fail(
-        this.#readFailure(read.detailCode, command.reviewTaskRef, command, occurredAt, causalRunId),
+        this.#readFailure(
+          read.detailCode,
+          command.approvalSubmissionRef,
+          command,
+          occurredAt,
+          causalRunId,
+        ),
       );
     }
     // `decided` 与 `pending` 走同一路径：修订接缝与 C07 决定都按命令身份幂等，
@@ -281,36 +294,21 @@ export class IdentificationHumanReviewService {
       revision = outcome;
     }
 
-    const decisionCommand = ReviewDecisionCommandV1Schema.safeParse({
-      kind: "decide-review",
+    const decided = await this.#options.approval.decide({
       commandId: command.commandId,
       idempotencyKey: command.idempotencyKey,
       projectId: command.projectId,
       actorId: command.actorId,
       issuedAt: command.issuedAt,
-      authorization: command.authorization,
-      payload: {
-        reviewTaskRef: task.reviewTaskRef,
-        targetRef: task.groupRef,
-        decision: publicDecisionFor(
-          command.decision,
-          revision === undefined ? undefined : revision.revisedCandidateSetRef,
-        ),
-        reasonCode: command.reasonCode,
-      },
+      authorizationContextRef: command.authorization.authorizationContextRef,
+      approvalSubmissionRef: task.approvalSubmissionRef,
+      targetRef: task.groupRef,
+      decision: publicDecisionFor(command.decision, revision?.revisedCandidateSetRef),
+      reason: command.reasonCode,
     });
-    if (!decisionCommand.success) {
-      return this.#fail(unsupportedContract("identification-human-review-decision", occurredAt));
-    }
-    const decided = await this.#options.review.decideReview(decisionCommand.data);
     if (decided.kind === "failed") {
       // C07 的授权、陈旧、幂等与技术错误原样映射，不重新解释为业务复核结果。
       return this.#fail(decided.error);
-    }
-    if (decided.kind !== "succeeded") {
-      return this.#fail(
-        terminalFailure({ causalRunId, occurredAt, stage: "decide-review-outcome" }),
-      );
     }
     return IdentificationHumanReviewResultV1Schema.parse({
       kind: "succeeded",
@@ -318,12 +316,12 @@ export class IdentificationHumanReviewService {
         revision === undefined
           ? {
               outcomeKind: "decided",
-              reviewDecisionRef: decided.result.reviewDecisionRef,
+              approvalDecisionRef: decided.value.decision.approvalDecisionRef,
               waitingRunRef: task.waitingRunRef,
             }
           : {
               outcomeKind: "revised",
-              reviewDecisionRef: decided.result.reviewDecisionRef,
+              approvalDecisionRef: decided.value.decision.approvalDecisionRef,
               waitingRunRef: task.waitingRunRef,
               revisedCandidateSetRef: revision.revisedCandidateSetRef,
               validatedCandidateSetRef: revision.validatedCandidateSetRef,
@@ -337,7 +335,7 @@ export class IdentificationHumanReviewService {
    */
   #readFailure(
     detailCode: string,
-    reviewTaskRef: ReviewTaskRefV1,
+    approvalSubmissionRef: ApprovalSubmissionRefV1,
     command: IdentificationHumanReviewCommandV1,
     occurredAt: string,
     causalRunId: string,
@@ -352,7 +350,11 @@ export class IdentificationHumanReviewService {
     if (detailCode === "review-task-unavailable") {
       return terminalFailure({ causalRunId, occurredAt, stage: "pending-review-read" });
     }
-    return staleVersion({ causalRunId, occurredAt, targetRef: reviewTaskRef });
+    return staleVersion({
+      causalRunId,
+      occurredAt,
+      targetRef: { kind: "approval-submission", reference: approvalSubmissionRef.reference },
+    });
   }
 
   #revisionFailure(

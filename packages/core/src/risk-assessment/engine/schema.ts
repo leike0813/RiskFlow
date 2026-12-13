@@ -17,6 +17,7 @@ import {
 import { MonitoringSampleVersionRefV1Schema } from "@riskflow/contracts/engineering-workspace";
 import {
   AssessmentInputSnapshotRefV1Schema,
+  ApprovalDecisionRefV1Schema,
   AssessmentPreparationSnapshotRefV1Schema,
   AssessmentBasisReleaseSetRefV1Schema,
   AuthorizationContextV2Schema,
@@ -316,6 +317,7 @@ export const IndicatorValueSourceV1Schema = z.discriminatedUnion("kind", [
     levelId: IdentifierSchema,
     baseScore: z.number().finite(),
     reason: z.string().min(1).max(4000),
+    approvalDecisionRef: ApprovalDecisionRefV1Schema.optional(),
     reviewDecisionRef: z
       .strictObject({ kind: z.literal("review-decision"), reference: VersionReferenceSchema })
       .optional(),

@@ -1705,8 +1705,15 @@ export class PostgresMaterialCatalogWriterV1 implements MaterialCatalogWriteStor
     const command = MaterialCatalogMutationCommandV1Schema.parse(input);
     const access = MaterialAccessDecisionV1Schema.parse(suppliedAccess);
     const action = command.action;
+    const maintenance =
+      action.kind === "revise-metadata" ||
+      action.kind === "revise-placement" ||
+      action.kind === "record-parse-correction";
+    const expectedAction =
+      access.ownerScope.kind === "project" ? "manage-project" : "manage-system";
     if (
-      access.action !== "manage-system" ||
+      access.action !== expectedAction ||
+      (access.ownerScope.kind === "project" && !maintenance) ||
       (action.kind !== "create-material" && !access.materialIds.includes(action.materialId)) ||
       !(await this.options.access.verifyMaterialAccessDecision(access, command.commandId))
     )
@@ -2343,6 +2350,7 @@ export class PostgresMaterialPublicationWriterV1 implements MaterialPublicationW
               command: atomic,
               access,
               audit,
+              reason: action.reason,
               source: {
                 materialId: action.materialId,
                 originalRef: action.originalRef,

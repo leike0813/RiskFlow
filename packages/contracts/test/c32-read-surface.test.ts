@@ -7,7 +7,7 @@ import {
   KnowledgeGovernanceReadSuccessV1Schema,
   KnowledgeRetrievalReadQueryV1Schema,
   KnowledgeRetrievalReadSuccessV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   ProjectionResultReadPageV1Schema,
   ProjectionResultReadQueryV1Schema,
 } from "../src/ports/index.js";
@@ -39,38 +39,31 @@ const queryBase = {
 };
 
 describe("C32 branch-action 映射", () => {
-  it("七条新 branch 全部映射到既有动作", () => {
-    expect(MODULE_BRANCH_ACTION_V1["engineering-data.context-read"]).toEqual([
+  it("五条读面 branch 全部映射到既有动作", () => {
+    expect(requiredActionsForBranchV1("engineering-data.source-catalog")).toEqual([
       "read-project-business-facts",
     ]);
-    expect(MODULE_BRANCH_ACTION_V1["engineering-data.source-catalog"]).toEqual([
+    expect(requiredActionsForBranchV1("engineering-data.monitoring-catalog")).toEqual([
       "read-project-business-facts",
     ]);
-    expect(MODULE_BRANCH_ACTION_V1["engineering-data.monitoring-catalog"]).toEqual([
+    expect(requiredActionsForBranchV1("knowledge-modeling.governance-read")).toEqual([
       "read-project-business-facts",
     ]);
-    expect(MODULE_BRANCH_ACTION_V1["engineering-data.read-result"]).toEqual([
+    expect(requiredActionsForBranchV1("knowledge-modeling.retrieval-result")).toEqual([
       "read-project-business-facts",
     ]);
-    expect(MODULE_BRANCH_ACTION_V1["knowledge-modeling.governance-read"]).toEqual([
-      "read-project-business-facts",
-    ]);
-    expect(MODULE_BRANCH_ACTION_V1["knowledge-modeling.retrieval-result"]).toEqual([
-      "read-project-business-facts",
-    ]);
-    expect(MODULE_BRANCH_ACTION_V1["projection.result-read"]).toEqual([
+    expect(requiredActionsForBranchV1("projection.result-read")).toEqual([
       "read-project-business-facts",
     ]);
   });
 });
 
 describe("EngineeringDataCatalogQueryV1Schema", () => {
-  it("接受四种查询形态", () => {
+  it("接受三种查询形态", () => {
     for (const [kind, payload] of [
-      ["context-read", {}],
       ["source-catalog", { pageSize: 20 }],
       ["monitoring-catalog", { monitoringSeriesRef: versionRef("monitoring-series") }],
-      ["read-result", { queryResultRef: versionRef("query-result") }],
+      ["series-observations", { monitoringSeriesRef: versionRef("monitoring-series") }],
     ] as const) {
       const parsed = EngineeringDataCatalogQueryV1Schema.safeParse({ ...queryBase, kind, payload });
       expect(parsed.success).toBe(true);
@@ -98,7 +91,7 @@ describe("EngineeringDataCatalogQueryV1Schema", () => {
     const parsed = EngineeringDataCatalogQueryV1Schema.safeParse({
       ...queryBase,
       authorization: { ...authorization, grantedActions: ["export-report"] },
-      kind: "context-read",
+      kind: "source-catalog",
       payload: {},
     });
     expect(parsed.success).toBe(false);
@@ -199,21 +192,37 @@ describe("C32 成功结果判别联合", () => {
     ).toBe(true);
   });
 
-  it("工程上下文读成功形状", () => {
+  it("测点查看成功形状，且归并后的目录不再接受已退场结果", () => {
     const parsed = EngineeringDataCatalogSuccessV1Schema.safeParse({
-      kind: "context-read",
-      projectId: "project-1",
-      contextStatus: "active",
-      currentProjectRevisionRef: versionRef("project-revision"),
-      applicabilityMetadata: {
-        constructionMethod: "m",
-        stratumCondition: "s",
-        engineeringStage: "e",
-      },
-      missingApplicabilityDimensions: [],
-      spatialScopes: [{ spatialScopeRef: versionRef("spatial-scope"), name: "主线区间" }],
+      kind: "series-observations",
+      monitoringSeriesRef: versionRef("monitoring-series"),
+      items: [
+        {
+          sampleVersionRef: versionRef("monitoring-sample-version", "sample-1"),
+          sourceSampleKey: "sample-1",
+          sampledAt: "2026-09-24T00:00:00.000Z",
+          value: 1.5,
+          unit: "mm",
+          canonicalValue: 1.5,
+          canonicalUnit: "mm",
+          evidenceReferences: [
+            {
+              locator: { sourceSegmentId: "DOC1-S1-SEG1" },
+              sourceVersion: { entityId: "s", versionId: "v1" },
+            },
+          ],
+          monitoringBatchRef: versionRef("monitoring-batch", "batch-1"),
+        },
+      ],
+      nextBefore: "2026-09-23T00:00:00.000Z",
     });
     expect(parsed.success).toBe(true);
+    expect(EngineeringDataCatalogSuccessV1Schema.safeParse({ kind: "context-read" }).success).toBe(
+      false,
+    );
+    expect(EngineeringDataCatalogSuccessV1Schema.safeParse({ kind: "read-result" }).success).toBe(
+      false,
+    );
   });
 
   it("治理风险矩阵正文形状且拒绝契约外字段", () => {

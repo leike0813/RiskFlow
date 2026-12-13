@@ -6,8 +6,8 @@ import {
   ContentArtifactRefV1Schema,
   IdentificationCandidateSetRefV1Schema,
   ModuleErrorV1Schema,
-  ReviewDecisionRefV1Schema,
-  ReviewTaskRefV1Schema,
+  ApprovalDecisionRefV1Schema,
+  ApprovalSubmissionRefV1Schema,
   ValidatedCandidateSetRefV1Schema,
   WorkflowRunRefV1Schema,
 } from "@riskflow/contracts/ports";
@@ -87,7 +87,7 @@ const humanReviewCommandBase = {
   actorId: IdentifierSchema,
   issuedAt: IsoDateTimeSchema,
   authorization: AuthorizationContextV2Schema,
-  reviewTaskRef: ReviewTaskRefV1Schema,
+  approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
   reasonCode: IdentifierSchema,
 };
 
@@ -96,10 +96,13 @@ export const IdentificationHumanReviewCommandV1Schema = z
     ...humanReviewCommandBase,
     decision: IdentificationHumanReviewDecisionV1Schema,
   })
-  .refine((command) => command.reviewTaskRef.reviewType === "identification-group", {
-    message: "identification human review requires an identification-group task",
-    path: ["reviewTaskRef", "reviewType"],
-  });
+  .refine(
+    (command) => command.approvalSubmissionRef.approvalPoint === "identification-acceptance",
+    {
+      message: "identification human review requires an identification-group task",
+      path: ["approvalSubmissionRef", "approvalPoint"],
+    },
+  );
 export type IdentificationHumanReviewCommandV1 = z.infer<
   typeof IdentificationHumanReviewCommandV1Schema
 >;
@@ -117,10 +120,13 @@ export const IdentificationHumanReviewBatchV1Schema = z
             ...humanReviewCommandBase,
             decision: IdentificationHumanReviewBatchDecisionV1Schema,
           })
-          .refine((item) => item.reviewTaskRef.reviewType === "identification-group", {
-            message: "identification human review requires an identification-group task",
-            path: ["reviewTaskRef", "reviewType"],
-          }),
+          .refine(
+            (item) => item.approvalSubmissionRef.approvalPoint === "identification-acceptance",
+            {
+              message: "identification human review requires an identification-group task",
+              path: ["approvalSubmissionRef", "approvalPoint"],
+            },
+          ),
       )
       .min(1)
       .max(MAX_RISK_CANDIDATES_V1),
@@ -130,7 +136,7 @@ export const IdentificationHumanReviewBatchV1Schema = z
       new Set(
         batch.items.map(
           (item) =>
-            `${item.reviewTaskRef.reference.entityId}\u0000${item.reviewTaskRef.reference.versionId}`,
+            `${item.approvalSubmissionRef.reference.entityId}\u0000${item.approvalSubmissionRef.reference.versionId}`,
         ),
       ).size === batch.items.length,
     { message: "batch review task references must be unique", path: ["items"] },
@@ -148,12 +154,12 @@ export type IdentificationHumanReviewBatchItemV1 =
 export const IdentificationHumanReviewOutcomeV1Schema = z.discriminatedUnion("outcomeKind", [
   z.strictObject({
     outcomeKind: z.literal("decided"),
-    reviewDecisionRef: ReviewDecisionRefV1Schema,
+    approvalDecisionRef: ApprovalDecisionRefV1Schema,
     waitingRunRef: WorkflowRunRefV1Schema,
   }),
   z.strictObject({
     outcomeKind: z.literal("revised"),
-    reviewDecisionRef: ReviewDecisionRefV1Schema,
+    approvalDecisionRef: ApprovalDecisionRefV1Schema,
     waitingRunRef: WorkflowRunRefV1Schema,
     revisedCandidateSetRef: IdentificationCandidateSetRefV1Schema,
     validatedCandidateSetRef: ValidatedCandidateSetRefV1Schema,
@@ -178,12 +184,12 @@ export type IdentificationHumanReviewResultV1 = z.infer<
 export const IdentificationHumanReviewBatchItemResultV1Schema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("succeeded"),
-    reviewTaskRef: ReviewTaskRefV1Schema,
+    approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
     result: IdentificationHumanReviewOutcomeV1Schema,
   }),
   z.strictObject({
     kind: z.literal("failed"),
-    reviewTaskRef: ReviewTaskRefV1Schema,
+    approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
     error: ModuleErrorV1Schema,
   }),
 ]);

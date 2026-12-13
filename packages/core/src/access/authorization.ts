@@ -21,10 +21,12 @@ import { z } from "zod";
 import { IdentifierSchema, OwnerScopeV2Schema } from "@riskflow/contracts/common";
 import type { MaterialItemV1, MaterialPublicationV1 } from "@riskflow/contracts/materials";
 
-/** 资料库动作：读资料正文与原件、系统级资料维护。 */
+/** 资料库动作：读资料正文与原件、分级维护与上传。 */
 export const MATERIAL_ACTION_V1_VALUES = [
   "read-source-content-and-originals",
   "manage-system",
+  "manage-project",
+  "register-source-and-monitoring",
 ] as const satisfies readonly ActionV1[];
 export const MaterialActionV1Schema = ActionV1Schema.extract(MATERIAL_ACTION_V1_VALUES);
 export const MaterialArtifactRefV1Schema = z.discriminatedUnion("kind", [

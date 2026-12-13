@@ -1317,10 +1317,10 @@ const makeHarness = (overrides: HarnessOverrides = {}) => {
     },
   };
 
-  const review = {
-    async requestReview() {
+  const approval = {
+    async submit() {
       calls.reviewRequests += 1;
-      return { kind: "succeeded" as const, result: { reviewTaskRef: reviewTaskRefValue() } };
+      throw new Error("unexpected approval submission");
     },
   };
 
@@ -1384,7 +1384,7 @@ const makeHarness = (overrides: HarnessOverrides = {}) => {
     harnessPolicy,
     artifactStore,
     transactionUnit,
-    review,
+    approval,
     now: () => new Date(TIMESTAMP),
   } as unknown as RiskCandidateFinalizationServiceOptionsV1;
 
@@ -1590,6 +1590,13 @@ const acceptCommand = (
     issuedAt: TIMESTAMP,
     kind: "accept-groups",
     authorization: governanceAuthorization(),
+    unit: {
+      businessSpatialScopeRef: { kind: "spatial-scope", reference: versionRef("unit-scope") },
+      engineeringProcessRef: {
+        kind: "engineering-process",
+        reference: versionRef("unit-process"),
+      },
+    },
     payload: {
       acceptanceRouteSetRef: acceptanceRouteSetRefValue,
       acceptedGroupRefs: [groupRefValue("group-1")],
@@ -2721,7 +2728,7 @@ describe("C22 服务接入（端口驱动）", () => {
       "model",
       "artifactStore",
       "transactionUnit",
-      "review",
+      "approval",
     ];
     for (const key of required) {
       expect(
@@ -4122,11 +4129,17 @@ const makeRevisionFixture = (
   );
   const validationSnapshotRef = {
     kind: "validation-snapshot" as const,
-    reference: versionRef(`validation-snapshot:${PROJECT}:group-1`, groupVersionId),
+    reference: versionRef(
+      `validation-snapshot:${PROJECT}:${groupRef.reference.entityId}`,
+      groupVersionId,
+    ),
   };
   const evidenceSnapshotRef = {
     kind: "evidence-snapshot" as const,
-    reference: versionRef(`evidence-snapshot:${PROJECT}:group-1`, groupVersionId),
+    reference: versionRef(
+      `evidence-snapshot:${PROJECT}:${groupRef.reference.entityId}`,
+      groupVersionId,
+    ),
   };
   const snapshotCommon = {
     schemaVersion: "1",
@@ -4195,7 +4208,7 @@ const makeRevisionFixture = (
   );
 
   const storedBody = async <T>(
-    resultKind: "candidate-set" | "validated-candidate-set",
+    resultKind: "candidate-set" | "validated-candidate-set" | "merge-plan",
     ref: { readonly reference: VersionReference },
   ): Promise<T> => {
     const row = await harness.options.resultStore.readResult({
@@ -4242,6 +4255,179 @@ const makeRevisionFixture = (
 };
 
 describe("C23 人工修订窄端口", () => {
+  it("分立决定登记前拒绝单成员组", async () => {
+    const fixture = makeRevisionFixture();
+    const { groupRef } = fixture.revisionRequest();
+    fixture.harness.seedRow(
+      {
+        ...resultRowBase(
+          "identification-group",
+          groupRef.reference.entityId,
+          groupRef.reference.versionId,
+        ),
+        workPlanRef,
+        groupRef,
+      },
+      IdentificationGroupV1Schema.parse(
+        groupValue({
+          disposition: "no-duplicate",
+          skipReasonCode: MERGE_SKIP_REASON_CODE_V1,
+          members: [groupMemberValue("candidate-001", 1)],
+        }),
+      ),
+    );
+    const result = await fixture.harness.service.verifyApprovalTarget({
+      kind: "approve-acceptance",
+      projectId: PROJECT,
+      actorId: ACTOR,
+      issuedAt: TIMESTAMP,
+      authorization: reviewAuthorization(),
+      commandId: "split-single",
+      idempotencyKey: "split-single",
+      payload: {
+        approvalSubmissionRef: {
+          kind: "approval-submission",
+          reference: versionRef("split-submission"),
+          approvalPoint: "identification-acceptance",
+          targetRef: groupRef,
+        },
+        targetRef: groupRef,
+        decision: { reviewType: "identification-group", kind: "keep-separate" },
+      },
+    });
+    expect(result).toMatchObject({ code: "BUSINESS_BLOCKED", blockerKind: "group-not-splittable" });
+  });
+
+  it.each(["keep-separate", "approve-revised-candidate"] as const)(
+    "按精确决定 %s 重算当前组，不重新处理同一校验集的组外候选",
+    async (decisionKind) => {
+      const fixture = makeRevisionFixture(
+        { forcedReviewPolicyOverrides: { autoAcceptanceThreshold: 0 } },
+        { orphanThirdCandidate: true },
+      );
+      const { harness } = fixture;
+      harness.options.policyProvider.resolveConfidence = async () =>
+        confidencePolicy({ missingBasisBehavior: "exclude-and-renormalize" });
+      const input = fixture.revisionRequest();
+      const { groupRef } = input;
+      const approvalDecisionRef = {
+        kind: "approval-decision" as const,
+        reference: versionRef("reroute-decision"),
+      };
+      const approvalSubmissionRef = {
+        kind: "approval-submission",
+        reference: versionRef("reroute-submission"),
+        approvalPoint: "identification-acceptance",
+        targetRef: groupRef,
+      };
+      const previous = routeSetValue();
+      harness.seedRow(
+        acceptanceRouteSetRow(),
+        AcceptanceRouteSetV1Schema.parse(
+          routeSetValue({
+            routes: [
+              {
+                groupRef,
+                groupId: "group-1",
+                groupVersionId: DIGEST_C,
+                routeKind: "review",
+                approvalSubmissionRef,
+                compositeConfidence: compositeConfidence(0.7),
+                waitingRunRef: previous.identificationRunRef,
+                validationSnapshotRef: input.validationSnapshotRef,
+                evidenceSnapshotRef: input.evidenceSnapshotRef,
+                reviewPolicyRef: versionRef("review-policy"),
+                forcedReviewReasonCode: "low-confidence",
+              },
+            ],
+          }),
+        ),
+      );
+      const revised =
+        decisionKind === "approve-revised-candidate"
+          ? await harness.service.prepareReviewRevision(input as never)
+          : undefined;
+      harness.options.reviewDecisionReader.readIdentificationGroupDecision = async () => ({
+        kind: "decided",
+        decisionKind,
+        approvalDecisionRef,
+        decidedAt: TIMESTAMP,
+        ...(revised?.kind === "revised" && {
+          revisedCandidateSetRef: revised.revisedCandidateSetRef,
+        }),
+      });
+      const reroute = {
+        acceptanceRouteSetRef: acceptanceRouteSetRefValue,
+        groupRef,
+        approvalDecisionRef,
+      };
+      const result = await harness.service.finalize(
+        mergeCommand({ payload: { ...mergeCommand().payload, reroute } }),
+      );
+      expect(result).toMatchObject({ kind: "succeeded", result: { kind: "merge" } });
+      if (result.kind !== "succeeded" || result.result.kind !== "merge") return;
+      const ref = result.result.mergePlanRef;
+      const plan = await fixture.storedBody<ReturnType<typeof MergePlanV1Schema.parse>>(
+        "merge-plan",
+        ref,
+      );
+      expect(plan.evaluatedCandidateRefs).toHaveLength(2);
+      expect(plan.evaluatedCandidateRefs).not.toContainEqual(fixture.candidateRefs[2]);
+      if (decisionKind === "keep-separate")
+        expect(plan.groups.map((group) => group.memberCount)).toEqual([1, 1]);
+      else expect(plan.evaluatedCandidateRefs).not.toContainEqual(fixture.candidateRefs[0]);
+      const routed = await harness.service.finalize(
+        routeCommand({ payload: { ...routeCommand().payload, mergePlanRef: ref } }),
+      );
+      expect(routed, JSON.stringify(routed)).toMatchObject({
+        kind: "succeeded",
+        result: { kind: "route" },
+      });
+      expect(harness.calls.recordInsertCalls).toBe(0);
+    },
+  );
+
+  it("现场修正沿原分组和冻结快照重新校验，仅产生候选", async () => {
+    const granted = authorization(["supplement-site-facts-and-corrections"]);
+    const fixture = makeRevisionFixture({
+      verifyCurrent: async ({ branch }) =>
+        branch === "risk-identification.supplement" ? granted : undefined,
+    });
+    const input = fixture.revisionRequest();
+    const command = {
+      kind: "supplement" as const,
+      commandId: input.commandId,
+      idempotencyKey: input.idempotencyKey,
+      projectId: PROJECT,
+      actorId: ACTOR,
+      issuedAt: TIMESTAMP,
+      authorization: granted,
+      payload: {
+        kind: "result-correction" as const,
+        groupRef: input.groupRef,
+        sourceCandidateSetRef: input.sourceCandidateSetRef,
+        sourceValidatedCandidateSetRef: input.sourceValidatedCandidateSetRef,
+        candidateRef: input.candidateRef!,
+        changes: input.changes,
+      },
+    };
+    const response = await fixture.harness.service.correctCandidate(command);
+    expect(response).toMatchObject({ kind: "succeeded", result: { kind: "candidate-revised" } });
+    if (response.kind !== "succeeded" || response.result.kind !== "candidate-revised") return;
+    const revised = await fixture.storedBody<RiskCandidateSetV1>(
+      "candidate-set",
+      response.result.revisedCandidateSetRef,
+    );
+    expect(revised.revision?.groupRef).toEqual(input.groupRef);
+    expect(revised.parentCandidateSetRef).toEqual(fixture.candidateSetRow.artifactRef);
+    expect(fixture.harness.calls.recordInsertCalls).toBe(0);
+    expect(
+      await fixture.harness.service.correctCandidate({
+        ...command,
+        payload: { ...command.payload, groupRef: groupRefValue("another") },
+      }),
+    ).toMatchObject({ kind: "failed" });
+  });
   it("只改允许字段并形成不可变后继候选集与已校验候选集", async () => {
     const fixture = makeRevisionFixture();
     const outcome = await fixture.harness.service.prepareReviewRevision(
@@ -4419,7 +4605,7 @@ describe("C23 人工修订窄端口", () => {
     expect(fixture.harness.calls.registerCalls).toBe(0);
   });
 
-  it("当前 review-audit.decide-review 授权不成立时返回未授权", async () => {
+  it("当前 risk-identification.approve-acceptance 授权不成立时返回未授权", async () => {
     const fixture = makeRevisionFixture({ verifyCurrent: async () => undefined });
     const outcome = await fixture.harness.service.prepareReviewRevision(
       fixture.revisionRequest() as never,

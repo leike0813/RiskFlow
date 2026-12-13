@@ -3,14 +3,11 @@ import { useSearchParams } from "react-router-dom";
 import { GlobalWorkerOptions, TextLayer, getDocument, type PDFDocumentProxy } from "pdfjs-dist";
 import "pdfjs-dist/web/pdf_viewer.css";
 import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import {
-  SourceOriginalInfoV1Schema,
-  type SourceOriginalInfoV1,
-  type SourceVersionRefV1,
-} from "@riskflow/contracts/ports";
-import { readSourceOriginalBytes, sourceOriginalPath, submitQuery } from "../api/client.js";
+import { type SourceOriginalInfoV1, type SourceVersionRefV1 } from "@riskflow/contracts/ports";
+import { readSourceOriginalBytes, sourceOriginalPath } from "../api/client.js";
 import { useEngineering } from "../api/engineering.js";
 import type { KindRef } from "../api/operations.js";
+import { readSourceDocument } from "../api/documentWorkspace.js";
 import type { MaterialOriginalRefV1 } from "@riskflow/contracts/common";
 import {
   readMaterialDocument,
@@ -271,15 +268,15 @@ export function DocumentOriginalView({
                       ? ("text" as const)
                       : ("download" as const),
             }
-          : SourceOriginalInfoV1Schema.parse(
-              await submitQuery({
-                projectId: selector.projectId!,
-                branch: "engineering-data.source-original-read",
-                sourceVersionRefs: [sourceVersionRef as SourceVersionRefV1],
-                payload: { sourceVersionRef },
-                signal: controller.signal,
-              }),
-            );
+          : await (async () => {
+              const metadata = await readSourceDocument(
+                selector.projectId!,
+                { kind: "metadata", sourceVersionRef: sourceVersionRef as SourceVersionRefV1 },
+                controller.signal,
+              );
+              if (metadata.kind !== "metadata") throw new Error("CONTRACT_INVALID");
+              return metadata.original;
+            })();
       controller.signal.throwIfAborted();
       setInfo(value);
       if (value.previewKind === "download") return;

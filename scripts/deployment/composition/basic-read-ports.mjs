@@ -2,20 +2,24 @@
  * 基础宿主只读端口：只组合 foundation 已经拥有的真实存储与授权，不经过业务图或模型。
  * 返回的 `ports` 可直接展开进 API ports；`unavailable` 记录未装配来源，禁止以空结果替代。
  */
-import { createPostgresEngineeringDataCatalogAdapter } from "../../../packages/adapters/dist/engineering-data/catalog/index.js";
+import {
+  createEngineeringResultReader,
+  createPostgresEngineeringDataCatalogAdapter,
+} from "../../../packages/adapters/dist/engineering-data/catalog/index.js";
+import { createSeriesObservationsReader } from "../../../packages/adapters/dist/engineering-data/monitoring/index.js";
 import { createRegisteredResourceAuthorizerV1 } from "../../../packages/adapters/dist/auth/index.js";
 import { createPostgresKnowledgeGovernanceReadAdapter } from "../../../packages/adapters/dist/knowledge-governance/index.js";
-import { createPostgresReviewQueueReadAdapter } from "../../../packages/adapters/dist/review-audit/index.js";
+import {
+  createPostgresReviewAuditRead,
+  createPostgresReviewQueueReadAdapter,
+} from "../../../packages/adapters/dist/review-audit/index.js";
 import { createPostgresRiskRecordTraceReader } from "../../../packages/adapters/dist/identification/candidate-finalization/index.js";
 import {
   createPostgresWorkflowAdapter,
   createPostgresWorkflowProjection,
 } from "../../../packages/adapters/dist/workflow/index.js";
 import { createRiskDashboardReadService } from "../../../packages/core/dist/risk-dashboard/index.js";
-import {
-  createReviewTodoReadService,
-  createSearchReadService,
-} from "../../../packages/core/dist/search-dock/index.js";
+import { createSearchReadService } from "../../../packages/core/dist/search-dock/index.js";
 import { ModuleErrorV1Schema } from "../../../packages/contracts/dist/ports/index.js";
 
 const hasMethods = (value, methods) =>
@@ -41,18 +45,6 @@ const unavailableSearchSource = () => ({
       kind: "failed",
       error: unavailableError("search.source-not-injected", request.queryId),
     };
-  },
-});
-
-const unavailableTodoSource = () => ({
-  async readTodoWarnings(request) {
-    return { kind: "failed", error: unavailableError("todo.source-not-injected", request.queryId) };
-  },
-  async readTodoCommands(request) {
-    return { kind: "failed", error: unavailableError("todo.source-not-injected", request.queryId) };
-  },
-  async readTodoRecommendations(request) {
-    return { kind: "failed", error: unavailableError("todo.source-not-injected", request.queryId) };
   },
 });
 
@@ -87,6 +79,8 @@ export const createDeploymentBasicReadPortsV1 = (foundation = {}) => {
   }
 
   let catalog;
+  let reviewQueueRead;
+  let reviewAuditRead;
   if (
     db !== undefined &&
     hasMethods(access, ["verify"]) &&
@@ -94,18 +88,20 @@ export const createDeploymentBasicReadPortsV1 = (foundation = {}) => {
     hasMethods(foundation.contextSource, ["resolveReadQuery"]) &&
     hasMethods(foundation.monitoringStore, ["resolveSnapshotQuery"])
   ) {
+    // 测点查看的取数与脱敏由监测模块拥有；缺窄读方法时目录按端口未装配失败，不在此处补位。
+    const seriesObservations =
+      hasMethods(access, ["workspaceVisibility"]) &&
+      hasMethods(foundation.monitoringStore, ["readSeriesDefinition", "listSeriesObservations"])
+        ? createSeriesObservationsReader({ access, monitoring: foundation.monitoringStore })
+        : undefined;
     catalog = createPostgresEngineeringDataCatalogAdapter({
       db,
       access,
       artifactStore,
-      resolvers: {
-        resolveReadQuery: foundation.contextSource.resolveReadQuery.bind(foundation.contextSource),
-        resolveSnapshotQuery: foundation.monitoringStore.resolveSnapshotQuery.bind(
-          foundation.monitoringStore,
-        ),
-      },
+      ...(seriesObservations === undefined ? {} : { seriesObservations }),
     });
-    ports.reviewQueueRead = createPostgresReviewQueueReadAdapter({ db, authorization: access });
+    reviewQueueRead = createPostgresReviewQueueReadAdapter({ db, authorization: access });
+    reviewAuditRead = createPostgresReviewAuditRead({ db, authorization: access });
   } else {
     markUnavailable("engineeringDataCatalog", "ENGINEERING_CATALOG_DEPENDENCY_MISSING");
   }
@@ -130,16 +126,27 @@ export const createDeploymentBasicReadPortsV1 = (foundation = {}) => {
       authorization: access,
       authorizeResource: createRegisteredResourceAuthorizerV1(access),
       riskRecordTrace: createPostgresRiskRecordTraceReader({ db, authorization: access }),
+      ...(hasMethods(foundation.contextSource, ["resolveReadQuery"]) &&
+      hasMethods(foundation.monitoringStore, ["resolveSnapshotQuery"])
+        ? {
+            engineeringResults: createEngineeringResultReader({
+              access,
+              resolvers: {
+                resolveReadQuery: foundation.contextSource.resolveReadQuery.bind(
+                  foundation.contextSource,
+                ),
+                resolveSnapshotQuery: foundation.monitoringStore.resolveSnapshotQuery.bind(
+                  foundation.monitoringStore,
+                ),
+              },
+            }),
+          }
+        : {}),
     });
-    if (hasMethods(foundation.runEvents, ["subscribe"])) {
-      ports.projection = Object.freeze({
-        ...projection.queryProjection,
-        subscribe: (request) => foundation.runEvents.subscribe(request),
-      });
-    } else {
-      ports.qualityProjectionQuery = Object.freeze({ query: projection.queryProjection.query });
-      markUnavailable("projection.subscribe", "RUN_EVENT_SOURCE_MISSING");
-    }
+    ports.projection = projection.queryProjection;
+    if (hasMethods(foundation.runEvents, ["subscribeWithSourceAuthorization"]))
+      ports.runEventSubscription = foundation.runEvents;
+    else markUnavailable("runEventSubscription", "RUN_EVENT_SOURCE_MISSING");
     ports.projectionResultRead = projection.resultRead;
   } else {
     markUnavailable("projection", "WORKFLOW_PROJECTION_DEPENDENCY_MISSING");
@@ -148,42 +155,33 @@ export const createDeploymentBasicReadPortsV1 = (foundation = {}) => {
   markUnavailable("projectionReportRead", "REPORT_EXPORT_POLICY_SOURCE_MISSING");
 
   if (catalog !== undefined && hasMethods(access, ["authorizeBusinessAction"])) {
-    const searchSources = {
-      riskRecords: unavailableSearchSource(),
-      sourceVersions: catalog,
-      warningTasks: unavailableSearchSource(),
-      reviewTasks: ports.reviewQueueRead,
-      assessmentRecords: unavailableSearchSource(),
-    };
-    const todoSources = {
-      reviews: ports.reviewQueueRead,
-      warnings: unavailableTodoSource(),
-      commands: unavailableTodoSource(),
-      recommendations: unavailableTodoSource(),
-    };
-    const options = {
-      searchSources,
-      todoSources,
-      authorizeBusinessAction: (input) => access.authorizeBusinessAction(input),
-    };
-    ports.searchRead = createSearchReadService(options);
-    ports.reviewTodoRead = createReviewTodoReadService(options);
+    const authorizeBusinessAction = (input) => access.authorizeBusinessAction(input);
+    ports.searchRead = createSearchReadService({
+      searchSources: {
+        riskRecords: unavailableSearchSource(),
+        sourceVersions: catalog,
+        warningTasks: unavailableSearchSource(),
+        reviewTasks: reviewQueueRead,
+        assessmentRecords: unavailableSearchSource(),
+      },
+      authorizeBusinessAction,
+    });
     ports.riskDashboardRead = createRiskDashboardReadService({
       sources: {
-        reviews: ports.reviewQueueRead,
+        reviews: reviewQueueRead,
         documents: catalog,
         monitoring: catalog,
       },
-      authorizeBusinessAction: options.authorizeBusinessAction,
+      // 待办四来源只注入已装配的窄读；其余来源按未注入收口，不以空结果冒充。
+      ...(reviewAuditRead === undefined ? {} : { todoSources: { reviews: reviewAuditRead } }),
+      authorizeBusinessAction,
     });
     markUnavailable("searchRead.riskRecords", "RISK_IDENTIFICATION_READ_SOURCE_MISSING");
-    markUnavailable("reviewTodoRead.commands", "AGENT_TASK_READ_SOURCE_MISSING");
     markUnavailable("riskDashboardRead.riskRecords", "RISK_IDENTIFICATION_READ_SOURCE_MISSING");
     markUnavailable("riskDashboardRead.assessments", "RISK_ASSESSMENT_READ_SOURCE_MISSING");
     markUnavailable("riskDashboardRead.warnings", "WARNING_READ_SOURCE_MISSING");
   } else {
     markUnavailable("searchRead", "SEARCH_DEPENDENCY_MISSING");
-    markUnavailable("reviewTodoRead", "SEARCH_DEPENDENCY_MISSING");
     markUnavailable("riskDashboardRead", "SEARCH_DEPENDENCY_MISSING");
   }
 

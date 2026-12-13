@@ -1,6 +1,11 @@
+import { hasApprovalAmendment } from "./postgres-approval-adapter.js";
+import {
+  placedOutsideUnitPredicate,
+  readUnitPlacement,
+} from "../evaluation-units/unit-placement.js";
 import { isDeepStrictEqual } from "node:util";
 
-import { sql, type Kysely } from "kysely";
+import { sql, type Kysely, type SqlBool } from "kysely";
 
 import {
   ACCESS_POLICY_REF_V1,
@@ -9,50 +14,69 @@ import {
 } from "@riskflow/core/access";
 import { sha256CanonicalJson, type JsonValue } from "@riskflow/core/persistence";
 import {
+  APPROVAL_POINT_COMMAND_BRANCHES_V1,
+  APPROVAL_POINT_REVIEW_TYPE_V1,
+  ApprovalSubmissionDetailV1Schema,
+  DecisionQueueItemV1Schema,
   ReviewActivityEntryV1Schema,
   REVIEW_UI_READ_PAGE_SIZE_DEFAULT_V1,
   ReviewAuditReadQueryV1Schema,
-  ReviewTaskDetailV1Schema,
   ReviewTaskStateV1Schema,
+  approvalSubmissionRefEquals,
+  type ApprovalSubmissionDetailV1,
+  type DecisionQueueItemV1,
   type ReviewActivityEntryV1,
   type ReviewAuditReadPortV1,
   type ReviewAuditReadQueryV1,
   type ReviewAuditReadResultV1,
-  type ReviewTaskDetailV1,
   type ReviewTaskStateV1,
-  type ReviewTaskReadRefV1,
 } from "@riskflow/core/review-audit";
 import {
+  HistoricalReviewV1Schema,
+  type HistoricalReviewV1,
+  ApprovalDecisionRefV1Schema,
+  ApprovalSubmissionIdentityRefV1Schema,
+  ApprovalSubmissionRefV1Schema,
   ContractReferenceV1Schema,
   AuthorizationContextV2Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   ModuleErrorV1Schema,
   ReviewDecisionRefV1Schema,
   ReviewDecisionV1Schema,
   ReviewTargetRefV1Schema,
   ReviewTaskRefV1Schema,
+  ReviewTodoReviewItemV1Schema,
   WorkflowRunRefV1Schema,
+  searchSummaryV1,
+  type ApprovalDecisionRefV1,
+  type ApprovalSubmissionRefV1,
   type AuthorizationContextV2,
   type ContractReferenceV1,
+  type ModuleBranchV1,
   type ModuleErrorV1,
   type ReviewTaskRefV1,
+  type ReviewTodoReviewItemV1,
+  type ReviewTodoReviewsSourceV1,
+  type ReviewTodoSourceRequestV1,
+  type ReviewTodoSourceResultV1,
   type WorkflowRunRefV1,
 } from "@riskflow/contracts/ports";
+import {
+  ApprovalSubmissionStatusV1Schema,
+  type ApprovalSubmissionStatusV1,
+} from "@riskflow/contracts/vocabulary";
 import type { VersionReference } from "@riskflow/contracts/common";
 
 import type { PostgresDatabase } from "../postgres/types.js";
 import type { PostgresLocalIdentityAccess } from "../auth/postgres-local-identity-access.js";
 
 const REVIEW_TASKS_TABLE = "business.review_tasks";
-const REVIEW_DECISIONS_TABLE = "business.review_decisions";
+const APPROVAL_SUBMISSIONS_TABLE = "business.approval_submissions";
+const APPROVAL_DECISIONS_TABLE = "business.approval_decisions";
 const ACTIVITY_VIEW_TABLE = "audit.review_activity_v1";
 const AUDIT_ENTRIES_TABLE = "audit.entries";
 const STAGE_CODE_V1 = "review-audit.ui-read";
 const BRANCH_V1 = "review-audit.read";
-const DECIDE_BRANCH_V1 = "review-audit.decide-review";
-
-/** C07 复核动作只经这一条分支提交；读面不发明第二个决定分支。 */
-type DecideBranch = typeof DECIDE_BRANCH_V1;
 
 type JsonColumn = JsonValue;
 type ReadTimestamp = Date | string;
@@ -86,15 +110,48 @@ interface ReviewTaskDetailRow {
   superseded_by_actor: string | null;
 }
 
-interface ReviewDecisionDetailRow {
-  review_decision_id: string;
-  review_task_id: string;
+interface ApprovalSubmissionDetailRow {
+  approval_submission_id: string;
+  version_id: string;
   project_id: string;
-  review_decision_ref: JsonColumn;
+  approval_point: string;
+  stable_target_key: string;
+  target_kind: string;
+  target_entity_id: string;
+  target_version_id: string;
+  target_ref: JsonColumn;
+  approval_submission_ref: JsonColumn;
+  waiting_run_ref: JsonColumn | null;
+  status: string;
+  approval_decision_ref: JsonColumn | null;
+  submitted_by: string;
+  submission_reason: string | null;
+  submitted_at: ReadTimestamp;
+  recorded_at: ReadTimestamp;
+  persisted_at: ReadTimestamp;
+  decided_at: ReadTimestamp | null;
+  withdrawn_at: ReadTimestamp | null;
+  superseded_at: ReadTimestamp | null;
+  superseded_by_command_id: string | null;
+  superseded_by_actor: string | null;
+}
+
+interface ApprovalDecisionDetailRow {
+  approval_decision_id: string;
+  version_id: string;
+  approval_submission_id: string;
+  approval_decision_ref: JsonColumn;
+  project_id: string;
+  approval_point: string;
+  approval_submission_ref: JsonColumn;
+  target_ref: JsonColumn;
   decision: JsonColumn;
-  reason_code: string;
+  reason: string | null;
   actor_ref: string;
+  authorization_context_ref: JsonColumn;
   decided_at: ReadTimestamp;
+  recorded_at: ReadTimestamp;
+  persisted_at: ReadTimestamp;
 }
 
 interface ActivityViewRow {
@@ -114,6 +171,9 @@ interface ActivityViewRow {
   occurred_at: ReadTimestamp;
   recorded_at: ReadTimestamp;
   persisted_at: ReadTimestamp;
+  /** 视图末尾追加的审批引用列；审批提交引用按审批点判别，不按 kind 判别。 */
+  approval_submission_ref: JsonColumn | null;
+  approval_decision_ref: JsonColumn | null;
 }
 
 interface AuditEntryRow {
@@ -131,7 +191,17 @@ interface AuditEntryRow {
 /** 局部交集扩展 Kysely 类型，不改动既有 `PostgresDatabase` 定义。 */
 type ReviewAuditReadDatabaseV1 = PostgresDatabase & {
   "business.review_tasks": ReviewTaskDetailRow;
-  "business.review_decisions": ReviewDecisionDetailRow;
+  "business.review_decisions": {
+    project_id: string;
+    review_task_id: string;
+    review_decision_ref: JsonColumn;
+    decision: JsonColumn;
+    reason_code: string;
+    actor_ref: string;
+    decided_at: ReadTimestamp;
+  };
+  "business.approval_submissions": ApprovalSubmissionDetailRow;
+  "business.approval_decisions": ApprovalDecisionDetailRow;
   "audit.review_activity_v1": ActivityViewRow;
 };
 
@@ -178,7 +248,7 @@ const readError = (value: {
       code: value.code,
       category: "authorization",
       retryable: false,
-      requiredActions: [...MODULE_BRANCH_ACTION_V1[BRANCH_V1]],
+      requiredActions: [...requiredActionsForBranchV1(BRANCH_V1)],
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
     });
   }
@@ -298,6 +368,98 @@ const decodeActivityCursor = (cursor: string): DecodedActivityCursor => {
   };
 };
 
+/**
+ * 决定队列游标是不透明绑定令牌：固定排序键 `(submittedAt, approvalSubmissionId)` 与
+ * 工程、actor、当前授权判定、筛选条件和页大小的联合摘要。摘要另覆盖排序键本身，
+ * 因此改写排序键无法把窗口挪到别处；未知字段、伪造或摘要不匹配一律失败关闭，
+ * 游标不能跨工程、跨筛选或换授权复用。
+ */
+interface DecisionQueueCursorBinding {
+  readonly v: "1";
+  readonly binding: string;
+  readonly keyA: string;
+  readonly keyB: string;
+}
+
+const DECISION_QUEUE_CURSOR_FIELDS_V1 = ["v", "binding", "keyDigest", "keyA", "keyB"] as const;
+
+const decisionQueueKeyDigest = (binding: DecisionQueueCursorBinding): string =>
+  sha256CanonicalJson({ binding: binding.binding, keyA: binding.keyA, keyB: binding.keyB });
+
+type DecodedDecisionQueueCursor = DecisionQueueCursorBinding & { readonly keyDigest: string };
+
+const encodeDecisionQueueCursor = (binding: DecisionQueueCursorBinding): string =>
+  Buffer.from(
+    JSON.stringify({ ...binding, keyDigest: decisionQueueKeyDigest(binding) }),
+    "utf8",
+  ).toString("base64url");
+
+const decodeDecisionQueueCursor = (cursor: string): DecodedDecisionQueueCursor => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+  } catch {
+    throw closed("cursor-decode");
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+    throw closed("cursor-shape");
+  const record = parsed as Record<string, unknown>;
+  if (record.v !== "1") throw closed("cursor-version");
+  if (
+    !Object.keys(record).every((field) =>
+      (DECISION_QUEUE_CURSOR_FIELDS_V1 as readonly string[]).includes(field),
+    ) ||
+    !DECISION_QUEUE_CURSOR_FIELDS_V1.every((field) => typeof record[field] === "string")
+  ) {
+    throw closed("cursor-shape");
+  }
+  return {
+    v: "1",
+    binding: record.binding as string,
+    keyDigest: record.keyDigest as string,
+    keyA: record.keyA as string,
+    keyB: record.keyB as string,
+  };
+};
+
+/** 提交行 → 完整审批提交引用：登记列与存储引用必须逐项一致，否则失败关闭。 */
+const submissionRefFromRow = (row: ApprovalSubmissionDetailRow): ApprovalSubmissionRefV1 => {
+  const stored = ApprovalSubmissionRefV1Schema.safeParse(row.approval_submission_ref);
+  if (!stored.success) throw closed("submission-fact-mismatch");
+  const ref = stored.data;
+  if (
+    ref.reference.entityId !== row.approval_submission_id ||
+    ref.reference.versionId !== row.version_id ||
+    ref.approvalPoint !== row.approval_point ||
+    ref.targetRef.kind !== row.target_kind ||
+    ref.targetRef.reference.entityId !== row.target_entity_id ||
+    ref.targetRef.reference.versionId !== row.target_version_id
+  ) {
+    throw closed("submission-fact-mismatch");
+  }
+  return ref;
+};
+
+const submissionStatusFromRow = (row: ApprovalSubmissionDetailRow): ApprovalSubmissionStatusV1 => {
+  const status = ApprovalSubmissionStatusV1Schema.safeParse(row.status);
+  if (!status.success) throw closed("submission-fact-mismatch");
+  return status.data;
+};
+
+const queueItemFromRow = (row: ApprovalSubmissionDetailRow): DecisionQueueItemV1 => {
+  const approvalSubmissionRef = submissionRefFromRow(row);
+  return DecisionQueueItemV1Schema.parse({
+    approvalSubmissionRef,
+    approvalPoint: approvalSubmissionRef.approvalPoint,
+    submittedBy: row.submitted_by,
+    submittedAt: asIso(row.submitted_at),
+    status: submissionStatusFromRow(row),
+    // 同一审批点与稳定目标实体下的新版本提交在同事务内把旧待决行置为 superseded，
+    // 部分唯一索引保证待决行唯一；目标对象自身的版本取代由拥有方判定，本读面不读其它模块私表。
+    stale: false,
+  });
+};
+
 export interface PostgresReviewAuditReadOptionsV1 {
   /** 传 `runtime.db` 即可；类型为 `Kysely<PostgresDatabase & 本模块只读行形状>`。 */
   readonly db: unknown;
@@ -307,11 +469,11 @@ export interface PostgresReviewAuditReadOptionsV1 {
 }
 
 /**
- * C35 复核详情与活动只读适配器（design D-06/D-07）。
+ * C35 审批提交详情、决定队列与活动只读适配器（design D-06/D-07）。
  *
- * 任务详情按实体 + 身份版本精确定位当前工程内的任务，不使用队列索引也不回落到最新版本；
- * 返回原 `ReviewTaskStateV1` 的一次安全 pick（剔除 `requestedAuthorizationContextRef`）、
- * 原五类决定联合、独立当前决定资格与业务终态；已决定与被替代任务只读。
+ * 提交详情按工程、提交实体与身份版本单点定位，不使用队列索引也不回落到最新版本；
+ * 完整引用传入时继续复验审批点与冻结对象。决定队列只返回待决提交并按固定排序键集分页。
+ * 历史复核任务只保留检查点引用证明（`verifyCheckpointReference`）与活动读中的历史引用解析。
  *
  * 活动读复用既有 `audit.review_activity_v1` view 与 `audit.entries`，不新增视图或迁移：
  * view 承载复核请求/决定、被替代、安全授权与复核拒绝事实，`audit.entries` 只补齐
@@ -321,7 +483,7 @@ export interface PostgresReviewAuditReadOptionsV1 {
  * 两条来源各自 `LIMIT pageSize+1` 后按固定排序有界归并；游标固定本轮记录时点，
  * 后续新增活动不会污染本次历史分页。任何越界、错配或无法安全披露的事实都失败关闭。
  */
-export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
+export class PostgresReviewAuditRead implements ReviewAuditReadPortV1, ReviewTodoReviewsSourceV1 {
   readonly #db: Kysely<ReviewAuditReadDatabaseV1>;
   readonly #authorization: PostgresReviewAuditReadOptionsV1["authorization"];
   readonly #now: () => Date;
@@ -347,7 +509,7 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
     if (
       authorization.projectId !== input.projectId ||
       authorization.actorId !== input.actorId ||
-      authorization.grantedActions.length !== MODULE_BRANCH_ACTION_V1[BRANCH_V1].length ||
+      authorization.grantedActions.length !== requiredActionsForBranchV1(BRANCH_V1).length ||
       !grantsBranchActions(authorization.grantedActions, BRANCH_V1) ||
       taskRef.waitingRunRef === undefined ||
       !refEquals(taskRef.waitingRunRef, parentRunRef)
@@ -386,8 +548,10 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
     try {
       await this.#verify(valid);
       switch (valid.kind) {
-        case "task-detail":
-          return { kind: "succeeded", result: await this.#taskDetail(valid) };
+        case "submission-detail":
+          return { kind: "succeeded", result: await this.#submissionDetail(valid) };
+        case "decision-queue":
+          return { kind: "succeeded", result: await this.#decisionQueue(valid) };
         case "activities":
           return { kind: "succeeded", result: await this.#activities(valid) };
       }
@@ -402,64 +566,442 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
     }
   }
 
+  /**
+   * 待办「待你复核」窄读（design D-25）：只列当前工程内仍待决的审批提交。
+   *
+   * 与决定队列同源同分支：同一张提交表、同一 `submitted` 判据与同一当前授权复验；
+   * 排序按提交时刻升序与提交身份全序，续页沿同一三元组 keyset 推进，同刻的行既不重复也不漏。
+   * 助手关联与风险等级在本读面都不可证明，两项按契约缺席，不推测也不补值。
+   */
+  async readTodo(request: ReviewTodoSourceRequestV1): Promise<ReviewTodoSourceResultV1> {
+    const denied = (): ReviewTodoSourceResultV1 => ({
+      kind: "failed",
+      error: readError({
+        code: "AUTHORIZATION_DENIED",
+        causalRunId: request.queryId,
+        occurredAt: this.#now().toISOString(),
+      }),
+    });
+    if (request.source !== "reviews") return denied();
+    const after = request.after;
+    // 续页位置只在本来源内可解释：别的来源的位置不能当作本来源的起点。
+    if (after !== undefined && after.subjectRef.kind !== "approval-submission") return denied();
+    try {
+      await this.#verifyContext(request);
+      let builder = this.#db
+        .selectFrom(APPROVAL_SUBMISSIONS_TABLE)
+        .selectAll()
+        .select(
+          sql<string>`to_char(submitted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`.as(
+            "submitted_at_text",
+          ),
+        )
+        .where("project_id", "=", request.projectId)
+        .where("status", "=", "submitted")
+        .where(sql<SqlBool>`submitted_at <= ${request.asOf}::timestamptz`);
+      if (after !== undefined) {
+        const { entityId, versionId } = after.subjectRef.reference;
+        builder = builder.where(
+          sql<SqlBool>`(
+            submitted_at > ${after.submittedAt}::timestamptz
+            OR (submitted_at = ${after.submittedAt}::timestamptz
+                AND approval_submission_id COLLATE "C" > ${entityId})
+            OR (submitted_at = ${after.submittedAt}::timestamptz
+                AND approval_submission_id = ${entityId}
+                AND version_id COLLATE "C" > ${versionId})
+          )`,
+        );
+      }
+      const rows = await builder
+        .orderBy("submitted_at", "asc")
+        .orderBy(sql`approval_submission_id COLLATE "C"`, "asc")
+        .orderBy(sql`version_id COLLATE "C"`, "asc")
+        .limit(request.pageSize + 1)
+        .execute();
+      const page = rows.slice(0, request.pageSize);
+      const items: ReviewTodoReviewItemV1[] = page.map((row) =>
+        ReviewTodoReviewItemV1Schema.parse({
+          source: "reviews",
+          subjectRef: ApprovalSubmissionIdentityRefV1Schema.parse({
+            kind: "approval-submission",
+            reference: { entityId: row.approval_submission_id, versionId: row.version_id },
+          }),
+          submittedAt: row.submitted_at_text,
+          summary: searchSummaryV1("待决审批提交", row.approval_submission_id),
+          item: {
+            approvalSubmissionRef: submissionRefFromRow(row),
+            submittedByActorId: row.submitted_by,
+            submittedAt: asIso(row.submitted_at),
+            status: submissionStatusFromRow(row),
+          },
+        }),
+      );
+      const last = items.at(-1);
+      return {
+        kind: "ready",
+        items,
+        ...(rows.length > request.pageSize && last !== undefined
+          ? { nextAfter: { submittedAt: last.submittedAt, subjectRef: last.subjectRef } }
+          : {}),
+      };
+    } catch (error) {
+      // 读面永不闭合：定位、解析与绑定失败收敛为同一种拒绝；授权服务的瞬时故障按不可用上抛。
+      if (
+        error instanceof ReviewAuditReadClosed ||
+        (error instanceof AccessServiceError &&
+          error.details.code !== "ACCESS_TRANSIENT_FAILURE" &&
+          error.details.code !== "ACCESS_TERMINAL_FAILURE")
+      ) {
+        return denied();
+      }
+      throw error;
+    }
+  }
+
   /** 当前授权复验：冻结上下文不替代当前收窄上下文；任何不符按拒绝收口。 */
   async #verify(query: ReviewAuditReadQueryV1): Promise<AuthorizationContextV2> {
+    return this.#verifyContext(query);
+  }
+
+  /** 复验当前调用方的读资格：读面与待办窄读共用同一条分支与同一种收口。 */
+  async #verifyContext(input: {
+    readonly queryId: string;
+    readonly projectId: string;
+    readonly actorId: string;
+    readonly authorization: AuthorizationContextV2;
+  }): Promise<AuthorizationContextV2> {
     if (
-      query.projectId !== query.authorization.projectId ||
-      query.actorId !== query.authorization.actorId ||
-      !grantsBranchActions(query.authorization.grantedActions, BRANCH_V1)
+      input.projectId !== input.authorization.projectId ||
+      input.actorId !== input.authorization.actorId ||
+      !grantsBranchActions(input.authorization.grantedActions, BRANCH_V1)
     ) {
       throw closed("authorization-context");
     }
     const decision = await this.#authorization.verify({
-      authorizationContextRef: query.authorization.authorizationContextRef,
-      invocationId: query.queryId,
-      projectId: query.projectId,
+      authorizationContextRef: input.authorization.authorizationContextRef,
+      invocationId: input.queryId,
+      projectId: input.projectId,
       branch: BRANCH_V1,
       requestedSpatialScopeRefs: [],
       requestedSourceVersionRefs: [],
-      requestedAt: query.authorization.decidedAt,
+      requestedAt: input.authorization.decidedAt,
     });
-    if (decision.redacted || decision.context.actorId !== query.actorId) {
+    if (decision.redacted || decision.context.actorId !== input.actorId) {
       throw closed("authorization-decision");
     }
     return decision.context;
   }
 
   /**
-   * 精确任务详情：实体 + 身份版本 + 工程三重定位后只做安全 pick。
-   * 定位不到、事实错配与无权同形失败，不提供存在性 oracle。
+   * 精确提交详情：工程 + 提交实体 + 身份版本单点定位后核验原完整事实。
+   * 完整引用传入时继续复验审批点与冻结对象；定位不到、事实错配与无权同形失败，不提供存在性 oracle。
    */
-  async #taskDetail(
-    query: Extract<ReviewAuditReadQueryV1, { readonly kind: "task-detail" }>,
-  ): Promise<ReviewTaskDetailV1> {
-    const { state, row } = await this.#taskState(query.projectId, query.payload.reviewTaskRef);
+  async #submissionDetail(
+    query: Extract<ReviewAuditReadQueryV1, { readonly kind: "submission-detail" }>,
+  ): Promise<ApprovalSubmissionDetailV1 | HistoricalReviewV1> {
+    const requested = query.payload.approvalSubmissionRef;
+    const row = await this.#db
+      .selectFrom(APPROVAL_SUBMISSIONS_TABLE)
+      .selectAll()
+      .where("project_id", "=", query.projectId)
+      .where("approval_submission_id", "=", requested.reference.entityId)
+      .where("version_id", "=", requested.reference.versionId)
+      .executeTakeFirst();
+    if (row === undefined) {
+      if ("approvalPoint" in requested) throw closed("submission-detail-not-found");
+      const { state } = await this.#taskState(query.projectId, requested);
+      const decision =
+        state.decisionRef &&
+        (await this.#db
+          .selectFrom("business.review_decisions")
+          .select(["review_decision_ref", "decision", "reason_code", "actor_ref", "decided_at"])
+          .where("project_id", "=", query.projectId)
+          .where("review_task_id", "=", requested.reference.entityId)
+          .executeTakeFirst());
+      if (
+        state.decisionRef &&
+        (!decision || !isDeepStrictEqual(decision.review_decision_ref, state.decisionRef))
+      )
+        throw closed("historical-decision-mismatch");
+      return HistoricalReviewV1Schema.parse({
+        kind: "historical-review",
+        projectId: state.projectId,
+        reviewTaskRef: state.reviewTaskRef,
+        status: state.status,
+        validationSnapshotRef: state.validationSnapshotRef,
+        evidenceSnapshotRef: state.evidenceSnapshotRef,
+        reviewPolicyRef: state.reviewPolicyRef,
+        requestedBy: state.requestedBy,
+        requestedAt: state.requestedAt,
+        ...(decision
+          ? {
+              decision: {
+                reviewDecisionRef: state.decisionRef,
+                decision: decision.decision,
+                reasonCode: decision.reason_code,
+                actorRef: decision.actor_ref,
+                decidedAt: asIso(decision.decided_at),
+              },
+            }
+          : {}),
+      });
+    }
+    const approvalSubmissionRef = submissionRefFromRow(row);
+    if (
+      "approvalPoint" in requested &&
+      !approvalSubmissionRefEquals(approvalSubmissionRef, requested)
+    ) {
+      throw closed("submission-detail-fact-mismatch");
+    }
+    const status = submissionStatusFromRow(row);
+    const waitingRunRef =
+      row.waiting_run_ref === null
+        ? undefined
+        : WorkflowRunRefV1Schema.safeParse(row.waiting_run_ref);
+    if (waitingRunRef !== undefined && !waitingRunRef.success) {
+      throw closed("submission-detail-fact-mismatch");
+    }
+    const storedDecisionRef =
+      row.approval_decision_ref === null
+        ? undefined
+        : ApprovalDecisionRefV1Schema.safeParse(row.approval_decision_ref);
+    if (storedDecisionRef !== undefined && !storedDecisionRef.success) {
+      throw closed("submission-detail-fact-mismatch");
+    }
+    const decided = storedDecisionRef !== undefined;
+    if (
+      decided !== (status === "approved" || status === "returned") ||
+      (decided && row.decided_at === null)
+    ) {
+      throw closed("submission-detail-fact-mismatch");
+    }
     const decision =
-      state.status === "decided" ? await this.#taskDecision(query.projectId, row) : undefined;
+      storedDecisionRef === undefined
+        ? undefined
+        : await this.#submissionDecision(
+            query.projectId,
+            row,
+            approvalSubmissionRef,
+            storedDecisionRef.data,
+          );
 
-    return ReviewTaskDetailV1Schema.parse({
-      kind: "task-detail",
-      reviewTaskRef: state.reviewTaskRef,
-      projectId: state.projectId,
-      reviewType: state.reviewTaskRef.reviewType,
-      status: state.status,
-      targetRef: state.reviewTaskRef.targetRef,
-      validationSnapshotRef: state.validationSnapshotRef,
-      evidenceSnapshotRef: state.evidenceSnapshotRef,
-      reviewPolicyRef: state.reviewPolicyRef,
-      waitingRunRef: state.reviewTaskRef.waitingRunRef,
-      requestedBy: state.requestedBy,
-      requestedAt: state.requestedAt,
-      ...(state.decidedAt === undefined ? {} : { decidedAt: state.decidedAt }),
-      ...(state.supersededAt === undefined ? {} : { supersededAt: state.supersededAt }),
+    const unit = await readUnitPlacement(
+      this.#db as unknown as Kysely<PostgresDatabase>,
+      query.projectId,
+      {
+        factKind: "approval-submission",
+        ...approvalSubmissionRef.reference,
+      },
+    );
+    return ApprovalSubmissionDetailV1Schema.parse({
+      ...(unit === undefined ? {} : { unit }),
+      kind: "submission-detail",
+      ...(row.submission_reason ? { submissionReason: row.submission_reason } : {}),
+      approvalSubmissionRef,
+      submittedByActorId: row.submitted_by,
+      submittedAt: asIso(row.submitted_at),
+      status,
+      projectId: row.project_id,
+      ...(storedDecisionRef === undefined ? {} : { approvalDecisionRef: storedDecisionRef.data }),
+      ...(waitingRunRef === undefined ? {} : { waitingRunRef: waitingRunRef.data }),
+      ...(row.decided_at === null ? {} : { decidedAt: asIso(row.decided_at) }),
+      ...(row.withdrawn_at === null ? {} : { withdrawnAt: asIso(row.withdrawn_at) }),
+      ...(row.superseded_at === null ? {} : { supersededAt: asIso(row.superseded_at) }),
       ...(decision === undefined ? {} : { decision }),
-      actions: await this.#taskActions(query, state.status),
+      actions: await this.#submissionActions(query, approvalSubmissionRef, status),
     });
   }
 
+  /** 决定原样返回：按提交唯一，提交保存的决定引用、审批点与决定时间必须与决定行一致。 */
+  async #submissionDecision(
+    projectId: string,
+    submission: ApprovalSubmissionDetailRow,
+    approvalSubmissionRef: ApprovalSubmissionRefV1,
+    approvalDecisionRef: ApprovalDecisionRefV1,
+  ): Promise<NonNullable<ApprovalSubmissionDetailV1["decision"]>> {
+    const row = await this.#db
+      .selectFrom(APPROVAL_DECISIONS_TABLE)
+      .selectAll()
+      .where("project_id", "=", projectId)
+      .where("approval_submission_id", "=", submission.approval_submission_id)
+      .executeTakeFirst();
+    if (row === undefined) throw closed("submission-decision-missing");
+    const storedDecisionRef = ApprovalDecisionRefV1Schema.safeParse(row.approval_decision_ref);
+    const storedSubmissionRef = ApprovalSubmissionRefV1Schema.safeParse(
+      row.approval_submission_ref,
+    );
+    const decision = ReviewDecisionV1Schema.safeParse(row.decision);
+    if (
+      !storedDecisionRef.success ||
+      !refEquals(storedDecisionRef.data, approvalDecisionRef) ||
+      !storedSubmissionRef.success ||
+      !approvalSubmissionRefEquals(storedSubmissionRef.data, approvalSubmissionRef) ||
+      row.approval_point !== approvalSubmissionRef.approvalPoint ||
+      !decision.success ||
+      decision.data.reviewType !==
+        APPROVAL_POINT_REVIEW_TYPE_V1[approvalSubmissionRef.approvalPoint] ||
+      submission.decided_at === null ||
+      asIso(submission.decided_at) !== asIso(row.decided_at)
+    ) {
+      throw closed("submission-decision-mismatch");
+    }
+    return {
+      approvalDecisionRef: storedDecisionRef.data,
+      decision: decision.data,
+      ...(row.reason === null ? {} : { reason: row.reason }),
+      decidedByActorId: row.actor_ref,
+      decidedAt: asIso(row.decided_at),
+    };
+  }
+
+  /** 只有尚无后继的撤回件能修改理由重提。 */
+  async #submissionActions(
+    query: ReviewAuditReadQueryV1,
+    ref: ApprovalSubmissionRefV1,
+    status: ApprovalSubmissionStatusV1,
+  ): Promise<ApprovalSubmissionDetailV1["actions"]> {
+    const branches = APPROVAL_POINT_COMMAND_BRANCHES_V1[ref.approvalPoint];
+    const canResubmit =
+      status === "withdrawn" && !(await hasApprovalAmendment(this.#db, query.projectId, ref));
+    const reasonCode =
+      status === "submitted"
+        ? "WITHDRAW_FIRST"
+        : status === "withdrawn"
+          ? "SUBMISSION_WITHDRAWN"
+          : status === "superseded"
+            ? "SUBMISSION_SUPERSEDED"
+            : "SUBMISSION_ALREADY_DECIDED";
+    return Promise.all(
+      Object.values(branches).map(async (branch) => {
+        const available = branch === branches.resubmit ? canResubmit : status === "submitted";
+        return available
+          ? { branch, availability: await this.#actionAvailability(query, branch) }
+          : { branch, availability: "business-unavailable" as const, reasonCode };
+      }),
+    );
+  }
+
+  /** 单条分支的当前动作资格：只读授权不等于写权，拒权与技术故障分开收口。 */
+  async #actionAvailability(
+    query: ReviewAuditReadQueryV1,
+    branch: ModuleBranchV1,
+  ): Promise<"allowed" | "denied"> {
+    try {
+      const decision = await this.#authorization.authorizeBusinessAction({
+        actorId: query.actorId,
+        projectId: query.projectId,
+        invocationId: `${query.queryId}:${branch}`,
+        branch,
+        actions: [...requiredActionsForBranchV1(branch)],
+        requestedSpatialScopeRefs: query.authorization.spatialScopeRefs,
+        requestedSourceVersionRefs: [],
+      });
+      return !decision.redacted &&
+        decision.context.actorId === query.actorId &&
+        decision.context.projectId === query.projectId &&
+        grantsBranchActions(decision.context.grantedActions, branch)
+        ? "allowed"
+        : "denied";
+    } catch (error) {
+      if (
+        !(error instanceof AccessServiceError) ||
+        error.details.code === "ACCESS_TRANSIENT_FAILURE" ||
+        error.details.code === "ACCESS_TERMINAL_FAILURE"
+      )
+        throw error;
+      return "denied";
+    }
+  }
+
+  /**
+   * 决定队列：当前工程内待决提交的键集分页，只返回 `submitted` 行，
+   * 因此已决定、已撤回与被取代的提交不进入队列；游标绑定筛选与当前授权判定。
+   */
+  async #decisionQueue(
+    query: Extract<ReviewAuditReadQueryV1, { readonly kind: "decision-queue" }>,
+  ): Promise<Extract<ReviewAuditReadResultV1, { kind: "succeeded" }>["result"]> {
+    const payload = query.payload;
+    const pageSize = payload.pageSize ?? REVIEW_UI_READ_PAGE_SIZE_DEFAULT_V1;
+    const cursor =
+      payload.cursor === undefined ? undefined : decodeDecisionQueueCursor(payload.cursor);
+    if (cursor !== undefined && cursor.keyDigest !== decisionQueueKeyDigest(cursor)) {
+      throw closed("cursor-keys");
+    }
+    const binding = sha256CanonicalJson({
+      projectId: query.projectId,
+      actorId: query.actorId,
+      // 只摘要"授权判定"本身：能力、空间范围、来源授权与策略版本。
+      // 刻意不含 invocation 与 authorizationContextRef——它们按每次调用重新签发。
+      grantedActions: query.authorization.grantedActions,
+      spatialScopeRefs: query.authorization.spatialScopeRefs,
+      sourceAccessGrantRefs: query.authorization.sourceAccessGrantRefs,
+      authorizationPolicyRef: query.authorization.authorizationPolicyRef,
+      unit: query.unit ?? null,
+      filters: { approvalPoint: payload.approvalPoint ?? null, status: payload.status ?? null },
+      pageSize,
+    });
+    if (cursor !== undefined && cursor.binding !== binding) throw closed("cursor-binding");
+
+    let builder = this.#db
+      .selectFrom(APPROVAL_SUBMISSIONS_TABLE)
+      .selectAll()
+      .where("project_id", "=", query.projectId)
+      .where("status", "=", "submitted")
+      .where(
+        placedOutsideUnitPredicate({
+          projectId: query.projectId,
+          unit: query.unit,
+          factKind: "approval-submission",
+          factEntityId: sql.ref("approval_submissions.approval_submission_id"),
+          factVersionId: sql.ref("approval_submissions.version_id"),
+        }),
+      );
+    if (payload.approvalPoint !== undefined) {
+      builder = builder.where("approval_point", "=", payload.approvalPoint);
+    }
+    if (payload.status !== undefined) builder = builder.where("status", "=", payload.status);
+    if (cursor !== undefined) {
+      builder = builder.where((expression) =>
+        expression.or([
+          expression("submitted_at", "<", new Date(cursor.keyA)),
+          expression.and([
+            expression("submitted_at", "=", new Date(cursor.keyA)),
+            expression("approval_submission_id", "<", cursor.keyB),
+          ]),
+        ]),
+      );
+    }
+    const rows = await builder
+      .orderBy("submitted_at", "desc")
+      .orderBy("approval_submission_id", "desc")
+      .limit(pageSize + 1)
+      .execute();
+    const page = rows.slice(0, pageSize);
+    const last = page.at(-1);
+
+    return {
+      kind: "decision-queue",
+      items: page.map((row) => queueItemFromRow(row)),
+      ...(rows.length > pageSize && last !== undefined
+        ? {
+            nextCursor: encodeDecisionQueueCursor({
+              v: "1",
+              binding,
+              keyA: asIso(last.submitted_at),
+              keyB: last.approval_submission_id,
+            }),
+          }
+        : {}),
+    };
+  }
+
+  /**
+   * 历史复核任务的精确状态解析：实体 + 身份版本 + 工程三重定位后核验原完整事实。
+   * 历史深链与检查点引用证明共用该解析。
+   */
   async #taskState(
     projectId: string,
-    requested: ReviewTaskReadRefV1,
+    requested: ReviewTaskRefV1 | { reference: { entityId: string; versionId: string } },
   ): Promise<{ readonly row: ReviewTaskDetailRow; readonly state: ReviewTaskStateV1 }> {
     const row = await this.#db
       .selectFrom(REVIEW_TASKS_TABLE)
@@ -468,7 +1010,7 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
       .where("review_task_id", "=", requested.reference.entityId)
       .where("version_id", "=", requested.reference.versionId)
       .executeTakeFirst();
-    if (row === undefined) throw closed("task-detail-not-found");
+    if (row === undefined) throw closed("task-state-not-found");
 
     const storedRef = ReviewTaskRefV1Schema.safeParse(row.review_task_ref);
     const storedTarget = ReviewTargetRefV1Schema.safeParse(row.target_ref);
@@ -476,7 +1018,7 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
       row.waiting_run_ref ?? undefined,
     );
     if (!storedRef.success || !storedTarget.success || !storedWaitingRun.success) {
-      throw closed("task-detail-fact-mismatch");
+      throw closed("task-state-fact-mismatch");
     }
     if (
       ("reviewType" in requested && !taskRefEquals(storedRef.data, requested)) ||
@@ -491,7 +1033,7 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
       (storedWaitingRun.data?.reference.entityId ?? null) !== row.waiting_run_entity_id ||
       (storedWaitingRun.data?.reference.versionId ?? null) !== row.waiting_run_version_id
     ) {
-      throw closed("task-detail-fact-mismatch");
+      throw closed("task-state-fact-mismatch");
     }
 
     // 复用原状态 Schema：完整任务事实在同一处校验，再安全 pick 出读面允许的字段。
@@ -515,101 +1057,8 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
         : { supersededByCommandId: row.superseded_by_command_id }),
       ...(row.superseded_by_actor === null ? {} : { supersededByActor: row.superseded_by_actor }),
     });
-    if (state.projectId !== projectId) throw closed("task-detail-scope");
+    if (state.projectId !== projectId) throw closed("task-state-scope");
     return { row, state };
-  }
-
-  /** 原决定原样返回：五类联合不归并、不新增第六类，判定权仍在 C07 事务。 */
-  async #taskDecision(
-    projectId: string,
-    task: ReviewTaskDetailRow,
-  ): Promise<NonNullable<ReviewTaskDetailV1["decision"]>> {
-    const row = await this.#db
-      .selectFrom(REVIEW_DECISIONS_TABLE)
-      .selectAll()
-      .where("project_id", "=", projectId)
-      .where("review_task_id", "=", task.review_task_id)
-      .executeTakeFirst();
-    if (row === undefined) throw closed("task-detail-decision-missing");
-    const reviewDecisionRef = ReviewDecisionRefV1Schema.safeParse(row.review_decision_ref);
-    if (!reviewDecisionRef.success || task.decision_ref === null) {
-      throw closed("task-detail-decision-mismatch");
-    }
-    const storedDecisionRef = ReviewDecisionRefV1Schema.safeParse(task.decision_ref);
-    if (!storedDecisionRef.success || !refEquals(storedDecisionRef.data, reviewDecisionRef.data)) {
-      throw closed("task-detail-decision-mismatch");
-    }
-    const decision = ReviewDecisionV1Schema.safeParse(row.decision);
-    if (!decision.success || decision.data.reviewType !== task.review_type) {
-      throw closed("task-detail-decision-mismatch");
-    }
-    return {
-      reviewDecisionRef: reviewDecisionRef.data,
-      decision: decision.data,
-      reasonCode: row.reason_code,
-      actorRef: row.actor_ref,
-      decidedAt: asIso(row.decided_at),
-    };
-  }
-
-  /** 终态由业务事实关闭；pending 的决定能力独立检查，不由只读资格推导。 */
-  async #taskActions(
-    query: ReviewAuditReadQueryV1,
-    status: string,
-  ): Promise<
-    {
-      branch: DecideBranch;
-      availability: "allowed" | "denied" | "business-unavailable";
-      reasonCode?: string;
-    }[]
-  > {
-    if (status === "decided")
-      return [
-        {
-          branch: DECIDE_BRANCH_V1,
-          availability: "business-unavailable",
-          reasonCode: "TASK_ALREADY_DECIDED",
-        },
-      ];
-    if (status === "superseded")
-      return [
-        {
-          branch: DECIDE_BRANCH_V1,
-          availability: "business-unavailable",
-          reasonCode: "TASK_SUPERSEDED",
-        },
-      ];
-    try {
-      const decision = await this.#authorization.authorizeBusinessAction({
-        actorId: query.actorId,
-        projectId: query.projectId,
-        invocationId: `${query.queryId}:decide`,
-        branch: DECIDE_BRANCH_V1,
-        actions: [...MODULE_BRANCH_ACTION_V1[DECIDE_BRANCH_V1]],
-        requestedSpatialScopeRefs: query.authorization.spatialScopeRefs,
-        requestedSourceVersionRefs: [],
-      });
-      return [
-        {
-          branch: DECIDE_BRANCH_V1,
-          availability:
-            !decision.redacted &&
-            decision.context.actorId === query.actorId &&
-            decision.context.projectId === query.projectId &&
-            grantsBranchActions(decision.context.grantedActions, DECIDE_BRANCH_V1)
-              ? "allowed"
-              : "denied",
-        },
-      ];
-    } catch (error) {
-      if (
-        !(error instanceof AccessServiceError) ||
-        error.details.code === "ACCESS_TRANSIENT_FAILURE" ||
-        error.details.code === "ACCESS_TERMINAL_FAILURE"
-      )
-        throw error;
-      return [{ branch: DECIDE_BRANCH_V1, availability: "denied" }];
-    }
   }
 
   /**
@@ -720,6 +1169,11 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
           OR (waiting_run_ref ->> 'kind' = ${subject.kind}
             AND waiting_run_ref -> 'reference' ->> 'entityId' = ${reference.entityId}
             AND waiting_run_ref -> 'reference' ->> 'versionId' = ${reference.versionId})
+          OR (approval_submission_ref -> 'reference' ->> 'entityId' = ${reference.entityId}
+            AND approval_submission_ref -> 'reference' ->> 'versionId' = ${reference.versionId})
+          OR (approval_decision_ref ->> 'kind' = ${subject.kind}
+            AND approval_decision_ref -> 'reference' ->> 'entityId' = ${reference.entityId}
+            AND approval_decision_ref -> 'reference' ->> 'versionId' = ${reference.versionId})
         )
       `);
     }
@@ -749,7 +1203,7 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
 
   /**
    * C03 `audit.entries` 只补齐 view 未覆盖的其它业务动作：以闭合码 `business.recorded`
-   * 呈现并携带原已登记 `actionCode`。复核请求/决定不在此来源出现，避免与 view 重复。
+   * 呈现并携带原已登记 `actionCode`。复核请求/决定与四条审批命令不在此来源出现，避免与 view 重复。
    */
   async #auditEntryActivities(
     query: Extract<ReviewAuditReadQueryV1, { readonly kind: "activities" }>,
@@ -766,7 +1220,14 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1 {
       .selectAll()
       .where("project_id", "=", query.projectId)
       .where("recorded_at", "<=", new Date(asOfRecordedAt))
-      .where("action", "not in", ["review.request-review", "review.decide-review"]);
+      .where("action", "not in", [
+        "review.request-review",
+        "review.decide-review",
+        "approval.submit",
+        "approval.resubmit",
+        "approval.withdraw",
+        "approval.decide",
+      ]);
     const subject = payload.subjectRef;
     if (subject !== undefined) {
       const reference = referenceKey(subject);

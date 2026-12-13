@@ -13,6 +13,7 @@ import type {
   MaterialCatalogQueryV1,
   MaterialCatalogPageV1,
   ProjectMaterialAdoptionCommandV1,
+  ProjectMaterialMaintenanceCommandV1,
   ProjectMaterialAdoptionV1,
   MaterialCommandV1,
   MaterialPublicationSourceV1,
@@ -36,6 +37,14 @@ export type MaterialPublicationCommandV1 = Omit<MaterialCommandV1, "action"> & {
   readonly action: Extract<MaterialCommandV1["action"], { kind: "publish" | "withdraw" }>;
 };
 
+export interface ProjectMaterialMaintenancePortV1 {
+  execute(input: {
+    readonly projectId: string;
+    readonly sessionToken: string;
+    readonly command: ProjectMaterialMaintenanceCommandV1;
+  }): Promise<AtomicCommitReceiptV1>;
+}
+
 export interface MaterialPublicationWriteStoreV1 {
   executePublication(
     command: MaterialPublicationCommandV1,
@@ -55,6 +64,7 @@ export interface MaterialPublicationGovernancePortV1 {
       readonly command: AtomicCommandV1;
       readonly access: MaterialAccessDecisionV1;
       readonly audit: AtomicCommitV1["audit"];
+      readonly reason: string;
       readonly source: MaterialPublicationSourceV1;
       readonly candidateArtifactRef: ContentArtifactRefV1;
       readonly evidenceReferences: readonly PersistedEvidenceReference[];

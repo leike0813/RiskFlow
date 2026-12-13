@@ -32,7 +32,7 @@ import {
   ContentArtifactRefV1Schema,
   ContractReferenceV1Schema,
   ExportArtifactRefV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   ProjectionExportRequestV1Schema,
   QueryResultRefV1Schema,
 } from "@riskflow/contracts/ports";
@@ -44,6 +44,7 @@ import { sha256CanonicalJson } from "@riskflow/core/persistence";
 import type { RegisteredResourceAuthorizerV1 } from "../auth/deployment-authorization.js";
 import {
   REPORT_EXPORT_PAGE_SIZE_DEFAULT_V1,
+  REPORT_EXPORT_SECTIONS_V1,
   ReportArtifactBodyV1Schema,
   ProjectionReportReadQueryV1Schema,
   ReportExportPolicyV1Schema,
@@ -81,9 +82,14 @@ const referenceKey = (value: {
   readonly reference: { readonly entityId: string; readonly versionId: string };
 }): string => `${value.reference.entityId}/${value.reference.versionId}`;
 
-/** 条目族即策略可选章节；链边项不属于报告章节，任何策略都不会导出它。 */
+/**
+ * 条目族即策略可选章节：只有策略枚举内的三个条目族可导出，
+ * 链边项与并入投影结果读面的工程数据结果项都不属于报告章节。
+ */
 const sectionOfItem = (item: ProjectionResultItemV1): ReportExportSectionV1 | undefined =>
-  item.kind === "trace-link" ? undefined : item.kind;
+  (REPORT_EXPORT_SECTIONS_V1 as readonly string[]).includes(item.kind)
+    ? (item.kind as ReportExportSectionV1)
+    : undefined;
 
 const asIsoDateTime = (value: Date | string): string =>
   value instanceof Date ? value.toISOString() : new Date(value).toISOString();
@@ -210,7 +216,7 @@ class ReportExportService {
         requestedAt: input.requestedAt,
       });
       const verified = decision.context;
-      const branchActions: readonly ActionV1[] = MODULE_BRANCH_ACTION_V1[input.branch];
+      const branchActions: readonly ActionV1[] = requiredActionsForBranchV1(input.branch);
       if (
         verified.projectId !== input.projectId ||
         verified.actorId !== input.authorization.actorId ||

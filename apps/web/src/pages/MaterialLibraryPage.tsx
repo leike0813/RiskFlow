@@ -1648,6 +1648,14 @@ function PublicLibraryPartition() {
                   />
                 </label>
               )}
+              <label>
+                发布理由
+                <Input.TextArea
+                  value={reason}
+                  maxLength={4000}
+                  onChange={(event) => setReason(event.target.value)}
+                />
+              </label>
               {action(
                 "publish",
                 "确认发布",
@@ -1655,6 +1663,7 @@ function PublicLibraryPartition() {
                   kind: "material",
                   command: prepareMaterialCommand({
                     kind: "publish",
+                    reason,
                     materialId: material.item.materialId,
                     expectedRevision: material.item.revision,
                     originalRef: material.original.originalRef,
@@ -1662,7 +1671,7 @@ function PublicLibraryPartition() {
                     visibility: MaterialVisibilityV1Schema.parse(visibility),
                   }),
                 }),
-                !MaterialVisibilityV1Schema.safeParse(visibility).success,
+                !reason.trim() || !MaterialVisibilityV1Schema.safeParse(visibility).success,
               )}
             </>
           )}

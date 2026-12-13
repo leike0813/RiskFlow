@@ -133,10 +133,11 @@ const valueAtPath = (value, path) => {
   return current;
 };
 
-const HUMAN_WAIT_KINDS_V1 = new Set(["review", "user-confirmation", "human-decision"]);
+const HUMAN_WAIT_KINDS_V1 = new Set(["approval", "review", "user-confirmation", "human-decision"]);
 const WAITING_REFERENCE_FIELD_V1 = {
   "business-preparation": "preparationRef",
   "knowledge-preparation": "knowledgePreparationTaskRef",
+  approval: "approvalSubmissionRef",
   review: "reviewTaskRef",
   "project-rule-check": "inputSnapshotRef",
   "user-confirmation": "userConfirmationRef",

@@ -7,7 +7,7 @@ import { Card } from "../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { PageStateView } from "../components/PageStateView";
 import { TechnicalDetails } from "../components/TechnicalDetails";
-import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
+import { useCurrentUnit, useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import { clientError, type PreparedCommandV1 } from "../api/client";
 import { availabilityFromBusiness } from "../shared/actions.js";
 import type { CommandConfirmationPlanV1 } from "../shared/confirmation.js";
@@ -562,6 +562,11 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
     return parsed.success ? parsed.data : null;
   }, [selectedEvidence]);
   const scope = useProjectConfirmationScope();
+  const currentUnit = useCurrentUnit();
+  const executionUnit =
+    mode === "adopted-recommendation" && selectedRecommendation.state.kind === "ready"
+      ? (selectedRecommendation.state.value?.unit ?? currentUnit)
+      : currentUnit;
   const actorId = resolve.state.kind === "ready" ? (resolve.state.value?.actorId ?? "") : "";
   const executionActions =
     resolve.state.kind === "ready" ? (resolve.state.value?.actions ?? []) : [];
@@ -572,12 +577,14 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
     selectedRecommendation.state.value?.decision.kind === "succeeded" &&
     selectedRecommendation.state.value.decision.decision?.state === "adopted";
   const executionComplete =
+    executionUnit !== undefined &&
     evidence !== null &&
     Number.isFinite(Date.parse(executedAt)) &&
     (mode === "adopted-recommendation"
       ? recommendationRef !== null && adopted
       : measureRefs.length > 0);
   const feedbackComplete =
+    currentUnit !== undefined &&
     feedbackArtifact !== null &&
     snapshotRef !== null &&
     assessmentRef !== null &&
@@ -590,6 +597,7 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
         ? { kind: "adopted-recommendation" as const, responseRecommendationRef: recommendationRef }
         : { kind: "independent-action" as const, measureReleaseRefs: measureRefs };
     const request = prepareExecutionRecord(scope.projectId, {
+      unit: executionUnit,
       commandId: commandId("execution", [actionSource, actorId, executedAt, evidence]),
       actionSource,
       executedByActorId: actorId,
@@ -628,6 +636,7 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
     )
       throw clientError("CONTRACT_INVALID");
     const request = prepareResponseFeedback(scope.projectId, {
+      unit: currentUnit,
       commandId: commandId("feedback", [
         target,
         feedbackArtifact,

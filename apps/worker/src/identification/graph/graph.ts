@@ -32,7 +32,7 @@ import {
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
   ContentArtifactRefV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   type ModuleBranchV1,
   type AgentTaskPortV1,
   type ContentArtifactRefV1,
@@ -43,7 +43,8 @@ import {
   type IdentificationPreparationSnapshotRefV1,
   type IdentificationWorkPlanRefV1,
   type KnowledgeModelingPortV1,
-  type ReviewDecisionRefV1,
+  type ApprovalDecisionRefV1,
+  type IdentificationRerouteV1,
   type WaitingRefV1,
   type RouteDecisionRefV1,
   type StageResultRefV1,
@@ -153,7 +154,7 @@ export interface IdentificationGraphResumeValueV1 {
     | "rule-facts-available"
     | "project-rule-checks-ready";
   readonly agentTaskRef?: AgentTaskRefV1;
-  readonly reviewDecisionRef?: { readonly reference: VersionReference };
+  readonly approvalDecisionRef?: { readonly reference: VersionReference };
   readonly supplementRef?: ContentArtifactRefV1;
   readonly factSetRef?: ContentArtifactRefV1;
   readonly selections?: Extract<
@@ -366,7 +367,7 @@ export const identificationAuthorizationFor = async (input: {
     causalRunRef: run.runRef,
   });
   // 下游上下文必须恰好按本次分支签发：动作集合与分支声明完全一致。
-  const requiredActions = MODULE_BRANCH_ACTION_V1[input.branch];
+  const requiredActions = requiredActionsForBranchV1(input.branch);
   if (
     authorization.projectId !== run.projectId ||
     authorization.actorId !== run.actorId ||
@@ -450,7 +451,7 @@ const channelsAnnotation = Annotation.Root({
   waitingRef: Annotation<IdentificationGraphStateV1["waitingRef"]>(),
   agentTaskRefs: Annotation<IdentificationGraphStateV1["agentTaskRefs"]>(),
   acceptedRiskRecordRefs: Annotation<IdentificationGraphStateV1["acceptedRiskRecordRefs"]>(),
-  reviewTaskRefs: Annotation<IdentificationGraphStateV1["reviewTaskRefs"]>(),
+  approvalSubmissionRefs: Annotation<IdentificationGraphStateV1["approvalSubmissionRefs"]>(),
   rejectedGroupRefs: Annotation<IdentificationGraphStateV1["rejectedGroupRefs"]>(),
   failedWorkItemRefs: Annotation<IdentificationGraphStateV1["failedWorkItemRefs"]>(),
   lastStageResultRef: Annotation<IdentificationGraphStateV1["lastStageResultRef"]>(),
@@ -494,7 +495,7 @@ const stateAsUpdate = (state: IdentificationGraphStateV1): GraphChannelsV1 => ({
   waitingRef: state.waitingRef,
   agentTaskRefs: state.agentTaskRefs,
   acceptedRiskRecordRefs: state.acceptedRiskRecordRefs,
-  reviewTaskRefs: state.reviewTaskRefs,
+  approvalSubmissionRefs: state.approvalSubmissionRefs,
   rejectedGroupRefs: state.rejectedGroupRefs,
   failedWorkItemRefs: state.failedWorkItemRefs,
   lastStageResultRef: state.lastStageResultRef,
@@ -1020,7 +1021,7 @@ interface AdvanceInputV1 {
     readonly clearCandidateSetRef?: true;
     readonly mergePlanRef?: IdentificationGraphStateV1["mergePlanRef"];
     readonly agentTaskRefs?: IdentificationGraphStateV1["agentTaskRefs"];
-    readonly reviewTaskRefs?: IdentificationGraphStateV1["reviewTaskRefs"];
+    readonly approvalSubmissionRefs?: IdentificationGraphStateV1["approvalSubmissionRefs"];
     readonly rejectedGroupRefs?: IdentificationGraphStateV1["rejectedGroupRefs"];
     readonly acceptedRiskRecordRefs?: IdentificationGraphStateV1["acceptedRiskRecordRefs"];
     readonly failedWorkItemRefs?: IdentificationGraphStateV1["failedWorkItemRefs"];
@@ -1158,7 +1159,7 @@ const advance = async (input: AdvanceInputV1): Promise<IdentificationGraphStateV
     stage: input.nextStage,
     agentTaskRefs: patch.agentTaskRefs ?? state.agentTaskRefs,
     acceptedRiskRecordRefs: patch.acceptedRiskRecordRefs ?? state.acceptedRiskRecordRefs,
-    reviewTaskRefs: patch.reviewTaskRefs ?? state.reviewTaskRefs,
+    approvalSubmissionRefs: patch.approvalSubmissionRefs ?? state.approvalSubmissionRefs,
     rejectedGroupRefs: patch.rejectedGroupRefs ?? state.rejectedGroupRefs,
     failedWorkItemRefs: patch.failedWorkItemRefs ?? state.failedWorkItemRefs,
     ...((patch.inputSnapshotRef ?? state.inputSnapshotRef) === undefined
@@ -2664,7 +2665,11 @@ const stageI5: StageHandlerV1 = async ({ ports, run, state }) => {
 };
 
 /** I6：全部可处理工作项达到 I5 终态后只调用一次全运行合并。 */
-const stageI6: StageHandlerV1 = async ({ ports, run, state }) => {
+const stageI6 = async (
+  { ports, run, state }: HandlerInputV1,
+  reroute?: IdentificationRerouteV1,
+) => {
+  const suffix = reroute ? `I6:${sha256CanonicalJson(reroute).slice(0, 32)}` : "I6";
   const occurredAt = ports.now().toISOString();
   const cursor = await readStageCursor({ ports, run });
   if (cursor === undefined) {
@@ -2691,8 +2696,8 @@ const stageI6: StageHandlerV1 = async ({ ports, run, state }) => {
   const policySet = await readFrozenPolicyForRun({ ports, run, state, stage: "I6" });
   const merged = await ports.finalizationService.finalize({
     kind: "merge-run-candidates",
-    commandId: actionIdFor(run, "I6:merge"),
-    idempotencyKey: actionIdFor(run, "I6:merge"),
+    commandId: actionIdFor(run, `${suffix}:merge`),
+    idempotencyKey: actionIdFor(run, `${suffix}:merge`),
     projectId: run.projectId,
     actorId: run.actorId,
     issuedAt: run.issuedAt,
@@ -2700,11 +2705,12 @@ const stageI6: StageHandlerV1 = async ({ ports, run, state }) => {
       ports,
       run,
       branch: "risk-identification.merge-run-candidates",
-      invocationId: actionIdFor(run, "I6:merge"),
+      invocationId: actionIdFor(run, `${suffix}:merge`),
     }),
     payload: {
       workPlanRef,
       validatedCandidateSetRefs: cursor.validatedCandidateSetRefs,
+      ...(reroute && { reroute }),
       mergePolicyRef: policySet.mergePolicyRef,
     },
   });
@@ -2732,7 +2738,7 @@ const stageI6: StageHandlerV1 = async ({ ports, run, state }) => {
     run,
     state,
     stage: "I6",
-    actionSuffix: "I6",
+    actionSuffix: suffix,
     nextStage: "I7",
     cursor,
     stageResultRow: true,
@@ -2757,11 +2763,14 @@ const stageI7: StageHandlerV1 = async ({ ports, run, state }) => {
   if (cursor === undefined || mergePlanRef === undefined) {
     fail(contractInvalid({ stage: "I7", detailCode: "merge-plan-missing", occurredAt }));
   }
+  const suffix = cursor.acceptedRouteSetRef
+    ? `I7:${sha256CanonicalJson(mergePlanRef).slice(0, 32)}`
+    : "I7";
   const policySet = await readFrozenPolicyForRun({ ports, run, state, stage: "I7" });
   const routed = await ports.finalizationService.finalize({
     kind: "route-acceptance",
-    commandId: actionIdFor(run, "I7:route"),
-    idempotencyKey: actionIdFor(run, "I7:route"),
+    commandId: actionIdFor(run, `${suffix}:route`),
+    idempotencyKey: actionIdFor(run, `${suffix}:route`),
     projectId: run.projectId,
     actorId: run.actorId,
     issuedAt: run.issuedAt,
@@ -2769,7 +2778,7 @@ const stageI7: StageHandlerV1 = async ({ ports, run, state }) => {
       ports,
       run,
       branch: "risk-identification.route-acceptance",
-      invocationId: actionIdFor(run, "I7:route"),
+      invocationId: actionIdFor(run, `${suffix}:route`),
     }),
     payload: {
       mergePlanRef,
@@ -2801,7 +2810,7 @@ const stageI7: StageHandlerV1 = async ({ ports, run, state }) => {
     run,
     state,
     stage: "I7",
-    actionSuffix: "I7",
+    actionSuffix: suffix,
     nextStage: "I8",
     cursor,
     stageResultRow: true,
@@ -2812,13 +2821,13 @@ const stageI7: StageHandlerV1 = async ({ ports, run, state }) => {
       recordedAt: occurredAt,
       stage: "I7",
       acceptanceRouteSetRef: routedResult.acceptanceRouteSetRef,
-      reviewTaskRefs: routedResult.reviewTaskRefs,
+      approvalSubmissionRefs: routedResult.approvalSubmissionRefs,
     }),
     cursorPatch: {
       acceptedRouteSetRef: routedResult.acceptanceRouteSetRef,
       pendingGroupRefs: [],
     },
-    statePatch: { reviewTaskRefs: routedResult.reviewTaskRefs },
+    statePatch: { approvalSubmissionRefs: routedResult.approvalSubmissionRefs },
   });
 };
 
@@ -2839,7 +2848,7 @@ const submitGroupAcceptance = async (input: {
   /** 本轮验收动作身份后缀（由已决决定集派生）。 */
   readonly acceptanceSuffix: string;
   readonly routes: readonly AcceptanceRouteV1[];
-  readonly decisionRefs: readonly (RouteDecisionRefV1 | ReviewDecisionRefV1)[];
+  readonly decisionRefs: readonly (RouteDecisionRefV1 | ApprovalDecisionRefV1)[];
 }): Promise<
   | {
       readonly records: readonly StandardizedRiskRecordRefV1[];
@@ -2918,7 +2927,7 @@ const submitGroupAcceptance = async (input: {
  *
  * 自动组直接用匹配系统决定；人工组读精确 `identification-group` 决定：已决的提交决定，仍待复核
  * 的组**不提交决定**，由 C22 本轮按待定跳过（不写记录、不写事件）。整集 routes 与已决决定一次
- * 提交；被封闭的组（拒绝、退回上游、保持分立、修订重路由）与待定组都由 C24 按 route set +
+ * 提交；被封闭的组（拒绝、退回上游）与待定组都由 C24 按 route set +
  * 已提交决定自行推导并登记，不依赖 C22 回传 `skippedGroupRefs`。
  *
  * 动作身份按「已决决定集」内容派生：第二轮验收（新决组）得到新身份与新登记行，已入库组在 C22
@@ -2947,7 +2956,7 @@ const acceptWithCurrentDecisions = async (
   if (routes === undefined) {
     fail(contractInvalid({ stage: "I8", detailCode: "acceptance-routes-missing", occurredAt }));
   }
-  const decisionRefs: (RouteDecisionRefV1 | ReviewDecisionRefV1)[] = [];
+  const decisionRefs: (RouteDecisionRefV1 | ApprovalDecisionRefV1)[] = [];
   const closedGroupRefs: IdentificationGroupRefV1[] = [];
   const pendingGroupRefs: IdentificationGroupRefV1[] = [];
   for (const route of routes) {
@@ -2958,7 +2967,7 @@ const acceptWithCurrentDecisions = async (
     const read = await ports.reviewDecisionReader.readIdentificationGroupDecision({
       projectId: run.projectId,
       groupRef: route.groupRef,
-      reviewTaskRef: route.reviewTaskRef,
+      approvalSubmissionRef: route.approvalSubmissionRef,
       authorization: await identificationAuthorizationFor({
         ports,
         run,
@@ -2977,10 +2986,21 @@ const acceptWithCurrentDecisions = async (
       // 决定窄读本身不成立（事实错配、已替代、跨工程或读取失败）：不可据此提交整集验收。
       fail(contractInvalid({ stage: "I8", detailCode: read.detailCode, occurredAt }));
     }
-    if (decisionDispositionFor(read.decisionKind) !== "continue") {
+    const disposition = decisionDispositionFor(read.decisionKind);
+    if (disposition === "reroute") {
+      return stageI6(
+        { ports, run, state },
+        {
+          acceptanceRouteSetRef,
+          groupRef: route.groupRef,
+          approvalDecisionRef: read.approvalDecisionRef,
+        },
+      );
+    }
+    if (disposition === "blocked") {
       closedGroupRefs.push(route.groupRef);
     }
-    decisionRefs.push(read.reviewDecisionRef);
+    decisionRefs.push(read.approvalDecisionRef);
   }
   // 验收动作身份只取决于「本轮提交的决定集」：同决定集重放同一身份，新决定集得到新身份。
   const acceptanceSuffix = `I8:${sha256CanonicalJson(
@@ -3139,7 +3159,7 @@ const stageI9: StageHandlerV1 = async ({ ports, run, state }) => {
         return {
           kind: "pending-review" as const,
           groupRef: route.groupRef,
-          reviewTaskRef: route.reviewTaskRef,
+          approvalSubmissionRef: route.approvalSubmissionRef,
         };
       }
       return { kind: "accepted" as const, groupRef: route.groupRef };
@@ -3175,7 +3195,7 @@ const stageI9: StageHandlerV1 = async ({ ports, run, state }) => {
       suffix: `I9:waiting:${pendingGroup.reference.entityId}`,
       waiting: {
         kind: "human-review",
-        reviewTaskRef: pendingRoute.reviewTaskRef,
+        approvalSubmissionRef: pendingRoute.approvalSubmissionRef,
         groupRef: pendingGroup,
       },
     });

@@ -16,6 +16,7 @@ import {
   EvidenceSnapshotRefV1Schema,
   IdentificationCandidateSetRefV1Schema,
   IdentificationGroupRefV1Schema,
+  IdentificationRerouteV1Schema,
   IdentificationInputSnapshotRefV1Schema,
   IdentificationPolicySetRefV1Schema,
   IdentificationWorkItemRefV1Schema,
@@ -24,7 +25,7 @@ import {
   MergePlanRefV1Schema,
   ModelContextArtifactSetRefV1Schema,
   RetrievalArtifactSetRefV1Schema,
-  ReviewTaskRefV1Schema,
+  ApprovalSubmissionRefV1Schema,
   RouteDecisionRefV1Schema,
   SourceVersionRefV1Schema,
   SpatialScopeRefV1Schema,
@@ -388,6 +389,13 @@ export const RiskCandidateSetV1Schema = z
     budgetPolicyRef: VersionReferenceSchema,
     candidateSetVersion: positiveInt,
     parentCandidateSetRef: ContentArtifactRefV1Schema.optional(),
+    revision: z
+      .strictObject({
+        groupRef: IdentificationGroupRefV1Schema,
+        sourceValidatedCandidateSetRef: ValidatedCandidateSetRefV1Schema,
+        validatedCandidateSetRef: ValidatedCandidateSetRefV1Schema,
+      })
+      .optional(),
     candidates: z.array(RiskCandidateV1Schema).min(1).max(MAX_RISK_CANDIDATES_V1),
     /** 本版本消耗的全部原始模型响应引用；失败轮次也在此保留。 */
     rawResponseRefs: z.array(DiagnosticArtifactRefV1Schema).min(1),
@@ -631,6 +639,7 @@ export const MergePlanV1Schema = z
     embeddingDeploymentRef: VersionReferenceSchema,
     embeddingArtifactRef: ContentArtifactRefV1Schema,
     groups: z.array(MergePlanGroupEntryV1Schema).min(1),
+    reroute: IdentificationRerouteV1Schema.optional(),
     /** 参与合并的候选精确版本全集；用于证明没有遗漏已校验候选。 */
     evaluatedCandidateRefs: z.array(ContentArtifactRefV1Schema).min(1),
     authorizationScopeDigest: digestSchema,
@@ -744,6 +753,7 @@ export const AutomaticAcceptanceDecisionV1Schema = z.strictObject({
 export type AutomaticAcceptanceDecisionV1 = z.infer<typeof AutomaticAcceptanceDecisionV1Schema>;
 
 const acceptanceRouteCommon = {
+  originalMergePlanRef: MergePlanRefV1Schema.optional(),
   groupId: IdentifierSchema,
   groupVersionId: IdentifierSchema,
   groupRef: IdentificationGroupRefV1Schema,
@@ -759,7 +769,7 @@ export const AcceptanceRouteV1Schema = z.discriminatedUnion("routeKind", [
   z.strictObject({
     ...acceptanceRouteCommon,
     routeKind: z.literal("review"),
-    reviewTaskRef: ReviewTaskRefV1Schema,
+    approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
     waitingRunRef: WorkflowRunRefV1Schema,
     validationSnapshotRef: ValidationSnapshotRefV1Schema,
     evidenceSnapshotRef: EvidenceSnapshotRefV1Schema,
@@ -865,9 +875,9 @@ export const StandardizedRiskRecordWriteV1Schema = z.strictObject({
   mergePlanRef: MergePlanRefV1Schema,
   /** 自动路线携带该组的系统决定；人工路线改携带已成立的人工决定。 */
   routeDecisionRef: RouteDecisionRefV1Schema.optional(),
-  reviewDecisionRef: z
+  approvalDecisionRef: z
     .strictObject({
-      kind: z.literal("review-decision"),
+      kind: z.literal("approval-decision"),
       reference: VersionReferenceSchema,
     })
     .optional(),
@@ -1205,32 +1215,6 @@ export const candidateArtifactIdFor = (input: {
   readonly candidateVersion: number;
 }): string =>
   `${RISK_CANDIDATE_FINALIZATION_ARTIFACT_PREFIX_V1}-candidate-${input.candidateSetEntityId}-${input.candidateId}-v${input.candidateVersion}`;
-
-/** C08 复核任务引用与冻结输入的确定性身份（重放不重复请求复核）。 */
-export const identificationGroupReviewTaskRefFor = (input: {
-  readonly projectId: string;
-  readonly groupVersionId: string;
-  readonly reviewType: "identification-group";
-  readonly waitingRunRef: z.infer<typeof WorkflowRunRefV1Schema>;
-  readonly reviewPolicyRef: VersionReference;
-}): z.infer<typeof ReviewTaskRefV1Schema> => ({
-  kind: "review-task",
-  reference: {
-    entityId: `identification-group-review:${input.projectId}:${input.groupVersionId}`,
-    versionId: input.reviewPolicyRef.versionId,
-  },
-  reviewType: input.reviewType,
-  targetRef: {
-    kind: "identification-group",
-    reference: { entityId: "pending", versionId: input.groupVersionId },
-  },
-  waitingRunRef: input.waitingRunRef,
-});
-
-export const reviewRequestCommandIdFor = (input: {
-  readonly projectId: string;
-  readonly groupVersionId: string;
-}): string => `c22-route-review:${input.projectId}:${input.groupVersionId}`;
 
 export const acceptGroupsCommandDigestInput = (input: {
   readonly acceptanceRouteSetRef: {

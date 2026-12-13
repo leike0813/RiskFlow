@@ -2,6 +2,12 @@ import { isDeepStrictEqual } from "node:util";
 import { sql, type Kysely, type Transaction } from "kysely";
 
 import { AccessServiceError, grantsBranchActions } from "@riskflow/core/access";
+import {
+  approvalCommandRouteV1,
+  executeApprovalCommandV1,
+  verifyApprovalCommandV1,
+  type ApprovalCommandPortV1,
+} from "../review-audit/approval-commands.js";
 import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import { ArtifactReadRequestV1Schema, type ArtifactStoreV1 } from "@riskflow/core/artifacts";
 import {
@@ -35,7 +41,7 @@ import {
   type AssessmentBasisReleaseSetReaderV1,
 } from "@riskflow/core/scoring-rules";
 import {
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   MonitoringSnapshotRefV1Schema,
   RiskInputVersionRefV1Schema,
   SpatialScopeRefV1Schema,
@@ -152,11 +158,6 @@ const FORECAST_POLICY_MEMBER_TYPES_V1 = [
 const DEVIATION_MEMBER_TYPES_V1 = ["deviation-policy", "risk-matrix", "indicator-system"] as const;
 
 type RecordFeedbackCommandV1 = Extract<WarningResponseRecordCommandV1, { kind: "record-feedback" }>;
-type AdoptRecommendationCommandV1 = Extract<
-  WarningResponseRecordCommandV1,
-  { kind: "adopt-recommendation" }
->;
-
 interface ResponseRecommendationRow {
   recommendation_id: string;
   version_id: string;
@@ -807,7 +808,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
     requiredAction: ActionV1,
   ): Promise<AuthorizationContextV2> {
     const context = await this.#authorizeDownstream(input);
-    const requiredActions = MODULE_BRANCH_ACTION_V1[input.branch];
+    const requiredActions = requiredActionsForBranchV1(input.branch);
     const requestedScopeKeys = new Set(
       (input.requestedSpatialScopeRefs ?? []).map((scope) => refKey(scope.reference)),
     );
@@ -1141,7 +1142,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
         requestedAt: input.requestedAt,
         requestedSpatialScopeRefs: [...authorization.spatialScopeRefs],
       },
-      MODULE_BRANCH_ACTION_V1[BASIS_BRANCH_V1][0],
+      requiredActionsForBranchV1(BASIS_BRANCH_V1)[0],
     );
     const basisResult = AssessmentBasisReleaseSetReadResultV1Schema.safeParse(
       await this.#basis.readAssessmentBasisReleaseSet({
@@ -1191,7 +1192,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
         requestedAt: input.requestedAt,
         requestedSpatialScopeRefs: [...input.authorization.spatialScopeRefs],
       },
-      MODULE_BRANCH_ACTION_V1[CONFIGURATION_BRANCH_V1][0],
+      requiredActionsForBranchV1(CONFIGURATION_BRANCH_V1)[0],
     );
     const member = basis.applicableRuleSetMember;
     const document = await this.#readArtifactDocument(
@@ -1259,7 +1260,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
         requestedAt: input.requestedAt,
         requestedSpatialScopeRefs: [...authorization.spatialScopeRefs],
       },
-      MODULE_BRANCH_ACTION_V1[CONFIGURATION_BRANCH_V1][0],
+      requiredActionsForBranchV1(CONFIGURATION_BRANCH_V1)[0],
     );
     const members: ResponseLifecycleBasisMemberV1[] = [];
     for (const definitionType of input.definitionTypes) {
@@ -1281,7 +1282,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
             requestId: `${input.requestId}:${definitionType}`,
             releaseRef: input.policyRef,
             authorization: basisAuthorization,
-            requiredAction: MODULE_BRANCH_ACTION_V1[BASIS_BRANCH_V1][0],
+            requiredAction: requiredActionsForBranchV1(BASIS_BRANCH_V1)[0],
           });
           if (policy === undefined)
             failResponseLifecycle("response-forecast-policy-unavailable", targetRef);
@@ -1342,7 +1343,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
         requestedAt: input.requestedAt,
         requestedSpatialScopeRefs: [...authorization.spatialScopeRefs],
       },
-      MODULE_BRANCH_ACTION_V1[MONITORING_BRANCH_V1][0],
+      requiredActionsForBranchV1(MONITORING_BRANCH_V1)[0],
     );
     const read = await this.#monitoring.readSnapshot({
       kind: "monitoring-snapshot",
@@ -1397,7 +1398,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
         requestedAt: input.requestedAt,
         requestedSpatialScopeRefs: [...authorization.spatialScopeRefs],
       },
-      MODULE_BRANCH_ACTION_V1[CONFIGURATION_BRANCH_V1][0],
+      requiredActionsForBranchV1(CONFIGURATION_BRANCH_V1)[0],
     );
     return this.#readArtifactDocument(
       `${input.requestId}:feedback-artifact`,
@@ -1425,7 +1426,7 @@ export class PostgresResponseLifecycleContextReader implements ResponseLifecycle
         actorId: authorization.actorId,
         requestedAt,
         purposeCode,
-        requiredAction: MODULE_BRANCH_ACTION_V1[CONFIGURATION_BRANCH_V1][0],
+        requiredAction: requiredActionsForBranchV1(CONFIGURATION_BRANCH_V1)[0],
         authorization,
       }),
     );
@@ -1487,6 +1488,8 @@ export interface PostgresResponseLifecycleAdapterOptionsV1 {
   readonly reader: ResponseLifecycleContextReaderV1;
   /** 部署注入的正式预测执行器：启动期集合，或按本次已核验策略现装的运行时窄口。 */
   readonly forecastExecutors: EffectForecastExecutorSourceV1;
+  /** 审批写端口（design D-24）：处置采纳审批点的退回、撤回与重提由它登记。 */
+  readonly approval?: ApprovalCommandPortV1;
   readonly now?: () => Date;
 }
 
@@ -1501,6 +1504,7 @@ export class PostgresResponseLifecycleAdapter
   readonly #access: PostgresResponseLifecycleAdapterOptionsV1["access"];
   readonly #reader: ResponseLifecycleContextReaderV1;
   readonly #forecastExecutors: EffectForecastExecutorSourceV1;
+  readonly #approval: PostgresResponseLifecycleAdapterOptionsV1["approval"];
   readonly #now: () => Date;
 
   constructor(options: PostgresResponseLifecycleAdapterOptionsV1) {
@@ -1509,6 +1513,7 @@ export class PostgresResponseLifecycleAdapter
     this.#access = options.access;
     this.#reader = options.reader;
     this.#forecastExecutors = options.forecastExecutors;
+    this.#approval = options.approval;
     this.#now = options.now ?? (() => new Date());
   }
 
@@ -1586,7 +1591,7 @@ export class PostgresResponseLifecycleAdapter
       };
     }
     const binding = parsed.data.binding;
-    const publicCommand = parsed.data.command as AdoptRecommendationCommandV1;
+    const publicCommand = parsed.data.command;
     try {
       const verified = await this.#verify(publicCommand, ADOPTION_BRANCH_V1);
       const targetRef = publicCommand.payload.responseRecommendationRef;
@@ -1699,6 +1704,84 @@ export class PostgresResponseLifecycleAdapter
     } catch (error: unknown) {
       return { kind: "failed", error: this.#toModuleError(error, publicCommand.commandId) };
     }
+  }
+
+  // ------------------------------------------------------------ decideApproval
+
+  /**
+   * 处置采纳审批点的退回、撤回与重提（design D-24）：只登记审批提交与决定；采纳本身仍由
+   * `recordDecision` 承载，预测运行与草案不在本方法内产生。
+   */
+  async decideApproval(command: unknown): Promise<WarningResponseRecordResultV1> {
+    const parsed = WarningResponseRecordCommandV1Schema.safeParse(command);
+    const port = this.#approval;
+    if (!parsed.success || port === undefined)
+      return { kind: "failed", error: this.#terminalError("unknown", ADOPTION_COMMAND_KIND_V1) };
+    const valid = parsed.data;
+    const route = approvalCommandRouteV1(valid.kind);
+    if (route === undefined || route.approvalPoint !== "response-adoption")
+      return {
+        kind: "failed",
+        error: this.#terminalError(valid.commandId, ADOPTION_COMMAND_KIND_V1),
+      };
+    const denied = await verifyApprovalCommandV1(this.#access, valid, route.branch);
+    if (denied !== undefined) return { kind: "failed", error: denied };
+    const outcome =
+      valid.kind === "withdraw-recommendation"
+        ? await executeApprovalCommandV1(port, {
+            command: valid,
+            operation: "withdraw",
+            approvalSubmissionRef: valid.payload.approvalSubmissionRef,
+            ...(valid.payload.reason === undefined ? {} : { reason: valid.payload.reason }),
+          })
+        : valid.kind === "resubmit-recommendation"
+          ? await executeApprovalCommandV1(port, {
+              command: valid,
+              operation: "resubmit",
+              approvalSubmissionRef: valid.payload.approvalSubmissionRef,
+              targetRef: valid.payload.targetRef,
+              ...(valid.payload.reason === undefined ? {} : { reason: valid.payload.reason }),
+            })
+          : valid.kind === "return-recommendation"
+            ? await executeApprovalCommandV1(port, {
+                command: valid,
+                operation: "decide",
+                approvalSubmissionRef: valid.payload.approvalSubmissionRef,
+                targetRef: valid.payload.targetRef,
+                decision: valid.payload.decision,
+                ...(valid.payload.reason === undefined ? {} : { reason: valid.payload.reason }),
+              })
+            : undefined;
+    if (outcome === undefined)
+      return {
+        kind: "failed",
+        error: this.#terminalError(valid.commandId, ADOPTION_COMMAND_KIND_V1),
+      };
+    if (outcome.kind === "failed") return { kind: "failed", error: outcome.error };
+    if (outcome.kind === "decided")
+      return {
+        kind: "succeeded",
+        result: {
+          kind: "decided",
+          approvalSubmissionRef: outcome.approvalSubmissionRef,
+          approvalDecisionRef: outcome.approvalDecisionRef,
+        },
+      };
+    if (outcome.kind === "withdrawn")
+      return {
+        kind: "succeeded",
+        result: { kind: "withdrawn", approvalSubmissionRef: outcome.approvalSubmissionRef },
+      };
+    return {
+      kind: "succeeded",
+      result: {
+        kind: "resubmitted",
+        approvalSubmissionRef: outcome.approvalSubmissionRef,
+        ...(outcome.supersededApprovalSubmissionRef === undefined
+          ? {}
+          : { supersededApprovalSubmissionRef: outcome.supersededApprovalSubmissionRef }),
+      },
+    };
   }
 
   // ------------------------------------------------------------ forecastResponse

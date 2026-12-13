@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { MODULE_BRANCH_ACTION_V1 } from "@riskflow/contracts/ports";
+import { BRANCH_REQUIRED_ACTIONS_V1, type ModuleBranchV1 } from "@riskflow/contracts/ports";
 import {
   ACCESS_POLICY_HISTORY_VERSIONS,
   ACCESS_POLICY_REF_V1,
@@ -56,9 +56,7 @@ const operatorActions = actionsForRole("operator");
 
 describe("access domain", () => {
   it("role action policy", () => {
-    const allBranches = Object.keys(MODULE_BRANCH_ACTION_V1) as Array<
-      keyof typeof MODULE_BRANCH_ACTION_V1
-    >;
+    const allBranches = Object.keys(BRANCH_REQUIRED_ACTIONS_V1) as Array<ModuleBranchV1>;
     expect(PresetRoleV1Schema.safeParse("unapproved-role").success).toBe(false);
     // 两个工程角色各自持有动作平表：管理员 25 项，操作员 15 项。
     expect(administratorActions).toHaveLength(25);
@@ -67,21 +65,24 @@ describe("access domain", () => {
     expect(new Set(operatorActions).size).toBe(operatorActions.length);
     // 分支声明的全部动作都必须在闭合动作枚举内。
     expect(
-      Object.values(MODULE_BRANCH_ACTION_V1)
+      Object.values(BRANCH_REQUIRED_ACTIONS_V1)
         .flat()
         .filter((action) => !(ACTION_V1_VALUES as readonly string[]).includes(action)),
     ).toEqual([]);
     // 判权单位是动作：持有动作即放行对应分支，缺少任一动作即拒绝。
     expect(isActionAllowed(["operator"], "read-project-business-facts")).toBe(true);
     expect(isActionAllowed(["operator"], "accept-identification-results")).toBe(false);
-    expect(branchActions("review-audit.decide-review")).toEqual([
-      "accept-identification-results",
-      "accept-or-revise-scoring",
-      "adopt-and-close-response",
-      "approve-calibration",
-    ]);
-    expect(grantsBranchActions(administratorActions, "review-audit.decide-review")).toBe(true);
-    expect(grantsBranchActions(operatorActions, "review-audit.decide-review")).toBe(false);
+    // 四个审批点的决定分支各只声明自己的决定动作：批准与退回取同一动作（design D-24）。
+    for (const [branch, action] of [
+      ["risk-identification.approve-acceptance", "accept-identification-results"],
+      ["risk-assessment.accept-scoring", "accept-or-revise-scoring"],
+      ["warning-response.adopt-recommendation", "adopt-and-close-response"],
+      ["warning-response.approve-calibration", "approve-calibration"],
+    ] as const) {
+      expect(branchActions(branch)).toEqual([action]);
+      expect(grantsBranchActions(administratorActions, branch)).toBe(true);
+      expect(grantsBranchActions(operatorActions, branch)).toBe(false);
+    }
     expect(branchActions("agent-task.read-failure-evidence")).toEqual([
       "read-project-business-facts",
     ]);
@@ -127,12 +128,10 @@ describe("access domain", () => {
   });
 
   it("C32 只读 branch 全部声明读工程业务事实动作", () => {
-    // C32 只读 branch 授予：七条分支都只声明读工程业务事实动作。
+    // C32 只读 branch 授予：五条分支都只声明读工程业务事实动作。
     const c32Branches = [
-      "engineering-data.context-read",
       "engineering-data.source-catalog",
       "engineering-data.monitoring-catalog",
-      "engineering-data.read-result",
       "knowledge-modeling.governance-read",
       "knowledge-modeling.retrieval-result",
       "projection.result-read",
@@ -145,22 +144,19 @@ describe("access domain", () => {
       expect(grantsBranchActions(SYSTEM_GRANT_ACTIONS_V1, branch)).toBe(false);
     }
     // 入口资格不隐含任何来源读权：原件读取另需独立动作。
-    expect(branchActions("engineering-data.source-original-read")).toEqual([
+    expect(branchActions("engineering-data.source-segments")).toEqual([
       "read-source-content-and-originals",
     ]);
-    expect(grantsBranchActions(operatorActions, "engineering-data.source-original-read")).toBe(
-      true,
-    );
+    expect(grantsBranchActions(operatorActions, "engineering-data.source-segments")).toBe(true);
   });
 
-  it("C33 识别与复核队列只读 branch 按动作授予", () => {
+  it("C33 识别与决定队列只读 branch 按动作授予", () => {
     const identificationReadBranches = [
       "risk-identification.run-list",
       "risk-identification.run-read",
       "risk-identification.record-catalog",
       "risk-identification.record-read",
     ] as const;
-    const c33Branches = [...identificationReadBranches, "review-audit.queue-read"] as const;
 
     for (const branch of identificationReadBranches) {
       expect(branchActions(branch)).toEqual(["read-project-business-facts"]);
@@ -168,10 +164,10 @@ describe("access domain", () => {
       expect(grantsBranchActions(operatorActions, branch)).toBe(true);
       expect(grantsBranchActions(SYSTEM_GRANT_ACTIONS_V1, branch)).toBe(false);
     }
-    // 复核队列读另需读审计与追溯动作：操作员不持有该动作。
-    expect(branchActions("review-audit.queue-read")).toEqual(["read-audit-and-trace"]);
-    expect(grantsBranchActions(administratorActions, "review-audit.queue-read")).toBe(true);
-    expect(grantsBranchActions(operatorActions, "review-audit.queue-read")).toBe(false);
+    // 决定队列读另需读审计与追溯动作：操作员不持有该动作。
+    expect(branchActions("review-audit.read")).toEqual(["read-audit-and-trace"]);
+    expect(grantsBranchActions(administratorActions, "review-audit.read")).toBe(true);
+    expect(grantsBranchActions(operatorActions, "review-audit.read")).toBe(false);
     expect(isActionAllowed(["operator"], "read-audit-and-trace")).toBe(false);
   });
 
@@ -250,22 +246,8 @@ describe("access domain", () => {
     }
   });
 
-  it("CH-2 聚合入口分支与原件读面按动作精确授予", () => {
-    // 入口分支只声明读工程业务事实动作，不隐含任何查询或写权。
-    expect(branchActions("review-todo.read")).toEqual(["read-project-business-facts"]);
-    expect(actionsForBranches(["review-todo.read"])).toEqual(["read-project-business-facts"]);
-    expect(branchesForActions(["read-project-business-facts"])).toContain("review-todo.read");
-
-    // 两个工程角色都持有读工程业务事实动作，系统级授予不持有。
-    for (const roles of [["project-administrator"], ["operator"]] as const) {
-      expect(grantsBranchActions(actionsForRoles(roles), "review-todo.read")).toBe(true);
-    }
-    expect(grantsBranchActions(SYSTEM_GRANT_ACTIONS_V1, "review-todo.read")).toBe(false);
-
-    // 入口资格不得顺带授予任何写动作。
-    expect(branchActions("review-todo.read")).not.toContain("manage-assistant-task");
-    expect(branchActions("review-todo.read")).not.toContain("submit-rule-and-knowledge-revision");
-
+  it("CH-2 入口资格不得为操作员增授验收与治理类动作", () => {
+    // 独立待办入口分支已退场：聚合入口的授予由 CH-3 仪表盘入口用例承接。
     // 入口资格不得为操作员增授验收与治理类动作。
     for (const action of [
       "accept-identification-results",
@@ -311,7 +293,9 @@ describe("access domain", () => {
     expect(grantsBranchActions(SYSTEM_GRANT_ACTIONS_V1, "projection.search")).toBe(false);
 
     // 搜索入口不授予任何来源、资料、Agent 或领域写权。
-    expect(grantsBranchActions(operatorActions, "review-audit.decide-review")).toBe(false);
+    expect(grantsBranchActions(operatorActions, "warning-response.approve-calibration")).toBe(
+      false,
+    );
     expect(grantsBranchActions(operatorActions, "risk-identification.run-list")).toBe(true);
     expect(grantsBranchActions(operatorActions, "engineering-data.source-catalog")).toBe(true);
   });
@@ -334,6 +318,9 @@ describe("access domain", () => {
     expect(actionsForBranches(["projection.dashboard-read"])).toEqual([
       "read-project-business-facts",
     ]);
+    expect(branchesForActions(["read-project-business-facts"])).toContain(
+      "projection.dashboard-read",
+    );
 
     // 两个工程角色都持有读工程业务事实动作；系统级授予不持有。
     for (const roles of [["project-administrator"], ["operator"]] as const) {
@@ -342,7 +329,9 @@ describe("access domain", () => {
     expect(grantsBranchActions(SYSTEM_GRANT_ACTIONS_V1, "projection.dashboard-read")).toBe(false);
 
     // 入口资格不隐含决定与处置写权：操作员仍无复核决定与预警确认。
-    expect(grantsBranchActions(operatorActions, "review-audit.decide-review")).toBe(false);
+    expect(grantsBranchActions(operatorActions, "warning-response.approve-calibration")).toBe(
+      false,
+    );
     expect(grantsBranchActions(operatorActions, "warning-response.acknowledge")).toBe(false);
   });
 

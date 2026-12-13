@@ -59,6 +59,11 @@ import {
 } from "@riskflow/core/assessment-config";
 import type { PostgresAssessmentConfigurationAdapter } from "../../assessment-config/index.js";
 import type { PostgresLocalIdentityAccess } from "../../auth/postgres-local-identity-access.js";
+import {
+  placedOutsideUnitPredicate,
+  readUnitPlacement,
+} from "../../evaluation-units/unit-placement.js";
+import type { EvaluationUnitRefV1 } from "@riskflow/contracts/common";
 import type { ApplicabilityMetadataSnapshotV1 } from "@riskflow/core/engineering-data/context-source";
 import {
   AssessmentDecisionArtifactV1Schema,
@@ -139,14 +144,14 @@ import {
   AssessmentEvaluationResultV1Schema,
   AssessmentScoringCommandV1Schema,
   AssessmentScoringResultV1Schema,
-  AgentTaskResultRefV1Schema,
   type AssessmentScoringCommandV1,
   type AssessmentScoringResultV1,
   type ReviewTaskRefV1,
   type ReviewDecisionRefV1,
-  type ReviewDecisionV1,
   type AgentTaskRefV1,
   AssessmentPreparationCommandV1Schema,
+  AssessmentStartCommandV1Schema,
+  type AssessmentStartCommandV1,
   AssessmentPreparationResultV1Schema,
   AssessmentInputSnapshotRefV1Schema,
   ASSESSMENT_ENTRY_SOURCE_VERSION_MAX_V1,
@@ -154,7 +159,7 @@ import {
   ContentArtifactRefV1Schema,
   ContractReferenceV1Schema,
   KnowledgeReleaseRefV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   ModuleErrorV1Schema,
   RISK_DASHBOARD_GROUP_LIMIT_V1,
   RISK_DASHBOARD_MATRIX_LEVEL_LIMIT_V1,
@@ -200,10 +205,26 @@ import {
   type WorkflowEntryModeV1,
   type WorkflowRunRefV1,
 } from "@riskflow/contracts/ports";
-import type { RiskIdentificationReadPortV1 } from "@riskflow/contracts/ports";
+import type {
+  ApprovalDecisionRefV1,
+  ApprovalSubmissionRefV1,
+  RiskIdentificationReadPortV1,
+  StartWorkflowRunCommandV1,
+  StartWorkflowRunResultV1,
+} from "@riskflow/contracts/ports";
+import { StartWorkflowRunCommandV1Schema } from "@riskflow/contracts/ports";
+import {
+  approvalCommandRouteV1,
+  executeApprovalCommandV1,
+  submitApprovalCommandV1,
+  verifyApprovalCommandV1,
+  type ApprovalCommandOutcomeV1,
+  type ApprovalCommandPortV1,
+} from "../../review-audit/approval-commands.js";
 import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import {
   workflowGraphInvocationIdV1,
+  workflowReassessmentReasonForAssessmentV1,
   type AssessmentEntriesReadPortV1,
   type AssessmentRunReadPortV1,
 } from "@riskflow/core/workflow";
@@ -551,8 +572,9 @@ const INPUT_SNAPSHOT_REFERENCE_FIELDS_V1 = Object.keys(
 ) as (keyof AssessmentScoringReferences)[];
 
 /** 经 basis 接缝签发的上下文只带 `assemble-applicable-rule-set`；C04 读取必须与之一致。 */
-const BASIS_READ_ACTIONS =
-  MODULE_BRANCH_ACTION_V1[RISK_ASSESSMENT_DOWNSTREAM_BRANCH_V1.basisMembers];
+const BASIS_READ_ACTIONS = requiredActionsForBranchV1(
+  RISK_ASSESSMENT_DOWNSTREAM_BRANCH_V1.basisMembers,
+);
 /** 工件读取接缝只声明一个动作：取 basis 分支声明的首个动作。 */
 const BASIS_READ_ACTION = BASIS_READ_ACTIONS[0];
 
@@ -622,6 +644,11 @@ interface LoadedBasisV1 {
   readonly judgmentRules: readonly StructuredScoringRule[];
 }
 
+type ScoringReadContext = Pick<
+  AssessmentScoringCommandV1,
+  "projectId" | "actorId" | "commandId" | "issuedAt" | "authorization"
+>;
+
 export interface PostgresRiskAssessmentEngineOptionsV1 {
   readonly governedInput?: AssessmentGovernedInputProviderV1;
   readonly scoringPolicy?: (
@@ -632,25 +659,18 @@ export interface PostgresRiskAssessmentEngineOptionsV1 {
   readonly scoringTasks?: {
     getTask(ref: AgentTaskRefV1): Promise<AgentTaskSnapshotV1 | undefined>;
   };
-  readonly scoringReview?: {
-    readAssessmentScoringDecision(input: {
-      projectId: string;
-      actorId: string;
-      requestId: string;
-      requestedAt: string;
-      authorization: AuthorizationContextV2;
-      reviewTaskRef: ReviewTaskRefV1;
-      candidateRef: ContentArtifactRefV1;
-    }): Promise<
-      | { status: "pending" }
-      | { status: "unavailable" }
-      | {
-          status: "decided";
-          decision: ReviewDecisionV1;
-          reviewDecisionRef: ReviewDecisionRefV1;
-          actorId: string;
-        }
+  /** 审批写端口（design D-24）：评分提交、接受、改判、退回、撤回与重提的审批事实由它登记。 */
+  readonly approval?: ApprovalCommandPortV1 &
+    Pick<
+      import("../../review-audit/postgres-approval-adapter.js").PostgresApprovalAdapter,
+      "readDecisionForSubmission"
     >;
+  /**
+   * 运行启动端口（design D-03／D-22）：三条发起评估命令在处理内启动运行，门禁与运行身份
+   * 派生仍由运行侧原样执行；未注入即按契约不支持收口，不静默跳过运行启动。
+   */
+  readonly runStart?: {
+    startRun(command: StartWorkflowRunCommandV1): Promise<StartWorkflowRunResultV1>;
   };
   readonly db: Kysely<PostgresDatabase>;
   readonly transactionUnit: TransactionUnitV1;
@@ -716,7 +736,7 @@ export class PostgresRiskAssessmentEngine
 {
   readonly #scoringOptions: Pick<
     PostgresRiskAssessmentEngineOptionsV1,
-    "scoringPolicy" | "scoringTasks" | "scoringReview"
+    "scoringPolicy" | "scoringTasks" | "approval"
   >;
   readonly #governedInput: AssessmentGovernedInputProviderV1 | undefined;
   readonly #db: Kysely<RiskAssessmentDatabase>;
@@ -735,6 +755,7 @@ export class PostgresRiskAssessmentEngine
   readonly #entriesRead: AssessmentEntriesReadPortV1;
   readonly #recordCatalog: RiskIdentificationReadPortV1;
   readonly #entryRunPolicy: PostgresRiskAssessmentEngineOptionsV1["entryRunPolicy"];
+  readonly #runStart: PostgresRiskAssessmentEngineOptionsV1["runStart"];
   readonly #now: () => Date;
 
   constructor(options: PostgresRiskAssessmentEngineOptionsV1) {
@@ -756,6 +777,7 @@ export class PostgresRiskAssessmentEngine
     this.#entriesRead = options.entriesRead;
     this.#recordCatalog = options.recordCatalog;
     this.#entryRunPolicy = options.entryRunPolicy;
+    this.#runStart = options.runStart;
     this.#now = options.now ?? (() => new Date());
   }
 
@@ -1339,7 +1361,7 @@ export class PostgresRiskAssessmentEngine
       readonly sourceVersionRefs?: readonly SourceVersionRefV1[];
     },
   ): Promise<AuthorizationContextV2> {
-    const actions: readonly ActionV1[] = MODULE_BRANCH_ACTION_V1[branch];
+    const actions: readonly ActionV1[] = requiredActionsForBranchV1(branch);
     if (
       command.projectId !== command.authorization.projectId ||
       command.actorId !== command.authorization.actorId ||
@@ -1394,7 +1416,7 @@ export class PostgresRiskAssessmentEngine
     input: AssessmentDownstreamAuthorizationRequestV1,
   ): Promise<AuthorizationContextV2> {
     const context = await this.#authorizeDownstream(input);
-    const actions: readonly ActionV1[] = MODULE_BRANCH_ACTION_V1[input.branch];
+    const actions: readonly ActionV1[] = requiredActionsForBranchV1(input.branch);
     if (
       context.projectId !== input.projectId ||
       context.actorId !== input.actorId ||
@@ -1414,6 +1436,7 @@ export class PostgresRiskAssessmentEngine
       readonly actorId: string;
       readonly issuedAt: string;
       readonly authorization: AuthorizationContextV2;
+      readonly unit?: AtomicCommandV1["unit"];
     },
     commandKind: string,
     payload: object,
@@ -1428,6 +1451,7 @@ export class PostgresRiskAssessmentEngine
       actorRef: command.actorId,
       authorizationContextRef: command.authorization.authorizationContextRef,
       issuedAt: command.issuedAt,
+      ...(command.unit === undefined ? {} : { unit: command.unit }),
       ...(runRef === undefined ? {} : { runId: runRef.reference.entityId }),
     };
   }
@@ -2357,17 +2381,21 @@ export class PostgresRiskAssessmentEngine
 
       submittingNewInput = previous === undefined;
       const receipt = await this.#transactionUnit.execute(
-        this.#atomicCommand(valid, "risk-assessment.prepare-input-snapshot.v1", {
-          inputSnapshotRef,
-          referenceDigest,
-          entryKind: valid.kind,
-          ...(supplement
-            ? {
-                originalPreparationRef: valid.payload.preparationSnapshotRef,
-                supplementPreparationRef: supplement,
-              }
-            : {}),
-        }),
+        this.#atomicCommand(
+          { ...valid, unit: await this.#unitForInput(valid, preparationSnapshotRef) },
+          "risk-assessment.prepare-input-snapshot.v1",
+          {
+            inputSnapshotRef,
+            referenceDigest,
+            entryKind: valid.kind,
+            ...(supplement
+              ? {
+                  originalPreparationRef: valid.payload.preparationSnapshotRef,
+                  supplementPreparationRef: supplement,
+                }
+              : {}),
+          },
+        ),
         async (context): Promise<AtomicCommitV1> => {
           const transaction = asRiskAssessmentTransaction(context);
           await transaction
@@ -2442,6 +2470,115 @@ export class PostgresRiskAssessmentEngine
         error: failure,
       });
     }
+  }
+
+  /**
+   * 三条发起评估命令在处理内启动运行（design D-03／D-22）：入口模式由命令种类确定，
+   * `graphVersion` 与 `retryPolicyRef` 由部署配置解析，冻结引用取自已提交的准备快照；
+   * 门禁与运行身份派生仍由运行侧原样执行，客户端不提供运行身份。
+   */
+  async start(command: AssessmentStartCommandV1): Promise<StartWorkflowRunResultV1> {
+    const parsed = AssessmentStartCommandV1Schema.safeParse(command);
+    if (!parsed.success)
+      return {
+        kind: "failed",
+        error: moduleError("UNSUPPORTED_CONTRACT", "risk-assessment.start"),
+      };
+    const valid = parsed.data;
+    const branch = branchForCommandKind(valid.kind);
+    try {
+      await this.#verifyCommand(valid, branch);
+      const { preparation } = await this.#loadPreparationContext(
+        valid,
+        valid.payload.preparationSnapshotRef,
+      );
+      await this.#verifyCommand(
+        valid,
+        branch,
+        this.#preparationBinding(valid.commandId, valid.authorization, preparation),
+      );
+      this.#assertEntryBranch(valid, preparation, valid.commandId);
+      await this.#unitForInput(valid, valid.payload.preparationSnapshotRef);
+      return await this.#startAssessmentRun(valid, preparation);
+    } catch (error) {
+      return { kind: "failed", error: failureToModuleError(error, valid.commandId) };
+    }
+  }
+
+  async #startAssessmentRun(
+    valid: AssessmentStartCommandV1,
+    preparation: AssessmentPreparationSnapshotV1,
+  ): Promise<StartWorkflowRunResultV1> {
+    const { preparationSnapshotRef } = valid.payload;
+    const port = this.#runStart;
+    if (port === undefined) throw moduleError("UNSUPPORTED_CONTRACT", "assessment-run-start");
+    const policy = this.#entryRunPolicy?.(valid.projectId);
+    if (policy === undefined)
+      throw moduleError("BUSINESS_BLOCKED", valid.commandId, {
+        blockerKind: "entry-run-policy-unavailable",
+      });
+    const control = { graphVersion: policy.graphVersion, retryPolicyRef: policy.retryPolicyRef };
+    const monitoringSnapshotRefs = preparation.monitoringSnapshotRefs ?? [];
+    const monitoring = monitoringSnapshotRefs.length > 0 ? { monitoringSnapshotRefs } : {};
+    const payload =
+      valid.kind === "reassessment"
+        ? {
+            ...control,
+            entryMode: "reassess" as const,
+            assessmentPreparationSnapshotRef: preparationSnapshotRef,
+            previousAssessmentRecordRef: valid.payload.previousAssessmentRecordRef,
+            reason: workflowReassessmentReasonForAssessmentV1(valid.payload.reason),
+            changedInputRefs: valid.payload.changedInputRefs,
+            riskInput: preparation.riskInput,
+            applicabilityMetadataSnapshotRef: preparation.applicabilityMetadataSnapshotRef,
+            spatialScopeRef: preparation.spatialScopeRef,
+            projectRevisionRef: preparation.projectRevisionRef,
+            ...monitoring,
+          }
+        : valid.kind === "historical-backfill"
+          ? {
+              ...control,
+              entryMode: "historical-backfill" as const,
+              riskInput: preparation.riskInput,
+              applicabilityMetadataSnapshotRef: preparation.applicabilityMetadataSnapshotRef,
+              effectiveAt: valid.payload.effectiveAt,
+              assessmentBasisReleaseSetRef: valid.payload.assessmentBasisReleaseSetRef,
+              projectRevisionRef: preparation.projectRevisionRef,
+              spatialScopeRef: preparation.spatialScopeRef,
+              ...monitoring,
+            }
+          : {
+              ...control,
+              entryMode: "assess" as const,
+              assessmentPreparationSnapshotRef: preparationSnapshotRef,
+              riskInput: preparation.riskInput,
+              applicabilityMetadataSnapshotRef: preparation.applicabilityMetadataSnapshotRef,
+              spatialScopeRef: preparation.spatialScopeRef,
+              projectRevisionRef: preparation.projectRevisionRef,
+              ...monitoring,
+            };
+    const authorization = await this.#authorizeFor({
+      projectId: valid.projectId,
+      actorId: valid.actorId,
+      branch: "workflow.start-run",
+      invocationId: `${valid.commandId}:start-run`,
+      requestedAt: valid.issuedAt,
+      requestedSpatialScopeRefs: valid.authorization.spatialScopeRefs,
+      requestedSourceVersionRefs: [],
+    });
+    return port.startRun(
+      StartWorkflowRunCommandV1Schema.parse({
+        kind: "start-run",
+        commandId: `${valid.commandId}:start-run`,
+        idempotencyKey: `${valid.idempotencyKey}:start-run`,
+        unit: valid.unit,
+        projectId: valid.projectId,
+        actorId: valid.actorId,
+        issuedAt: valid.issuedAt,
+        authorization,
+        payload,
+      }),
+    );
   }
 
   async #ruleInputsReady(
@@ -2608,8 +2745,25 @@ export class PostgresRiskAssessmentEngine
     await this.#governedInput.acceptSupplement({ ...input, supplementRef }, transaction);
   }
 
+  async #unitForInput(
+    command: { projectId: string; commandId: string; unit?: EvaluationUnitRefV1 | undefined },
+    ref: AssessmentInputSnapshot["preparationSnapshotRef"] | InputSnapshotRefV1,
+  ) {
+    const registered = await readUnitPlacement(
+      this.#db as unknown as Kysely<PostgresDatabase>,
+      command.projectId,
+      {
+        factKind: ref.kind,
+        ...ref.reference,
+      },
+    );
+    if (registered && command.unit && !isDeepStrictEqual(registered, command.unit))
+      throw moduleError("STALE_VERSION", command.commandId, { targetRef: ref });
+    return registered ?? command.unit;
+  }
+
   #assertEntryBranch(
-    command: AssessmentPreparationCommandV1,
+    command: AssessmentPreparationCommandV1 | AssessmentStartCommandV1,
     preparation: AssessmentPreparationSnapshotV1,
     causalRunId: string,
   ): void {
@@ -3086,235 +3240,447 @@ export class PostgresRiskAssessmentEngine
     command: AssessmentScoringCommandV1,
     execution?: AssessmentRuleExecutionV1,
   ): Promise<AssessmentScoringResultV1> {
-    return this.#score(command, undefined, execution);
-  }
-
-  async #score(
-    command: AssessmentScoringCommandV1,
-    expected?: { ref: ContentArtifactRefV1; value: AcceptedAssessmentScoringSetV1 },
-    execution?: AssessmentRuleExecutionV1,
-  ): Promise<AssessmentScoringResultV1> {
     const parsed = AssessmentScoringCommandV1Schema.safeParse(command);
     if (!parsed.success)
       return { kind: "failed", error: moduleError("UNSUPPORTED_CONTRACT", "assessment-scoring") };
     const valid = parsed.data;
     try {
-      const branch = `risk-assessment.${valid.kind}` as ModuleBranchV1;
-      await this.#verifyCommand(valid, branch);
-      if (valid.kind === "prepare-scoring") {
-        const context = await this.#scoringContext(valid, execution);
-        return context === undefined
-          ? { kind: "succeeded", result: { kind: "not-required" } }
-          : {
-              kind: "succeeded",
-              result: {
-                kind: "prepared",
-                ...(context.indicators.every((item) => item.conservativeEvidence !== undefined)
-                  ? { optional: true as const }
-                  : {}),
-                contextRef: await this.#putScoring(
-                  valid,
-                  context,
-                  [],
-                  context.evidence.map((item) => item.evidenceReference),
-                ),
-              },
-            };
-      }
-      const context = AgentAssessmentScoringContextV1Schema.parse(
-        await this.#scoringArtifact(valid, valid.payload.contextRef),
-      );
-      if (context.projectId !== valid.projectId)
-        throw moduleError("AUTHORIZATION_DENIED", valid.commandId);
-      if (valid.kind === "revise-scoring") {
-        const original = AssessmentScoringCandidateV1Schema.parse(
-          await this.#scoringArtifact(valid, valid.payload.candidateRef),
-        );
-        if (refKey(original.contextRef) !== refKey(valid.payload.contextRef))
-          throw moduleError("STALE_VERSION", valid.commandId);
-        const changes = new Map(valid.payload.items.map((item) => [item.indicatorId, item]));
-        if (
-          changes.size !== valid.payload.items.length ||
-          [...changes.keys()].some((id) => !original.items.some((item) => item.indicatorId === id))
-        )
-          throw moduleError("BUSINESS_BLOCKED", valid.commandId);
-        const revised = AssessmentScoringCandidateV1Schema.parse({
-          ...original,
-          baseCandidateRef: valid.payload.candidateRef,
-          revisedBy: valid.actorId,
-          items: original.items.map((item) => {
-            const change = changes.get(item.indicatorId);
-            return change === undefined ? item : { ...change, status: "scored", issues: [] };
-          }),
-        });
-        if (validateAssessmentScoringCandidate(context, revised).disposition === "rejected")
-          throw moduleError("BUSINESS_BLOCKED", valid.commandId, {
-            blockerKind: "assessment-scoring-revision-invalid",
-          });
-        return {
-          kind: "succeeded",
-          result: {
-            kind: "revised",
-            candidateRef: await this.#putScoring(valid, revised, [
-              valid.payload.contextRef,
-              valid.payload.candidateRef,
-            ]),
-          },
-        };
-      }
-      const task = await this.#scoringOptions.scoringTasks?.getTask(valid.payload.agentTaskRef);
-      if (
-        task?.state.status !== "completed" ||
-        task.state.resultRef === undefined ||
-        task.envelope.projectId !== valid.projectId ||
-        task.envelope.taskType !== "assessment-scoring" ||
-        task.envelope.frozenInputRef.kind !== "content-artifact" ||
-        refKey(task.envelope.frozenInputRef) !== refKey(valid.payload.contextRef)
-      )
-        throw moduleError("BUSINESS_BLOCKED", valid.commandId, {
-          blockerKind: "assessment-scoring-task-incomplete",
-        });
-      const result = AgentTaskResultRefV1Schema.parse(task.state.resultRef);
-      if (
-        !isDeepStrictEqual(task.envelope.agentTaskRef, valid.payload.agentTaskRef) ||
-        !isDeepStrictEqual(context.modelDeploymentRef, task.envelope.modelDeploymentRef) ||
-        !isDeepStrictEqual(context.promptTemplateRef, task.envelope.promptTemplateRef) ||
-        !isDeepStrictEqual(context.toolPolicyRef, task.envelope.toolPolicyRef) ||
-        !isDeepStrictEqual(context.budgetPolicyRef, task.envelope.budgetPolicyRef)
-      )
-        throw moduleError("STALE_VERSION", valid.commandId);
-      if (
-        result.status !== "completed" ||
-        !isDeepStrictEqual(result.agentTaskRef, task.envelope.agentTaskRef) ||
-        !("incrementRef" in result) ||
-        result.incrementRef === undefined
-      )
-        throw moduleError("BUSINESS_BLOCKED", valid.commandId);
-      const originalRef = ContentArtifactRefV1Schema.parse(result.incrementRef);
-      let candidateRef = originalRef;
-      let candidate = AssessmentScoringCandidateV1Schema.parse(
-        await this.#scoringArtifact(valid, candidateRef),
-      );
-      let reviewDecisionRef: ReviewDecisionRefV1 | undefined;
-      if (valid.payload.reviewTaskRef !== undefined) {
-        const reviewAuthorization = await this.#authorizeFor({
-          projectId: valid.projectId,
-          actorId: valid.actorId,
-          branch: "review-audit.read",
-          invocationId: `${valid.commandId}:decision`,
-          requestedAt: valid.issuedAt,
-          requestedSpatialScopeRefs: valid.authorization.spatialScopeRefs,
-        });
-        const decision = await this.#scoringOptions.scoringReview?.readAssessmentScoringDecision({
-          projectId: valid.projectId,
-          actorId: valid.actorId,
-          requestId: `${valid.commandId}:decision`,
-          requestedAt: valid.issuedAt,
-          authorization: reviewAuthorization,
-          reviewTaskRef: valid.payload.reviewTaskRef,
-          candidateRef: originalRef,
-        });
-        if (decision?.status !== "decided")
-          return {
+      if (valid.kind === "submit-scoring") return await this.#submitScoring(valid);
+      if (approvalCommandRouteV1(valid.kind) !== undefined)
+        return await this.#approvalScoring(valid);
+      if (valid.kind !== "prepare-scoring")
+        throw moduleError("UNSUPPORTED_CONTRACT", "assessment-scoring");
+      await this.#verifyCommand(valid, "risk-assessment.prepare-scoring");
+      const context = await this.#scoringContext(valid, execution);
+      return context === undefined
+        ? { kind: "succeeded", result: { kind: "not-required" } }
+        : {
             kind: "succeeded",
             result: {
-              kind: "review-required",
-              candidateRef,
-              reasonCodes: ["assessment-scoring-review-pending"],
-              reviewTaskRef: valid.payload.reviewTaskRef,
+              kind: "prepared",
+              ...(context.indicators.every((item) => item.conservativeEvidence !== undefined)
+                ? { optional: true as const }
+                : {}),
+              contextRef: await this.#putScoring(
+                valid,
+                context,
+                [],
+                context.evidence.map((item) => item.evidenceReference),
+              ),
             },
           };
-        if (
-          decision.decision.reviewType !== "assessment-scoring" ||
-          decision.decision.kind === "return-for-revision"
-        )
-          throw moduleError("BUSINESS_BLOCKED", valid.commandId, {
-            blockerKind: "assessment-scoring-returned-for-evidence",
-          });
-        reviewDecisionRef = decision.reviewDecisionRef;
-        if (decision.decision.kind === "approve-revised-candidate") {
-          candidateRef = decision.decision.revisedCandidateRef;
-          candidate = AssessmentScoringCandidateV1Schema.parse(
-            await this.#scoringArtifact(valid, candidateRef),
-          );
-          if (
-            candidate.baseCandidateRef === undefined ||
-            refKey(candidate.baseCandidateRef) !== refKey(originalRef) ||
-            candidate.revisedBy !== decision.actorId
-          )
-            throw moduleError("STALE_VERSION", valid.commandId);
-        }
-      }
-      if (
-        !isDeepStrictEqual(candidate.contextRef, valid.payload.contextRef) ||
-        !isDeepStrictEqual(candidate.agentTaskRef, valid.payload.agentTaskRef)
-      )
-        throw moduleError("STALE_VERSION", valid.commandId);
-      const validation = validateAssessmentScoringCandidate(context, candidate);
-      if (validation.disposition === "rejected")
-        throw moduleError("BUSINESS_BLOCKED", valid.commandId, {
-          blockerKind: "assessment-scoring-invalid",
-        });
-      if (
-        reviewDecisionRef !== undefined &&
-        validation.reasonCodes.includes("assessment-scoring-evidence-requirements-incomplete")
-      )
-        throw moduleError("BUSINESS_BLOCKED", valid.commandId, {
-          blockerKind: "assessment-scoring-evidence-coverage-required",
-        });
-      if (
-        candidate.items.some(
-          (item) =>
-            item.status !== "scored" &&
-            context.indicators.find((indicator) => indicator.indicatorId === item.indicatorId)
-              ?.conservativeEvidence === undefined,
-        ) ||
-        (validation.disposition === "review-required" && reviewDecisionRef === undefined)
-      )
-        return {
-          kind: "succeeded",
-          result: { kind: "review-required", candidateRef, reasonCodes: validation.reasonCodes },
-        };
-      const unscoredConservativeIndicatorIds = candidate.items
-        .filter((item) => item.status !== "scored")
-        .map((item) => item.indicatorId);
-      const accepted = AcceptedAssessmentScoringSetV1Schema.parse({
-        schemaVersion: "1",
-        projectId: valid.projectId,
-        assessmentInputSnapshotRef: context.assessmentInputSnapshotRef,
-        contextRef: valid.payload.contextRef,
-        candidateRef,
-        agentTaskRef: valid.payload.agentTaskRef,
-        ...(reviewDecisionRef === undefined
-          ? {}
-          : { reviewDecisionRef, reviewTaskRef: valid.payload.reviewTaskRef }),
-        items: candidate.items.filter((item) => item.status === "scored"),
-        ...(unscoredConservativeIndicatorIds.length ? { unscoredConservativeIndicatorIds } : {}),
-      });
-      if (expected !== undefined) {
-        if (!isDeepStrictEqual(expected.value, accepted))
-          throw moduleError("STALE_VERSION", valid.commandId);
-        return {
-          kind: "succeeded",
-          result: { kind: "accepted", acceptedScoringRef: expected.ref },
-        };
-      }
-      return {
-        kind: "succeeded",
-        result: {
-          kind: "accepted",
-          acceptedScoringRef: await this.#putScoring(valid, accepted, [
-            valid.payload.contextRef,
-            candidateRef,
-          ]),
-        },
-      };
     } catch (error) {
       return AssessmentScoringResultV1Schema.parse({
         kind: "failed",
         error: failureToModuleError(error, valid.commandId),
       });
     }
+  }
+
+  /** 审批写端口是评分审批命令的必需接缝：未注入即按契约不支持收口，不静默跳过审批事实。 */
+  #approvalPort(): ApprovalCommandPortV1 {
+    const port = this.#scoringOptions.approval;
+    if (port === undefined)
+      throw moduleError("UNSUPPORTED_CONTRACT", "assessment-scoring-approval");
+    return port;
+  }
+
+  /**
+   * 提交评分（design D-09）：提交即把候选的精确对象版本冻结为审批提交目标；带修订引用时
+   * 冻结的是修订后的评分，待决期间两者都不得原地修改。
+   */
+  async #submitScoring(
+    valid: Extract<AssessmentScoringCommandV1, { kind: "submit-scoring" }>,
+  ): Promise<AssessmentScoringResultV1> {
+    await this.#verifyCommand(valid, "risk-assessment.submit-scoring");
+    const candidate = AssessmentScoringCandidateV1Schema.parse(
+      await this.#scoringArtifact(valid, valid.payload.scoringCandidateRef),
+    );
+    if (candidate.projectId !== valid.projectId)
+      throw moduleError("AUTHORIZATION_DENIED", valid.commandId);
+    let targetRef = valid.payload.scoringCandidateRef;
+    if (valid.payload.revisedScoringRef !== undefined) {
+      const revised = AssessmentScoringCandidateV1Schema.parse(
+        await this.#scoringArtifact(valid, valid.payload.revisedScoringRef),
+      );
+      if (
+        revised.projectId !== valid.projectId ||
+        revised.baseCandidateRef === undefined ||
+        refKey(revised.baseCandidateRef) !== refKey(valid.payload.scoringCandidateRef)
+      )
+        throw moduleError("STALE_VERSION", valid.commandId);
+      targetRef = valid.payload.revisedScoringRef;
+    }
+    const task = await this.#scoringOptions.scoringTasks?.getTask(candidate.agentTaskRef);
+    const result = task?.state.resultRef;
+    if (
+      !task ||
+      task.envelope.projectId !== valid.projectId ||
+      task.envelope.taskType !== "assessment-scoring" ||
+      !isDeepStrictEqual(task.envelope.frozenInputRef, candidate.contextRef) ||
+      result?.status !== "completed" ||
+      !("incrementRef" in result) ||
+      !isDeepStrictEqual(result.incrementRef, valid.payload.scoringCandidateRef)
+    )
+      throw moduleError("STALE_VERSION", valid.commandId);
+    const context = await this.readScoringModelInput(task);
+    const unit = await this.#unitForInput(valid, context.assessmentInputSnapshotRef);
+    const outcome = await submitApprovalCommandV1(this.#approvalPort(), {
+      command: { ...valid, unit },
+      approvalPoint: "scoring-acceptance",
+      waitingRunRef: task.envelope.parentRunRef,
+      targetRef,
+    });
+    return outcome.kind === "failed"
+      ? { kind: "failed", error: outcome.error }
+      : {
+          kind: "succeeded",
+          result: { kind: "submitted", approvalSubmissionRef: outcome.approvalSubmissionRef },
+        };
+  }
+
+  /** 评分审批点的六条命令：接受、改判、退回、撤回与重提只登记审批事实；接受与改判另生成冻结评分。 */
+  async #approvalScoring(valid: AssessmentScoringCommandV1): Promise<AssessmentScoringResultV1> {
+    if (valid.kind === "prepare-scoring" || valid.kind === "submit-scoring")
+      throw moduleError("UNSUPPORTED_CONTRACT", "assessment-scoring-approval");
+    const route = approvalCommandRouteV1(valid.kind);
+    if (route === undefined)
+      throw moduleError("UNSUPPORTED_CONTRACT", "assessment-scoring-approval");
+    const denied = await verifyApprovalCommandV1(this.#access, valid, route.branch);
+    if (denied !== undefined) return { kind: "failed", error: denied };
+    const port = this.#approvalPort();
+    if (valid.kind === "withdraw-scoring") {
+      return this.#approvalResult(
+        await executeApprovalCommandV1(port, {
+          command: valid,
+          operation: "withdraw",
+          approvalSubmissionRef: valid.payload.approvalSubmissionRef,
+          ...(valid.payload.reason === undefined ? {} : { reason: valid.payload.reason }),
+        }),
+      );
+    }
+    if (valid.kind === "resubmit-scoring") {
+      return this.#approvalResult(
+        await executeApprovalCommandV1(port, {
+          command: valid,
+          operation: "resubmit",
+          approvalSubmissionRef: valid.payload.approvalSubmissionRef,
+          targetRef: valid.payload.targetRef,
+          ...(valid.payload.reason === undefined ? {} : { reason: valid.payload.reason }),
+        }),
+      );
+    }
+    if (valid.kind === "return-scoring") {
+      return this.#approvalResult(
+        await executeApprovalCommandV1(port, {
+          command: valid,
+          operation: "decide",
+          approvalSubmissionRef: valid.payload.approvalSubmissionRef,
+          targetRef: valid.payload.targetRef,
+          decision: valid.payload.decision,
+          reason: valid.payload.reason,
+        }),
+      );
+    }
+    const decision =
+      valid.kind === "revise-scoring"
+        ? {
+            reviewType: "assessment-scoring" as const,
+            kind: "approve-revised-candidate" as const,
+            revisedCandidateRef: await this.#reviseScoringCandidate(valid),
+          }
+        : valid.payload.decision;
+    if (decision.reviewType !== "assessment-scoring" || decision.kind === "return-for-revision")
+      throw moduleError("UNSUPPORTED_CONTRACT", valid.commandId);
+    const accepted = await this.#prepareAcceptance(valid, valid.payload.targetRef, decision);
+    const outcome = await executeApprovalCommandV1(port, {
+      command: valid,
+      operation: "decide",
+      approvalSubmissionRef: valid.payload.approvalSubmissionRef,
+      targetRef: valid.payload.targetRef,
+      decision,
+      reason: valid.payload.reason,
+    });
+    if (outcome.kind !== "decided") return this.#approvalResult(outcome);
+    return {
+      kind: "succeeded",
+      result: {
+        kind: "decided",
+        approvalSubmissionRef: outcome.approvalSubmissionRef,
+        approvalDecisionRef: outcome.approvalDecisionRef,
+        acceptedScoringRef: await this.#freezeAcceptance(valid, accepted, outcome),
+      },
+    };
+  }
+
+  #approvalResult(outcome: ApprovalCommandOutcomeV1): AssessmentScoringResultV1 {
+    if (outcome.kind === "failed") return { kind: "failed", error: outcome.error };
+    if (outcome.kind === "decided")
+      return {
+        kind: "succeeded",
+        result: {
+          kind: "decided",
+          approvalSubmissionRef: outcome.approvalSubmissionRef,
+          approvalDecisionRef: outcome.approvalDecisionRef,
+        },
+      };
+    if (outcome.kind === "withdrawn")
+      return {
+        kind: "succeeded",
+        result: { kind: "withdrawn", approvalSubmissionRef: outcome.approvalSubmissionRef },
+      };
+    return {
+      kind: "succeeded",
+      result: {
+        kind: "resubmitted",
+        approvalSubmissionRef: outcome.approvalSubmissionRef,
+        ...(outcome.supersededApprovalSubmissionRef === undefined
+          ? {}
+          : { supersededApprovalSubmissionRef: outcome.supersededApprovalSubmissionRef }),
+      },
+    };
+  }
+
+  /** 改判：按冻结候选生成不可变的新候选版本，校验不通过即业务阻断，不产生决定。 */
+  async #reviseScoringCandidate(
+    valid: Extract<AssessmentScoringCommandV1, { kind: "revise-scoring" }>,
+  ): Promise<ContentArtifactRefV1> {
+    const original = AssessmentScoringCandidateV1Schema.parse(
+      await this.#scoringArtifact(valid, valid.payload.targetRef),
+    );
+    if (original.projectId !== valid.projectId)
+      throw moduleError("AUTHORIZATION_DENIED", valid.commandId);
+    const context = AgentAssessmentScoringContextV1Schema.parse(
+      await this.#scoringArtifact(valid, original.contextRef),
+    );
+    if (context.projectId !== valid.projectId)
+      throw moduleError("AUTHORIZATION_DENIED", valid.commandId);
+    const changes = new Map(valid.payload.items.map((item) => [item.indicatorId, item]));
+    if (
+      changes.size !== valid.payload.items.length ||
+      [...changes.keys()].some((id) => !original.items.some((item) => item.indicatorId === id))
+    )
+      throw moduleError("BUSINESS_BLOCKED", valid.commandId);
+    const revised = AssessmentScoringCandidateV1Schema.parse({
+      ...original,
+      baseCandidateRef: valid.payload.targetRef,
+      revisedBy: valid.actorId,
+      items: original.items.map((item) => {
+        const change = changes.get(item.indicatorId);
+        return change === undefined ? item : { ...change, status: "scored", issues: [] };
+      }),
+    });
+    if (validateAssessmentScoringCandidate(context, revised).disposition === "rejected")
+      throw moduleError("BUSINESS_BLOCKED", valid.commandId, {
+        blockerKind: "assessment-scoring-revision-invalid",
+      });
+    return this.#putScoring(valid, revised, [original.contextRef, valid.payload.targetRef]);
+  }
+
+  async readAcceptedScoring(
+    command: ScoringReadContext,
+    candidateRef: ContentArtifactRefV1,
+    contextRef: ContentArtifactRefV1,
+    proof: import("@riskflow/core/review-audit").ApprovalDecisionStateV1,
+  ): Promise<ContentArtifactRefV1 | undefined> {
+    await this.#verifyCommand(command, "risk-assessment.submit-scoring");
+    const { approvalSubmissionRef, decision } = proof;
+    if (
+      proof.projectId !== command.projectId ||
+      approvalSubmissionRef.approvalPoint !== "scoring-acceptance" ||
+      decision.reviewType !== "assessment-scoring" ||
+      !isDeepStrictEqual(approvalSubmissionRef.targetRef, candidateRef)
+    )
+      throw moduleError("STALE_VERSION", command.commandId);
+    if (decision.kind === "return-for-revision") return;
+    const accepted = await this.#prepareAcceptance(command, candidateRef, decision);
+    if (!isDeepStrictEqual(accepted.contextRef, contextRef))
+      throw moduleError("STALE_VERSION", command.commandId);
+    return this.#freezeAcceptance(command, accepted, proof);
+  }
+
+  async #prepareAcceptance(
+    command: ScoringReadContext,
+    targetRef: ContentArtifactRefV1,
+    decision: Extract<
+      import("@riskflow/contracts/ports").ReviewDecisionV1,
+      { reviewType: "assessment-scoring" }
+    >,
+  ) {
+    const candidateRef =
+      decision.kind === "approve-revised-candidate" ? decision.revisedCandidateRef : targetRef;
+    const candidate = AssessmentScoringCandidateV1Schema.parse(
+      await this.#scoringArtifact(command, candidateRef),
+    );
+    if (candidate.projectId !== command.projectId)
+      throw moduleError("AUTHORIZATION_DENIED", command.commandId);
+    if (decision.kind === "approve-revised-candidate") {
+      const base = AssessmentScoringCandidateV1Schema.parse(
+        await this.#scoringArtifact(command, targetRef),
+      );
+      if (
+        !isDeepStrictEqual(candidate.baseCandidateRef, targetRef) ||
+        !isDeepStrictEqual(candidate.contextRef, base.contextRef) ||
+        !isDeepStrictEqual(candidate.agentTaskRef, base.agentTaskRef) ||
+        base.projectId !== command.projectId
+      )
+        throw moduleError("STALE_VERSION", command.commandId);
+    }
+    const context = AgentAssessmentScoringContextV1Schema.parse(
+      await this.#scoringArtifact(command, candidate.contextRef),
+    );
+    if (context.projectId !== command.projectId)
+      throw moduleError("AUTHORIZATION_DENIED", command.commandId);
+    return this.#acceptedScoringSet(command, context, candidate, candidateRef, {});
+  }
+
+  #freezeAcceptance(
+    command: ScoringReadContext,
+    accepted: ReturnType<typeof AcceptedAssessmentScoringSetV1Schema.parse>,
+    {
+      approvalSubmissionRef,
+      approvalDecisionRef,
+    }: {
+      approvalSubmissionRef: ApprovalSubmissionRefV1;
+      approvalDecisionRef: ApprovalDecisionRefV1;
+    },
+  ) {
+    return this.#putScoring(command, { ...accepted, approvalSubmissionRef, approvalDecisionRef }, [
+      accepted.contextRef,
+      accepted.candidateRef,
+    ]);
+  }
+
+  #acceptedScoringSet(
+    command: { projectId: string; commandId: string },
+    context: ReturnType<typeof AgentAssessmentScoringContextV1Schema.parse>,
+    candidate: ReturnType<typeof AssessmentScoringCandidateV1Schema.parse>,
+    candidateRef: ContentArtifactRefV1,
+    approval: {
+      readonly reviewDecisionRef?: ReviewDecisionRefV1;
+      readonly reviewTaskRef?: ReviewTaskRefV1;
+      readonly approvalSubmissionRef?: ApprovalSubmissionRefV1;
+      readonly approvalDecisionRef?: ApprovalDecisionRefV1;
+    },
+  ): ReturnType<typeof AcceptedAssessmentScoringSetV1Schema.parse> {
+    const validation = validateAssessmentScoringCandidate(context, candidate);
+    if (validation.disposition === "rejected")
+      throw moduleError("BUSINESS_BLOCKED", command.commandId, {
+        blockerKind: "assessment-scoring-invalid",
+      });
+    if (validation.reasonCodes.includes("assessment-scoring-evidence-requirements-incomplete"))
+      throw moduleError("BUSINESS_BLOCKED", command.commandId, {
+        blockerKind: "assessment-scoring-evidence-coverage-required",
+      });
+    if (
+      candidate.items.some(
+        (item) =>
+          item.status !== "scored" &&
+          context.indicators.find((indicator) => indicator.indicatorId === item.indicatorId)
+            ?.conservativeEvidence === undefined,
+      )
+    )
+      throw moduleError("BUSINESS_BLOCKED", command.commandId, {
+        blockerKind: "assessment-scoring-invalid",
+      });
+    const unscoredConservativeIndicatorIds = candidate.items
+      .filter((item) => item.status !== "scored")
+      .map((item) => item.indicatorId);
+    return AcceptedAssessmentScoringSetV1Schema.parse({
+      schemaVersion: "1",
+      projectId: command.projectId,
+      assessmentInputSnapshotRef: context.assessmentInputSnapshotRef,
+      contextRef: candidate.contextRef,
+      candidateRef,
+      agentTaskRef: candidate.agentTaskRef,
+      ...(approval.reviewDecisionRef === undefined
+        ? {}
+        : { reviewDecisionRef: approval.reviewDecisionRef }),
+      ...(approval.reviewTaskRef === undefined ? {} : { reviewTaskRef: approval.reviewTaskRef }),
+      ...(approval.approvalSubmissionRef === undefined
+        ? {}
+        : { approvalSubmissionRef: approval.approvalSubmissionRef }),
+      ...(approval.approvalDecisionRef === undefined
+        ? {}
+        : { approvalDecisionRef: approval.approvalDecisionRef }),
+      items: candidate.items.filter((item) => item.status === "scored"),
+      ...(unscoredConservativeIndicatorIds.length ? { unscoredConservativeIndicatorIds } : {}),
+    });
+  }
+
+  /**
+   * 正式评估前的冻结评分复验：按工件记录的候选与上下文重算同一份已接受评分，任何不一致即
+   * 业务阻断，未接受或已退回的评分因此无法参与正式评估。
+   */
+  async #verifyAcceptedScoring(
+    command: {
+      projectId: string;
+      actorId: string;
+      commandId: string;
+      issuedAt: string;
+      authorization: AuthorizationContextV2;
+    },
+    accepted: ReturnType<typeof AcceptedAssessmentScoringSetV1Schema.parse>,
+  ): Promise<void> {
+    if (!accepted.approvalDecisionRef || !accepted.approvalSubmissionRef)
+      throw moduleError("BUSINESS_BLOCKED", command.commandId, {
+        blockerKind: "assessment-scoring-not-accepted",
+      });
+    const candidate = AssessmentScoringCandidateV1Schema.parse(
+      await this.#scoringArtifact(command, accepted.candidateRef),
+    );
+    if (candidate.projectId !== command.projectId)
+      throw moduleError("AUTHORIZATION_DENIED", command.commandId);
+    if (
+      !isDeepStrictEqual(candidate.contextRef, accepted.contextRef) ||
+      !isDeepStrictEqual(candidate.agentTaskRef, accepted.agentTaskRef)
+    )
+      throw moduleError("STALE_VERSION", command.commandId);
+    const context = AgentAssessmentScoringContextV1Schema.parse(
+      await this.#scoringArtifact(command, accepted.contextRef),
+    );
+    if (context.projectId !== command.projectId)
+      throw moduleError("AUTHORIZATION_DENIED", command.commandId);
+    const task = await this.#scoringOptions.scoringTasks?.getTask(accepted.agentTaskRef);
+    const run = task?.envelope.parentRunRef;
+    const proof =
+      run &&
+      (await this.#scoringOptions.approval?.readDecisionForSubmission(
+        command.projectId,
+        accepted.approvalSubmissionRef,
+        run,
+      ));
+    if (
+      !proof ||
+      proof.decision.reviewType !== "assessment-scoring" ||
+      proof.decision.kind === "return-for-revision" ||
+      !isDeepStrictEqual(accepted.approvalDecisionRef, proof.approvalDecisionRef) ||
+      !isDeepStrictEqual(
+        accepted.candidateRef,
+        proof.decision.kind === "approve-revised-candidate"
+          ? proof.decision.revisedCandidateRef
+          : proof.approvalSubmissionRef.targetRef,
+      )
+    )
+      throw moduleError("BUSINESS_BLOCKED", command.commandId, {
+        blockerKind: "assessment-scoring-not-accepted",
+      });
+    const expected = this.#acceptedScoringSet(command, context, candidate, accepted.candidateRef, {
+      ...(accepted.reviewDecisionRef === undefined
+        ? {}
+        : { reviewDecisionRef: accepted.reviewDecisionRef }),
+      ...(accepted.reviewTaskRef === undefined ? {} : { reviewTaskRef: accepted.reviewTaskRef }),
+      ...(accepted.approvalSubmissionRef === undefined
+        ? {}
+        : { approvalSubmissionRef: accepted.approvalSubmissionRef }),
+      ...(accepted.approvalDecisionRef === undefined
+        ? {}
+        : { approvalDecisionRef: accepted.approvalDecisionRef }),
+    });
+    if (!isDeepStrictEqual(expected, accepted))
+      throw moduleError("BUSINESS_BLOCKED", command.commandId, {
+        blockerKind: "assessment-scoring-not-accepted",
+      });
   }
 
   async #scoringTaskCommand(
@@ -3522,7 +3888,7 @@ export class PostgresRiskAssessmentEngine
             "AUTHORIZATION_DENIED",
             valid.commandId,
             {},
-            MODULE_BRANCH_ACTION_V1["risk-assessment.evaluate"],
+            requiredActionsForBranchV1("risk-assessment.evaluate"),
           ),
         });
       }
@@ -3633,40 +3999,7 @@ export class PostgresRiskAssessmentEngine
           })
         )
           throw moduleError("STALE_VERSION", valid.commandId);
-        const scoringAuthorization = await this.#authorizeFor({
-          projectId: valid.projectId,
-          actorId: valid.actorId,
-          branch: "risk-assessment.accept-scoring",
-          invocationId: `${valid.commandId}:verify-scoring`,
-          requestedAt: valid.issuedAt,
-          requestedSpatialScopeRefs: binding.spatialScopeRefs,
-          requestedSourceVersionRefs: binding.sourceVersionRefs,
-        });
-        const accepted = await this.#score(
-          {
-            ...valid,
-            authorization: scoringAuthorization,
-            kind: "accept-scoring",
-            commandId: `${valid.commandId}:verify-scoring`,
-            idempotencyKey: `${valid.idempotencyKey}:verify-scoring`,
-            payload: {
-              contextRef: acceptedScoring.contextRef,
-              agentTaskRef: acceptedScoring.agentTaskRef,
-              ...(acceptedScoring.reviewTaskRef === undefined
-                ? {}
-                : { reviewTaskRef: acceptedScoring.reviewTaskRef }),
-            },
-          },
-          { ref: valid.payload.acceptedScoringRef, value: acceptedScoring },
-        );
-        if (
-          accepted.kind !== "succeeded" ||
-          accepted.result.kind !== "accepted" ||
-          refKey(accepted.result.acceptedScoringRef) !== refKey(valid.payload.acceptedScoringRef)
-        )
-          throw moduleError("BUSINESS_BLOCKED", valid.commandId, {
-            blockerKind: "assessment-scoring-not-accepted",
-          });
+        await this.#verifyAcceptedScoring(valid, acceptedScoring);
       }
       const fallbackReason =
         execution?.scoringFallbackReason ??
@@ -4429,7 +4762,7 @@ export class PostgresRiskAssessmentEngine
       input.authorization.projectId !== input.projectId ||
       input.authorization.actorId !== input.actorId ||
       input.authorization.grantedActions.length !==
-        MODULE_BRANCH_ACTION_V1["risk-assessment.read"].length ||
+        requiredActionsForBranchV1("risk-assessment.read").length ||
       !grantsBranchActions(input.authorization.grantedActions, "risk-assessment.read")
     )
       return false;
@@ -4573,6 +4906,8 @@ export class PostgresRiskAssessmentEngine
         request.spatialScopeRef === undefined ? {} : { spatialScopeRef: request.spatialScopeRef },
         verified,
         request.queryId,
+        verified.spatialScopeRefs,
+        request.unit,
       );
       const total = await query
         .select((eb) => eb.fn.countAll<string>().as("count"))
@@ -4863,7 +5198,7 @@ export class PostgresRiskAssessmentEngine
     if (
       context.projectId !== request.projectId ||
       context.actorId !== request.actorId ||
-      context.grantedActions.length !== MODULE_BRANCH_ACTION_V1["risk-assessment.read"].length ||
+      context.grantedActions.length !== requiredActionsForBranchV1("risk-assessment.read").length ||
       !grantsBranchActions(context.grantedActions, "risk-assessment.read")
     ) {
       return undefined;
@@ -4885,7 +5220,7 @@ export class PostgresRiskAssessmentEngine
       "AUTHORIZATION_DENIED",
       query.queryId,
       {},
-      MODULE_BRANCH_ACTION_V1["risk-assessment.read"],
+      requiredActionsForBranchV1("risk-assessment.read"),
     );
   }
 
@@ -4929,7 +5264,7 @@ export class PostgresRiskAssessmentEngine
     if (
       context.projectId !== command.projectId ||
       context.actorId !== command.actorId ||
-      context.grantedActions.length !== MODULE_BRANCH_ACTION_V1["risk-assessment.read"].length ||
+      context.grantedActions.length !== requiredActionsForBranchV1("risk-assessment.read").length ||
       !grantsBranchActions(context.grantedActions, "risk-assessment.read")
     ) {
       return undefined;
@@ -4950,23 +5285,25 @@ export class PostgresRiskAssessmentEngine
           issuedAt: command.requestedAt,
           authorization: verified,
         };
-        const context = AgentAssessmentScoringContextV1Schema.parse(
-          await this.#scoringArtifact(readCommand, command.payload.contextRef),
-        );
         const candidate = AssessmentScoringCandidateV1Schema.parse(
           await this.#scoringArtifact(readCommand, command.payload.candidateRef),
         );
         if (
-          context.projectId !== command.projectId ||
           candidate.projectId !== command.projectId ||
-          refKey(candidate.contextRef) !== refKey(command.payload.contextRef)
+          (command.payload.contextRef &&
+            refKey(candidate.contextRef) !== refKey(command.payload.contextRef))
         )
+          throw moduleError("AUTHORIZATION_DENIED", command.queryId);
+        const context = AgentAssessmentScoringContextV1Schema.parse(
+          await this.#scoringArtifact(readCommand, candidate.contextRef),
+        );
+        if (context.projectId !== command.projectId)
           throw moduleError("AUTHORIZATION_DENIED", command.queryId);
         return {
           kind: "succeeded",
           result: {
             kind: "scoring-read",
-            contextRef: command.payload.contextRef,
+            contextRef: candidate.contextRef,
             candidateRef: command.payload.candidateRef,
             context: JSON.parse(canonicalJson(context)),
             candidate: JSON.parse(canonicalJson(candidate)),
@@ -5021,7 +5358,7 @@ export class PostgresRiskAssessmentEngine
         requestedAt: command.requestedAt,
       }).then(
         (context) => {
-          const actions: readonly ActionV1[] = MODULE_BRANCH_ACTION_V1[branch];
+          const actions: readonly ActionV1[] = requiredActionsForBranchV1(branch);
           return actions.every((action) => context.grantedActions.includes(action));
         },
         () => false,
@@ -5112,6 +5449,7 @@ export class PostgresRiskAssessmentEngine
       actorId: command.actorId,
       requestedAt: command.requestedAt,
       authorization: context,
+      unit: command.unit,
       kind: "record-catalog",
       payload: {
         pageSize,
@@ -5288,7 +5626,7 @@ export class PostgresRiskAssessmentEngine
     let authorization: AuthorizationContextV2;
     try {
       authorization = await this.#authorizeFor({
-        branch: "engineering-data.context-read",
+        branch: "engineering-data.source-catalog",
         invocationId: queryId,
         projectId: command.projectId,
         actorId: command.actorId,
@@ -5517,6 +5855,7 @@ export class PostgresRiskAssessmentEngine
           actorId: command.actorId,
           requestedAt: command.requestedAt,
           authorization,
+          unit: command.unit,
           payload: { recordRefs: refs, pageSize: 50 },
         });
         if (read.kind === "failed" && read.error.code !== "AUTHORIZATION_DENIED") throw read.error;
@@ -5630,6 +5969,7 @@ export class PostgresRiskAssessmentEngine
     verified: AuthorizationContextV2,
     queryId: string,
     coveredScopes: readonly SpatialScopeRefV1[] = verified.spatialScopeRefs,
+    unit?: EvaluationUnitRefV1 | undefined,
   ) {
     const scopeIds = coveredScopes.map((ref) => ref.reference.entityId);
     const requestedScope = payload.spatialScopeRef;
@@ -5655,8 +5995,15 @@ export class PostgresRiskAssessmentEngine
       )
       .where("r.project_id", "=", projectId)
       .where(sql<SqlBool>`p.spatial_scope_ref -> 'reference' ->> 'entityId' = ANY(${scopeIds})`)
+      .where(sql<SqlBool>`jsonb_typeof(p.snapshot_payload -> 'sourceEvidenceReferences') = 'array'`)
       .where(
-        sql<SqlBool>`jsonb_typeof(p.snapshot_payload -> 'sourceEvidenceReferences') = 'array'`,
+        placedOutsideUnitPredicate({
+          projectId,
+          factKind: "risk-assessment-record",
+          factEntityId: sql<string>`r.record_id`,
+          factVersionId: sql<string>`r.version_id`,
+          unit,
+        }),
       );
     if (requestedScope !== undefined)
       query = query.where(
@@ -5717,6 +6064,7 @@ export class PostgresRiskAssessmentEngine
       verified,
       command.queryId,
       coveredScopes,
+      command.unit,
     );
     if (command.payload.operation === "record-catalog") {
       if (command.payload.recordRefs !== undefined)
@@ -6145,6 +6493,7 @@ export class PostgresRiskAssessmentEngine
                   acceptedScoringRef: value.source.acceptedScoringRef,
                   agentTaskId: value.source.agentTaskId,
                   reviewDecisionRef: value.source.reviewDecisionRef,
+                  approvalDecisionRef: value.source.approvalDecisionRef,
                   valueOrigin: value.source.estimated
                     ? ("estimate" as const)
                     : ("judgment" as const),
@@ -6171,6 +6520,7 @@ export class PostgresRiskAssessmentEngine
           source.candidateRef,
           source.acceptedScoringRef,
           ...(source.reviewDecisionRef === undefined ? [] : [source.reviewDecisionRef]),
+          ...(source.approvalDecisionRef === undefined ? [] : [source.approvalDecisionRef]),
           ...(source.monitoringSnapshotRef === undefined ? [] : [source.monitoringSnapshotRef]),
         ];
       case "rule-upper-bound":

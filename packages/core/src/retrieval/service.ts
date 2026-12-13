@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
   AuthorizationContextSchema,
   KnowledgeRetrievalQueryV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   type AuthorizationContext,
   type ContractReferenceV1,
   type DiagnosticArtifactRefV1,
@@ -1117,7 +1117,9 @@ const HybridQueryEnvelopeV1Schema = z.strictObject(
 );
 
 /** 混合检索读面声明的动作：与 `knowledge-modeling.hybrid-evidence` 分支保持一致。 */
-const HYBRID_RETRIEVAL_ACTIONS_V1 = MODULE_BRANCH_ACTION_V1["knowledge-modeling.hybrid-evidence"];
+const HYBRID_RETRIEVAL_ACTIONS_V1 = requiredActionsForBranchV1(
+  "knowledge-modeling.hybrid-evidence",
+);
 
 export class HybridRetrievalService {
   readonly #options: HybridRetrievalServiceOptionsV1;

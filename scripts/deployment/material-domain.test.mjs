@@ -88,7 +88,7 @@ import {
 import { RuleCompilationCommandV1Schema } from "../../packages/contracts/dist/project-rules/index.js";
 import {
   StartWorkflowRunCommandV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
 } from "../../packages/contracts/dist/ports/index.js";
 import { DEFAULT_DOCUMENT_CONVERSION_RESOURCE_POLICY_V1 } from "../../packages/adapters/dist/engineering-data/document-conversion/index.js";
 
@@ -598,6 +598,7 @@ describe("工程规则正式部署组合", () => {
         issuedAt: "2030-01-01T00:01:00.000Z",
         action: {
           kind: "publish",
+          reason: "核对原件和解析结果后发布",
           materialId: source.materialId,
           expectedRevision: item.revision,
           originalRef: source.originalRef,
@@ -609,7 +610,7 @@ describe("工程规则正式部署组合", () => {
     expect(await materials.publications.readPublication(publication.resultRef)).toMatchObject({
       status: "published",
       originalRef: source.originalRef,
-      approval: { kind: "user-confirmed" },
+      approval: { kind: "command-confirmed" },
     });
     const publicLogin = await f.materialAccess.login({
       kind: "login",
@@ -925,7 +926,7 @@ describe("工程规则正式部署组合", () => {
           actorId: f.world.freezerId,
           projectId: f.world.projectId,
           invocationId: `${id}:freeze-authorization`,
-          actions: [...MODULE_BRANCH_ACTION_V1["knowledge-modeling.hybrid-evidence"]],
+          actions: [...requiredActionsForBranchV1("knowledge-modeling.hybrid-evidence")],
           branch: "knowledge-modeling.hybrid-evidence",
           requestedSpatialScopeRefs: [],
           requestedSourceVersionRefs: [],
@@ -1437,7 +1438,6 @@ describe("工程规则正式部署组合", () => {
       const commandId = `governed-I1-c17:${++sequence}:${kind}`;
       const branch = {
         "submit-revision": "knowledge-modeling.submit-revision",
-        "request-review": "knowledge-modeling.request-review",
         "publish-approved-release": "knowledge-modeling.publish-approved-release",
         "deactivate-release": "knowledge-modeling.deactivate-release",
       }[kind];
@@ -1467,34 +1467,9 @@ describe("工程规则正式部署组合", () => {
         candidateArtifactRef,
         evidenceReferences: knowledge.world.evidence.slice(0, 1),
       });
-      const review = await govern("request-review", {
-        revisionRef: revision.knowledgeRevisionRef,
-        reviewPolicyRef: ref("c17-review-policy"),
-      });
-      const commandId = `governed-I1-c17:decide:${++sequence}`;
-      const authorization = await knowledge.authorizationFor(
-        commandId,
-        "review-audit.decide-review",
-      );
-      const decision = await knowledge.reviewAudit.decideReview({
-        kind: "decide-review",
-        commandId,
-        idempotencyKey: commandId,
-        projectId: f.world.projectId,
-        actorId: authorization.actorId,
-        issuedAt: tick(),
-        authorization,
-        payload: {
-          reviewTaskRef: review.reviewTaskRef,
-          targetRef: review.reviewTaskRef.targetRef,
-          decision: { reviewType: "knowledge-revision", kind: "approve-publication" },
-          reasonCode: "reviewed",
-        },
-      });
-      expect(decision.kind).toBe("succeeded");
       const release = await govern("publish-approved-release", {
         revisionRef: revision.knowledgeRevisionRef,
-        reviewDecisionRef: decision.result.reviewDecisionRef,
+        reason: "核对规则版本及依据",
         effectiveFrom: tick(),
       });
       sharedSourceCandidates.set(definitionType, candidateArtifactRef);
@@ -1594,6 +1569,7 @@ describe("工程规则正式部署组合", () => {
         issuedAt: materialsAt.toISOString(),
         action: {
           kind: "publish",
+          reason: "核对原件和解析结果后发布",
           materialId: standardSource.materialId,
           expectedRevision: (await materials.store.readItem(standardSource.materialId)).revision,
           originalRef: standardSource.originalRef,
@@ -2142,6 +2118,7 @@ describe("工程规则正式部署组合", () => {
       authorize: (invocationId, branch) => host.authorize({ invocationId, branch }),
       command: commandFor(confirmId, {
         kind: "confirm-and-publish",
+        reason: "已核对本次发布范围和条款",
         sessionId: id,
         expectedRevision: session.revision,
         draftRef: session.currentDraftRef,
@@ -2769,7 +2746,7 @@ describe("工程规则正式部署组合", () => {
               (
                 await f.materialAccess.authorizeBusinessAction({
                   ...request,
-                  actions: [...MODULE_BRANCH_ACTION_V1["agent-task.start-task"]],
+                  actions: [...requiredActionsForBranchV1("agent-task.start-task")],
                   requestedSourceVersionRefs: [],
                 })
               ).context,
@@ -3377,6 +3354,7 @@ describe("工程规则正式部署组合", () => {
           issuedAt: "2030-01-03T00:00:00.000Z",
           action: {
             kind: "publish",
+            reason: "核对原件和解析结果后发布",
             materialId: sharedOriginal.materialId,
             expectedRevision: sharedItem.revision,
             originalRef: shared.resultRef,
@@ -3388,7 +3366,7 @@ describe("工程规则正式部署组合", () => {
       expect(
         await sharingMaterials.publications.readPublication(publishedSummary.resultRef),
       ).toMatchObject({
-        approval: { kind: "user-confirmed" },
+        approval: { kind: "command-confirmed" },
         originalRef: shared.resultRef,
         status: "published",
       });
@@ -3625,6 +3603,7 @@ describe("工程规则正式部署组合", () => {
         issuedAt: shareCommand.issuedAt,
         action: {
           kind: "publish",
+          reason: "核对原件和解析结果后发布",
           materialId: failedDraft.item.materialId,
           expectedRevision: failedDraft.item.revision,
           originalRef: failedDraft.original.originalRef,

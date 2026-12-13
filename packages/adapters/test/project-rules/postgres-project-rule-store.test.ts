@@ -45,8 +45,7 @@ import { PostgresAgentTaskAdapter } from "../../src/agent-runtime/index.js";
 import { startProjectRuleFixture } from "./fixture.js";
 import { CLEANING_TEST_TIMESTAMP as at } from "../engineering-data/cleaning/fixture.js";
 import { DomainEventV1Schema } from "@riskflow/contracts/events";
-import { MaterialCatalogServiceV1, MaterialReaderV1 } from "@riskflow/core/materials";
-import { PostgresMaterialCatalogWriterV1 } from "../../src/materials/index.js";
+import { MaterialReaderV1 } from "@riskflow/core/materials";
 import { PostgresIdempotentConsumer } from "../../src/postgres/idempotent-consumer.js";
 import { createPostgresRuntime } from "../../src/postgres/pool.js";
 import { createDeploymentGovernedRuleRuntimeV2 } from "../../../../scripts/deployment/composition/identification.mjs";
@@ -1084,7 +1083,7 @@ describe.sequential("工程规则编制会话持久化", () => {
     });
     expect(await readRevision(stale.revision.reference, "stale-read-revision")).toBeUndefined();
   }, 30_000);
-  it("工程草稿一次确认创建真实决定和发布，审计失败整体回滚后可重试", async () => {
+  it("工程草稿一次确认直接发布，审计失败整体回滚后可重试", async () => {
     const setup = "publish-session-create";
     const sessionArtifactRef = await f.put(
       "publish-session-manifest",
@@ -1127,6 +1126,7 @@ describe.sequential("工程规则编制会话持久化", () => {
         issuedAt: at,
         action: {
           kind: "confirm-and-publish",
+          reason: "已核对本次发布范围和条款",
           sessionId: session.sessionId,
           expectedRevision: session.revision,
           draftRef: attempt.revision.reference,
@@ -1200,8 +1200,8 @@ describe.sequential("工程规则编制会话持久化", () => {
       ["project-rule-set", "structured-scoring-rule"].includes(release.definition_type),
     );
     expect(ruleReleases).toHaveLength(1);
-    expect(ruleReleases[0]!.review_decision_ref).toBeDefined();
-    expect(await decisions.execute()).toHaveLength(1);
+    expect(ruleReleases[0]!.review_decision_ref).toBeNull();
+    expect(await decisions.execute()).toHaveLength(0);
     expect(
       await f.fixture.runtime.db
         .selectFrom("audit.entries")
@@ -1707,7 +1707,7 @@ describe.sequential("工程规则编制会话持久化", () => {
         },
       }),
     ).rejects.toThrow(TypeError);
-    expect(await decisions.execute()).toHaveLength(1);
+    expect(await decisions.execute()).toHaveLength(0);
   }, 30_000);
 
   it("没有真实编制任务时不能靠自报run和工件引用登记草稿", async () => {
@@ -1932,6 +1932,7 @@ describe.sequential("工程规则编制会话持久化", () => {
           issuedAt: secondAt(issuedSecond),
           action: {
             kind: "confirm-and-publish",
+            reason: "已核对本次发布范围和条款",
             sessionId,
             expectedRevision: session.revision,
             draftRef: attempt.revision.reference,
@@ -2042,33 +2043,28 @@ describe.sequential("工程规则编制会话持久化", () => {
 
     const workerRuntime = createPostgresRuntime(f.fixture.postgres.worker);
     const consumer = new PostgresIdempotentConsumer(workerRuntime.db);
-    const catalog = new MaterialCatalogServiceV1(
-      new PostgresMaterialCatalogWriterV1({
-        transactions: f.fixture.transactionUnit,
-        artifacts: f.fixture.artifactRegistry,
-        access: f.materialAccess,
-        now: () => new Date(secondAt(800)),
-      }),
-      f.materialAccess,
-    );
-    const createMaterial = async (category: "engineering" | "reference", id: string) =>
-      catalog.execute({
-        principal: { actorId: f.world.uploaderId },
-        ownerScope: { kind: "project", projectId: f.world.projectId },
-        command: {
-          schemaVersion: "1",
-          commandId: id,
-          idempotencyKey: id,
-          issuedAt: secondAt(800),
-          action: {
-            kind: "create-material",
-            materialId: id,
-            category,
-            fileName: `${id}.txt`,
-            spatialScopeRefs: [f.world.spatialScopeRef],
+    const registerSourceDelivery = async (category: "engineering" | "reference", id: string) => {
+      if (category === "reference") {
+        await f.materialCatalog.execute({
+          principal: { actorId: "c15-admin-account" },
+          ownerScope: { kind: "system" },
+          command: {
+            schemaVersion: "1",
+            commandId: id,
+            idempotencyKey: id,
+            issuedAt: secondAt(800),
+            action: {
+              kind: "create-material",
+              materialId: id,
+              category: "reference",
+              fileName: `${id}.txt`,
+            },
           },
-        },
-      });
+        });
+        return;
+      }
+      await f.registerProjectSourceDelivery(id, "engineering-document");
+    };
     const consume = async (
       commandId: string,
       eventType = "materials.material-catalog-changed.v1",
@@ -2097,7 +2093,7 @@ describe.sequential("工程规则编制会话持久化", () => {
     expect(await runtimeGate("runtime-standard-notice", firstPublication.resultRef)).toEqual({
       ready: true,
     });
-    await createMaterial("reference", "source-impact-unrelated-reference");
+    await registerSourceDelivery("reference", "source-impact-unrelated-reference");
     await consume("source-impact-unrelated-reference");
     expect(
       await f.store.assertManifestCurrent({
@@ -2113,7 +2109,7 @@ describe.sequential("工程规则编制会话持久化", () => {
       FROM business.project_rule_input_ranges WHERE release_id = $1 AND scope_id = 'A' AND material_role = 'project-fact'`,
       [firstPublication.resultRef.reference.entityId],
     );
-    await createMaterial("engineering", "source-impact-added-fact");
+    await registerSourceDelivery("engineering", "source-impact-added-fact");
     expect(
       await runtimeGate("runtime-added-preparation", firstPublication.resultRef, "preparation"),
     ).toMatchObject({ ready: false, reasonCode: "source-revision-required" });
@@ -2176,7 +2172,7 @@ describe.sequential("工程规则编制会话持久化", () => {
         .execute(),
     ).toHaveLength(2);
 
-    await createMaterial("engineering", "source-impact-late-fact");
+    await registerSourceDelivery("engineering", "source-impact-late-fact");
     const baseSession = (await read("session-material-sources"))!;
     const revisedManifest = {
       ...first.preparation.manifest,
@@ -2343,7 +2339,7 @@ describe.sequential("工程规则编制会话持久化", () => {
       .select("revision")
       .where("material_id", "=", fact.materialId)
       .executeTakeFirstOrThrow();
-    await catalog.execute({
+    await f.materialCatalog.execute({
       principal: { actorId: f.world.uploaderId },
       ownerScope: { kind: "project", projectId: f.world.projectId },
       command: {
@@ -2430,7 +2426,7 @@ describe.sequential("工程规则编制会话持久化", () => {
       ]),
     );
     const beforeRemoval = await f.materialStore.readItem(fact.materialId);
-    await catalog.execute({
+    await f.materialCatalog.execute({
       principal: { actorId: f.world.uploaderId },
       ownerScope: { kind: "project", projectId: f.world.projectId },
       command: {
@@ -2701,6 +2697,7 @@ describe.sequential("工程规则编制会话持久化", () => {
           issuedAt: secondAt(700),
           action: {
             kind: "confirm-and-publish",
+            reason: "已核对本次发布范围和条款",
             sessionId: session.sessionId,
             expectedRevision: session.revision,
             draftRef: attempt.revision.reference,
@@ -2967,7 +2964,7 @@ describe.sequential("工程规则编制会话持久化", () => {
 
       const batches = await batchRows();
       const batch = batches.find((row) => row.batch_id === id)!;
-      expect(batch.decision_refs).toHaveLength(2);
+      expect(batch.decision_refs).toHaveLength(0);
       expect(batch.release_refs).toHaveLength(2);
       const eventRows = (
         await f.fixture.postgres.adminPool.query<{ event_json: Record<string, unknown> }>(
@@ -3116,6 +3113,7 @@ describe.sequential("工程规则编制会话持久化", () => {
             issuedAt: secondAt(710 + round * 100),
             action: {
               kind: "confirm-and-publish",
+              reason: "已核对本次发布范围和条款",
               sessionId: currentSession.sessionId,
               expectedRevision: currentSession.revision,
               draftRef: next.revision.reference,

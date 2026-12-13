@@ -2929,6 +2929,10 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
           kind: "succeeded",
           view: {
             responseRecommendationRef,
+            recommendationCandidateRef: {
+              kind: "recommendation-candidate",
+              reference: { entityId: "c26-candidate", versionId: "1" },
+            },
             recommendation,
             taskRef,
             validationResults: [],

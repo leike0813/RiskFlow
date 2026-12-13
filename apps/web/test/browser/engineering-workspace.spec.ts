@@ -2002,6 +2002,7 @@ test("工程规则编制读取精确来源、覆盖与差异，停靠区意见�
   const publicationScope = publish.locator('input[type="checkbox"][value="browser-check"]');
   await publicationScope.check();
   await expect(publicationScope).toBeChecked();
+  await publish.getByLabel("发布理由").fill("按核对后的范围发布");
   await publish.getByRole("button", { name: "确认发布", exact: true }).click();
   await expect(confirmationDialog(page)).toBeVisible();
   let publishWrites = 0;
@@ -2019,7 +2020,7 @@ test("工程规则编制读取精确来源、覆盖与差异，停靠区意见�
   expect((await read()).body.session.revision).toBe(current.session.revision);
 });
 
-test("运行事实批量修订后按真实复核决定续办原任务，批准不增加模型用量", async ({ page }) => {
+test("运行事实批量修订以必填理由提交并按修订续办原任务，不增加模型用量", async ({ page }) => {
   page.setDefaultTimeout(15000);
   const taskRef = await server.createRuleFactTask(Date.now().toString(36));
   await expect
@@ -2033,10 +2034,8 @@ test("运行事实批量修订后按真实复核决定续办原任务，批准�
     .toBe(true);
   const before = await server.readRuleFactTask(taskRef);
   expect(before.state.status, JSON.stringify(before.state.error)).toBe("waiting-user-confirmation");
-  const review = before.execution.domainReview.reviewTaskRef;
-  const route = `/review-audit/tasks/${encodeURIComponent(review.reference.entityId)}?project=${server.projectId}&version=${encodeURIComponent(review.reference.versionId)}`;
-  await login(page, server.operatorLogin, `/overview?project=${server.projectId}`);
-  await page.goto(`${server.origin}${route}`);
+  const taskPath = `/agent/tasks/${encodeURIComponent(taskRef.reference.entityId)}?project=${server.projectId}&taskVersion=${encodeURIComponent(taskRef.reference.versionId)}`;
+  await login(page, server.operatorLogin, taskPath);
   await expect(page.getByLabel("现场条件的值")).toBeVisible();
   await expect(page.getByLabel("记录内容的值")).toBeVisible();
   const firstEvidence = page.getByRole("button", { name: "查看依据", exact: true }).first();
@@ -2061,51 +2060,30 @@ test("运行事实批量修订后按真实复核决定续办原任务，批准�
       writes++;
   };
   page.on("request", capture);
-  await page.getByRole("button", { name: "保存修订（2项）", exact: true }).click();
+  await page.getByRole("button", { name: "确认修订（2项）", exact: true }).click();
   await confirmationDialog(page).getByRole("button", { name: "取消", exact: true }).click();
   expect(writes).toBe(0);
   await expect(page.getByLabel("现场条件的值")).toHaveValue("人工核对现场条件，合成样本待甲方复核");
-  await page.getByRole("button", { name: "保存修订（2项）", exact: true }).click();
+  await page.getByRole("button", { name: "确认修订（2项）", exact: true }).click();
   await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
   await closeConfirmation(page);
   page.off("request", capture);
   expect(writes).toBe(1);
   await expect.poll(() => new URL(page.url()).searchParams.get("factRevision")).toBeTruthy();
-  const revisedUrl = page.url();
   await page.reload();
   await expect(
     page.getByText("人工核对现场条件，合成样本待甲方复核", { exact: false }).first(),
   ).toBeVisible();
-  const approve = page
-    .locator('[data-review-decision="approve-revised-candidate"]')
-    .getByRole("button", { name: "批准修订事实", exact: true });
-  await expect(approve).toBeEnabled();
-  await approve.click();
-  await confirmationDialog(page).getByRole("button", { name: "取消", exact: true }).click();
-  expect((await server.readRuleFactTask(taskRef)).state.status).toBe("waiting-user-confirmation");
-  expect(page.url()).toBe(revisedUrl);
-  const decision = await submitCommand(page, "commands/review-audit.decide-review", async () => {
-    await approve.click();
-    await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
-  });
-  expect(decision.reviewDecisionRef.kind).toBe("review-decision");
-  const after = await server.readRuleFactTask(taskRef);
-  expect(after.state.status).toBe("waiting-user-confirmation");
-  expect(after.state.agentTaskRef).toEqual(before.state.agentTaskRef);
-  expect(after.budgetUsage.modelInvocations).toBe(before.budgetUsage.modelInvocations);
-  await page.goto(
-    `${server.origin}/agent/tasks/${encodeURIComponent(taskRef.reference.entityId)}?project=${server.projectId}&taskVersion=${encodeURIComponent(taskRef.reference.versionId)}`,
-  );
-  const resume = page.getByRole("button", { name: "按复核决定继续", exact: true });
+  const resume = page.getByRole("button", { name: "按修订继续", exact: true });
   await expect(resume).toBeEnabled();
   await resume.click();
   await confirmationDialog(page).getByRole("button", { name: "取消", exact: true }).click();
-  expect((await server.readRuleFactTask(taskRef)).state.taskVersion).toBe(after.state.taskVersion);
-  await resume.click();
-  const queued = await submitCommand(page, "commands/agent-task.resume-task", async () => {
+  expect((await server.readRuleFactTask(taskRef)).state.status).toBe("waiting-user-confirmation");
+  const resumed = await submitCommand(page, "commands/agent-task.resume-task", async () => {
+    await resume.click();
     await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
   });
-  expect(queued.agentTaskRef).toEqual(taskRef);
+  expect(resumed.agentTaskRef).toEqual(taskRef);
   await closeConfirmation(page);
   await expect
     .poll(async () => (await server.readRuleFactTask(taskRef)).state.status, { timeout: 60000 })
@@ -2116,7 +2094,7 @@ test("运行事实批量修订后按真实复核决定续办原任务，批准�
 });
 
 for (const scenario of ["return", "partial"] as const) {
-  test(`事实复核和缺项补充沿同一任务累计预算续办：${scenario}`, async ({ page }) => {
+  test(`事实修订和缺项补充沿同一任务累计预算续办：${scenario}`, async ({ page }) => {
     page.setDefaultTimeout(15000);
     const taskRef = await server.createRuleFactTask(
       `${scenario}-${Date.now().toString(36)}`,
@@ -2133,40 +2111,8 @@ for (const scenario of ["return", "partial"] as const) {
     const first = await read();
     expect(first.state.status, JSON.stringify(first.state.error)).toBe("waiting-user-confirmation");
     const taskPath = `/agent/tasks/${encodeURIComponent(taskRef.reference.entityId)}?project=${server.projectId}&taskVersion=${encodeURIComponent(taskRef.reference.versionId)}`;
-    const reviewPath = (reference) =>
-      `/review-audit/tasks/${encodeURIComponent(reference.reference.entityId)}?project=${server.projectId}&version=${encodeURIComponent(reference.reference.versionId)}`;
-    const resume = async () => {
-      await page.goto(`${server.origin}${taskPath}`);
-      await page.getByRole("button", { name: "按复核决定继续", exact: true }).click();
-      await submitCommand(page, "commands/agent-task.resume-task", async () => {
-        await confirmationDialog(page)
-          .getByRole("button", { name: "确认提交", exact: true })
-          .click();
-      });
-      await closeConfirmation(page);
-    };
-    await login(page, server.operatorLogin, `/overview?project=${server.projectId}`);
-    await page.goto(`${server.origin}${taskPath}`);
-    await expect(page.getByRole("link", { name: "复核事实候选", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "按复核决定继续", exact: true })).toHaveCount(0);
-    await page.goto(`${server.origin}${reviewPath(first.execution.domainReview.reviewTaskRef)}`);
-    await page
-      .locator(
-        `[data-review-decision="${scenario === "return" ? "return-for-revision" : "approve-candidate"}"]`,
-      )
-      .getByRole("button")
-      .click();
-    await submitCommand(page, "commands/review-audit.decide-review", async () => {
-      await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
-    });
-    await resume();
+    await login(page, server.operatorLogin, taskPath);
     if (scenario === "partial") {
-      await expect
-        .poll(async () => (await read()).execution.domainReview?.kind, { timeout: 60000 })
-        .toBe("input-required");
-      const partial = await read();
-      expect(partial.budgetUsage.modelInvocations).toBe(first.budgetUsage.modelInvocations);
-      await page.reload();
       const input = page.getByLabel("补充事实输入");
       await expect(input).toBeVisible();
       await expect(
@@ -2174,41 +2120,37 @@ for (const scenario of ["return", "partial"] as const) {
       ).toBeVisible();
       await input.fill("请按原冻结报告核对记录内容，沿原来源补齐");
       await page.getByRole("button", { name: "补充并继续", exact: true }).click();
-      await confirmationDialog(page).getByRole("button", { name: "取消", exact: true }).click();
-      await expect(input).toHaveValue("请按原冻结报告核对记录内容，沿原来源补齐");
-      expect((await read()).state.taskVersion).toBe(partial.state.taskVersion);
-      await page.getByRole("button", { name: "补充并继续", exact: true }).click();
       await submitCommand(page, "commands/agent-task.resume-task", async () => {
         await confirmationDialog(page)
           .getByRole("button", { name: "确认提交", exact: true })
           .click();
       });
       await closeConfirmation(page);
+      await expect
+        .poll(async () => (await read()).state.latestCandidateVersion, { timeout: 60000 })
+        .toBe(2);
+      expect((await read()).budgetUsage.modelInvocations).toBeGreaterThan(
+        first.budgetUsage.modelInvocations,
+      );
+      await page.reload();
     }
-    await expect
-      .poll(async () => (await read()).state.latestCandidateVersion, { timeout: 60000 })
-      .toBe(2);
-    await expect
-      .poll(async () => (await read()).state.status, { timeout: 60000 })
-      .toBe("waiting-user-confirmation");
-    const revised = await read();
-    expect(revised.state.agentTaskRef).toEqual(first.state.agentTaskRef);
-    expect(revised.budgetUsage.modelInvocations).toBeGreaterThan(
-      first.budgetUsage.modelInvocations,
-    );
-    expect(revised.execution.domainReview.reviewTaskRef.reference).not.toEqual(
-      first.execution.domainReview.reviewTaskRef.reference,
-    );
-    await page.goto(`${server.origin}${reviewPath(revised.execution.domainReview.reviewTaskRef)}`);
-    await page.locator('[data-review-decision="approve-candidate"]').getByRole("button").click();
-    await submitCommand(page, "commands/review-audit.decide-review", async () => {
+    const usageBeforeRevision = (await read()).budgetUsage.modelInvocations;
+    await expect(page.getByLabel("现场条件的值")).toBeVisible();
+    await page.getByLabel("现场条件的值").fill("人工核对现场条件，合成样本待甲方复核");
+    await page.getByLabel("修订原因", { exact: true }).fill("按冻结报告核对现场条件");
+    await page.getByRole("button", { name: "确认修订（1项）", exact: true }).click();
+    await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
+    await closeConfirmation(page);
+    await expect.poll(() => new URL(page.url()).searchParams.get("factRevision")).toBeTruthy();
+    await page.getByRole("button", { name: "按修订继续", exact: true }).click();
+    await submitCommand(page, "commands/agent-task.resume-task", async () => {
       await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
     });
-    await resume();
+    await closeConfirmation(page);
     await expect
       .poll(async () => (await read()).state.status, { timeout: 60000 })
       .toBe("completed");
-    expect((await read()).budgetUsage.modelInvocations).toBe(revised.budgetUsage.modelInvocations);
+    expect((await read()).budgetUsage.modelInvocations).toBe(usageBeforeRevision);
   });
 }
 

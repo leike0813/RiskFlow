@@ -55,6 +55,7 @@ import {
   EFFECT_FORECAST_MODEL_MEDIA_TYPE_V1,
   EFFECT_FORECAST_MODEL_PURPOSE_CODE_V1,
   ResponseDeviationResultV1Schema,
+  ResponseAdoptionDecisionCommandV1Schema,
   ResponseForecastResultV1Schema,
   type EffectForecastExecutorV1,
   type ResponseDeviationFactReadResultV1,
@@ -184,7 +185,7 @@ export interface ResponseLifecyclePostgresFixtureV1 {
   }): Promise<{
     readonly schemaVersion: "1";
     readonly binding: VerifiedResponseWorkflowBindingV1;
-    readonly command: Extract<WarningResponseRecordCommandV1, { kind: "adopt-recommendation" }>;
+    readonly command: unknown;
   }>;
   forecastCommand(input: {
     readonly commandId: string;
@@ -1026,28 +1027,45 @@ export const startResponseLifecycleFixture = async (
 
     async decisionCommand(input) {
       const spatialScopeRef = await this.spatialScopeFor(input.spatialScope ?? "root");
-      return {
-        schemaVersion: "1",
-        binding: input.binding,
-        command: WarningResponseRecordCommandV1Schema.parse({
-          kind: "adopt-recommendation",
-          commandId: input.commandId,
-          idempotencyKey: input.commandId,
-          projectId,
-          actorId: managerId,
-          issuedAt: C28_FIXTURE_TIME,
-          authorization: await authorizeFor({
-            branch: "warning-response.adopt-recommendation",
-            invocationId: input.commandId,
-            spatialScopeRefs: [spatialScopeRef],
-          }),
-          payload: {
-            responseRecommendationRef: input.binding.responseRecommendationRef,
-            decision: input.decision,
-            reasonCode: input.decision === "adopted" ? "field-verified" : "not-applicable",
-          },
-        }) as Extract<WarningResponseRecordCommandV1, { kind: "adopt-recommendation" }>,
+      const approvalSubmissionRef = {
+        kind: "approval-submission",
+        reference: { entityId: `approval-${input.commandId}`, versionId: "1" },
+        approvalPoint: "response-adoption",
+        targetRef: {
+          kind: "response-candidate",
+          reference: input.binding.responseRecommendationRef.reference,
+        },
+      } as const;
+      const payload = {
+        responseRecommendationRef: input.binding.responseRecommendationRef,
+        approvalSubmissionRef,
+        approvalDecisionRef: {
+          kind: "approval-decision",
+          reference: { entityId: `decision-${input.commandId}`, versionId: "1" },
+        },
+        decision: input.decision,
+        reasonCode: input.decision === "adopted" ? "field-verified" : "not-applicable",
       };
+      const command = {
+        commandId: input.commandId,
+        idempotencyKey: input.commandId,
+        projectId,
+        actorId: managerId,
+        issuedAt: C28_FIXTURE_TIME,
+        authorization: await authorizeFor({
+          branch: "warning-response.adopt-recommendation",
+          invocationId: input.commandId,
+          spatialScopeRefs: [spatialScopeRef],
+        }),
+        payload,
+      };
+      return input.decision === "adopted"
+        ? ResponseAdoptionDecisionCommandV1Schema.parse({
+            schemaVersion: "1",
+            binding: input.binding,
+            command,
+          })
+        : { schemaVersion: "1", binding: input.binding, command };
     },
 
     async forecastCommand(input) {

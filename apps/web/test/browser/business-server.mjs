@@ -1,9 +1,9 @@
 /**
  * C32 demo 浏览器验收的真实服务夹具（D12）：demo 生产构建 + 真实 HTTPS/授权/投影接缝 +
  * 真实 PostgreSQL/C03/C04/C06，不引入开发服务器、Mock 后端或 Mock 浏览器。
- * C33 扩展：注入识别只读（run-list/run-read/record-catalog/record-read）、复核队列只读与
- * decide-review 命令端口，并播种完成态/等待/可重试失败识别运行、两条标准化风险记录
- * （自动验收 + 人工复核验收）、 pending/过期复核任务与 trace-chain/association-graph 投影链边。
+ * C33 扩展：注入识别只读（run-list/run-read/record-catalog/record-read）与审计读面，
+ * 并播种完成态/等待/可重试失败识别运行、两条标准化风险记录（自动验收 + 人工验收）、
+ * 审批提交与 trace-chain/association-graph 投影链边。
  * 治理、检索与识别事实均为合成样本（待甲方复核），经真实迁移表与工件接缝播种。
  */
 import { Buffer } from "node:buffer";
@@ -178,6 +178,7 @@ import { EFFECT_FORECAST_MODEL_PURPOSE_CODE_V1 } from "../../../../packages/core
 import { createPostgresCalibrationAdapter } from "../../../../packages/adapters/dist/calibration/index.js";
 import { createPostgresHumanDecisionFeedbackAdapter } from "../../../../packages/adapters/dist/human-decision-feedback/index.js";
 import {
+  createPostgresApprovalAdapter,
   createPostgresReviewAuditAdapter,
   createPostgresReviewAuditRead,
   createPostgresReviewQueueReadAdapter,
@@ -2566,7 +2567,7 @@ export const startBusinessBrowserServer = async ({
       })
       .execute();
 
-    // ---- C33 识别运行 / 标准化风险记录 / 复核任务播种（合成样本、待甲方复核） ----
+    // ---- C33 识别运行 / 标准化风险记录 / 审批提交播种（合成样本、待甲方复核） ----
     const graphAdapter = createPostgresIdentificationGraphAdapter({
       db: appRuntime.db,
       transactionUnit,
@@ -2582,6 +2583,10 @@ export const startBusinessBrowserServer = async ({
       transactionUnit,
       access,
     });
+    const approval = createPostgresApprovalAdapter({
+      db: appRuntime.db,
+      transactionUnit,
+    });
 
     const runIdFor = (suffix) => `workflow-run:${PROJECT_ID}:${suffix}`;
     const runVersionFor = (suffix) => sha(`run-version-${suffix}`);
@@ -2592,56 +2597,52 @@ export const startBusinessBrowserServer = async ({
         sha(`group-${runId}-${groupId}`),
       );
 
-    // 复核任务先于运行播种：等待运行的 run-state 需指向其待决定任务引用。请求经真实授权
-    // （invocationId=commandId，与 C27 适配器复验约定一致），身份为工程经理。
-    const requestReviewTask = async (suffix, options) => {
-      const commandId = `demo-c33-review-request-${suffix}`;
-      const authorization = await operatorAuth(commandId, "review-audit.request-review");
-      const reviewType = options.reviewType ?? "identification-group";
-      const result = await reviewAudit.requestReview({
-        kind: "request-review",
+    // 待办由真实审批提交记录承载；历史复核任务仍由既有只读面读取。
+    const submitApproval = async (suffix, options) => {
+      const approvalPoint =
+        options.reviewType === "assessment-scoring"
+          ? "scoring-acceptance"
+          : "identification-acceptance";
+      const commandId = `demo-c33-approval-submit-${suffix}`;
+      const branch =
+        approvalPoint === "scoring-acceptance"
+          ? "risk-assessment.submit-scoring"
+          : "risk-identification.accept-groups";
+      const authorization = await operatorAuth(commandId, branch);
+      const result = await approval.submit({
+        projectId: PROJECT_ID,
         commandId,
         idempotencyKey: commandId,
-        projectId: PROJECT_ID,
         actorId: authorization.actorId,
         issuedAt: options.issuedAt,
-        authorization,
-        payload: {
-          reviewType,
-          targetRef: {
-            kind: options.targetKind ?? reviewType,
-            reference: {
-              entityId: options.targetEntityId,
-              versionId: options.targetVersionId ?? "1",
-            },
+        authorizationContextRef: authorization.authorizationContextRef,
+        approvalPoint,
+        targetRef: {
+          kind: options.targetKind ?? options.reviewType ?? "identification-group",
+          reference: {
+            entityId: options.targetEntityId,
+            versionId: options.targetVersionId ?? "1",
           },
-          validationSnapshotRef: {
-            kind: "validation-snapshot",
-            reference: { entityId: `validation-${suffix}`, versionId: "1" },
+        },
+        waitingRunRef: {
+          kind: "workflow-run",
+          reference: {
+            entityId: options.waitingRunEntityId,
+            versionId: options.waitingRunVersionId ?? "1",
           },
-          evidenceSnapshotRef: options.evidenceSnapshotRef ?? {
-            kind: "evidence-snapshot",
-            reference: { entityId: `evidence-${suffix}`, versionId: "1" },
-          },
-          waitingRunRef: {
-            kind: "workflow-run",
-            reference: {
-              entityId: options.waitingRunEntityId,
-              versionId: options.waitingRunVersionId ?? "1",
-            },
-          },
-          reviewPolicyRef: { entityId: "review-policy", versionId: "1" },
         },
       });
       if (result.kind !== "succeeded") {
-        throw new Error(`demo fixture review request ${suffix} failed: ${JSON.stringify(result)}`);
+        throw new Error(
+          `demo fixture approval submission ${suffix} failed: ${JSON.stringify(result)}`,
+        );
       }
-      return result.result.reviewTaskRef;
+      return result.value.submission.approvalSubmissionRef;
     };
 
     /**
      * 评分复核 UI 夹具（合成样本、待甲方复核）。上下文与候选按 C25 的评分工件媒体类型
-     * 写入真实 C04，再经原 C07 `requestReview` 登记任务；它们只覆盖页面读/改/退回路径，
+     * 写入真实 C04，再经审批写端口登记提交；它们只覆盖页面读/改/退回路径，
      * 不冒充真实 C08 清洗任务或其已接受评分集。
      */
     const createSyntheticScoringReview = async (suffix, { withEvidence }) => {
@@ -2774,7 +2775,7 @@ export const startBusinessBrowserServer = async ({
           ],
         }),
       );
-      const reviewTaskRef = await requestReviewTask(`synthetic-scoring-${suffix}`, {
+      const approvalSubmissionRef = await submitApproval(`synthetic-scoring-${suffix}`, {
         reviewType: "assessment-scoring",
         targetKind: "content-artifact",
         targetEntityId: candidateRef.reference.entityId,
@@ -2783,7 +2784,7 @@ export const startBusinessBrowserServer = async ({
         waitingRunEntityId: `workflow-run:${PROJECT_ID}:synthetic-scoring-${suffix}`,
         issuedAt: withEvidence ? "2030-06-01T10:00:00.000Z" : "2030-06-01T10:10:00.000Z",
       });
-      return { contextRef, candidateRef, reviewTaskRef };
+      return { contextRef, candidateRef, approvalSubmissionRef };
     };
 
     const scoringReview = {
@@ -2798,7 +2799,7 @@ export const startBusinessBrowserServer = async ({
     const waitingRunId = runIdFor("waiting");
     const waitingRunVersionId = runVersionFor("waiting");
     const waitingPendingGroupRef = groupRefFor(waitingRunId, "group-pending");
-    const pendingTaskRef = await requestReviewTask("pending", {
+    const pendingTaskRef = await submitApproval("pending", {
       targetEntityId: waitingPendingGroupRef.reference.entityId,
       targetVersionId: waitingPendingGroupRef.reference.versionId,
       waitingRunEntityId: waitingRunId,
@@ -2808,46 +2809,46 @@ export const startBusinessBrowserServer = async ({
     // 过期语义：同一目标实体先请求 v1（保持 pending），再从另一等待运行请求更晚的 v2 →
     // v1 不被取代但目标版本已过期（stale），v2 为可决定的现行版本。
     const staleTargetEntityId = `identification-group:${PROJECT_ID}:stale-target`;
-    const staleTaskRefV1 = await requestReviewTask("stale-v1", {
+    const staleTaskRefV1 = await submitApproval("stale-v1", {
       targetEntityId: staleTargetEntityId,
       targetVersionId: "1",
       waitingRunEntityId: runIdFor("stale-w1"),
       issuedAt: "2030-06-01T07:00:00.000Z",
     });
-    const freshTaskRefV2 = await requestReviewTask("stale-v2", {
+    const freshTaskRefV2 = await submitApproval("stale-v2", {
       targetEntityId: staleTargetEntityId,
       targetVersionId: "2",
       waitingRunEntityId: runIdFor("stale-w2"),
       issuedAt: "2030-06-01T07:10:00.000Z",
     });
-    const batchTaskRef1 = await requestReviewTask("batch-1", {
+    const batchTaskRef1 = await submitApproval("batch-1", {
       targetEntityId: `identification-group:${PROJECT_ID}:batch-target-1`,
       waitingRunEntityId: runIdFor("batch-w1"),
       issuedAt: "2030-06-01T07:20:00.000Z",
     });
-    const batchTaskRef2 = await requestReviewTask("batch-2", {
+    const batchTaskRef2 = await submitApproval("batch-2", {
       targetEntityId: `identification-group:${PROJECT_ID}:batch-target-2`,
       waitingRunEntityId: runIdFor("batch-w2"),
       issuedAt: "2030-06-01T07:30:00.000Z",
     });
     // viewer 降级证据专用：保持 pending，viewer 的决定提交必须失败闭合（无 decide 分支）。
-    const viewerTaskRef = await requestReviewTask("viewer-denied", {
+    const viewerTaskRef = await submitApproval("viewer-denied", {
       targetEntityId: `identification-group:${PROJECT_ID}:viewer-target`,
       waitingRunEntityId: runIdFor("viewer-w"),
       issuedAt: "2030-06-01T07:40:00.000Z",
     });
 
     /**
-     * CH-9 搜索／待办续页：两处都按默认页大小 20 分页，而默认种子只有一个待决复核任务集，
-     * 凑不满一页。这里经**原来的复核请求命令**登记 24 条同关键词的真实 pending 任务：
+     * CH-9 搜索／待办续页：两处都按默认页大小 20 分页，而默认种子只有一个待决审批提交集，
+     * 凑不满一页。这里用正式审批端口登记 24 条同关键词的待决提交：
      * 关键词 `ch9-page` 只出现在 target 标识里，因此搜索续页与待办续页读的是同一批登记行。
      */
-    const ch9PagedReviewTasks = [];
+    const ch9PagedApprovalSubmissions = [];
     if (searchDockAcceptance) {
       for (let index = 0; index < 24; index += 1) {
         const suffix = `ch9-page-${String(index).padStart(2, "0")}`;
-        ch9PagedReviewTasks.push(
-          await requestReviewTask(suffix, {
+        ch9PagedApprovalSubmissions.push(
+          await submitApproval(suffix, {
             targetEntityId: `identification-group:${PROJECT_ID}:ch9-page-${index}`,
             waitingRunEntityId: runIdFor(`ch9-${suffix}`),
             issuedAt: new Date(
@@ -3541,7 +3542,7 @@ export const startBusinessBrowserServer = async ({
       "demo-c33-register-completed",
     );
 
-    // 等待复核运行（I5 暂停，指向待决定复核任务）与可重试失败运行（I3 基础设施失败）。
+    // 等待审批运行（I5 暂停，指向待决定审批提交）与可重试失败运行（I3 基础设施失败）。
     const waitingWorkItemRef = kindRef(
       "identification-work-item",
       `identification-work-item:${waitingRunId}:PN-EXPAND-02`,
@@ -3553,7 +3554,7 @@ export const startBusinessBrowserServer = async ({
         pendingGroupRefs: [waitingPendingGroupRef],
         lastWaitingRef: {
           kind: "human-review",
-          reviewTaskRef: pendingTaskRef,
+          approvalSubmissionRef: pendingTaskRef,
           groupRef: waitingPendingGroupRef,
         },
       }),
@@ -4322,10 +4323,10 @@ export const startBusinessBrowserServer = async ({
     // 评估子图 A1 必须经 C19 `resolve` 解析出正式依据集合；解析不到就以
     // `UPSTREAM_WAITING` 收口，评估根本不会开始。因此本装配在开跑前走完真实发布链：
     //
-    //   C18 11 类配置 → C16 提交 → C07 决定 → C16 发布
-    //   C19 规则编制 → C08 任务 → 确定性候选 → C16 提交 → C07 → C16 发布
+    //   C18 11 类配置 → C16 提交 → 自带理由的发布确认
+    //   C19 规则编制 → C08 任务 → 确定性候选 → C16 提交 → 自带理由的发布确认
     //   C11 冻结评估准备快照
-    //   C19 组装适用规则集 → C16 提交 → C07 → C16 发布
+    //   C19 组装适用规则集 → C16 提交 → 自带理由的发布确认
     //   C19 resolve → 正式依据集合
     //
     // 每一步都是真实写入：没有 SQL 播种「已发布」行冒充命令执行。
@@ -4350,57 +4351,6 @@ export const startBusinessBrowserServer = async ({
       ).toISOString();
       releaseEffectiveCount += 1;
       const revisionKey = revisionRef.reference.entityId;
-      const reviewCommandId = `${revisionKey}:review`;
-      const reviewAuthorization = await operatorAuth(
-        reviewCommandId,
-        "knowledge-modeling.request-review",
-      );
-      const requested = await knowledgeGovernance.govern(
-        KnowledgeGovernanceCommandV1Schema.parse({
-          kind: "request-review",
-          commandId: reviewCommandId,
-          idempotencyKey: reviewCommandId,
-          projectId: PROJECT_ID,
-          actorId: reviewAuthorization.actorId,
-          issuedAt: NOW,
-          authorization: reviewAuthorization,
-          payload: {
-            revisionRef,
-            reviewPolicyRef: { entityId: "demo-policy-review", versionId: "1" },
-          },
-        }),
-      );
-      if (requested.kind !== "succeeded" || requested.result.kind !== "review-task") {
-        throw new Error(
-          `C16 request-review 失败 ${revisionKey}: ${JSON.stringify(requested).slice(0, 500)}`,
-        );
-      }
-      const reviewTaskRef = requested.result.reviewTaskRef;
-      const decisionCommandId = `${revisionKey}:decision`;
-      const decisionAuthorization = await operatorAuth(
-        decisionCommandId,
-        "review-audit.decide-review",
-      );
-      const decided = await reviewAudit.decideReview({
-        kind: "decide-review",
-        commandId: decisionCommandId,
-        idempotencyKey: decisionCommandId,
-        projectId: PROJECT_ID,
-        actorId: decisionAuthorization.actorId,
-        issuedAt: NOW,
-        authorization: decisionAuthorization,
-        payload: {
-          reviewTaskRef,
-          targetRef: reviewTaskRef.targetRef,
-          decision: { reviewType: "knowledge-revision", kind: "approve-publication" },
-          reasonCode: "demo-browser-approved",
-        },
-      });
-      if (decided.kind !== "succeeded") {
-        throw new Error(
-          `C07 decide-review 失败 ${revisionKey}: ${JSON.stringify(decided).slice(0, 500)}`,
-        );
-      }
       const publishCommandId = `${revisionKey}:publish`;
       const publishAuthorization = await operatorAuth(
         publishCommandId,
@@ -4417,8 +4367,8 @@ export const startBusinessBrowserServer = async ({
           authorization: publishAuthorization,
           payload: {
             revisionRef,
-            reviewDecisionRef: decided.result.reviewDecisionRef,
             effectiveFrom,
+            reason: "浏览器验收合成配置发布确认",
           },
         }),
       );
@@ -4430,7 +4380,7 @@ export const startBusinessBrowserServer = async ({
       return published.result.knowledgeReleaseRef;
     };
 
-    // C18：11 类配置逐类走同一条提交→审核→发布链。不存在独立配置发布入口。
+    // C18：11 类配置逐类走同一条提交→发布确认链。不存在独立配置发布入口。
     // `forecast-policy` 正文要带真实模型工件引用，故该类配置在工件登记后单独发布（见下）。
     const assessmentConfigurationDocuments = (forecastModelRef) => {
       const documents = makeDemoAssessmentConfigurationDocuments({
@@ -5794,7 +5744,7 @@ export const startBusinessBrowserServer = async ({
       inputSnapshots: assessmentEngine,
       basis: scoringRules,
       artifactStore,
-      // C29 只消费 C07 的复核请求与校准批准证明，不声明完整复核端口；治理只消费 C16
+      // C29 只消费 C07 的审批批准证明，不声明完整复核端口；治理只消费 C16
       // `submit-revision`，不触达发布、停用或回滚。三者都是本装配已有的真实适配器。
       agentResults: recommendationAgentTasks,
       reviews: reviewAudit,
@@ -7391,6 +7341,7 @@ export const startBusinessBrowserServer = async ({
             issuedAt: NOW,
             action: {
               kind: "confirm-and-publish",
+              reason: "已核对本次发布范围和条款",
               sessionId,
               expectedRevision: settled.session.revision,
               draftRef: settled.latestRevision.reference,
@@ -7730,10 +7681,10 @@ export const startBusinessBrowserServer = async ({
       setViewerMembershipStatus,
       /**
        * CH-9：搜索／待办验收额外登记的真实事实（仅在 searchDockAcceptance 启动时非空）。
-       * 复核任务与待确认命令都是原命令路径写下的行，不是界面夹具。
+       * 审批提交与待确认命令均由真实写端口登记。
        */
       searchDock: {
-        pagedReviewTasks: ch9PagedReviewTasks,
+        pagedApprovalSubmissions: ch9PagedApprovalSubmissions,
         commandTasks: ch9CommandTasks.map((item) => ({
           taskRef: item.taskRef,
           proposalRef: item.proposalRef,
@@ -7829,11 +7780,11 @@ export const startBusinessBrowserServer = async ({
           versionId: dataCleaningTaskRef.reference.versionId,
           taskType: dataCleaningTaskRef.taskType,
         },
-        /** 真实登记的识别分组复核任务（待决）。 */
-        reviewTask: {
+        /** 真实登记的识别验收审批提交（待决）。 */
+        approvalSubmission: {
           entityId: pendingTaskRef.reference.entityId,
           versionId: pendingTaskRef.reference.versionId,
-          reviewType: pendingTaskRef.reviewType,
+          approvalPoint: pendingTaskRef.approvalPoint,
         },
         /** 真实登记的 risk-overview 查询结果引用。 */
         reportQueryResultRef: {

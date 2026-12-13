@@ -9,6 +9,8 @@ import type { Kysely, Selectable, Transaction } from "kysely";
 import { sql, type RawBuilder } from "kysely";
 
 import {
+  ApprovalDecisionRefV1Schema,
+  ApprovalSubmissionRefV1Schema,
   HumanDecisionProofQueryV1Schema,
   type AuthorizationContextV2,
   type ResponseRecommendationRefV1,
@@ -31,7 +33,9 @@ import {
   type HumanDecisionFeedbackServicePortsV1,
   type HumanFeedbackSnapshotStoreV1,
   type HumanResponseDecisionStoreV1,
+  type ResponseRecommendationForCandidateReaderV1,
 } from "@riskflow/core/human-decision-feedback";
+import type { ApprovalDecisionWritePortV1 } from "@riskflow/core/review-audit";
 import {
   HumanFeedbackInputSnapshotRowV1Schema,
   HumanResponseDecisionV1Schema,
@@ -92,6 +96,8 @@ interface HumanResponseDecisionDbRow {
   route_decision_version_id: string | null;
   forecast_run_id: string | null;
   forecast_run_version_id: string | null;
+  approval_submission_ref: JsonColumn | null;
+  approval_decision_ref: JsonColumn | null;
   resumed_at: TimestampColumn | null;
   decision_payload: JsonColumn;
   content_digest: string;
@@ -204,6 +210,20 @@ const decisionFromRow = (
     if (row.forecast_run_id !== null || decision.forecastRunRef !== undefined) return undefined;
   }
   if (decision.resumedAt !== toIso(row.resumed_at)) return undefined;
+  const approvalSubmission = ApprovalSubmissionRefV1Schema.safeParse(row.approval_submission_ref);
+  const approvalDecision = ApprovalDecisionRefV1Schema.safeParse(row.approval_decision_ref);
+  if (
+    decision.approvalSubmissionRef?.reference.entityId !==
+      (approvalSubmission.success ? approvalSubmission.data.reference.entityId : undefined) ||
+    decision.approvalSubmissionRef?.reference.versionId !==
+      (approvalSubmission.success ? approvalSubmission.data.reference.versionId : undefined) ||
+    decision.approvalDecisionRef?.reference.entityId !==
+      (approvalDecision.success ? approvalDecision.data.reference.entityId : undefined) ||
+    decision.approvalDecisionRef?.reference.versionId !==
+      (approvalDecision.success ? approvalDecision.data.reference.versionId : undefined)
+  ) {
+    return undefined;
+  }
   return decision;
 };
 
@@ -258,6 +278,8 @@ const decisionColumns = (
   route_decision_version_id: decision.routeDecisionRef?.reference.versionId ?? null,
   forecast_run_id: decision.forecastRunRef?.reference.entityId ?? null,
   forecast_run_version_id: decision.forecastRunRef?.reference.versionId ?? null,
+  approval_submission_ref: jsonValue(decision.approvalSubmissionRef ?? null),
+  approval_decision_ref: jsonValue(decision.approvalDecisionRef ?? null),
   resumed_at: decision.resumedAt ?? null,
   decision_payload: jsonValue(decision),
   content_digest: decision.commandDigest,
@@ -306,6 +328,8 @@ export interface PostgresHumanDecisionFeedbackAdapterOptionsV1 {
   readonly authorizeDownstream: HumanDecisionFeedbackDownstreamAuthorizerV1;
   /** C30 公共写入口。 */
   readonly workflow: WorkflowPortV1;
+  readonly approval: ApprovalDecisionWritePortV1;
+  readonly recommendationForCandidate: ResponseRecommendationForCandidateReaderV1;
   readonly bindingProof: ResponseWorkflowBindingProofPortV1;
   readonly assessmentProof: ActualAssessmentProofPortV1;
   readonly runCompletionProof: HumanDecisionFeedbackServicePortsV1["runCompletionProof"];
@@ -357,6 +381,8 @@ export class PostgresHumanDecisionFeedbackAdapter
       ports: {
         access: options.access,
         authorizeDownstream: options.authorizeDownstream,
+        approval: options.approval,
+        recommendationForCandidate: options.recommendationForCandidate,
         decisions: this.#decisions,
         feedbackSnapshots: this.#snapshots,
         workflow: options.workflow,
@@ -732,6 +758,7 @@ export class PostgresHumanDecisionFeedbackAdapter
       readonly actorId: string;
       readonly issuedAt: string;
       readonly authorization: AuthorizationContextV2;
+      readonly unit?: AtomicCommandV1["unit"];
     },
     commandKind: string,
     payload: object,
@@ -745,6 +772,7 @@ export class PostgresHumanDecisionFeedbackAdapter
       actorRef: command.actorId,
       authorizationContextRef: command.authorization.authorizationContextRef,
       issuedAt: command.issuedAt,
+      ...(command.unit === undefined ? {} : { unit: command.unit }),
     };
   }
 

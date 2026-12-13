@@ -7,6 +7,7 @@ export * from "./source-ingestion.js";
 
 import {
   AuditInfoSchema,
+  SourceSegmentIdV1Schema,
   EvidenceReferenceSchema,
   IdentifierSchema,
   IsoDateTimeSchema,
@@ -14,6 +15,7 @@ import {
 } from "../common/index.js";
 import { ApplicabilityMetadataSchema } from "../records/index.js";
 import {
+  ApplicabilityMetadataDimensionSchema,
   DataCleaningDispositionV1Schema,
   DataCleaningRejectionClassV1Schema,
   PresetRoleV1Schema,
@@ -24,6 +26,7 @@ import {
   CleaningAvailabilityV1Schema,
   IdentificationPreparationSnapshotRefV1Schema,
   DiagnosticArtifactRefV1Schema,
+  EngineeringSpatialScopeNodeV1Schema,
   MonitoringBatchCatalogItemV1Schema,
   MonitoringBatchRefV1Schema,
   MonitoringSeriesCatalogItemV1Schema,
@@ -146,14 +149,7 @@ export const SpatialBusinessRevisionV1Schema = z.strictObject({
 });
 export type SpatialBusinessRevisionV1 = z.infer<typeof SpatialBusinessRevisionV1Schema>;
 
-/**
- * 资料段身份：段标识由来源、章节与段三段组成，公开投影与正式记录共用同一形状。
- */
-export const SourceSegmentIdV1Schema = z
-  .string()
-  .regex(/^[A-Za-z0-9_]+-[A-Za-z0-9_]+-[A-Za-z0-9_]+$/u)
-  .brand<"SourceSegmentIdV1">();
-export type SourceSegmentIdV1 = z.infer<typeof SourceSegmentIdV1Schema>;
+export { SourceSegmentIdV1Schema, type SourceSegmentIdV1 } from "../common/index.js";
 
 /** 监测样本版本引用：清洗排除项按样本精确定位时使用。 */
 export const MonitoringSampleVersionRefV1Schema = z.strictObject({
@@ -380,6 +376,10 @@ export const EngineeringWorkspaceReadSuccessV1Schema = z.discriminatedUnion("kin
     projectId: IdentifierSchema,
     project: ProjectBusinessRevisionV1Schema.nullable(),
     spatial: SpatialBusinessRevisionV1Schema.nullable(),
+    /** 工程上下文读面的空间区段树；`spatial` 只给出本次精确指向的空间修订。 */
+    spatialScopes: z.array(EngineeringSpatialScopeNodeV1Schema).max(256),
+    /** 适用性元数据缺失的维度；工程修订未登记时列出全部必含维度。 */
+    missingApplicabilityDimensions: z.array(ApplicabilityMetadataDimensionSchema).max(8),
   }),
   z.strictObject({
     kind: z.literal("ingestion"),

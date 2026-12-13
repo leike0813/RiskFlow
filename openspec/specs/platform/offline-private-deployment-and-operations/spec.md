@@ -436,7 +436,7 @@ provision MUST 支持以既有strict命令登记监测序列修订与可用性�
 
 ### Requirement: 功能报告必须对应同次正式终态与可见交互
 
-报告 MUST 由同次运行的正式只读终态、业务/审计/C04 引用与实际命令组成，覆盖资料和知识、真实检索与候选、复核、风险记录、评估/预警、处置人工决定、执行反馈及权限/重试。人工决定须经正式确认；submitted、awaiting-human、超时、缺引用或关键 skip 不能 PASS。可见外部 Chrome MUST 访问该 HTTPS 宿主完成登录、业务交互和追溯，headless harness 不替代可见验收。报告不得包含秘密、Cookie、资料正文或模型内部思考；合成样本标明待甲方复核。
+报告 MUST 由同次运行的正式只读终态、业务/审计/C04 引用与实际命令组成，覆盖资料和知识、真实检索与候选、审批点决定、风险记录、评估/预警、处置人工决定、执行反馈及权限/重试。人工决定须经正式确认；submitted、awaiting-human、超时、缺引用或关键 skip 不能 PASS。可见外部 Chrome MUST 访问该 HTTPS 宿主完成登录、业务交互和追溯，headless harness 不替代可见验收。报告不得包含秘密、Cookie、资料正文或模型内部思考；合成样本标明待甲方复核。
 
 #### Scenario: 同次业务与可见浏览器具有完整证据
 
@@ -460,11 +460,11 @@ provision MUST 支持以既有strict命令登记监测序列修订与可用性�
 
 ### Requirement: RGR-DP-01 生产评估入口使用当前工程的精确部署策略
 
-生产宿主 MUST 从当前工程的已有部署绑定向评估入口提供运行图和重试策略，不使用其它工程的绑定、测试宿主默认值或任意首次绑定。缺少当前工程绑定仍明确不可启动。独立的合成浏览器测试宿主与生产宿主 MUST 对同一输入提供相同的策略语义。（RA-S1～RA-S7）
+生产宿主 MUST 从当前工程的已有部署绑定向发起评估命令提供运行图和重试策略，不使用其它工程的绑定、测试宿主默认值或任意首次绑定；该策略 MUST 由服务端按当前工程的部署配置解析，客户端 MUST NOT 自选运行图版本或重试策略。缺少当前工程绑定仍明确不可启动。独立的合成浏览器测试宿主与生产宿主 MUST 对同一输入提供相同的策略语义。（RA-S1～RA-S7）
 
 #### Scenario: RGR-DP-S01 多工程策略不串用
 - **WHEN** 同一宿主服务两个具有不同运行图或重试策略的工程
-- **THEN** 各工程评估入口返回自身精确绑定，并可交给该工程既有 workflow.start-run 校验
+- **THEN** 各工程评估入口返回自身精确绑定，并可交给该工程既有 `risk-assessment.initial`／`reassessment`／`historical-backfill` 校验
 
 #### Scenario: RGR-DP-S02 缺配置不补造
 - **WHEN** 当前工程没有合格部署运行策略
@@ -622,7 +622,7 @@ provision MUST 支持以既有strict命令登记监测序列修订与可用性�
 
 ### Requirement: RAB-D03 基础实例可先正式准备治理发布
 
-部署配置 MUST 支持可选的 `governancePreparationBindings`，固定工程、目录及cleaning/knowledge-validation/scoring-rules策略精确版本。准备绑定 MUST 按工程唯一且与完整绑定互斥；默认未配置。准备阶段 MUST 复用原API/Worker角色、存储及C07/C16/C17/C18/C19校验和发布事务，沿已有提交、申请复核与批准发布HTTP产生真实基础配置引用。完整宿主的发布、检索数据集与模型检查 MUST 保持，不得用准备阶段冒称完整业务就绪。
+部署配置 MUST 支持可选的 `governancePreparationBindings`，固定工程、目录及cleaning/knowledge-validation/scoring-rules策略精确版本。准备绑定 MUST 按工程唯一且与完整绑定互斥；默认未配置。准备阶段 MUST 复用原API/Worker角色、存储及C07/C16/C17/C18/C19校验和发布事务，沿已有提交与自带人工确认的发布HTTP产生真实基础配置引用；独立复核任务申请 MUST NOT 再作为该链路的前置步骤。完整宿主的发布、检索数据集与模型检查 MUST 保持，不得用准备阶段冒称完整业务就绪。
 
 准备绑定 MAY 显式设置 `enableSourcePreparation=true`，默认false。开启时 MUST 核验原cleaning模型及能力、复用C15/C08有界清洗及原冻结/完成命令，先形成真实准备快照；Worker MUST 在分页前按绑定工程和任务类型限定领取。未配置、拒权、模型或预算失败不得伪造快照，其他推理任务不得因开启清洗获得受理。
 

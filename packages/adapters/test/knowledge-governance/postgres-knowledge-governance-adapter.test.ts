@@ -5,14 +5,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   AuthorizationContextV2Schema,
   KnowledgeGovernanceCommandV1Schema,
-  ReviewRequestV1Schema,
-  ReviewDecisionCommandV1Schema,
+  SystemKnowledgeGovernanceCommandV1Schema,
   type AuthorizationContextV2,
   type KnowledgeGovernanceCommandV1,
   type KnowledgeReleaseRefV1,
-  type ReviewDecisionRefV1,
-  type ReviewTaskRefV1,
-  type WorkflowRunRefV1,
 } from "@riskflow/contracts/ports";
 import {
   bootstrapInitialSystemAdministrator,
@@ -21,8 +17,6 @@ import {
 import {
   PostgresKnowledgeGovernanceAdapter,
   type DerivedKnowledgeReleaseInput,
-  type KnowledgeGovernanceReviewAuthorizationProviderV1,
-  type KnowledgeGovernanceReviewAuthorizationRequestV1,
 } from "../../src/knowledge-governance/index.js";
 import { getPostgresTransaction } from "../../src/postgres/transaction-unit.js";
 import { createPostgresRuntime } from "../../src/postgres/pool.js";
@@ -31,6 +25,7 @@ import * as governanceMigration from "../../src/postgres/migrations/knowledge-mo
 import * as assessmentConfigurationMigration from "../../src/postgres/migrations/knowledge-modeling/deliver-assessment-configuration-and-measure-governance/000012_assessment_configuration.js";
 import * as structuredScoringRulesMigration from "../../src/postgres/migrations/knowledge-modeling/deliver-structured-scoring-rules-and-applicable-rule-sets/000028_structured_scoring_rules.js";
 import * as derivedKnowledgeReleaseOriginMigration from "../../src/postgres/migrations/knowledge-modeling/reduce-defensive-design-overhead/000059_derived_knowledge_release_origin.js";
+import * as approvalMigration from "../../src/postgres/migrations/review-audit/reshape-command-and-read-surfaces/000077_approval_submissions_and_decisions.js";
 import { DomainEventV1Schema, type DomainEventV1 } from "@riskflow/contracts/events";
 import type { ArtifactStoreV1 } from "@riskflow/core/artifacts";
 import { sha256CanonicalJson, type TransactionContextV1 } from "@riskflow/core/persistence";
@@ -70,7 +65,6 @@ import type {
 import {
   GOVERNANCE_TEST_TIMESTAMP,
   governanceAuthorizationFor,
-  reviewAuthorizationFor,
   startKnowledgeGovernanceFixture,
   type KnowledgeGovernancePostgresFixture,
 } from "./fixture.js";
@@ -120,29 +114,6 @@ const submitFor = (
     },
   });
 
-const requestReviewFor = (
-  projectId: string,
-  authorization: AuthorizationContextV2,
-  revisionRef: Extract<
-    KnowledgeGovernanceCommandV1,
-    { kind: "request-review" }
-  >["payload"]["revisionRef"],
-  issuedAt = GOVERNANCE_TEST_TIMESTAMP,
-) =>
-  KnowledgeGovernanceCommandV1Schema.parse({
-    kind: "request-review",
-    commandId: nextId("request-review"),
-    idempotencyKey: nextId("request-review-key"),
-    projectId,
-    actorId: authorization.actorId,
-    issuedAt,
-    authorization,
-    payload: {
-      revisionRef,
-      reviewPolicyRef: { entityId: "review-policy", versionId: "1" },
-    },
-  });
-
 const publishFor = (
   projectId: string,
   authorization: AuthorizationContextV2,
@@ -150,12 +121,9 @@ const publishFor = (
     KnowledgeGovernanceCommandV1,
     { kind: "publish-approved-release" }
   >["payload"]["revisionRef"],
-  reviewDecisionRef: Extract<
-    KnowledgeGovernanceCommandV1,
-    { kind: "publish-approved-release" }
-  >["payload"]["reviewDecisionRef"],
   effectiveFrom = GOVERNANCE_TEST_TIMESTAMP,
   issuedAt = "2030-01-01T00:00:02.000Z",
+  reason = "synthetic publication confirmation",
 ) =>
   KnowledgeGovernanceCommandV1Schema.parse({
     kind: "publish-approved-release",
@@ -165,30 +133,7 @@ const publishFor = (
     actorId: authorization.actorId,
     issuedAt,
     authorization,
-    payload: { revisionRef, reviewDecisionRef, effectiveFrom },
-  });
-
-const decideApproval = (
-  projectId: string,
-  authorization: AuthorizationContextV2,
-  taskRef: ReviewTaskRefV1,
-  decisionKind: "approve-publication" | "reject" = "approve-publication",
-  issuedAt = "2030-01-01T00:00:01.000Z",
-) =>
-  ReviewDecisionCommandV1Schema.parse({
-    kind: "decide-review",
-    commandId: nextId("review-decision"),
-    idempotencyKey: nextId("review-decision-key"),
-    projectId,
-    actorId: authorization.actorId,
-    issuedAt,
-    authorization,
-    payload: {
-      reviewTaskRef: taskRef,
-      targetRef: taskRef.targetRef,
-      decision: { reviewType: "knowledge-revision", kind: decisionKind },
-      reasonCode: "reviewed",
-    },
+    payload: { revisionRef, effectiveFrom, reason },
   });
 
 describe.sequential("PostgreSQL knowledge-governance adapter", () => {
@@ -260,6 +205,7 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
     const migrator = createPostgresRuntime(isolated.postgres.migrator, "riskflow_migrator");
     try {
       // 逆依赖顺序：C19 关系事实外键绑定 C16 revision，必须先于 C16 迁移回退。
+      await approvalMigration.down(migrator.db);
       await derivedKnowledgeReleaseOriginMigration.down(migrator.db);
       await structuredScoringRulesMigration.down(migrator.db);
       await assessmentConfigurationMigration.down(migrator.db);
@@ -268,6 +214,7 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
       await assessmentConfigurationMigration.up(migrator.db);
       await structuredScoringRulesMigration.up(migrator.db);
       await derivedKnowledgeReleaseOriginMigration.up(migrator.db);
+      await approvalMigration.up(migrator.db);
       const restored = await isolated.postgres.adminPool.query<{ name: string | null }>(
         "SELECT to_regclass('business.assessment_config_revision_metadata') AS name",
       );
@@ -278,10 +225,9 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
     }
   }, 120_000);
 
-  it("submits idempotently and creates a real C07 review task", async () => {
+  it("submits idempotently without creating a review task", async () => {
     const projectId = "governance-submit-project";
     const authorization = governanceAuthorizationFor(projectId);
-    const reviewAuthorization = reviewAuthorizationFor(projectId);
     const command = submitFor(projectId, authorization, "first");
     const first = await fixture!.adapter.govern(command);
     expect(first).toMatchObject({ kind: "succeeded", result: { kind: "revision" } });
@@ -297,69 +243,151 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
       error: { code: "IDEMPOTENCY_CONFLICT" },
     });
 
-    const request = requestReviewFor(projectId, authorization, first.result.knowledgeRevisionRef);
-    const requested = await fixture!.adapter.govern(request);
-    expect(requested).toMatchObject({ kind: "succeeded", result: { kind: "review-task" } });
-    if (requested.kind !== "succeeded" || requested.result.kind !== "review-task") return;
-    expect(requested.result.reviewTaskRef.targetRef).toEqual(first.result.knowledgeRevisionRef);
-    const link = await fixture!.postgres.adminPool.query<{ review_attempt_id: string }>(
-      "SELECT review_attempt_id FROM business.knowledge_review_links WHERE project_id = $1 AND revision_id = $2",
-      [projectId, first.result.knowledgeRevisionRef.reference.entityId],
-    );
     const appPool = new Pool(fixture!.postgres.app);
     try {
       await expect(
         appPool.query(
-          'UPDATE business.knowledge_review_links SET review_task_ref = \'{"kind":"review-task"}\'::jsonb WHERE review_attempt_id = $1',
-          [link.rows[0]!.review_attempt_id],
+          "UPDATE business.knowledge_revisions SET actor_ref = actor_ref || '-tampered' WHERE revision_id = $1",
+          [first.result.knowledgeRevisionRef.reference.entityId],
         ),
       ).rejects.toBeDefined();
     } finally {
       await appPool.end();
     }
-    const decisions = await fixture!.reviewAudit.decideReview(
-      decideApproval(projectId, reviewAuthorization, requested.result.reviewTaskRef),
+    const reviewFacts = await fixture!.postgres.adminPool.query<{ tasks: string; links: string }>(
+      `SELECT
+         (SELECT count(*)::text FROM business.review_tasks WHERE project_id = $1) AS tasks,
+         (SELECT count(*)::text FROM business.knowledge_review_links WHERE project_id = $1) AS links`,
+      [projectId],
     );
-    expect(decisions.kind).toBe("succeeded");
+    expect(reviewFacts.rows[0]).toEqual({ tasks: "0", links: "0" });
   });
 
-  it("requires approval proof before publishing and resolves exact releases", async () => {
+  it("governs system definitions through the system administration boundary", async () => {
+    const adapter = new PostgresKnowledgeGovernanceAdapter({
+      db: fixture!.runtime.db,
+      transactionUnit: fixture!.transactionUnit,
+      access: fixture!.access,
+      now: () => new Date("2030-01-01T00:00:01.000Z"),
+      identificationKnowledgePolicy,
+      systemAdministration: {
+        authorizeSystemKnowledgeGovernance: async ({ sessionToken }) =>
+          sessionToken === "system-admin"
+            ? {
+                actorId: "system-admin-1",
+                authorizationContextRef: {
+                  kind: "authorization-context",
+                  reference: { entityId: "system-admin-auth", versionId: "1" },
+                },
+              }
+            : undefined,
+      },
+    });
+    const submission = SystemKnowledgeGovernanceCommandV1Schema.parse({
+      schemaVersion: "1",
+      commandId: nextId("system-submit"),
+      idempotencyKey: nextId("system-submit-key"),
+      issuedAt: GOVERNANCE_TEST_TIMESTAMP,
+      scope: "system",
+      action: {
+        kind: "submit-revision",
+        definitionType: "process-model",
+        candidateArtifactRef: artifactFor("system-process-model"),
+        evidenceReferences: [
+          {
+            locator: { sourceSegmentId: "segment-system-process-model" },
+            sourceVersion: { entityId: "source-system-process-model", versionId: "1" },
+          },
+        ],
+      },
+    });
+
+    expect(
+      await adapter.governSystem({ sessionToken: "ordinary-user", command: submission }),
+    ).toMatchObject({
+      kind: "failed",
+      error: { code: "AUTHORIZATION_DENIED" },
+    });
+    const result = await adapter.governSystem({
+      sessionToken: "system-admin",
+      command: submission,
+    });
+    expect(result).toMatchObject({ kind: "succeeded", result: { kind: "revision" } });
+    if (result.kind !== "succeeded" || result.result.kind !== "revision") return;
+
+    const persisted = await fixture!.postgres.adminPool.query<{
+      owner_kind: string;
+      project_id: string;
+      definition_type: string;
+    }>(
+      `SELECT d.owner_kind, d.project_id, d.definition_type
+         FROM business.knowledge_revisions r
+         JOIN business.knowledge_definitions d
+           ON d.definition_id = r.definition_id AND d.version_id = r.definition_version_id
+        WHERE r.revision_id = $1`,
+      [result.result.knowledgeRevisionRef.reference.entityId],
+    );
+    expect(persisted.rows).toEqual([
+      { owner_kind: "system", project_id: "riskflow-system", definition_type: "process-model" },
+    ]);
+    const publish = {
+      ...submission,
+      commandId: nextId("system-publish"),
+      idempotencyKey: nextId("system-publish-key"),
+      action: {
+        kind: "publish-approved-release" as const,
+        revisionRef: result.result.knowledgeRevisionRef,
+        effectiveFrom: GOVERNANCE_TEST_TIMESTAMP,
+        reason: "人工确认本次系统发布",
+      },
+    };
+    expect(
+      await adapter.governSystem({ sessionToken: "ordinary-user", command: publish }),
+    ).toMatchObject({
+      kind: "failed",
+      error: { code: "AUTHORIZATION_DENIED" },
+    });
+    expect(
+      await adapter.governSystem({ sessionToken: "system-admin", command: publish }),
+    ).toMatchObject({
+      kind: "succeeded",
+      result: { kind: "release" },
+    });
+  });
+
+  it("publishes with command confirmation and records the confirmation actor", async () => {
     const projectId = "governance-publish-project";
     const authorization = governanceAuthorizationFor(projectId);
-    const reviewAuthorization = reviewAuthorizationFor(projectId);
     const submitted = await fixture!.adapter.govern(submitFor(projectId, authorization, "publish"));
     expect(submitted.kind).toBe("succeeded");
     if (submitted.kind !== "succeeded" || submitted.result.kind !== "revision") return;
-    const requested = await fixture!.adapter.govern(
-      requestReviewFor(projectId, authorization, submitted.result.knowledgeRevisionRef),
+    const published = await fixture!.adapter.govern(
+      publishFor(projectId, authorization, submitted.result.knowledgeRevisionRef),
     );
-    expect(requested.kind).toBe("succeeded");
-    if (requested.kind !== "succeeded" || requested.result.kind !== "review-task") return;
-    const reviewTaskRef = requested.result.reviewTaskRef;
-    const rejected = await fixture!.reviewAudit.decideReview(
-      decideApproval(projectId, reviewAuthorization, reviewTaskRef, "reject"),
+    expect(published).toMatchObject({ kind: "succeeded", result: { kind: "release" } });
+    if (published.kind !== "succeeded" || published.result.kind !== "release") return;
+    const row = await fixture!.postgres.adminPool.query<{
+      actor_ref: string;
+      review_task_ref: unknown;
+      review_decision_ref: unknown;
+    }>(
+      "SELECT actor_ref, review_task_ref, review_decision_ref FROM business.knowledge_releases WHERE release_id = $1",
+      [published.result.knowledgeReleaseRef.reference.entityId],
     );
-    expect(rejected.kind).toBe("succeeded");
-    if (rejected.kind !== "succeeded") return;
-    const rejectedPublish = await fixture!.adapter.govern(
-      publishFor(
-        projectId,
-        authorization,
-        submitted.result.knowledgeRevisionRef,
-        rejected.result.reviewDecisionRef,
-      ),
-    );
-    expect(rejectedPublish).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
+    expect(row.rows[0]).toEqual({
+      actor_ref: authorization.actorId,
+      review_task_ref: null,
+      review_decision_ref: null,
+    });
   });
 
-  it("confirms a project-rule-set through a real C07 proof in the caller transaction", async () => {
+  it("confirms a project-rule-set once in the caller transaction", async () => {
     const projectId = nextId("project-rule-publication");
     const actorId = "project-rule-manager";
     const issuedAt = GOVERNANCE_TEST_TIMESTAMP;
     const recordedAt = "2030-01-01T00:00:02.000Z";
-    // 合成候选/校验引用只驱动 C16/C07；本用例不声称验证了 C04 工件正文。
+    // 合成候选/校验引用只驱动 C16 发布；本用例不声称验证了 C04 工件正文。
     const candidateArtifactRef = artifactFor("synthetic-project-rule-set");
-    const validationRef = artifactFor("synthetic-project-rule-validation");
     const submissionAuthorization = governanceAuthorizationFor(projectId, actorId);
     const publicationAuthorization = AuthorizationContextV2Schema.parse({
       ...submissionAuthorization,
@@ -367,28 +395,6 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
         kind: "authorization-context",
         reference: { entityId: `${projectId}-publish`, versionId: "1" },
       },
-    });
-    const reviewAuthorization = reviewAuthorizationFor(projectId, actorId);
-    const requestAuthorization = AuthorizationContextV2Schema.parse({
-      ...reviewAuthorization,
-      authorizationContextRef: {
-        kind: "authorization-context",
-        reference: { entityId: `${projectId}-request`, versionId: "1" },
-      },
-      grantedActions: ["submit-rule-and-knowledge-revision"],
-    });
-    const decisionAuthorization = AuthorizationContextV2Schema.parse({
-      ...reviewAuthorization,
-      authorizationContextRef: {
-        kind: "authorization-context",
-        reference: { entityId: `${projectId}-decision`, versionId: "1" },
-      },
-      grantedActions: [
-        "accept-identification-results",
-        "accept-or-revise-scoring",
-        "adopt-and-close-response",
-        "approve-calibration",
-      ],
     });
     const submitCommand = KnowledgeGovernanceCommandV1Schema.parse({
       kind: "submit-revision",
@@ -549,26 +555,12 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
     const execute = () =>
       fixture!.transactionUnit.execute(outerCommand, async (context) => {
         const appended = await fixture!.adapter.appendConfirmedProjectRevision(context, {
+          reason: "核对所选范围和条款后发布",
           submitCommand,
           publicationAuthorization,
-          requestAuthorization,
-          decisionAuthorization,
-          workflowRunRef: identity.runRef as WorkflowRunRefV1,
-          validationRef,
           auditEntryId,
           outerCommand,
         });
-        const proof = await fixture!.reviewAudit.readProjectRuleApprovalInTransaction(context, {
-          projectId,
-          revisionRef: appended.revisionRef,
-          reviewDecisionRef: appended.reviewDecisionRef,
-        });
-        expect(proof).toMatchObject({
-          kind: "approved",
-          revisionRef: appended.revisionRef,
-          reviewDecisionRef: appended.reviewDecisionRef,
-        });
-        expect(proof.reviewTaskRef.waitingRunRef).toEqual(identity.runRef);
         return {
           resultRef: appended.releaseRef,
           audit: {
@@ -654,82 +646,32 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
     expect(committed).toMatchObject({
       definitions: 1,
       revisions: 1,
-      tasks: 1,
-      decisions: 1,
-      links: 1,
+      tasks: 0,
+      decisions: 0,
+      links: 0,
       releases: 1,
       receipts: 1,
       audits: 1,
     });
-    expect(committed.events).toBeGreaterThan(0);
     const replayed = await execute();
     expect(replayed).toEqual({ ...result, replayed: true });
     expect(await counts()).toEqual(committed);
-    const tasks = await fixture!.postgres.adminPool.query<{
-      review_task_ref: { waitingRunRef?: WorkflowRunRefV1 };
-      waiting_run_ref: WorkflowRunRefV1;
-      requested_by: string;
-      status: string;
-    }>(
-      "SELECT review_task_ref, waiting_run_ref, requested_by, status FROM business.review_tasks WHERE project_id = $1",
-      [projectId],
-    );
-    expect(tasks.rows).toHaveLength(1);
-    expect(tasks.rows[0]).toMatchObject({
-      waiting_run_ref: identity.runRef,
-      requested_by: actorId,
-      status: "decided",
-    });
-    expect(tasks.rows[0]!.review_task_ref.waitingRunRef).toEqual(identity.runRef);
-    const decisions = await fixture!.postgres.adminPool.query<{
-      decision: { kind: string; reviewType: string };
-      actor_ref: string;
-    }>("SELECT decision, actor_ref FROM business.review_decisions WHERE project_id = $1", [
-      projectId,
-    ]);
-    expect(decisions.rows).toEqual([
-      {
-        decision: { reviewType: "knowledge-revision", kind: "approve-publication" },
-        actor_ref: actorId,
-      },
-    ]);
     const release = await fixture!.postgres.adminPool.query<{
       review_task_ref: unknown;
       review_decision_ref: unknown;
+      confirmation_reason: string;
     }>(
-      "SELECT review_task_ref, review_decision_ref FROM business.knowledge_releases WHERE project_id = $1",
+      "SELECT review_task_ref, review_decision_ref, confirmation_reason FROM business.knowledge_releases WHERE project_id = $1",
       [projectId],
     );
     expect(release.rows).toHaveLength(1);
-    expect(release.rows[0]!.review_task_ref).toEqual(tasks.rows[0]!.review_task_ref);
-    expect(release.rows[0]!.review_decision_ref).toEqual(
-      (
-        await fixture!.postgres.adminPool.query<{ review_decision_ref: unknown }>(
-          "SELECT review_decision_ref FROM business.review_decisions WHERE project_id = $1",
-          [projectId],
-        )
-      ).rows[0]!.review_decision_ref,
-    );
-    const links = await fixture!.postgres.adminPool.query<{
-      command_id: string;
-      audit_entry_id: string;
-      waiting_run_ref: WorkflowRunRefV1;
-    }>(
-      "SELECT command_id, audit_entry_id, waiting_run_ref FROM business.knowledge_review_links WHERE project_id = $1",
-      [projectId],
-    );
-    expect(links.rows).toEqual([
-      {
-        command_id: outerCommand.commandId,
-        audit_entry_id: auditEntryId,
-        waiting_run_ref: identity.runRef,
-      },
-    ]);
+    expect(release.rows[0]!.review_task_ref).toBeNull();
+    expect(release.rows[0]!.review_decision_ref).toBeNull();
+    expect(release.rows[0]!.confirmation_reason).toBe("核对所选范围和条款后发布");
     const events = await fixture!.postgres.adminPool.query<{ event_json: DomainEventV1 }>(
       "SELECT event_json FROM outbox.events WHERE producer_command_id = $1",
       [outerCommand.commandId],
     );
-    expect(events.rows.length).toBeGreaterThan(0);
     for (const { event_json: event } of events.rows) {
       expect(event).toMatchObject({
         projectId,
@@ -746,116 +688,43 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
     }
   }, 30_000);
 
-  it("rejects approval proofs with a wrong project, target, or superseded task", async () => {
+  it("rejects publication with a wrong project or target", async () => {
     const projectId = "governance-proof-boundaries";
     const authorization = governanceAuthorizationFor(projectId);
-    const reviewAuthorization = reviewAuthorizationFor(projectId);
     const submitted = await fixture!.adapter.govern(
       submitFor(projectId, authorization, "proof-boundary"),
     );
     expect(submitted.kind).toBe("succeeded");
     if (submitted.kind !== "succeeded" || submitted.result.kind !== "revision") return;
-    const requested = await fixture!.adapter.govern(
-      requestReviewFor(projectId, authorization, submitted.result.knowledgeRevisionRef),
-    );
-    expect(requested.kind).toBe("succeeded");
-    if (requested.kind !== "succeeded" || requested.result.kind !== "review-task") return;
-    const decision = await fixture!.reviewAudit.decideReview(
-      decideApproval(projectId, reviewAuthorization, requested.result.reviewTaskRef),
-    );
-    expect(decision.kind).toBe("succeeded");
-    if (decision.kind !== "succeeded") return;
 
     const wrongProject = await fixture!.adapter.govern(
       publishFor(
         "governance-proof-other-project",
         governanceAuthorizationFor("governance-proof-other-project"),
         submitted.result.knowledgeRevisionRef,
-        decision.result.reviewDecisionRef,
       ),
     );
-    expect(wrongProject).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
+    expect(wrongProject).toMatchObject({ kind: "failed" });
 
     const wrongTarget = await fixture!.adapter.govern(
-      publishFor(
-        projectId,
-        authorization,
-        {
-          kind: "knowledge-revision",
-          reference: { entityId: "revision-not-approved", versionId: "1" },
-        },
-        decision.result.reviewDecisionRef,
-      ),
-    );
-    expect(wrongTarget).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
-
-    const replacement = await fixture!.reviewAudit.requestReview(
-      ReviewRequestV1Schema.parse({
-        kind: "request-review",
-        commandId: nextId("supersede-review"),
-        idempotencyKey: nextId("supersede-review-key"),
-        projectId,
-        actorId: reviewAuthorization.actorId,
-        issuedAt: "2030-01-01T00:00:02.000Z",
-        authorization: reviewAuthorization,
-        payload: {
-          reviewType: "knowledge-revision",
-          targetRef: {
-            kind: "knowledge-revision",
-            reference: {
-              entityId: submitted.result.knowledgeRevisionRef.reference.entityId,
-              versionId: "2",
-            },
-          },
-          validationSnapshotRef: {
-            kind: "validation-snapshot",
-            reference: { entityId: "supersede-validation", versionId: "1" },
-          },
-          evidenceSnapshotRef: {
-            kind: "evidence-snapshot",
-            reference: { entityId: "supersede-evidence", versionId: "1" },
-          },
-          waitingRunRef: requested.result.reviewTaskRef.waitingRunRef,
-          reviewPolicyRef: { entityId: "review-policy", versionId: "1" },
-        },
+      publishFor(projectId, authorization, {
+        kind: "knowledge-revision",
+        reference: { entityId: "revision-not-approved", versionId: "1" },
       }),
     );
-    expect(replacement).toMatchObject({ kind: "succeeded" });
-    const superseded = await fixture!.adapter.govern(
-      publishFor(projectId, authorization, submitted.result.knowledgeRevisionRef, {
-        kind: "review-decision",
-        reference: { entityId: "superseded-decision", versionId: "1" },
-      }),
-    );
-    expect(superseded).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
+    expect(wrongTarget).toMatchObject({ kind: "failed", error: { code: "ENTITY_NOT_FOUND" } });
   });
 
   it("uses the C06 verified invocation kind for human-only governance commands", async () => {
     const projectId = "governance-authoritative-access";
     const authorization = governanceAuthorizationFor(projectId);
-    const reviewAuthorization = reviewAuthorizationFor(projectId);
     const submitted = await fixture!.adapter.govern(
       submitFor(projectId, authorization, "authoritative-access"),
     );
     expect(submitted.kind).toBe("succeeded");
     if (submitted.kind !== "succeeded" || submitted.result.kind !== "revision") return;
-    const requested = await fixture!.adapter.govern(
-      requestReviewFor(projectId, authorization, submitted.result.knowledgeRevisionRef),
-    );
-    expect(requested.kind).toBe("succeeded");
-    if (requested.kind !== "succeeded" || requested.result.kind !== "review-task") return;
-    const decision = await fixture!.reviewAudit.decideReview(
-      decideApproval(projectId, reviewAuthorization, requested.result.reviewTaskRef),
-    );
-    expect(decision.kind).toBe("succeeded");
-    if (decision.kind !== "succeeded") return;
     const published = await fixture!.adapter.govern(
-      publishFor(
-        projectId,
-        authorization,
-        submitted.result.knowledgeRevisionRef,
-        decision.result.reviewDecisionRef,
-      ),
+      publishFor(projectId, authorization, submitted.result.knowledgeRevisionRef),
     );
     expect(published).toMatchObject({ kind: "succeeded", result: { kind: "release" } });
     if (published.kind !== "succeeded" || published.result.kind !== "release") return;
@@ -890,7 +759,6 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
           projectId,
           authorization,
           submitted.result.knowledgeRevisionRef,
-          decision.result.reviewDecisionRef,
           "2030-01-01T00:00:10.000Z",
         ),
       ),
@@ -921,8 +789,8 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
       authorization,
       payload: {
         historicalReleaseRef: published.result.knowledgeReleaseRef,
-        reviewDecisionRef: decision.result.reviewDecisionRef,
         reasonCode: "agent-attempt",
+        reason: "agent retry",
       },
     });
     expect(await fixture!.adapter.govern(rollback)).toMatchObject({
@@ -975,21 +843,6 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
         db: fixture!.runtime.db,
         transactionUnit: fixture!.transactionUnit,
         access: actualAccess,
-        reviewAudit: fixture!.reviewAudit,
-        // 真实 C06：provider 按 C16 派生的 invocationId/branch 现场签发复核上下文。
-        reviewAuthorizationProvider: {
-          authorize: async (input) => {
-            const decision = await actualAccess.authorize({
-              invocation: { kind: "human-session", sessionToken: session.sessionToken },
-              invocationId: input.invocationId,
-              projectId: input.projectId,
-              branch: input.branch,
-              requestedSpatialScopeRefs: [],
-              requestedSourceVersionRefs: [],
-            });
-            return decision.context;
-          },
-        },
         now: () => new Date("2030-01-01T00:00:01.000Z"),
       });
       const agentTaskRefFor = (suffix: string) => ({
@@ -1071,15 +924,10 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
         const result =
           suffix === "publish"
             ? await adapter.govern(
-                publishFor(
-                  projectId,
-                  forgedHuman,
-                  {
-                    kind: "knowledge-revision",
-                    reference: { entityId: "unknown", versionId: "1" },
-                  },
-                  { kind: "review-decision", reference: { entityId: "unknown", versionId: "1" } },
-                ),
+                publishFor(projectId, forgedHuman, {
+                  kind: "knowledge-revision",
+                  reference: { entityId: "unknown", versionId: "1" },
+                }),
               )
             : suffix === "deactivate"
               ? await adapter.govern(
@@ -1114,11 +962,8 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
                         kind: "knowledge-release",
                         reference: { entityId: "unknown", versionId: "1" },
                       },
-                      reviewDecisionRef: {
-                        kind: "review-decision",
-                        reference: { entityId: "unknown", versionId: "1" },
-                      },
                       reasonCode: "agent-attempt",
+                      reason: "agent retry",
                     },
                   }),
                 );
@@ -1190,27 +1035,11 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
   it("publishes, deactivates, and keeps historical references resolvable by time", async () => {
     const projectId = "governance-resolve-project";
     const authorization = governanceAuthorizationFor(projectId);
-    const reviewAuthorization = reviewAuthorizationFor(projectId);
     const submitted = await fixture!.adapter.govern(submitFor(projectId, authorization, "resolve"));
     expect(submitted.kind).toBe("succeeded");
     if (submitted.kind !== "succeeded" || submitted.result.kind !== "revision") return;
-    const requested = await fixture!.adapter.govern(
-      requestReviewFor(projectId, authorization, submitted.result.knowledgeRevisionRef),
-    );
-    if (requested.kind !== "succeeded" || requested.result.kind !== "review-task") return;
-    const taskRef = requested.result.reviewTaskRef;
-    const decision = await fixture!.reviewAudit.decideReview(
-      decideApproval(projectId, reviewAuthorization, taskRef),
-    );
-    expect(decision.kind).toBe("succeeded");
-    if (decision.kind !== "succeeded") return;
     const published = await fixture!.adapter.govern(
-      publishFor(
-        projectId,
-        authorization,
-        submitted.result.knowledgeRevisionRef,
-        decision.result.reviewDecisionRef,
-      ),
+      publishFor(projectId, authorization, submitted.result.knowledgeRevisionRef),
     );
     expect(published).toMatchObject({ kind: "succeeded", result: { kind: "release" } });
     if (published.kind !== "succeeded" || published.result.kind !== "release") return;
@@ -1254,8 +1083,8 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
       authorization,
       payload: {
         historicalReleaseRef: published.result.knowledgeReleaseRef,
-        reviewDecisionRef: decision.result.reviewDecisionRef,
         reasonCode: "restore-stable-version",
+        reason: "restore stable version after deactivation",
       },
     });
     const restored = await fixture!.adapter.govern(rollback);
@@ -1276,14 +1105,11 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
   it("runs the C17 release policy inside the publish and rollback transactions", async () => {
     const projectId = "governance-c17-transaction-policy";
     const authorization = governanceAuthorizationFor(projectId);
-    const reviewAuthorization = reviewAuthorizationFor(projectId);
     const adapter = new PostgresKnowledgeGovernanceAdapter({
       db: fixture!.runtime.db,
       transactionUnit: fixture!.transactionUnit,
       access: fixture!.access,
-      reviewAudit: fixture!.reviewAudit,
       now: () => new Date(GOVERNANCE_TEST_TIMESTAMP),
-      reviewAuthorizationProvider: fixture!.reviewAuthorizationProvider(),
       identificationKnowledgePolicy,
     });
     const submitted = await adapter.govern(
@@ -1294,24 +1120,9 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
     if (submitted.kind !== "succeeded" || submitted.result.kind !== "revision") {
       throw new Error(`policy submit failed: ${JSON.stringify(submitted)}`);
     }
-    const requested = await adapter.govern(
-      requestReviewFor(projectId, authorization, submitted.result.knowledgeRevisionRef),
-    );
-    if (requested.kind !== "succeeded" || requested.result.kind !== "review-task") {
-      throw new Error(`policy review request failed: ${JSON.stringify(requested)}`);
-    }
-    const decision = await fixture!.reviewAudit.decideReview(
-      decideApproval(projectId, reviewAuthorization, requested.result.reviewTaskRef),
-    );
-    if (decision.kind !== "succeeded") throw new Error("review decision failed");
     const callsBefore = identificationAppendCalls.length;
     const published = await adapter.govern(
-      publishFor(
-        projectId,
-        authorization,
-        submitted.result.knowledgeRevisionRef,
-        decision.result.reviewDecisionRef,
-      ),
+      publishFor(projectId, authorization, submitted.result.knowledgeRevisionRef),
     );
     if (published.kind !== "succeeded" || published.result.kind !== "release") {
       throw new Error(`policy publish failed: ${JSON.stringify(published)}`);
@@ -1345,8 +1156,8 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
       authorization,
       payload: {
         historicalReleaseRef: published.result.knowledgeReleaseRef,
-        reviewDecisionRef: decision.result.reviewDecisionRef,
         reasonCode: "restore",
+        reason: "restore after policy verification",
       },
     });
     const restored = await adapter.govern(rollback);
@@ -1361,15 +1172,12 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
   it("closes a C17 publish without the identification policy and rolls it back", async () => {
     const projectId = "governance-c17-policy-missing";
     const authorization = governanceAuthorizationFor(projectId);
-    const reviewAuthorization = reviewAuthorizationFor(projectId);
     // 未注入识别知识策略的 C16 实例：发布路径必须对 C17 类型关闭失败。
     const withoutPolicy = new PostgresKnowledgeGovernanceAdapter({
       db: fixture!.runtime.db,
       transactionUnit: fixture!.transactionUnit,
       access: fixture!.access,
-      reviewAudit: fixture!.reviewAudit,
       now: () => new Date(GOVERNANCE_TEST_TIMESTAMP),
-      reviewAuthorizationProvider: fixture!.reviewAuthorizationProvider(),
     });
     const submitted = await withoutPolicy.govern(
       submitFor(projectId, authorization, "missing-policy", undefined, {
@@ -1379,23 +1187,8 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
     if (submitted.kind !== "succeeded" || submitted.result.kind !== "revision") {
       throw new Error(`submit failed: ${JSON.stringify(submitted)}`);
     }
-    const requested = await withoutPolicy.govern(
-      requestReviewFor(projectId, authorization, submitted.result.knowledgeRevisionRef),
-    );
-    if (requested.kind !== "succeeded" || requested.result.kind !== "review-task") {
-      throw new Error(`review request failed: ${JSON.stringify(requested)}`);
-    }
-    const decision = await fixture!.reviewAudit.decideReview(
-      decideApproval(projectId, reviewAuthorization, requested.result.reviewTaskRef),
-    );
-    if (decision.kind !== "succeeded") throw new Error("review decision failed");
     const published = await withoutPolicy.govern(
-      publishFor(
-        projectId,
-        authorization,
-        submitted.result.knowledgeRevisionRef,
-        decision.result.reviewDecisionRef,
-      ),
+      publishFor(projectId, authorization, submitted.result.knowledgeRevisionRef),
     );
     expect(published).toMatchObject({
       kind: "failed",
@@ -1427,14 +1220,11 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
   it("rolls the whole publish back when the C17 policy rejects inside the transaction", async () => {
     const projectId = "governance-c17-policy-failure";
     const authorization = governanceAuthorizationFor(projectId);
-    const reviewAuthorization = reviewAuthorizationFor(projectId);
     const failing = new PostgresKnowledgeGovernanceAdapter({
       db: fixture!.runtime.db,
       transactionUnit: fixture!.transactionUnit,
       access: fixture!.access,
-      reviewAudit: fixture!.reviewAudit,
       now: () => new Date(GOVERNANCE_TEST_TIMESTAMP),
-      reviewAuthorizationProvider: fixture!.reviewAuthorizationProvider(),
       identificationKnowledgePolicy: {
         appendRelease: async () => {
           throw new KnowledgeLifecycleError({
@@ -1453,23 +1243,8 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
     if (submitted.kind !== "succeeded" || submitted.result.kind !== "revision") {
       throw new Error(`submit failed: ${JSON.stringify(submitted)}`);
     }
-    const requested = await failing.govern(
-      requestReviewFor(projectId, authorization, submitted.result.knowledgeRevisionRef),
-    );
-    if (requested.kind !== "succeeded" || requested.result.kind !== "review-task") {
-      throw new Error(`review request failed: ${JSON.stringify(requested)}`);
-    }
-    const decision = await fixture!.reviewAudit.decideReview(
-      decideApproval(projectId, reviewAuthorization, requested.result.reviewTaskRef),
-    );
-    if (decision.kind !== "succeeded") throw new Error("review decision failed");
     const published = await failing.govern(
-      publishFor(
-        projectId,
-        authorization,
-        submitted.result.knowledgeRevisionRef,
-        decision.result.reviewDecisionRef,
-      ),
+      publishFor(projectId, authorization, submitted.result.knowledgeRevisionRef),
     );
     expect(published).toMatchObject({
       kind: "failed",
@@ -1513,9 +1288,7 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
       db: fixture!.runtime.db,
       transactionUnit: fixture!.transactionUnit,
       access,
-      reviewAudit: fixture!.reviewAudit,
       now: () => new Date(GOVERNANCE_TEST_TIMESTAMP),
-      reviewAuthorizationProvider: fixture!.reviewAuthorizationProvider(),
     });
 
     const resolveFor = (requiredDefinitionTypes: readonly string[]) =>
@@ -1552,178 +1325,41 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
     ]);
   });
 
-  it("derives the exact structured authorization DTOs for review requests and approval proofs", async () => {
+  it("publishes with the command's own human confirmation", async () => {
     const projectId = "governance-structured-authorization";
     const authorization = governanceAuthorizationFor(projectId);
-    const reviewAuthorization = reviewAuthorizationFor(projectId);
-    const requests: KnowledgeGovernanceReviewAuthorizationRequestV1[] = [];
-    const baseProvider = fixture!.reviewAuthorizationProvider();
-    const adapter = new PostgresKnowledgeGovernanceAdapter({
-      db: fixture!.runtime.db,
-      transactionUnit: fixture!.transactionUnit,
-      access: fixture!.access,
-      reviewAudit: fixture!.reviewAudit,
-      now: () => new Date(GOVERNANCE_TEST_TIMESTAMP),
-      identificationKnowledgePolicy,
-      reviewAuthorizationProvider: {
-        authorize: async (input) => {
-          requests.push(input);
-          return await baseProvider.authorize(input);
-        },
-      },
-    });
-    const submitted = await adapter.govern(submitFor(projectId, authorization, "structured"));
+    const submitted = await fixture!.adapter.govern(
+      submitFor(projectId, authorization, "structured"),
+    );
     if (submitted.kind !== "succeeded" || submitted.result.kind !== "revision") {
       throw new Error(`submit failed: ${JSON.stringify(submitted)}`);
     }
-    const requested = await adapter.govern(
-      requestReviewFor(projectId, authorization, submitted.result.knowledgeRevisionRef),
-    );
-    if (requested.kind !== "succeeded" || requested.result.kind !== "review-task") {
-      throw new Error(`review request failed: ${JSON.stringify(requested)}`);
-    }
-    const reviewRequest = requests[0];
-    expect(reviewRequest).toMatchObject({
-      task: "request-review",
-      projectId,
-      actorId: authorization.actorId,
-      branch: "review-audit.request-review",
-      requestedAt: GOVERNANCE_TEST_TIMESTAMP,
-      revisionRef: submitted.result.knowledgeRevisionRef,
-    });
-    // C16 派生精确调用身份：invocationId 必须与评审尝试 id 唯一对应。
-    if (reviewRequest?.task !== "request-review") throw new Error("review DTO is missing");
-    expect(reviewRequest.invocationId).toBe(`${reviewRequest.reviewAttemptId}:review`);
-    const decision = await fixture!.reviewAudit.decideReview(
-      decideApproval(projectId, reviewAuthorization, requested.result.reviewTaskRef),
-    );
-    if (decision.kind !== "succeeded") throw new Error("review decision failed");
     const publishCommand = publishFor(
       projectId,
       authorization,
       submitted.result.knowledgeRevisionRef,
-      decision.result.reviewDecisionRef,
     );
-    expect(await adapter.govern(publishCommand)).toMatchObject({
+    expect(await fixture!.adapter.govern(publishCommand)).toMatchObject({
       kind: "succeeded",
       result: { kind: "release" },
     });
-    expect(requests[1]).toMatchObject({
-      task: "verify-knowledge-revision-approval",
-      projectId,
-      actorId: authorization.actorId,
-      invocationId: `${publishCommand.commandId}:approval`,
-      branch: "review-audit.verify-knowledge-revision-approval",
-      revisionRef: submitted.result.knowledgeRevisionRef,
-      reviewDecisionRef: decision.result.reviewDecisionRef,
-    });
-  }, 240_000);
-
-  it("closes the failure before C07 when the structured authorization binding differs", async () => {
-    const baseProvider = fixture!.reviewAuthorizationProvider();
-    const mutatedProvider = (
-      change: (context: AuthorizationContextV2) => AuthorizationContextV2,
-    ): KnowledgeGovernanceReviewAuthorizationProviderV1 => ({
-      authorize: async (input) => change(await baseProvider.authorize(input)),
-    });
-    const runDenied = async (
-      name: string,
-      provider: KnowledgeGovernanceReviewAuthorizationProviderV1 | undefined,
-    ) => {
-      const projectId = `governance-structured-denied-${name}`;
-      const authorization = governanceAuthorizationFor(projectId);
-      const adapter = new PostgresKnowledgeGovernanceAdapter({
-        db: fixture!.runtime.db,
-        transactionUnit: fixture!.transactionUnit,
-        access: fixture!.access,
-        reviewAudit: fixture!.reviewAudit,
-        now: () => new Date(GOVERNANCE_TEST_TIMESTAMP),
-        ...(provider === undefined ? {} : { reviewAuthorizationProvider: provider }),
-      });
-      const submitted = await adapter.govern(submitFor(projectId, authorization, name));
-      if (submitted.kind !== "succeeded" || submitted.result.kind !== "revision") {
-        throw new Error(`${name}: submit failed: ${JSON.stringify(submitted)}`);
-      }
-      const requestReview = vi.spyOn(fixture!.reviewAudit, "requestReview");
-      const requested = await adapter.govern(
-        requestReviewFor(projectId, authorization, submitted.result.knowledgeRevisionRef),
-      );
-      expect(requested, name).toMatchObject({
-        kind: "failed",
-        error: { code: "AUTHORIZATION_DENIED" },
-      });
-      // C07 读取前关闭失败：评审端口零调用、评审绑定零行。
-      expect(requestReview, name).not.toHaveBeenCalled();
-      requestReview.mockRestore();
-      const links = await fixture!.postgres.adminPool.query<{ reviews: string }>(
-        `SELECT count(*)::text AS reviews FROM business.knowledge_review_links
-          WHERE project_id = $1 AND review_task_ref IS NOT NULL`,
-        [projectId],
-      );
-      expect(links.rows[0]?.reviews, name).toBe("0");
-    };
-    await runDenied("missing-provider", undefined);
-    await runDenied(
-      "wrong-project",
-      mutatedProvider((context) => ({
-        ...context,
-        projectId: "governance-structured-denied-elsewhere",
-      })),
+    const reviewFacts = await fixture!.postgres.adminPool.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM business.review_tasks WHERE project_id = $1`,
+      [projectId],
     );
-    await runDenied(
-      "wrong-actor",
-      mutatedProvider((context) => ({
-        ...context,
-        actorId: "governance-structured-denied-other-actor",
-      })),
-    );
-    await runDenied(
-      "wrong-capability",
-      mutatedProvider((context) => ({
-        ...context,
-        grantedActions: ["read-audit-and-trace"],
-      })),
-    );
-    await runDenied(
-      "extra-action",
-      mutatedProvider((context) => ({
-        ...context,
-        grantedActions: [...context.grantedActions, "read-audit-and-trace"],
-      })),
-    );
-    // C16 亲自复验 invocation：provider 返回绑定到另一调用身份的上下文必须关闭失败。
-    await runDenied("wrong-invocation", {
-      authorize: async (input) =>
-        await baseProvider.authorize({ ...input, invocationId: `${input.invocationId}:other` }),
-    });
+    expect(reviewFacts.rows[0]?.count).toBe("0");
   }, 240_000);
 
   it("keeps post-deactivation evolution on the latest historical release", async () => {
     const projectId = "governance-post-deactivation";
     const authorization = governanceAuthorizationFor(projectId);
-    const reviewAuthorization = reviewAuthorizationFor(projectId);
     const submitted = await fixture!.adapter.govern(
       submitFor(projectId, authorization, "post-deactivation"),
     );
     expect(submitted.kind).toBe("succeeded");
     if (submitted.kind !== "succeeded" || submitted.result.kind !== "revision") return;
-    const requested = await fixture!.adapter.govern(
-      requestReviewFor(projectId, authorization, submitted.result.knowledgeRevisionRef),
-    );
-    expect(requested.kind).toBe("succeeded");
-    if (requested.kind !== "succeeded" || requested.result.kind !== "review-task") return;
-    const decision = await fixture!.reviewAudit.decideReview(
-      decideApproval(projectId, reviewAuthorization, requested.result.reviewTaskRef),
-    );
-    expect(decision.kind).toBe("succeeded");
-    if (decision.kind !== "succeeded") return;
     const published = await fixture!.adapter.govern(
-      publishFor(
-        projectId,
-        authorization,
-        submitted.result.knowledgeRevisionRef,
-        decision.result.reviewDecisionRef,
-      ),
+      publishFor(projectId, authorization, submitted.result.knowledgeRevisionRef),
     );
     expect(published).toMatchObject({ kind: "succeeded", result: { kind: "release" } });
     if (published.kind !== "succeeded" || published.result.kind !== "release") return;
@@ -1781,36 +1417,15 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
     );
     expect(revisions).toHaveLength(2);
 
-    const reviewDecisions: ReviewDecisionRefV1[] = [];
-    for (const revisionRef of revisions) {
-      const review = await fixture!.adapter.govern(
-        requestReviewFor(projectId, authorization, revisionRef, "2030-01-01T00:00:06.000Z"),
-      );
-      expect(review).toMatchObject({ kind: "succeeded", result: { kind: "review-task" } });
-      if (review.kind !== "succeeded" || review.result.kind !== "review-task") return;
-      const approved = await fixture!.reviewAudit.decideReview(
-        decideApproval(
-          projectId,
-          reviewAuthorization,
-          review.result.reviewTaskRef,
-          "approve-publication",
-          "2030-01-01T00:00:07.000Z",
-        ),
-      );
-      expect(approved).toMatchObject({ kind: "succeeded" });
-      if (approved.kind !== "succeeded") return;
-      reviewDecisions.push(approved.result.reviewDecisionRef);
-    }
-
     // 停用期间的并发发布：只有一条命令创建新发布，另一条按陈旧基线拒绝。
     const publishCommands = revisions.map((revisionRef, index) =>
       publishFor(
         projectId,
         authorization,
         revisionRef,
-        reviewDecisions[index]!,
         "2030-01-01T00:00:08.000Z",
         "2030-01-01T00:00:08.000Z",
+        `concurrent confirmation ${index}`,
       ),
     );
     const attempts = await Promise.all(
@@ -1837,7 +1452,6 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
       projectId,
       authorization,
       winner.revisionRef,
-      reviewDecisions[winner.index]!,
       "2030-01-01T00:00:09.000Z",
       "2030-01-01T00:00:09.000Z",
     );
@@ -2023,7 +1637,6 @@ describe.sequential("PostgreSQL knowledge-governance adapter with a C18 content 
   it("runs C18 content verification inside the C16 revision transaction", async () => {
     const projectId = "governance-c18-seam-submit";
     const authorization = governanceAuthorizationFor(projectId);
-    const reviewAuthorization = reviewAuthorizationFor(projectId);
     const definitionType = "risk-matrix";
     const artifactRef = artifactFor("c18-seam");
     const submitted = await fixture!.adapter.govern(
@@ -2065,25 +1678,8 @@ describe.sequential("PostgreSQL knowledge-governance adapter with a C18 content 
     expect(revisionRow.rows[0]?.audit_entry_id).toBe(appendInput.auditEntryId);
     expect(revisionRow.rows[0]?.definition_type).toBe(definitionType);
 
-    const requested = await fixture!.adapter.govern(
-      requestReviewFor(projectId, authorization, submitted.result.knowledgeRevisionRef),
-    );
-    expect(requested).toMatchObject({ kind: "succeeded", result: { kind: "review-task" } });
-    expect(stub!.assertRevisionMetadata).toHaveBeenCalledTimes(1);
-    if (requested.kind !== "succeeded" || requested.result.kind !== "review-task") return;
-
-    const decision = await fixture!.reviewAudit.decideReview(
-      decideApproval(projectId, reviewAuthorization, requested.result.reviewTaskRef),
-    );
-    expect(decision.kind).toBe("succeeded");
-    if (decision.kind !== "succeeded") return;
     const published = await fixture!.adapter.govern(
-      publishFor(
-        projectId,
-        authorization,
-        submitted.result.knowledgeRevisionRef,
-        decision.result.reviewDecisionRef,
-      ),
+      publishFor(projectId, authorization, submitted.result.knowledgeRevisionRef),
     );
     expect(published).toMatchObject({ kind: "succeeded", result: { kind: "release" } });
     expect(stub!.appendRelease).toHaveBeenCalledTimes(1);
@@ -2185,7 +1781,6 @@ describe.sequential(
     it("C19 发布门禁先于 release insert：发布真实顺序跨 submit、review、publish 接缝", async () => {
       const projectId = "governance-c19-seam-submit";
       const authorization = governanceAuthorizationFor(projectId);
-      const reviewAuthorization = reviewAuthorizationFor(projectId);
       const definitionType = "structured-scoring-rule";
       const artifactRef = artifactFor("c19-seam");
       const submitted = await fixture!.adapter.govern(
@@ -2229,22 +1824,6 @@ describe.sequential(
       );
       expect(revisionRow.rows[0]?.definition_type).toBe(definitionType);
 
-      const requested = await fixture!.adapter.govern(
-        requestReviewFor(projectId, authorization, submitted.result.knowledgeRevisionRef),
-      );
-      expect(requested).toMatchObject({ kind: "succeeded", result: { kind: "review-task" } });
-      expect(stub!.assertRevisionMetadata).toHaveBeenCalledTimes(1);
-      expect(stub!.assertRevisionMetadata.mock.calls[0]![0]).toMatchObject({
-        projectId,
-        revisionRef: submitted.result.knowledgeRevisionRef,
-      });
-      if (requested.kind !== "succeeded" || requested.result.kind !== "review-task") return;
-
-      const decision = await fixture!.reviewAudit.decideReview(
-        decideApproval(projectId, reviewAuthorization, requested.result.reviewTaskRef),
-      );
-      expect(decision.kind).toBe("succeeded");
-      if (decision.kind !== "succeeded") return;
       stub!.appendRelease.mockImplementationOnce(async (context, input) => {
         const releaseInTransaction = await getPostgresTransaction(context)
           .selectFrom("business.knowledge_releases")
@@ -2276,12 +1855,7 @@ describe.sequential(
         return [];
       });
       const published = await fixture!.adapter.govern(
-        publishFor(
-          projectId,
-          authorization,
-          submitted.result.knowledgeRevisionRef,
-          decision.result.reviewDecisionRef,
-        ),
+        publishFor(projectId, authorization, submitted.result.knowledgeRevisionRef),
       );
       expect(published).toMatchObject({ kind: "succeeded", result: { kind: "release" } });
       expect(stub!.appendRelease).toHaveBeenCalledTimes(1);
@@ -2358,7 +1932,6 @@ describe.sequential(
 describe.sequential("C16 派生知识发布来源与 000059 迁移约束", () => {
   const projectId = "governance-derived-origin";
   const authorization = governanceAuthorizationFor(projectId);
-  const reviewAuthorization = reviewAuthorizationFor(projectId);
   const retrievalContextRef = {
     kind: "identification-preparation-snapshot" as const,
     reference: { entityId: "preparation-identification-1", versionId: "1" },
@@ -2539,22 +2112,8 @@ describe.sequential("C16 派生知识发布来源与 000059 迁移约束", () =>
     );
     if (submitted.kind !== "succeeded" || submitted.result.kind !== "revision")
       throw new Error("derived parent submit failed");
-    const requested = await fixture.adapter.govern(
-      requestReviewFor(projectId, authorization, submitted.result.knowledgeRevisionRef),
-    );
-    if (requested.kind !== "succeeded" || requested.result.kind !== "review-task")
-      throw new Error("derived parent review request failed");
-    const decision = await fixture.reviewAudit.decideReview(
-      decideApproval(projectId, reviewAuthorization, requested.result.reviewTaskRef),
-    );
-    if (decision.kind !== "succeeded") throw new Error("derived parent approval failed");
     const published = await fixture.adapter.govern(
-      publishFor(
-        projectId,
-        authorization,
-        submitted.result.knowledgeRevisionRef,
-        decision.result.reviewDecisionRef,
-      ),
+      publishFor(projectId, authorization, submitted.result.knowledgeRevisionRef),
     );
     if (published.kind !== "succeeded" || published.result.kind !== "release")
       throw new Error("derived parent publish failed");
@@ -2577,8 +2136,8 @@ describe.sequential("C16 派生知识发布来源与 000059 迁移约束", () =>
     const humanRow = await releaseRowFor(humanReleaseRef.reference.entityId);
     expect(humanRow.publication_origin).toBeNull();
     expect(humanRow.derivation_scope_key).toBeNull();
-    expect(humanRow.review_task_ref).not.toBeNull();
-    expect(humanRow.review_decision_ref).not.toBeNull();
+    expect(humanRow.review_task_ref).toBeNull();
+    expect(humanRow.review_decision_ref).toBeNull();
 
     const derived = await fixture!.adapter.publishDerivedRelease(
       derivedInput("retrieval-evidence-base", "retrieval"),

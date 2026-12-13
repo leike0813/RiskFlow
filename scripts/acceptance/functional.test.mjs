@@ -737,7 +737,7 @@ const agentTaskWaitingDetail = (task = agentTaskRef("data-cleaning"), proposalTa
   };
 };
 const workflowRef = workflowRunRef;
-const runReadResult = ({ status = "completed", waitingRef, reviewTaskRefs = [] } = {}) => ({
+const runReadResult = ({ status = "completed", waitingRef, approvalSubmissionRefs = [] } = {}) => ({
   kind: "run-read",
   runRef: workflowRunRef,
   stage: "I1",
@@ -746,7 +746,7 @@ const runReadResult = ({ status = "completed", waitingRef, reviewTaskRefs = [] }
   workItemCoverage: [],
   mergeGroups: [],
   agentTaskRefs: [],
-  reviewTaskRefs,
+  approvalSubmissionRefs,
   resultCounts: {
     plannedWorkItemCount: 0,
     completedWorkItemCount: 0,
@@ -798,7 +798,7 @@ const httpFixture = ({
         "set-cookie": "__Host-riskflow_session=fixture-secret; Path=/",
       });
     }
-    if (target.pathname.endsWith("/commands/workflow.start-run")) {
+    if (target.pathname.endsWith("/commands/risk-assessment.initial")) {
       if (hangStart) {
         return await new Promise((_, reject) => {
           init.signal.addEventListener(
@@ -881,14 +881,15 @@ const integrationInputs = (
     {
       stepId: "start-run",
       type: "http",
-      operationId: operationIdFor("command", "workflow.start-run"),
+      operationId: operationIdFor("command", "risk-assessment.initial"),
+      unit: {
+        businessSpatialScopeRef: ref("spatial-scope", "scope-1"),
+        engineeringProcessRef: ref("engineering-process", "process-1"),
+      },
       payload: {
-        entryMode: "identify-and-assess",
-        graphVersion: { entityId: "graph-1", versionId: "1" },
-        retryPolicyRef: { entityId: "retry-1", versionId: "1" },
-        projectRevisionRef: { $binding: "projectRevisionRef" },
-        spatialScopeRefs: [{ $binding: "spatialScopeRef" }],
-        sourceVersionRefs: [{ $binding: "sourceVersionRef" }],
+        preparationSnapshotRef: ref("assessment-preparation-snapshot", "preparation-1"),
+        changedInputRefs: [ref("source-version", "source-1")],
+        reason: "applicability-metadata",
       },
       requestedSpatialScopeRefs: [{ $binding: "spatialScopeRef" }],
       requestedSourceVersionRefs: [{ $binding: "sourceVersionRef" }],
@@ -1151,22 +1152,21 @@ describe("功能验收真实 runner 行为", () => {
     expect(persisted).not.toContain("fixture-secret");
   });
 
-  it("真实复核 typed 等待归为人工，并保留复核任务引用", async () => {
+  it("审批等待归为人工，并保留提交引用", async () => {
     const root = tempDir();
     const { configPath } = runReadAcceptanceInputs(root);
-    const reviewTaskRef = {
-      kind: "review-task",
+    const approvalSubmissionRef = {
+      kind: "approval-submission",
       reference: { entityId: "review-1", versionId: "1" },
-      waitingRunRef: workflowRunRef,
-      reviewType: "identification-group",
+      approvalPoint: "identification-acceptance",
       targetRef: ref("identification-group", "group-1"),
     };
     const fixture = httpFixture({
       runReadResponses: [
         {
           status: "waiting",
-          waitingRef: { kind: "review", reviewTaskRef },
-          reviewTaskRefs: [reviewTaskRef],
+          waitingRef: { kind: "approval", approvalSubmissionRef },
+          approvalSubmissionRefs: [approvalSubmissionRef],
         },
       ],
     });
@@ -1181,8 +1181,8 @@ describe("功能验收真实 runner 行为", () => {
     expect(result.state.observations[0]).toMatchObject({
       status: "awaiting-human",
       reason: "FORMAL_RESULT_WAITING_FOR_HUMAN",
-      waitingKind: "review",
-      waitingReference: reviewTaskRef,
+      waitingKind: "approval",
+      waitingReference: approvalSubmissionRef,
     });
   });
 

@@ -57,6 +57,14 @@ export const useEngineering = (): EngineeringContextValue => {
   return value;
 };
 
+export function useCurrentUnit() {
+  const { context, selector } = useEngineering();
+  const { spatialScopeRef, engineeringProcessRef } = context;
+  return selector.projectId === context.projectId && spatialScopeRef && engineeringProcessRef
+    ? { businessSpatialScopeRef: spatialScopeRef, engineeringProcessRef }
+    : undefined;
+}
+
 /**
  * 外壳 chrome 用的可空读取：外壳还渲染在没有工程门禁的场景（如 SSR 结构测试），
  * 那里没有 Provider。页面仍用会抛错的 `useEngineering`，免得缺门禁被静默当成空工程。

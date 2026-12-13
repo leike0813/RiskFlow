@@ -17,7 +17,6 @@ import {
   RuleFactReviewTargetV1Schema,
   RuleRuntimeFactSourceV1Schema,
 } from "@riskflow/contracts/project-rules";
-import { ReviewTaskRefV1Schema } from "@riskflow/contracts/ports";
 import { readReportPreview } from "../src/api/agentAuditOperations.js";
 
 import {
@@ -40,6 +39,10 @@ import {
   readRuleCompilation,
   sendRuleCompilation,
 } from "../src/api/projectRules.js";
+import {
+  prepareSystemKnowledgeGovernanceCommand,
+  sendSystemKnowledgeGovernanceCommand,
+} from "../src/api/systemKnowledgeGovernance.js";
 
 import type { ContractReferenceV1 } from "@riskflow/contracts/ports";
 import { isRouteUnavailableResponse } from "../src/api/openapi.js";
@@ -70,6 +73,39 @@ it.each(["STALE_VERSION", "IDEMPOTENCY_CONFLICT"])(
     });
   },
 );
+
+it("系统知识治理命令经系统级入口提交并校验对应结果", async () => {
+  const releaseRef = {
+    kind: "knowledge-release",
+    reference: { entityId: "release-1", versionId: "v1" },
+  };
+  const command = prepareSystemKnowledgeGovernanceCommand({
+    kind: "deactivate-release",
+    releaseRef,
+    reasonCode: "superseded",
+  });
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        kind: "succeeded",
+        result: { kind: "release", knowledgeReleaseRef: releaseRef },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ),
+  );
+  try {
+    const result = await sendSystemKnowledgeGovernanceCommand(command);
+    expect(result).toMatchObject({ kind: "succeeded", result: { kind: "release" } });
+    const [url, init] = fetcher.mock.calls[0]!;
+    expect(String(url)).toContain("/api/v1/operations/knowledge/commands");
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      scope: "system",
+      action: { kind: "deactivate-release", releaseRef },
+    });
+  } finally {
+    fetcher.mockRestore();
+  }
+});
 
 it("独立页面在同一时刻生成不同命令身份，冻结请求仍保留原身份", async () => {
   const clock = vi.spyOn(Date, "now").mockReturnValue(1794800000000);
@@ -426,17 +462,9 @@ describe("rule fact review client", () => {
   });
 
   it("prepares offline and retries the same revision command", async () => {
-    const reviewTaskRef = ReviewTaskRefV1Schema.parse({
-      kind: "review-task",
-      reference: { entityId: "review-1", versionId: "v1" },
-      waitingRunRef: { kind: "workflow-run", reference: { entityId: "run-1", versionId: "v1" } },
-      reviewType: "rule-facts",
-      targetRef: artifact("target"),
-    });
     const fetcher = vi.spyOn(globalThis, "fetch");
     const prepared = prepareRuleFactRevision({
       projectId: "project-1",
-      reviewTaskRef,
       candidateRef: artifact("candidate"),
       replacements: [
         {
@@ -494,14 +522,25 @@ describe("rule fact review client", () => {
 });
 
 describe("assessment preparation submission", () => {
-  it.each(["assess", "reassess"] as const)(
+  it.each(["initial", "reassessment"] as const)(
     "freezes declared fields before %s and retries original envelopes",
     async (mode) => {
       const ref = (kind: string) => ({ kind, reference: { entityId: kind, versionId: "1" } });
       const input = {
         commandId: `declared-${mode}`,
-        graphVersion: ref("graph").reference,
-        retryPolicyRef: ref("retry").reference,
+        unit: {
+          businessSpatialScopeRef: {
+            kind: "spatial-scope",
+            reference: ref("spatial-scope").reference,
+          },
+          engineeringProcessRef: {
+            kind: "engineering-process",
+            reference: ref("process").reference,
+          },
+        } as const,
+        entryMode: mode,
+        reason: "applicability-metadata" as const,
+        changedInputRefs: [ref("applicability-metadata-snapshot") as ContractReferenceV1],
         riskInput: ref("standardized-risk-record"),
         spatialScopeRef: ref("spatial-scope"),
         projectRevisionRef: ref("project-revision"),
@@ -520,10 +559,10 @@ describe("assessment preparation submission", () => {
             ],
           },
         ],
-        ...(mode === "reassess"
+        ...(mode === "reassessment"
           ? {
               previousAssessmentRecordRef: ref("risk-assessment-record"),
-              reason: "monitoring-snapshot" as const,
+              reason: "applicability-metadata" as const,
               changedInputRefs: [ref("monitoring-snapshot") as ContractReferenceV1],
             }
           : {}),
@@ -556,12 +595,17 @@ describe("assessment preparation submission", () => {
         await sendStartAssessment(prepared);
         await sendStartAssessment(prepared);
         expect(calls[0]?.url).toContain("engineering-data.assessment-preparation");
-        expect(calls[1]?.url).toContain("workflow.start-run");
+        expect(calls[1]?.url).toContain(`risk-assessment.${mode}`);
+        for (const call of calls)
+          expect(JSON.parse(call.body)).toMatchObject({
+            unit: input.unit,
+            requestedSpatialScopeRefs: [],
+          });
         expect(JSON.parse(calls[0]!.body).payload).toMatchObject({
           sourceFieldFacts: input.sourceFieldFacts,
-          entryMode: mode,
+          entryMode: mode === "initial" ? "assess" : "reassess",
         });
-        expect(JSON.parse(calls[1]!.body).payload.assessmentPreparationSnapshotRef).toEqual(
+        expect(JSON.parse(calls[1]!.body).payload.preparationSnapshotRef).toEqual(
           ref("assessment-preparation-snapshot"),
         );
         expect(calls[0]?.body).toBe(calls[2]?.body);
@@ -1018,6 +1062,8 @@ describe("C37 闭合 system operation", () => {
             projectId: "project-1",
             project: null,
             spatial: null,
+            spatialScopes: [],
+            missingApplicabilityDimensions: ["施工工法数据", "地层条件数据", "工程阶段数据"],
           },
         }),
         { status: 200, headers: { "content-type": "application/json" } },
@@ -1097,7 +1143,7 @@ describe("identification run review-group read", () => {
             workItemCoverage: [],
             mergeGroups: [],
             agentTaskRefs: [],
-            reviewTaskRefs: [],
+            approvalSubmissionRefs: [],
             resultCounts: {
               plannedWorkItemCount: 1,
               completedWorkItemCount: 1,
@@ -1536,11 +1582,32 @@ describe("评分复核窄读与修订命令", () => {
     }
   });
 
+  const scoringSubmission = {
+    unit: {
+      businessSpatialScopeRef: {
+        kind: "spatial-scope",
+        reference: { entityId: "business-section", versionId: "v1" },
+      },
+      engineeringProcessRef: {
+        kind: "engineering-process",
+        reference: { entityId: "process", versionId: "v1" },
+      },
+    },
+    projectId: "project-1",
+    approvalSubmissionRef: {
+      kind: "approval-submission",
+      reference: { entityId: "submit-1", versionId: "v1" },
+      approvalPoint: "scoring-acceptance",
+      targetRef: {
+        kind: "content-artifact",
+        reference: { entityId: "candidate-1", versionId: "v1" },
+      },
+    },
+  } as const;
+
   it("修订命令走评分所有者分支，载荷不带 kind 包装且每次编辑取新身份", () => {
     const input = {
-      projectId: "project-1",
-      contextRef: { entityId: "context-1", versionId: "v1" },
-      candidateRef: { entityId: "candidate-1", versionId: "v1" },
+      detail: scoringSubmission,
       items: [
         {
           indicatorId: "IND-1",
@@ -1556,19 +1623,18 @@ describe("评分复核窄读与修订命令", () => {
     const second = prepareScoringRevision(input);
     expect(first.branch).toBe("risk-assessment.revise-scoring");
     expect(first.envelope.payload).not.toHaveProperty("kind");
-    expect(first.envelope.payload.contextRef).toEqual({
-      kind: "content-artifact",
-      reference: { entityId: "context-1", versionId: "v1" },
+    expect(first.envelope.payload).toMatchObject({
+      approvalSubmissionRef: scoringSubmission.approvalSubmissionRef,
+      targetRef: scoringSubmission.approvalSubmissionRef.targetRef,
+      reason: "改判依据",
     });
     expect(first.envelope.idempotencyKey).toBe(first.envelope.commandId);
     expect(first.envelope.commandId).not.toBe(second.envelope.commandId);
   });
 
-  it("修订成功取回新候选引用，服务端失败按其错误码收口", async () => {
+  it("改判成功取回决定引用，服务端失败按其错误码收口", async () => {
     const prepared = prepareScoringRevision({
-      projectId: "project-1",
-      contextRef: { entityId: "context-1", versionId: "v1" },
-      candidateRef: { entityId: "candidate-1", versionId: "v1" },
+      detail: scoringSubmission,
       items: [
         {
           indicatorId: "IND-1",
@@ -1587,9 +1653,9 @@ describe("评分复核窄读与修订命令", () => {
         JSON.stringify({
           kind: "succeeded",
           result: {
-            kind: "revised",
-            candidateRef: {
-              kind: "content-artifact",
+            kind: "decided",
+            approvalDecisionRef: {
+              kind: "approval-decision",
               reference: { entityId: "candidate-2", versionId: "v2" },
             },
           },
@@ -1599,7 +1665,8 @@ describe("评分复核窄读与修订命令", () => {
     });
     try {
       await expect(sendScoringRevision(prepared)).resolves.toEqual({
-        candidateRef: { entityId: "candidate-2", versionId: "v2" },
+        kind: "approval-decision",
+        reference: { entityId: "candidate-2", versionId: "v2" },
       });
     } finally {
       fetcher.mockRestore();

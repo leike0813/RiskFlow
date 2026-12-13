@@ -215,7 +215,7 @@ const initialStateOf = (run: AssessmentGraphRunContextV1): AssessmentGraphStateV
     warningRecordRefs: [],
     warningResponseTaskRefs: [],
     agentTaskRefs: [],
-    reviewTaskRefs: [],
+    approvalSubmissionRefs: [],
   });
 };
 

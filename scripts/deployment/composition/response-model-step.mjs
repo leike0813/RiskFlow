@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { defaultWorkflowPromptV1 } from "../../../apps/worker/dist/index.js";
-import { MODULE_BRANCH_ACTION_V1 } from "../../../packages/contracts/dist/ports/index.js";
+import { requiredActionsForBranchV1 } from "../../../packages/contracts/dist/ports/index.js";
 
 import {
   AgentCandidateVersionV1Schema,
@@ -114,7 +114,8 @@ export const createDeploymentResponseModelStepV1 = ({
       requestedSpatialScopeRefs: task.envelope.authorization.spatialScopeRefs,
       requestedSourceVersionRefs: sourceVersionRefs,
     });
-    return (await verify(task, authorization, [...MODULE_BRANCH_ACTION_V1[branch]])).authorization;
+    return (await verify(task, authorization, [...requiredActionsForBranchV1(branch)]))
+      .authorization;
   };
 
   const assertBinding = (task, definition) => {

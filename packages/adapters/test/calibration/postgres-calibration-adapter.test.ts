@@ -15,6 +15,7 @@ import { makeArtifactError } from "@riskflow/core/artifacts";
 
 import * as calibrationMigration from "../../src/postgres/migrations/warning-response/deliver-calibration-suggestion-and-governance-loop/000047_calibration_suggestion_governance.js";
 import * as calibrationLineageMigration from "../../src/postgres/migrations/warning-response/deliver-calibration-suggestion-and-governance-loop/000048_calibration_suggestion_lineage.js";
+import * as approvalMigration from "../../src/postgres/migrations/review-audit/reshape-command-and-read-surfaces/000077_approval_submissions_and_decisions.js";
 import { createPostgresRuntime } from "../../src/postgres/pool.js";
 import {
   C29_CANDIDATE_PURPOSE,
@@ -40,7 +41,7 @@ interface SuggestionRowV1 {
   readonly candidate_digest: string;
   readonly command_id: string;
   readonly frozen_input_artifact_id: string;
-  readonly review_task_id: string;
+  readonly approval_submission_id: string;
 }
 
 interface DeviationRecordRowV1 {
@@ -48,7 +49,7 @@ interface DeviationRecordRowV1 {
   readonly version_id: string;
   readonly version_number: number;
   readonly review_status: string;
-  readonly review_decision_ref: unknown;
+  readonly approval_decision_ref: unknown;
   readonly record_payload: {
     readonly calibrationRecommendation: string;
     readonly reviewStatus: string;
@@ -71,8 +72,8 @@ interface LineageReservationRowV1 {
   readonly predecessor_suggestion_version_id: string;
   readonly successor_suggestion_id: string;
   readonly successor_suggestion_version_id: string;
-  readonly review_decision_id: string;
-  readonly review_decision_version_id: string;
+  readonly approval_decision_id: string;
+  readonly approval_decision_version_id: string;
 }
 
 interface LineageConsumptionRowV1 {
@@ -232,6 +233,7 @@ describe.sequential("PostgreSQL calibration adapter", () => {
     const sentinelId = "c29-migration-sentinel";
     try {
       await fixture!.preinsertAuditConflict(sentinelId);
+      await approvalMigration.down(migrator.db);
       await calibrationLineageMigration.down(migrator.db);
       await calibrationMigration.down(migrator.db);
       const dropped = await fixture!.rows<{ table_name: string }>(
@@ -244,6 +246,7 @@ describe.sequential("PostgreSQL calibration adapter", () => {
       await calibrationLineageMigration.up(migrator.db);
       await calibrationMigration.up(migrator.db);
       await calibrationLineageMigration.up(migrator.db);
+      await approvalMigration.up(migrator.db);
       const recreated = await fixture!.rows<{ table_name: string }>(
         `SELECT table_name FROM information_schema.tables
          WHERE table_schema = 'business' AND table_name = ANY($1::text[])
@@ -571,13 +574,13 @@ describe.sequential("PostgreSQL calibration adapter", () => {
     expect({
       id: suggestion.suggestion_id,
       status: suggestion.status,
-      reviewTaskId: suggestion.review_task_id,
+      approvalSubmissionId: suggestion.approval_submission_id,
       frozenInputId: suggestion.frozen_input_artifact_id,
       commandId: suggestion.command_id,
     }).toEqual({
       id: suggestionRef.reference.entityId,
       status: "pending-review",
-      reviewTaskId: seeded.result.reviewTaskRef.reference.entityId,
+      approvalSubmissionId: seeded.result.approvalSubmissionRef.reference.entityId,
       frozenInputId: seeded.prepared.result.frozenInputRef.reference.entityId,
       commandId: "c29-suggest-happy",
     });
@@ -590,26 +593,30 @@ describe.sequential("PostgreSQL calibration adapter", () => {
       version: record.version_id,
       versionNumber: record.version_number,
       reviewStatus: record.review_status,
-      decision: record.review_decision_ref,
+      decision: record.approval_decision_ref,
     }).toEqual({ version: "1", versionNumber: 1, reviewStatus: "pending", decision: null });
     expect(record.record_payload).toMatchObject({
       reviewStatus: "pending",
       calibrationRecommendation: suggestionRef.reference.entityId,
     });
 
-    // 复核任务是真实 C07 行：类型、目标与等待运行都绑定这次建议。
-    const reviewTasks = await fixture!.rows<{
-      review_type: string;
+    // 审批提交绑定本次建议的精确版本与等待运行。
+    const approvalSubmissions = await fixture!.rows<{
+      approval_point: string;
       target_ref: { reference: { entityId: string } };
+      status: string;
     }>(
-      `SELECT review_type, target_ref FROM business.review_tasks
-       WHERE project_id = $1 AND review_task_id = $2`,
-      [fixture!.projectId, seeded.result.reviewTaskRef.reference.entityId],
+      `SELECT approval_point, target_ref, status FROM business.approval_submissions
+       WHERE project_id = $1 AND approval_submission_id = $2`,
+      [fixture!.projectId, seeded.result.approvalSubmissionRef.reference.entityId],
     );
-    expect(reviewTasks).toHaveLength(1);
-    expect(reviewTasks[0]!.review_type).toBe("calibration-suggestion");
-    expect(reviewTasks[0]!.target_ref.reference.entityId).toBe(suggestionRef.reference.entityId);
-    expect(seeded.result.reviewTaskRef.reference.versionId).toBe("1");
+    expect(approvalSubmissions).toHaveLength(1);
+    expect(approvalSubmissions[0]).toMatchObject({
+      approval_point: "calibration-approval",
+      status: "submitted",
+      target_ref: { reference: { entityId: suggestionRef.reference.entityId } },
+    });
+    expect(seeded.result.approvalSubmissionRef.reference.versionId).toBe("1");
 
     expect(await fixture!.countEvents(C29_SUGGESTION_EVENT_TYPE)).toBe(1);
     expect(await fixture!.countEvents(C29_SUGGESTION_EVENT_TYPE, "c29-suggest-happy")).toBe(1);
@@ -625,7 +632,7 @@ describe.sequential("PostgreSQL calibration adapter", () => {
       result: {
         kind: "calibration",
         calibrationSuggestionRef: seeded.result.calibrationSuggestionRef,
-        reviewTaskRef: seeded.result.reviewTaskRef,
+        approvalSubmissionRef: seeded.result.approvalSubmissionRef,
       },
     });
     expect(await suggestionRows()).toEqual(suggestionsBefore);
@@ -744,11 +751,10 @@ describe.sequential("PostgreSQL calibration adapter", () => {
         (row) => row.suggestion_id === rejected.result.calibrationSuggestionRef.reference.entityId,
       ),
     );
-    const rejectDecision = await fixture!.decideReview({
+    const rejectDecision = await fixture!.decideApproval({
       suffix: "reject",
       projectId: fixture!.projectId,
-      targetRef: rejected.result.calibrationSuggestionRef,
-      reviewTaskRef: rejected.result.reviewTaskRef,
+      approvalSubmissionRef: rejected.result.approvalSubmissionRef,
       kind: "reject",
     });
     const rejectedOutcome = await fixture!.recordReviewOutcome(
@@ -756,7 +762,7 @@ describe.sequential("PostgreSQL calibration adapter", () => {
         commandId: "c29-outcome-reject",
         outcome: "reject",
         suggestionRef: rejected.result.calibrationSuggestionRef,
-        reviewDecisionRef: rejectDecision,
+        approvalDecisionRef: rejectDecision,
       }),
     );
     expect(rejectedOutcome).toMatchObject({ kind: "succeeded", result: { outcome: "rejected" } });
@@ -767,7 +773,7 @@ describe.sequential("PostgreSQL calibration adapter", () => {
       [1, "pending"],
       [2, "rejected"],
     ]);
-    expect(rejectedRecords[1]!.review_decision_ref).toEqual(rejectDecision);
+    expect(rejectedRecords[1]!.approval_decision_ref).toEqual(rejectDecision);
     expect(fixture!.governance.submitRevisions.length).toBe(revisionsBefore);
     // 三张校准表只允许 INSERT/SELECT：拒绝决定只追加记录版本，绝不改写建议行。
     expect(
@@ -785,7 +791,7 @@ describe.sequential("PostgreSQL calibration adapter", () => {
           commandId: "c29-outcome-reject-again",
           outcome: "reject",
           suggestionRef: rejected.result.calibrationSuggestionRef,
-          reviewDecisionRef: rejectDecision,
+          approvalDecisionRef: rejectDecision,
         }),
       ),
     ).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED", retryable: false } });
@@ -796,11 +802,10 @@ describe.sequential("PostgreSQL calibration adapter", () => {
         (row) => row.suggestion_id === returned.result.calibrationSuggestionRef.reference.entityId,
       ),
     );
-    const returnDecision = await fixture!.decideReview({
+    const returnDecision = await fixture!.decideApproval({
       suffix: "return",
       projectId: fixture!.projectId,
-      targetRef: returned.result.calibrationSuggestionRef,
-      reviewTaskRef: returned.result.reviewTaskRef,
+      approvalSubmissionRef: returned.result.approvalSubmissionRef,
       kind: "return-for-revision",
     });
     const beforeWrongOutcome = {
@@ -813,7 +818,7 @@ describe.sequential("PostgreSQL calibration adapter", () => {
           commandId: "c29-outcome-return-as-reject",
           outcome: "reject",
           suggestionRef: returned.result.calibrationSuggestionRef,
-          reviewDecisionRef: returnDecision,
+          approvalDecisionRef: returnDecision,
         }),
       ),
     ).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
@@ -825,7 +830,7 @@ describe.sequential("PostgreSQL calibration adapter", () => {
       commandId: "c29-outcome-return",
       outcome: "return-for-revision",
       suggestionRef: returned.result.calibrationSuggestionRef,
-      reviewDecisionRef: returnDecision,
+      approvalDecisionRef: returnDecision,
     });
     const returnedOutcome = await fixture!.recordReviewOutcome(returnCommand);
     expect(returnedOutcome).toMatchObject({
@@ -839,14 +844,14 @@ describe.sequential("PostgreSQL calibration adapter", () => {
       { version_number: 2, review_status: "pending" },
     ]);
     const reservation = (await lineageReservations()).find(
-      (row) => row.review_decision_id === returnDecision.reference.entityId,
+      (row) => row.approval_decision_id === returnDecision.reference.entityId,
     )!;
     expect(reservation).toMatchObject({
       predecessor_suggestion_id: returned.result.calibrationSuggestionRef.reference.entityId,
       predecessor_suggestion_version_id:
         returned.result.calibrationSuggestionRef.reference.versionId,
       successor_suggestion_version_id: "2",
-      review_decision_version_id: returnDecision.reference.versionId,
+      approval_decision_version_id: returnDecision.reference.versionId,
     });
     expect(await lineageConsumptions()).not.toContainEqual(
       expect.objectContaining({ reservation_id: reservation.reservation_id }),
@@ -861,7 +866,7 @@ describe.sequential("PostgreSQL calibration adapter", () => {
           commandId: "c29-outcome-return-replay",
           outcome: "return-for-revision",
           suggestionRef: returned.result.calibrationSuggestionRef,
-          reviewDecisionRef: returnDecision,
+          approvalDecisionRef: returnDecision,
         }),
       ),
     ).toMatchObject({ kind: "succeeded", result: { deviationRecordVersionId: "2" } });
@@ -947,16 +952,15 @@ describe.sequential("PostgreSQL calibration adapter", () => {
           commandId: "c29-outcome-return-after-consume",
           outcome: "return-for-revision",
           suggestionRef: returned.result.calibrationSuggestionRef,
-          reviewDecisionRef: returnDecision,
+          approvalDecisionRef: returnDecision,
         }),
       ),
     ).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
     if (successor.kind !== "succeeded" || successor.result.kind !== "calibration") return;
-    const successorRejectDecision = await fixture!.decideReview({
+    const successorRejectDecision = await fixture!.decideApproval({
       suffix: "return-v2-reject",
       projectId: fixture!.projectId,
-      targetRef: successor.result.calibrationSuggestionRef,
-      reviewTaskRef: successor.result.reviewTaskRef,
+      approvalSubmissionRef: successor.result.approvalSubmissionRef,
       kind: "reject",
     });
     expect(
@@ -965,7 +969,7 @@ describe.sequential("PostgreSQL calibration adapter", () => {
           commandId: "c29-outcome-return-v2-reject",
           outcome: "reject",
           suggestionRef: successor.result.calibrationSuggestionRef,
-          reviewDecisionRef: successorRejectDecision,
+          approvalDecisionRef: successorRejectDecision,
         }),
       ),
     ).toMatchObject({
@@ -1024,11 +1028,10 @@ describe.sequential("PostgreSQL calibration adapter", () => {
     expect(returnAudit.target_ref).toEqual(returned.result.calibrationSuggestionRef);
 
     /* 批准：approve 只经草案路径；recordReviewOutcome 必须拒绝批准。 */
-    const approveDecision = await fixture!.decideReview({
+    const approveDecision = await fixture!.decideApproval({
       suffix: "approve",
       projectId: fixture!.projectId,
-      targetRef: approved.result.calibrationSuggestionRef,
-      reviewTaskRef: approved.result.reviewTaskRef,
+      approvalSubmissionRef: approved.result.approvalSubmissionRef,
       kind: "approve-draft-creation",
     });
     expect(
@@ -1037,7 +1040,7 @@ describe.sequential("PostgreSQL calibration adapter", () => {
           commandId: "c29-outcome-approve",
           outcome: "approve-draft-creation",
           suggestionRef: approved.result.calibrationSuggestionRef,
-          reviewDecisionRef: approveDecision,
+          approvalDecisionRef: approveDecision,
         }),
       ),
     ).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
@@ -1053,7 +1056,7 @@ describe.sequential("PostgreSQL calibration adapter", () => {
         commandId: "c29-draft-approve",
         outcome: "approve-draft-creation",
         suggestionRef: approved.result.calibrationSuggestionRef,
-        reviewDecisionRef: approveDecision,
+        approvalDecisionRef: approveDecision,
       }),
     );
     expect(draft.kind).toBe("succeeded");
@@ -1135,11 +1138,10 @@ describe.sequential("PostgreSQL calibration adapter", () => {
   it("无批准证明拒绝创建草案且不产生任何草案写入", async () => {
     // 自足前置：本用例自己产生建议与非批准决定，不依赖其它用例留下的行状态。
     const seeded = await seedSuggestion({ suffix: "no-proof", threshold: "11" });
-    const nonApprovalDecision = await fixture!.decideReview({
+    const nonApprovalDecision = await fixture!.decideApproval({
       suffix: "no-proof",
       projectId: fixture!.projectId,
-      targetRef: seeded.result.calibrationSuggestionRef,
-      reviewTaskRef: seeded.result.reviewTaskRef,
+      approvalSubmissionRef: seeded.result.approvalSubmissionRef,
       kind: "return-for-revision",
     });
     const snapshotBefore = {
@@ -1156,7 +1158,7 @@ describe.sequential("PostgreSQL calibration adapter", () => {
           commandId: "c29-draft-with-return",
           outcome: "approve-draft-creation",
           suggestionRef: seeded.result.calibrationSuggestionRef,
-          reviewDecisionRef: nonApprovalDecision,
+          approvalDecisionRef: nonApprovalDecision,
         }),
       ),
     ).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED", retryable: false } });
@@ -1168,8 +1170,8 @@ describe.sequential("PostgreSQL calibration adapter", () => {
           commandId: "c29-draft-missing-decision",
           outcome: "approve-draft-creation",
           suggestionRef: seeded.result.calibrationSuggestionRef,
-          reviewDecisionRef: {
-            kind: "review-decision",
+          approvalDecisionRef: {
+            kind: "approval-decision",
             reference: { entityId: "c29-missing-decision", versionId: "1" },
           },
         }),
@@ -1186,18 +1188,17 @@ describe.sequential("PostgreSQL calibration adapter", () => {
 
   it("草案重试不重复修订：C16 成功后事务失败再重试只留一项修订", async () => {
     const seeded = await seedSuggestion({ suffix: "draft-retry", threshold: "8" });
-    const decision = await fixture!.decideReview({
+    const decision = await fixture!.decideApproval({
       suffix: "draft-retry",
       projectId: fixture!.projectId,
-      targetRef: seeded.result.calibrationSuggestionRef,
-      reviewTaskRef: seeded.result.reviewTaskRef,
+      approvalSubmissionRef: seeded.result.approvalSubmissionRef,
       kind: "approve-draft-creation",
     });
     const command = await fixture!.reviewOutcomeCommand({
       commandId: "c29-draft-retry",
       outcome: "approve-draft-creation",
       suggestionRef: seeded.result.calibrationSuggestionRef,
-      reviewDecisionRef: decision,
+      approvalDecisionRef: decision,
     });
     const revisionsBefore = fixture!.governance.submitRevisions.length;
 
@@ -1241,18 +1242,17 @@ describe.sequential("PostgreSQL calibration adapter", () => {
   it("下游撤权在读取与草案副作用前失败，恢复后原命令身份收敛到单一草案", async () => {
     // 自足前置：本用例自己产生建议与真实批准决定；命令在撤权前已携带已签单分支上下文。
     const seeded = await seedSuggestion({ suffix: "draft-revoked", threshold: "9" });
-    const decision = await fixture!.decideReview({
+    const decision = await fixture!.decideApproval({
       suffix: "draft-revoked",
       projectId: fixture!.projectId,
-      targetRef: seeded.result.calibrationSuggestionRef,
-      reviewTaskRef: seeded.result.reviewTaskRef,
+      approvalSubmissionRef: seeded.result.approvalSubmissionRef,
       kind: "approve-draft-creation",
     });
     const command = await fixture!.reviewOutcomeCommand({
       commandId: "c29-draft-revoked",
       outcome: "approve-draft-creation",
       suggestionRef: seeded.result.calibrationSuggestionRef,
-      reviewDecisionRef: decision,
+      approvalDecisionRef: decision,
     });
     const snapshot = async () => ({
       drafts: JSON.stringify(await draftRows()),
@@ -1311,21 +1311,22 @@ describe.sequential("PostgreSQL calibration adapter", () => {
     const foreignDecision = await fixture!.requestAndDecideForeignReview({
       suffix: "cross-project",
       projectId: "c29-project-other",
+      targetRef: suggestionRef,
       kind: "approve-draft-creation",
     });
     const command = await fixture!.reviewOutcomeCommand({
       commandId: "c29-outcome-cross-project",
       outcome: "return-for-revision",
       suggestionRef,
-      reviewDecisionRef: foreignDecision,
+      approvalDecisionRef: foreignDecision,
     });
     const foreign = await fixture!.recordReviewOutcome(command);
     const missing = await fixture!.recordReviewOutcome({
       ...command,
       payload: {
         ...command.payload,
-        reviewDecisionRef: {
-          kind: "review-decision",
+        approvalDecisionRef: {
+          kind: "approval-decision",
           reference: { entityId: "c29-unknown-decision", versionId: "1" },
         },
       },
@@ -1341,7 +1342,7 @@ describe.sequential("PostgreSQL calibration adapter", () => {
     });
     expect((foreign.error as { targetRef?: unknown }).targetRef).toEqual(foreignDecision);
     expect((missing.error as { targetRef?: unknown }).targetRef).toEqual({
-      kind: "review-decision",
+      kind: "approval-decision",
       reference: { entityId: "c29-unknown-decision", versionId: "1" },
     });
     const after = (await suggestionRows()).find(
@@ -1415,7 +1416,7 @@ describe.sequential("PostgreSQL calibration adapter", () => {
         valid: true,
       },
     ]);
-    expect(view.reviewTaskRef).toEqual(seeded.result.reviewTaskRef);
+    expect(view.approvalSubmissionRef).toEqual(seeded.result.approvalSubmissionRef);
     expect(view.deviationRecordRef.reference).toEqual(
       seeded.prepared.result.deviationRecordRef.reference,
     );
@@ -1423,7 +1424,7 @@ describe.sequential("PostgreSQL calibration adapter", () => {
       (await rowsFor(seeded.prepared.result.deviationRecordRef.reference.entityId))[0]!.version_id,
     );
     // 未批准时不给决定与草案引用。
-    expect(Object.keys(view)).not.toContain("reviewDecisionRef");
+    expect(Object.keys(view)).not.toContain("approvalDecisionRef");
     expect(Object.keys(view)).not.toContain("candidateArtifactRef");
     expect(Object.keys(view)).not.toContain("knowledgeRevisionRef");
 
@@ -1439,6 +1440,76 @@ describe.sequential("PostgreSQL calibration adapter", () => {
     // causalRunId/occurredAt，属临时诊断身份，不要求跨请求相同。
     expect(replay.view).toEqual({ ...view, agentPolicy: replay.view.agentPolicy });
     expect((await suggestionRows()).length).toBe(suggestionsBefore);
+  });
+
+  it("撤回后重提按明确后继读取，并将后继提交写入决定版本", async () => {
+    const seeded = await seedSuggestion({ suffix: "withdraw-resubmit", threshold: "8" });
+    const original = seeded.result.approvalSubmissionRef;
+    const withdrawn = await fixture!.administerApprovalSubmission({
+      suffix: "withdraw-resubmit",
+      projectId: fixture!.projectId,
+      approvalSubmissionRef: original,
+      operation: "withdraw",
+      reason: "撤回旧理由",
+    });
+    expect(withdrawn).toEqual(original);
+    const successor = await fixture!.administerApprovalSubmission({
+      suffix: "withdraw-resubmit",
+      projectId: fixture!.projectId,
+      approvalSubmissionRef: original,
+      operation: "resubmit",
+      reason: "按新依据重新提交",
+    });
+    expect(successor).toMatchObject({
+      originalSubmission: original.reference,
+      targetRef: original.targetRef,
+    });
+    expect(
+      await fixture!.rows<{ submission_reason: string }>(
+        `SELECT submission_reason FROM business.approval_submissions
+         WHERE project_id = $1 AND approval_submission_id = $2`,
+        [fixture!.projectId, successor.reference.entityId],
+      ),
+    ).toEqual([{ submission_reason: "按新依据重新提交" }]);
+
+    const read = await calibrationRead({
+      invocationId: "c29-read-after-resubmit",
+      suggestionRef: seeded.result.calibrationSuggestionRef,
+      scopeRef: fixture!.rootScopeRef,
+    });
+    expect(read.kind).toBe("succeeded");
+    if (read.kind !== "succeeded") return;
+    expect(read.view.approvalSubmissionRef).toEqual(successor);
+
+    const decision = await fixture!.decideApproval({
+      suffix: "withdraw-resubmit-reject",
+      projectId: fixture!.projectId,
+      approvalSubmissionRef: successor,
+      kind: "reject",
+    });
+    const recorded = await fixture!.recordReviewOutcome(
+      await fixture!.reviewOutcomeCommand({
+        commandId: "c29-outcome-withdraw-resubmit-reject",
+        outcome: "reject",
+        suggestionRef: seeded.result.calibrationSuggestionRef,
+        approvalDecisionRef: decision,
+      }),
+    );
+    expect(recorded).toMatchObject({ kind: "succeeded", result: { outcome: "rejected" } });
+    const records = await rowsFor(seeded.prepared.result.deviationRecordRef.reference.entityId);
+    expect(records.at(-1)?.approval_submission_ref).toEqual(successor);
+    expect(records.at(-1)?.approval_decision_ref).toEqual(decision);
+
+    const afterDecision = await calibrationRead({
+      invocationId: "c29-read-after-resubmitted-decision",
+      suggestionRef: seeded.result.calibrationSuggestionRef,
+      scopeRef: fixture!.rootScopeRef,
+    });
+    expect(afterDecision.kind).toBe("succeeded");
+    if (afterDecision.kind === "succeeded") {
+      expect(afterDecision.view.approvalSubmissionRef).toEqual(successor);
+      expect(afterDecision.view.approvalDecisionRef).toEqual(decision);
+    }
   });
 
   it("冻结策略附加读取失败保留安全类别：拒权仍拒权、瞬态 I/O 可重试，候选正文照常返回", async () => {
@@ -1509,11 +1580,10 @@ describe.sequential("PostgreSQL calibration adapter", () => {
     const seeded = await seedSuggestion({ suffix: "narrow-draft", threshold: "4" });
     const suggestionRef = seeded.result.calibrationSuggestionRef;
     const scopeRef = fixture!.rootScopeRef;
-    const decision = await fixture!.decideReview({
+    const decision = await fixture!.decideApproval({
       suffix: "narrow-draft",
       projectId: fixture!.projectId,
-      targetRef: suggestionRef,
-      reviewTaskRef: seeded.result.reviewTaskRef,
+      approvalSubmissionRef: seeded.result.approvalSubmissionRef,
       kind: "approve-draft-creation",
     });
     const outcome = await fixture!.createGovernanceDraft(
@@ -1521,7 +1591,7 @@ describe.sequential("PostgreSQL calibration adapter", () => {
         commandId: "c29-narrow-draft",
         outcome: "approve-draft-creation",
         suggestionRef,
-        reviewDecisionRef: decision,
+        approvalDecisionRef: decision,
       }),
     );
     expect(outcome.kind).toBe("succeeded");
@@ -1534,7 +1604,7 @@ describe.sequential("PostgreSQL calibration adapter", () => {
     });
     expect(read.kind).toBe("succeeded");
     if (read.kind !== "succeeded") return;
-    expect(read.view.reviewDecisionRef).toEqual(decision);
+    expect(read.view.approvalDecisionRef).toEqual(decision);
     expect(read.view.candidateArtifactRef).toEqual(outcome.result.candidateArtifactRef);
     expect(read.view.knowledgeRevisionRef).toEqual(outcome.result.knowledgeRevisionRef);
     // 草案只是未发布修订：公共读不给发布状态，也不给替代建议的新状态。
@@ -1544,11 +1614,10 @@ describe.sequential("PostgreSQL calibration adapter", () => {
   it("拒绝决定记在偏差记录版本上，窄读按该版本的决定投影", async () => {
     const seeded = await seedSuggestion({ suffix: "narrow-reject", threshold: "5" });
     const suggestionRef = seeded.result.calibrationSuggestionRef;
-    const decision = await fixture!.decideReview({
+    const decision = await fixture!.decideApproval({
       suffix: "narrow-reject",
       projectId: fixture!.projectId,
-      targetRef: suggestionRef,
-      reviewTaskRef: seeded.result.reviewTaskRef,
+      approvalSubmissionRef: seeded.result.approvalSubmissionRef,
       kind: "reject",
     });
     await fixture!.recordReviewOutcome(
@@ -1556,7 +1625,7 @@ describe.sequential("PostgreSQL calibration adapter", () => {
         commandId: "c29-narrow-reject",
         outcome: "reject",
         suggestionRef,
-        reviewDecisionRef: decision,
+        approvalDecisionRef: decision,
       }),
     );
     const read = await calibrationRead({
@@ -1566,7 +1635,7 @@ describe.sequential("PostgreSQL calibration adapter", () => {
     });
     expect(read.kind).toBe("succeeded");
     if (read.kind !== "succeeded") return;
-    expect(read.view.reviewDecisionRef).toEqual(decision);
+    expect(read.view.approvalDecisionRef).toEqual(decision);
     // 拒绝只追加记录版本：当前状态由该版本给出。
     expect(read.view.status).toBe("rejected");
     // 拒绝不创建草案。
@@ -1576,11 +1645,10 @@ describe.sequential("PostgreSQL calibration adapter", () => {
   it("检查点证明已成立偏差与建议的精确版本、父运行且零写", async () => {
     const state = fixture!;
     const seeded = await seedSuggestion({ suffix: "checkpoint", threshold: "3" });
-    const decision = await state.decideReview({
+    const decision = await state.decideApproval({
       suffix: "checkpoint",
       projectId: state.projectId,
-      targetRef: seeded.result.calibrationSuggestionRef,
-      reviewTaskRef: seeded.result.reviewTaskRef,
+      approvalSubmissionRef: seeded.result.approvalSubmissionRef,
       kind: "reject",
     });
     expect(
@@ -1590,7 +1658,7 @@ describe.sequential("PostgreSQL calibration adapter", () => {
             commandId: "c29-checkpoint-reject",
             outcome: "reject",
             suggestionRef: seeded.result.calibrationSuggestionRef,
-            reviewDecisionRef: decision,
+            approvalDecisionRef: decision,
           }),
         )
       ).kind,

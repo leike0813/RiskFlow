@@ -14,6 +14,7 @@ import {
   MaterialItemV1Schema,
   MaterialOriginalV1Schema,
   MaterialParseResultV1Schema,
+  ProjectMaterialMaintenanceCommandV1Schema,
 } from "../src/materials/index.js";
 import { NormalizedMonitoringDeliveryV1Schema } from "../src/engineering-workspace/monitoring-workspace.js";
 import { SourceImportCommandV1Schema } from "../src/engineering-workspace/document-workspace.js";
@@ -79,21 +80,15 @@ it("来源名称只映射当前页精确文件来源，缺名不添加权限信�
     expect(RuleCompilationResultV1Schema.safeParse(result(labels)).success).toBe(false);
 });
 
-it("事实复核续办只接受精确复核与预期任务版本", () => {
+it("事实修订续办只接受精确修订与预期任务版本", () => {
   const value = {
     expectedTaskVersion: 3,
-    reviewTaskRef: {
-      kind: "review-task",
-      reference: version,
-      reviewType: "rule-facts",
-      targetRef: { kind: "content-artifact", reference: version },
-      waitingRunRef: { kind: "workflow-run", reference: version },
-    },
+    revisionRef: { kind: "content-artifact", reference: version },
   };
   expect(RuleFactReviewResumeV1Schema.safeParse(value).success).toBe(true);
   for (const invalid of [
     { ...value, expectedTaskVersion: 0 },
-    { ...value, reviewTaskRef: { ...value.reviewTaskRef, reviewType: "assessment-scoring" } },
+    { ...value, revisionRef: { ...value.revisionRef, kind: "review-task" } },
     { ...value, decision: { kind: "approve-candidate" } },
   ])
     expect(RuleFactReviewResumeV1Schema.safeParse(invalid).success).toBe(false);
@@ -419,6 +414,40 @@ describe("资料、解析和真实证据契约", () => {
       { ...command.payload, metadata: { ...command.payload.metadata, category: "another" } },
     ]) {
       expect(SourceImportCommandV1Schema.safeParse({ ...command, payload }).success).toBe(false);
+    }
+  });
+
+  it("材料写命令按对象层级归位，工程资料导入入口不再产生材料目录对象", () => {
+    const envelope = {
+      schemaVersion: "1",
+      commandId: "maintenance",
+      idempotencyKey: "maintenance",
+      issuedAt: now,
+    };
+    const placement = {
+      kind: "revise-placement",
+      materialId: "material-D01",
+      expectedRevision: 1,
+      spatialScopeRefs: [{ kind: "spatial-scope", reference: version }],
+      status: "active",
+      reason: "调整适用范围",
+    };
+    const parseCorrection = {
+      kind: "record-parse-correction",
+      materialId: "material-D01",
+      expectedRevision: 1,
+      previousParseResultRef: parseRef("parse-1"),
+      correctedParseResultRef: parseRef("parse-2"),
+      reason: "解析结果纠正",
+    };
+    // 同一入口 MUST NOT 产生两类对象：材料目录写只由材料维护命令受理。
+    for (const payload of [placement, parseCorrection]) {
+      expect(SourceImportCommandV1Schema.safeParse({ ...envelope, payload }).success).toBe(false);
+      const maintenance = ProjectMaterialMaintenanceCommandV1Schema.safeParse({
+        ...envelope,
+        action: payload,
+      });
+      expect(maintenance.success, JSON.stringify(maintenance.error?.issues ?? payload)).toBe(true);
     }
   });
 

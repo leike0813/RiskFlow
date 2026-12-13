@@ -9,7 +9,6 @@
  */
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 
-import { decisionRefFor } from "@riskflow/core/human-decision-feedback";
 import {
   C28_FIXTURE_TIME,
   C28_FORECAST_METHOD,
@@ -442,26 +441,36 @@ describe("C41 人工决定与反馈命令 PostgreSQL 链", () => {
       ).code,
     ).toBe("BUSINESS_BLOCKED");
 
-    // 不存在的建议版本（陈旧引用）：同样在写入前失败，且不自动改选版本。
+    // 冻结审批提交后的候选版本陈旧：契约入口拒绝与原提交目标不符的精确版本。
+    const staleTargetCommand = await state.adoptCommand({
+      commandId: "c41-binding-stale-version",
+      decision: "adopted",
+      recommendationRef: prepared.recommendationRef,
+      preActionMonitoringSnapshotRef: prepared.preActionMonitoringSnapshotRef,
+      spatialScopeRef: scope,
+    });
+    const staleCandidateRef = {
+      ...staleTargetCommand.payload.targetRef,
+      reference: {
+        ...staleTargetCommand.payload.targetRef.reference,
+        versionId: "c41-absent-candidate-version",
+      },
+    };
     expect(
       failureOf(
-        await state.record(
-          await state.adoptCommand({
-            commandId: "c41-binding-stale-version",
-            decision: "adopted",
-            recommendationRef: {
-              kind: "response-recommendation",
-              reference: {
-                entityId: prepared.recommendationRef.reference.entityId,
-                versionId: "c41-absent-version",
-              },
+        await state.record({
+          ...staleTargetCommand,
+          payload: {
+            ...staleTargetCommand.payload,
+            targetRef: staleCandidateRef,
+            decision: {
+              ...staleTargetCommand.payload.decision,
+              revisedCandidateRef: staleCandidateRef,
             },
-            preActionMonitoringSnapshotRef: prepared.preActionMonitoringSnapshotRef,
-            spatialScopeRef: scope,
-          }),
-        ),
+          },
+        }),
       ).code,
-    ).toBe("BUSINESS_BLOCKED");
+    ).toBe("UNSUPPORTED_CONTRACT");
 
     expect(await state.decisionRows()).toHaveLength(decisionsBefore);
     expect(state.workflow.startCalls).toHaveLength(startsBefore);
@@ -1126,15 +1135,10 @@ describe("C41 人工决定与反馈命令 PostgreSQL 链", () => {
     } finally {
       state.workflow.startDisposition = "waiting";
     }
-    const pendingRef = decisionRefFor({
-      projectId: state.projectId,
-      responseRecommendationRef: pending.prepared.recommendationRef,
-      commandId: "c41-proof-pending-decision",
-      idempotencyKey: "c41-proof-pending-decision",
-      decision: "adopted",
-      reasonCode: "field-verified",
-      preActionMonitoringSnapshotRef: pending.prepared.preActionMonitoringSnapshotRef,
-    });
+    const pendingRef = {
+      kind: "route-decision" as const,
+      reference: { entityId: "c41-proof-pending-route-decision", versionId: "1" },
+    };
     expect(await decisionRowOf(pending.prepared.recommendationRef)).toMatchObject({
       state: "pending-adoption",
     });

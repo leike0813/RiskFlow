@@ -1,4 +1,4 @@
-import { MODULE_BRANCH_ACTION_V1 } from "@riskflow/contracts/ports";
+import { BRANCH_REQUIRED_ACTIONS_V1 } from "@riskflow/contracts/ports";
 import { ACTION_V1_DISPLAY_NAMES, type ActionV1 } from "@riskflow/contracts/vocabulary";
 
 import type { SafeReasonV1 } from "../app/state.js";
@@ -80,11 +80,11 @@ export const invokeWebAction = (action: WebActionV1): boolean => {
 export const createWebAction = (input: WebActionV1): WebActionV1 => Object.freeze(input);
 
 /**
- * 分支声明的全部动作：过渡期判权接缝，无权态据此说明所需动作。
- * 分支不在表内时返回空数组，调用方按「未知分支」收口，不猜测动作。
+ * 分支声明的全部动作：判权接缝的只读索引视图，无权态据此说明所需动作。
+ * 分支不在索引内（未知或已退场）时返回空数组，调用方按「未知分支」收口，不猜测动作。
  */
 export const requiredActionsForBranch = (branch: string): readonly ActionV1[] =>
-  (MODULE_BRANCH_ACTION_V1 as Readonly<Record<string, readonly ActionV1[]>>)[branch] ?? [];
+  (BRANCH_REQUIRED_ACTIONS_V1 as Readonly<Record<string, readonly ActionV1[]>>)[branch] ?? [];
 
 export const permissionLabel = (permission: WebActionPermissionV1): string =>
   permission.kind === "business"

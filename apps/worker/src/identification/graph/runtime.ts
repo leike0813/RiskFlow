@@ -601,8 +601,10 @@ export const createIdentificationGraphRuntime = (
       mergePlanRef:
         stageResult?.stage === "I6" ? stageResult.mergePlanRef : checkpointState.mergePlanRef,
       agentTaskRefs: taskRefs,
-      reviewTaskRefs:
-        stageResult?.stage === "I7" ? stageResult.reviewTaskRefs : checkpointState.reviewTaskRefs,
+      approvalSubmissionRefs:
+        stageResult?.stage === "I7"
+          ? stageResult.approvalSubmissionRefs
+          : checkpointState.approvalSubmissionRefs,
       acceptedRiskRecordRefs: cursor.acceptedRiskRecordRefs,
       rejectedGroupRefs: cursor.rejectedGroupRefs,
       failedWorkItemRefs: cursor.failedWorkItemRefs,
@@ -978,7 +980,7 @@ export const createIdentificationGraphRuntime = (
         stage: "I0",
         agentTaskRefs: [],
         acceptedRiskRecordRefs: [],
-        reviewTaskRefs: [],
+        approvalSubmissionRefs: [],
         rejectedGroupRefs: [],
         failedWorkItemRefs: [],
       });
@@ -1166,7 +1168,7 @@ export const createIdentificationGraphRuntime = (
             ? { agentTaskRef: command.resumeCause.agentTaskRef }
             : {}),
           ...(command.resumeCause.kind === "review-resolved"
-            ? { reviewDecisionRef: command.resumeCause.reviewDecisionRef }
+            ? { approvalDecisionRef: command.resumeCause.approvalDecisionRef }
             : {}),
           ...(command.resumeCause.kind === "project-rule-checks-ready"
             ? "selections" in command.resumeCause
@@ -1359,7 +1361,12 @@ export const createIdentificationGraphRuntime = (
           waiting.kind !== "rule-fact-extraction-agent") ||
         (command.resumeCause.kind === "rule-facts-available" &&
           waiting.kind !== "rule-fact-extraction-agent") ||
-        (command.resumeCause.kind === "review-resolved" && waiting.kind !== "human-review") ||
+        (command.resumeCause.kind === "review-resolved" &&
+          (waiting.kind !== "human-review" ||
+            !isDeepStrictEqual(
+              waiting.approvalSubmissionRef,
+              command.resumeCause.approvalSubmissionRef,
+            ))) ||
         (command.resumeCause.kind === "knowledge-ready" &&
           (expected.stage !== "I1" || waiting.kind !== "knowledge-preparation")) ||
         (command.resumeCause.kind === "project-rule-checks-ready" &&

@@ -970,7 +970,6 @@ describe.sequential("公共资料登记与事务", () => {
       transactionUnit: fixture.transactionUnit,
       access,
       reviewAudit: review,
-      materialReview: review,
       materialAccess: access,
       now: () => new Date(at(10)),
     });
@@ -989,6 +988,7 @@ describe.sequential("公共资料登记与事务", () => {
       issuedAt: at(1),
       action: {
         kind: "publish" as const,
+        reason: "核对原件和解析结果后发布",
         materialId: id,
         expectedRevision: 2,
         originalRef,
@@ -1025,7 +1025,7 @@ describe.sequential("公共资料登记与事务", () => {
     expect(await publications.readPublication(publicationRef)).toMatchObject({
       materialId: id,
       status: "published",
-      approval: { kind: "user-confirmed" },
+      approval: { kind: "command-confirmed", confirmedBy: decision.context.actorId },
     });
     const eventsFor = async (commandId: string) =>
       (
@@ -1048,9 +1048,7 @@ describe.sequential("公共资料登记与事务", () => {
     const tasks = await fixture.postgres.adminPool.query(
       "SELECT review_task_ref,waiting_run_ref,status FROM business.review_tasks",
     );
-    expect(tasks.rows).toHaveLength(1);
-    expect(tasks.rows[0]).toMatchObject({ waiting_run_ref: null, status: "decided" });
-    expect(tasks.rows[0].review_task_ref).not.toHaveProperty("waitingRunRef");
+    expect(tasks.rows).toHaveLength(0);
     const v2 = await publisher.execute({
       principal: { sessionToken },
       command: {
@@ -1168,7 +1166,7 @@ describe.sequential("公共资料登记与事务", () => {
     ).toEqual([{ publicationRef: presetRef }]);
     expect(
       (await fixture.postgres.adminPool.query("SELECT * FROM business.review_tasks")).rows,
-    ).toHaveLength(2);
+    ).toHaveLength(0);
     const secondId = "another-confirmed-standard";
     await service.execute(
       request({
@@ -1249,6 +1247,7 @@ describe.sequential("公共资料登记与事务", () => {
         issuedAt: at(5),
         action: {
           kind: "publish",
+          reason: "核对原件和解析结果后发布",
           materialId: secondId,
           expectedRevision: 2,
           originalRef: secondOriginalRef,

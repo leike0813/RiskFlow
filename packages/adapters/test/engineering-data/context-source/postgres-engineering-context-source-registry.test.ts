@@ -101,7 +101,7 @@ describe("C11 PostgreSQL context/source registry", () => {
             | "engineering-data.register-external-risk-event"
             | "engineering-data.evidence-access"
             | "engineering-data.source-segments"
-            | "engineering-data.context-read",
+            | "engineering-data.source-catalog",
           // 原件读取仍使用已有工程读能力。
           requestedSpatialScopeRefs?: readonly SpatialScopeRefV1[],
         ): Promise<AuthorizationContextV2>;
@@ -919,7 +919,7 @@ describe("C11 PostgreSQL context/source registry", () => {
           | "engineering-data.register-external-risk-event"
           | "engineering-data.evidence-access"
           | "engineering-data.source-segments"
-          | "engineering-data.context-read" = "engineering-data.register-source-delivery",
+          | "engineering-data.source-catalog" = "engineering-data.register-source-delivery",
         requestedSpatialScopeRefs: readonly SpatialScopeRefV1[] = [spatialScopeRef],
       ) =>
         (
@@ -948,7 +948,7 @@ describe("C11 PostgreSQL context/source registry", () => {
       invocation: { kind: "human-session", sessionToken: state.managerSessionToken },
       invocationId: queryId,
       projectId: state.projectId,
-      branch: "engineering-data.source-original-read",
+      branch: "engineering-data.source-segments",
       requestedSpatialScopeRefs: [state.accessRootScopeRef],
       requestedSourceVersionRefs: [sourceVersionRef],
     });
@@ -3598,7 +3598,7 @@ describe("C11 PostgreSQL context/source registry", () => {
         authorization: await state.authorize(
           `c34-entry-${input.suffix}`,
           [state.sourceVersionRef],
-          "engineering-data.context-read",
+          "engineering-data.source-catalog",
           // C11 业务空间引用是 C06 入口空间的新修订：授权按入口空间签发，
           // 读取在适配器内按 entityId 归一到当前获准空间。
           input.authorizationScopeRefs ?? [input.authorizationScopeRef ?? state.accessRootScopeRef],
@@ -4140,7 +4140,7 @@ describe("C11 PostgreSQL context/source registry", () => {
           const authorization = await state.authorize(
             `${input.commandId}-authorize`,
             [],
-            "engineering-data.context-read",
+            "engineering-data.source-catalog",
             [input.authorizationScope ?? input.scope.access],
           );
           expect(authorization.grantedActions).toEqual(["read-project-business-facts"]);
@@ -4233,7 +4233,7 @@ describe("C11 PostgreSQL context/source registry", () => {
         const auditAuthorization = await state.authorize(
           `${auditCommandId}-authorize`,
           [],
-          "engineering-data.context-read",
+          "engineering-data.source-catalog",
           [scopeA.access],
         );
         const auditCommand = {
@@ -4797,7 +4797,7 @@ describe("C11 PostgreSQL context/source registry", () => {
       invocation: { kind: "human-session", sessionToken: state.managerSessionToken },
       invocationId: originalId,
       projectId: state.projectId,
-      branch: "engineering-data.source-original-read",
+      branch: "engineering-data.source-segments",
       requestedSpatialScopeRefs: [state.accessRootScopeRef],
       requestedSourceVersionRefs: [state.sourceVersionRef],
     });
@@ -4823,7 +4823,9 @@ describe("C11 PostgreSQL context/source registry", () => {
       authorization: originalDecision.context,
       payload: { sourceVersionRef: state.sourceVersionRef },
     };
-    expect((await originalReader.read(originalQuery)).kind).toBe("succeeded");
+    const originalHandle = await originalReader.open(originalQuery, new AbortController().signal);
+    expect(originalHandle.info.kind).toBe("source-original");
+    await originalHandle.close();
     const suspension = await fixture.access.administerProject({
       kind: "suspend-project",
       projectId: state.projectId,

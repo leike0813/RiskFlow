@@ -2,6 +2,11 @@
  * C25 PostgreSQL 组合夹具：真实 C03/C04/C06/C11/C14 + 测试专用风险事实、C19 reader 与
  * 运行时策略提供者。夹具只存在于测试，不进入生产导出，也不建立生产 seed。
  */
+import { PostgresApprovalAdapter } from "../../src/review-audit/index.js";
+import {
+  AssessmentScoringCommandV1Schema,
+  type AssessmentScoringCommandV1,
+} from "@riskflow/contracts/ports";
 import { ArtifactPutCommandV1Schema } from "@riskflow/core/artifacts";
 import {
   ApplicableRuleSetDocumentV1Schema,
@@ -39,6 +44,7 @@ import {
   type ProjectRevisionRefV1,
   type SourceVersionRefV1,
   type SpatialScopeRefV1,
+  type StartWorkflowRunCommandV1,
 } from "@riskflow/contracts/ports";
 import type { AssessmentPreparationSnapshotRefV1 } from "@riskflow/contracts/ports";
 import type { EvidenceReference } from "@riskflow/contracts/common";
@@ -104,6 +110,7 @@ const SCORING_RULE_MEDIA_TYPE = "application/vnd.riskflow.structured-scoring-rul
 export interface RiskAssessmentEngineFixtureV1 {
   readonly postgres: EngineeringContextSourcePostgresFixture;
   readonly engine: PostgresRiskAssessmentEngine;
+  readonly starts: StartWorkflowRunCommandV1[];
   setScoringConfigurationReady(ready: boolean): void;
   setEntryRunPolicy(policy: PostgresRiskAssessmentEngineOptionsV1["entryRunPolicy"]): void;
   readAuthorization(requestId: string): Promise<AuthorizationContextV2>;
@@ -264,6 +271,7 @@ export interface RiskAssessmentEngineFixtureV1 {
     readonly previousAssessmentRecordRef?: unknown;
     readonly effectiveAt?: string;
     readonly withCausalRun?: boolean;
+    readonly unit?: import("@riskflow/contracts/common").EvaluationUnitRefV1;
     /** 缺省使用既有合成风险输入；IP-04 用已登记的真实记录引用冻结正式准备。 */
     readonly riskInput?: unknown;
     /** 准备显式冻结的资料字段（D-112）：按唯一 RiskInputFactFieldV1 形状透传给 C11。 */
@@ -291,13 +299,11 @@ export interface RiskAssessmentEngineFixtureV1 {
     readonly idempotencyKey?: string;
     readonly inputSnapshotRef: unknown;
   }): Promise<Record<string, unknown>>;
-  /** 评分接受命令：按 `risk-assessment.accept-scoring` 分支签发当前授权。 */
-  acceptScoringCommand(input: {
-    readonly commandId: string;
-    readonly contextRef: unknown;
-    readonly agentTaskRef: unknown;
-    readonly reviewTaskRef?: unknown;
-  }): Promise<Record<string, unknown>>;
+  scoringCommand(
+    commandId: string,
+    kind: "submit-scoring" | "accept-scoring",
+    payload: unknown,
+  ): Promise<AssessmentScoringCommandV1>;
   /** 评分准备命令：按 `risk-assessment.prepare-scoring` 分支签发当前授权。 */
   prepareScoringCommand(input: {
     readonly commandId: string;
@@ -334,7 +340,6 @@ export const startRiskAssessmentEngineFixture = async (
     readonly scoringPolicy?: PostgresRiskAssessmentEngineOptionsV1["scoringPolicy"];
     /** 评分任务读取接缝：IP-05 用例注入真实类型化任务终态。 */
     readonly scoringTasks?: PostgresRiskAssessmentEngineOptionsV1["scoringTasks"];
-    readonly scoringReview?: PostgresRiskAssessmentEngineOptionsV1["scoringReview"];
     /** 评估证据正文窄读：缺省使用 C11 真实实现；评分上下文用例可注入固定正文。 */
     readonly readAssessmentEvidenceSlice?: AssessmentPreparationContextReaderV1["readAssessmentEvidenceSlice"];
   } = {},
@@ -1234,7 +1239,12 @@ export const startRiskAssessmentEngineFixture = async (
     authorization: access,
   });
   let scoringConfigurationReady = true;
-  let entryRunPolicy: PostgresRiskAssessmentEngineOptionsV1["entryRunPolicy"];
+  const starts: StartWorkflowRunCommandV1[] = [];
+  const deploymentPolicy = () => ({
+    graphVersion: c25Version("c25-risk-flow"),
+    retryPolicyRef: c25Version("c25-retry"),
+  });
+  let entryRunPolicy: PostgresRiskAssessmentEngineOptionsV1["entryRunPolicy"] = deploymentPolicy;
   // 缺省走 C11 真实正文窄读；仅评分上下文用例可注入固定正文，仍由 prepare-scoring 真实冻结。
   const preparationContext: AssessmentPreparationContextReaderV1 = {
     readAssessmentPreparationContext: (input) => registry.readAssessmentPreparationContext(input),
@@ -1305,9 +1315,25 @@ export const startRiskAssessmentEngineFixture = async (
     authorizeDownstream,
     entryContext: createAssessmentEntryContextReadPort(registry),
     entryRunPolicy: (projectId) => entryRunPolicy?.(projectId),
+    runStart: {
+      async startRun(command) {
+        starts.push(command);
+        return {
+          kind: "succeeded",
+          result: {
+            disposition: "created",
+            workflowRunRef: { kind: "workflow-run", reference: c25Version(command.idempotencyKey) },
+          },
+        };
+      },
+    },
     ...(options.scoringPolicy === undefined ? {} : { scoringPolicy: options.scoringPolicy }),
     ...(options.scoringTasks === undefined ? {} : { scoringTasks: options.scoringTasks }),
-    ...(options.scoringReview === undefined ? {} : { scoringReview: options.scoringReview }),
+    approval: new PostgresApprovalAdapter({
+      db: postgres.runtime.db,
+      transactionUnit: postgres.transactionUnit,
+      now: () => new Date(T0),
+    }),
     runRead: workflow.runRead,
     entriesRead: workflow.entriesRead,
     recordCatalog,
@@ -1327,12 +1353,14 @@ export const startRiskAssessmentEngineFixture = async (
     readonly applicabilityMetadataSnapshotRef?: unknown;
     readonly effectiveAt?: string;
     readonly withCausalRun?: boolean;
+    readonly unit?: import("@riskflow/contracts/common").EvaluationUnitRefV1;
     /** 风险输入覆盖：外部风险事件分支用正式登记的外部事件引用。 */
     readonly riskInput?: unknown;
     /** 准备显式冻结的资料字段（D-112）：原样进入 C11 冻结载荷，缺省不出现在载荷里。 */
     readonly sourceFieldFacts?: unknown;
   }) => {
     const frozen = await registry.freeze({
+      ...(input.unit ? { unit: input.unit } : {}),
       commandId: `c25-engine-preparation-${input.suffix}`,
       idempotencyKey: `c25-engine-preparation-${input.suffix}`,
       projectId: PROJECT_ID,
@@ -1644,8 +1672,9 @@ export const startRiskAssessmentEngineFixture = async (
   return {
     postgres,
     engine,
+    starts,
     setEntryRunPolicy: (policy) => {
-      entryRunPolicy = policy;
+      entryRunPolicy = policy ?? deploymentPolicy;
     },
     setScoringConfigurationReady: (ready) => {
       scoringConfigurationReady = ready;
@@ -1800,8 +1829,8 @@ export const startRiskAssessmentEngineFixture = async (
           kind: "merge-plan",
           reference: { entityId: `c25-merge-plan-${input.suffix}`, versionId: "1" },
         },
-        reviewDecisionRef: {
-          kind: "review-decision",
+        approvalDecisionRef: {
+          kind: "approval-decision",
           reference: { entityId: `c25-review-decision-${input.suffix}`, versionId: "1" },
         },
         groupId: `c25-group-${input.suffix}`,
@@ -1988,10 +2017,15 @@ export const startRiskAssessmentEngineFixture = async (
         payload: {
           preparationSnapshotRef: input.preparation ?? preparations.a,
           assessmentBasisReleaseSetRef: input.basisRef ?? basisRef,
+          ...(input.kind === "reassessment"
+            ? {
+                changedInputRefs: [input.preparation ?? preparations.a],
+                reason: input.reason ?? "applicability-metadata",
+              }
+            : {}),
           ...(input.previousAssessmentRecordRef === undefined
             ? {}
             : { previousAssessmentRecordRef: input.previousAssessmentRecordRef }),
-          ...(input.reason === undefined ? {} : { reason: input.reason }),
           ...(input.effectiveAt === undefined ? {} : { effectiveAt: input.effectiveAt }),
         },
       };
@@ -2021,26 +2055,22 @@ export const startRiskAssessmentEngineFixture = async (
         value,
       });
     },
-    async acceptScoringCommand(input) {
+    async scoringCommand(commandId, kind, payload) {
       const authorization = await authorize({
-        invocationId: input.commandId,
-        branch: "risk-assessment.accept-scoring",
+        invocationId: commandId,
+        branch: `risk-assessment.${kind}`,
         sourceVersionRefs: [sourceVersionRef],
       });
-      return {
-        commandId: input.commandId,
-        idempotencyKey: input.commandId,
+      return AssessmentScoringCommandV1Schema.parse({
+        commandId,
+        idempotencyKey: commandId,
         projectId: PROJECT_ID,
         actorId: managerId,
         issuedAt: T0,
         authorization,
-        kind: "accept-scoring",
-        payload: {
-          contextRef: input.contextRef,
-          agentTaskRef: input.agentTaskRef,
-          ...(input.reviewTaskRef === undefined ? {} : { reviewTaskRef: input.reviewTaskRef }),
-        },
-      };
+        kind,
+        payload,
+      });
     },
     async prepareScoringCommand(input) {
       const authorization = await authorize({

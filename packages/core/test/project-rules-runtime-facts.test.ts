@@ -21,7 +21,6 @@ import {
 } from "../src/agent-runtime/index.js";
 
 import { ref, content, at, fixture, taskFixture } from "./project-rules-runtime-facts.fixture.js";
-import { ReviewDecisionStateV1Schema } from "../src/review-audit/index.js";
 import { createRuleFactReviewServiceV1 } from "../src/project-rules/fact-review.js";
 
 describe("运行事实有界复核（合成来源）", () => {
@@ -48,6 +47,7 @@ describe("运行事实有界复核（合成来源）", () => {
     let saved: unknown;
     const service = createRuleFactReviewServiceV1({
       load: async () => bundle,
+      loadCandidate: async () => bundle,
       loadRevision: async () => {
         throw new Error("not requested");
       },
@@ -119,34 +119,11 @@ describe("运行事实有界复核（合成来源）", () => {
         },
       ],
     };
-    const reviewTaskRef = ReviewDecisionStateV1Schema.parse({
-      reviewDecisionRef: { kind: "review-decision", reference: ref("decision") },
-      projectId: f.context.projectId,
-      reviewTaskRef: {
-        kind: "review-task",
-        reference: ref("review"),
-        reviewType: "rule-facts",
-        targetRef: f.candidateRef,
-        waitingRunRef: taskFixture("fact-review").envelope.parentRunRef,
-      },
-      targetRef: f.candidateRef,
-      validationSnapshotRef: f.bundle.validationRef,
-      evidenceSnapshotRef: f.bundle.manifestRef,
-      reviewPolicyRef: ref("policy"),
-      waitingRunRef: taskFixture("fact-review").envelope.parentRunRef,
-      decision: { reviewType: "rule-facts", kind: "approve-candidate" },
-      reasonCode: "synthetic",
-      actorRef: f.context.actorId,
-      authorizationContextRef: f.context.authorization.authorizationContextRef,
-      decidedAt: at,
-      recordedAt: at,
-    }).reviewTaskRef;
     const command = {
       schemaVersion: "1" as const,
       commandId: "revise",
       idempotencyKey: "revise",
       issuedAt: at,
-      reviewTaskRef,
       candidateRef: f.candidateRef,
       replacements: [original],
       reason: "核对",
@@ -439,7 +416,7 @@ describe("运行事实候选接纳前校验（合成输入）", () => {
       ]);
     },
   );
-  it("自动事实保存确定性证明，原文陈述必须有精确C07决定，缺项保留为问题", async () => {
+  it("自动事实保存确定性证明，原文陈述必须有事实修订确认，缺项保留为问题", async () => {
     const f = fixture();
     const task = taskFixture("accept-facts");
     const input = {
@@ -486,35 +463,19 @@ describe("运行事实候选接纳前校验（合成输入）", () => {
       operations: [{ ...f.candidate.operations[0], source }],
     });
     await expect(acceptRuleRuntimeFactCandidate({ ...input, candidate })).rejects.toThrow(
-      "RULE_FACT_REVIEW_REQUIRED",
+      "RULE_FACT_CONFIRMATION_REQUIRED",
     );
-    const review = ReviewDecisionStateV1Schema.parse({
-      reviewDecisionRef: { kind: "review-decision", reference: ref("decision") },
-      reviewTaskRef: {
-        kind: "review-task",
-        reference: ref("review"),
-        reviewType: "rule-facts",
-        targetRef: input.candidateRef,
-        waitingRunRef: task.envelope.parentRunRef,
-      },
-      projectId: f.manifest.projectId,
-      targetRef: input.candidateRef,
-      decision: { reviewType: "rule-facts", kind: "approve-candidate" },
-      reasonCode: "human-confirmed",
-      validationSnapshotRef: input.validationRef,
-      evidenceSnapshotRef: input.manifestRef,
-      waitingRunRef: task.envelope.parentRunRef,
-      reviewPolicyRef: task.envelope.validationPolicyRef,
-      actorRef: "human-reviewer",
-      authorizationContextRef: task.envelope.authorization.authorizationContextRef,
-      decidedAt: at,
-      recordedAt: at,
-    });
-    expect(await acceptRuleRuntimeFactCandidate({ ...input, candidate, review })).toMatchObject({
+    expect(
+      await acceptRuleRuntimeFactCandidate({
+        ...input,
+        candidate,
+        revisionRef: content("confirmed-revision"),
+      }),
+    ).toMatchObject({
       facts: [
         {
           source: { kind: "document-statement" },
-          acceptance: { kind: "human", reviewDecisionRef: review.reviewDecisionRef },
+          acceptance: { kind: "human", revisionRef: content("confirmed-revision") },
         },
       ],
     });
@@ -522,9 +483,9 @@ describe("运行事实候选接纳前校验（合成输入）", () => {
       acceptRuleRuntimeFactCandidate({
         ...input,
         candidate,
-        review: { ...review, evidenceSnapshotRef: content("other-manifest") },
+        revisedCandidate: { reference: content("unconfirmed-revision"), candidate },
       }),
-    ).rejects.toThrow("RULE_FACT_REVIEW_BINDING_MISMATCH");
+    ).rejects.toThrow("RULE_FACT_UNCONFIRMED_REVISION");
     const revised = RuleRuntimeFactCandidateV1Schema.parse({
       ...candidate,
       operations: [{ ...candidate.operations[0], value: 13, rationale: "人工核对原表后纠正" }],
@@ -533,19 +494,18 @@ describe("运行事实候选接纳前校验（合成输入）", () => {
       await acceptRuleRuntimeFactCandidate({
         ...input,
         candidate,
-        review: {
-          ...review,
-          decision: {
-            reviewType: "rule-facts",
-            kind: "approve-revised-candidate",
-            revisedCandidateRef: content("human-revision"),
-          },
-        },
+        revisionRef: content("human-revision"),
         revisedCandidate: { reference: content("human-revision"), candidate: revised },
       }),
     ).toMatchObject({
       candidateRef: input.candidateRef,
-      facts: [{ value: 13, source: { kind: "human-statement" }, acceptance: { kind: "human" } }],
+      facts: [
+        {
+          value: 13,
+          source: { kind: "human-statement" },
+          acceptance: { kind: "human", revisionRef: content("human-revision") },
+        },
+      ],
     });
   });
   it("独立事实任务经原C08注册，只接受冻结候选及白名单工具", () => {
@@ -589,7 +549,7 @@ describe("运行事实候选接纳前校验（合成输入）", () => {
           read: unused,
           validate: unused,
           complete: unused,
-          requestReview: unused,
+          prepareCandidateWait: unused,
           resolveReview: unused,
         },
       ),

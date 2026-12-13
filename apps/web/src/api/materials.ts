@@ -2,6 +2,8 @@ import {
   MaterialCatalogPageV1Schema,
   MaterialCatalogQueryV1Schema,
   MaterialCommandV1Schema,
+  ProjectMaterialMaintenanceCommandV1Schema,
+  type ProjectMaterialMaintenanceCommandV1,
   ProjectMaterialAdoptionCommandV1Schema,
   ProjectMaterialAdoptionQueryV1Schema,
   ProjectMaterialAdoptionResultV1Schema,
@@ -113,6 +115,31 @@ export const sendMaterialAdoptionCommand = async (
     }),
   );
 };
+
+export const prepareMaterialMaintenance = (
+  projectId: string,
+  action: ProjectMaterialMaintenanceCommandV1["action"],
+): ProjectMaterialMaintenanceCommandV1 => {
+  const commandId = nextCommandId(projectId, "material-maintenance");
+  return ProjectMaterialMaintenanceCommandV1Schema.parse({
+    schemaVersion: "1",
+    commandId,
+    idempotencyKey: commandId,
+    issuedAt: new Date().toISOString(),
+    action,
+  });
+};
+
+export const sendMaterialMaintenance = async (
+  projectId: string,
+  command: ProjectMaterialMaintenanceCommandV1,
+) =>
+  AtomicCommitReceiptV1Schema.parse(
+    await postRaw({
+      path: `/api/v1/projects/${encodeURIComponent(projectId)}/material-maintenance`,
+      body: command,
+    }),
+  );
 
 export const prepareMaterialCommand = (action: MaterialCommandV1["action"]): MaterialCommandV1 => {
   const commandId = nextCommandId("material-library", "material-command");

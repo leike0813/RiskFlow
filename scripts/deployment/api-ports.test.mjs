@@ -73,11 +73,11 @@ const providers = (overrides = {}) => {
     applicableRuleSetAssembly: stub(["assemble"]),
     riskIdentification: stub(["plan", "analyze", "finalize"]),
     riskIdentificationRead: stub(["read", "readDashboard", "search"]),
-    riskAssessment: stub(["prepare", "evaluate"]),
+    identificationSupplement: stub(["supplement"]),
+    riskAssessment: stub(["start", "scoring"]),
     riskAssessmentRead: stub(["read", "readDashboard", "search"]),
-    workflow: stub(["startRun", "resumeRun", "cancelRun"]),
     humanDecisionFeedback: stub(["record"]),
-    reviewAudit: stub(["requestReview", "decideReview", "trace"]),
+    reviewAudit: stub(["trace"]),
     agentTask: stub([
       "startTask",
       "resumeTask",
@@ -119,7 +119,7 @@ const providers = (overrides = {}) => {
     ]),
     workflowBodies: stub(["readBody"]),
     riskRecordTrace: stub(["readBatch"]),
-    runEvents: stub(["subscribe", "subscribeWithSourceAuthorization"]),
+    runEvents: stub(["subscribeWithSourceAuthorization"]),
     reportProjectIds: ["project-a"],
     projectPolicies: {
       resolveProject: () => ({
@@ -179,8 +179,8 @@ describe("生产 API 全端口装配契约", () => {
 
   it("provider 存在但缺任一必需公开方法同样拒绝装配", () => {
     expect(() =>
-      createDeploymentApiPortsV1(providers({ workflow: { startRun: () => {} } })),
-    ).toThrow(/workflow\.(resumeRun|cancelRun)/);
+      createDeploymentApiPortsV1(providers({ riskAssessment: { start: () => {} } })),
+    ).toThrow(/riskAssessment\.scoring/);
     expect(() =>
       createDeploymentApiPortsV1(
         providers({ warningLifecycle: { open: () => {}, read: () => {} } }),
@@ -398,7 +398,6 @@ describe("生产 API 全端口装配契约", () => {
   it("组装真实公开投影工厂与完整质量两阶段端口，并保留 API 运维结果 Schema", async () => {
     const subscription = { kind: "succeeded", result: { eventRefs: [] } };
     const runEvents = {
-      subscribe: vi.fn(async () => subscription),
       subscribeWithSourceAuthorization: vi.fn(async () => subscription),
     };
     const options = providers({ runEvents });
@@ -411,8 +410,6 @@ describe("生产 API 全端口装配契约", () => {
     expect(typeof ports.qualityProjectionQuery.queryWithSourceGrants).toBe("function");
     expect(typeof ports.systemOperationsRead.read).toBe("function");
     const request = { kind: "subscribe" };
-    await expect(ports.projection.subscribe(request)).resolves.toBe(subscription);
-    expect(runEvents.subscribe).toHaveBeenCalledWith(request);
     const authorizeEvent = async () => undefined;
     await expect(
       ports.runEventSubscription.subscribeWithSourceAuthorization(request, authorizeEvent),

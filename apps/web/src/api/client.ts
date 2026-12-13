@@ -7,6 +7,7 @@ import {
 } from "./errors.js";
 import { C09RouteUnavailableError, isRouteUnavailableResponse } from "./openapi.js";
 import { notifySessionRequired } from "./sessionEvents";
+import type { EvaluationUnitRefV1 } from "@riskflow/contracts/ports";
 
 /**
  * 迁入页面按语义给出错误码，这里做一次受控收敛：
@@ -54,6 +55,7 @@ export interface QueryEnvelope {
   readonly requestedAt: string;
   readonly requestedSpatialScopeRefs: readonly unknown[];
   readonly requestedSourceVersionRefs: readonly unknown[];
+  readonly unit?: EvaluationUnitRefV1;
   readonly payload: Record<string, unknown>;
 }
 
@@ -297,19 +299,23 @@ export const postRaw = async (request: {
   });
 
 /** 查询传输信封：projectId 只走路径，不进 body；触达资料正文的查询必须声明来源版本。 */
-export const postQuery = async (input: {
+type QueryInput = {
   readonly projectId: string;
   readonly branch: string;
   readonly payload: Record<string, unknown>;
   readonly sourceVersionRefs?: readonly unknown[];
+  readonly spatialScopeRefs?: readonly unknown[];
+  readonly unit?: EvaluationUnitRefV1;
   readonly signal?: AbortSignal;
-}): Promise<unknown> => {
+};
+
+export const prepareQueryEnvelope = (input: QueryInput): QueryEnvelope => {
   assertProjectId(input.projectId);
-  const envelope: QueryEnvelope = {
+  return Object.freeze({
     schemaVersion: "1",
     queryId: nextQueryId(input.projectId, input.branch),
     requestedAt: new Date().toISOString(),
-    requestedSpatialScopeRefs: [],
+    requestedSpatialScopeRefs: [...(input.spatialScopeRefs ?? [])],
     requestedSourceVersionRefs: [
       ...(input.sourceVersionRefs ??
         (input.branch === "risk-assessment.read" ||
@@ -318,8 +324,13 @@ export const postQuery = async (input: {
           ? selectedAssessmentSources(input.projectId)
           : [])),
     ],
+    ...(input.unit === undefined ? {} : { unit: input.unit }),
     payload: input.payload,
-  };
+  });
+};
+
+export const postQuery = async (input: QueryInput): Promise<unknown> => {
+  const envelope = prepareQueryEnvelope(input);
   return postRaw({
     path: `/api/v1/projects/${encodeURIComponent(input.projectId)}/queries/${input.branch}`,
     body: envelope as unknown as Record<string, unknown>,
@@ -339,13 +350,8 @@ export const unwrapQueryResult = (body: unknown): unknown => {
   return record.result;
 };
 
-export const submitQuery = async (input: {
-  readonly projectId: string;
-  readonly branch: string;
-  readonly payload: Record<string, unknown>;
-  readonly sourceVersionRefs?: readonly unknown[];
-  readonly signal?: AbortSignal;
-}): Promise<unknown> => unwrapQueryResult(await postQuery(input));
+export const submitQuery = async (input: QueryInput): Promise<unknown> =>
+  unwrapQueryResult(await postQuery(input));
 
 export interface CommandEnvelope {
   readonly schemaVersion: "1";
@@ -354,6 +360,7 @@ export interface CommandEnvelope {
   readonly issuedAt: string;
   readonly requestedSpatialScopeRefs: readonly unknown[];
   readonly requestedSourceVersionRefs: readonly unknown[];
+  readonly unit?: EvaluationUnitRefV1;
   readonly payload: Record<string, unknown>;
 }
 
@@ -377,6 +384,7 @@ export const prepareCommand = (input: {
   readonly commandId?: string;
   readonly spatialScopeRefs?: readonly unknown[];
   readonly sourceVersionRefs?: readonly unknown[];
+  readonly unit?: EvaluationUnitRefV1;
 }): PreparedCommandV1 => {
   assertProjectId(input.projectId);
   const commandId = input.commandId ?? nextCommandId(input.projectId, input.branch);
@@ -390,12 +398,8 @@ export const prepareCommand = (input: {
       idempotencyKey: commandId,
       issuedAt: new Date().toISOString(),
       requestedSpatialScopeRefs: [...(input.spatialScopeRefs ?? [])],
-      requestedSourceVersionRefs: [
-        ...(input.sourceVersionRefs ??
-          (input.branch === "workflow.start-run"
-            ? selectedAssessmentSources(input.projectId)
-            : [])),
-      ],
+      requestedSourceVersionRefs: [...(input.sourceVersionRefs ?? [])],
+      ...(input.unit === undefined ? {} : { unit: input.unit }),
       payload: input.payload,
     }),
   });

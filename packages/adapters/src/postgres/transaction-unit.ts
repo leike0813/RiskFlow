@@ -13,6 +13,10 @@ import {
   type TransactionHandlerV1,
   type TransactionUnitV1,
 } from "@riskflow/core/persistence";
+import {
+  EvaluationUnitPlacementConflictError,
+  registerCommandUnitPlacement,
+} from "../evaluation-units/unit-placement.js";
 import { makePersistenceError, mapPostgresError } from "./pool.js";
 import type { PostgresDatabase } from "./types.js";
 import type { OwnerScopeV2 } from "@riskflow/contracts/common";
@@ -195,7 +199,11 @@ export class PostgresTransactionUnit implements TransactionUnitV1 {
     if (!parsedCommand.success)
       throw makePersistenceError("TRANSACTION_FAILED", "transaction.command");
     const validCommand = parsedCommand.data;
-    const payloadSha256 = sha256CanonicalJson(validCommand.payload);
+    const payloadSha256 = sha256CanonicalJson(
+      validCommand.unit === undefined
+        ? validCommand.payload
+        : { unit: validCommand.unit, payload: validCommand.payload },
+    );
 
     try {
       let transactionBuilder = this.#db.transaction();
@@ -243,6 +251,7 @@ export class PostgresTransactionUnit implements TransactionUnitV1 {
           const commit = AtomicCommitV1Schema.safeParse(commitResult);
           if (!commit.success) throw eventContractError();
           assertCommitBelongsToCommand(validCommand, commit.data);
+          await registerCommandUnitPlacement(transaction, validCommand, commit.data.resultRef);
 
           const audit = commit.data.audit;
           await transaction
@@ -332,6 +341,8 @@ export class PostgresTransactionUnit implements TransactionUnitV1 {
         }
       });
     } catch (error) {
+      // 单元落位冲突是业务事实冲突，不折算成持久化故障。
+      if (error instanceof EvaluationUnitPlacementConflictError) throw error;
       throw mapPostgresError(error, "transaction.execute");
     }
   }

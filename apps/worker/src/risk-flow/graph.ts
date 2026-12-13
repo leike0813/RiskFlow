@@ -28,7 +28,6 @@ import {
   type AuthorizationContextV2,
   type AgentTaskResultRefV1,
   type AgentTaskRefV1,
-  type ReviewDecisionRefV1,
   type ContentArtifactRefV1,
   type ContractReferenceV1,
   type IdentificationPreparationSnapshotRefV1,
@@ -36,7 +35,6 @@ import {
   type ResponseRecommendationRefV1,
   type RiskFlowRunResultRefV1,
   type RouteDecisionRefV1,
-  type ReviewTaskRefV1,
   type SpatialScopeRefV1,
   type StageResultRefV1,
   type StandardizedRiskRecordRefV1,
@@ -243,7 +241,7 @@ export type RiskFlowResumeValueV1 =
     >
   | { readonly kind: "agent-task-completed"; readonly agentTaskResultRef: AgentTaskResultRefV1 }
   | { readonly kind: "agent-task-failed"; readonly agentTaskRef: AgentTaskRefV1 }
-  | { readonly kind: "review-resolved"; readonly reviewDecisionRef: ReviewDecisionRefV1 }
+  | Extract<import("@riskflow/contracts/ports").ResumeCauseV1, { kind: "review-resolved" }>
   | {
       readonly kind: "inputs-ready";
       readonly knowledgePreparationTaskRef?: Extract<
@@ -1594,30 +1592,10 @@ const childSkippedTails = async (input: {
   return body?.bodyKind === "run-result" ? body.runResult.skippedTails : [];
 };
 
-/**
- * 评估子运行的复核等待是否落在本次恢复范围内。
- *
- * 父图只能看到子运行登记的等待事实——复核任务引用（目标工件 + 等待运行）。父图没有读取
- * 复核决定正文的端口，因此不自行判断“这个决定是不是这条复核的决定”，也不伪造决定事实：
- * 精确绑定由等待运行事实承担（该复核等待的就是本子运行或本父运行），决定正文与复核任务的
- * 对应性由子图与 C07 证明承担（design D-08）。
- */
-const reviewWaitingMatchesRun = (input: {
-  readonly reviewTaskRef: ReviewTaskRefV1;
-  readonly runRefs: readonly WorkflowRunRefV1[];
-}): boolean =>
-  input.runRefs.some(
-    (runRef) =>
-      input.reviewTaskRef.waitingRunRef?.reference.entityId === runRef.reference.entityId &&
-      input.reviewTaskRef.waitingRunRef?.reference.versionId === runRef.reference.versionId,
-  );
-
 export const assessmentWaitingMatches = (
   waiting: WaitingRefV1 | undefined,
   cause: RiskFlowGraphRunContextV1["assessmentResumeCause"],
   parentWaiting: WaitingRefV1 | undefined,
-  childRunRef: WorkflowRunRefV1,
-  parentRunRef: WorkflowRunRefV1,
 ): boolean => {
   switch (cause?.kind) {
     case "agent-task-completed":
@@ -1644,13 +1622,10 @@ export const assessmentWaitingMatches = (
       );
     case "review-resolved":
       return (
-        waiting?.kind === "review" &&
-        parentWaiting?.kind === "review" &&
-        refKeyOf(waiting.reviewTaskRef) === refKeyOf(parentWaiting.reviewTaskRef) &&
-        reviewWaitingMatchesRun({
-          reviewTaskRef: waiting.reviewTaskRef,
-          runRefs: [childRunRef, parentRunRef],
-        })
+        waiting?.kind === "approval" &&
+        parentWaiting?.kind === "approval" &&
+        refKeyOf(waiting.approvalSubmissionRef) === refKeyOf(parentWaiting.approvalSubmissionRef) &&
+        refKeyOf(waiting.approvalSubmissionRef) === refKeyOf(cause.approvalSubmissionRef)
       );
     default:
       return false;
@@ -1697,13 +1672,7 @@ const aggregateAssessmentSubRuns = async (input: {
       cause !== undefined &&
       (!run.assessmentResumeTarget ||
         refKeyOf(childRunRef) === refKeyOf(run.assessmentResumeTarget)) &&
-      assessmentWaitingMatches(
-        state.lastWaitingRef,
-        cause,
-        parent?.lastWaitingRef,
-        childRunRef,
-        run.runRef,
-      )
+      assessmentWaitingMatches(state.lastWaitingRef, cause, parent?.lastWaitingRef)
     ) {
       let command;
       if (run.entryMode === "identify-and-assess") {
@@ -1997,13 +1966,13 @@ const recordNodeFailure = async (input: {
 /** 识别子图状态 → 父运行等待引用：只投影已成立的等待与待复核任务，不伪造等待种类。 */
 const identificationWaitings = (input: {
   readonly waitingRef?: IdentificationGraphStateV1["waitingRef"];
-  readonly reviewTaskRefs: IdentificationGraphStateV1["reviewTaskRefs"];
+  readonly approvalSubmissionRefs: IdentificationGraphStateV1["approvalSubmissionRefs"];
 }): readonly WaitingRefV1[] =>
   dedupeWaitings([
     ...(input.waitingRef === undefined ? [] : [input.waitingRef]),
-    ...input.reviewTaskRefs.map((reviewTaskRef): WaitingRefV1 => ({
-      kind: "review",
-      reviewTaskRef,
+    ...input.approvalSubmissionRefs.map((approvalSubmissionRef): WaitingRefV1 => ({
+      kind: "approval",
+      approvalSubmissionRef,
     })),
   ]);
 
@@ -2209,7 +2178,7 @@ const stageIdentification: StageHandlerV1 = async ({ ports, run }) => {
     childState.status === "waiting"
       ? identificationWaitings({
           ...(childState.waitingRef === undefined ? {} : { waitingRef: childState.waitingRef }),
-          reviewTaskRefs: childState.reviewTaskRefs,
+          approvalSubmissionRefs: childState.approvalSubmissionRefs,
         })
       : [];
   const actionSuffix = `identification:${sha256CanonicalJson({

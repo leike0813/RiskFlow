@@ -1,3 +1,4 @@
+/* global URLSearchParams */
 /**
  * A 轮失败用例根因诊断（不属于产品代码，仅用于本轮实机验收）。
  *
@@ -24,13 +25,13 @@ const queries = [];
 page.on("response", async (response) => {
   const url = response.url();
   if (!url.includes("/queries/")) return;
-  let payload = null;
+  let payload;
   try {
     payload = response.request().postDataJSON()?.payload ?? null;
   } catch {
     payload = null;
   }
-  let body = null;
+  let body;
   try {
     body = await response.text();
   } catch {

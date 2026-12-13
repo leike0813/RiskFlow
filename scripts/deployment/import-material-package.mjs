@@ -347,6 +347,7 @@ export const importMaterialPackageV1 = async ({
           ...identity("publish"),
           action: {
             kind: "publish",
+            reason: "按已批准资料包发布",
             materialId: item.materialId,
             expectedRevision: 3,
             originalRef: original.originalRef,

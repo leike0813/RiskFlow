@@ -47,6 +47,7 @@ export const createDeploymentGovernanceCompositionV1 = ({
     access,
     artifactStore,
     artifactReferenceGuard: referenceGuard,
+    systemAdministration: access,
     preparationRead: cleaning.store,
     engineeringData: contextSource,
     reviewAudit: review,
@@ -174,7 +175,7 @@ export const createDeploymentGovernancePreparationV1 = ({
           compositions.cleaning.store.readModelObservation(task, artifactRef),
       })
     : undefined;
-  const allowed = new Set(["submit-revision", "request-review", "publish-approved-release"]);
+  const allowed = new Set(["submit-revision", "publish-approved-release"]);
   return {
     registry,
     review,
@@ -219,13 +220,14 @@ export const createDeploymentGovernancePreparationV1 = ({
               },
             }
           : {}),
+        systemKnowledgeGovernance:
+          base.systemKnowledgeGovernance ?? compositions.knowledge.systemKnowledgeGovernance,
         knowledgeModeling: {
           govern: (command) => use("govern", command),
           resolve: (command) => use("resolve", command),
           retrieve: (command) => use("retrieve", command),
         },
         reviewAudit: base.reviewAudit ?? review,
-        reviewDecisionAvailability: foundation.authorizationScope.readReviewDecisionAvailability,
       };
     },
   };

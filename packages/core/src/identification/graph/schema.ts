@@ -21,7 +21,7 @@ import {
   IdentificationWorkPlanRefV1Schema,
   IdentificationZeroResultRefV1Schema,
   type IdentificationWorkPlanRefV1,
-  ReviewTaskRefV1Schema,
+  ApprovalSubmissionRefV1Schema,
   SourceSegmentSetRefV1Schema,
   SourceVersionRefV1Schema,
   SpatialScopeRefV1Schema,
@@ -147,7 +147,7 @@ export const IdentificationGraphWaitingV1Schema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("human-review"),
-    reviewTaskRef: ReviewTaskRefV1Schema,
+    approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
     groupRef: IdentificationGroupRefV1Schema,
   }),
 ]);
@@ -255,7 +255,7 @@ export const IdentificationGraphRunResultV1Schema = z.strictObject({
   acceptedRiskRecordRefs: z.array(StandardizedRiskRecordRefV1Schema),
   acceptedEventRefs: z.array(DomainEventRefV1Schema),
   rejectedGroupRefs: z.array(IdentificationGroupRefV1Schema),
-  pendingReviewTaskRefs: z.array(ReviewTaskRefV1Schema),
+  pendingApprovalSubmissionRefs: z.array(ApprovalSubmissionRefV1Schema),
   failedWorkItemRefs: z.array(IdentificationWorkItemRefV1Schema),
   skippedWorkItemRefs: z.array(IdentificationWorkItemRefV1Schema),
   /** D-05 零结果逐项引用：缺省读作空数组，历史汇总正文仍可解析。 */

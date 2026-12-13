@@ -10,15 +10,18 @@
  */
 import { describe, expect, it } from "vitest";
 
+import type {
+  ApprovalDecideCommandV1,
+  ApprovalDecisionWritePortV1,
+} from "../../src/review-audit/approval.js";
+type DecisionResult = Awaited<ReturnType<ApprovalDecisionWritePortV1["decide"]>>;
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
   ModuleErrorV1Schema,
   type AuthorizationContextV2,
   type IdentificationCandidateSetRefV1,
   type IdentificationGroupRefV1,
-  type ReviewDecisionCommandV1,
-  type ReviewDecisionResultV1,
-  type ReviewTaskRefV1,
+  type ApprovalSubmissionRefV1,
   type ValidatedCandidateSetRefV1,
 } from "@riskflow/contracts/ports";
 
@@ -57,12 +60,11 @@ const waitingRunRef = {
   kind: "workflow-run" as const,
   reference: versionRef(`identification-run:${PROJECT}:work-plan-c23`),
 };
-const reviewTaskRef: ReviewTaskRefV1 = {
-  kind: "review-task",
+const approvalSubmissionRef: ApprovalSubmissionRefV1 = {
+  kind: "approval-submission",
   reference: versionRef(`identification-group-review:${PROJECT}:digest-group`, "v1"),
-  reviewType: "identification-group",
+  approvalPoint: "identification-acceptance",
   targetRef: groupRef,
-  waitingRunRef,
 };
 const validationSnapshotRef = {
   kind: "validation-snapshot" as const,
@@ -95,8 +97,8 @@ const validatedCandidateSetRef: ValidatedCandidateSetRefV1 = {
     "digest-revised-validation",
   ),
 };
-const reviewDecisionRef = {
-  kind: "review-decision" as const,
+const approvalDecisionRef = {
+  kind: "approval-decision" as const,
   reference: versionRef("review-decision-1"),
 };
 
@@ -122,11 +124,10 @@ const pendingTask = (): Extract<
   IdentificationPendingReviewReadV1,
   { kind: "pending" }
 >["task"] => ({
-  reviewTaskRef,
+  approvalSubmissionRef,
   groupRef,
   validationSnapshotRef,
   evidenceSnapshotRef,
-  reviewPolicyRef: versionRef("review-policy"),
   waitingRunRef,
 });
 
@@ -147,7 +148,7 @@ const rawCommand = (
   actorId: ACTOR,
   issuedAt: TIMESTAMP,
   authorization: authorization(),
-  reviewTaskRef,
+  approvalSubmissionRef,
   reasonCode: "review-complete",
   decision: { reviewType: "identification-group", ...decision },
   ...overrides,
@@ -162,13 +163,13 @@ const commandFor = (
 interface HarnessOverrides {
   readonly pendingRead?: IdentificationPendingReviewReadV1;
   readonly revisionOutcome?: unknown;
-  readonly decisionResult?: ReviewDecisionResultV1;
+  readonly decisionResult?: DecisionResult;
 }
 
 const makeHarness = (overrides: HarnessOverrides = {}) => {
   const calls = { pendingReads: 0, revisions: 0, decisions: 0 };
   const revisionInputs: unknown[] = [];
-  const decisionCommands: ReviewDecisionCommandV1[] = [];
+  const decisionCommands: ApprovalDecideCommandV1[] = [];
   const pendingReviewReader: IdentificationPendingReviewReaderV1 = {
     async readPendingIdentificationReview() {
       calls.pendingReads += 1;
@@ -186,14 +187,14 @@ const makeHarness = (overrides: HarnessOverrides = {}) => {
       }) as never;
     },
   };
-  const review = {
-    async decideReview(command: ReviewDecisionCommandV1): Promise<ReviewDecisionResultV1> {
+  const approval = {
+    async decide(command: ApprovalDecideCommandV1) {
       calls.decisions += 1;
       decisionCommands.push(command);
       return (
         overrides.decisionResult ?? {
           kind: "succeeded",
-          result: { reviewDecisionRef },
+          value: { decision: { approvalDecisionRef } },
         }
       );
     },
@@ -201,7 +202,7 @@ const makeHarness = (overrides: HarnessOverrides = {}) => {
   const options = {
     pendingReviewReader,
     reviewRevision,
-    review,
+    approval,
     now: () => new Date(TIMESTAMP),
   } as IdentificationHumanReviewServiceOptionsV1;
   return {
@@ -215,10 +216,10 @@ const makeHarness = (overrides: HarnessOverrides = {}) => {
 const failedError = (result: IdentificationHumanReviewResultV1) =>
   result.kind === "failed" ? result.error : undefined;
 
-const lastDecision = (commands: readonly ReviewDecisionCommandV1[]) => {
+const lastDecision = (commands: readonly ApprovalDecideCommandV1[]) => {
   const command = commands.at(-1);
   if (command === undefined) throw new Error("no review decision was submitted");
-  return command.payload.decision;
+  return command.decision;
 };
 
 // ============================================================ 单项决定与修订接线
@@ -236,7 +237,7 @@ describe("C23 单项复核决定", () => {
 
     expect(result).toEqual({
       kind: "succeeded",
-      result: { outcomeKind: "decided", reviewDecisionRef, waitingRunRef },
+      result: { outcomeKind: "decided", approvalDecisionRef, waitingRunRef },
     });
     expect(lastDecision(harness.decisionCommands)).toEqual({
       reviewType: "identification-group",
@@ -255,7 +256,7 @@ describe("C23 单项复核决定", () => {
       kind: "succeeded",
       result: {
         outcomeKind: "revised",
-        reviewDecisionRef,
+        approvalDecisionRef,
         waitingRunRef,
         revisedCandidateSetRef,
         validatedCandidateSetRef,
@@ -288,7 +289,7 @@ describe("C23 单项复核决定", () => {
       kind: "succeeded",
       result: {
         outcomeKind: "revised",
-        reviewDecisionRef,
+        approvalDecisionRef,
         waitingRunRef,
         revisedCandidateSetRef,
         validatedCandidateSetRef,
@@ -305,7 +306,7 @@ describe("C23 单项复核决定", () => {
       code: "STALE_VERSION",
       category: "concurrency",
       retryable: false,
-      targetRef: reviewTaskRef,
+      targetRef: groupRef,
     });
     const harness = makeHarness({ decisionResult: { kind: "failed", error: c07Error } });
     const result = await harness.service.decide(commandFor({ kind: "approve-unchanged" }));
@@ -327,15 +328,13 @@ describe("C23 单项复核决定", () => {
     expect(error?.code).toBe(code);
     expect(harness.calls.decisions).toBe(0);
     if (code === "AUTHORIZATION_DENIED") {
-      expect(error?.requiredActions).toEqual([
-        "accept-identification-results",
-        "accept-or-revise-scoring",
-        "adopt-and-close-response",
-        "approve-calibration",
-      ]);
+      expect(error?.requiredActions).toEqual(["accept-identification-results"]);
     }
     if (code === "STALE_VERSION") {
-      expect(error?.targetRef).toEqual(reviewTaskRef);
+      expect(error?.targetRef).toEqual({
+        kind: "approval-submission",
+        reference: approvalSubmissionRef.reference,
+      });
     }
   });
 
@@ -407,18 +406,18 @@ describe("C23 严格修订输入", () => {
   it("拒绝非 identification-group 复核任务", async () => {
     const harness = makeHarness();
     const foreignTask = {
-      ...reviewTaskRef,
+      ...approvalSubmissionRef,
       reviewType: "knowledge-revision",
       targetRef: { kind: "knowledge-revision", reference: versionRef("knowledge-revision-1") },
     };
     expect(
       IdentificationHumanReviewCommandV1Schema.safeParse(
-        rawCommand({ kind: "reject" }, { reviewTaskRef: foreignTask }),
+        rawCommand({ kind: "reject" }, { approvalSubmissionRef: foreignTask }),
       ).success,
     ).toBe(false);
 
     const result = await harness.service.decide(
-      rawCommand({ kind: "reject" }, { reviewTaskRef: foreignTask }) as never,
+      rawCommand({ kind: "reject" }, { approvalSubmissionRef: foreignTask }) as never,
     );
     expect(failedError(result)?.code).toBe("UNSUPPORTED_CONTRACT");
     expect(harness.calls.decisions).toBe(0);
@@ -435,8 +434,8 @@ describe("C23 批量原样通过与拒绝", () => {
     ...commandFor({ kind }),
     commandId: `command-batch-${suffix}`,
     idempotencyKey: `idempotency-batch-${suffix}`,
-    reviewTaskRef: {
-      ...reviewTaskRef,
+    approvalSubmissionRef: {
+      ...approvalSubmissionRef,
       reference: versionRef(`identification-group-review:${PROJECT}:digest-group`, `v-${suffix}`),
     },
   });
@@ -450,10 +449,13 @@ describe("C23 批量原样通过与拒绝", () => {
     const inspected: string[] = [];
     const reader: IdentificationPendingReviewReaderV1 = {
       async readPendingIdentificationReview(input) {
-        inspected.push(input.reviewTaskRef.reference.versionId);
-        return input.reviewTaskRef.reference.versionId === "v-2"
+        inspected.push(input.approvalSubmissionRef.reference.versionId);
+        return input.approvalSubmissionRef.reference.versionId === "v-2"
           ? { kind: "blocked", detailCode: "review-task-stale" }
-          : { kind: "pending", task: { ...pendingTask(), reviewTaskRef: valid.reviewTaskRef } };
+          : {
+              kind: "pending",
+              task: { ...pendingTask(), approvalSubmissionRef: valid.approvalSubmissionRef },
+            };
       },
     };
     const service = new IdentificationHumanReviewService({
@@ -463,11 +465,11 @@ describe("C23 批量原样通过与拒绝", () => {
           throw new Error("unexpected revision");
         },
       },
-      review: {
-        async decideReview(command) {
+      approval: {
+        async decide(command) {
           harness.calls.decisions += 1;
           harness.decisionCommands.push(command);
-          return { kind: "succeeded", result: { reviewDecisionRef } };
+          return { kind: "succeeded", value: { decision: { approvalDecisionRef } } };
         },
       },
       now: () => new Date(TIMESTAMP),
@@ -499,7 +501,7 @@ describe("C23 批量原样通过与拒绝", () => {
       "command-batch-1",
       "command-batch-2",
     ]);
-    expect(harness.decisionCommands.map((command) => command.payload.decision.kind)).toEqual([
+    expect(harness.decisionCommands.map((command) => command.decision.kind)).toEqual([
       "approve-unchanged",
       "reject",
     ]);

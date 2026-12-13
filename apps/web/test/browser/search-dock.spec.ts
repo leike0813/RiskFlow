@@ -298,16 +298,15 @@ const buildAcceptanceFacts = async (page) => {
     expect(adopted.status, JSON.stringify(adopted.body)).toBe(200);
   }
 
-  // 已决定的复核任务：用种子里的第一条分页任务走原决定命令，历史直达与「不收录」共用它。
-  const decidedReview = server.searchDock.pagedReviewTasks[0];
+  // 已决定的审批提交：用正式识别验收批准命令登记决定。
+  const approvalSubmission = server.searchDock.pagedApprovalSubmissions[0];
   const decided = await postBranch(
     page,
-    "review-audit.decide-review",
-    commandEnvelope(`spec-ch9-decide-${decidedReview.reference.entityId}`, {
-      reviewTaskRef: decidedReview,
-      targetRef: decidedReview.targetRef,
+    "risk-identification.approve-acceptance",
+    commandEnvelope(`spec-ch9-approve-${approvalSubmission.reference.entityId}`, {
+      approvalSubmissionRef: approvalSubmission,
+      targetRef: approvalSubmission.targetRef,
       decision: { reviewType: "identification-group", kind: "approve-unchanged" },
-      reasonCode: "spec-ch9-decided",
     }),
     "commands",
   );
@@ -416,7 +415,7 @@ const sourceStates = (result) =>
 
 /**
  * 现场处置角色的来源视图：新角色平表下「操作员」持有读工程业务事实，资料目录来源
- * （engineering-data.source-catalog）照常可读；复核来源（review-audit.queue-read）
+ * （engineering-data.source-catalog）照常可读；复核来源（review-audit.read）
  * 需要读审计与追溯，只属项目管理员，因此仍被拒。
  */
 const RESPONDER_SOURCE_STATES = {
@@ -684,7 +683,7 @@ test("待办四来源并列且不合并计数，处置类条目指向规范承�
   );
 });
 
-test("历史复核直达：已决定的复核任务按精确 URL 打开详情且不提供决定", async ({ page }) => {
+test("已决定审批提交按精确 URL 打开详情并保留决定记录", async ({ page }) => {
   const taskId = fixture.decidedReview.reference.entityId;
   const versionId = fixture.decidedReview.reference.versionId;
   await login(
@@ -859,7 +858,7 @@ test("单域角色：现场处置角色仍可达本域，六导航不成为权�
   }
   await expect(todoSource(page, "reviews")).toHaveAttribute("data-todo-state", "forbidden");
 
-  // 入口资格不隐含来源读权：该角色无复核来源分支（review-audit.queue-read），
+  // 入口资格不隐含来源读权：该角色无复核来源分支（review-audit.read），
   // 其余四个来源照常返回真实命中，且没有任何来源技术故障。被拒来源不进入界面
   // （不披露存在性），因此来源判权以真实读取结果为据。
   const { panel, result } = await search(page, fixture.listedWarning.taskRef.reference.entityId);
@@ -888,7 +887,7 @@ test("撤权：一个来源的授权撤回后只有该来源失败，其余来�
   await closeSearch(page);
 
   // 真实 C06 成员改写：查看者改为只有现场处置角色，复核来源（唯一使用
-  // `review-audit.queue-read` 的来源）因此失去读权；预警等来源不受影响。
+  // `review-audit.read` 的来源）因此失去读权；预警等来源不受影响。
   await server.setViewerMembershipStatus("active", "operator");
   try {
     await page.goto(`${server.origin}${withProject("/overview?tab=todo")}`);
@@ -964,7 +963,7 @@ test("独立故障与迟到响应：中止一个来源不影响其它来源，�
   await login(page, server.operatorLogin, withProject("/overview?tab=todo"));
 
   // 独立故障：只中止「预警」来源的待办读，其余三个来源必须照常可用。
-  await page.route("**/queries/review-todo.read", async (route) => {
+  await page.route("**/queries/projection.dashboard-read", async (route) => {
     const payload = route.request().postDataJSON()?.payload ?? {};
     if (payload.source === "warnings") {
       await route.abort();
@@ -979,7 +978,7 @@ test("独立故障与迟到响应：中止一个来源不影响其它来源，�
     const block = await waitTodoSettled(page, source);
     await expect(block).toHaveAttribute("data-todo-state", "ready");
   }
-  await page.unroute("**/queries/review-todo.read");
+  await page.unroute("**/queries/projection.dashboard-read");
 
   // 迟到响应：故意把旧关键词的应答压住，输入新关键词后再放行。
   // 代次守卫必须丢弃旧应答——面板只能呈现新关键词的结果。
@@ -1032,7 +1031,7 @@ test("待办原位重试：连续失败可再次请求，恢复后保留前页�
   const request = () =>
     page.waitForResponse(
       (response) =>
-        response.url().includes("/queries/review-todo.read") &&
+        response.url().includes("/queries/projection.dashboard-read") &&
         response.request().postDataJSON()?.payload?.source === "reviews",
       { timeout: 10_000 },
     );

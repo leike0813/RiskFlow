@@ -1,3 +1,4 @@
+import { approvalWaitingRefV1 } from "@riskflow/contracts/ports";
 /**
  * C24 生产组合根（design D-01/D-03/D-05，IP-16）。
  *
@@ -6,7 +7,7 @@
  * 构造阶段即拒绝，不产生部分组合，不提供内存回退，也不内建策略默认值（策略只来自注入的不可变
  * 策略目录，按精确引用解析）。
  *
- * 恢复消费者只消费既有的 `review.review-resolved.v1` 领域事件：人工决定落地后按事件身份恢复
+ * 恢复消费者只消费既有的 `approval.decided.v1` 领域事件：人工决定落地后按事件身份恢复
  * 原线程，同一 `eventId` 重放不产生第二次副作用。C23 任务完成没有对应领域事件，按设计由 C23
  * 完成回执直接调用 `runtime.resume`（`agent-task-completed` 原因），本组合根不新造事件。
  */
@@ -135,7 +136,7 @@ export interface IdentificationGraphCompositionV1 {
   readonly ports: IdentificationGraphPortsV1;
   readonly graph: IdentificationGraphRunnerV1;
   readonly runtime: IdentificationGraphRuntimeV1;
-  /** 恢复消费者入口：只消费 `review.review-resolved.v1`。 */
+  /** 恢复消费者入口：只消费 `approval.decided.v1`。 */
   readonly consumeRecoveryEvent: (
     event: DomainEventV1,
   ) => Promise<{ readonly resultRef: unknown; readonly replayed: boolean }>;
@@ -223,12 +224,12 @@ export const createIdentificationGraphComposition = (
     event: DomainEventV1,
   ): Promise<{ readonly resultRef: unknown; readonly replayed: boolean }> => {
     // 只有复核决定落地事件触发恢复；其它事件不属于本消费者，按既有消费者的既约语义处理。
-    if (event.eventType !== "review.review-resolved.v1") {
+    if (event.eventType !== "approval.decided.v1") {
       throw new TypeError("identification graph recovery consumer only accepts review decisions");
     }
     return await options.recoveryConsumer.consume(consumerName, event, async () => {
-      if (event.payload.reviewTaskRef.reviewType !== "identification-group") {
-        return { resultRef: event.payload.reviewDecisionRef };
+      if (event.payload.approvalSubmissionRef.approvalPoint !== "identification-acceptance") {
+        return { resultRef: event.payload.approvalDecisionRef };
       }
       const recovery = await options.recoveryAuthorization({ event });
       if (recovery === undefined) {
@@ -278,7 +279,8 @@ export const createIdentificationGraphComposition = (
         expectedRunVersionId: latest.state.runVersionId,
         resumeCause: {
           kind: "review-resolved",
-          reviewDecisionRef: event.payload.reviewDecisionRef,
+          approvalSubmissionRef: approvalWaitingRefV1(event.payload.approvalSubmissionRef),
+          approvalDecisionRef: event.payload.approvalDecisionRef,
         },
       });
       return { resultRef: runRef };

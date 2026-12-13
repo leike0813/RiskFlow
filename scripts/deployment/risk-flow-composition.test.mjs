@@ -303,6 +303,7 @@ describe("C41 部署人工决定与反馈组合", () => {
           access: { verify: vi.fn() },
         },
         authorizeDownstream: vi.fn(),
+        approval: { decide: vi.fn() },
         assessmentProof,
         responseLifecycle,
         responseContext,

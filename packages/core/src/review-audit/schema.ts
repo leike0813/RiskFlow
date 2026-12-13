@@ -6,6 +6,7 @@ import {
   ReviewDecisionRefV1Schema,
   ReviewDecisionV1Schema,
   ReviewTaskRefV1Schema,
+  ReviewTaskStatusV1Schema,
   ReviewTargetRefV1Schema,
   WorkflowRunRefV1Schema,
 } from "@riskflow/contracts/ports";
@@ -15,9 +16,11 @@ import {
   VersionReferenceSchema,
 } from "@riskflow/contracts/common";
 
-export const REVIEW_TASK_STATUS_V1_VALUES = ["pending", "decided", "superseded"] as const;
-export const ReviewTaskStatusV1Schema = z.enum(REVIEW_TASK_STATUS_V1_VALUES);
-export type ReviewTaskStatusV1 = z.infer<typeof ReviewTaskStatusV1Schema>;
+export {
+  REVIEW_TASK_STATUS_V1_VALUES,
+  ReviewTaskStatusV1Schema,
+  type ReviewTaskStatusV1,
+} from "@riskflow/contracts/ports";
 
 export const ReviewTaskStateV1Schema = z
   .strictObject({
@@ -148,6 +151,11 @@ export const REVIEW_ACTIVITY_CODE_V1_VALUES = [
   "review.superseded",
   "review.decided",
   "review.decision-rejected",
+  "approval.submitted",
+  "approval.superseded",
+  "approval.withdrawn",
+  "approval.decided",
+  "approval.decision-rejected",
   "security.authorization-allowed",
   "security.authorization-rejected",
   "business.recorded",
@@ -159,6 +167,8 @@ export const ReviewActivitySourceTypeV1Schema = z.enum([
   "business-audit",
   "review-task",
   "review-rejection",
+  "approval-submission",
+  "approval-rejection",
   "security-audit",
 ]);
 export type ReviewActivitySourceTypeV1 = z.infer<typeof ReviewActivitySourceTypeV1Schema>;

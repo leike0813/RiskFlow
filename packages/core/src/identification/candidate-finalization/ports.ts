@@ -1,3 +1,5 @@
+import type { VersionReference } from "@riskflow/contracts/common";
+import type { ApprovalSubmissionWritePortV1 } from "../../review-audit/approval.js";
 import type {
   AuthorizationContextV2,
   IdentificationCandidateSetRefV1,
@@ -10,9 +12,8 @@ import type {
   ModuleBranchV1,
   ModuleErrorV1,
   ModelContextArtifactSetRefV1,
-  ReviewAuditPortV1,
-  ReviewDecisionRefV1,
-  ReviewTaskRefV1,
+  ApprovalDecisionRefV1,
+  ApprovalSubmissionRefV1,
   SpatialScopeRefV1,
   ValidatedCandidateSetRefV1,
   SourceVersionRefV1,
@@ -22,7 +23,6 @@ import type {
   StandardizedRiskRecordEnvelope,
 } from "@riskflow/contracts/records";
 import type { PersistedIdentificationInputSnapshot } from "@riskflow/contracts/workflows";
-import type { VersionReference } from "@riskflow/contracts/common";
 
 import type { ArtifactRefV1, ArtifactStoreV1 } from "../../artifacts/index.js";
 import type { PersistedModelContextPayload } from "../context/schema.js";
@@ -287,7 +287,7 @@ export type IdentificationGroupDecisionReadV1 =
   | {
       readonly kind: "decided";
       readonly decisionKind: IdentificationGroupDecisionKindV1;
-      readonly reviewDecisionRef: ReviewDecisionRefV1;
+      readonly approvalDecisionRef: ApprovalDecisionRefV1;
       readonly revisedCandidateSetRef?: IdentificationCandidateSetRefV1;
       readonly decidedAt: string;
     }
@@ -298,7 +298,7 @@ export interface IdentificationReviewDecisionReaderV1 {
   readIdentificationGroupDecision(input: {
     readonly projectId: string;
     readonly groupRef: IdentificationGroupRefV1;
-    readonly reviewTaskRef: ReviewTaskRefV1;
+    readonly approvalSubmissionRef: ApprovalSubmissionRefV1;
     readonly authorization: AuthorizationContextV2;
     readonly invocationId: string;
     readonly requestedAt: string;
@@ -489,7 +489,7 @@ export interface RiskCandidateHarnessPolicyReaderV1 {
 
 /**
  * C23 人工修订窄端口输入（design D-03/D-04/D-08）：只携带精确来源引用、允许字段修订与调用者
- * 提交的 `review-audit.decide-review` 授权。命令身份用于派生稳定内部登记身份，不成为公共契约。
+ * 提交的 `risk-identification.approve-acceptance` 授权。命令身份用于派生稳定内部登记身份，不成为公共契约。
  */
 export interface IdentificationReviewRevisionRequestV1 {
   readonly projectId: string;
@@ -517,7 +517,7 @@ export interface IdentificationReviewRevisionRequestV1 {
 /**
  * 修订窄端口的闭合结果（design D-09）：调用方按 `kind` 映射公共错误，不匹配完整文案。
  * - `revised`：后继候选集与已校验候选集已成立，可提交 `approve-revised-candidate`。
- * - `unauthorized`：当前 `review-audit.decide-review` 授权不成立。
+ * - `unauthorized`：当前 `risk-identification.approve-acceptance` 授权不成立。
  * - `stale`：来源任务/分组/候选/快照事实不是当前版本。
  * - `blocked`：修订本身未通过确定性校验或冻结范围约束。
  * - `conflict`：同一幂等身份已存在不同的修订载荷。
@@ -562,6 +562,6 @@ export interface RiskCandidateFinalizationServiceOptionsV1 {
   readonly artifactStore: ArtifactStoreV1;
   readonly transactionUnit: TransactionUnitV1;
   /** C07 复核请求与 C07 决定读取共用的既有公共分支，不新增任务表或事件。 */
-  readonly review: Pick<ReviewAuditPortV1, "requestReview">;
+  readonly approval: Pick<ApprovalSubmissionWritePortV1, "submit">;
   readonly now?: () => Date;
 }

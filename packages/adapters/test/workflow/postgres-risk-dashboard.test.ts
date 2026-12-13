@@ -9,9 +9,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
   AuthorizationContextV2Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   ModuleErrorV1Schema,
-  ReviewRequestV1Schema,
   RiskDashboardReadQueryV1Schema,
   RiskDashboardReadResultV1Schema,
   RiskDashboardRiskRecordsSourceRequestV1Schema,
@@ -43,10 +42,8 @@ import {
 import { PostgresEngineeringDataCatalogAdapter } from "../../src/engineering-data/catalog/index.js";
 import { PostgresRiskCandidateFinalizationAdapter } from "../../src/identification/candidate-finalization/postgres-risk-candidate-adapter.js";
 import { PostgresRiskIdentificationReadAdapter } from "../../src/identification/read/index.js";
-import {
-  PostgresReviewAuditAdapter,
-  PostgresReviewQueueReadAdapter,
-} from "../../src/review-audit/index.js";
+import { PostgresReviewQueueReadAdapter } from "../../src/review-audit/index.js";
+import { seedReviewTask, type ReviewAuditPostgresFixture } from "../review-audit/fixture.js";
 import {
   startWarningLifecycleFixture,
   type WarningLifecyclePostgresFixtureV1,
@@ -370,43 +367,23 @@ const startDashboardFixture = async (): Promise<DashboardFixtureV1> => {
       assessmentRecordRef: assessmentA.assessmentRecordRef,
     });
 
-    // ---------------------------------------------------------------- 待决定复核（真实 C33 写路径）
-    const reviewAudit = new PostgresReviewAuditAdapter({
-      db: c25.postgres.runtime.db,
+    // ---------------------------------------------------------------- 待决定复核（历史登记行）
+    // 复核请求入口已退场：仪表盘复核摘要仍按历史登记行统计，行由夹具按登记形状直接播种。
+    const reviewFixture: ReviewAuditPostgresFixture = {
+      postgres: c25.postgres.postgres,
+      runtime: c25.postgres.runtime,
       transactionUnit: c25.postgres.transactionUnit,
-      access: c25.postgres.access,
-      now: clock,
-    });
-    const reviewDecision = await c25.postgres.access.authorizeBusinessAction({
-      actorId: managerId,
+      close: async () => undefined,
+    };
+    await seedReviewTask(reviewFixture, {
       projectId,
-      actions: [...MODULE_BRANCH_ACTION_V1["review-audit.request-review"]],
-      branch: "review-audit.request-review",
-      invocationId: "dashboard-review-request",
-      requestedSpatialScopeRefs: [],
-      requestedSourceVersionRefs: [],
+      suffix: "dashboard-pending",
+      reviewType: "identification-group",
+      target: refOf("identification-group", "dashboard-review-target"),
+      waitingRunRef: refOf("workflow-run", "dashboard-review-run"),
+      requestedBy: managerId,
+      requestedAt: DASHBOARD_REQUESTED_AT,
     });
-    const reviewRequest = ReviewRequestV1Schema.parse({
-      kind: "request-review",
-      commandId: "dashboard-review-request",
-      idempotencyKey: "dashboard-review-request",
-      projectId,
-      actorId: managerId,
-      issuedAt: DASHBOARD_REQUESTED_AT,
-      authorization: reviewDecision.context,
-      payload: {
-        reviewType: "identification-group",
-        targetRef: refOf("identification-group", "dashboard-review-target"),
-        validationSnapshotRef: refOf("validation-snapshot", "dashboard-review-validation"),
-        evidenceSnapshotRef: refOf("evidence-snapshot", "dashboard-review-evidence"),
-        waitingRunRef: refOf("workflow-run", "dashboard-review-run"),
-        reviewPolicyRef: plainRef("review-policy"),
-      },
-    });
-    const reviewResult = await reviewAudit.requestReview(reviewRequest);
-    if (reviewResult.kind !== "succeeded") {
-      throw new TypeError(`dashboard review request failed: ${reviewResult.kind}`);
-    }
 
     // ---------------------------------------------------------------- 六个真实来源
     const identification = new PostgresRiskIdentificationReadAdapter({
@@ -424,12 +401,6 @@ const startDashboardFixture = async (): Promise<DashboardFixtureV1> => {
       db: c25.postgres.runtime.db,
       access: c25.postgres.access,
       artifactStore: c25.postgres.artifactStore,
-      resolvers: {
-        resolveReadQuery: (query, options) =>
-          c25.postgres.registry.resolveReadQuery(query, options),
-        resolveSnapshotQuery: (query, options) =>
-          c25.postgres.monitoringStore.resolveSnapshotQuery(query, options),
-      },
       now: clock,
     });
     const sources: RiskDashboardSourcesV1 = {
@@ -482,7 +453,7 @@ const startDashboardFixture = async (): Promise<DashboardFixtureV1> => {
       const decision = await c25.postgres.access.authorizeBusinessAction({
         actorId: managerId,
         projectId,
-        actions: [...MODULE_BRANCH_ACTION_V1["projection.dashboard-read"]],
+        actions: [...requiredActionsForBranchV1("projection.dashboard-read")],
         branch: "projection.dashboard-read",
         invocationId: queryId,
         requestedSpatialScopeRefs: [],
@@ -517,7 +488,7 @@ const startDashboardFixture = async (): Promise<DashboardFixtureV1> => {
       const decision = await c25.postgres.access.authorizeBusinessAction({
         actorId: managerId,
         projectId,
-        actions: [...MODULE_BRANCH_ACTION_V1["risk-identification.record-catalog"]],
+        actions: [...requiredActionsForBranchV1("risk-identification.record-catalog")],
         branch: "risk-identification.record-catalog",
         invocationId: queryId,
         requestedSpatialScopeRefs: [],

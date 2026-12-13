@@ -18,7 +18,8 @@ import {
   C09HttpError,
   clientError,
   getRaw,
-  nextQueryId,
+  prepareQueryEnvelope,
+  type QueryEnvelope,
   postRaw,
   submitQuery,
   unwrapQueryResult,
@@ -681,103 +682,7 @@ export const readAgentLaunchContext = async (
   return { supported, payload: asRecord(launchContext.payload) };
 };
 
-// ------------------------------------------------------------------ 复核详情与活动
-
-export interface ReviewTaskRefView {
-  readonly kind: "review-task";
-  readonly reference: VersionRef;
-  readonly reviewType: string;
-  readonly targetRef: KindRef;
-  readonly waitingRunRef?: KindRef;
-}
-
-const asReviewTaskRef = (value: unknown): ReviewTaskRefView => {
-  const record = asRecord(value);
-  const kind = asString(record.kind);
-  if (kind !== "review-task") throw drift();
-  if (record.waitingRunRef === undefined && record.reviewType !== "knowledge-revision")
-    throw drift();
-  return {
-    kind,
-    reference: asVersionRef(record.reference),
-    reviewType: asString(record.reviewType),
-    targetRef: asKindRef(record.targetRef),
-    ...(record.waitingRunRef === undefined
-      ? {}
-      : { waitingRunRef: asKindRef(record.waitingRunRef) }),
-  };
-};
-
-export interface ReviewTaskDetailView {
-  readonly reviewTaskRef: ReviewTaskRefView;
-  readonly projectId: string;
-  readonly reviewType: string;
-  readonly status: string;
-  readonly targetRef: KindRef;
-  /** 复核冻结的证据快照引用：评分复核中即评分上下文工件引用。 */
-  readonly evidenceSnapshotRef?: KindRef;
-  readonly requestedBy: string;
-  readonly requestedAt: string;
-  readonly decidedAt?: string;
-  readonly supersededAt?: string;
-  readonly actions: readonly ActionAvailabilityView[];
-  /** 完整候选集引用（实体 + 身份版本）：没有身份版本就构造不出精确修正决定。 */
-  readonly revisedCandidateRefs: readonly KindRef[];
-  readonly decision?: {
-    readonly reviewDecisionRef: KindRef;
-    readonly decision: Readonly<Record<string, unknown>>;
-    readonly reasonCode: string;
-    readonly actorRef: string;
-    readonly decidedAt: string;
-  };
-}
-
-export const readReviewTaskDetail = async (
-  projectId: string,
-  reviewTaskRef: Pick<ReviewTaskRefView, "kind" | "reference">,
-  signal?: AbortSignal,
-): Promise<ReviewTaskDetailView> => {
-  const result = asRecord(
-    await submitQuery({
-      projectId,
-      branch: REVIEW_AUDIT_READ_BRANCH,
-      payload: { kind: "task-detail", reviewTaskRef },
-      ...(signal === undefined ? {} : { signal }),
-    }),
-  );
-  if (result.kind !== "task-detail") throw drift();
-  const decision = result.decision === undefined ? undefined : asRecord(result.decision);
-  return {
-    reviewTaskRef: asReviewTaskRef(result.reviewTaskRef),
-    projectId: asString(result.projectId),
-    reviewType: asString(result.reviewType),
-    status: asString(result.status),
-    targetRef: asKindRef(result.targetRef),
-    ...(result.evidenceSnapshotRef === undefined
-      ? {}
-      : { evidenceSnapshotRef: asKindRef(result.evidenceSnapshotRef) }),
-    requestedBy: asString(result.requestedBy),
-    requestedAt: asString(result.requestedAt),
-    ...(result.decidedAt === undefined ? {} : { decidedAt: asString(result.decidedAt) }),
-    ...(result.supersededAt === undefined ? {} : { supersededAt: asString(result.supersededAt) }),
-    actions: asArray(result.actions).map(asActionAvailability),
-    revisedCandidateRefs:
-      result.revisedCandidateRefs === undefined
-        ? []
-        : asArray(result.revisedCandidateRefs).map(asKindRef),
-    ...(decision === undefined
-      ? {}
-      : {
-          decision: {
-            reviewDecisionRef: asKindRef(decision.reviewDecisionRef),
-            decision: asRecord(decision.decision),
-            reasonCode: asString(decision.reasonCode),
-            actorRef: asString(decision.actorRef),
-            decidedAt: asString(decision.decidedAt),
-          },
-        }),
-  };
-};
+// ------------------------------------------------------------------ 审计活动
 
 export interface ReviewActivityView {
   readonly activityId: string;
@@ -1009,21 +914,9 @@ export const downloadReportArtifact = async (
 export const PROJECTION_EXPORT_BRANCH = "projection.export";
 
 /** 报告生成的查询信封：冻结 queryId 与 requestedAt，重试复用同一份载荷。 */
-export interface ReportExportEnvelopeV1 {
-  readonly schemaVersion: "1";
-  readonly queryId: string;
-  readonly requestedAt: string;
-  readonly requestedSpatialScopeRefs: readonly unknown[];
-  readonly requestedSourceVersionRefs: readonly unknown[];
-  readonly payload: {
-    readonly sourceRef: KindRef;
-    readonly exportPolicyRef: VersionRef;
-  };
-}
-
 export type PreparedReportExportV1 = Readonly<{
   readonly projectId: string;
-  readonly envelope: ReportExportEnvelopeV1;
+  readonly envelope: QueryEnvelope;
 }>;
 
 /**
@@ -1039,12 +932,9 @@ export const prepareReportExport = (input: {
 }): PreparedReportExportV1 =>
   Object.freeze({
     projectId: input.projectId,
-    envelope: Object.freeze({
-      schemaVersion: "1" as const,
-      queryId: nextQueryId(input.projectId, PROJECTION_EXPORT_BRANCH),
-      requestedAt: new Date().toISOString(),
-      requestedSpatialScopeRefs: Object.freeze([]),
-      requestedSourceVersionRefs: Object.freeze([]),
+    envelope: prepareQueryEnvelope({
+      projectId: input.projectId,
+      branch: PROJECTION_EXPORT_BRANCH,
       payload: Object.freeze({
         sourceRef: input.sourceRef,
         exportPolicyRef: input.exportPolicyRef,

@@ -3,7 +3,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   KnowledgeGovernanceCommandV1Schema,
-  ReviewTaskRefV1Schema,
   RuleConflictRefV1Schema,
   type AgentTaskRefV1,
   type AssessmentBasisReleaseSetRefV1,
@@ -11,7 +10,6 @@ import {
   type ContentArtifactRefV1,
   type KnowledgeReleaseRefV1,
   type KnowledgeRevisionRefV1,
-  type ReviewTaskRefV1,
   type SourceVersionRefV1,
 } from "@riskflow/contracts/ports";
 import type { VersionReference } from "@riskflow/contracts/common";
@@ -311,101 +309,54 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
     return finalized.candidateRef;
   };
 
-  const requestRuleReview = (input: {
-    readonly projectId: string;
-    readonly revisionRef: KnowledgeRevisionRefV1;
-  }) =>
-    requireFixture().governance.govern(
-      KnowledgeGovernanceCommandV1Schema.parse({
-        kind: "request-review",
-        commandId: `${input.revisionRef.reference.entityId}:review`,
-        idempotencyKey: `${input.revisionRef.reference.entityId}:review`,
-        projectId: input.projectId,
-        actorId: authoringActor,
-        issuedAt: SCORING_RULES_TEST_ISSUED_AT,
-        authorization: requireFixture().authorize({
-          projectId: input.projectId,
-          actorId: authoringActor,
-          branch: "knowledge-modeling.request-review",
-          entityId: `${input.revisionRef.reference.entityId}:review`,
+  const conflictRefsFor = async (projectId: string, revisionRef: KnowledgeRevisionRefV1) =>
+    (await relationRows(projectId))
+      .filter(
+        (relation) =>
+          relation.revision_id === revisionRef.reference.entityId &&
+          relation.relation_kind === "conflict",
+      )
+      .map((relation) =>
+        RuleConflictRefV1Schema.parse({
+          kind: "rule-conflict",
+          reference: { entityId: `rule-relation:${relation.relation_id}`, versionId: "1" },
         }),
-        payload: {
-          revisionRef: input.revisionRef,
-          reviewPolicyRef: { entityId: "review-policy", versionId: "1" },
-        },
-      }),
-    );
-
-  const decideRuleRevision = (input: {
-    readonly projectId: string;
-    readonly reviewTaskRef: ReviewTaskRefV1;
-  }) =>
-    requireFixture().reviewAudit.decideReview({
-      kind: "decide-review",
-      commandId: `${input.reviewTaskRef.reference.entityId}:decision`,
-      idempotencyKey: `${input.reviewTaskRef.reference.entityId}:decision`,
-      projectId: input.projectId,
-      actorId: authoringActor,
-      issuedAt: SCORING_RULES_TEST_ISSUED_AT,
-      authorization: requireFixture().authorize({
-        projectId: input.projectId,
-        actorId: authoringActor,
-        branch: "review-audit.decide-review",
-        entityId: `${input.reviewTaskRef.reference.entityId}:decision`,
-      }),
-      payload: {
-        reviewTaskRef: input.reviewTaskRef,
-        targetRef: input.reviewTaskRef.targetRef,
-        decision: { reviewType: "knowledge-revision", kind: "approve-publication" },
-        reasonCode: "client-reviewed",
-      },
-    } as never);
+      );
 
   const publishRuleRevision = (input: {
     readonly projectId: string;
     readonly revisionRef: KnowledgeRevisionRefV1;
-    readonly reviewDecisionRef: unknown;
+    readonly confirmedConflictRefs?: readonly RuleConflictRefV1[];
+    readonly effectiveFrom?: string;
+    readonly idempotencySuffix?: string;
+    readonly authorization?: AuthorizationContextV2;
   }) =>
     requireFixture().governance.govern(
       KnowledgeGovernanceCommandV1Schema.parse({
         kind: "publish-approved-release",
-        commandId: `${input.revisionRef.reference.entityId}:publish`,
-        idempotencyKey: `${input.revisionRef.reference.entityId}:publish`,
+        commandId: `${input.revisionRef.reference.entityId}:publish${input.idempotencySuffix ?? ""}`,
+        idempotencyKey: `${input.revisionRef.reference.entityId}:publish${input.idempotencySuffix ?? ""}`,
         projectId: input.projectId,
         actorId: authoringActor,
         issuedAt: RULE_PUBLISH_AT,
-        authorization: requireFixture().authorize({
-          projectId: input.projectId,
-          actorId: authoringActor,
-          branch: "knowledge-modeling.publish-approved-release",
-          entityId: `${input.revisionRef.reference.entityId}:publish`,
-        }),
+        authorization:
+          input.authorization ??
+          requireFixture().authorize({
+            projectId: input.projectId,
+            actorId: authoringActor,
+            branch: "knowledge-modeling.publish-approved-release",
+            entityId: `${input.revisionRef.reference.entityId}:publish`,
+          }),
         payload: {
           revisionRef: input.revisionRef,
-          reviewDecisionRef: input.reviewDecisionRef,
-          effectiveFrom: RULE_PUBLISH_AT,
+          effectiveFrom: input.effectiveFrom ?? RULE_PUBLISH_AT,
+          reason: "确认当前精确冲突处置后发布",
+          ...(input.confirmedConflictRefs === undefined || input.confirmedConflictRefs.length === 0
+            ? {}
+            : { confirmedConflictRefs: input.confirmedConflictRefs }),
         },
       }),
     );
-
-  /** 请求审阅 → 人工批准知识修订（冲突门禁必须先放行）。 */
-  const approveRuleRevision = async (input: {
-    readonly projectId: string;
-    readonly revisionRef: KnowledgeRevisionRefV1;
-  }): Promise<unknown> => {
-    const requested = await requestRuleReview(input);
-    if (requested.kind !== "succeeded" || requested.result.kind !== "review-task") {
-      throw new Error(`review request failed: ${JSON.stringify(requested).slice(0, 600)}`);
-    }
-    const decided = await decideRuleRevision({
-      projectId: input.projectId,
-      reviewTaskRef: requested.result.reviewTaskRef,
-    });
-    if (decided.kind !== "succeeded") {
-      throw new Error(`review decision failed: ${JSON.stringify(decided).slice(0, 600)}`);
-    }
-    return decided.result.reviewDecisionRef;
-  };
 
   const approvedRuleReleaseRef = async (projectId: string): Promise<KnowledgeReleaseRefV1> => {
     const rows = await adminPool().query<{
@@ -446,7 +397,7 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
       entityId,
     });
 
-  it("配置包冲突补齐唯一复核任务，批准后正式发布且不读取评分 Agent 任务", async () => {
+  it("配置包冲突由发布命令精确确认后正式发布且不读取评分 Agent 任务", async () => {
     const project = await startProjectWorld("configuration-package");
     const sourceVersionRef = project.world.sourceVersionRefs()[0]!;
     const sourceSegmentId = "configuration-package-segment";
@@ -576,48 +527,24 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
       }),
     ).resolves.toMatchObject({ itemCount: 2 });
     expect(await reviewLinkRows(project.projectId)).toHaveLength(0);
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const commandId = `configuration-package-pending-review-${attempt}`;
-      const pending = await requireFixture().governance.govern(
-        KnowledgeGovernanceCommandV1Schema.parse({
-          kind: "request-review",
-          commandId,
-          idempotencyKey: commandId,
-          projectId: project.projectId,
-          actorId: authoringActor,
-          issuedAt: RULE_AUTHORING_AT,
-          authorization: requireFixture().authorize({
-            projectId: project.projectId,
-            actorId: authoringActor,
-            branch: "knowledge-modeling.request-review",
-            entityId: commandId,
-            requestedAt: RULE_AUTHORING_AT,
-          }),
-          payload: {
-            revisionRef: submitted.result.knowledgeRevisionRef,
-            reviewPolicyRef: { entityId: "rule-review", versionId: "1" },
-          },
-        }),
-      );
-      expect(pending).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
-      expect(await reviewLinkRows(project.projectId)).toHaveLength(1);
-    }
-    const [conflictLink] = await reviewLinkRows(project.projectId);
-    await requireFixture().decideConflictReview({
-      projectId: project.projectId,
-      relationId: conflictLink!.relation_id,
-      kind: "approve-publication",
-    });
-    const reviewDecisionRef = await approveRuleRevision({
-      projectId: project.projectId,
-      revisionRef: submitted.result.knowledgeRevisionRef,
-    });
+    const confirmedConflictRefs = await conflictRefsFor(
+      project.projectId,
+      submitted.result.knowledgeRevisionRef,
+    );
+    expect(confirmedConflictRefs.length).toBeGreaterThan(0);
+    expect(
+      await publishRuleRevision({
+        projectId: project.projectId,
+        revisionRef: submitted.result.knowledgeRevisionRef,
+      }),
+    ).toMatchObject({ kind: "failed" });
     const published = await publishRuleRevision({
       projectId: project.projectId,
       revisionRef: submitted.result.knowledgeRevisionRef,
-      reviewDecisionRef,
+      confirmedConflictRefs,
+      idempotencySuffix: ":confirmed",
     });
-    expect(published.kind).toBe("succeeded");
+    expect(published.kind, JSON.stringify(published)).toBe("succeeded");
     expect(
       await countRows(
         "SELECT count(*) FROM business.scoring_rule_revision_metadata WHERE project_id=$1",
@@ -1118,7 +1045,7 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
     }
   }, 300_000);
 
-  it("发布前冲突（修订归属、审计顺序准备）：关系事实与 C07 补链先于规则发布", async () => {
+  it("发布前冲突（修订归属、审计顺序准备）：关系事实在发布确认时读取", async () => {
     const project = await startProjectWorld("c19-conflict");
     const { world } = project;
     const handoff = await startRuleAuthoring({
@@ -1141,17 +1068,12 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
       ],
     });
 
-    // 关系事实绑定候选 C16 修订且随提交耐久；C07 任务与链接在提交成功后按稳定身份补齐。
+    // 冲突事实绑定候选修订且随提交耐久；提交阶段不创建旧复核任务或链接。
     const relations = await relationRows(world.projectId);
     expect(relations.map((row) => row.relation_kind)).toEqual(["conflict"]);
     const relation = relations[0]!;
     expect(relation.revision_id).toBe(revisionRef.reference.entityId);
-    const links = await reviewLinkRows(world.projectId);
-    expect(links).toHaveLength(1);
-    expect(links[0]!.relation_id).toBe(relation.relation_id);
-    const reviewTaskRef = ReviewTaskRefV1Schema.parse(links[0]!.review_task_ref);
-    expect(reviewTaskRef.reviewType).toBe("rule-conflict");
-    expect(RuleConflictRefV1Schema.parse(reviewTaskRef.targetRef).kind).toBe("rule-conflict");
+    expect(await reviewLinkRows(world.projectId)).toHaveLength(0);
     expect(
       (
         await adminPool().query<{ status: string }>(
@@ -1160,15 +1082,44 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
           [world.projectId],
         )
       ).rows.map((row) => row.status),
-    ).toEqual(["pending"]);
-
-    // 未决冲突：C16 审核被门禁阻断，规则发布数为 0。
-    const blocked = await requestRuleReview({ projectId: world.projectId, revisionRef });
-    expect(blocked.kind).toBe("failed");
-    if (blocked.kind === "failed") {
-      expect(blocked.error.code).toBe("BUSINESS_BLOCKED");
-      expect(JSON.stringify(blocked.error)).not.toContain(relation.relation_id);
-    }
+    ).toEqual([]);
+    const confirmationList = await requireFixture().scoringRules.readConflictConfirmations({
+      projectId: world.projectId,
+      requestId: `${revisionRef.reference.entityId}:read-conflicts`,
+      requestedAt: RULE_AUTHORING_AT,
+      revisionRef,
+      authorization: requireFixture().authorize({
+        projectId: world.projectId,
+        actorId: authoringActor,
+        branch: "knowledge-modeling.governance-read",
+        entityId: `${revisionRef.reference.entityId}:read-conflicts`,
+        requestedAt: RULE_AUTHORING_AT,
+      }),
+    });
+    expect(confirmationList).toEqual([
+      expect.objectContaining({
+        relationRef: {
+          kind: "rule-conflict",
+          reference: {
+            entityId: `rule-relation:${relation.relation_id}`,
+            versionId: "1",
+          },
+        },
+      }),
+    ]);
+    const missing = await publishRuleRevision({ projectId: world.projectId, revisionRef });
+    expect(missing).toMatchObject({ kind: "failed" });
+    const wrongRef = RuleConflictRefV1Schema.parse({
+      kind: "rule-conflict",
+      reference: { entityId: "rule-relation:wrong", versionId: "1" },
+    });
+    const wrong = await publishRuleRevision({
+      projectId: world.projectId,
+      revisionRef,
+      confirmedConflictRefs: [wrongRef],
+      idempotencySuffix: ":wrong",
+    });
+    expect(wrong).toMatchObject({ kind: "failed" });
     expect(
       await countRows(
         `SELECT count(*)::text AS count FROM business.knowledge_releases
@@ -1179,7 +1130,7 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
     conflict = { ...project, ruleRevisionRef: revisionRef, relationId: relation.relation_id };
   }, 300_000);
 
-  it("冲突补链补偿：C07 创建失败只留未发布修订，原身份重试补齐链接且不重复事实", async () => {
+  it("冲突修订重放不创建复核任务且关系事实只登记一次", async () => {
     const project = await startProjectWorld("c19-conflict-retry");
     const { world } = project;
     const handoff = await startRuleAuthoring({
@@ -1198,57 +1149,34 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
         score: 5,
       }),
     ];
-    requireFixture().failNextConflictReview();
-    await expect(
-      requireFixture().scoringRules.finalizeAuthoringCandidate({
-        task: handoff.task,
-        candidate: { schemaVersion: "1", candidateVersion: 1, operations } as never,
-      }),
-    ).rejects.toThrowError(/BUSINESS_BLOCKED/u);
-
-    // 修订与关系事实已耐久、链接缺失：候选仍被门禁，不能进入 C16 审核。
+    const firstRevisionRef = await finalizeRuleCandidate({ handoff, operations });
+    // 重放复用候选修订，不创建旧复核任务或链接。
     const relationsAfterFailure = await relationRows(world.projectId);
     expect(relationsAfterFailure).toHaveLength(1);
     expect(await reviewLinkRows(world.projectId)).toHaveLength(0);
-    const blocked = await requestRuleReview({
-      projectId: world.projectId,
-      revisionRef: {
-        kind: "knowledge-revision",
-        reference: { entityId: relationsAfterFailure[0]!.revision_id, versionId: "1" },
-      },
-    });
-    expect(blocked.kind).toBe("failed");
-
-    // 原身份重试：只补缺失 task/link，不重复 relation、task 或审计。
     const retriedRevisionRef = await finalizeRuleCandidate({ handoff, operations });
+    expect(retriedRevisionRef).toEqual(firstRevisionRef);
     expect(retriedRevisionRef.reference.entityId).toBe(relationsAfterFailure[0]!.revision_id);
     expect(await relationRows(world.projectId)).toHaveLength(1);
-    expect(await reviewLinkRows(world.projectId)).toHaveLength(1);
+    expect(await reviewLinkRows(world.projectId)).toHaveLength(0);
     expect(
       await countRows(
         `SELECT count(*)::text AS count FROM business.review_tasks
           WHERE project_id = $1 AND review_type = 'rule-conflict'`,
         [world.projectId],
       ),
-    ).toBe(1);
+    ).toBe(0);
   }, 300_000);
 
-  it("冲突审阅、修订归属与审计顺序：精确两级决定解除门禁并形成不可变规则发布", async () => {
+  it("发布命令精确确认冲突集合并形成不可变规则发布", async () => {
     expect(conflict).toBeDefined();
     const { projectId } = conflict!;
-    const conflictDecisionRef = await requireFixture().decideConflictReview({
-      projectId,
-      relationId: conflict!.relationId,
-      kind: "approve-publication",
-    });
-    const reviewDecisionRef = await approveRuleRevision({
-      projectId,
-      revisionRef: conflict!.ruleRevisionRef,
-    });
+    const confirmedConflictRefs = await conflictRefsFor(projectId, conflict!.ruleRevisionRef);
+    expect(confirmedConflictRefs).toHaveLength(1);
     const published = await publishRuleRevision({
       projectId,
       revisionRef: conflict!.ruleRevisionRef,
-      reviewDecisionRef,
+      confirmedConflictRefs,
     });
     expect(published.kind).toBe("succeeded");
     if (published.kind !== "succeeded" || published.result.kind !== "release") return;
@@ -1259,20 +1187,25 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
         [projectId],
       ),
     ).toBe(1);
-    // 决定链可重建：冲突事实与链接仍在，未被决定改写。
+    // 决定链可重建：冲突事实保持原样，发布行保存用户确认的精确集合。
     expect(await relationRows(projectId)).toHaveLength(1);
-    expect(await reviewLinkRows(projectId)).toHaveLength(1);
+    expect(await reviewLinkRows(projectId)).toHaveLength(0);
     const release = await adminPool().query<{
       revision_ref: unknown;
       review_decision_ref: unknown;
+      confirmed_conflict_refs: unknown;
+      confirmation_reason: string | null;
     }>(
-      `SELECT revision_ref, review_decision_ref FROM business.knowledge_releases
+      `SELECT revision_ref, review_decision_ref, confirmed_conflict_refs, confirmation_reason
+         FROM business.knowledge_releases
         WHERE project_id = $1 AND release_id = $2`,
       [projectId, published.result.knowledgeReleaseRef.reference.entityId],
     );
     expect(release.rows[0]).toMatchObject({
       revision_ref: conflict!.ruleRevisionRef,
-      review_decision_ref: reviewDecisionRef,
+      review_decision_ref: null,
+      confirmed_conflict_refs: confirmedConflictRefs,
+      confirmation_reason: "确认当前精确冲突处置后发布",
     });
     const audits = await adminPool().query<{ action: string; target_ref: unknown }>(
       `SELECT action, target_ref FROM audit.entries
@@ -1288,10 +1221,9 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
         },
       ]),
     );
-    expect(conflictDecisionRef.kind).toBe("review-decision");
   }, 300_000);
 
-  it("修订归属与过期决定：新规则修订必须有自己的精确冲突决定", async () => {
+  it("旧发布的确认集合不适用于新修订，新修订必须自带精确集合", async () => {
     expect(conflict).toBeDefined();
     const { projectId } = conflict!;
     const originalRelation = (await relationRows(projectId)).find(
@@ -1331,28 +1263,37 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
     expect(repeatedSemanticRelation!.revision_id).toBe(revisionRef.reference.entityId);
     expect(originalRelation.revision_id).toBe(conflict!.ruleRevisionRef.reference.entityId);
 
-    // 旧冲突决定只批准旧 relation：新修订仍被门禁阻断，规则发布数不变。
-    const blockedBeforeDecision = await requestRuleReview({ projectId, revisionRef });
-    expect(blockedBeforeDecision.kind).toBe("failed");
-
-    // 退回决定也不得放行：新修订必须重新形成候选。
-    await requireFixture().decideConflictReview({
+    const oldConflictRefs = await conflictRefsFor(projectId, conflict!.ruleRevisionRef);
+    const newConflictRefs = await conflictRefsFor(projectId, revisionRef);
+    const nextEffectiveFrom = "2030-01-01T00:00:02.000Z";
+    expect(newConflictRefs).toHaveLength(newRelations.length);
+    expect(newConflictRefs).not.toEqual(oldConflictRefs);
+    const stale = await publishRuleRevision({
       projectId,
-      relationId: newRelations[0]!.relation_id,
-      kind: "return-for-revision",
+      revisionRef,
+      confirmedConflictRefs: oldConflictRefs,
+      effectiveFrom: nextEffectiveFrom,
+      idempotencySuffix: ":stale-confirmations",
     });
-    const blockedAfterReturn = await requestRuleReview({ projectId, revisionRef });
-    expect(blockedAfterReturn.kind).toBe("failed");
-    if (blockedAfterReturn.kind === "failed") {
-      expect(blockedAfterReturn.error.code).toBe("BUSINESS_BLOCKED");
-    }
+    expect(stale, JSON.stringify(stale)).toMatchObject({
+      kind: "failed",
+      error: { code: "STALE_VERSION" },
+    });
+    const published = await publishRuleRevision({
+      projectId,
+      revisionRef,
+      confirmedConflictRefs: newConflictRefs,
+      effectiveFrom: nextEffectiveFrom,
+      idempotencySuffix: ":new-confirmations",
+    });
+    expect(published.kind, JSON.stringify(published)).toBe("succeeded");
     expect(
       await countRows(
         `SELECT count(*)::text AS count FROM business.knowledge_releases
           WHERE project_id = $1 AND definition_type = 'structured-scoring-rule'`,
         [projectId],
       ),
-    ).toBe(1);
+    ).toBe(2);
   }, 300_000);
 
   it("评分发布与回滚在原事务登记精确发布事件，审计与Outbox故障均回滚", async () => {
@@ -1371,10 +1312,7 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
         }),
       ],
     });
-    const reviewDecisionRef = await approveRuleRevision({
-      projectId: project.projectId,
-      revisionRef,
-    });
+    const confirmedConflictRefs = await conflictRefsFor(project.projectId, revisionRef);
     const eventRows = async () =>
       (
         await adminPool().query<{ payload: Record<string, unknown> }>(
@@ -1388,7 +1326,7 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
         [project.projectId],
       );
     const publish = () =>
-      publishRuleRevision({ projectId: project.projectId, revisionRef, reviewDecisionRef });
+      publishRuleRevision({ projectId: project.projectId, revisionRef, confirmedConflictRefs });
     const failedWithoutWrites = async (
       operation: () => ReturnType<typeof publish>,
       expectedReleases: number,
@@ -1439,8 +1377,8 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
           }),
           payload: {
             historicalReleaseRef: firstRelease,
-            reviewDecisionRef,
             reasonCode: "synthetic-restore",
+            reason: "确认回滚到历史规则版本",
           },
         }),
       );
@@ -1449,6 +1387,12 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
     expect(restored.kind, JSON.stringify(restored)).toBe("succeeded");
     if (restored.kind !== "succeeded" || restored.result.kind !== "release") return;
     expect(await releaseCount()).toBe(2);
+    const restoredRow = await adminPool().query<{ confirmation_reason: string | null }>(
+      `SELECT confirmation_reason FROM business.knowledge_releases
+        WHERE project_id = $1 AND release_id = $2`,
+      [project.projectId, restored.result.knowledgeReleaseRef.reference.entityId],
+    );
+    expect(restoredRow.rows[0]?.confirmation_reason).toBe("确认回滚到历史规则版本");
     const events = await eventRows();
     expect(events).toHaveLength(2);
     expect(events).toContainEqual({
@@ -1484,19 +1428,23 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
         }),
       ],
     });
-    const relationIds = (await reviewLinkRows(world.projectId)).map((row) => row.relation_id);
-    expect(relationIds).toHaveLength(1);
-    for (const relationId of relationIds) {
-      await requireFixture().decideConflictReview({
+    expect(await reviewLinkRows(world.projectId)).toHaveLength(0);
+    const confirmedConflictRefs = await conflictRefsFor(world.projectId, revisionRef);
+    expect(confirmedConflictRefs).toHaveLength(1);
+    await expect(async () =>
+      publishRuleRevision({
         projectId: world.projectId,
-        relationId,
-        kind: "approve-publication",
-      });
-    }
-    const reviewDecisionRef = await approveRuleRevision({
-      projectId: world.projectId,
-      revisionRef,
-    });
+        revisionRef,
+        confirmedConflictRefs,
+        idempotencySuffix: ":foreign-project",
+        authorization: requireFixture().authorize({
+          projectId: "foreign-project",
+          actorId: authoringActor,
+          branch: "knowledge-modeling.publish-approved-release",
+          entityId: `${revisionRef.reference.entityId}:foreign-project`,
+        }),
+      }),
+    ).rejects.toThrow();
 
     const commandId = `${revisionRef.reference.entityId}:publish`;
     const releaseCountBefore = await countRows(
@@ -1525,7 +1473,7 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
       const failed = await publishRuleRevision({
         projectId: world.projectId,
         revisionRef,
-        reviewDecisionRef,
+        confirmedConflictRefs,
       });
       expect(failed.kind).toBe("failed");
       if (failed.kind === "failed") {
@@ -1571,7 +1519,7 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
     const published = await publishRuleRevision({
       projectId: world.projectId,
       revisionRef,
-      reviewDecisionRef,
+      confirmedConflictRefs,
     });
     expect(published.kind).toBe("succeeded");
     expect(

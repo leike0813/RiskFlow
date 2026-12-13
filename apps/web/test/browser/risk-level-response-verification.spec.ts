@@ -364,37 +364,35 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
   expect(calibrationView.knowledgeRevisionRef, "未批准前不得存在已发布知识修订").toBeUndefined();
 
   // ---- 真实 C07 批准后用 UI 以精确决定创建未发布草案 ----
-  const queue = await call("review-audit.queue-read", {
-    reviewType: "calibration-suggestion",
-    status: "pending",
+  const queue = await call("review-audit.read", {
+    kind: "decision-queue",
+    approvalPoint: "calibration-approval",
+    status: "submitted",
     pageSize: 50,
   });
   expect(queue.status, JSON.stringify(queue.body)).toBe(200);
-  const reviewTask = queue.body.result.items.find(
+  const approvalSubmission = queue.body.result.items.find(
     (item) =>
-      item.reviewTaskRef.targetRef.reference.entityId ===
+      item.approvalSubmissionRef.targetRef.reference.entityId ===
       calibrationSuggestionRef.reference.entityId,
   );
-  expect(reviewTask).toBeTruthy();
+  expect(approvalSubmission).toBeTruthy();
   const approved = await call(
-    "review-audit.decide-review",
+    "warning-response.approve-calibration",
     {
-      reviewTaskRef: reviewTask.reviewTaskRef,
-      targetRef: reviewTask.reviewTaskRef.targetRef,
+      approvalSubmissionRef: approvalSubmission.approvalSubmissionRef,
+      targetRef: approvalSubmission.approvalSubmissionRef.targetRef,
       decision: { reviewType: "calibration-suggestion", kind: "approve-draft-creation" },
-      reasonCode: "level-only-calibration",
     },
     true,
   );
   expect(approved.status, JSON.stringify(approved.body)).toBe(200);
-  const reviewDecisionRef = approved.body.result.reviewDecisionRef;
+  const reviewDecisionRef = approved.body.result.approvalDecisionRef;
   // 刷新动作授权：replace 后的地址不带工程参数，按规范地址重新进入同一选择。
   await openWithLogin(page, withProject(workspaceAddress));
   await expect(page.locator("h1.page-title")).toBeVisible();
   expect(new URL(page.url()).pathname).toBe(taskWorkspacePath);
-  await page
-    .getByRole("combobox", { name: "已有整体决定", exact: true })
-    .selectOption(JSON.stringify(reviewDecisionRef));
+  expect(reviewDecisionRef.kind).toBe("approval-decision");
   await page.getByRole("button", { name: "创建治理草案", exact: true }).click();
   const draftResponse = page
     .waitForResponse((response) =>

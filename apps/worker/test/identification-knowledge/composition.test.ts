@@ -17,7 +17,7 @@ import {
   type IdentificationKnowledgeValidationPolicyV1,
 } from "@riskflow/core/identification-knowledge";
 import {
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   KnowledgeResolutionResultV1Schema,
   type AuthorizationContextV2,
   type EngineeringDataQueryV1,
@@ -161,7 +161,7 @@ const issuedContext = (request: AuthorizationRequestV1): AuthorizationContextV2 
     },
     actorId: parent?.actorId ?? ACTOR_ID,
     projectId: request.projectId,
-    grantedActions: [...MODULE_BRANCH_ACTION_V1[request.branch]],
+    grantedActions: [...requiredActionsForBranchV1(request.branch)],
     spatialScopeRefs: [...(request.requestedSpatialScopeRefs ?? [])],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: ACCESS_POLICY_REF_V1,
@@ -327,12 +327,6 @@ const startHarness = (behavior: {
         } as never;
       },
     },
-    reviewAudit: {
-      requestReview: unusedEntryPoint,
-      decideReview: unusedEntryPoint,
-      verifyKnowledgeRevisionApproval: unusedEntryPoint,
-      trace: unusedEntryPoint,
-    },
     validationPolicy: policy,
     ...behavior.governancePolicies,
     // D-13 必需 C19 delegate：未脚本化时使用哨兵，任何触达都会让测试失败。
@@ -486,12 +480,6 @@ describe("C17 worker identification knowledge composition root", () => {
       artifactReferenceGuard: { assertUsable: unusedEntryPoint },
       preparationRead: { readExactPreparation: unusedEntryPoint },
       engineeringData: { read: unusedEntryPoint, resolveReadQuery: unusedEntryPoint },
-      reviewAudit: {
-        requestReview: unusedEntryPoint,
-        decideReview: unusedEntryPoint,
-        verifyKnowledgeRevisionApproval: unusedEntryPoint,
-        trace: unusedEntryPoint,
-      },
       validationPolicy: policy,
       assessmentBasisResolver: { resolve: unusedEntryPoint },
       agentTaskFailureEvidenceReader: {
@@ -510,7 +498,6 @@ describe("C17 worker identification knowledge composition root", () => {
       "artifactReferenceGuard",
       "preparationRead",
       "engineeringData",
-      "reviewAudit",
       "validationPolicy",
       "assessmentBasisResolver",
       "agentTaskFailureEvidenceReader",
@@ -583,7 +570,7 @@ describe("C17 worker identification knowledge composition root", () => {
       verify: (request) => ({
         ...commandAuthorization(request.invocationId),
         authorizationContextRef: request.authorizationContextRef,
-        grantedActions: [...MODULE_BRANCH_ACTION_V1[request.branch]],
+        grantedActions: [...requiredActionsForBranchV1(request.branch)],
       }),
     });
     const authorization = {
@@ -921,7 +908,7 @@ describe("C17 worker identification knowledge composition root", () => {
       }),
       authorize: (request) => ({
         ...issuedContext(request),
-        grantedActions: [...MODULE_BRANCH_ACTION_V1[request.branch]],
+        grantedActions: [...requiredActionsForBranchV1(request.branch)],
       }),
     });
     const [sliceTool, baselineTool] = harness.composition.adapter.createTaskDefinition().tools;

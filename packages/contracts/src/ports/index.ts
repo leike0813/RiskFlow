@@ -11,11 +11,20 @@ import {
   IdentifierSchema,
   IsoDateTimeSchema,
   VersionReferenceSchema,
+  EffectivePeriodSchema,
+  SourceSegmentIdV1Schema,
   MaterialOriginalRefV1Schema,
   MaterialItemRefV1Schema,
   MaterialAdoptionRefV1Schema,
   MaterialParseResultRefV1Schema,
   MonitoringDeliveryRefV1Schema,
+  SpatialScopeRefV1Schema,
+  EngineeringProcessRefV1Schema,
+  EvaluationUnitRefV1Schema,
+  ApprovalDecisionRefV1Schema,
+  type SpatialScopeRefV1,
+  type EngineeringProcessRefV1,
+  type EvaluationUnitRefV1,
 } from "../common/index.js";
 import {
   ApplicabilityConditionsSchema,
@@ -37,6 +46,8 @@ import {
 } from "../records/index.js";
 import {
   ApplicabilityMetadataDimensionSchema,
+  ApprovalPointV1Schema,
+  ApprovalSubmissionStatusV1Schema,
   CalibrationGovernanceDraftOutcomeV1Schema,
   CalibrationReviewOutcomeV1Schema,
   CalibrationSuggestionStatusV1Schema,
@@ -56,6 +67,7 @@ import {
   ACTION_V1_VALUES,
   ActionV1Schema,
   type ActionV1,
+  type ApprovalPointV1,
 } from "../vocabulary/index.js";
 export { RiskInputReferenceSchema } from "../records/index.js";
 export type { RiskInputReference } from "../records/index.js";
@@ -72,8 +84,8 @@ export type AuthorizationContextRefV1 = z.infer<typeof AuthorizationContextRefV1
 export const ProjectRevisionRefV1Schema = versionedRef("project-revision");
 export type ProjectRevisionRefV1 = z.infer<typeof ProjectRevisionRefV1Schema>;
 
-export const SpatialScopeRefV1Schema = versionedRef("spatial-scope");
-export type SpatialScopeRefV1 = z.infer<typeof SpatialScopeRefV1Schema>;
+export { SpatialScopeRefV1Schema, EngineeringProcessRefV1Schema, EvaluationUnitRefV1Schema };
+export type { SpatialScopeRefV1, EngineeringProcessRefV1, EvaluationUnitRefV1 };
 
 export const SourceAccessGrantRefV1Schema = versionedRef("source-access-grant");
 export type SourceAccessGrantRefV1 = z.infer<typeof SourceAccessGrantRefV1Schema>;
@@ -87,6 +99,8 @@ export type DiagnosticArtifactRefV1 = z.infer<typeof DiagnosticArtifactRefV1Sche
 export const SourceDeliveryRefV1Schema = versionedRef("source-delivery");
 export type SourceDeliveryRefV1 = z.infer<typeof SourceDeliveryRefV1Schema>;
 
+export const UnitBindingRefV1Schema = versionedRef("unit-binding");
+export type UnitBindingRefV1 = z.infer<typeof UnitBindingRefV1Schema>;
 export const SourceVersionRefV1Schema = versionedRef("source-version");
 export type SourceVersionRefV1 = z.infer<typeof SourceVersionRefV1Schema>;
 
@@ -438,6 +452,12 @@ const ResponseReviewTargetRefV1Schema = z.discriminatedUnion("kind", [
 ]);
 const CalibrationReviewTargetRefV1Schema = CalibrationSuggestionRefV1Schema;
 
+/** 两个目标引用是否指向同一实体的同一版本：决定命令据此核对提交行冻结的审批对象。 */
+const matchingReviewTarget = (left: ReviewTargetRefV1, right: ReviewTargetRefV1) =>
+  left.kind === right.kind &&
+  left.reference.entityId === right.reference.entityId &&
+  left.reference.versionId === right.reference.versionId;
+
 export const AgentTaskRefV1Schema = z.strictObject({
   kind: z.literal("agent-task"),
   reference: VersionReferenceSchema,
@@ -500,6 +520,211 @@ export const ReviewTaskRefV1Schema = z.discriminatedUnion("reviewType", [
 ]);
 export type ReviewTaskRefV1 = z.infer<typeof ReviewTaskRefV1Schema>;
 
+// ---- 审批提交与决定（design D-04／D-05／D-24） ----
+
+export const ApprovalSubmissionIdentityRefV1Schema = versionedRef("approval-submission");
+export type ApprovalSubmissionIdentityRefV1 = z.infer<typeof ApprovalSubmissionIdentityRefV1Schema>;
+
+export { ApprovalDecisionRefV1Schema };
+export type ApprovalDecisionRefV1 = z.infer<typeof ApprovalDecisionRefV1Schema>;
+
+const approvalSubmissionRefBase = {
+  ...ApprovalSubmissionIdentityRefV1Schema.shape,
+  // 同一冻结对象撤回后补充理由重提，原等待仍只指向首份提交。
+  originalSubmission: VersionReferenceSchema.optional(),
+};
+
+/**
+ * 完整审批提交引用：身份引用 + 审批点 + 冻结的审批对象引用（对象版本即引用内的 `versionId`）。
+ * 提交期间对象版本不可变；决定与撤回都指向同一提交引用，撤回后重提产生新提交版本。
+ */
+export const ApprovalSubmissionRefV1Schema = z.discriminatedUnion("approvalPoint", [
+  z.strictObject({
+    ...approvalSubmissionRefBase,
+    approvalPoint: z.literal("identification-acceptance"),
+    targetRef: IdentificationReviewTargetRefV1Schema,
+  }),
+  z.strictObject({
+    ...approvalSubmissionRefBase,
+    approvalPoint: z.literal("scoring-acceptance"),
+    targetRef: ContentArtifactRefV1Schema,
+  }),
+  z.strictObject({
+    ...approvalSubmissionRefBase,
+    approvalPoint: z.literal("response-adoption"),
+    targetRef: ResponseReviewTargetRefV1Schema,
+  }),
+  z.strictObject({
+    ...approvalSubmissionRefBase,
+    approvalPoint: z.literal("calibration-approval"),
+    targetRef: CalibrationReviewTargetRefV1Schema,
+  }),
+]);
+export type ApprovalSubmissionRefV1 = z.infer<typeof ApprovalSubmissionRefV1Schema>;
+
+export const approvalWaitingRefV1 = (ref: ApprovalSubmissionRefV1): ApprovalSubmissionRefV1 => {
+  const { originalSubmission, ...current } = ref;
+  return originalSubmission ? { ...current, reference: originalSubmission } : ref;
+};
+
+/** 审批提交事实：只保存跨模块引用，不复制上游候选、规则、证据或模型正文。 */
+export const ApprovalSubmissionV1Schema = z.strictObject({
+  approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
+  submittedByActorId: IdentifierSchema,
+  submissionReason: z.string().trim().min(1).max(4000).optional(),
+  submittedAt: IsoDateTimeSchema,
+  status: ApprovalSubmissionStatusV1Schema,
+  approvalDecisionRef: ApprovalDecisionRefV1Schema.optional(),
+});
+export type ApprovalSubmissionV1 = z.infer<typeof ApprovalSubmissionV1Schema>;
+
+/** 审批决定事实：决定按提交唯一；退回与改判的理由必填，批准的理由可选。 */
+export const ApprovalDecisionV1Schema = z.strictObject({
+  approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
+  approvalDecisionRef: ApprovalDecisionRefV1Schema,
+  decision: z.lazy(() => ReviewDecisionV1Schema),
+  reason: z.string().trim().min(1).max(4000).optional(),
+  decidedByActorId: IdentifierSchema,
+  decidedAt: IsoDateTimeSchema,
+});
+export type ApprovalDecisionV1 = z.infer<typeof ApprovalDecisionV1Schema>;
+
+/**
+ * 审批命令的成功结果（design D-24）：决定按提交唯一成立并返回决定引用；撤回只把提交转为
+ * `withdrawn`；重提不覆盖已撤回的历史行。四个审批点的领域成功
+ * 联合各取这三项，领域附加字段由所属领域在自己的成员上扩展。
+ */
+export const ApprovalDecidedSuccessV1Schema = z.strictObject({
+  kind: z.literal("decided"),
+  approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
+  approvalDecisionRef: ApprovalDecisionRefV1Schema,
+});
+export type ApprovalDecidedSuccessV1 = z.infer<typeof ApprovalDecidedSuccessV1Schema>;
+
+export const ApprovalWithdrawnSuccessV1Schema = z.strictObject({
+  kind: z.literal("withdrawn"),
+  approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
+});
+export type ApprovalWithdrawnSuccessV1 = z.infer<typeof ApprovalWithdrawnSuccessV1Schema>;
+
+export const ApprovalResubmittedSuccessV1Schema = z.strictObject({
+  kind: z.literal("resubmitted"),
+  approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
+  supersededApprovalSubmissionRef: ApprovalSubmissionRefV1Schema.optional(),
+});
+export type ApprovalResubmittedSuccessV1 = z.infer<typeof ApprovalResubmittedSuccessV1Schema>;
+
+const commandReasonV1 = z.string().trim().min(1).max(4000);
+
+/**
+ * 决定种类只取所属审批点的子集（design D-24）。决定种类联合仍只有 `ReviewDecisionV1Schema` 一份，
+ * 这里按审批点与种类收窄，不另立第二份决定种类声明。
+ */
+const approvalDecisionSubset = (reviewType: ReviewTypeV1, kinds: readonly string[]) =>
+  z
+    .lazy(() => ReviewDecisionV1Schema)
+    .refine((decision) => decision.reviewType === reviewType && kinds.includes(decision.kind), {
+      message: "decision kind does not belong to the approval point command",
+    });
+
+type ApprovalCommandShapeV1 = {
+  readonly approvalSubmissionRef: ApprovalSubmissionRefV1;
+  readonly targetRef?: unknown;
+  readonly reason?: string | undefined;
+};
+
+/**
+ * 审批命令的确定性收口：提交必须属于本命令的审批点；决定命令的审批对象必须与提交冻结的对象
+ * 及版本一致；退回与改判必须写理由。公开重提只能补充理由，保留原冻结对象。
+ */
+const checkApprovalCommand = (
+  command: ApprovalCommandShapeV1,
+  context: {
+    addIssue: (issue: { code: "custom"; path: (string | number)[]; message: string }) => void;
+  },
+  point: ApprovalPointV1,
+  options: { readonly requireTargetMatch: boolean; readonly requireReason: boolean },
+) => {
+  if (command.approvalSubmissionRef.approvalPoint !== point) {
+    context.addIssue({
+      code: "custom",
+      path: ["approvalSubmissionRef", "approvalPoint"],
+      message: "approval submission does not belong to the command approval point",
+    });
+  }
+  const target = command.targetRef as ReviewTargetRefV1 | undefined;
+  if (
+    options.requireTargetMatch &&
+    (target === undefined || !matchingReviewTarget(command.approvalSubmissionRef.targetRef, target))
+  ) {
+    context.addIssue({
+      code: "custom",
+      path: ["targetRef"],
+      message: "approval target does not match the submission target",
+    });
+  }
+  if (options.requireReason && command.reason === undefined) {
+    context.addIssue({
+      code: "custom",
+      path: ["reason"],
+      message: "reason is required for this decision",
+    });
+  }
+};
+
+/** 决定命令载荷最小集（design D-24）：审批提交引用 + 审批对象引用 + 决定种类 + 理由。 */
+const approvalDecisionCommandPayloadV1 = <const P extends ZodType, const D extends ZodType>(
+  point: ApprovalPointV1,
+  targetRef: P,
+  decision: D,
+  reasonRequired: boolean,
+) =>
+  z
+    .strictObject({
+      approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
+      targetRef,
+      decision,
+      reason: commandReasonV1.optional(),
+    })
+    .superRefine((command, context) =>
+      checkApprovalCommand(command, context, point, {
+        requireTargetMatch: true,
+        requireReason: reasonRequired,
+      }),
+    );
+
+/** 撤回只在 `submitted` 可用（状态校验在领域服务）；契约只固定提交引用与可选理由。 */
+const approvalWithdrawCommandPayloadV1 = (point: ApprovalPointV1) =>
+  z
+    .strictObject({
+      approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
+      reason: commandReasonV1.optional(),
+    })
+    .superRefine((command, context) =>
+      checkApprovalCommand(command, context, point, {
+        requireTargetMatch: false,
+        requireReason: false,
+      }),
+    );
+
+/** 修改目标须走所属领域的新提交，公开重提只允许修改撤回件的理由。 */
+const approvalResubmitCommandPayloadV1 = <const P extends ZodType>(
+  point: ApprovalPointV1,
+  targetRef: P,
+) =>
+  z
+    .strictObject({
+      approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
+      targetRef,
+      reason: commandReasonV1,
+    })
+    .superRefine((command, context) =>
+      checkApprovalCommand(command, context, point, {
+        requireTargetMatch: true,
+        requireReason: true,
+      }),
+    );
+
 const agentDomainCandidate = {
   candidateArtifactRef: z.union([ContentArtifactRefV1Schema, DiagnosticArtifactRefV1Schema]),
   candidateVersion: z.number().int().positive(),
@@ -507,6 +732,12 @@ const agentDomainCandidate = {
   frozenInputRef: z.lazy(() => ContractReferenceV1Schema),
 };
 export const AgentDomainReviewReferenceV1Schema = z.union([
+  z.strictObject({
+    ...agentDomainCandidate,
+    kind: z.literal("revision-required"),
+    revisionRef: ContentArtifactRefV1Schema.optional(),
+    resumeEvidenceRef: DiagnosticArtifactRefV1Schema.optional(),
+  }),
   z.strictObject({
     ...agentDomainCandidate,
     reviewTaskRef: ReviewTaskRefV1Schema,
@@ -585,6 +816,8 @@ export const ContractReferenceV1Schema = z.discriminatedUnion("kind", [
   ProjectRuleDraftRefV1Schema,
   AuthorizationContextRefV1Schema,
   ProjectRevisionRefV1Schema,
+  EngineeringProcessRefV1Schema,
+  UnitBindingRefV1Schema,
   SpatialScopeRefV1Schema,
   SourceAccessGrantRefV1Schema,
   ContentArtifactRefV1Schema,
@@ -643,6 +876,8 @@ export const ContractReferenceV1Schema = z.discriminatedUnion("kind", [
   AssessmentRunResultRefV1Schema,
   RuleConflictRefV1Schema,
   ReviewDecisionRefV1Schema,
+  ApprovalSubmissionIdentityRefV1Schema,
+  ApprovalDecisionRefV1Schema,
   AuditTrailRefV1Schema,
   ValidationSnapshotRefV1Schema,
   EvidenceSnapshotRefV1Schema,
@@ -670,32 +905,251 @@ export const AtomicCommitReceiptV1Schema = z.strictObject({
 export type AtomicCommitReceiptV1 = z.infer<typeof AtomicCommitReceiptV1Schema>;
 
 /**
- * 分支到动作的映射：过渡期唯一判权接缝（change 02 design D-03）。
- * 分支标识在本 change 保留；路由重排后由路由条目直接声明动作并删除本表。
- * 调用者必须持有分支声明的全部动作，缺一即拒绝。
+ * 对外命令与查询声明的动作（design D-01／D-18）：每条对外命令与查询在此导出唯一常量，
+ * 契约 Schema 与路由条目引用同一常量，MUST NOT 另写动作字面量。
  */
-export const MODULE_BRANCH_ACTION_V1 = {
-  "engineering-data.register-source-delivery": ["register-source-and-monitoring"],
-  "engineering-data.register-monitoring-batch": ["register-source-and-monitoring"],
-  "engineering-data.register-external-risk-event": ["register-source-and-monitoring"],
-  "engineering-data.identification-preparation": ["freeze-identification-and-assessment-input"],
-  "engineering-data.complete-identification-preparation": [
-    "freeze-identification-and-assessment-input",
-  ],
-  "engineering-data.assessment-preparation": ["freeze-identification-and-assessment-input"],
-  "engineering-data.monitoring-snapshot": ["freeze-identification-and-assessment-input"],
-  "engineering-data.source-segments": ["read-source-content-and-originals"],
-  "engineering-data.monitoring-snapshot-query": ["read-project-business-facts"],
-  "engineering-data.evidence-access": ["read-source-content-and-originals"],
-  "engineering-data.source-original-read": ["read-source-content-and-originals"],
-  "knowledge-modeling.submit-revision": ["submit-rule-and-knowledge-revision"],
-  "knowledge-modeling.request-review": ["submit-rule-and-knowledge-revision"],
-  "knowledge-modeling.publish-approved-release": ["publish-deactivate-and-rollback"],
-  "knowledge-modeling.deactivate-release": ["publish-deactivate-and-rollback"],
-  "knowledge-modeling.rollback-by-new-release": ["publish-deactivate-and-rollback"],
-  "knowledge-modeling.assemble-applicable-rule-set": ["assemble-applicable-rule-set"],
-  "knowledge-modeling.identification-basis": ["assemble-applicable-rule-set"],
-  "knowledge-modeling.assessment-basis": ["assemble-applicable-rule-set"],
+export const IDENTIFICATION_UNIT_REQUIRED_ACTIONS = [
+  "start-identification",
+] as const satisfies readonly ActionV1[];
+export const UNIT_MAINTENANCE_REQUIRED_ACTIONS = [
+  "manage-project",
+] as const satisfies readonly ActionV1[];
+export const ENGINEERING_DATA_REGISTER_SOURCE_DELIVERY_REQUIRED_ACTIONS = [
+  "register-source-and-monitoring",
+] as const satisfies readonly ActionV1[];
+export const ENGINEERING_DATA_REGISTER_MONITORING_BATCH_REQUIRED_ACTIONS = [
+  "register-source-and-monitoring",
+] as const satisfies readonly ActionV1[];
+export const ENGINEERING_DATA_REGISTER_EXTERNAL_RISK_EVENT_REQUIRED_ACTIONS = [
+  "register-source-and-monitoring",
+] as const satisfies readonly ActionV1[];
+export const ENGINEERING_DATA_IDENTIFICATION_PREPARATION_REQUIRED_ACTIONS = [
+  "freeze-identification-and-assessment-input",
+] as const satisfies readonly ActionV1[];
+export const ENGINEERING_DATA_COMPLETE_IDENTIFICATION_PREPARATION_REQUIRED_ACTIONS = [
+  "freeze-identification-and-assessment-input",
+] as const satisfies readonly ActionV1[];
+export const ENGINEERING_DATA_ASSESSMENT_PREPARATION_REQUIRED_ACTIONS = [
+  "freeze-identification-and-assessment-input",
+] as const satisfies readonly ActionV1[];
+export const ENGINEERING_DATA_MONITORING_SNAPSHOT_REQUIRED_ACTIONS = [
+  "freeze-identification-and-assessment-input",
+] as const satisfies readonly ActionV1[];
+export const ENGINEERING_DATA_SOURCE_SEGMENTS_REQUIRED_ACTIONS = [
+  "read-source-content-and-originals",
+] as const satisfies readonly ActionV1[];
+export const ENGINEERING_DATA_MONITORING_SNAPSHOT_QUERY_REQUIRED_ACTIONS = [
+  "read-project-business-facts",
+] as const satisfies readonly ActionV1[];
+export const ENGINEERING_DATA_EVIDENCE_ACCESS_REQUIRED_ACTIONS = [
+  "read-source-content-and-originals",
+] as const satisfies readonly ActionV1[];
+export const KNOWLEDGE_MODELING_SUBMIT_REVISION_REQUIRED_ACTIONS = [
+  "submit-rule-and-knowledge-revision",
+] as const satisfies readonly ActionV1[];
+export const KNOWLEDGE_MODELING_PUBLISH_APPROVED_RELEASE_REQUIRED_ACTIONS = [
+  "publish-deactivate-and-rollback",
+] as const satisfies readonly ActionV1[];
+export const KNOWLEDGE_MODELING_DEACTIVATE_RELEASE_REQUIRED_ACTIONS = [
+  "publish-deactivate-and-rollback",
+] as const satisfies readonly ActionV1[];
+export const KNOWLEDGE_MODELING_ROLLBACK_BY_NEW_RELEASE_REQUIRED_ACTIONS = [
+  "publish-deactivate-and-rollback",
+] as const satisfies readonly ActionV1[];
+/**
+ * 系统级知识治理命令的动作（design D-09）：系统范围发布与工程范围发布隔离，四个 kind
+ * 同取「系统级知识治理」，不借用工程范围的发布动作。
+ */
+export const SYSTEM_KNOWLEDGE_GOVERNANCE_REQUIRED_ACTIONS = [
+  "govern-system-knowledge",
+] as const satisfies readonly ActionV1[];
+export const KNOWLEDGE_MODELING_ASSEMBLE_APPLICABLE_RULE_SET_REQUIRED_ACTIONS = [
+  "assemble-applicable-rule-set",
+] as const satisfies readonly ActionV1[];
+export const KNOWLEDGE_MODELING_IDENTIFICATION_BASIS_REQUIRED_ACTIONS = [
+  "assemble-applicable-rule-set",
+] as const satisfies readonly ActionV1[];
+export const KNOWLEDGE_MODELING_ASSESSMENT_BASIS_REQUIRED_ACTIONS = [
+  "assemble-applicable-rule-set",
+] as const satisfies readonly ActionV1[];
+export const RISK_IDENTIFICATION_ACCEPT_GROUPS_REQUIRED_ACTIONS = [
+  "accept-identification-results",
+] as const satisfies readonly ActionV1[];
+export const RISK_IDENTIFICATION_APPROVE_ACCEPTANCE_REQUIRED_ACTIONS = [
+  "accept-identification-results",
+] as const satisfies readonly ActionV1[];
+export const RISK_IDENTIFICATION_RETURN_ACCEPTANCE_REQUIRED_ACTIONS = [
+  "accept-identification-results",
+] as const satisfies readonly ActionV1[];
+/** 补充现场事实与修正（design D-09）：识别侧四类共用一个对外命令。 */
+export const RISK_IDENTIFICATION_SUPPLEMENT_REQUIRED_ACTIONS = [
+  "supplement-site-facts-and-corrections",
+] as const satisfies readonly ActionV1[];
+export const RISK_IDENTIFICATION_WITHDRAW_ACCEPTANCE_REQUIRED_ACTIONS = [
+  "start-identification",
+] as const satisfies readonly ActionV1[];
+export const RISK_IDENTIFICATION_RESUBMIT_ACCEPTANCE_REQUIRED_ACTIONS = [
+  "start-identification",
+] as const satisfies readonly ActionV1[];
+export const RISK_ASSESSMENT_RETURN_SCORING_REQUIRED_ACTIONS = [
+  "accept-or-revise-scoring",
+] as const satisfies readonly ActionV1[];
+/** 提交评分（design D-09）：评分候选经对外命令进入评分审批点，提交即冻结对象版本。 */
+export const RISK_ASSESSMENT_SUBMIT_SCORING_REQUIRED_ACTIONS = [
+  "perform-scoring",
+] as const satisfies readonly ActionV1[];
+export const RISK_ASSESSMENT_WITHDRAW_SCORING_REQUIRED_ACTIONS = [
+  "perform-scoring",
+] as const satisfies readonly ActionV1[];
+export const RISK_ASSESSMENT_RESUBMIT_SCORING_REQUIRED_ACTIONS = [
+  "perform-scoring",
+] as const satisfies readonly ActionV1[];
+export const WARNING_RESPONSE_RETURN_RECOMMENDATION_REQUIRED_ACTIONS = [
+  "adopt-and-close-response",
+] as const satisfies readonly ActionV1[];
+/** 提出处置建议（design D-09）：对外提交命令，与撤回、重提同取提交侧动作。 */
+export const WARNING_RESPONSE_SUBMIT_RECOMMENDATION_REQUIRED_ACTIONS = [
+  "propose-response-recommendation",
+] as const satisfies readonly ActionV1[];
+export const WARNING_RESPONSE_WITHDRAW_RECOMMENDATION_REQUIRED_ACTIONS = [
+  "propose-response-recommendation",
+] as const satisfies readonly ActionV1[];
+export const WARNING_RESPONSE_RESUBMIT_RECOMMENDATION_REQUIRED_ACTIONS = [
+  "propose-response-recommendation",
+] as const satisfies readonly ActionV1[];
+export const WARNING_RESPONSE_APPROVE_CALIBRATION_REQUIRED_ACTIONS = [
+  "approve-calibration",
+] as const satisfies readonly ActionV1[];
+export const WARNING_RESPONSE_RETURN_CALIBRATION_REQUIRED_ACTIONS = [
+  "approve-calibration",
+] as const satisfies readonly ActionV1[];
+export const WARNING_RESPONSE_WITHDRAW_CALIBRATION_REQUIRED_ACTIONS = [
+  "submit-calibration-suggestion",
+] as const satisfies readonly ActionV1[];
+export const WARNING_RESPONSE_RESUBMIT_CALIBRATION_REQUIRED_ACTIONS = [
+  "submit-calibration-suggestion",
+] as const satisfies readonly ActionV1[];
+export const RISK_ASSESSMENT_INITIAL_REQUIRED_ACTIONS = [
+  "start-assessment",
+] as const satisfies readonly ActionV1[];
+export const RISK_ASSESSMENT_REASSESSMENT_REQUIRED_ACTIONS = [
+  "start-assessment",
+] as const satisfies readonly ActionV1[];
+export const RISK_ASSESSMENT_HISTORICAL_BACKFILL_REQUIRED_ACTIONS = [
+  "start-assessment",
+] as const satisfies readonly ActionV1[];
+export const RISK_ASSESSMENT_ACCEPT_SCORING_REQUIRED_ACTIONS = [
+  "accept-or-revise-scoring",
+] as const satisfies readonly ActionV1[];
+export const RISK_ASSESSMENT_REVISE_SCORING_REQUIRED_ACTIONS = [
+  "accept-or-revise-scoring",
+] as const satisfies readonly ActionV1[];
+export const RISK_ASSESSMENT_READ_REQUIRED_ACTIONS = [
+  "read-project-business-facts",
+] as const satisfies readonly ActionV1[];
+export const WARNING_RESPONSE_READ_REQUIRED_ACTIONS = [
+  "read-project-business-facts",
+] as const satisfies readonly ActionV1[];
+export const WARNING_RESPONSE_CALIBRATION_REVIEW_OUTCOME_REQUIRED_ACTIONS = [
+  "approve-calibration",
+] as const satisfies readonly ActionV1[];
+export const WARNING_RESPONSE_CALIBRATION_GOVERNANCE_DRAFT_REQUIRED_ACTIONS = [
+  "approve-calibration",
+] as const satisfies readonly ActionV1[];
+export const WARNING_RESPONSE_ACKNOWLEDGE_REQUIRED_ACTIONS = [
+  "acknowledge-warning",
+] as const satisfies readonly ActionV1[];
+export const WARNING_RESPONSE_ADOPT_RECOMMENDATION_REQUIRED_ACTIONS = [
+  "adopt-and-close-response",
+] as const satisfies readonly ActionV1[];
+export const WARNING_RESPONSE_CLOSE_TASK_REQUIRED_ACTIONS = [
+  "adopt-and-close-response",
+] as const satisfies readonly ActionV1[];
+export const WARNING_RESPONSE_RECORD_EXECUTION_REQUIRED_ACTIONS = [
+  "record-execution-and-feedback",
+] as const satisfies readonly ActionV1[];
+export const WARNING_RESPONSE_RECORD_FEEDBACK_REQUIRED_ACTIONS = [
+  "record-execution-and-feedback",
+] as const satisfies readonly ActionV1[];
+export const WARNING_RESPONSE_CREATE_CALIBRATION_SUGGESTION_REQUIRED_ACTIONS = [
+  "submit-calibration-suggestion",
+] as const satisfies readonly ActionV1[];
+export const REVIEW_AUDIT_TRACE_REQUIRED_ACTIONS = [
+  "read-audit-and-trace",
+] as const satisfies readonly ActionV1[];
+export const AGENT_TASK_START_TASK_REQUIRED_ACTIONS = [
+  "manage-assistant-task",
+] as const satisfies readonly ActionV1[];
+export const AGENT_TASK_RESUME_TASK_REQUIRED_ACTIONS = [
+  "manage-assistant-task",
+] as const satisfies readonly ActionV1[];
+export const AGENT_TASK_CANCEL_TASK_REQUIRED_ACTIONS = [
+  "manage-assistant-task",
+] as const satisfies readonly ActionV1[];
+export const AGENT_TASK_CONFIRM_COMMAND_REQUIRED_ACTIONS = [
+  "confirm-assistant-command",
+] as const satisfies readonly ActionV1[];
+export const PROJECTION_QUERY_REQUIRED_ACTIONS = [
+  "read-project-business-facts",
+] as const satisfies readonly ActionV1[];
+export const PROJECTION_EXPORT_REQUIRED_ACTIONS = [
+  "export-report",
+] as const satisfies readonly ActionV1[];
+export const PROJECTION_SEARCH_REQUIRED_ACTIONS = [
+  "read-project-business-facts",
+] as const satisfies readonly ActionV1[];
+/**
+ * SSE 系统路由 `riskflow_subscribe` 的授权分支动作：同名 HTTP 查询端点与 `ProjectionPortV1.subscribe`
+ * 已退场，SSE 仍按该分支签发与复验授权，因此分支标识与动作映射保留。
+ */
+export const PROJECTION_SUBSCRIBE_REQUIRED_ACTIONS = [
+  "read-project-business-facts",
+] as const satisfies readonly ActionV1[];
+export const ENGINEERING_DATA_SOURCE_CATALOG_REQUIRED_ACTIONS = [
+  "read-project-business-facts",
+] as const satisfies readonly ActionV1[];
+export const ENGINEERING_DATA_MONITORING_CATALOG_REQUIRED_ACTIONS = [
+  "read-project-business-facts",
+] as const satisfies readonly ActionV1[];
+export const KNOWLEDGE_MODELING_GOVERNANCE_READ_REQUIRED_ACTIONS = [
+  "read-project-business-facts",
+] as const satisfies readonly ActionV1[];
+export const KNOWLEDGE_MODELING_RETRIEVAL_RESULT_REQUIRED_ACTIONS = [
+  "read-project-business-facts",
+] as const satisfies readonly ActionV1[];
+export const PROJECTION_RESULT_READ_REQUIRED_ACTIONS = [
+  "read-project-business-facts",
+] as const satisfies readonly ActionV1[];
+export const RISK_IDENTIFICATION_RUN_LIST_REQUIRED_ACTIONS = [
+  "read-project-business-facts",
+] as const satisfies readonly ActionV1[];
+export const RISK_IDENTIFICATION_RUN_READ_REQUIRED_ACTIONS = [
+  "read-project-business-facts",
+] as const satisfies readonly ActionV1[];
+export const RISK_IDENTIFICATION_RECORD_CATALOG_REQUIRED_ACTIONS = [
+  "read-project-business-facts",
+] as const satisfies readonly ActionV1[];
+export const RISK_IDENTIFICATION_RECORD_READ_REQUIRED_ACTIONS = [
+  "read-project-business-facts",
+] as const satisfies readonly ActionV1[];
+export const AGENT_TASK_READ_REQUIRED_ACTIONS = [
+  "read-project-business-facts",
+] as const satisfies readonly ActionV1[];
+export const REVIEW_AUDIT_READ_REQUIRED_ACTIONS = [
+  "read-audit-and-trace",
+] as const satisfies readonly ActionV1[];
+export const PROJECTION_REPORT_READ_REQUIRED_ACTIONS = [
+  "export-report",
+] as const satisfies readonly ActionV1[];
+export const PROJECTION_DASHBOARD_READ_REQUIRED_ACTIONS = [
+  "read-project-business-facts",
+] as const satisfies readonly ActionV1[];
+
+/**
+ * 内部步骤、系统自动与无路由跨模块凭据的动作（design D-01／D-18）：
+ * 只供内部签发与复验解析动作，不参与路由。
+ */
+export const INTERNAL_STEP_ACTION_V1 = {
   "knowledge-modeling.hybrid-evidence": ["start-identification"],
   "knowledge-modeling.relationship-context": ["start-identification"],
   "knowledge-modeling.measure-candidates": ["start-identification"],
@@ -704,88 +1158,328 @@ export const MODULE_BRANCH_ACTION_V1 = {
   "risk-identification.repair-and-validate": ["start-identification"],
   "risk-identification.merge-run-candidates": ["start-identification"],
   "risk-identification.route-acceptance": ["start-identification"],
-  "risk-identification.accept-groups": ["accept-identification-results"],
-  "risk-assessment.initial": ["start-assessment"],
-  "risk-assessment.reassessment": ["start-assessment"],
-  "risk-assessment.historical-backfill": ["start-assessment"],
   "risk-assessment.evaluate": ["perform-scoring"],
   "risk-assessment.prepare-scoring": ["perform-scoring"],
-  "risk-assessment.accept-scoring": ["accept-or-revise-scoring"],
-  "risk-assessment.revise-scoring": ["accept-or-revise-scoring"],
   "risk-assessment.read-input-snapshot": ["read-project-business-facts"],
-  "risk-assessment.read": ["read-project-business-facts"],
-  "warning-response.read": ["read-project-business-facts"],
-  "warning-response.calibration-review-outcome": ["approve-calibration"],
-  "warning-response.calibration-governance-draft": ["approve-calibration"],
   "warning-response.open": ["propose-response-recommendation"],
   "warning-response.create-candidate": ["propose-response-recommendation"],
   "warning-response.validate-and-record": ["propose-response-recommendation"],
-  "warning-response.acknowledge": ["acknowledge-warning"],
-  "warning-response.adopt-recommendation": ["adopt-and-close-response"],
-  "warning-response.close-task": ["adopt-and-close-response"],
-  "warning-response.record-execution": ["record-execution-and-feedback"],
-  "warning-response.record-feedback": ["record-execution-and-feedback"],
   "warning-response.calculate-deviation": ["record-execution-and-feedback"],
-  "warning-response.create-calibration-suggestion": ["submit-calibration-suggestion"],
-  "review-audit.request-review": ["submit-rule-and-knowledge-revision"],
-  "review-audit.decide-review": [
-    "accept-identification-results",
-    "accept-or-revise-scoring",
-    "adopt-and-close-response",
-    "approve-calibration",
-  ],
-  "review-audit.trace": ["read-audit-and-trace"],
-  "review-audit.verify-knowledge-revision-approval": ["read-audit-and-trace"],
   "review-audit.verify-calibration-suggestion-approval": ["read-audit-and-trace"],
   "agent-task.read-failure-evidence": ["read-project-business-facts"],
-  "agent-task.start-task": ["manage-assistant-task"],
-  "agent-task.resume-task": ["manage-assistant-task"],
-  "agent-task.cancel-task": ["manage-assistant-task"],
-  "agent-task.confirm-command": ["confirm-assistant-command"],
   "workflow.start-run": ["start-assessment"],
   "workflow.resume-run": ["manage-assistant-task"],
   "workflow.cancel-run": ["manage-assistant-task"],
-  "projection.query": ["read-project-business-facts"],
-  "projection.subscribe": ["read-project-business-facts"],
-  "projection.export": ["export-report"],
-  // CH-9（design D-07）：搜索入口分支，入口资格已取消，按「读工程业务事实」判权。
-  // 入口资格不隐含任何来源读权：五类对象的可见性由各来源按当前授权单独判定。
-  "projection.search": ["read-project-business-facts"],
-  "engineering-data.context-read": ["read-project-business-facts"],
-  "engineering-data.source-catalog": ["read-project-business-facts"],
-  "engineering-data.monitoring-catalog": ["read-project-business-facts"],
-  "engineering-data.read-result": ["read-project-business-facts"],
-  "knowledge-modeling.governance-read": ["read-project-business-facts"],
-  "knowledge-modeling.retrieval-result": ["read-project-business-facts"],
-  "projection.result-read": ["read-project-business-facts"],
-  "risk-identification.run-list": ["read-project-business-facts"],
-  "risk-identification.run-read": ["read-project-business-facts"],
-  "risk-identification.record-catalog": ["read-project-business-facts"],
-  "risk-identification.record-read": ["read-project-business-facts"],
-  "review-audit.queue-read": ["read-audit-and-trace"],
-  // C35 有界窄读分支（design D-02）：只登记读面，不新增动作。
-  // 三条分支分别绑定 Agent 任务、复核活动与报告读取端口，并复用既有动作。
-  "agent-task.read": ["read-project-business-facts"],
-  "review-audit.read": ["read-audit-and-trace"],
-  "projection.report-read": ["export-report"],
-  // CH-2（design D-05）：同名入口分支，入口资格已取消，按「读工程业务事实」判权。
-  "review-todo.read": ["read-project-business-facts"],
-  // CH-3（design D-02）：仪表盘入口分支，入口资格已取消，按「读工程业务事实」判权。
-  // 来源级读权由各来源分支单独签发，入口资格不隐含任何来源动作。
-  "projection.dashboard-read": ["read-project-business-facts"],
 } as const satisfies Readonly<Record<string, readonly ActionV1[]>>;
-export type ModuleBranchV1 = keyof typeof MODULE_BRANCH_ACTION_V1;
 
-const moduleBranchValuesV1 = Object.keys(MODULE_BRANCH_ACTION_V1) as [
-  ModuleBranchV1,
-  ...ModuleBranchV1[],
-];
-/** 模块 branch 名以本目录（C02 分支到动作表）为唯一事实源。 */
-export const ModuleBranchV1Schema = z.enum(moduleBranchValuesV1);
+/** 评估入口上下文读（适用性目录与外部事件目录）的声明动作。 */
+export const ASSESSMENT_ENTRY_CONTEXT_READ_REQUIRED_ACTIONS = [
+  "read-project-business-facts",
+] as const satisfies readonly ActionV1[];
 
-/** 分支声明的全部动作：调用者必须全部持有，缺一即拒绝。 */
-const branchActions = <T extends ModuleBranchV1>(branch: T): readonly ActionV1[] =>
-  MODULE_BRANCH_ACTION_V1[branch];
+/**
+ * 分支标识闭合清单（design D-21）：分支标识的唯一事实源，分三段——
+ * 当前对外命令与查询分支、内部步骤与跨模块凭据、已退场分支标识。
+ */
+export const MODULE_BRANCH_V1_VALUES = [
+  // 当前对外命令与查询分支
+  "risk-identification.preflight-unit",
+  "risk-identification.start-unit",
+  "engineering-data.maintain-process",
+  "engineering-data.bind-process",
+  "engineering-data.bind-segment",
+  "engineering-data.bind-monitoring-series",
+  "engineering-data.register-source-delivery",
+  "engineering-data.register-monitoring-batch",
+  "engineering-data.register-external-risk-event",
+  "engineering-data.identification-preparation",
+  "engineering-data.complete-identification-preparation",
+  "engineering-data.assessment-preparation",
+  "engineering-data.monitoring-snapshot",
+  "engineering-data.source-segments",
+  "engineering-data.monitoring-snapshot-query",
+  "engineering-data.evidence-access",
+  "knowledge-modeling.submit-revision",
+  "knowledge-modeling.publish-approved-release",
+  "knowledge-modeling.deactivate-release",
+  "knowledge-modeling.rollback-by-new-release",
+  "knowledge-modeling.assemble-applicable-rule-set",
+  "knowledge-modeling.identification-basis",
+  "knowledge-modeling.assessment-basis",
+  "risk-identification.accept-groups",
+  "risk-identification.supplement",
+  "risk-identification.approve-acceptance",
+  "risk-identification.return-acceptance",
+  "risk-identification.withdraw-acceptance",
+  "risk-identification.resubmit-acceptance",
+  "risk-assessment.initial",
+  "risk-assessment.reassessment",
+  "risk-assessment.historical-backfill",
+  "risk-assessment.submit-scoring",
+  "risk-assessment.accept-scoring",
+  "risk-assessment.revise-scoring",
+  "risk-assessment.return-scoring",
+  "risk-assessment.withdraw-scoring",
+  "risk-assessment.resubmit-scoring",
+  "risk-assessment.read",
+  "warning-response.read",
+  "warning-response.calibration-review-outcome",
+  "warning-response.calibration-governance-draft",
+  "warning-response.acknowledge",
+  "warning-response.submit-recommendation",
+  "warning-response.adopt-recommendation",
+  "warning-response.return-recommendation",
+  "warning-response.withdraw-recommendation",
+  "warning-response.resubmit-recommendation",
+  "warning-response.close-task",
+  "warning-response.record-execution",
+  "warning-response.record-feedback",
+  "warning-response.create-calibration-suggestion",
+  "warning-response.approve-calibration",
+  "warning-response.return-calibration",
+  "warning-response.withdraw-calibration",
+  "warning-response.resubmit-calibration",
+  "review-audit.trace",
+  "agent-task.start-task",
+  "agent-task.resume-task",
+  "agent-task.cancel-task",
+  "agent-task.confirm-command",
+  "projection.query",
+  "projection.export",
+  "projection.search",
+  // SSE 系统路由 riskflow_subscribe 的授权分支；同名 HTTP 查询端点已退场
+  "projection.subscribe",
+  "engineering-data.source-catalog",
+  "engineering-data.monitoring-catalog",
+  "knowledge-modeling.governance-read",
+  "knowledge-modeling.retrieval-result",
+  "projection.result-read",
+  "risk-identification.run-list",
+  "risk-identification.run-read",
+  "risk-identification.record-catalog",
+  "risk-identification.record-read",
+  "agent-task.read",
+  "review-audit.read",
+  "projection.report-read",
+  "projection.dashboard-read",
+  // 内部步骤、系统自动与无路由跨模块凭据
+  "knowledge-modeling.hybrid-evidence",
+  "knowledge-modeling.relationship-context",
+  "knowledge-modeling.measure-candidates",
+  "risk-identification.plan",
+  "risk-identification.assemble-and-infer",
+  "risk-identification.repair-and-validate",
+  "risk-identification.merge-run-candidates",
+  "risk-identification.route-acceptance",
+  "risk-assessment.evaluate",
+  "risk-assessment.prepare-scoring",
+  "risk-assessment.read-input-snapshot",
+  "warning-response.open",
+  "warning-response.create-candidate",
+  "warning-response.validate-and-record",
+  "warning-response.calculate-deviation",
+  "review-audit.verify-calibration-suggestion-approval",
+  "agent-task.read-failure-evidence",
+  "workflow.start-run",
+  "workflow.resume-run",
+  "workflow.cancel-run",
+  // 已退场分支标识：只读解析历史落库标识，不参与路由、不再签发
+  "engineering-data.source-original-read",
+  "knowledge-modeling.request-review",
+  "review-audit.request-review",
+  "review-audit.decide-review",
+  "review-audit.verify-knowledge-revision-approval",
+  "engineering-data.context-read",
+  "engineering-data.read-result",
+  "review-audit.queue-read",
+  "review-todo.read",
+] as const;
+export type ModuleBranchV1 = (typeof MODULE_BRANCH_V1_VALUES)[number];
+
+/** 模块 branch 名以 MODULE_BRANCH_V1_VALUES 为唯一事实源。 */
+export const ModuleBranchV1Schema = z.enum(MODULE_BRANCH_V1_VALUES);
+
+/**
+ * 分支到动作的解析索引（design D-01／D-18）：对外分支引用命令常量，内部步骤引用内部表。
+ */
+export const BRANCH_REQUIRED_ACTIONS_V1 = {
+  "risk-identification.preflight-unit": IDENTIFICATION_UNIT_REQUIRED_ACTIONS,
+  "risk-identification.start-unit": IDENTIFICATION_UNIT_REQUIRED_ACTIONS,
+  "engineering-data.maintain-process": UNIT_MAINTENANCE_REQUIRED_ACTIONS,
+  "engineering-data.bind-process": UNIT_MAINTENANCE_REQUIRED_ACTIONS,
+  "engineering-data.bind-segment": UNIT_MAINTENANCE_REQUIRED_ACTIONS,
+  "engineering-data.bind-monitoring-series": UNIT_MAINTENANCE_REQUIRED_ACTIONS,
+  "engineering-data.register-source-delivery":
+    ENGINEERING_DATA_REGISTER_SOURCE_DELIVERY_REQUIRED_ACTIONS,
+  "engineering-data.register-monitoring-batch":
+    ENGINEERING_DATA_REGISTER_MONITORING_BATCH_REQUIRED_ACTIONS,
+  "engineering-data.register-external-risk-event":
+    ENGINEERING_DATA_REGISTER_EXTERNAL_RISK_EVENT_REQUIRED_ACTIONS,
+  "engineering-data.identification-preparation":
+    ENGINEERING_DATA_IDENTIFICATION_PREPARATION_REQUIRED_ACTIONS,
+  "engineering-data.complete-identification-preparation":
+    ENGINEERING_DATA_COMPLETE_IDENTIFICATION_PREPARATION_REQUIRED_ACTIONS,
+  "engineering-data.assessment-preparation":
+    ENGINEERING_DATA_ASSESSMENT_PREPARATION_REQUIRED_ACTIONS,
+  "engineering-data.monitoring-snapshot": ENGINEERING_DATA_MONITORING_SNAPSHOT_REQUIRED_ACTIONS,
+  "engineering-data.source-segments": ENGINEERING_DATA_SOURCE_SEGMENTS_REQUIRED_ACTIONS,
+  "engineering-data.monitoring-snapshot-query":
+    ENGINEERING_DATA_MONITORING_SNAPSHOT_QUERY_REQUIRED_ACTIONS,
+  "engineering-data.evidence-access": ENGINEERING_DATA_EVIDENCE_ACCESS_REQUIRED_ACTIONS,
+  "knowledge-modeling.submit-revision": KNOWLEDGE_MODELING_SUBMIT_REVISION_REQUIRED_ACTIONS,
+  "knowledge-modeling.publish-approved-release":
+    KNOWLEDGE_MODELING_PUBLISH_APPROVED_RELEASE_REQUIRED_ACTIONS,
+  "knowledge-modeling.deactivate-release": KNOWLEDGE_MODELING_DEACTIVATE_RELEASE_REQUIRED_ACTIONS,
+  "knowledge-modeling.rollback-by-new-release":
+    KNOWLEDGE_MODELING_ROLLBACK_BY_NEW_RELEASE_REQUIRED_ACTIONS,
+  "knowledge-modeling.assemble-applicable-rule-set":
+    KNOWLEDGE_MODELING_ASSEMBLE_APPLICABLE_RULE_SET_REQUIRED_ACTIONS,
+  "knowledge-modeling.identification-basis":
+    KNOWLEDGE_MODELING_IDENTIFICATION_BASIS_REQUIRED_ACTIONS,
+  "knowledge-modeling.assessment-basis": KNOWLEDGE_MODELING_ASSESSMENT_BASIS_REQUIRED_ACTIONS,
+  "risk-identification.accept-groups": RISK_IDENTIFICATION_ACCEPT_GROUPS_REQUIRED_ACTIONS,
+  "risk-identification.supplement": RISK_IDENTIFICATION_SUPPLEMENT_REQUIRED_ACTIONS,
+  "risk-identification.approve-acceptance": RISK_IDENTIFICATION_APPROVE_ACCEPTANCE_REQUIRED_ACTIONS,
+  "risk-identification.return-acceptance": RISK_IDENTIFICATION_RETURN_ACCEPTANCE_REQUIRED_ACTIONS,
+  "risk-identification.withdraw-acceptance":
+    RISK_IDENTIFICATION_WITHDRAW_ACCEPTANCE_REQUIRED_ACTIONS,
+  "risk-identification.resubmit-acceptance":
+    RISK_IDENTIFICATION_RESUBMIT_ACCEPTANCE_REQUIRED_ACTIONS,
+  "risk-assessment.initial": RISK_ASSESSMENT_INITIAL_REQUIRED_ACTIONS,
+  "risk-assessment.reassessment": RISK_ASSESSMENT_REASSESSMENT_REQUIRED_ACTIONS,
+  "risk-assessment.historical-backfill": RISK_ASSESSMENT_HISTORICAL_BACKFILL_REQUIRED_ACTIONS,
+  "risk-assessment.submit-scoring": RISK_ASSESSMENT_SUBMIT_SCORING_REQUIRED_ACTIONS,
+  "risk-assessment.accept-scoring": RISK_ASSESSMENT_ACCEPT_SCORING_REQUIRED_ACTIONS,
+  "risk-assessment.revise-scoring": RISK_ASSESSMENT_REVISE_SCORING_REQUIRED_ACTIONS,
+  "risk-assessment.return-scoring": RISK_ASSESSMENT_RETURN_SCORING_REQUIRED_ACTIONS,
+  "risk-assessment.withdraw-scoring": RISK_ASSESSMENT_WITHDRAW_SCORING_REQUIRED_ACTIONS,
+  "risk-assessment.resubmit-scoring": RISK_ASSESSMENT_RESUBMIT_SCORING_REQUIRED_ACTIONS,
+  "risk-assessment.read": RISK_ASSESSMENT_READ_REQUIRED_ACTIONS,
+  "warning-response.read": WARNING_RESPONSE_READ_REQUIRED_ACTIONS,
+  "warning-response.calibration-review-outcome":
+    WARNING_RESPONSE_CALIBRATION_REVIEW_OUTCOME_REQUIRED_ACTIONS,
+  "warning-response.calibration-governance-draft":
+    WARNING_RESPONSE_CALIBRATION_GOVERNANCE_DRAFT_REQUIRED_ACTIONS,
+  "warning-response.acknowledge": WARNING_RESPONSE_ACKNOWLEDGE_REQUIRED_ACTIONS,
+  "warning-response.submit-recommendation": WARNING_RESPONSE_SUBMIT_RECOMMENDATION_REQUIRED_ACTIONS,
+  "warning-response.adopt-recommendation": WARNING_RESPONSE_ADOPT_RECOMMENDATION_REQUIRED_ACTIONS,
+  "warning-response.return-recommendation": WARNING_RESPONSE_RETURN_RECOMMENDATION_REQUIRED_ACTIONS,
+  "warning-response.withdraw-recommendation":
+    WARNING_RESPONSE_WITHDRAW_RECOMMENDATION_REQUIRED_ACTIONS,
+  "warning-response.resubmit-recommendation":
+    WARNING_RESPONSE_RESUBMIT_RECOMMENDATION_REQUIRED_ACTIONS,
+  "warning-response.close-task": WARNING_RESPONSE_CLOSE_TASK_REQUIRED_ACTIONS,
+  "warning-response.record-execution": WARNING_RESPONSE_RECORD_EXECUTION_REQUIRED_ACTIONS,
+  "warning-response.record-feedback": WARNING_RESPONSE_RECORD_FEEDBACK_REQUIRED_ACTIONS,
+  "warning-response.create-calibration-suggestion":
+    WARNING_RESPONSE_CREATE_CALIBRATION_SUGGESTION_REQUIRED_ACTIONS,
+  "warning-response.approve-calibration": WARNING_RESPONSE_APPROVE_CALIBRATION_REQUIRED_ACTIONS,
+  "warning-response.return-calibration": WARNING_RESPONSE_RETURN_CALIBRATION_REQUIRED_ACTIONS,
+  "warning-response.withdraw-calibration": WARNING_RESPONSE_WITHDRAW_CALIBRATION_REQUIRED_ACTIONS,
+  "warning-response.resubmit-calibration": WARNING_RESPONSE_RESUBMIT_CALIBRATION_REQUIRED_ACTIONS,
+  "review-audit.trace": REVIEW_AUDIT_TRACE_REQUIRED_ACTIONS,
+  "agent-task.start-task": AGENT_TASK_START_TASK_REQUIRED_ACTIONS,
+  "agent-task.resume-task": AGENT_TASK_RESUME_TASK_REQUIRED_ACTIONS,
+  "agent-task.cancel-task": AGENT_TASK_CANCEL_TASK_REQUIRED_ACTIONS,
+  "agent-task.confirm-command": AGENT_TASK_CONFIRM_COMMAND_REQUIRED_ACTIONS,
+  "projection.query": PROJECTION_QUERY_REQUIRED_ACTIONS,
+  "projection.export": PROJECTION_EXPORT_REQUIRED_ACTIONS,
+  "projection.search": PROJECTION_SEARCH_REQUIRED_ACTIONS,
+  "projection.subscribe": PROJECTION_SUBSCRIBE_REQUIRED_ACTIONS,
+  "engineering-data.source-catalog": ENGINEERING_DATA_SOURCE_CATALOG_REQUIRED_ACTIONS,
+  "engineering-data.monitoring-catalog": ENGINEERING_DATA_MONITORING_CATALOG_REQUIRED_ACTIONS,
+  "knowledge-modeling.governance-read": KNOWLEDGE_MODELING_GOVERNANCE_READ_REQUIRED_ACTIONS,
+  "knowledge-modeling.retrieval-result": KNOWLEDGE_MODELING_RETRIEVAL_RESULT_REQUIRED_ACTIONS,
+  "projection.result-read": PROJECTION_RESULT_READ_REQUIRED_ACTIONS,
+  "risk-identification.run-list": RISK_IDENTIFICATION_RUN_LIST_REQUIRED_ACTIONS,
+  "risk-identification.run-read": RISK_IDENTIFICATION_RUN_READ_REQUIRED_ACTIONS,
+  "risk-identification.record-catalog": RISK_IDENTIFICATION_RECORD_CATALOG_REQUIRED_ACTIONS,
+  "risk-identification.record-read": RISK_IDENTIFICATION_RECORD_READ_REQUIRED_ACTIONS,
+  "agent-task.read": AGENT_TASK_READ_REQUIRED_ACTIONS,
+  "review-audit.read": REVIEW_AUDIT_READ_REQUIRED_ACTIONS,
+  "projection.report-read": PROJECTION_REPORT_READ_REQUIRED_ACTIONS,
+  "projection.dashboard-read": PROJECTION_DASHBOARD_READ_REQUIRED_ACTIONS,
+  "knowledge-modeling.hybrid-evidence":
+    INTERNAL_STEP_ACTION_V1["knowledge-modeling.hybrid-evidence"],
+  "knowledge-modeling.relationship-context":
+    INTERNAL_STEP_ACTION_V1["knowledge-modeling.relationship-context"],
+  "knowledge-modeling.measure-candidates":
+    INTERNAL_STEP_ACTION_V1["knowledge-modeling.measure-candidates"],
+  "risk-identification.plan": INTERNAL_STEP_ACTION_V1["risk-identification.plan"],
+  "risk-identification.assemble-and-infer":
+    INTERNAL_STEP_ACTION_V1["risk-identification.assemble-and-infer"],
+  "risk-identification.repair-and-validate":
+    INTERNAL_STEP_ACTION_V1["risk-identification.repair-and-validate"],
+  "risk-identification.merge-run-candidates":
+    INTERNAL_STEP_ACTION_V1["risk-identification.merge-run-candidates"],
+  "risk-identification.route-acceptance":
+    INTERNAL_STEP_ACTION_V1["risk-identification.route-acceptance"],
+  "risk-assessment.evaluate": INTERNAL_STEP_ACTION_V1["risk-assessment.evaluate"],
+  "risk-assessment.prepare-scoring": INTERNAL_STEP_ACTION_V1["risk-assessment.prepare-scoring"],
+  "risk-assessment.read-input-snapshot":
+    INTERNAL_STEP_ACTION_V1["risk-assessment.read-input-snapshot"],
+  "warning-response.open": INTERNAL_STEP_ACTION_V1["warning-response.open"],
+  "warning-response.create-candidate": INTERNAL_STEP_ACTION_V1["warning-response.create-candidate"],
+  "warning-response.validate-and-record":
+    INTERNAL_STEP_ACTION_V1["warning-response.validate-and-record"],
+  "warning-response.calculate-deviation":
+    INTERNAL_STEP_ACTION_V1["warning-response.calculate-deviation"],
+  "review-audit.verify-calibration-suggestion-approval":
+    INTERNAL_STEP_ACTION_V1["review-audit.verify-calibration-suggestion-approval"],
+  "agent-task.read-failure-evidence": INTERNAL_STEP_ACTION_V1["agent-task.read-failure-evidence"],
+  "workflow.start-run": INTERNAL_STEP_ACTION_V1["workflow.start-run"],
+  "workflow.resume-run": INTERNAL_STEP_ACTION_V1["workflow.resume-run"],
+  "workflow.cancel-run": INTERNAL_STEP_ACTION_V1["workflow.cancel-run"],
+} as const satisfies Readonly<Record<string, readonly ActionV1[]>>;
+
+/**
+ * 分支声明的全部动作：分支到动作的唯一解析入口，调用者必须全部持有。
+ * 每条可解析分支至少声明一个动作；已退场分支标识返回稳定失败，MUST NOT 按空动作放行（design D-21）。
+ */
+export const requiredActionsForBranchV1 = (
+  branch: ModuleBranchV1,
+): readonly [ActionV1, ...ActionV1[]] => {
+  ModuleBranchV1Schema.parse(branch);
+  const actions = (
+    BRANCH_REQUIRED_ACTIONS_V1 as Readonly<Record<string, readonly [ActionV1, ...ActionV1[]]>>
+  )[branch];
+  if (actions === undefined) throw new Error("retired branch: " + branch);
+  return actions;
+};
+
+/**
+ * 按单元落位的写命令分支（IP-02）：「哪些命令按单元落位」在契约层只声明这一次。
+ * 对外传输层据此强制信封携带单元参数，缺失以契约失败拒绝；领域命令契约的 `unit` 保持可选，
+ * 单元来源尚未接线的内部签发点不受影响。单元参数 MUST NOT 扩大或替代授权范围。
+ */
+export const UNIT_SCOPED_COMMAND_BRANCHES_V1 = [
+  "risk-identification.preflight-unit",
+  "risk-identification.start-unit",
+  "engineering-data.bind-segment",
+  "engineering-data.bind-monitoring-series",
+  "engineering-data.identification-preparation",
+  "engineering-data.complete-identification-preparation",
+  "engineering-data.assessment-preparation",
+  "engineering-data.monitoring-snapshot",
+  "risk-identification.accept-groups",
+  "risk-identification.supplement",
+  "risk-assessment.initial",
+  "risk-assessment.reassessment",
+  "risk-assessment.historical-backfill",
+  "risk-assessment.submit-scoring",
+  "risk-assessment.accept-scoring",
+  "risk-assessment.revise-scoring",
+  "warning-response.submit-recommendation",
+  "warning-response.adopt-recommendation",
+  "warning-response.record-execution",
+  "warning-response.record-feedback",
+  "warning-response.create-calibration-suggestion",
+] as const satisfies readonly ModuleBranchV1[];
+
+export type UnitScopedCommandBranchV1 = (typeof UNIT_SCOPED_COMMAND_BRANCHES_V1)[number];
+
+export const isUnitScopedCommandBranchV1 = (branch: ModuleBranchV1): boolean =>
+  (UNIT_SCOPED_COMMAND_BRANCHES_V1 as readonly ModuleBranchV1[]).includes(branch);
 
 const HumanAuthorizationInvocationV1Schema = z.strictObject({ kind: z.literal("human") });
 const SystemAuthorizationInvocationV1Schema = z.strictObject({
@@ -931,6 +1625,10 @@ export const WaitingRefV1Schema = z.discriminatedUnion("kind", [
     knowledgePreparationTaskRef: KnowledgePreparationTaskRefV1Schema,
   }),
   z.strictObject({ kind: z.literal("review"), reviewTaskRef: ReviewTaskRefV1Schema }),
+  z.strictObject({
+    kind: z.literal("approval"),
+    approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
+  }),
   z.strictObject({
     kind: z.literal("project-rule-check"),
     inputSnapshotRef: z.union([
@@ -1214,6 +1912,7 @@ const querySchema = <const T extends string, const P extends ZodType>(
       authorization: AuthorizationContextV2Schema,
       kind: z.literal(kind),
       payload,
+      unit: EvaluationUnitRefV1Schema.optional(),
     })
     .superRefine((query, context) => {
       if (query.projectId !== query.authorization.projectId) {
@@ -1314,20 +2013,134 @@ export const EngineeringDataCommandV1Schema = z.discriminatedUnion("kind", [
   commandSchema(
     "register-source-delivery",
     RegisterSourceDeliveryPayloadV1Schema,
-    branchActions("engineering-data.register-source-delivery"),
+    ENGINEERING_DATA_REGISTER_SOURCE_DELIVERY_REQUIRED_ACTIONS,
   ),
   commandSchema(
     "register-monitoring-batch",
     RegisterMonitoringBatchPayloadV1Schema,
-    branchActions("engineering-data.register-monitoring-batch"),
+    ENGINEERING_DATA_REGISTER_MONITORING_BATCH_REQUIRED_ACTIONS,
   ),
   commandSchema(
     "register-external-risk-event",
     RegisterExternalRiskEventPayloadV1Schema,
-    branchActions("engineering-data.register-external-risk-event"),
+    ENGINEERING_DATA_REGISTER_EXTERNAL_RISK_EVENT_REQUIRED_ACTIONS,
   ),
 ]);
 export type EngineeringDataCommandV1 = z.infer<typeof EngineeringDataCommandV1Schema>;
+
+/** 逐单元预检和启动使用同一份业务输入。来源与部署策略由服务端解析。 */
+const unitIdentificationInput = z.strictObject({
+  projectRevisionRef: ProjectRevisionRefV1Schema,
+});
+export const UnitPreflightCommandV1Schema = commandSchema(
+  "preflight-unit",
+  unitIdentificationInput,
+  IDENTIFICATION_UNIT_REQUIRED_ACTIONS,
+);
+export const StartUnitCommandV1Schema = commandSchema(
+  "start-unit",
+  unitIdentificationInput,
+  IDENTIFICATION_UNIT_REQUIRED_ACTIONS,
+);
+export type UnitPreflightCommandV1 = z.infer<typeof UnitPreflightCommandV1Schema>;
+export type StartUnitCommandV1 = z.infer<typeof StartUnitCommandV1Schema>;
+export const UnitPreflightV1Schema = z.strictObject({
+  unit: EvaluationUnitRefV1Schema,
+  canStart: z.boolean(),
+  missing: z.array(z.string().trim().min(1).max(512)).max(256),
+  readableSegmentCount: z.number().int().nonnegative(),
+  unboundSegmentCount: z.number().int().nonnegative(),
+});
+export type UnitPreflightV1 = z.infer<typeof UnitPreflightV1Schema>;
+export const UnitPreflightResultV1Schema = moduleResultSchema(UnitPreflightV1Schema);
+export type UnitPreflightResultV1 = z.infer<typeof UnitPreflightResultV1Schema>;
+
+/** 工序可以先于单元创建。调整已有空间顺序或资料缺项时复用原工序版本。 */
+const processPlacement = {
+  businessSpatialScopeRef: SpatialScopeRefV1Schema,
+  position: z.number().int().nonnegative(),
+  missingMaterials: z.array(z.string().trim().min(1).max(512)).max(256),
+  reason: commandReasonV1,
+};
+export const EngineeringProcessDefinitionV1Schema = z.strictObject({
+  name: z.string().trim().min(1).max(256),
+  kindRef: VersionReferenceSchema,
+  ownership: z.enum(["project", "spatial"]),
+  status: z.enum(["active", "inactive"]),
+  effectivePeriod: EffectivePeriodSchema,
+});
+export const MaintainProcessPayloadV1Schema = z.discriminatedUnion("operation", [
+  z.strictObject({
+    ...processPlacement,
+    operation: z.literal("save"),
+    previous: EngineeringProcessRefV1Schema.optional(),
+    definition: EngineeringProcessDefinitionV1Schema,
+  }),
+  z.strictObject({
+    ...processPlacement,
+    operation: z.literal("place"),
+    processRef: EngineeringProcessRefV1Schema,
+  }),
+  z.strictObject({
+    operation: z.literal("delete"),
+    businessSpatialScopeRef: SpatialScopeRefV1Schema,
+    processRef: EngineeringProcessRefV1Schema,
+    reason: commandReasonV1,
+  }),
+]);
+const bindingPayload = <T extends z.ZodRawShape>(source: T) =>
+  z.discriminatedUnion("operation", [
+    z.strictObject({ ...source, operation: z.literal("create"), reason: commandReasonV1 }),
+    z.strictObject({
+      ...source,
+      operation: z.enum(["adjust", "revoke"]),
+      previous: UnitBindingRefV1Schema,
+      reason: commandReasonV1,
+    }),
+  ]);
+export const UnitMaintenanceCommandV1Schema = z.discriminatedUnion("kind", [
+  commandSchema(
+    "maintain-process",
+    MaintainProcessPayloadV1Schema,
+    UNIT_MAINTENANCE_REQUIRED_ACTIONS,
+  ),
+  commandSchema(
+    "bind-process",
+    bindingPayload({
+      processRef: EngineeringProcessRefV1Schema,
+      processModelReleaseRef: ProcessModelReleaseRefV1Schema,
+      nodeId: IdentifierSchema,
+    }),
+    UNIT_MAINTENANCE_REQUIRED_ACTIONS,
+  ),
+  commandSchema(
+    "bind-segment",
+    bindingPayload({
+      sourceVersionRef: SourceVersionRefV1Schema,
+      sourceSegmentId: SourceSegmentIdV1Schema,
+    }),
+    UNIT_MAINTENANCE_REQUIRED_ACTIONS,
+  ),
+  commandSchema(
+    "bind-monitoring-series",
+    bindingPayload({
+      monitoringSeriesRef: MonitoringSeriesRefV1Schema,
+    }),
+    UNIT_MAINTENANCE_REQUIRED_ACTIONS,
+  ),
+]);
+export type UnitMaintenanceCommandV1 = z.infer<typeof UnitMaintenanceCommandV1Schema>;
+export const UnitMaintenanceResultV1Schema = moduleResultSchema(
+  z.discriminatedUnion("kind", [
+    z.strictObject({
+      kind: z.literal("process"),
+      processRef: EngineeringProcessRefV1Schema,
+      businessSpatialScopeRef: SpatialScopeRefV1Schema,
+    }),
+    z.strictObject({ kind: z.literal("binding"), bindingRef: UnitBindingRefV1Schema }),
+  ]),
+);
+export type UnitMaintenanceResultV1 = z.infer<typeof UnitMaintenanceResultV1Schema>;
 
 const IdentificationPreparationCommandPayloadV1Schema = z.strictObject({
   projectRevisionRef: ProjectRevisionRefV1Schema,
@@ -1379,22 +2192,22 @@ export const EngineeringFreezeCommandV1Schema = z.discriminatedUnion("kind", [
   commandSchema(
     "identification-preparation",
     IdentificationPreparationCommandPayloadV1Schema,
-    branchActions("engineering-data.identification-preparation"),
+    ENGINEERING_DATA_IDENTIFICATION_PREPARATION_REQUIRED_ACTIONS,
   ),
   commandSchema(
     "complete-identification-preparation",
     CompleteIdentificationPreparationCommandPayloadV1Schema,
-    branchActions("engineering-data.complete-identification-preparation"),
+    ENGINEERING_DATA_COMPLETE_IDENTIFICATION_PREPARATION_REQUIRED_ACTIONS,
   ),
   commandSchema(
     "assessment-preparation",
     AssessmentPreparationCommandPayloadV1Schema,
-    branchActions("engineering-data.assessment-preparation"),
+    ENGINEERING_DATA_ASSESSMENT_PREPARATION_REQUIRED_ACTIONS,
   ),
   commandSchema(
     "monitoring-snapshot",
     MonitoringSnapshotCommandPayloadV1Schema,
-    branchActions("engineering-data.monitoring-snapshot"),
+    ENGINEERING_DATA_MONITORING_SNAPSHOT_REQUIRED_ACTIONS,
   ),
 ]);
 export type EngineeringFreezeCommandV1 = z.infer<typeof EngineeringFreezeCommandV1Schema>;
@@ -1403,12 +2216,12 @@ export const EngineeringDataQueryV1Schema = z.discriminatedUnion("kind", [
   querySchema(
     "source-segments",
     z.strictObject({ sourceSegmentSetRef: SourceSegmentSetRefV1Schema }),
-    branchActions("engineering-data.source-segments"),
+    ENGINEERING_DATA_SOURCE_SEGMENTS_REQUIRED_ACTIONS,
   ),
   querySchema(
     "monitoring-snapshot",
     z.strictObject({ monitoringSnapshotRef: MonitoringSnapshotRefV1Schema }),
-    branchActions("engineering-data.monitoring-snapshot-query"),
+    ENGINEERING_DATA_MONITORING_SNAPSHOT_QUERY_REQUIRED_ACTIONS,
   ),
   querySchema(
     "evidence-access",
@@ -1416,7 +2229,7 @@ export const EngineeringDataQueryV1Schema = z.discriminatedUnion("kind", [
       evidenceReferences: z.array(EvidenceReferenceSchema).min(1),
       purposeCode: IdentifierSchema,
     }),
-    branchActions("engineering-data.evidence-access"),
+    ENGINEERING_DATA_EVIDENCE_ACCESS_REQUIRED_ACTIONS,
   ),
 ]);
 export type EngineeringDataQueryV1 = z.infer<typeof EngineeringDataQueryV1Schema>;
@@ -1685,7 +2498,8 @@ const KnowledgeDefinitionTypeValues = [
 export const KnowledgeDefinitionTypeV1Schema = z.enum(KnowledgeDefinitionTypeValues);
 export type KnowledgeDefinitionTypeV1 = z.infer<typeof KnowledgeDefinitionTypeV1Schema>;
 
-const SubmitRevisionPayloadV1Schema = z.strictObject({
+/** 提交修订载荷：工程命令与系统级命令共用同一形状，字段只声明一次。 */
+export const SubmitRevisionPayloadV1Schema = z.strictObject({
   definitionType: KnowledgeDefinitionTypeV1Schema,
   subjectKey: IdentifierSchema.optional(),
   baseReleaseRef: KnowledgeReleaseRefV1Schema.optional(),
@@ -1693,45 +2507,87 @@ const SubmitRevisionPayloadV1Schema = z.strictObject({
   evidenceReferences: z.array(PersistedEvidenceReferenceSchema).min(1),
 });
 
+export const PublishApprovedReleasePayloadV1Schema = z.strictObject({
+  revisionRef: KnowledgeRevisionRefV1Schema,
+  effectiveFrom: IsoDateTimeSchema,
+  confirmedConflictRefs: z
+    .array(RuleConflictRefV1Schema)
+    .min(1)
+    .max(256)
+    .refine(
+      (refs) => new Set(refs.map((ref) => JSON.stringify(ref.reference))).size === refs.length,
+    )
+    .optional(),
+  // 发布命令自带人工确认（design D-06）：审计记提交人与确认人与理由，不再需要独立批准证明。
+  reason: commandReasonV1,
+});
+
+export const DeactivateReleasePayloadV1Schema = z.strictObject({
+  releaseRef: KnowledgeReleaseRefV1Schema,
+  reasonCode: IdentifierSchema,
+});
+
+export const RollbackByNewReleasePayloadV1Schema = z.strictObject({
+  historicalReleaseRef: KnowledgeReleaseRefV1Schema,
+  reasonCode: IdentifierSchema,
+  // 回滚命令自带人工确认（design D-06）。
+  reason: commandReasonV1,
+});
+
 export const KnowledgeGovernanceCommandV1Schema = z.discriminatedUnion("kind", [
   commandSchema(
     "submit-revision",
     SubmitRevisionPayloadV1Schema,
-    branchActions("knowledge-modeling.submit-revision"),
-  ),
-  commandSchema(
-    "request-review",
-    z.strictObject({
-      revisionRef: KnowledgeRevisionRefV1Schema,
-      reviewPolicyRef: VersionReferenceSchema,
-    }),
-    branchActions("knowledge-modeling.request-review"),
+    KNOWLEDGE_MODELING_SUBMIT_REVISION_REQUIRED_ACTIONS,
   ),
   commandSchema(
     "publish-approved-release",
-    z.strictObject({
-      revisionRef: KnowledgeRevisionRefV1Schema,
-      reviewDecisionRef: ReviewDecisionRefV1Schema,
-      effectiveFrom: IsoDateTimeSchema,
-    }),
-    branchActions("knowledge-modeling.publish-approved-release"),
+    PublishApprovedReleasePayloadV1Schema,
+    KNOWLEDGE_MODELING_PUBLISH_APPROVED_RELEASE_REQUIRED_ACTIONS,
   ),
   commandSchema(
     "deactivate-release",
-    z.strictObject({ releaseRef: KnowledgeReleaseRefV1Schema, reasonCode: IdentifierSchema }),
-    branchActions("knowledge-modeling.deactivate-release"),
+    DeactivateReleasePayloadV1Schema,
+    KNOWLEDGE_MODELING_DEACTIVATE_RELEASE_REQUIRED_ACTIONS,
   ),
   commandSchema(
     "rollback-by-new-release",
-    z.strictObject({
-      historicalReleaseRef: KnowledgeReleaseRefV1Schema,
-      reviewDecisionRef: ReviewDecisionRefV1Schema,
-      reasonCode: IdentifierSchema,
-    }),
-    branchActions("knowledge-modeling.rollback-by-new-release"),
+    RollbackByNewReleasePayloadV1Schema,
+    KNOWLEDGE_MODELING_ROLLBACK_BY_NEW_RELEASE_REQUIRED_ACTIONS,
   ),
 ]);
 export type KnowledgeGovernanceCommandV1 = z.infer<typeof KnowledgeGovernanceCommandV1Schema>;
+
+/**
+ * 系统级知识治理命令（design D-09）：系统路由 `riskflow_knowledge-governance-command` 的请求契约。
+ * 作用域固定为系统范围并与工程范围发布隔离；四个 kind 复用工程命令的同一载荷形状，
+ * 主体与授权由会话确定，请求不携带工程、主体或授权字段。
+ */
+export const SystemKnowledgeGovernanceCommandV1Schema = z.strictObject({
+  schemaVersion: z.literal("1"),
+  commandId: IdentifierSchema,
+  idempotencyKey: IdentifierSchema,
+  issuedAt: IsoDateTimeSchema,
+  scope: z.literal("system"),
+  action: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("submit-revision"), ...SubmitRevisionPayloadV1Schema.shape }),
+    z.strictObject({
+      kind: z.literal("publish-approved-release"),
+      ...PublishApprovedReleasePayloadV1Schema.shape,
+    }),
+    z.strictObject({
+      kind: z.literal("deactivate-release"),
+      ...DeactivateReleasePayloadV1Schema.shape,
+    }),
+    z.strictObject({
+      kind: z.literal("rollback-by-new-release"),
+      ...RollbackByNewReleasePayloadV1Schema.shape,
+    }),
+  ]),
+});
+export type SystemKnowledgeGovernanceCommandV1 = z.infer<
+  typeof SystemKnowledgeGovernanceCommandV1Schema
+>;
 
 /**
  * C19 正式组装入口（IP-17/IP-19）：单分支窄命令，映射既有「组装适用规则集」动作。
@@ -1754,7 +2610,7 @@ export type ApplicableRuleSetAssemblyPayloadV1 = z.infer<
 export const ApplicableRuleSetAssemblyCommandV1Schema = commandSchema(
   "assemble-applicable-rule-set",
   ApplicableRuleSetAssemblyPayloadV1Schema,
-  branchActions("knowledge-modeling.assemble-applicable-rule-set"),
+  KNOWLEDGE_MODELING_ASSEMBLE_APPLICABLE_RULE_SET_REQUIRED_ACTIONS,
 );
 export type ApplicableRuleSetAssemblyCommandV1 = z.infer<
   typeof ApplicableRuleSetAssemblyCommandV1Schema
@@ -1767,7 +2623,7 @@ export const KnowledgeResolutionCommandV1Schema = z.discriminatedUnion("kind", [
       preparationSnapshotRef: IdentificationPreparationSnapshotRefV1Schema,
       requiredAt: IsoDateTimeSchema,
     }),
-    branchActions("knowledge-modeling.identification-basis"),
+    KNOWLEDGE_MODELING_IDENTIFICATION_BASIS_REQUIRED_ACTIONS,
   ),
   commandSchema(
     "assessment-basis",
@@ -1775,7 +2631,7 @@ export const KnowledgeResolutionCommandV1Schema = z.discriminatedUnion("kind", [
       preparationSnapshotRef: AssessmentPreparationSnapshotRefV1Schema,
       requiredAt: IsoDateTimeSchema,
     }),
-    branchActions("knowledge-modeling.assessment-basis"),
+    KNOWLEDGE_MODELING_ASSESSMENT_BASIS_REQUIRED_ACTIONS,
   ),
 ]);
 export type KnowledgeResolutionCommandV1 = z.infer<typeof KnowledgeResolutionCommandV1Schema>;
@@ -1788,7 +2644,7 @@ export const KnowledgeRetrievalQueryV1Schema = z.discriminatedUnion("kind", [
       workItemRef: IdentificationWorkItemRefV1Schema,
       retrievalPolicyRef: VersionReferenceSchema,
     }),
-    branchActions("knowledge-modeling.hybrid-evidence"),
+    INTERNAL_STEP_ACTION_V1["knowledge-modeling.hybrid-evidence"],
   ),
   querySchema(
     "relationship-context",
@@ -1796,7 +2652,7 @@ export const KnowledgeRetrievalQueryV1Schema = z.discriminatedUnion("kind", [
       inputSnapshotRef: IdentificationInputSnapshotRefV1Schema,
       workItemRef: IdentificationWorkItemRefV1Schema,
     }),
-    branchActions("knowledge-modeling.relationship-context"),
+    INTERNAL_STEP_ACTION_V1["knowledge-modeling.relationship-context"],
   ),
   querySchema(
     "measure-candidates",
@@ -1805,7 +2661,7 @@ export const KnowledgeRetrievalQueryV1Schema = z.discriminatedUnion("kind", [
       warningResponseTaskRef: WarningResponseTaskRefV1Schema,
       measureLibraryReleaseRef: MeasureLibraryReleaseRefV1Schema.optional(),
     }),
-    branchActions("knowledge-modeling.measure-candidates"),
+    INTERNAL_STEP_ACTION_V1["knowledge-modeling.measure-candidates"],
   ),
 ]);
 export type KnowledgeRetrievalQueryV1 = z.infer<typeof KnowledgeRetrievalQueryV1Schema>;
@@ -1814,7 +2670,7 @@ export const IdentificationPlanCommandV1Schema = z.discriminatedUnion("kind", [
   commandSchema(
     "plan",
     z.strictObject({ inputSnapshotRef: IdentificationInputSnapshotRefV1Schema }),
-    branchActions("risk-identification.plan"),
+    INTERNAL_STEP_ACTION_V1["risk-identification.plan"],
   ),
 ]);
 export type IdentificationPlanCommandV1 = z.infer<typeof IdentificationPlanCommandV1Schema>;
@@ -1828,7 +2684,7 @@ export const IdentificationAnalysisCommandV1Schema = z.discriminatedUnion("kind"
       modelDeploymentRef: VersionReferenceSchema,
       promptTemplateRef: VersionReferenceSchema,
     }),
-    branchActions("risk-identification.assemble-and-infer"),
+    INTERNAL_STEP_ACTION_V1["risk-identification.assemble-and-infer"],
   ),
   commandSchema(
     "repair-and-validate",
@@ -1838,10 +2694,17 @@ export const IdentificationAnalysisCommandV1Schema = z.discriminatedUnion("kind"
       ruleValidationPolicyRef: VersionReferenceSchema,
       simulationConstraintPolicyRef: VersionReferenceSchema.optional(),
     }),
-    branchActions("risk-identification.repair-and-validate"),
+    INTERNAL_STEP_ACTION_V1["risk-identification.repair-and-validate"],
   ),
 ]);
 export type IdentificationAnalysisCommandV1 = z.infer<typeof IdentificationAnalysisCommandV1Schema>;
+
+export const IdentificationRerouteV1Schema = z.strictObject({
+  acceptanceRouteSetRef: AcceptanceRouteSetRefV1Schema,
+  groupRef: IdentificationGroupRefV1Schema,
+  approvalDecisionRef: ApprovalDecisionRefV1Schema,
+});
+export type IdentificationRerouteV1 = z.infer<typeof IdentificationRerouteV1Schema>;
 
 export const IdentificationFinalizationCommandV1Schema = z.discriminatedUnion("kind", [
   commandSchema(
@@ -1849,9 +2712,10 @@ export const IdentificationFinalizationCommandV1Schema = z.discriminatedUnion("k
     z.strictObject({
       workPlanRef: IdentificationWorkPlanRefV1Schema,
       validatedCandidateSetRefs: z.array(ValidatedCandidateSetRefV1Schema).min(1),
+      reroute: IdentificationRerouteV1Schema.optional(),
       mergePolicyRef: VersionReferenceSchema,
     }),
-    branchActions("risk-identification.merge-run-candidates"),
+    INTERNAL_STEP_ACTION_V1["risk-identification.merge-run-candidates"],
   ),
   commandSchema(
     "route-acceptance",
@@ -1860,55 +2724,248 @@ export const IdentificationFinalizationCommandV1Schema = z.discriminatedUnion("k
       confidencePolicyRef: VersionReferenceSchema,
       forcedReviewPolicyRef: VersionReferenceSchema,
     }),
-    branchActions("risk-identification.route-acceptance"),
+    INTERNAL_STEP_ACTION_V1["risk-identification.route-acceptance"],
   ),
   commandSchema(
     "accept-groups",
     z.strictObject({
       acceptanceRouteSetRef: AcceptanceRouteSetRefV1Schema,
       acceptedGroupRefs: z.array(IdentificationGroupRefV1Schema).min(1),
-      decisionRefs: z.array(z.union([RouteDecisionRefV1Schema, ReviewDecisionRefV1Schema])).min(1),
+      decisionRefs: z
+        .array(z.union([RouteDecisionRefV1Schema, ApprovalDecisionRefV1Schema]))
+        .min(1),
     }),
-    branchActions("risk-identification.accept-groups"),
+    RISK_IDENTIFICATION_ACCEPT_GROUPS_REQUIRED_ACTIONS,
+  ),
+  commandSchema(
+    "approve-acceptance",
+    approvalDecisionCommandPayloadV1(
+      "identification-acceptance",
+      IdentificationReviewTargetRefV1Schema,
+      approvalDecisionSubset("identification-group", [
+        "approve-unchanged",
+        "approve-revised-candidate",
+        "confirm-merge",
+        "keep-separate",
+      ]),
+      false,
+    ),
+    RISK_IDENTIFICATION_APPROVE_ACCEPTANCE_REQUIRED_ACTIONS,
+  ),
+  commandSchema(
+    "return-acceptance",
+    approvalDecisionCommandPayloadV1(
+      "identification-acceptance",
+      IdentificationReviewTargetRefV1Schema,
+      approvalDecisionSubset("identification-group", ["reject", "return-upstream"]),
+      true,
+    ),
+    RISK_IDENTIFICATION_RETURN_ACCEPTANCE_REQUIRED_ACTIONS,
+  ),
+  commandSchema(
+    "withdraw-acceptance",
+    approvalWithdrawCommandPayloadV1("identification-acceptance"),
+    RISK_IDENTIFICATION_WITHDRAW_ACCEPTANCE_REQUIRED_ACTIONS,
+  ),
+  commandSchema(
+    "resubmit-acceptance",
+    approvalResubmitCommandPayloadV1(
+      "identification-acceptance",
+      IdentificationReviewTargetRefV1Schema,
+    ),
+    RISK_IDENTIFICATION_RESUBMIT_ACCEPTANCE_REQUIRED_ACTIONS,
   ),
 ]);
 export type IdentificationFinalizationCommandV1 = z.infer<
   typeof IdentificationFinalizationCommandV1Schema
 >;
 
-export const AssessmentPreparationCommandV1Schema = z.discriminatedUnion("kind", [
+/**
+ * 识别结果修正允许改写的候选输出字段：只裁剪 C01 `ModelOutputResultSchema`，模型置信度与证据
+ * 定位由服务端原样保留；至少改写一个字段，完全未改写的修正按业务阻断拒绝。
+ */
+export const IdentificationCandidateRevisionFieldsV1Schema = ModelOutputResultSchema.omit({
+  modelConfidence: true,
+  siteEvidenceLocator: true,
+})
+  .partial()
+  .superRefine((fields, context) => {
+    if (Object.values(fields).every((value) => value === undefined)) {
+      context.addIssue({
+        code: "custom",
+        message: "at least one revisable candidate field is required",
+      });
+    }
+  });
+
+/** 识别结果修正输入：精确来源候选集、来源已校验集、组内候选工件与允许字段的 strict partial 修订。 */
+export const IdentificationCandidateRevisionV1Schema = z.strictObject({
+  sourceCandidateSetRef: IdentificationCandidateSetRefV1Schema,
+  sourceValidatedCandidateSetRef: ValidatedCandidateSetRefV1Schema,
+  candidateRef: ContentArtifactRefV1Schema,
+  changes: IdentificationCandidateRevisionFieldsV1Schema,
+});
+export type IdentificationCandidateRevisionV1 = z.infer<
+  typeof IdentificationCandidateRevisionV1Schema
+>;
+
+/**
+ * 补充现场事实与修正（design D-09）：四类共用一个对外命令，由 payload 的 `kind` 判别，每类只提交
+ * 所属种类的必填字段。回答业务问题、附记录与表示暂不清楚锚定服务端已登记的待答问题——即处于
+ * input-required 等待的识别 Agent 任务及其已登记部分集合；提交识别结果修正锚定精确候选与来源集合。
+ * 运行身份、授权与业务单元由信封与服务端确定，客户端不得自报。
+ */
+const identificationSupplementQuestionAnchorV1 = {
+  agentTaskRef: AgentTaskRefV1Schema,
+  expectedTaskVersion: z.number().int().positive(),
+  partialResultRef: ContentArtifactRefV1Schema,
+};
+
+const identificationAnswers = [
+  z.strictObject({
+    kind: z.literal("answer-question"),
+    ...identificationSupplementQuestionAnchorV1,
+    answer: z.string().trim().min(1).max(32000),
+  }),
+  z.strictObject({
+    kind: z.literal("attach-record"),
+    ...identificationSupplementQuestionAnchorV1,
+    recordArtifactRef: ContentArtifactRefV1Schema,
+    evidenceReferences: z.array(PersistedEvidenceReferenceSchema).min(1).max(256),
+  }),
+  z.strictObject({
+    kind: z.literal("not-clear"),
+    ...identificationSupplementQuestionAnchorV1,
+  }),
+] as const;
+
+export const IdentificationSupplementPayloadV1Schema = z.discriminatedUnion("kind", [
+  ...identificationAnswers,
+  z.strictObject({
+    kind: z.literal("result-correction"),
+    groupRef: IdentificationGroupRefV1Schema,
+    ...IdentificationCandidateRevisionV1Schema.shape,
+  }),
+]);
+export type IdentificationSupplementPayloadV1 = z.infer<
+  typeof IdentificationSupplementPayloadV1Schema
+>;
+
+export const IdentificationSupplementCommandV1Schema = z.discriminatedUnion("kind", [
+  commandSchema(
+    "supplement",
+    IdentificationSupplementPayloadV1Schema,
+    RISK_IDENTIFICATION_SUPPLEMENT_REQUIRED_ACTIONS,
+  ),
+]);
+export type IdentificationSupplementCommandV1 = z.infer<
+  typeof IdentificationSupplementCommandV1Schema
+>;
+
+export const IdentificationSupplementSuccessV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("question-answered"), agentTaskRef: AgentTaskRefV1Schema }),
+  z.strictObject({
+    kind: z.literal("record-attached"),
+    agentTaskRef: AgentTaskRefV1Schema,
+    recordArtifactRef: ContentArtifactRefV1Schema,
+  }),
+  z.strictObject({ kind: z.literal("declared-not-clear"), agentTaskRef: AgentTaskRefV1Schema }),
+  // 修正成功返回服务端形成的不可变候选新版本；验收仍由识别验收审批点决定。
+  z.strictObject({
+    kind: z.literal("candidate-revised"),
+    revisedCandidateSetRef: IdentificationCandidateSetRefV1Schema,
+  }),
+]);
+export type IdentificationSupplementSuccessV1 = z.infer<
+  typeof IdentificationSupplementSuccessV1Schema
+>;
+export const IdentificationSupplementResultV1Schema = moduleResultSchema(
+  IdentificationSupplementSuccessV1Schema,
+);
+export type IdentificationSupplementResultV1 = z.infer<
+  typeof IdentificationSupplementResultV1Schema
+>;
+
+/**
+ * 发起评估与重评入口共用的变更输入引用上界：1..64 项，越界拒绝而不截断。
+ * 工作流 `reassess` 入口的同一上界直接引用本常量。
+ */
+export const ASSESSMENT_CHANGED_INPUT_MAX_V1 = 64;
+
+/**
+ * 评估侧理由五值（design D-03）：三条发起评估命令共用同一枚举。与 vocabulary 的工作流侧
+ * 重评原因互不混用，由 core 的单向映射转换；读面仍按工作流侧取值解释历史。
+ */
+export const ASSESSMENT_REASON_V1_VALUES = [
+  "monitoring-snapshot",
+  "applicability-metadata",
+  "applicable-rule-set",
+  "weight-or-strategy",
+  "risk-matrix",
+] as const;
+export const AssessmentReasonV1Schema = z.enum(ASSESSMENT_REASON_V1_VALUES);
+export type AssessmentReasonV1 = z.infer<typeof AssessmentReasonV1Schema>;
+
+const assessmentChangedInputRefsV1 = z
+  .array(ContractReferenceV1Schema)
+  .min(1)
+  .max(ASSESSMENT_CHANGED_INPUT_MAX_V1);
+
+/**
+ * 三条发起评估命令（design D-03）：载荷含变更输入引用与评估侧理由枚举；`graphVersion` 与
+ * `retryPolicyRef` 不由调用方提交，由服务端按当前工程的部署配置解析后注入运行启动。
+ */
+const assessmentEntry = {
+  preparationSnapshotRef: AssessmentPreparationSnapshotRefV1Schema,
+  changedInputRefs: assessmentChangedInputRefsV1,
+  reason: AssessmentReasonV1Schema,
+};
+const reassessmentEntry = {
+  ...assessmentEntry,
+  previousAssessmentRecordRef: RiskAssessmentRecordRefV1Schema,
+};
+const assessmentBasis = { assessmentBasisReleaseSetRef: AssessmentBasisReleaseSetRefV1Schema };
+const historicalEntry = { ...assessmentEntry, ...assessmentBasis, effectiveAt: IsoDateTimeSchema };
+
+export const AssessmentStartCommandV1Schema = z.discriminatedUnion("kind", [
   commandSchema(
     "initial",
-    z.strictObject({
-      preparationSnapshotRef: AssessmentPreparationSnapshotRefV1Schema,
-      assessmentBasisReleaseSetRef: AssessmentBasisReleaseSetRefV1Schema,
-    }),
-    branchActions("risk-assessment.initial"),
+    z.strictObject(assessmentEntry),
+    RISK_ASSESSMENT_INITIAL_REQUIRED_ACTIONS,
   ),
   commandSchema(
     "reassessment",
-    z.strictObject({
-      preparationSnapshotRef: AssessmentPreparationSnapshotRefV1Schema,
-      assessmentBasisReleaseSetRef: AssessmentBasisReleaseSetRefV1Schema,
-      previousAssessmentRecordRef: RiskAssessmentRecordRefV1Schema,
-      reason: z.enum([
-        "monitoring-snapshot",
-        "applicability-metadata",
-        "applicable-rule-set",
-        "weight-or-strategy",
-        "risk-matrix",
-      ]),
-    }),
-    branchActions("risk-assessment.reassessment"),
+    z.strictObject(reassessmentEntry),
+    RISK_ASSESSMENT_REASSESSMENT_REQUIRED_ACTIONS,
   ),
   commandSchema(
     "historical-backfill",
-    z.strictObject({
-      preparationSnapshotRef: AssessmentPreparationSnapshotRefV1Schema,
-      assessmentBasisReleaseSetRef: AssessmentBasisReleaseSetRefV1Schema,
-      effectiveAt: IsoDateTimeSchema,
-    }),
-    branchActions("risk-assessment.historical-backfill"),
+    z.strictObject(historicalEntry),
+    RISK_ASSESSMENT_HISTORICAL_BACKFILL_REQUIRED_ACTIONS,
+  ),
+]);
+export type AssessmentStartCommandV1 = z.infer<typeof AssessmentStartCommandV1Schema>;
+
+// A2 在已有运行中冻结输入，正式依据由 A1 解析，只有重评消费变更原因。
+const frozenPreparation = {
+  preparationSnapshotRef: assessmentEntry.preparationSnapshotRef,
+  ...assessmentBasis,
+};
+export const AssessmentPreparationCommandV1Schema = z.discriminatedUnion("kind", [
+  commandSchema(
+    "initial",
+    z.strictObject(frozenPreparation),
+    RISK_ASSESSMENT_INITIAL_REQUIRED_ACTIONS,
+  ),
+  commandSchema(
+    "reassessment",
+    z.strictObject({ ...reassessmentEntry, ...assessmentBasis }),
+    RISK_ASSESSMENT_REASSESSMENT_REQUIRED_ACTIONS,
+  ),
+  commandSchema(
+    "historical-backfill",
+    z.strictObject({ ...frozenPreparation, effectiveAt: historicalEntry.effectiveAt }),
+    RISK_ASSESSMENT_HISTORICAL_BACKFILL_REQUIRED_ACTIONS,
   ),
 ]);
 export type AssessmentPreparationCommandV1 = z.infer<typeof AssessmentPreparationCommandV1Schema>;
@@ -1920,52 +2977,101 @@ export const AssessmentEvaluationCommandV1Schema = z.discriminatedUnion("kind", 
       assessmentInputSnapshotRef: AssessmentInputSnapshotRefV1Schema,
       acceptedScoringRef: ContentArtifactRefV1Schema.optional(),
     }),
-    branchActions("risk-assessment.evaluate"),
+    INTERNAL_STEP_ACTION_V1["risk-assessment.evaluate"],
   ),
 ]);
 export type AssessmentEvaluationCommandV1 = z.infer<typeof AssessmentEvaluationCommandV1Schema>;
 
 export const AssessmentScoringCommandV1Schema = z.discriminatedUnion("kind", [
+  /**
+   * 提交评分（design D-09）：载荷只携带精确候选与修订引用，所属评估单元取命令信封的 `unit`；
+   * 提交即把该评分对象版本冻结为审批提交目标，待决期间不可原地修改。
+   */
+  commandSchema(
+    "submit-scoring",
+    z.strictObject({
+      scoringCandidateRef: ContentArtifactRefV1Schema,
+      revisedScoringRef: ContentArtifactRefV1Schema.optional(),
+    }),
+    RISK_ASSESSMENT_SUBMIT_SCORING_REQUIRED_ACTIONS,
+  ),
   commandSchema(
     "prepare-scoring",
     z.strictObject({ assessmentInputSnapshotRef: AssessmentInputSnapshotRefV1Schema }),
-    branchActions("risk-assessment.prepare-scoring"),
+    INTERNAL_STEP_ACTION_V1["risk-assessment.prepare-scoring"],
   ),
   commandSchema(
     "accept-scoring",
-    z.strictObject({
-      contextRef: ContentArtifactRefV1Schema,
-      agentTaskRef: AgentTaskRefV1Schema,
-      reviewTaskRef: ReviewTaskRefV1Schema.optional(),
-    }),
-    branchActions("risk-assessment.accept-scoring"),
+    approvalDecisionCommandPayloadV1(
+      "scoring-acceptance",
+      ContentArtifactRefV1Schema,
+      approvalDecisionSubset("assessment-scoring", [
+        "approve-candidate",
+        "approve-revised-candidate",
+      ]),
+      false,
+    ),
+    RISK_ASSESSMENT_ACCEPT_SCORING_REQUIRED_ACTIONS,
   ),
   commandSchema(
     "revise-scoring",
-    z.strictObject({
-      contextRef: ContentArtifactRefV1Schema,
-      candidateRef: ContentArtifactRefV1Schema,
-      items: z
-        .array(
-          z.strictObject({
-            indicatorId: IdentifierSchema,
-            levelId: IdentifierSchema,
-            baseScore: z.number().finite(),
-            judgedValue: ScalarValueSchema.optional(),
-            unit: z.string().min(1).max(32).optional(),
-            reason: z.string().min(1).max(4000),
-            evidenceReferences: z.array(PersistedEvidenceReferenceSchema).min(1).max(256),
-            evidenceRequirementsCovered: z.array(z.number().int().nonnegative()).max(16),
-          }),
-        )
-        .min(1)
-        .max(256),
-    }),
-    branchActions("risk-assessment.revise-scoring"),
+    z
+      .strictObject({
+        approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
+        targetRef: ContentArtifactRefV1Schema,
+        items: z
+          .array(
+            z.strictObject({
+              indicatorId: IdentifierSchema,
+              levelId: IdentifierSchema,
+              baseScore: z.number().finite(),
+              judgedValue: ScalarValueSchema.optional(),
+              unit: z.string().min(1).max(32).optional(),
+              reason: z.string().min(1).max(4000),
+              evidenceReferences: z.array(PersistedEvidenceReferenceSchema).min(1).max(256),
+              evidenceRequirementsCovered: z.array(z.number().int().nonnegative()).max(16),
+            }),
+          )
+          .min(1)
+          .max(256),
+        reason: commandReasonV1,
+      })
+      .superRefine((command, context) =>
+        checkApprovalCommand(command, context, "scoring-acceptance", {
+          requireTargetMatch: true,
+          requireReason: true,
+        }),
+      ),
+    RISK_ASSESSMENT_REVISE_SCORING_REQUIRED_ACTIONS,
+  ),
+  commandSchema(
+    "return-scoring",
+    approvalDecisionCommandPayloadV1(
+      "scoring-acceptance",
+      ContentArtifactRefV1Schema,
+      approvalDecisionSubset("assessment-scoring", ["return-for-revision"]),
+      true,
+    ),
+    RISK_ASSESSMENT_RETURN_SCORING_REQUIRED_ACTIONS,
+  ),
+  commandSchema(
+    "withdraw-scoring",
+    approvalWithdrawCommandPayloadV1("scoring-acceptance"),
+    RISK_ASSESSMENT_WITHDRAW_SCORING_REQUIRED_ACTIONS,
+  ),
+  commandSchema(
+    "resubmit-scoring",
+    approvalResubmitCommandPayloadV1("scoring-acceptance", ContentArtifactRefV1Schema),
+    RISK_ASSESSMENT_RESUBMIT_SCORING_REQUIRED_ACTIONS,
   ),
 ]);
 export type AssessmentScoringCommandV1 = z.infer<typeof AssessmentScoringCommandV1Schema>;
 export const AssessmentScoringSuccessV1Schema = z.discriminatedUnion("kind", [
+  // 提交成功只返回审批提交引用：引用内已含审批点与冻结的评分对象版本，不重复声明。
+  z.strictObject({
+    kind: z.literal("submitted"),
+    approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
+  }),
   z.strictObject({ kind: z.literal("not-required") }),
   z.strictObject({
     kind: z.literal("prepared"),
@@ -1980,6 +3086,12 @@ export const AssessmentScoringSuccessV1Schema = z.discriminatedUnion("kind", [
     reasonCodes: z.array(IdentifierSchema),
     reviewTaskRef: ReviewTaskRefV1Schema.optional(),
   }),
+  // 接受与改判按审批决定成立：改判后的评分即新的冻结评分，由 `acceptedScoringRef` 交出。
+  ApprovalDecidedSuccessV1Schema.extend({
+    acceptedScoringRef: ContentArtifactRefV1Schema.optional(),
+  }),
+  ApprovalWithdrawnSuccessV1Schema,
+  ApprovalResubmittedSuccessV1Schema,
 ]);
 export type AssessmentScoringSuccessV1 = z.infer<typeof AssessmentScoringSuccessV1Schema>;
 
@@ -1989,12 +3101,24 @@ export const OpenWarningCommandV1Schema = z.discriminatedUnion("kind", [
     z.strictObject({
       assessmentRecordRef: RiskAssessmentRecordRefV1Schema,
     }),
-    branchActions("warning-response.open"),
+    INTERNAL_STEP_ACTION_V1["warning-response.open"],
   ),
 ]);
 export type OpenWarningCommandV1 = z.infer<typeof OpenWarningCommandV1Schema>;
 
 export const RecommendationCommandV1Schema = z.discriminatedUnion("kind", [
+  /**
+   * 提出处置建议（design D-09）：只接受候选精确版本、业务单元引用（命令信封 `unit`）与非空理由；
+   * 不得由客户端提交运行身份、审批决定、采纳结论或处置正文。
+   */
+  commandSchema(
+    "submit-recommendation",
+    z.strictObject({
+      recommendationCandidateRef: RecommendationCandidateRefV1Schema,
+      reason: commandReasonV1,
+    }),
+    WARNING_RESPONSE_SUBMIT_RECOMMENDATION_REQUIRED_ACTIONS,
+  ),
   commandSchema(
     "create-candidate",
     z.strictObject({
@@ -2003,7 +3127,7 @@ export const RecommendationCommandV1Schema = z.discriminatedUnion("kind", [
       agentTaskResultRef: AgentTaskResultRefV1Schema,
       responseGenerationPolicyRef: VersionReferenceSchema.optional(),
     }),
-    branchActions("warning-response.create-candidate"),
+    INTERNAL_STEP_ACTION_V1["warning-response.create-candidate"],
   ),
   commandSchema(
     "validate-and-record",
@@ -2012,7 +3136,7 @@ export const RecommendationCommandV1Schema = z.discriminatedUnion("kind", [
       responseValidationPolicyRef: VersionReferenceSchema.optional(),
       siteContextRef: VersionReferenceSchema,
     }),
-    branchActions("warning-response.validate-and-record"),
+    INTERNAL_STEP_ACTION_V1["warning-response.validate-and-record"],
   ),
 ]);
 export type RecommendationCommandV1 = z.infer<typeof RecommendationCommandV1Schema>;
@@ -2035,7 +3159,7 @@ export const WarningResponseRecordCommandV1Schema = z.discriminatedUnion("kind",
       warningRecordRef: WarningRecordRefV1Schema,
       warningResponseTaskRef: WarningResponseTaskRefV1Schema,
     }),
-    branchActions("warning-response.acknowledge"),
+    WARNING_RESPONSE_ACKNOWLEDGE_REQUIRED_ACTIONS,
   ),
   // 关闭是人工终止本任务后续预警归集（design D-02/D-03）：只提交目标任务精确引用与
   // 非空原因码；actor、权限、closed 状态与任何解除结论都由服务端确定，不接受客户端自述。
@@ -2045,19 +3169,47 @@ export const WarningResponseRecordCommandV1Schema = z.discriminatedUnion("kind",
       warningResponseTaskRef: WarningResponseTaskRefV1Schema,
       reasonCode: IdentifierSchema,
     }),
-    branchActions("warning-response.close-task"),
+    WARNING_RESPONSE_CLOSE_TASK_REQUIRED_ACTIONS,
   ),
   commandSchema(
     "adopt-recommendation",
-    z.strictObject({
-      responseRecommendationRef: ResponseRecommendationRefV1Schema,
-      decision: z.enum(["adopted", "declined"]),
-      reasonCode: IdentifierSchema,
-      // 可选精确选择器：采纳路径据此确定执行前监测快照；缺省时由服务端在唯一合格候选下选择，
-      // 候选不唯一即安全失败，绝不猜测“最新监测”（C41 接线）。
-      preActionMonitoringSnapshotRef: MonitoringSnapshotRefV1Schema.optional(),
-    }),
-    branchActions("warning-response.adopt-recommendation"),
+    z
+      .strictObject({
+        approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
+        targetRef: ResponseReviewTargetRefV1Schema,
+        decision: approvalDecisionSubset("response-candidate", ["submit-revised-candidate"]),
+        reason: commandReasonV1.optional(),
+        // 可选精确选择器：采纳路径据此确定执行前监测快照；缺省时由服务端在唯一合格候选下选择，
+        // 候选不唯一即安全失败，绝不猜测“最新监测”（C41 接线）。
+        preActionMonitoringSnapshotRef: MonitoringSnapshotRefV1Schema.optional(),
+      })
+      .superRefine((command, context) =>
+        checkApprovalCommand(command, context, "response-adoption", {
+          requireTargetMatch: true,
+          requireReason: false,
+        }),
+      ),
+    WARNING_RESPONSE_ADOPT_RECOMMENDATION_REQUIRED_ACTIONS,
+  ),
+  commandSchema(
+    "return-recommendation",
+    approvalDecisionCommandPayloadV1(
+      "response-adoption",
+      ResponseReviewTargetRefV1Schema,
+      approvalDecisionSubset("response-candidate", ["return-upstream", "reject"]),
+      true,
+    ),
+    WARNING_RESPONSE_RETURN_RECOMMENDATION_REQUIRED_ACTIONS,
+  ),
+  commandSchema(
+    "withdraw-recommendation",
+    approvalWithdrawCommandPayloadV1("response-adoption"),
+    WARNING_RESPONSE_WITHDRAW_RECOMMENDATION_REQUIRED_ACTIONS,
+  ),
+  commandSchema(
+    "resubmit-recommendation",
+    approvalResubmitCommandPayloadV1("response-adoption", ResponseReviewTargetRefV1Schema),
+    WARNING_RESPONSE_RESUBMIT_RECOMMENDATION_REQUIRED_ACTIONS,
   ),
   commandSchema(
     "record-execution",
@@ -2068,7 +3220,7 @@ export const WarningResponseRecordCommandV1Schema = z.discriminatedUnion("kind",
       occurredAt: IsoDateTimeSchema,
       evidenceReferences: z.array(EvidenceReferenceSchema).min(1),
     }),
-    branchActions("warning-response.record-execution"),
+    WARNING_RESPONSE_RECORD_EXECUTION_REQUIRED_ACTIONS,
   ),
   commandSchema(
     "record-feedback",
@@ -2081,7 +3233,7 @@ export const WarningResponseRecordCommandV1Schema = z.discriminatedUnion("kind",
       // 调用方不得自行提交评估值（C41 接线）。
       actualAssessmentRecordRef: RiskAssessmentRecordRefV1Schema.optional(),
     }),
-    branchActions("warning-response.record-feedback"),
+    WARNING_RESPONSE_RECORD_FEEDBACK_REQUIRED_ACTIONS,
   ),
   commandSchema(
     "calculate-deviation",
@@ -2090,7 +3242,7 @@ export const WarningResponseRecordCommandV1Schema = z.discriminatedUnion("kind",
       feedbackRef: FeedbackRefV1Schema,
       frozenAssessmentBasisRef: AssessmentInputSnapshotRefV1Schema,
     }),
-    branchActions("warning-response.calculate-deviation"),
+    INTERNAL_STEP_ACTION_V1["warning-response.calculate-deviation"],
   ),
   commandSchema(
     "create-calibration-suggestion",
@@ -2099,7 +3251,7 @@ export const WarningResponseRecordCommandV1Schema = z.discriminatedUnion("kind",
       agentTaskResultRef: AgentTaskResultRefV1Schema,
       calibrationValidationPolicyRef: VersionReferenceSchema,
     }),
-    branchActions("warning-response.create-calibration-suggestion"),
+    WARNING_RESPONSE_CREATE_CALIBRATION_SUGGESTION_REQUIRED_ACTIONS,
   ),
 ]);
 export type WarningResponseRecordCommandV1 = z.infer<typeof WarningResponseRecordCommandV1Schema>;
@@ -2150,7 +3302,8 @@ export const ResumeCauseV1Schema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("review-resolved"),
-    reviewDecisionRef: ReviewDecisionRefV1Schema,
+    approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
+    approvalDecisionRef: ApprovalDecisionRefV1Schema,
   }),
   z.strictObject({
     kind: z.literal("knowledge-ready"),
@@ -2305,7 +3458,11 @@ const StartWorkflowPayloadV1Schema = z.discriminatedUnion("entryMode", [
 ]);
 
 export const StartWorkflowRunCommandV1Schema = z.discriminatedUnion("kind", [
-  commandSchema("start-run", StartWorkflowPayloadV1Schema, branchActions("workflow.start-run")),
+  commandSchema(
+    "start-run",
+    StartWorkflowPayloadV1Schema,
+    INTERNAL_STEP_ACTION_V1["workflow.start-run"],
+  ),
 ]);
 export type StartWorkflowRunCommandV1 = z.infer<typeof StartWorkflowRunCommandV1Schema>;
 
@@ -2317,7 +3474,7 @@ export const ResumeWorkflowRunCommandV1Schema = z.discriminatedUnion("kind", [
       expectedStateVersion: IdentifierSchema,
       resumeCause: ResumeCauseV1Schema,
     }),
-    branchActions("workflow.resume-run"),
+    INTERNAL_STEP_ACTION_V1["workflow.resume-run"],
   ),
 ]);
 export type ResumeWorkflowRunCommandV1 = z.infer<typeof ResumeWorkflowRunCommandV1Schema>;
@@ -2330,7 +3487,7 @@ export const CancelWorkflowRunCommandV1Schema = z.discriminatedUnion("kind", [
       expectedStateVersion: IdentifierSchema,
       reasonCode: IdentifierSchema,
     }),
-    branchActions("workflow.cancel-run"),
+    INTERNAL_STEP_ACTION_V1["workflow.cancel-run"],
   ),
 ]);
 export type CancelWorkflowRunCommandV1 = z.infer<typeof CancelWorkflowRunCommandV1Schema>;
@@ -2357,7 +3514,7 @@ export const StartAgentTaskCommandV1Schema = z.discriminatedUnion("kind", [
   commandSchema(
     "start-task",
     StartAgentTaskPayloadV1Schema,
-    branchActions("agent-task.start-task"),
+    AGENT_TASK_START_TASK_REQUIRED_ACTIONS,
   ),
 ]);
 export type StartAgentTaskCommandV1 = z.infer<typeof StartAgentTaskCommandV1Schema>;
@@ -2370,10 +3527,10 @@ export const RuleFactInputSupplementV1Schema = z.strictObject({
 export type RuleFactInputSupplementV1 = z.infer<typeof RuleFactInputSupplementV1Schema>;
 export const RuleFactReviewResumeV1Schema = z.strictObject({
   expectedTaskVersion: z.number().int().positive(),
-  reviewTaskRef: ReviewTaskRefV1Schema.refine((reference) => reference.reviewType === "rule-facts"),
+  revisionRef: ContentArtifactRefV1Schema,
 });
 export type RuleFactReviewResumeV1 = z.infer<typeof RuleFactReviewResumeV1Schema>;
-export const ResumeAgentTaskCommandV1Schema = z.discriminatedUnion("kind", [
+export const PublicResumeAgentTaskCommandV1Schema = z.discriminatedUnion("kind", [
   commandSchema(
     "resume-task",
     z.union([
@@ -2393,7 +3550,24 @@ export const ResumeAgentTaskCommandV1Schema = z.discriminatedUnion("kind", [
         ruleFactReview: RuleFactReviewResumeV1Schema,
       }),
     ]),
-    branchActions("agent-task.resume-task"),
+    AGENT_TASK_RESUME_TASK_REQUIRED_ACTIONS,
+  ),
+]);
+// 结构化回答只由识别补充命令转换，通用续办 HTTP 入口仅暴露原载荷。
+export const ResumeAgentTaskCommandV1Schema = z.union([
+  PublicResumeAgentTaskCommandV1Schema,
+  commandSchema(
+    "resume-task",
+    z.strictObject({
+      agentTaskRef: AgentTaskRefV1Schema,
+      resumeReason: z.literal("user-confirmed"),
+      ruleFactInput: z.discriminatedUnion("kind", [
+        identificationAnswers[0].omit({ agentTaskRef: true }),
+        identificationAnswers[1].omit({ agentTaskRef: true }),
+        identificationAnswers[2].omit({ agentTaskRef: true }),
+      ]),
+    }),
+    RISK_IDENTIFICATION_SUPPLEMENT_REQUIRED_ACTIONS,
   ),
 ]);
 export type ResumeAgentTaskCommandV1 = z.infer<typeof ResumeAgentTaskCommandV1Schema>;
@@ -2402,7 +3576,7 @@ export const CancelAgentTaskCommandV1Schema = z.discriminatedUnion("kind", [
   commandSchema(
     "cancel-task",
     z.strictObject({ agentTaskRef: AgentTaskRefV1Schema, reasonCode: IdentifierSchema }),
-    branchActions("agent-task.cancel-task"),
+    AGENT_TASK_CANCEL_TASK_REQUIRED_ACTIONS,
   ),
 ]);
 export type CancelAgentTaskCommandV1 = z.infer<typeof CancelAgentTaskCommandV1Schema>;
@@ -2425,7 +3599,7 @@ export const ConfirmAgentCommandV1Schema = z.discriminatedUnion("kind", [
           });
         }
       }),
-    branchActions("agent-task.confirm-command"),
+    AGENT_TASK_CONFIRM_COMMAND_REQUIRED_ACTIONS,
   ),
 ]);
 export type ConfirmAgentCommandV1 = z.infer<typeof ConfirmAgentCommandV1Schema>;
@@ -2585,10 +3759,14 @@ const ProjectionQueryPayloadV1Schema = z.discriminatedUnion("queryType", [
 ]);
 
 export const ProjectionQueryV1Schema = z.discriminatedUnion("kind", [
-  querySchema("query", ProjectionQueryPayloadV1Schema, branchActions("projection.query")),
+  querySchema("query", ProjectionQueryPayloadV1Schema, PROJECTION_QUERY_REQUIRED_ACTIONS),
 ]);
 export type ProjectionQueryV1 = z.infer<typeof ProjectionQueryV1Schema>;
 
+/**
+ * SSE 运行事件订阅请求：系统路由 `riskflow_subscribe` 组装后交给运行事件读取端口；
+ * HTTP 查询端点 `projection.subscribe` 已退场，不再经 `ProjectionPortV1` 暴露。
+ */
 export const RunSubscriptionRequestV1Schema = z.discriminatedUnion("kind", [
   querySchema(
     "subscribe",
@@ -2596,7 +3774,7 @@ export const RunSubscriptionRequestV1Schema = z.discriminatedUnion("kind", [
       workflowRunRef: WorkflowRunRefV1Schema,
       afterEventId: IdentifierSchema.optional(),
     }),
-    branchActions("projection.subscribe"),
+    PROJECTION_SUBSCRIBE_REQUIRED_ACTIONS,
   ),
 ]);
 export type RunSubscriptionRequestV1 = z.infer<typeof RunSubscriptionRequestV1Schema>;
@@ -2608,7 +3786,7 @@ export const ProjectionExportRequestV1Schema = z.discriminatedUnion("kind", [
       sourceRef: z.union([QueryResultRefV1Schema, ContractReferenceV1Schema]),
       exportPolicyRef: VersionReferenceSchema,
     }),
-    branchActions("projection.export"),
+    PROJECTION_EXPORT_REQUIRED_ACTIONS,
   ),
 ]);
 export type ProjectionExportRequestV1 = z.infer<typeof ProjectionExportRequestV1Schema>;
@@ -2720,107 +3898,6 @@ export const ReviewDecisionV1Schema = z.discriminatedUnion("reviewType", [
 ]);
 export type ReviewDecisionV1 = z.infer<typeof ReviewDecisionV1Schema>;
 
-const reviewTargetMatchesType = (reviewType: ReviewTypeV1, targetKind: string) => {
-  switch (reviewType) {
-    case "rule-facts":
-    case "assessment-scoring":
-      return targetKind === "content-artifact";
-    case "identification-group":
-      return targetKind === "identification-candidate-set" || targetKind === "identification-group";
-    case "knowledge-revision":
-      return targetKind === "knowledge-revision";
-    case "rule-conflict":
-      return targetKind === "rule-conflict";
-    case "response-candidate":
-      return targetKind === "response-candidate" || targetKind === "recommendation-candidate";
-    case "calibration-suggestion":
-      return targetKind === "calibration-suggestion";
-  }
-};
-
-const matchingReviewTarget = (left: ReviewTargetRefV1, right: ReviewTargetRefV1) =>
-  left.kind === right.kind &&
-  left.reference.entityId === right.reference.entityId &&
-  left.reference.versionId === right.reference.versionId;
-
-const reviewRequestBase = {
-  targetRef: ReviewTargetRefV1Schema,
-  validationSnapshotRef: ContractReferenceV1Schema,
-  evidenceSnapshotRef: ContractReferenceV1Schema,
-  reviewPolicyRef: VersionReferenceSchema,
-};
-const ReviewRequestPayloadV1Schema = z
-  .discriminatedUnion("reviewType", [
-    z.strictObject({
-      ...reviewRequestBase,
-      reviewType: z.literal("knowledge-revision"),
-      waitingRunRef: WorkflowRunRefV1Schema.optional(),
-    }),
-    z.strictObject({
-      ...reviewRequestBase,
-      reviewType: ReviewTypeV1Schema.exclude(["knowledge-revision"]),
-      waitingRunRef: WorkflowRunRefV1Schema,
-    }),
-  ])
-  .superRefine((request, context) => {
-    if (!reviewTargetMatchesType(request.reviewType, request.targetRef.kind)) {
-      context.addIssue({
-        code: "custom",
-        path: ["targetRef"],
-        message: "review target does not match review type",
-      });
-    }
-  });
-
-export const ReviewRequestV1Schema = z.discriminatedUnion("kind", [
-  commandSchema(
-    "request-review",
-    ReviewRequestPayloadV1Schema,
-    branchActions("review-audit.request-review"),
-  ),
-]);
-export type ReviewRequestV1 = z.infer<typeof ReviewRequestV1Schema>;
-
-const ReviewDecisionCommandPayloadV1Schema = z
-  .strictObject({
-    reviewTaskRef: ReviewTaskRefV1Schema,
-    targetRef: ReviewTargetRefV1Schema,
-    decision: ReviewDecisionV1Schema,
-    reasonCode: IdentifierSchema,
-  })
-  .superRefine((command, context) => {
-    if (command.reviewTaskRef.reviewType !== command.decision.reviewType) {
-      context.addIssue({
-        code: "custom",
-        path: ["decision", "reviewType"],
-        message: "review decision does not match review task",
-      });
-    }
-    if (!reviewTargetMatchesType(command.decision.reviewType, command.targetRef.kind)) {
-      context.addIssue({
-        code: "custom",
-        path: ["targetRef"],
-        message: "review decision target does not match review type",
-      });
-    }
-    if (!matchingReviewTarget(command.reviewTaskRef.targetRef, command.targetRef)) {
-      context.addIssue({
-        code: "custom",
-        path: ["targetRef"],
-        message: "review decision target does not match review task target",
-      });
-    }
-  });
-
-export const ReviewDecisionCommandV1Schema = z.discriminatedUnion("kind", [
-  commandSchema(
-    "decide-review",
-    ReviewDecisionCommandPayloadV1Schema,
-    branchActions("review-audit.decide-review"),
-  ),
-]);
-export type ReviewDecisionCommandV1 = z.infer<typeof ReviewDecisionCommandV1Schema>;
-
 export const TraceQueryV1Schema = z.discriminatedUnion("kind", [
   querySchema(
     "trace",
@@ -2829,33 +3906,19 @@ export const TraceQueryV1Schema = z.discriminatedUnion("kind", [
       asOfRecordedAt: IsoDateTimeSchema.optional(),
       includeEvidenceSummary: z.boolean(),
     }),
-    branchActions("review-audit.trace"),
+    REVIEW_AUDIT_TRACE_REQUIRED_ACTIONS,
   ),
 ]);
 export type TraceQueryV1 = z.infer<typeof TraceQueryV1Schema>;
-
-export const KnowledgeRevisionApprovalProofQueryV1Schema = z.discriminatedUnion("kind", [
-  querySchema(
-    "verify-knowledge-revision-approval",
-    z.strictObject({
-      revisionRef: KnowledgeRevisionRefV1Schema,
-      reviewDecisionRef: ReviewDecisionRefV1Schema,
-    }),
-    branchActions("review-audit.verify-knowledge-revision-approval"),
-  ),
-]);
-export type KnowledgeRevisionApprovalProofQueryV1 = z.infer<
-  typeof KnowledgeRevisionApprovalProofQueryV1Schema
->;
 
 export const CalibrationSuggestionApprovalProofQueryV1Schema = z.discriminatedUnion("kind", [
   querySchema(
     "verify-calibration-suggestion-approval",
     z.strictObject({
       calibrationSuggestionRef: CalibrationSuggestionRefV1Schema,
-      reviewDecisionRef: ReviewDecisionRefV1Schema,
+      approvalDecisionRef: ApprovalDecisionRefV1Schema,
     }),
-    branchActions("review-audit.verify-calibration-suggestion-approval"),
+    INTERNAL_STEP_ACTION_V1["review-audit.verify-calibration-suggestion-approval"],
   ),
 ]);
 export type CalibrationSuggestionApprovalProofQueryV1 = z.infer<
@@ -2873,7 +3936,7 @@ export const ResponseWorkflowBindingProofQueryV1Schema = z.discriminatedUnion("k
       responseRecommendationRef: ResponseRecommendationRefV1Schema,
       workflowRunRef: WorkflowRunRefV1Schema,
     }),
-    branchActions("workflow.start-run"),
+    INTERNAL_STEP_ACTION_V1["workflow.start-run"],
   ),
 ]);
 export type ResponseWorkflowBindingProofQueryV1 = z.infer<
@@ -2913,7 +3976,7 @@ export const WorkflowRunCompletionProofQueryV1Schema = z.discriminatedUnion("kin
       workflowRunRef: WorkflowRunRefV1Schema,
       riskAssessmentRecordRef: RiskAssessmentRecordRefV1Schema,
     }),
-    branchActions("workflow.start-run"),
+    INTERNAL_STEP_ACTION_V1["workflow.start-run"],
   ),
 ]);
 export type WorkflowRunCompletionProofQueryV1 = z.infer<
@@ -2943,7 +4006,7 @@ export const ActualAssessmentProofQueryV1Schema = z.discriminatedUnion("kind", [
   querySchema(
     "verify-actual-assessment",
     z.strictObject({ riskAssessmentRecordRef: RiskAssessmentRecordRefV1Schema }),
-    branchActions("risk-assessment.read-input-snapshot"),
+    INTERNAL_STEP_ACTION_V1["risk-assessment.read-input-snapshot"],
   ),
 ]);
 export type ActualAssessmentProofQueryV1 = z.infer<typeof ActualAssessmentProofQueryV1Schema>;
@@ -2982,7 +4045,7 @@ export const HumanDecisionProofQueryV1Schema = z.discriminatedUnion("kind", [
       workflowRunRef: WorkflowRunRefV1Schema,
       responseRecommendationRef: ResponseRecommendationRefV1Schema,
     }),
-    branchActions("workflow.resume-run"),
+    INTERNAL_STEP_ACTION_V1["workflow.resume-run"],
   ),
 ]);
 export type HumanDecisionProofQueryV1 = z.infer<typeof HumanDecisionProofQueryV1Schema>;
@@ -3045,21 +4108,16 @@ export const KnowledgeGovernanceSuccessV1Schema = z.discriminatedUnion("kind", [
     knowledgeRevisionRef: KnowledgeRevisionRefV1Schema,
   }),
   z.strictObject({ kind: z.literal("release"), knowledgeReleaseRef: KnowledgeReleaseRefV1Schema }),
-  z.strictObject({
-    kind: z.literal("review-task"),
-    reviewTaskRef: ReviewTaskRefV1Schema,
-  }),
 ]);
 export type KnowledgeGovernanceSuccessV1 = z.infer<typeof KnowledgeGovernanceSuccessV1Schema>;
 
 const KNOWLEDGE_GOVERNANCE_SUCCESS_KIND_BY_COMMAND = {
   "submit-revision": "revision",
-  "request-review": "review-task",
   "publish-approved-release": "release",
   "deactivate-release": "release",
   "rollback-by-new-release": "release",
 } as const satisfies Record<
-  KnowledgeGovernanceCommandV1["kind"],
+  KnowledgeGovernanceCommandV1["kind"] | SystemKnowledgeGovernanceCommandV1["action"]["kind"],
   KnowledgeGovernanceSuccessV1["kind"]
 >;
 
@@ -3122,7 +4180,7 @@ export const IdentificationFinalizationSuccessV1Schema = z.discriminatedUnion("k
   z.strictObject({
     kind: z.literal("route"),
     acceptanceRouteSetRef: AcceptanceRouteSetRefV1Schema,
-    reviewTaskRefs: z.array(ReviewTaskRefV1Schema),
+    approvalSubmissionRefs: z.array(ApprovalSubmissionRefV1Schema),
   }),
   z.strictObject({
     kind: z.literal("accepted"),
@@ -3133,6 +4191,9 @@ export const IdentificationFinalizationSuccessV1Schema = z.discriminatedUnion("k
     kind: z.literal("skipped"),
     skippedGroupRefs: z.array(IdentificationGroupRefV1Schema),
   }),
+  ApprovalDecidedSuccessV1Schema,
+  ApprovalWithdrawnSuccessV1Schema,
+  ApprovalResubmittedSuccessV1Schema,
 ]);
 export type IdentificationFinalizationSuccessV1 = z.infer<
   typeof IdentificationFinalizationSuccessV1Schema
@@ -3167,6 +4228,11 @@ export const OpenWarningSuccessV1Schema = z.strictObject({
 export type OpenWarningSuccessV1 = z.infer<typeof OpenWarningSuccessV1Schema>;
 
 export const RecommendationSuccessV1Schema = z.discriminatedUnion("kind", [
+  // 提交成功只返回审批提交引用：引用内已含审批点与冻结的候选对象版本。
+  z.strictObject({
+    kind: z.literal("submitted"),
+    approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
+  }),
   z.strictObject({
     kind: z.literal("candidate"),
     recommendationCandidateRef: RecommendationCandidateRefV1Schema,
@@ -3175,7 +4241,6 @@ export const RecommendationSuccessV1Schema = z.discriminatedUnion("kind", [
     kind: z.literal("recorded"),
     responseRecommendationRef: ResponseRecommendationRefV1Schema,
   }),
-  z.strictObject({ kind: z.literal("waiting-review"), reviewTaskRef: ReviewTaskRefV1Schema }),
 ]);
 export type RecommendationSuccessV1 = z.infer<typeof RecommendationSuccessV1Schema>;
 
@@ -3198,6 +4263,8 @@ export const WarningResponseRecordSuccessV1Schema = z.discriminatedUnion("kind",
     kind: z.literal("adoption"),
     routeDecisionRef: RouteDecisionRefV1Schema,
     forecastRunRef: WorkflowRunRefV1Schema,
+    // 采纳即处置审批点的批准决定：决定引用随采纳结果交出，重放返回原决定。
+    approvalDecisionRef: ApprovalDecisionRefV1Schema.optional(),
   }),
   // 拒绝是终局事实但不含预测运行：只返回 C41 自有的决定路由引用，不伪造运行绑定（C41 接线）。
   z.strictObject({
@@ -3217,58 +4284,35 @@ export const WarningResponseRecordSuccessV1Schema = z.discriminatedUnion("kind",
   z.strictObject({
     kind: z.literal("calibration"),
     calibrationSuggestionRef: CalibrationSuggestionRefV1Schema,
-    reviewTaskRef: ReviewTaskRefV1Schema,
+    approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
   }),
+  // 处置采纳审批点的退回、撤回与重提只登记审批事实；采纳本身仍返回 `adoption`。
+  ApprovalDecidedSuccessV1Schema,
+  ApprovalWithdrawnSuccessV1Schema,
+  ApprovalResubmittedSuccessV1Schema,
 ]);
 export type WarningResponseRecordSuccessV1 = z.infer<typeof WarningResponseRecordSuccessV1Schema>;
-
-export const ReviewRequestSuccessV1Schema = z.strictObject({
-  reviewTaskRef: ReviewTaskRefV1Schema,
-});
-export type ReviewRequestSuccessV1 = z.infer<typeof ReviewRequestSuccessV1Schema>;
-
-export const ReviewDecisionSuccessV1Schema = z.strictObject({
-  reviewDecisionRef: ReviewDecisionRefV1Schema,
-});
-export type ReviewDecisionSuccessV1 = z.infer<typeof ReviewDecisionSuccessV1Schema>;
-
-export const KnowledgeRevisionApprovalProofV1Schema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("approved"),
-    revisionRef: KnowledgeRevisionRefV1Schema,
-    reviewTaskRef: ReviewTaskRefV1Schema,
-    reviewDecisionRef: ReviewDecisionRefV1Schema,
-    decidedAt: IsoDateTimeSchema,
-  }),
-  z.strictObject({
-    kind: z.literal("not-approved"),
-    reason: z.enum(["decision-not-found", "target-mismatch", "decision-not-approval"]),
-  }),
-]);
-export type KnowledgeRevisionApprovalProofV1 = z.infer<
-  typeof KnowledgeRevisionApprovalProofV1Schema
->;
 
 export const CalibrationSuggestionApprovalProofV1Schema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("approved-for-draft"),
     calibrationSuggestionRef: CalibrationSuggestionRefV1Schema,
-    reviewTaskRef: ReviewTaskRefV1Schema,
-    reviewDecisionRef: ReviewDecisionRefV1Schema,
+    approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
+    approvalDecisionRef: ApprovalDecisionRefV1Schema,
     decidedAt: IsoDateTimeSchema,
   }),
   z.strictObject({
     kind: z.literal("rejected"),
     calibrationSuggestionRef: CalibrationSuggestionRefV1Schema,
-    reviewTaskRef: ReviewTaskRefV1Schema,
-    reviewDecisionRef: ReviewDecisionRefV1Schema,
+    approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
+    approvalDecisionRef: ApprovalDecisionRefV1Schema,
     decidedAt: IsoDateTimeSchema,
   }),
   z.strictObject({
     kind: z.literal("returned-for-revision"),
     calibrationSuggestionRef: CalibrationSuggestionRefV1Schema,
-    reviewTaskRef: ReviewTaskRefV1Schema,
-    reviewDecisionRef: ReviewDecisionRefV1Schema,
+    approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
+    approvalDecisionRef: ApprovalDecisionRefV1Schema,
     decidedAt: IsoDateTimeSchema,
   }),
   z.strictObject({
@@ -3339,6 +4383,7 @@ export const ProjectionQuerySuccessV1Schema = z
   });
 export type ProjectionQuerySuccessV1 = z.infer<typeof ProjectionQuerySuccessV1Schema>;
 
+/** SSE 运行事件订阅成功形状：只返回事件引用，不含事件正文。 */
 export const ProjectionSubscriptionSuccessV1Schema = z.strictObject({
   eventRefs: z.array(DomainEventRefV1Schema),
 });
@@ -3485,14 +4530,6 @@ const projectionReportAbsenceItemV1Schema = z.strictObject({
   auditTrailRef: AuditTrailRefV1Schema,
 });
 
-export const ProjectionResultItemV1Schema = z.discriminatedUnion("kind", [
-  projectionRunSummaryItemV1Schema,
-  projectionTraceLinkItemV1Schema,
-  projectionReportFactItemV1Schema,
-  projectionReportAbsenceItemV1Schema,
-]);
-export type ProjectionResultItemV1 = z.infer<typeof ProjectionResultItemV1Schema>;
-
 /** 有界页面读取请求（design D-06）：游标、上限与查询引用一同绑定当前授权摘要；
  * `queryId` 是这次读取调用的领域标识，复验按它与签发身份精确配对。 */
 export const ProjectionResultReadRequestV1Schema = z.strictObject({
@@ -3503,19 +4540,10 @@ export const ProjectionResultReadRequestV1Schema = z.strictObject({
   cursor: IdentifierSchema.optional(),
   limit: z.number().int().min(1).max(100),
   authorization: AuthorizationContextV2Schema,
+  /** 业务范围单元过滤；缺席表示当前授权范围内的全部单元。 */
+  unit: EvaluationUnitRefV1Schema.optional(),
 });
 export type ProjectionResultReadRequestV1 = z.infer<typeof ProjectionResultReadRequestV1Schema>;
-
-export const ProjectionResultReadResultV1Schema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("page"),
-    queryType: z.enum(["run-view", "trace-chain", "association-graph", "risk-overview"]),
-    items: z.array(ProjectionResultItemV1Schema),
-    nextCursor: IdentifierSchema.optional(),
-  }),
-  z.strictObject({ kind: z.literal("failed"), error: ModuleErrorV1Schema }),
-]);
-export type ProjectionResultReadResultV1 = z.infer<typeof ProjectionResultReadResultV1Schema>;
 
 export interface RiskRecordTraceReadPortV1 {
   readBatch(
@@ -3569,6 +4597,29 @@ export const KnowledgeGovernanceCommandResultV1Schema = z
   });
 export type KnowledgeGovernanceCommandResultV1 = z.infer<
   typeof KnowledgeGovernanceCommandResultV1Schema
+>;
+
+/** 系统级知识治理命令的结果：与工程命令同一模块结果联合，并按 kind 核对成功结果种类。 */
+export const SystemKnowledgeGovernanceCommandResultV1Schema = z
+  .strictObject({
+    command: SystemKnowledgeGovernanceCommandV1Schema,
+    result: KnowledgeGovernanceResultV1Schema,
+  })
+  .superRefine((pair, context) => {
+    if (
+      pair.result.kind === "succeeded" &&
+      pair.result.result.kind !==
+        KNOWLEDGE_GOVERNANCE_SUCCESS_KIND_BY_COMMAND[pair.command.action.kind]
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["result", "result", "kind"],
+        message: "knowledge governance result does not match command",
+      });
+    }
+  });
+export type SystemKnowledgeGovernanceCommandResultV1 = z.infer<
+  typeof SystemKnowledgeGovernanceCommandResultV1Schema
 >;
 
 export const KnowledgeResolutionResultV1Schema = moduleResultSchema(
@@ -3647,19 +4698,6 @@ export const WarningResponseRecordResultV1Schema = moduleResultSchema(
 );
 export type WarningResponseRecordResultV1 = z.infer<typeof WarningResponseRecordResultV1Schema>;
 
-export const ReviewRequestResultV1Schema = moduleResultSchema(ReviewRequestSuccessV1Schema);
-export type ReviewRequestResultV1 = z.infer<typeof ReviewRequestResultV1Schema>;
-
-export const ReviewDecisionResultV1Schema = moduleResultSchema(ReviewDecisionSuccessV1Schema);
-export type ReviewDecisionResultV1 = z.infer<typeof ReviewDecisionResultV1Schema>;
-
-export const KnowledgeRevisionApprovalProofResultV1Schema = moduleResultSchema(
-  KnowledgeRevisionApprovalProofV1Schema,
-);
-export type KnowledgeRevisionApprovalProofResultV1 = z.infer<
-  typeof KnowledgeRevisionApprovalProofResultV1Schema
->;
-
 export const CalibrationSuggestionApprovalProofResultV1Schema = moduleResultSchema(
   CalibrationSuggestionApprovalProofV1Schema,
 );
@@ -3737,6 +4775,7 @@ export interface RiskIdentificationPortV1 {
 }
 
 export interface RiskAssessmentPortV1 {
+  start(command: AssessmentStartCommandV1): Promise<StartWorkflowRunResultV1>;
   prepare(command: AssessmentPreparationCommandV1): Promise<AssessmentPreparationResultV1>;
   evaluate(command: AssessmentEvaluationCommandV1): Promise<AssessmentEvaluationResultV1>;
   scoring?(command: AssessmentScoringCommandV1): Promise<AssessmentScoringResultV1>;
@@ -3751,7 +4790,10 @@ export interface WarningResponsePortV1 {
 /** C41 承载的三个人工命令分支：公开命令里其余分支仍属处置模块（C41 接线 D1）。 */
 export type HumanDecisionFeedbackCommandV1 = Extract<
   WarningResponseRecordCommandV1,
-  { readonly kind: "adopt-recommendation" | "record-execution" | "record-feedback" }
+  {
+    readonly kind:
+      "adopt-recommendation" | "return-recommendation" | "record-execution" | "record-feedback";
+  }
 >;
 
 /**
@@ -3762,18 +4804,17 @@ export interface HumanDecisionFeedbackPortV1 {
   record(command: HumanDecisionFeedbackCommandV1): Promise<WarningResponseRecordResultV1>;
 }
 
+/**
+ * 复核审计端口：复核请求、复核决定与知识修订批准证明已退场（design D-07／D-12），
+ * 人工决定由审批提交与审批决定承接；这里只保留既有追溯读取。
+ */
 export interface ReviewAuditPortV1 {
-  requestReview(request: ReviewRequestV1): Promise<ReviewRequestResultV1>;
-  decideReview(command: ReviewDecisionCommandV1): Promise<ReviewDecisionResultV1>;
-  verifyKnowledgeRevisionApproval(
-    query: KnowledgeRevisionApprovalProofQueryV1,
-  ): Promise<KnowledgeRevisionApprovalProofResultV1>;
   trace(query: TraceQueryV1): Promise<TraceResultV1>;
 }
 
 /**
- * 校准建议批准证明的专用只读端口：与知识修订批准证明并列，合法决定集合不同，
- * 因此不并入 `ReviewAuditPortV1`，也不迫使既有实现者增补无关方法。
+ * 校准建议批准证明的专用只读端口：按精确审批决定验证（design D-07），
+ * 不并入 `ReviewAuditPortV1`，也不迫使既有实现者增补无关方法。
  */
 export interface CalibrationSuggestionApprovalProofPortV1 {
   verifyCalibrationSuggestionApproval(
@@ -3796,7 +4837,6 @@ export interface WorkflowPortV1 {
 
 export interface ProjectionPortV1 {
   query(request: ProjectionQueryV1): Promise<ProjectionQueryResultV1>;
-  subscribe(request: RunSubscriptionRequestV1): Promise<ProjectionSubscriptionResultV1>;
   export(request: ProjectionExportRequestV1): Promise<ProjectionExportResultV1>;
 }
 
@@ -3853,17 +4893,6 @@ export const EngineeringSpatialScopeNodeV1Schema = z.strictObject({
   worksiteLocation: c32ReadText.optional(),
 });
 export type EngineeringSpatialScopeNodeV1 = z.infer<typeof EngineeringSpatialScopeNodeV1Schema>;
-
-export const EngineeringContextReadSuccessV1Schema = z.strictObject({
-  kind: z.literal("context-read"),
-  projectId: IdentifierSchema,
-  contextStatus: z.enum(["preparing", "active"]),
-  currentProjectRevisionRef: ProjectRevisionRefV1Schema.optional(),
-  applicabilityMetadata: ApplicabilityMetadataSchema.optional(),
-  missingApplicabilityDimensions: z.array(ApplicabilityMetadataDimensionSchema).max(8),
-  spatialScopes: z.array(EngineeringSpatialScopeNodeV1Schema).max(256),
-});
-export type EngineeringContextReadSuccessV1 = z.infer<typeof EngineeringContextReadSuccessV1Schema>;
 
 // ---- engineering-data：资料目录 ----
 
@@ -3943,13 +4972,11 @@ export const SourceOriginalInfoV1Schema = z.strictObject({
   previewKind: z.enum(["pdf", "image", "text", "download"]),
 });
 export type SourceOriginalInfoV1 = z.infer<typeof SourceOriginalInfoV1Schema>;
-export const SourceOriginalReadResultV1Schema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("succeeded"), result: SourceOriginalInfoV1Schema }),
-  z.strictObject({ kind: z.literal("failed"), error: ModuleErrorV1Schema }),
-]);
-export type SourceOriginalReadResultV1 = z.infer<typeof SourceOriginalReadResultV1Schema>;
+/**
+ * 原件字节通路：原件元数据由资料正文读面的 `metadata` kind 承载，字节只保留这一条受权二进制通路。
+ * 请求与响应 DTO 仍服务系统路由 `riskflow_source-original`，不再构成独立读面。
+ */
 export interface SourceOriginalReadPortV1 {
-  read(query: SourceOriginalQueryV1): Promise<SourceOriginalReadResultV1>;
   /** 内容已完整核验；调用方在传输结束/中断时释放本请求暂存。 */
   open(
     query: SourceOriginalQueryV1,
@@ -4143,27 +5170,85 @@ export type EngineeringReadMonitoringSnapshotSuccessV1 = z.infer<
   typeof EngineeringReadMonitoringSnapshotSuccessV1Schema
 >;
 
-export const EngineeringDataReadResultPayloadV1Schema = z.discriminatedUnion("kind", [
+// ---- projection：结果项与结果读取 ----
+
+/**
+ * 投影结果页的查询类型：既有四类投影查询，加工程数据三条登记查询的结果类型。
+ * 工程数据查询结果统一由本通路承载，不再有独立的工程数据取结果端点。
+ */
+export const PROJECTION_RESULT_QUERY_TYPE_V1_VALUES = [
+  "run-view",
+  "trace-chain",
+  "association-graph",
+  "risk-overview",
+  "source-segments",
+  "evidence-access",
+  "monitoring-snapshot",
+] as const;
+
+export const ProjectionResultItemV1Schema = z.discriminatedUnion("kind", [
+  projectionRunSummaryItemV1Schema,
+  projectionTraceLinkItemV1Schema,
+  projectionReportFactItemV1Schema,
+  projectionReportAbsenceItemV1Schema,
   EngineeringReadSegmentSetSuccessV1Schema,
   EngineeringReadEvidenceSuccessV1Schema,
   EngineeringReadMonitoringSnapshotSuccessV1Schema,
 ]);
-export type EngineeringDataReadResultPayloadV1 = z.infer<
-  typeof EngineeringDataReadResultPayloadV1Schema
->;
+export type ProjectionResultItemV1 = z.infer<typeof ProjectionResultItemV1Schema>;
 
-export const EngineeringDataReadResultSuccessV1Schema = z.strictObject({
-  kind: z.literal("read-result"),
-  result: EngineeringDataReadResultPayloadV1Schema,
+export const ProjectionResultReadResultV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("page"),
+    queryType: z.enum(PROJECTION_RESULT_QUERY_TYPE_V1_VALUES),
+    items: z.array(ProjectionResultItemV1Schema),
+    nextCursor: IdentifierSchema.optional(),
+  }),
+  z.strictObject({ kind: z.literal("failed"), error: ModuleErrorV1Schema }),
+]);
+export type ProjectionResultReadResultV1 = z.infer<typeof ProjectionResultReadResultV1Schema>;
+
+/**
+ * 监测样本视图：监测目录的测点查看与监测工作区的样本读取共用同一形状；
+ * 导入来源的元数据与溯源只在监测工作区读面按可选块扩展。
+ */
+export const MonitoringSampleViewV1Schema = z.strictObject({
+  sampleVersionRef: z.strictObject({
+    kind: z.literal("monitoring-sample-version"),
+    reference: VersionReferenceSchema,
+  }),
+  sourceSampleKey: IdentifierSchema,
+  sampledAt: IsoDateTimeSchema,
+  value: z.number().finite(),
+  unit: z.string().regex(/^[\x21-\x7e]{1,32}$/u),
+  canonicalValue: z.number().finite(),
+  canonicalUnit: z.string().regex(/^[\x21-\x7e]{1,32}$/u),
+  evidenceReferences: z.array(PersistedEvidenceReferenceSchema).min(1).max(128),
 });
-export type EngineeringDataReadResultSuccessV1 = z.infer<
-  typeof EngineeringDataReadResultSuccessV1Schema
+export type MonitoringSampleViewV1 = z.infer<typeof MonitoringSampleViewV1Schema>;
+
+/** 测点查看：按精确监测序列有界返回有权观测与采样更正链。 */
+export const MonitoringSeriesObservationsPageV1Schema = z.strictObject({
+  kind: z.literal("series-observations"),
+  monitoringSeriesRef: MonitoringSeriesRefV1Schema,
+  items: z
+    .array(
+      MonitoringSampleViewV1Schema.extend({
+        monitoringBatchRef: MonitoringBatchRefV1Schema,
+        previousSampleVersionRef: MonitoringSampleViewV1Schema.shape.sampleVersionRef.optional(),
+      }),
+    )
+    .max(50),
+  conflictingTimes: z.array(IsoDateTimeSchema).max(50).optional(),
+  nextBefore: IsoDateTimeSchema.optional(),
+});
+export type MonitoringSeriesObservationsPageV1 = z.infer<
+  typeof MonitoringSeriesObservationsPageV1Schema
 >;
 
 // ---- engineering-data：catalog 查询与结果 ----
 
 export const EngineeringDataCatalogQueryV1Schema = z.discriminatedUnion("kind", [
-  querySchema("context-read", z.strictObject({}), branchActions("engineering-data.context-read")),
   querySchema(
     "source-catalog",
     z.strictObject({
@@ -4171,7 +5256,7 @@ export const EngineeringDataCatalogQueryV1Schema = z.discriminatedUnion("kind", 
       pageSize: c32ReadPageSize.optional(),
       documentType: c32ReadText.optional(),
     }),
-    branchActions("engineering-data.source-catalog"),
+    ENGINEERING_DATA_SOURCE_CATALOG_REQUIRED_ACTIONS,
   ),
   querySchema(
     "monitoring-catalog",
@@ -4180,22 +5265,24 @@ export const EngineeringDataCatalogQueryV1Schema = z.discriminatedUnion("kind", 
       cursor: c32ReadCursor.optional(),
       pageSize: c32ReadPageSize.optional(),
     }),
-    branchActions("engineering-data.monitoring-catalog"),
+    ENGINEERING_DATA_MONITORING_CATALOG_REQUIRED_ACTIONS,
   ),
   querySchema(
-    "read-result",
-    z.strictObject({ queryResultRef: QueryResultRefV1Schema }),
-    branchActions("engineering-data.read-result"),
+    "series-observations",
+    z.strictObject({
+      monitoringSeriesRef: MonitoringSeriesRefV1Schema,
+      before: IsoDateTimeSchema.optional(),
+    }),
+    ENGINEERING_DATA_MONITORING_CATALOG_REQUIRED_ACTIONS,
   ),
 ]);
 export type EngineeringDataCatalogQueryV1 = z.infer<typeof EngineeringDataCatalogQueryV1Schema>;
 
 export const EngineeringDataCatalogSuccessV1Schema = z.discriminatedUnion("kind", [
-  EngineeringContextReadSuccessV1Schema,
   SourceCatalogPageV1Schema,
   MonitoringCatalogSeriesPageV1Schema,
   MonitoringCatalogSeriesDetailV1Schema,
-  EngineeringDataReadResultSuccessV1Schema,
+  MonitoringSeriesObservationsPageV1Schema,
 ]);
 export type EngineeringDataCatalogSuccessV1 = z.infer<typeof EngineeringDataCatalogSuccessV1Schema>;
 
@@ -4780,7 +5867,7 @@ export type KnowledgeGovernanceReadPayloadV1 = z.infer<
 export const KnowledgeGovernanceReadQueryV1Schema = querySchema(
   "governance-read",
   KnowledgeGovernanceReadPayloadV1Schema,
-  branchActions("knowledge-modeling.governance-read"),
+  KNOWLEDGE_MODELING_GOVERNANCE_READ_REQUIRED_ACTIONS,
 );
 export type KnowledgeGovernanceReadQueryV1 = z.infer<typeof KnowledgeGovernanceReadQueryV1Schema>;
 
@@ -5000,7 +6087,7 @@ export type RetrievalReadRelationshipSuccessV1 = z.infer<
 export const KnowledgeRetrievalReadQueryV1Schema = querySchema(
   "retrieval-result",
   z.strictObject({ knowledgeQueryResultRef: KnowledgeQueryResultRefV1Schema }),
-  branchActions("knowledge-modeling.retrieval-result"),
+  KNOWLEDGE_MODELING_RETRIEVAL_RESULT_REQUIRED_ACTIONS,
 );
 export type KnowledgeRetrievalReadQueryV1 = z.infer<typeof KnowledgeRetrievalReadQueryV1Schema>;
 
@@ -5020,7 +6107,7 @@ export type KnowledgeRetrievalReadResultV1 = z.infer<typeof KnowledgeRetrievalRe
 
 export const ProjectionResultReadPageV1Schema = z.strictObject({
   kind: z.literal("page"),
-  queryType: z.enum(["run-view", "trace-chain", "association-graph", "risk-overview"]),
+  queryType: z.enum(PROJECTION_RESULT_QUERY_TYPE_V1_VALUES),
   items: z.array(ProjectionResultItemV1Schema),
   nextCursor: z.string().optional(),
 });
@@ -5033,7 +6120,7 @@ export const ProjectionResultReadQueryV1Schema = querySchema(
     cursor: c32ReadCursor.optional(),
     limit: z.number().int().min(1).max(100).optional(),
   }),
-  branchActions("projection.result-read"),
+  PROJECTION_RESULT_READ_REQUIRED_ACTIONS,
 );
 export type ProjectionResultReadQueryV1 = z.infer<typeof ProjectionResultReadQueryV1Schema>;
 
@@ -5098,11 +6185,6 @@ export const IdentificationMergeGroupStatusV1Schema = z.enum(
 export type IdentificationMergeGroupStatusV1 = z.infer<
   typeof IdentificationMergeGroupStatusV1Schema
 >;
-
-/** 复核队列任务状态：与复核运行时任务生命周期（待决定 / 已决定 / 已取代）一致。 */
-export const REVIEW_QUEUE_TASK_STATUS_V1_VALUES = ["pending", "decided", "superseded"] as const;
-export const ReviewQueueTaskStatusV1Schema = z.enum(REVIEW_QUEUE_TASK_STATUS_V1_VALUES);
-export type ReviewQueueTaskStatusV1 = z.infer<typeof ReviewQueueTaskStatusV1Schema>;
 
 export const RiskIdentificationRunListItemV1Schema = z.strictObject({
   runRef: WorkflowRunRefV1Schema,
@@ -5176,7 +6258,7 @@ export const RiskIdentificationRunReadSuccessV1Schema = z.strictObject({
   workItemCoverage: z.array(RiskIdentificationWorkItemCoverageV1Schema).max(256),
   mergeGroups: z.array(RiskIdentificationMergeGroupSummaryV1Schema).max(256),
   agentTaskRefs: z.array(AgentTaskRefV1Schema).max(64),
-  reviewTaskRefs: z.array(ReviewTaskRefV1Schema).max(64),
+  approvalSubmissionRefs: z.array(ApprovalSubmissionRefV1Schema).max(64),
   resultCounts: z.strictObject({
     plannedWorkItemCount: c32NonNegativeInt,
     completedWorkItemCount: c32NonNegativeInt,
@@ -5254,10 +6336,14 @@ export const RiskRecordReadSuccessV1Schema = z.strictObject({
   sourceSegmentIds: z.array(IdentifierSchema).min(1).max(256),
   evidenceReferences: z.array(EvidenceReferenceSchema).min(1).max(256),
   compositeConfidence: CompositeConfidenceSchema,
-  /** 验收决定引用：自动路线为系统路由决定，人工路线为已成立的复核决定。 */
+  /**
+   * 验收决定引用：自动路线为系统路由决定，人工路线为已成立的复核决定或审批决定
+   * （design D-23 读侧三态：有审批决定引用用审批引用，否则用旧复核引用）。
+   */
   acceptanceDecisionRef: z.discriminatedUnion("kind", [
     RouteDecisionRefV1Schema,
     ReviewDecisionRefV1Schema,
+    ApprovalDecisionRefV1Schema,
   ]),
   identificationRunRef: WorkflowRunRefV1Schema,
   supersededBy: StandardizedRiskRecordRefV1Schema.optional(),
@@ -5301,12 +6387,12 @@ export const RiskIdentificationReadQueryV1Schema = z.discriminatedUnion("kind", 
       pageSize: c32ReadPageSize.optional(),
       status: WorkflowRunStatusV1Schema.optional(),
     }),
-    branchActions("risk-identification.run-list"),
+    RISK_IDENTIFICATION_RUN_LIST_REQUIRED_ACTIONS,
   ),
   querySchema(
     "run-read",
     RiskIdentificationRunReadPayloadV1Schema,
-    branchActions("risk-identification.run-read"),
+    RISK_IDENTIFICATION_RUN_READ_REQUIRED_ACTIONS,
   ),
   querySchema(
     "record-catalog",
@@ -5318,12 +6404,12 @@ export const RiskIdentificationReadQueryV1Schema = z.discriminatedUnion("kind", 
       acceptanceKind: IdentificationAcceptanceKindV1Schema.optional(),
       identificationRunRef: WorkflowRunRefV1Schema.optional(),
     }),
-    branchActions("risk-identification.record-catalog"),
+    RISK_IDENTIFICATION_RECORD_CATALOG_REQUIRED_ACTIONS,
   ),
   querySchema(
     "record-read",
     RiskIdentificationRecordReadPayloadV1Schema,
-    branchActions("risk-identification.record-read"),
+    RISK_IDENTIFICATION_RECORD_READ_REQUIRED_ACTIONS,
   ),
 ]);
 export type RiskIdentificationReadQueryV1 = z.infer<typeof RiskIdentificationReadQueryV1Schema>;
@@ -5343,48 +6429,6 @@ export type RiskIdentificationReadResultV1 = z.infer<typeof RiskIdentificationRe
 
 export interface RiskIdentificationReadPortV1 {
   read(query: RiskIdentificationReadQueryV1): Promise<RiskIdentificationReadResultV1>;
-}
-
-// ---- C33：复核队列只读 ----
-
-/** 队列条目携带完整 ReviewTaskRefV1，可直接作为既有 decide-review 命令的 reviewTaskRef。 */
-export const ReviewQueueItemV1Schema = z.strictObject({
-  reviewTaskRef: ReviewTaskRefV1Schema,
-  reviewType: ReviewTypeV1Schema,
-  knowledgeDefinitionType: KnowledgeDefinitionTypeV1Schema.optional(),
-  /** 触发原因仅在有登记事实时输出；review_tasks 登记行当前不存该字段，不得伪造。 */
-  triggerReason: IdentifierSchema.optional(),
-  submittedAt: IsoDateTimeSchema,
-  status: ReviewQueueTaskStatusV1Schema,
-  /** 目标版本已被取代时由拥有方计算置真，调用方无需自行比对版本。 */
-  stale: z.boolean(),
-});
-export type ReviewQueueItemV1 = z.infer<typeof ReviewQueueItemV1Schema>;
-
-export const ReviewQueuePageV1Schema = z.strictObject({
-  kind: z.literal("queue-read"),
-  items: z.array(ReviewQueueItemV1Schema).max(C32_READ_PAGE_SIZE_MAX_V1),
-  nextCursor: c32ReadCursor.optional(),
-});
-export type ReviewQueuePageV1 = z.infer<typeof ReviewQueuePageV1Schema>;
-
-export const ReviewQueueReadQueryV1Schema = querySchema(
-  "queue-read",
-  z.strictObject({
-    reviewType: ReviewTypeV1Schema.optional(),
-    status: ReviewQueueTaskStatusV1Schema.optional(),
-    cursor: c32ReadCursor.optional(),
-    pageSize: c32ReadPageSize.optional(),
-  }),
-  branchActions("review-audit.queue-read"),
-);
-export type ReviewQueueReadQueryV1 = z.infer<typeof ReviewQueueReadQueryV1Schema>;
-
-export const ReviewQueueReadResultV1Schema = moduleResultSchema(ReviewQueuePageV1Schema);
-export type ReviewQueueReadResultV1 = z.infer<typeof ReviewQueueReadResultV1Schema>;
-
-export interface ReviewQueueReadPortV1 {
-  read(query: ReviewQueueReadQueryV1): Promise<ReviewQueueReadResultV1>;
 }
 
 /* ========================================================================
@@ -5421,6 +6465,135 @@ export const ReadActionV1Schema = z.strictObject({
   reasonCode: IdentifierSchema.optional(),
 });
 export type ReadActionV1 = z.infer<typeof ReadActionV1Schema>;
+
+export const REVIEW_UI_READ_PAGE_SIZE_MAX_V1 = 50;
+export const REVIEW_TASK_STATUS_V1_VALUES = ["pending", "decided", "superseded"] as const;
+export const ReviewTaskStatusV1Schema = z.enum(REVIEW_TASK_STATUS_V1_VALUES);
+export type ReviewTaskStatusV1 = z.infer<typeof ReviewTaskStatusV1Schema>;
+
+/** 旧深链只展示原登记事实，不把历史任务转换为可写的审批提交。 */
+export const HistoricalReviewV1Schema = z.strictObject({
+  kind: z.literal("historical-review"),
+  projectId: IdentifierSchema,
+  reviewTaskRef: ReviewTaskRefV1Schema,
+  status: ReviewTaskStatusV1Schema,
+  validationSnapshotRef: ContractReferenceV1Schema,
+  evidenceSnapshotRef: ContractReferenceV1Schema,
+  reviewPolicyRef: VersionReferenceSchema,
+  requestedBy: IdentifierSchema,
+  requestedAt: IsoDateTimeSchema,
+  decision: z
+    .strictObject({
+      reviewDecisionRef: ReviewDecisionRefV1Schema,
+      decision: ReviewDecisionV1Schema,
+      reasonCode: IdentifierSchema,
+      actorRef: IdentifierSchema,
+      decidedAt: IsoDateTimeSchema,
+    })
+    .optional(),
+});
+export type HistoricalReviewV1 = z.infer<typeof HistoricalReviewV1Schema>;
+
+/**
+ * 审批点与决定所属复核类型的对应（design D-24）。命令契约按审批点进一步收窄可取的决定种类，
+ * 状态机只核验审批点与决定种类一致，不另立第二份决定种类联合。
+ */
+export const APPROVAL_POINT_REVIEW_TYPE_V1 = {
+  "identification-acceptance": "identification-group",
+  "scoring-acceptance": "assessment-scoring",
+  "response-adoption": "response-candidate",
+  "calibration-approval": "calibration-suggestion",
+} as const satisfies Record<ApprovalPointV1, ReviewTypeV1>;
+
+/**
+ * 审批点所属的命令分支（design D-24）：决定命令两条（评分接受另加改判），撤回与重提各一条。
+ * 只读面据此披露当前动作可用性；分支到动作的映射仍只在契约层解析一次。
+ */
+export const APPROVAL_POINT_COMMAND_BRANCHES_V1 = {
+  "identification-acceptance": {
+    approve: "risk-identification.approve-acceptance",
+    return: "risk-identification.return-acceptance",
+    withdraw: "risk-identification.withdraw-acceptance",
+    resubmit: "risk-identification.resubmit-acceptance",
+  },
+  "scoring-acceptance": {
+    approve: "risk-assessment.accept-scoring",
+    return: "risk-assessment.return-scoring",
+    revise: "risk-assessment.revise-scoring",
+    withdraw: "risk-assessment.withdraw-scoring",
+    resubmit: "risk-assessment.resubmit-scoring",
+  },
+  "response-adoption": {
+    approve: "warning-response.adopt-recommendation",
+    return: "warning-response.return-recommendation",
+    withdraw: "warning-response.withdraw-recommendation",
+    resubmit: "warning-response.resubmit-recommendation",
+  },
+  "calibration-approval": {
+    approve: "warning-response.approve-calibration",
+    return: "warning-response.return-calibration",
+    withdraw: "warning-response.withdraw-calibration",
+    resubmit: "warning-response.resubmit-calibration",
+  },
+} as const satisfies Record<
+  ApprovalPointV1,
+  {
+    readonly approve: ModuleBranchV1;
+    readonly return: ModuleBranchV1;
+    readonly revise?: ModuleBranchV1;
+    readonly withdraw: ModuleBranchV1;
+    readonly resubmit: ModuleBranchV1;
+  }
+>;
+
+/**
+ * 审批提交详情：在契约事实上补工程边界、等待运行、终态时间、决定与当前动作可用性。
+ * 只读授权不等于写权；批准、退回、改判、撤回与重提各按自身合法分支判定。
+ */
+export const ApprovalSubmissionDetailV1Schema = ApprovalSubmissionV1Schema.extend({
+  kind: z.literal("submission-detail"),
+  projectId: IdentifierSchema,
+  unit: EvaluationUnitRefV1Schema.optional(),
+  waitingRunRef: WorkflowRunRefV1Schema.optional(),
+  decidedAt: IsoDateTimeSchema.optional(),
+  withdrawnAt: IsoDateTimeSchema.optional(),
+  supersededAt: IsoDateTimeSchema.optional(),
+  /** 决定事实存在时原样返回；理由是决定自身的文本，不是上游候选、规则或证据正文。 */
+  decision: ApprovalDecisionV1Schema.pick({
+    approvalDecisionRef: true,
+    decision: true,
+    reason: true,
+    decidedByActorId: true,
+    decidedAt: true,
+  }).optional(),
+  actions: z.array(ReadActionV1Schema).max(8),
+});
+export type ApprovalSubmissionDetailV1 = z.infer<typeof ApprovalSubmissionDetailV1Schema>;
+
+/**
+ * 决定队列条目：待决审批提交的可决定事实。完整审批提交引用含审批点、审批对象引用与冻结的
+ * 对象版本，可直接作为对应审批点的批准或退回命令的审批提交引用；审批对象标签由调用方从
+ * 目标引用确定性渲染。不返回决定正文、理由正文、证据正文或数据库行。
+ */
+export const DecisionQueueItemV1Schema = z.strictObject({
+  approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
+  approvalPoint: ApprovalPointV1Schema,
+  submittedBy: IdentifierSchema,
+  submittedAt: IsoDateTimeSchema,
+  status: ApprovalSubmissionStatusV1Schema,
+  /** 触发原因仅在有登记事实时输出；提交登记行不存该字段时不得伪造。 */
+  triggerReason: IdentifierSchema.optional(),
+  /** 目标版本已被取代时由拥有方计算置真，调用方无需自行比对版本。 */
+  stale: z.boolean(),
+});
+export type DecisionQueueItemV1 = z.infer<typeof DecisionQueueItemV1Schema>;
+
+export const DecisionQueuePageV1Schema = z.strictObject({
+  kind: z.literal("decision-queue"),
+  items: z.array(DecisionQueueItemV1Schema).max(REVIEW_UI_READ_PAGE_SIZE_MAX_V1),
+  nextCursor: z.string().min(1).max(512).optional(),
+});
+export type DecisionQueuePageV1 = z.infer<typeof DecisionQueuePageV1Schema>;
 
 const readActionsV1 = z.array(ReadActionV1Schema).max(8);
 
@@ -5481,7 +6654,7 @@ export const AssessmentEntryContextReadQueryV1Schema = querySchema(
       cursor: c34ReadCursor.optional(),
     }),
   ]),
-  branchActions("engineering-data.context-read"),
+  ASSESSMENT_ENTRY_CONTEXT_READ_REQUIRED_ACTIONS,
 );
 export type AssessmentEntryContextReadQueryV1 = z.infer<
   typeof AssessmentEntryContextReadQueryV1Schema
@@ -5516,7 +6689,7 @@ export const ASSESSMENT_ENTRY_SOURCE_VERSION_MAX_V1 = 256;
 export const AssessmentEntrySourceVersionsReadQueryV1Schema = querySchema(
   "read-assessment-entry-source-versions",
   z.strictObject({ spatialScopeRef: SpatialScopeRefV1Schema }),
-  branchActions("risk-assessment.read"),
+  RISK_ASSESSMENT_READ_REQUIRED_ACTIONS,
 );
 export type AssessmentEntrySourceVersionsReadQueryV1 = z.infer<
   typeof AssessmentEntrySourceVersionsReadQueryV1Schema
@@ -5605,7 +6778,7 @@ export type AssessmentReassessmentReasonV1 = z.infer<typeof AssessmentReassessme
  * C30 内部运行元数据（`run-state` 工件的 `reassessmentEntry`）直接复用此 shape。
  * 1..64 项边界在启动前校验，越界拒绝而不截断。
  */
-export const WORKFLOW_REASSESSMENT_INPUT_MAX_V1 = 64;
+export const WORKFLOW_REASSESSMENT_INPUT_MAX_V1 = ASSESSMENT_CHANGED_INPUT_MAX_V1;
 export const WorkflowReassessmentInputV1Schema = z.strictObject({
   previousAssessmentRecordRef: RiskAssessmentRecordRefV1Schema,
   reason: WorkflowReassessmentReasonV1Schema,
@@ -5818,7 +6991,7 @@ export type AssessmentRunViewV1 = z.infer<typeof AssessmentRunViewV1Schema>;
 const riskAssessmentReadOperationPayloadV1 = z.discriminatedUnion("operation", [
   z.strictObject({
     operation: z.literal("scoring-read"),
-    contextRef: ContentArtifactRefV1Schema,
+    contextRef: ContentArtifactRefV1Schema.optional(),
     candidateRef: ContentArtifactRefV1Schema,
   }),
   z.discriminatedUnion("riskInputKind", [
@@ -5890,7 +7063,7 @@ const riskAssessmentReadOperationPayloadV1 = z.discriminatedUnion("operation", [
 export const RiskAssessmentReadQueryV1Schema = querySchema(
   "read",
   riskAssessmentReadOperationPayloadV1,
-  branchActions("risk-assessment.read"),
+  RISK_ASSESSMENT_READ_REQUIRED_ACTIONS,
 );
 export type RiskAssessmentReadQueryV1 = z.infer<typeof RiskAssessmentReadQueryV1Schema>;
 
@@ -6340,7 +7513,7 @@ const warningResponseReadOperationPayloadV1 = z.discriminatedUnion("operation", 
 export const WarningResponseReadQueryV1Schema = querySchema(
   "read",
   warningResponseReadOperationPayloadV1,
-  branchActions("warning-response.read"),
+  WARNING_RESPONSE_READ_REQUIRED_ACTIONS,
 );
 export type WarningResponseReadQueryV1 = z.infer<typeof WarningResponseReadQueryV1Schema>;
 
@@ -6436,6 +7609,8 @@ const WarningResponseReadBodySuccessV1Schema = z.discriminatedUnion("kind", [
     kind: z.literal("recommendation-read"),
     actorId: IdentifierSchema,
     recommendation: ResponseRecommendationSchema,
+    recommendationCandidateRef: RecommendationCandidateRefV1Schema,
+    unit: EvaluationUnitRefV1Schema.optional(),
     responseRecommendationRef: ResponseRecommendationRefV1Schema,
     taskRef: WarningResponseTaskRefV1Schema,
     validationResults: z.array(RecommendationValidationResultV1Schema).max(3),
@@ -6576,6 +7751,9 @@ const WarningResponseReadBodySuccessV1Schema = z.discriminatedUnion("kind", [
     deviationRecordRef: ContractReferenceV1Schema,
     deviationRecordVersionId: IdentifierSchema,
     reviewDecisionRef: ReviewDecisionRefV1Schema.optional(),
+    /** 校准批准审批点的提交与决定引用：历史复核决定与新审批决定按登记列原样解析。 */
+    approvalSubmissionRef: ApprovalSubmissionRefV1Schema.optional(),
+    approvalDecisionRef: ApprovalDecisionRefV1Schema.optional(),
     candidateArtifactRef: ContentArtifactRefV1Schema.optional(),
     knowledgeRevisionRef: KnowledgeRevisionRefV1Schema.optional(),
     /** 候选已保存的理由与证据（design D-07）：公开结果，不是模型思维链。 */
@@ -6671,7 +7849,7 @@ export interface WarningResponseReadPortV1 {
 const calibrationGovernancePayloadBaseV1 = {
   schemaVersion: z.literal("1"),
   calibrationSuggestionRef: CalibrationSuggestionRefV1Schema,
-  reviewDecisionRef: ReviewDecisionRefV1Schema,
+  approvalDecisionRef: ApprovalDecisionRefV1Schema,
 };
 
 export const CalibrationReviewOutcomePayloadV1Schema = z.strictObject({
@@ -6709,12 +7887,42 @@ export const CalibrationGovernanceCommandV1Schema = z.discriminatedUnion("kind",
   commandSchema(
     "record-calibration-review-outcome",
     CalibrationReviewOutcomePayloadV1Schema,
-    branchActions("warning-response.calibration-review-outcome"),
+    WARNING_RESPONSE_CALIBRATION_REVIEW_OUTCOME_REQUIRED_ACTIONS,
   ),
   commandSchema(
     "create-calibration-governance-draft",
     CalibrationGovernanceDraftPayloadV1Schema,
-    branchActions("warning-response.calibration-governance-draft"),
+    WARNING_RESPONSE_CALIBRATION_GOVERNANCE_DRAFT_REQUIRED_ACTIONS,
+  ),
+  commandSchema(
+    "approve-calibration",
+    approvalDecisionCommandPayloadV1(
+      "calibration-approval",
+      CalibrationReviewTargetRefV1Schema,
+      approvalDecisionSubset("calibration-suggestion", ["approve-draft-creation"]),
+      false,
+    ),
+    WARNING_RESPONSE_APPROVE_CALIBRATION_REQUIRED_ACTIONS,
+  ),
+  commandSchema(
+    "return-calibration",
+    approvalDecisionCommandPayloadV1(
+      "calibration-approval",
+      CalibrationReviewTargetRefV1Schema,
+      approvalDecisionSubset("calibration-suggestion", ["reject", "return-for-revision"]),
+      true,
+    ),
+    WARNING_RESPONSE_RETURN_CALIBRATION_REQUIRED_ACTIONS,
+  ),
+  commandSchema(
+    "withdraw-calibration",
+    approvalWithdrawCommandPayloadV1("calibration-approval"),
+    WARNING_RESPONSE_WITHDRAW_CALIBRATION_REQUIRED_ACTIONS,
+  ),
+  commandSchema(
+    "resubmit-calibration",
+    approvalResubmitCommandPayloadV1("calibration-approval", CalibrationReviewTargetRefV1Schema),
+    WARNING_RESPONSE_RESUBMIT_CALIBRATION_REQUIRED_ACTIONS,
   ),
 ]);
 export type CalibrationGovernanceCommandV1 = z.infer<typeof CalibrationGovernanceCommandV1Schema>;
@@ -6757,9 +7965,27 @@ export type CalibrationGovernanceDraftResultV1 = z.infer<
 >;
 
 /** 两条治理命令的公共结果联合：入口按 kind 分派，成功投影各自用例形成的工件。 */
+/** 校准批准审批点的四条命令（批准、退回、撤回、重提）只登记审批事实，不创建草案。 */
+export const CalibrationApprovalCommandSuccessV1Schema = z.discriminatedUnion("kind", [
+  ApprovalDecidedSuccessV1Schema,
+  ApprovalWithdrawnSuccessV1Schema,
+  ApprovalResubmittedSuccessV1Schema,
+]);
+export type CalibrationApprovalCommandSuccessV1 = z.infer<
+  typeof CalibrationApprovalCommandSuccessV1Schema
+>;
+
+export const CalibrationApprovalCommandResultV1Schema = moduleResultSchema(
+  CalibrationApprovalCommandSuccessV1Schema,
+);
+export type CalibrationApprovalCommandResultV1 = z.infer<
+  typeof CalibrationApprovalCommandResultV1Schema
+>;
+
 export const CalibrationGovernanceOutcomeResultV1Schema = z.union([
   CalibrationReviewOutcomeResultV1Schema,
   CalibrationGovernanceDraftResultV1Schema,
+  CalibrationApprovalCommandResultV1Schema,
 ]);
 export type CalibrationGovernanceOutcomeResultV1 = z.infer<
   typeof CalibrationGovernanceOutcomeResultV1Schema
@@ -6777,6 +8003,10 @@ export interface CalibrationGovernancePortV1 {
   createGovernanceDraft(
     command: CalibrationGovernanceCommandV1,
   ): Promise<CalibrationGovernanceDraftResultV1>;
+  /** 校准批准审批点的决定、撤回与重提：只登记审批提交与决定，草案仍由上一条命令创建。 */
+  decideApproval(
+    command: CalibrationGovernanceCommandV1,
+  ): Promise<CalibrationApprovalCommandResultV1>;
 }
 
 /* ========================================================================
@@ -7169,59 +8399,6 @@ export type RiskDashboardMonitoringSummaryV1 = z.infer<
   typeof RiskDashboardMonitoringSummaryV1Schema
 >;
 
-// ---- 公共用例（design D-02） ----
-
-/**
- * 仪表盘读请求：单工程、可选精确空间、变化页大小与有界游标。
- * 不接受工程修订、客户端 actor／能力／授权、任意时间区间、来源字段袋或自由 URL。
- */
-export const RiskDashboardReadQueryV1Schema = querySchema(
-  "read",
-  z.strictObject({
-    spatialScopeRef: SpatialScopeRefV1Schema.optional(),
-    timelinePageSize: z.number().int().min(1).max(C32_READ_PAGE_SIZE_MAX_V1).optional(),
-    timelineCursor: z.string().min(1).optional(),
-  }),
-  branchActions("projection.dashboard-read"),
-);
-export type RiskDashboardReadQueryV1 = z.infer<typeof RiskDashboardReadQueryV1Schema>;
-
-export const RiskDashboardReadSuccessV1Schema = z.strictObject({
-  kind: z.literal("risk-dashboard"),
-  schemaVersion: z.literal("1"),
-  projectId: IdentifierSchema,
-  /** 本次请求的空间范围；未选择空间时缺席。 */
-  spatialScopeRef: SpatialScopeRefV1Schema.optional(),
-  summaries: z.strictObject({
-    riskRecords: RiskDashboardRiskRecordsSummaryV1Schema,
-    assessments: RiskDashboardAssessmentsSummaryV1Schema,
-    warnings: RiskDashboardWarningsSummaryV1Schema,
-    reviews: RiskDashboardReviewsSummaryV1Schema,
-    documents: RiskDashboardDocumentsSummaryV1Schema,
-    monitoring: RiskDashboardMonitoringSummaryV1Schema,
-  }),
-  timeline: RiskDashboardTimelineV1Schema,
-});
-export type RiskDashboardReadSuccessV1 = z.infer<typeof RiskDashboardReadSuccessV1Schema>;
-
-export type RiskDashboardReadResultV1 =
-  | { kind: "succeeded"; result: RiskDashboardReadSuccessV1 }
-  | { kind: "failed"; error: ModuleErrorV1 };
-/**
- * 显式标注类型：六来源摘要联合的展开类型超出声明序列化的可写长度。
- * 语义仍由上面两个 Schema 决定，本处只补上与 `moduleResultSchema` 相同的两种结果形状。
- */
-export const RiskDashboardReadResultV1Schema: z.ZodType<RiskDashboardReadResultV1, unknown> =
-  z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("succeeded"), result: RiskDashboardReadSuccessV1Schema }),
-    z.strictObject({ kind: z.literal("failed"), error: ModuleErrorV1Schema }),
-  ]);
-
-/** 仪表盘公共读端口：一次返回完整有限摘要与一页变化。 */
-export interface RiskDashboardReadPortV1 {
-  read(query: RiskDashboardReadQueryV1): Promise<RiskDashboardReadResultV1>;
-}
-
 /* ========================================================================
  * CH-3：六个来源的窄读契约（design D-04）
  *
@@ -7239,6 +8416,8 @@ const riskDashboardSourceRequestBaseV1 = {
   authorization: AuthorizationContextV2Schema,
   /** 本次选择的精确空间；缺席表示当前授权的全部空间。 */
   spatialScopeRef: SpatialScopeRefV1Schema.optional(),
+  /** 业务范围单元过滤；缺席表示当前授权范围内的全部单元。 */
+  unit: EvaluationUnitRefV1Schema.optional(),
 };
 
 /** 变化页请求：固定上界、有界页大小与可选续页位置。 */
@@ -7580,7 +8759,7 @@ export const SearchReadQueryV1Schema = querySchema(
     .refine((payload) => payload.cursor === undefined || payload.retryCursor === undefined, {
       message: "search cursor and retryCursor are mutually exclusive",
     }),
-  branchActions("projection.search"),
+  PROJECTION_SEARCH_REQUIRED_ACTIONS,
 );
 export type SearchReadQueryV1 = z.infer<typeof SearchReadQueryV1Schema>;
 
@@ -7648,7 +8827,7 @@ export type ReviewTodoSourceV1 = z.infer<typeof ReviewTodoSourceV1Schema>;
 
 /** 待办事项的精确主体：四个来源各自的原引用形状。 */
 export const ReviewTodoSubjectRefV1Schema = z.discriminatedUnion("kind", [
-  ReviewTaskIdentityRefV1Schema,
+  ApprovalSubmissionIdentityRefV1Schema,
   WarningRecordRefV1Schema,
   CommandProposalRefV1Schema,
   ResponseRecommendationRefV1Schema,
@@ -7691,12 +8870,12 @@ const reviewTodoItemBaseV1 = {
     .optional(),
 };
 
-/** 复核待办项：原复核队列条目与精确任务主体。 */
+/** 复核待办项：待决审批提交事实与精确提交主体。 */
 export const ReviewTodoReviewItemV1Schema = z.strictObject({
   source: z.literal("reviews"),
-  subjectRef: ReviewTaskIdentityRefV1Schema,
+  subjectRef: ApprovalSubmissionIdentityRefV1Schema,
   ...reviewTodoItemBaseV1,
-  item: ReviewQueueItemV1Schema,
+  item: ApprovalSubmissionV1Schema,
 });
 export type ReviewTodoReviewItemV1 = z.infer<typeof ReviewTodoReviewItemV1Schema>;
 
@@ -7778,42 +8957,6 @@ export const ReviewTodoSourcesV1Schema = z
   );
 export type ReviewTodoSourcesV1 = z.infer<typeof ReviewTodoSourcesV1Schema>;
 
-/** 待办读请求：可选来源、有界页与互斥游标。 */
-export const ReviewTodoReadQueryV1Schema = querySchema(
-  "todo-read",
-  z
-    .strictObject({
-      source: ReviewTodoSourceV1Schema.optional(),
-      cursor: c32ReadCursor.optional(),
-      retryCursor: c32ReadCursor.optional(),
-      pageSize: c32ReadPageSize.optional(),
-    })
-    .refine((payload) => payload.cursor === undefined || payload.retryCursor === undefined, {
-      message: "review todo cursor and retryCursor are mutually exclusive",
-    }),
-  branchActions("review-todo.read"),
-);
-export type ReviewTodoReadQueryV1 = z.infer<typeof ReviewTodoReadQueryV1Schema>;
-
-export const ReviewTodoReadSuccessV1Schema = z.strictObject({
-  kind: z.literal("todo-read"),
-  schemaVersion: z.literal("1"),
-  /** 本次读取的时间上界；续页沿用同一上界。 */
-  asOf: RiskDashboardTimestampV1Schema,
-  sources: ReviewTodoSourcesV1Schema,
-});
-export type ReviewTodoReadSuccessV1 = z.infer<typeof ReviewTodoReadSuccessV1Schema>;
-
-export const ReviewTodoReadResultV1Schema: ReturnType<
-  typeof moduleResultSchema<typeof ReviewTodoReadSuccessV1Schema>
-> = moduleResultSchema(ReviewTodoReadSuccessV1Schema);
-export type ReviewTodoReadResultV1 = z.infer<typeof ReviewTodoReadResultV1Schema>;
-
-/** 待办公共读端口：一次返回四个来源各自的状态、一页与继续位置。 */
-export interface ReviewTodoReadPortV1 {
-  read(query: ReviewTodoReadQueryV1): Promise<ReviewTodoReadResultV1>;
-}
-
 /** 待办来源窄读请求：所属来源据此在自己的未决集合内过滤、排序与截断。 */
 export const ReviewTodoSourceRequestV1Schema = z.strictObject({
   queryId: IdentifierSchema,
@@ -7880,4 +9023,95 @@ export interface ReviewTodoSourceCollectionV1 {
   readonly warnings: ReviewTodoWarningsSourceV1;
   readonly commands: ReviewTodoCommandsSourceV1;
   readonly recommendations: ReviewTodoRecommendationsSourceV1;
+}
+
+/* ========================================================================
+ * CH-3：仪表盘与待办公共读用例（design D-02、D-25）
+ *
+ * 待办四来源的服务端聚合并入 `projection.dashboard-read`：四来源各自独立授权、
+ * 独立计数、有界分页与独立失败，来源分支取自各来源读面。
+ * ======================================================================== */
+
+/**
+ * 仪表盘读请求：单工程、可选精确空间、变化页大小与有界游标。
+ * 不接受工程修订、客户端 actor／能力／授权、任意时间区间、来源字段袋或自由 URL。
+ */
+export const RiskDashboardReadQueryV1Schema = z.discriminatedUnion("kind", [
+  querySchema(
+    "read",
+    z.strictObject({
+      spatialScopeRef: SpatialScopeRefV1Schema.optional(),
+      timelinePageSize: z.number().int().min(1).max(C32_READ_PAGE_SIZE_MAX_V1).optional(),
+      timelineCursor: z.string().min(1).optional(),
+    }),
+    PROJECTION_DASHBOARD_READ_REQUIRED_ACTIONS,
+  ),
+  /** 待办读请求：可选来源、有界页与互斥游标。 */
+  querySchema(
+    "todo",
+    z
+      .strictObject({
+        source: ReviewTodoSourceV1Schema.optional(),
+        cursor: c32ReadCursor.optional(),
+        retryCursor: c32ReadCursor.optional(),
+        pageSize: c32ReadPageSize.optional(),
+      })
+      .refine((payload) => payload.cursor === undefined || payload.retryCursor === undefined, {
+        message: "review todo cursor and retryCursor are mutually exclusive",
+      }),
+    PROJECTION_DASHBOARD_READ_REQUIRED_ACTIONS,
+  ),
+]);
+export type RiskDashboardReadQueryV1 = z.infer<typeof RiskDashboardReadQueryV1Schema>;
+
+export const RiskDashboardReadSuccessV1Schema = z.strictObject({
+  kind: z.literal("risk-dashboard"),
+  schemaVersion: z.literal("1"),
+  projectId: IdentifierSchema,
+  /** 本次请求的空间范围；未选择空间时缺席。 */
+  spatialScopeRef: SpatialScopeRefV1Schema.optional(),
+  summaries: z.strictObject({
+    riskRecords: RiskDashboardRiskRecordsSummaryV1Schema,
+    assessments: RiskDashboardAssessmentsSummaryV1Schema,
+    warnings: RiskDashboardWarningsSummaryV1Schema,
+    reviews: RiskDashboardReviewsSummaryV1Schema,
+    documents: RiskDashboardDocumentsSummaryV1Schema,
+    monitoring: RiskDashboardMonitoringSummaryV1Schema,
+  }),
+  timeline: RiskDashboardTimelineV1Schema,
+});
+export type RiskDashboardReadSuccessV1 = z.infer<typeof RiskDashboardReadSuccessV1Schema>;
+
+/** 待办读成功：四个来源各自的状态、一页与继续位置。 */
+export const RiskDashboardTodoReadSuccessV1Schema = z.strictObject({
+  kind: z.literal("todo-read"),
+  schemaVersion: z.literal("1"),
+  /** 本次读取的时间上界；续页沿用同一上界。 */
+  asOf: RiskDashboardTimestampV1Schema,
+  sources: ReviewTodoSourcesV1Schema,
+});
+export type RiskDashboardTodoReadSuccessV1 = z.infer<typeof RiskDashboardTodoReadSuccessV1Schema>;
+
+export type RiskDashboardReadResultV1 =
+  | { kind: "succeeded"; result: RiskDashboardReadSuccessV1 | RiskDashboardTodoReadSuccessV1 }
+  | { kind: "failed"; error: ModuleErrorV1 };
+/**
+ * 显式标注类型：六来源摘要联合的展开类型超出声明序列化的可写长度。
+ * 语义仍由上面两个 Schema 决定，本处只补上与 `moduleResultSchema` 相同的两种结果形状。
+ */
+export const RiskDashboardReadResultV1Schema: z.ZodType<RiskDashboardReadResultV1, unknown> =
+  z.discriminatedUnion("kind", [
+    z.strictObject({
+      kind: z.literal("succeeded"),
+      result: z.discriminatedUnion("kind", [
+        RiskDashboardReadSuccessV1Schema,
+        RiskDashboardTodoReadSuccessV1Schema,
+      ]),
+    }),
+    z.strictObject({ kind: z.literal("failed"), error: ModuleErrorV1Schema }),
+  ]);
+
+/** 仪表盘公共读端口：一次返回完整有限摘要与一页变化，或四个待办来源各自的状态与一页。 */
+export interface RiskDashboardReadPortV1 {
+  read(query: RiskDashboardReadQueryV1): Promise<RiskDashboardReadResultV1>;
 }

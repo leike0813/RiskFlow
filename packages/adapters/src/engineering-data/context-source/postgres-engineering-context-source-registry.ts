@@ -119,7 +119,7 @@ import {
   SourceSegmentSetRefV1Schema,
   SourceVersionRefV1Schema,
   SpatialScopeRefV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   type ApplicabilityCatalogItemV1,
   type AssessmentEntryContextOperationV1,
   type AssessmentEntryContextReadQueryV1,
@@ -780,7 +780,7 @@ const READ_BRANCH = {
  * 来自另一目录、另一修订或另一授权范围的游标一律判为越界，按既有安全错误失败闭合，
  * 不静默从 0 重新开始，也不借游标差异泄露目标是否存在。
  */
-const ENTRY_CONTEXT_READ_BRANCH = "engineering-data.context-read" as const;
+const ENTRY_CONTEXT_READ_BRANCH = "engineering-data.source-catalog" as const;
 
 const entryContextCursorBindingV1 = (input: {
   readonly operation: AssessmentEntryContextOperationV1;
@@ -1035,6 +1035,7 @@ const deploymentProjectSourceRefs = (
 
 const atomicCommand = (
   command: {
+    unit?: AtomicCommandV1["unit"];
     commandId: string;
     idempotencyKey: string;
     projectId: string;
@@ -1048,6 +1049,7 @@ const atomicCommand = (
   AtomicCommandV1Schema.parse({
     projectId: command.projectId,
     commandKind,
+    ...(command.unit ? { unit: command.unit } : {}),
     commandId: command.commandId,
     idempotencyKey: command.idempotencyKey,
     payload: JSON.parse(JSON.stringify(payload)) as Record<string, JsonValue>,
@@ -1625,8 +1627,9 @@ export class PostgresEngineeringContextSourceRegistry
   async readSourceOriginalRegistration(
     query: ResolveSourceVersionForReadQueryV1,
   ): Promise<{ registeredBy: string; registeredAt: string }> {
+    // 原件字节通路的工件读要求「读资料正文与原件」：复验分支必须与调用方签发分支一致。
     const result = await this.resolveSourceVersionForRead(query, {
-      verifyBranch: "engineering-data.source-original-read",
+      verifyBranch: "engineering-data.source-segments",
     });
     if (result.kind !== "succeeded") throw new Error("source original access denied");
     const sourceVersion = await this.#readSourceVersion(query.projectId, query.sourceVersionRef);
@@ -1644,7 +1647,7 @@ export class PostgresEngineeringContextSourceRegistry
     try {
       const decision = await this.#verifyRead(
         { ...valid, queryId: valid.commandId },
-        "engineering-data.context-read",
+        "engineering-data.source-catalog",
         [valid.spatialScopeRef],
         [],
       );
@@ -1951,7 +1954,7 @@ export class PostgresEngineeringContextSourceRegistry
     } catch (error) {
       return {
         kind: "failed",
-        error: this.#mapError(error, valid.queryId, "engineering-data.context-read", [
+        error: this.#mapError(error, valid.queryId, "engineering-data.source-catalog", [
           "read-project-business-facts",
         ]),
       };
@@ -2297,7 +2300,7 @@ export class PostgresEngineeringContextSourceRegistry
     if (branch === undefined) {
       return { kind: "failed", error: readAuthorizationDenied(valid.invocationId) };
     }
-    // C32：目录只读面的调用方持有 `engineering-data.read-result` 精确上下文，复验必须使用
+    // C32：统一取结果读面的调用方持有 `projection.result-read` 精确上下文，复验必须使用
     // 调用方真实 branch（C06 上下文按 branch+invocation 绑定）；默认保持既有调用方语义。
     const verifyBranch = options?.verifyBranch ?? READ_BRANCH[branch];
     try {
@@ -2976,7 +2979,7 @@ export class PostgresEngineeringContextSourceRegistry
     if (
       command.projectId !== command.authorization.projectId ||
       command.actorId !== command.authorization.actorId ||
-      !MODULE_BRANCH_ACTION_V1[branch].every((action) =>
+      !requiredActionsForBranchV1(branch).every((action) =>
         command.authorization.grantedActions.includes(action),
       )
     ) {
@@ -3019,13 +3022,13 @@ export class PostgresEngineeringContextSourceRegistry
     if (
       query.projectId !== query.authorization.projectId ||
       query.actorId !== query.authorization.actorId ||
-      !MODULE_BRANCH_ACTION_V1[branch].every((action) =>
+      !requiredActionsForBranchV1(branch).every((action) =>
         query.authorization.grantedActions.includes(action),
       )
     ) {
       throw preserveDomainError(
         moduleError("AUTHORIZATION_DENIED", query.queryId, {
-          requiredActions: [...MODULE_BRANCH_ACTION_V1[branch]],
+          requiredActions: [...requiredActionsForBranchV1(branch)],
         }),
       );
     }
@@ -3037,7 +3040,7 @@ export class PostgresEngineeringContextSourceRegistry
       if (authorized === undefined) {
         throw preserveDomainError(
           moduleError("AUTHORIZATION_DENIED", query.queryId, {
-            requiredActions: [...MODULE_BRANCH_ACTION_V1[branch]],
+            requiredActions: [...requiredActionsForBranchV1(branch)],
           }),
         );
       }
@@ -3056,7 +3059,7 @@ export class PostgresEngineeringContextSourceRegistry
     if (decision.context.actorId !== query.actorId) {
       throw preserveDomainError(
         moduleError("AUTHORIZATION_DENIED", query.queryId, {
-          requiredActions: [...MODULE_BRANCH_ACTION_V1[branch]],
+          requiredActions: [...requiredActionsForBranchV1(branch)],
         }),
       );
     }
@@ -4114,7 +4117,7 @@ export class PostgresEngineeringContextSourceRegistry
           kind: "failed",
           error: moduleError("AUTHORIZATION_DENIED", command.commandId, {
             requiredActions: [
-              ...MODULE_BRANCH_ACTION_V1["engineering-data.assessment-preparation"],
+              ...requiredActionsForBranchV1("engineering-data.assessment-preparation"),
             ],
           }),
         };
@@ -4506,7 +4509,7 @@ export class PostgresEngineeringContextSourceRegistry
     const denied = (): { readonly kind: "failed"; readonly error: ModuleErrorV1 } => ({
       kind: "failed",
       error: moduleError("AUTHORIZATION_DENIED", input.requestId, {
-        requiredActions: [...MODULE_BRANCH_ACTION_V1[input.branch]],
+        requiredActions: [...requiredActionsForBranchV1(input.branch)],
       }),
     });
     const current = async (
@@ -4516,7 +4519,7 @@ export class PostgresEngineeringContextSourceRegistry
       if (
         input.projectId !== input.authorization.projectId ||
         input.actorId !== input.authorization.actorId ||
-        !MODULE_BRANCH_ACTION_V1[input.branch].every((action) =>
+        !requiredActionsForBranchV1(input.branch).every((action) =>
           input.authorization.grantedActions.includes(action),
         )
       ) {
@@ -5035,7 +5038,7 @@ export class PostgresEngineeringContextSourceRegistry
         return {
           kind: "failed",
           error: moduleError("AUTHORIZATION_DENIED", input.requestId, {
-            requiredActions: [...MODULE_BRANCH_ACTION_V1["knowledge-modeling.assessment-basis"]],
+            requiredActions: [...requiredActionsForBranchV1("knowledge-modeling.assessment-basis")],
           }),
         };
       }
@@ -5064,7 +5067,7 @@ export class PostgresEngineeringContextSourceRegistry
           error,
           input.requestId,
           "knowledge.assessment-preparation-projection",
-          MODULE_BRANCH_ACTION_V1["knowledge-modeling.assessment-basis"],
+          requiredActionsForBranchV1("knowledge-modeling.assessment-basis"),
           true,
         ),
       };
@@ -5101,7 +5104,7 @@ export class PostgresEngineeringContextSourceRegistry
           : { requestedSourceVersionRefs: input.requestedSourceVersionRefs }),
       }),
     );
-    const requiredActions = MODULE_BRANCH_ACTION_V1[input.branch];
+    const requiredActions = requiredActionsForBranchV1(input.branch);
     if (
       context.projectId !== input.projectId ||
       context.actorId !== input.actorId ||

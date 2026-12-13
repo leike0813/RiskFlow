@@ -703,7 +703,7 @@ export interface AgentTaskStoreV1 {
     readonly taskRef: AgentTaskRefV1;
     readonly expectedTaskVersion?: number;
     readonly expectedPartialResultRef?: import("@riskflow/contracts/ports").ContentArtifactRefV1;
-    readonly expectedReviewTaskRef?: import("@riskflow/contracts/ports").ReviewTaskRefV1;
+    readonly expectedRuleFactRevisionRef?: import("@riskflow/contracts/ports").ContentArtifactRefV1;
     readonly evidenceRef: ContractReferenceV1;
     readonly now?: string;
   }): Promise<AgentTaskSnapshotV1>;
@@ -1266,7 +1266,7 @@ export class AgentTaskRuntime implements AgentTaskPortV1 {
         ...(review
           ? {
               expectedTaskVersion: review.expectedTaskVersion,
-              expectedReviewTaskRef: review.reviewTaskRef,
+              expectedRuleFactRevisionRef: review.revisionRef,
             }
           : {}),
         now: this.#now(),

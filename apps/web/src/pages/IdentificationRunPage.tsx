@@ -22,7 +22,6 @@ import {
   identificationTabs,
   MERGE_GROUP_STATUS_LABEL,
   MERGE_GROUP_STATUS_TONE,
-  REVIEW_TYPE_LABEL,
   RunStatusTag,
   STAGE_LABEL,
   TERMINAL_RUN_STATUSES,
@@ -53,7 +52,7 @@ const waitingDescription = (waitingRef: WaitingRefView): string => {
   switch (waitingRef.kind) {
     case "knowledge-preparation":
       return "该识别任务暂停，等待知识准备";
-    case "review":
+    case "approval":
       return "该识别任务暂停，等待人工复核";
     case "agent-task": {
       const taskType =
@@ -283,13 +282,13 @@ export default function IdentificationRunPage() {
                           .join("、")}
                       </p>
                     )}
-                    {detail.waitingRef.kind === "review" && detail.waitingRef.ref && (
+                    {detail.waitingRef.kind === "approval" && detail.waitingRef.ref && (
                       <Link
                         to={projectPath(
                           `/review-audit/tasks/${encodeURIComponent(detail.waitingRef.ref.reference.entityId)}?version=${encodeURIComponent(detail.waitingRef.ref.reference.versionId)}`,
                         )}
                       >
-                        打开复核
+                        查看审批
                       </Link>
                     )}
                     <TechnicalDetails
@@ -426,10 +425,11 @@ export default function IdentificationRunPage() {
 
                 <Card
                   simpleDisclosure
-                  disclosureRequired={detail.waitingRef?.kind === "review"}
+                  disclosureRequired={detail.waitingRef?.kind === "approval"}
                   title="相关任务"
                 >
-                  {detail.agentTaskRefs.length === 0 && detail.reviewTaskRefs.length === 0 ? (
+                  {detail.agentTaskRefs.length === 0 &&
+                  detail.approvalSubmissionRefs.length === 0 ? (
                     <div className="idrun-dim">该识别任务未登记相关任务</div>
                   ) : (
                     <div className="idrun-refs">
@@ -441,28 +441,26 @@ export default function IdentificationRunPage() {
                           </span>
                         </div>
                       ))}
-                      {detail.reviewTaskRefs.map((ref) => (
-                        <div key={ref.reviewTaskRef.reference.entityId} className="idrun-ref-row">
+                      {detail.approvalSubmissionRefs.map((ref) => (
+                        <div key={ref.reference.entityId} className="idrun-ref-row">
                           <StatusTag tone="review">复核</StatusTag>
-                          <span>{REVIEW_TYPE_LABEL[ref.reviewType] ?? "复核类型未登记"}</span>
+                          <span>识别验收</span>
                           <Link
                             to={projectPath(
                               `/review-audit/tasks/${encodeURIComponent(
-                                ref.reviewTaskRef.reference.entityId,
-                              )}?version=${encodeURIComponent(
-                                ref.reviewTaskRef.reference.versionId,
-                              )}`,
+                                ref.reference.entityId,
+                              )}?version=${encodeURIComponent(ref.reference.versionId)}`,
                             )}
                           >
-                            查看复核任务
+                            查看审批提交
                           </Link>
                         </div>
                       ))}
                     </div>
                   )}
-                  {detail.reviewTaskRefs.length > 0 && (
+                  {detail.approvalSubmissionRefs.length > 0 && (
                     <div className="idrun-ref-more">
-                      <Link to={projectPath("/review-audit")}>前往复核队列</Link>
+                      <Link to={projectPath("/review-audit")}>前往决定队列</Link>
                     </div>
                   )}
                   <TechnicalDetails
@@ -471,9 +469,9 @@ export default function IdentificationRunPage() {
                         label: `智能助手任务 ${index + 1}`,
                         value: `${ref.agentTaskRef.reference.entityId}@${ref.agentTaskRef.reference.versionId} · ${ref.taskType} · ${ref.triggerMode}`,
                       })),
-                      ...detail.reviewTaskRefs.map((ref, index) => ({
-                        label: `复核任务 ${index + 1}`,
-                        value: `${ref.reviewTaskRef.reference.entityId}@${ref.reviewTaskRef.reference.versionId} · ${ref.reviewType}`,
+                      ...detail.approvalSubmissionRefs.map((ref, index) => ({
+                        label: `审批提交 ${index + 1}`,
+                        value: `${ref.reference.entityId}@${ref.reference.versionId} · ${ref.approvalPoint}`,
                       })),
                     ]}
                   />

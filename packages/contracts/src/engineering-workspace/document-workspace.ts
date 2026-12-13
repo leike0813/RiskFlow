@@ -4,19 +4,17 @@ import {
   IsoDateTimeSchema,
   MaterialParseResultRefV1Schema,
   MaterialOriginalRefV1Schema,
-  VersionReferenceSchema,
 } from "../common/index.js";
 import {
   SourceVersionRefV1Schema,
   ContentArtifactRefV1Schema,
   SourceIngestionWorkspaceRefV1Schema,
   KnowledgeReleaseRefV1Schema,
+  SourceOriginalInfoV1Schema,
 } from "../ports/index.js";
 import { SourceWorkspaceMetadataV1Schema } from "./source-metadata.js";
 import {
   MaterialMetadataInputV1Schema,
-  MaterialPlacementActionV1Schema,
-  MaterialParseCorrectionActionV1Schema,
   MaterialItemV1Schema,
   MaterialOriginalV1Schema,
   MaterialMetadataRevisionV1Schema,
@@ -100,9 +98,11 @@ const stageImportFile = z.strictObject({
     .min(4)
     .max(4 * Math.ceil(SOURCE_FILE_MAX_BYTES_V1 / 3)),
 });
+/**
+ * 工程资料导入入口（MAT-R11）：只承载工程资料对象；材料的适用放置与解析纠错已归位到
+ * `ProjectMaterialMaintenanceCommandV1Schema`，同一入口不再产生第二类对象。
+ */
 export const SourceImportCommandPayloadV1Schema = z.discriminatedUnion("kind", [
-  MaterialPlacementActionV1Schema,
-  MaterialParseCorrectionActionV1Schema,
   z.strictObject({
     kind: z.literal("create-batch"),
     batchId: IdentifierSchema,
@@ -159,13 +159,6 @@ export const SourceImportResultV1Schema = z.strictObject({
       nextCursor: text.optional(),
     }),
     z.strictObject({ kind: z.literal("revision"), sourceVersionRef: SourceVersionRefV1Schema }),
-    z.strictObject({
-      kind: z.literal("material-revision"),
-      resultRef: z.strictObject({
-        kind: z.enum(["material-placement", "material-parse-correction"]),
-        reference: VersionReferenceSchema,
-      }),
-    }),
   ]),
 });
 export type SourceImportResultV1 = z.infer<typeof SourceImportResultV1Schema>;
@@ -399,6 +392,8 @@ export const SourceDocumentResultV1Schema = z.strictObject({
     z.strictObject({
       kind: z.literal("metadata"),
       item: SourceDocumentLibraryItemV1Schema,
+      /** 原件元数据：原件读面退场后由本 kind 承载，字节仍走受权二进制通路。 */
+      original: SourceOriginalInfoV1Schema,
       material: z
         .strictObject({
           item: MaterialItemV1Schema,

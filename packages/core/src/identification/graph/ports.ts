@@ -286,13 +286,7 @@ export type IdentificationGraphResumeCauseV1 =
         readonly reference: { readonly entityId: string; readonly versionId: string };
       };
     }
-  | {
-      readonly kind: "review-resolved";
-      readonly reviewDecisionRef: {
-        readonly kind: "review-decision";
-        readonly reference: { readonly entityId: string; readonly versionId: string };
-      };
-    }
+  | Extract<ResumeCauseV1, { kind: "review-resolved" }>
   | { readonly kind: "transient-recovered" };
 
 export interface IdentificationGraphCancelCommandV1 {

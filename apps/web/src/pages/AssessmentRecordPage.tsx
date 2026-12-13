@@ -355,7 +355,8 @@ export default function AssessmentRecordPage() {
                                           : "原始候选：证据不足"}
                                     </p>
                                     <small>
-                                      {indicator.judgment.reviewDecisionRef === undefined
+                                      {indicator.judgment.reviewDecisionRef === undefined &&
+                                      indicator.judgment.approvalDecisionRef === undefined
                                         ? "已自动接受"
                                         : "经人工复核接受"}{" "}
                                       · 最终 {indicator.baseScore} 分

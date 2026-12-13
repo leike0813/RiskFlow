@@ -2,6 +2,12 @@ import { isDeepStrictEqual } from "node:util";
 
 import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 
+import {
+  approvalSubmissionRouteV1,
+  submitApprovalCommandV1,
+  type ApprovalCommandPortV1,
+} from "../review-audit/approval-commands.js";
+
 import { sql, type Kysely, type Selectable, type Transaction } from "kysely";
 
 import {
@@ -54,11 +60,9 @@ import {
 import {
   KnowledgeRetrievalQueryV1Schema,
   KnowledgeQueryResultRefV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   RecommendationCommandV1Schema,
   ResponseRecommendationRefV1Schema,
-  ReviewRequestV1Schema,
-  ReviewTaskRefV1Schema,
   RiskInputVersionRefV1Schema,
   SpatialScopeRefV1Schema,
   searchSummaryV1,
@@ -69,17 +73,15 @@ import {
   type ReviewTodoItemV1,
   type ReviewTodoSourceV1,
   type ContentArtifactRefV1,
-  type ReviewRequestResultV1,
   type KnowledgeQueryResultRefV1,
   type KnowledgeRetrievalQueryV1,
   type KnowledgeRetrievalResultV1,
-  ModuleErrorV1Schema,
   type ModuleErrorV1,
   type ModuleBranchV1,
   type ContractReferenceV1,
   type RecommendationCandidateRefV1,
+  type RecommendationCommandV1,
   type RecommendationResultV1,
-  type ReviewTaskRefV1,
   type RiskInputVersionRefV1,
   type WorkflowRunRefV1,
 } from "@riskflow/contracts/ports";
@@ -128,6 +130,7 @@ import {
   RecommendationValidationEvidenceV1Schema,
   type RecommendationRiskAcceptanceBasisV1,
 } from "@riskflow/core/recommendation";
+import type { ResponseRecommendationForCandidateReaderV1 } from "@riskflow/core/human-decision-feedback";
 import type { WarningResponseTaskRefV1 } from "@riskflow/contracts/ports";
 
 /** 解析结果有界：实体标识的登记版本数由公共上限约束。 */
@@ -511,24 +514,6 @@ const unresolvedRiskAcceptanceItems = (
 /** C08 只读窄接缝：C27 按精确任务引用读取冻结信封与终态结果，不写 C08 事实。 */
 export interface RecommendationAgentTaskReaderV1 {
   getTask(taskRef: unknown): Promise<AgentTaskSnapshotV1 | undefined>;
-}
-
-/** C07 复核授权提供者：C27 派生精确调用身份，provider 只解析受信来源与 C06 授权。 */
-export interface RecommendationReviewAuthorizationProviderV1 {
-  authorize(input: {
-    readonly task: "request-review";
-    readonly projectId: string;
-    readonly actorId: string;
-    readonly invocationId: string;
-    readonly requestedAt: string;
-    readonly branch: "review-audit.request-review";
-    readonly candidateRef: RecommendationCandidateRefV1;
-  }): Promise<AuthorizationContextV2>;
-}
-
-/** C07 只读复核请求接缝：C27 只消费其原子端口结果，不建第二套复核表。 */
-export interface RecommendationReviewAuditPortV1 {
-  requestReview(request: unknown): Promise<ReviewRequestResultV1>;
 }
 
 /**
@@ -1346,14 +1331,14 @@ export interface PostgresRecommendationAdapterOptionsV1 {
   readonly policies: RecommendationPolicyProviderV1;
   readonly agentTasks: RecommendationAgentTaskReaderV1 &
     Partial<Pick<PostgresAgentTaskAdapter, "readTodoAssociation">>;
-  readonly reviewAudit?: RecommendationReviewAuditPortV1;
-  readonly reviewAuthorization?: RecommendationReviewAuthorizationProviderV1;
   readonly taskAuthorization?: RecommendationTaskAuthorizationProviderV1;
   /**
    * C41 决定窄读：待办来源必须按「尚无人工决定」判定未决，决定事实只由拥有方回答。
    * 本模块不直查 C41 私表，也不把读不到的决定当未决。
    */
   readonly routeDecisions: Pick<WarningResponseRouteDecisionReaderV1, "readRouteDecision">;
+  /** 审批写端口（design D-09）：提出处置建议即登记一条提交即冻结候选版本的审批提交。 */
+  readonly approval?: ApprovalCommandPortV1;
   readonly now?: () => Date;
 }
 
@@ -1403,7 +1388,8 @@ export class PostgresRecommendationAdapter
   implements
     RecommendationServiceV1,
     ResponseRecommendationTaskPortV1,
-    WarningResponseRecommendationReaderV1
+    WarningResponseRecommendationReaderV1,
+    ResponseRecommendationForCandidateReaderV1
 {
   readonly #db: Kysely<RecommendationDatabase>;
   readonly #transactionUnit: TransactionUnitV1;
@@ -1412,10 +1398,9 @@ export class PostgresRecommendationAdapter
   readonly #reader: RecommendationContextReaderV1;
   readonly #policies: RecommendationPolicyProviderV1;
   readonly #agentTasks: PostgresRecommendationAdapterOptionsV1["agentTasks"];
-  readonly #reviewAudit: RecommendationReviewAuditPortV1 | undefined;
-  readonly #reviewAuthorization: RecommendationReviewAuthorizationProviderV1 | undefined;
   readonly #taskAuthorization: RecommendationTaskAuthorizationProviderV1 | undefined;
   readonly #routeDecisions: Pick<WarningResponseRouteDecisionReaderV1, "readRouteDecision">;
+  readonly #approval: PostgresRecommendationAdapterOptionsV1["approval"];
   readonly #now: () => Date;
 
   constructor(options: PostgresRecommendationAdapterOptionsV1) {
@@ -1426,10 +1411,9 @@ export class PostgresRecommendationAdapter
     this.#reader = options.reader;
     this.#policies = options.policies;
     this.#agentTasks = options.agentTasks;
-    this.#reviewAudit = options.reviewAudit;
-    this.#reviewAuthorization = options.reviewAuthorization;
     this.#taskAuthorization = options.taskAuthorization;
     this.#routeDecisions = options.routeDecisions;
+    this.#approval = options.approval;
     this.#now = options.now ?? (() => new Date());
   }
 
@@ -1459,7 +1443,7 @@ export class PostgresRecommendationAdapter
     },
     branch: ModuleBranchV1,
   ): Promise<AuthorizationContextV2> {
-    const requiredActions = MODULE_BRANCH_ACTION_V1[branch];
+    const requiredActions = requiredActionsForBranchV1(branch);
     if (
       command.projectId !== command.authorization.projectId ||
       command.actorId !== command.authorization.actorId ||
@@ -1761,6 +1745,137 @@ export class PostgresRecommendationAdapter
       return {
         kind: "failed",
         error: this.#toModuleError(error, valid.queryId, "start-identification"),
+      };
+    }
+  }
+
+  // ---------------------------------------------------------- submitRecommendation
+
+  async readFormalRecommendationForCandidate(
+    input: Parameters<
+      ResponseRecommendationForCandidateReaderV1["readFormalRecommendationForCandidate"]
+    >[0],
+  ): Promise<
+    Awaited<
+      ReturnType<ResponseRecommendationForCandidateReaderV1["readFormalRecommendationForCandidate"]>
+    >
+  > {
+    try {
+      if (
+        input.projectId !== input.authorization.projectId ||
+        input.actorId !== input.authorization.actorId ||
+        !grantsBranchActions(input.authorization.grantedActions, input.branch)
+      ) {
+        return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
+      }
+      const verified = await this.#access.verify({
+        authorizationContextRef: input.authorization.authorizationContextRef,
+        invocationId: input.invocationId,
+        projectId: input.projectId,
+        branch: input.branch,
+        requestedSpatialScopeRefs: [...input.authorization.spatialScopeRefs],
+        requestedSourceVersionRefs: [],
+        requestedAt: input.requestedAt,
+      });
+      const scopeIds = verified.context.spatialScopeRefs.map((scope) => scope.reference.entityId);
+      if (verified.redacted || scopeIds.length === 0) {
+        return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
+      }
+      const rows = await this.#db
+        .selectFrom("business.response_recommendations")
+        .select(["recommendation_id", "version_id"])
+        .where("project_id", "=", input.projectId)
+        .where("candidate_id", "=", input.recommendationCandidateRef.reference.entityId)
+        .where("candidate_version_id", "=", input.recommendationCandidateRef.reference.versionId)
+        .where("spatial_scope_entity_id", "in", scopeIds)
+        .limit(2)
+        .execute();
+      if (rows.length === 0) return { kind: "absent" };
+      if (rows.length !== 1) return { kind: "ambiguous" };
+      const row = rows[0]!;
+      return {
+        kind: "succeeded",
+        responseRecommendationRef: ResponseRecommendationRefV1Schema.parse({
+          kind: "response-recommendation",
+          reference: { entityId: row.recommendation_id, versionId: row.version_id },
+        }),
+      };
+    } catch (error: unknown) {
+      if (error instanceof AccessServiceError) {
+        return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
+      }
+      return { kind: "failed", error: { code: "TRANSIENT_FAILURE" } };
+    }
+  }
+
+  /**
+   * 提出处置建议（design D-09）：提交即把候选的精确对象版本冻结为处置采纳审批点的提交目标；
+   * 建议正文、采纳结论与运行身份都不由客户端提交，候选必须在当前授权空间内。
+   */
+  async submitRecommendation(command: RecommendationCommandV1): Promise<RecommendationResultV1> {
+    const parsed = RecommendationCommandV1Schema.safeParse(command);
+    const route = parsed.success ? approvalSubmissionRouteV1(parsed.data.kind) : undefined;
+    const port = this.#approval;
+    if (
+      !parsed.success ||
+      parsed.data.kind !== "submit-recommendation" ||
+      route === undefined ||
+      port === undefined
+    )
+      return {
+        kind: "failed",
+        error: this.#terminalError("unknown", "warning-response.submit-recommendation"),
+      };
+    const valid = parsed.data;
+    try {
+      const verified = await this.#verify(valid, route.branch);
+      const candidateRef = valid.payload.recommendationCandidateRef;
+      const candidateRow = await this.#readCandidateRow(
+        valid.projectId,
+        candidateRef,
+        verified.spatialScopeRefs.map((scope) => scope.reference.entityId),
+      );
+      if (candidateRow === undefined)
+        failRecommendation(
+          "recommendation-authorization-required",
+          candidateRef,
+          "AUTHORIZATION_DENIED",
+        );
+      const validation = await this.#db
+        .selectFrom("business.recommendation_validations")
+        .select([
+          "trigger_consistency_passed",
+          "standards_compliance_passed",
+          "site_feasibility_passed",
+        ])
+        .where("project_id", "=", valid.projectId)
+        .where("candidate_id", "=", candidateRef.reference.entityId)
+        .where("candidate_version_id", "=", candidateRef.reference.versionId)
+        .executeTakeFirst();
+      if (
+        validation === undefined ||
+        !validation.trigger_consistency_passed ||
+        !validation.standards_compliance_passed ||
+        !validation.site_feasibility_passed
+      ) {
+        failRecommendation("recommendation-validation-rejected", candidateRef);
+      }
+      const outcome = await submitApprovalCommandV1(port, {
+        command: valid,
+        approvalPoint: "response-adoption",
+        targetRef: candidateRef,
+        reason: valid.payload.reason,
+      });
+      return outcome.kind === "failed"
+        ? { kind: "failed", error: outcome.error }
+        : {
+            kind: "succeeded",
+            result: { kind: "submitted", approvalSubmissionRef: outcome.approvalSubmissionRef },
+          };
+    } catch (error: unknown) {
+      return {
+        kind: "failed",
+        error: this.#toModuleError(error, valid.commandId, "propose-response-recommendation"),
       };
     }
   }
@@ -2077,7 +2192,6 @@ export class PostgresRecommendationAdapter
         ],
         value: evidence,
       });
-      const evidenceDigest = sha256CanonicalJson(evidence);
       const passed = recommendationValidationPassed(outcome.results);
       const recordTarget = passed
         ? ({
@@ -2087,18 +2201,7 @@ export class PostgresRecommendationAdapter
               versionId: "1",
             },
           } as const)
-        : await this.#requestReview({
-            commandId: valid.commandId,
-            issuedAt: valid.issuedAt,
-            projectId: valid.projectId,
-            actorId: verified.actorId,
-            authorization: valid.authorization,
-            candidateRef,
-            candidate,
-            candidateSet,
-            validationId,
-            evidenceDigest,
-          });
+        : undefined;
       const receipt = await this.#executeWithRetry(
         this.#atomicCommand(valid, "warning-response.validate-and-record", valid.payload),
         async (transactionContext): Promise<AtomicCommitV1> =>
@@ -2117,7 +2220,7 @@ export class PostgresRecommendationAdapter
             recordTarget,
           }),
       );
-      if (receipt.resultRef.kind === "response-recommendation") {
+      if (passed && receipt.resultRef.kind === "response-recommendation") {
         return {
           kind: "succeeded",
           result: {
@@ -2128,7 +2231,7 @@ export class PostgresRecommendationAdapter
       }
       return {
         kind: "succeeded",
-        result: { kind: "waiting-review", reviewTaskRef: receipt.resultRef as ReviewTaskRefV1 },
+        result: { kind: "candidate", recommendationCandidateRef: candidateRef },
       };
     } catch (error: unknown) {
       return {
@@ -2159,13 +2262,13 @@ export class PostgresRecommendationAdapter
             readonly kind: "response-recommendation";
             readonly reference: { readonly entityId: string; readonly versionId: string };
           }
-        | ReviewTaskRefV1;
+        | undefined;
     },
   ): Promise<AtomicCommitV1> {
     const { valid, verified, candidateRef, candidateRow, candidate, candidateSet, outcome } = input;
     const transaction = asTransaction(transactionContext);
     if (
-      input.recordTarget.kind === "response-recommendation" &&
+      input.recordTarget?.kind === "response-recommendation" &&
       candidateSet.warnings.some((warning) => warning.projectRuleBasis?.kind === "governed")
     ) {
       await this.#verify(valid, "warning-response.validate-and-record");
@@ -2186,8 +2289,6 @@ export class PostgresRecommendationAdapter
     }
     const recordedAt = this.#nowIso();
     const auditEntryId = `audit-${valid.commandId}:recommendation-validation`;
-    const reviewTaskRef =
-      input.recordTarget.kind === "review-task" ? input.recordTarget : undefined;
     await transaction
       .insertInto("business.recommendation_validations")
       .values({
@@ -2209,9 +2310,9 @@ export class PostgresRecommendationAdapter
         evidence_artifact_id: input.evidenceArtifactRef.reference.entityId,
         evidence_artifact_version_id: input.evidenceArtifactRef.reference.versionId,
         evidence_digest: sha256CanonicalJson(input.evidence),
-        review_task_id: reviewTaskRef?.reference.entityId ?? null,
-        review_task_version_id: reviewTaskRef?.reference.versionId ?? null,
-        review_task_status: reviewTaskRef === undefined ? null : "pending",
+        review_task_id: null,
+        review_task_version_id: null,
+        review_task_status: null,
         command_id: valid.commandId,
         idempotency_key: valid.idempotencyKey,
         actor_ref: verified.actorId,
@@ -2222,7 +2323,7 @@ export class PostgresRecommendationAdapter
       } as never)
       .onConflict((conflict) => conflict.doNothing())
       .execute();
-    if (input.recordTarget.kind === "response-recommendation") {
+    if (input.recordTarget?.kind === "response-recommendation") {
       const record = buildResponseRecommendationRecord({
         recommendationRef: input.recordTarget,
         primaryWarningRecordRef: candidate.primaryWarningRecordRef,
@@ -2283,7 +2384,7 @@ export class PostgresRecommendationAdapter
         .execute();
     }
     return {
-      resultRef: input.recordTarget,
+      resultRef: input.recordTarget ?? candidateRef,
       audit: {
         auditEntryId,
         projectId: valid.projectId,
@@ -2299,107 +2400,6 @@ export class PostgresRecommendationAdapter
       },
       events: [],
     };
-  }
-
-  /**
-   * 三项失败时先使 C04 快照耐久，再以稳定幂等键请求 C07 独立原子复核；
-   * 没有任何合法等待运行或复核端口时失败闭合，不伪造 review ref。
-   */
-  async #requestReview(input: {
-    readonly commandId: string;
-    readonly issuedAt: string;
-    readonly projectId: string;
-    readonly actorId: string;
-    readonly authorization: AuthorizationContextV2;
-    readonly candidateRef: RecommendationCandidateRefV1;
-    readonly candidate: RecommendationCandidateV1;
-    readonly candidateSet: MeasureCandidateSetV1;
-    readonly validationId: string;
-    readonly evidenceDigest: string;
-  }): Promise<ReviewTaskRefV1> {
-    const audit = this.#reviewAudit;
-    const provider = this.#reviewAuthorization;
-    if (audit === undefined || provider === undefined) {
-      failRecommendation("recommendation-validation-rejected", input.candidateRef);
-    }
-    const invocationId = `${input.commandId}:review`;
-    const context = await provider.authorize({
-      task: "request-review",
-      projectId: input.projectId,
-      actorId: input.actorId,
-      invocationId,
-      requestedAt: input.issuedAt,
-      branch: "review-audit.request-review",
-      candidateRef: input.candidateRef,
-    });
-    const decision = await this.#access
-      .verify({
-        authorizationContextRef: context.authorizationContextRef,
-        invocationId,
-        projectId: input.projectId,
-        branch: "review-audit.request-review",
-        requestedSpatialScopeRefs: [],
-        requestedSourceVersionRefs: [],
-        requestedAt: input.issuedAt,
-      })
-      .catch((error: unknown) => {
-        if (error instanceof AccessServiceError) return undefined;
-        throw error;
-      });
-    const verified = decision?.context;
-    if (
-      verified === undefined ||
-      verified.projectId !== input.projectId ||
-      verified.actorId !== context.actorId ||
-      !grantsBranchActions(verified.grantedActions, "review-audit.request-review")
-    ) {
-      return this.#failAuthorization("review-audit.request-review");
-    }
-    const request = ReviewRequestV1Schema.parse({
-      kind: "request-review",
-      commandId: invocationId,
-      idempotencyKey: invocationId,
-      projectId: input.projectId,
-      actorId: verified.actorId,
-      issuedAt: input.issuedAt,
-      authorization: verified,
-      payload: {
-        reviewType: "response-candidate",
-        targetRef: input.candidateRef,
-        validationSnapshotRef: {
-          kind: "validation-snapshot",
-          reference: { entityId: input.validationId, versionId: "1" },
-        },
-        evidenceSnapshotRef: {
-          kind: "evidence-snapshot",
-          reference: { entityId: input.validationId, versionId: input.evidenceDigest },
-        },
-        waitingRunRef: input.candidate.parentRunRef,
-        reviewPolicyRef: input.candidateSet.reviewPolicyRef,
-      },
-    });
-    const result = await audit.requestReview(request);
-    if (result.kind === "succeeded") {
-      return ReviewTaskRefV1Schema.parse(result.result.reviewTaskRef);
-    }
-    if (result.kind === "failed") {
-      const failure = recommendationFailureFrom(result.error);
-      if (failure !== undefined) throw result.error;
-      const parsedError = ModuleErrorV1Schema.safeParse(result.error);
-      const code = parsedError.success ? parsedError.data.code : undefined;
-      failRecommendation(
-        "review-request-failed",
-        input.candidateRef,
-        code === "AUTHORIZATION_DENIED" ||
-          code === "STALE_VERSION" ||
-          code === "TRANSIENT_FAILURE" ||
-          code === "UNSUPPORTED_CONTRACT" ||
-          code === "IDEMPOTENCY_CONFLICT"
-          ? code
-          : "TERMINAL_FAILURE",
-      );
-    }
-    failRecommendation("review-request-failed", input.candidateRef, "BUSINESS_BLOCKED");
   }
 
   // ------------------------------------------------------------------ C08 任务定义接缝
@@ -2873,6 +2873,7 @@ export class PostgresRecommendationAdapter
       readonly actorId: string;
       readonly issuedAt: string;
       readonly authorization: AuthorizationContextV2;
+      readonly unit?: AtomicCommandV1["unit"];
     },
     commandKind: string,
     payload: object,
@@ -2886,6 +2887,7 @@ export class PostgresRecommendationAdapter
       actorRef: command.actorId,
       authorizationContextRef: command.authorization.authorizationContextRef,
       issuedAt: command.issuedAt,
+      ...(command.unit === undefined ? {} : { unit: command.unit }),
     };
   }
 
@@ -2957,6 +2959,10 @@ export class PostgresRecommendationAdapter
         responseRecommendationRef: {
           kind: "response-recommendation",
           reference: { entityId: row.recommendation_id, versionId: row.version_id },
+        },
+        recommendationCandidateRef: {
+          kind: "recommendation-candidate",
+          reference: { entityId: row.candidate_id, versionId: row.candidate_version_id },
         },
         recommendation: record.data,
         taskRef: {
@@ -3516,7 +3522,7 @@ export class PostgresRecommendationAdapter
     },
     branch: ModuleBranchV1,
   ): Promise<AuthorizationContextV2 | undefined> {
-    const requiredActions = MODULE_BRANCH_ACTION_V1[branch];
+    const requiredActions = requiredActionsForBranchV1(branch);
     if (
       input.projectId !== input.authorization.projectId ||
       input.actorId !== input.authorization.actorId ||

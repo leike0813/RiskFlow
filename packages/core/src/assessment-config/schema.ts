@@ -11,7 +11,7 @@ import {
   KnowledgeQueryResultRefV1Schema,
   KnowledgeReleaseRefV1Schema,
   KnowledgeRevisionRefV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   ModuleErrorV1Schema,
   ProjectRevisionRefV1Schema,
   type KnowledgeDefinitionTypeV1,
@@ -847,7 +847,7 @@ export type AssessmentConfigurationReleaseSetV1 = z.infer<
   typeof AssessmentConfigurationReleaseSetV1Schema
 >;
 
-const requiredResolutionActions = MODULE_BRANCH_ACTION_V1["knowledge-modeling.assessment-basis"];
+const requiredResolutionActions = requiredActionsForBranchV1("knowledge-modeling.assessment-basis");
 
 export const ResolveAssessmentConfigurationSetV1Schema = z
   .strictObject({

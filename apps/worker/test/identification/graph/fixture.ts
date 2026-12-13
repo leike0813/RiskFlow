@@ -18,7 +18,7 @@ import type { VersionReference } from "@riskflow/contracts/common";
 import {
   IdentificationFinalizationCommandV1Schema,
   ModuleErrorV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   type AgentTaskRefV1,
   type IdentificationAnalysisCommandV1,
   type IdentificationFinalizationCommandV1,
@@ -26,8 +26,8 @@ import {
   type DomainEventRefV1,
   type IdentificationCandidateSetRefV1,
   type IdentificationZeroResultRefV1,
-  type ReviewDecisionRefV1,
-  type ReviewTaskRefV1,
+  type ApprovalDecisionRefV1,
+  type ApprovalSubmissionRefV1,
   type StandardizedRiskRecordRefV1,
   type ValidatedCandidateSetRefV1,
   type WorkflowRunRefV1,
@@ -436,12 +436,13 @@ export interface IdentificationGraphWorldV1 {
   /** 人工组决定（group entityId → 已成立决定）；缺省表示本轮待定。 */
   reviewDecisions: Map<
     string,
-    { readonly kind: IdentificationGroupDecisionKindV1; readonly ref: ReviewDecisionRefV1 }
+    { readonly kind: IdentificationGroupDecisionKindV1; readonly ref: ApprovalDecisionRefV1 }
   >;
   /** I7/I8/I9 读取的验收路线集。 */
   routes: readonly AcceptanceRouteV1[];
   routeReadFailureAfter?: number;
   beforeAcceptGroups?: () => void;
+  reroutedRoutes?: readonly AcceptanceRouteV1[];
   /** `accept-groups` 侧已入库的分组（替身模拟 C22 的幂等重放，不重复产生记录）。 */
   readonly acceptedGroups: Set<string>;
   /** 每个分组本轮新入库的标准化风险记录与事件（`accept-groups` 的闭合结果）。 */
@@ -968,6 +969,13 @@ const createPortDoubles = (input: {
       IdentificationFinalizationCommandV1Schema.parse(command);
       world.calls.finalize.push(command);
       if (command.kind === "merge-run-candidates") {
+        if (command.payload.reroute && world.reroutedRoutes) {
+          world.routes = world.reroutedRoutes;
+          return {
+            kind: "succeeded",
+            result: { kind: "merge", mergePlanRef: mergePlanRefFor("revised") },
+          };
+        }
         return {
           kind: "succeeded",
           result: {
@@ -984,8 +992,8 @@ const createPortDoubles = (input: {
             acceptanceRouteSetRef: acceptanceRouteSetRefFor(
               command.payload.mergePlanRef.reference.entityId,
             ),
-            reviewTaskRefs: world.routes.flatMap((route) =>
-              route.routeKind === "review" ? [route.reviewTaskRef] : [],
+            approvalSubmissionRefs: world.routes.flatMap((route) =>
+              route.routeKind === "review" ? [route.approvalSubmissionRef] : [],
             ),
           },
         };
@@ -1212,7 +1220,7 @@ const createPortDoubles = (input: {
         return {
           kind: "decided",
           decisionKind: decision.kind,
-          reviewDecisionRef: decision.ref,
+          approvalDecisionRef: decision.ref,
           decidedAt: TIMESTAMP,
         };
       },
@@ -1295,7 +1303,7 @@ export const acceptanceSuffixFor = (
 
 export const reviewDecisionRefFor = (groupId: string) =>
   refOf(
-    "review-decision",
+    "approval-decision",
     `review-decision:${PROJECT_ID}:${groupId}`,
     digest(`review-decision:${groupId}`),
   );
@@ -1379,16 +1387,15 @@ export const reviewRouteFor = (
     groupVersionId: groupRef.reference.versionId,
     groupRef,
     compositeConfidence: compositeConfidence(0.4, "block"),
-    reviewTaskRef: {
-      kind: "review-task",
+    approvalSubmissionRef: {
+      kind: "approval-submission",
       reference: versionRef(
         `identification-group-review:${PROJECT_ID}:${groupRef.reference.versionId}`,
         REVIEW_POLICY_REF.versionId,
       ),
-      reviewType: "identification-group",
+      approvalPoint: "identification-acceptance",
       targetRef: { kind: "identification-group", reference: groupRef.reference },
-      waitingRunRef: runRef,
-    } satisfies ReviewTaskRefV1,
+    } satisfies ApprovalSubmissionRefV1,
     waitingRunRef: runRef,
     validationSnapshotRef: refOf(
       "validation-snapshot",
@@ -1557,7 +1564,7 @@ export const startIdentificationGraphHarness = async (
       ...(options.ruleFacts ? { ruleFacts: options.ruleFacts } : {}),
       authorizeDownstream: async ({ branch }) => ({
         ...authorizationContext(),
-        grantedActions: [...MODULE_BRANCH_ACTION_V1[branch]],
+        grantedActions: [...requiredActionsForBranchV1(branch)],
       }),
       transactionUnit: {
         execute: async (command, handler, transactionOptions) => {

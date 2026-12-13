@@ -8,12 +8,10 @@ import {
 } from "@riskflow/core/assessment-config";
 import {
   KnowledgeGovernanceCommandV1Schema,
-  ReviewDecisionCommandV1Schema,
   type AuthorizationContextV2,
   type ContentArtifactRefV1,
   type KnowledgeGovernanceCommandV1,
   type KnowledgeReleaseRefV1,
-  type ReviewTaskRefV1,
 } from "@riskflow/contracts/ports";
 import { createPostgresRuntime } from "../../src/postgres/pool.js";
 import * as assessmentConfigurationMigration from "../../src/postgres/migrations/knowledge-modeling/deliver-assessment-configuration-and-measure-governance/000012_assessment_configuration.js";
@@ -24,10 +22,7 @@ import {
   makeAssessmentConfigurationFixtureSet,
   type AssessmentConfigurationFixtureSetV1,
 } from "../../../core/test/assessment-config/fixture.js";
-import {
-  governanceAuthorizationFor,
-  reviewAuthorizationFor,
-} from "../knowledge-governance/fixture.js";
+import { governanceAuthorizationFor } from "../knowledge-governance/fixture.js";
 import {
   ASSESSMENT_CONFIGURATION_TEST_TIMESTAMP,
   contextFor,
@@ -58,10 +53,6 @@ interface PublishedConfigurationV1 {
     { kind: "publish-approved-release" }
   >["payload"]["revisionRef"];
   readonly releaseRef: KnowledgeReleaseRefV1;
-  readonly reviewDecisionRef: Extract<
-    KnowledgeGovernanceCommandV1,
-    { kind: "publish-approved-release" }
-  >["payload"]["reviewDecisionRef"];
 }
 
 describe.sequential("PostgreSQL assessment-configuration adapter", () => {
@@ -96,45 +87,6 @@ describe.sequential("PostgreSQL assessment-configuration adapter", () => {
       },
     });
 
-  const requestReviewFor = (
-    projectId: string,
-    revisionRef: Extract<
-      KnowledgeGovernanceCommandV1,
-      { kind: "request-review" }
-    >["payload"]["revisionRef"],
-    issuedAt = ISSUED_AT,
-  ): KnowledgeGovernanceCommandV1 =>
-    KnowledgeGovernanceCommandV1Schema.parse({
-      kind: "request-review",
-      commandId: nextId("review"),
-      idempotencyKey: nextId("review-key"),
-      projectId,
-      actorId: "manager-1",
-      issuedAt,
-      authorization: authorizationFor(projectId),
-      payload: {
-        revisionRef,
-        reviewPolicyRef: { entityId: "review-policy", versionId: "1" },
-      },
-    });
-
-  const decideFor = (projectId: string, taskRef: ReviewTaskRefV1) =>
-    ReviewDecisionCommandV1Schema.parse({
-      kind: "decide-review",
-      commandId: nextId("decision"),
-      idempotencyKey: nextId("decision-key"),
-      projectId,
-      actorId: "manager-1",
-      issuedAt: ISSUED_AT,
-      authorization: reviewAuthorizationFor(projectId, "manager-1"),
-      payload: {
-        reviewTaskRef: taskRef,
-        targetRef: taskRef.targetRef,
-        decision: { reviewType: "knowledge-revision", kind: "approve-publication" },
-        reasonCode: "client-reviewed",
-      },
-    });
-
   const publishFor = (
     projectId: string,
     authorization: AuthorizationContextV2,
@@ -142,10 +94,6 @@ describe.sequential("PostgreSQL assessment-configuration adapter", () => {
       KnowledgeGovernanceCommandV1,
       { kind: "publish-approved-release" }
     >["payload"]["revisionRef"],
-    reviewDecisionRef: Extract<
-      KnowledgeGovernanceCommandV1,
-      { kind: "publish-approved-release" }
-    >["payload"]["reviewDecisionRef"],
     effectiveFrom = PUBLISH_AT,
   ): KnowledgeGovernanceCommandV1 =>
     KnowledgeGovernanceCommandV1Schema.parse({
@@ -156,7 +104,7 @@ describe.sequential("PostgreSQL assessment-configuration adapter", () => {
       actorId: authorization.actorId,
       issuedAt: PUBLISH_AT,
       authorization,
-      payload: { revisionRef, reviewDecisionRef, effectiveFrom },
+      payload: { revisionRef, effectiveFrom, reason: "synthetic configuration confirmation" },
     });
 
   const importAndPublish = async (input: {
@@ -189,28 +137,8 @@ describe.sequential("PostgreSQL assessment-configuration adapter", () => {
       throw new Error(`submit failed for ${input.definitionType}: ${JSON.stringify(submitted)}`);
     }
     const revisionRef = submitted.result.knowledgeRevisionRef;
-    const requested = await fixture!.governance.govern(
-      requestReviewFor(input.projectId, revisionRef, issuedAt),
-    );
-    expect(requested).toMatchObject({ kind: "succeeded", result: { kind: "review-task" } });
-    if (requested.kind !== "succeeded" || requested.result.kind !== "review-task") {
-      throw new Error(`request-review failed for ${input.definitionType}`);
-    }
-    const decided = await fixture!.reviewAudit.decideReview(
-      decideFor(input.projectId, requested.result.reviewTaskRef),
-    );
-    expect(decided).toMatchObject({ kind: "succeeded" });
-    if (decided.kind !== "succeeded") {
-      throw new Error(`review decision failed for ${input.definitionType}`);
-    }
     const published = await fixture!.governance.govern({
-      ...publishFor(
-        input.projectId,
-        authorization,
-        revisionRef,
-        decided.result.reviewDecisionRef,
-        input.effectiveFrom ?? PUBLISH_AT,
-      ),
+      ...publishFor(input.projectId, authorization, revisionRef, input.effectiveFrom ?? PUBLISH_AT),
       issuedAt: input.issuedAt ?? PUBLISH_AT,
     });
     if (published.kind !== "succeeded" || published.result.kind !== "release") {
@@ -220,7 +148,6 @@ describe.sequential("PostgreSQL assessment-configuration adapter", () => {
       definitionType: input.definitionType,
       revisionRef,
       releaseRef: published.result.knowledgeReleaseRef,
-      reviewDecisionRef: decided.result.reviewDecisionRef,
     };
   };
 
@@ -869,8 +796,8 @@ describe.sequential("PostgreSQL assessment-configuration adapter", () => {
       authorization: authorizationFor(projectId),
       payload: {
         historicalReleaseRef: riskMatrix.releaseRef,
-        reviewDecisionRef: riskMatrix.reviewDecisionRef,
         reasonCode: "restore-approved-matrix",
+        reason: "restore-approved-matrix",
       },
     });
     const rolledBack = await fixture!.governance.govern(rollback);
@@ -950,26 +877,10 @@ describe.sequential("PostgreSQL assessment-configuration adapter", () => {
     if (submitted.kind !== "succeeded" || submitted.result.kind !== "revision") {
       throw new Error("submit failed");
     }
-    const requested = await fixture!.governance.govern(
-      requestReviewFor(projectId, submitted.result.knowledgeRevisionRef),
-    );
-    if (requested.kind !== "succeeded" || requested.result.kind !== "review-task") {
-      throw new Error("request-review failed");
-    }
-    const decided = await fixture!.reviewAudit.decideReview(
-      decideFor(projectId, requested.result.reviewTaskRef),
-    );
-    if (decided.kind !== "succeeded") throw new Error("decision failed");
-
     await fixture!.postgres.adminPool.query("REVOKE INSERT ON outbox.events FROM riskflow_app");
     try {
       const published = await fixture!.governance.govern(
-        publishFor(
-          projectId,
-          authorization,
-          submitted.result.knowledgeRevisionRef,
-          decided.result.reviewDecisionRef,
-        ),
+        publishFor(projectId, authorization, submitted.result.knowledgeRevisionRef),
       );
       expect(published).toMatchObject({ kind: "failed", error: { code: "TERMINAL_FAILURE" } });
       expect(await countRows("business.knowledge_releases", projectId)).toBe(0);

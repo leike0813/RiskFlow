@@ -1,4 +1,4 @@
-import type { ReviewAuditPortV1 } from "@riskflow/contracts/ports";
+import type { ApprovalSubmissionWritePortV1 } from "@riskflow/core/review-audit";
 import type { ArtifactStoreV1 } from "@riskflow/core/artifacts";
 import {
   RiskCandidateFinalizationService,
@@ -34,7 +34,7 @@ export interface RiskCandidateFinalizationCompositionOptionsV1 {
   /** C10 网关子集：结构化补全与嵌入；不注册 C08 任务类型。 */
   readonly modelGateway: Pick<ModelGatewayPortV1, "completeStructured" | "embed">;
   /** C07 复核请求公共分支；C22 不新增任务表或事件。 */
-  readonly review: Pick<ReviewAuditPortV1, "requestReview">;
+  readonly approval: Pick<ApprovalSubmissionWritePortV1, "submit">;
   /** C21 五项上下文精确窄读。 */
   readonly modelContextReader: ModelContextReaderV1;
   /** C24 冻结识别工作计划；C22 不提供生产回退实现。 */
@@ -69,7 +69,7 @@ const REQUIRED_DEPENDENCIES_V1 = [
   "transactionUnit",
   "artifactStore",
   "modelGateway",
-  "review",
+  "approval",
   "modelContextReader",
   "workPlanReader",
   "policyProvider",
@@ -107,7 +107,7 @@ export const createRiskCandidateFinalizationComposition = (
     model: modelRuntime,
     artifactStore: options.artifactStore,
     transactionUnit: options.transactionUnit,
-    review: options.review,
+    approval: options.approval,
     modelContextReader: options.modelContextReader,
     workPlanReader: options.workPlanReader,
     policyProvider: options.policyProvider,

@@ -122,9 +122,9 @@ V2核查MUST可用可选且有界的`supersedesCheckRefs`显式纠正既有结�
 
 ### Requirement: PR-R06 按范围发布并复用治理
 
-发布 MUST 绑定精确草稿、精确条款清单、人工决定、来源、工序及业务范围，经既有校验和冲突收口后原子记审计。缺项只限制受影响范围，不得任意排除适用强制要求；发布不代表全部业务就绪。
+发布 MUST 绑定精确草稿、精确条款清单、发布命令的人工确认、来源、工序及业务范围，经既有校验和冲突收口后原子记审计。缺项只限制受影响范围，不得任意排除适用强制要求；发布不代表全部业务就绪。
 
-确认 MUST 把冻结的 `publicationBase.projectRuleReleaseRef` 与 `publicationBase.scoringRuleReleaseRef` 分别作为 C16 与 C19 各自的 `baseReleaseRef`。连续两次正式修订仍各由一次用户确认完成 C07/C19/C16 事务，不追加审批。
+确认 MUST 把冻结的 `publicationBase.projectRuleReleaseRef` 与 `publicationBase.scoringRuleReleaseRef` 分别作为 C16 与 C19 各自的 `baseReleaseRef`。连续两次正式修订仍各由一次用户确认完成 C19/C16 事务并留下人工确认记录，不追加审批。
 
 #### Scenario: PR-S08 部分范围就绪
 
@@ -229,7 +229,7 @@ C19 校验 MUST 使用冻结配置的指标集合、精确条款清单、编制�
 
 ### Requirement: PR-R13 运行事实按精确绑定与来源性质接纳
 
-规则输入 MUST 绑定真实对象、精确版本证据及观测时点/窗口，区分已登记实测、原文陈述、人工/接口记录及明确允许的模型估计。Agent MAY 辅助提取候选，不得自报实测值、改原文或规则。确定性字段读取可按已确认绑定自动接纳；语义绑定、冲突取舍及估计 MUST 按现有人工复核机制明确确认，缺值或未知不能被当作不适用。
+规则输入 MUST 绑定真实对象、精确版本证据及观测时点/窗口，区分已登记实测、原文陈述、人工/接口记录及明确允许的模型估计。Agent MAY 辅助提取候选，不得自报实测值、改原文或规则。确定性字段读取可按已确认绑定自动接纳；语义绑定、冲突取舍及估计 MUST 按现行事实修订提交与必填理由的确认机制明确确认，缺值或未知不能被当作不适用。
 
 #### Scenario: PR-S31 原文提取不冒充实测
 
@@ -246,31 +246,13 @@ C19 校验 MUST 使用冻结配置的指标集合、精确条款清单、编制�
 - **WHEN** 一部分 context 的事实缺失、冲突或未确认，用户随后显式恢复
 - **THEN** 仅依赖范围等待，其它就绪工作项可继续；恢复追加精确已接纳事实集合，原资料、规则、工作计划、任务身份和已耗用预算保持
 
-### Requirement: PR-R14 事实复核读取与同候选人工修订
-事实复核 MUST 复用既有 requirement、候选操作、事实条目、issue 与来源 Schema，不复制领域字段。读取 MUST 只接受精确复核任务或精确事实任务引用，候选、校验、manifest 与来源只取该目标登记的真实引用；来源 MUST 沿该要求冻结来源的目录读取并复验当前阅读者权限，不把任务发起者的授权交给当前阅读者，不猜任务或取最新版本。同一候选的批量人工修订 MUST 只替换请求列出的操作，其余保留原候选，manifest 引用与候选版本不变；合并后 MUST 沿同一事实候选校验器与同一真实来源 reader 重新校验，越界、错来源、登记观测改值与单位时空错误被拒绝。修订只保存候选，不写复核决定；人工修改的原文陈述或估计 MUST 在实际批准后按原接纳模块标为 human-statement，不得提前登记为实测。
-
-#### Scenario: PR-S34 事实与来源读取沿冻结来源复验
-
-- **WHEN** 用户读取某复核任务或事实任务的运行事实、要求来源目录或单个来源
-- **THEN** 事实按同一不可变 manifest 的要求顺序分页返回并保留缺项行，校验状态沿用既有取值；来源按要求分页至多50项，单来源返回真实证据与正文或登记值，不可用时返回结构化原因码；跨工程、撤权或错 manifest/候选/任务的读取被拒绝，读取不按任务发起者授权放行
-
-#### Scenario: PR-S35 同候选批量修订保留未列项
-
-- **WHEN** 用户对同一原候选提交多项事实替换
-- **THEN** 服务端确认任务仍待决定、类型为 rule-facts 且原候选、校验与 manifest 精确匹配，只替换列出的操作并保留其余，同一要求项不可重复出现，不得提交新的完整 manifest 或整对象覆盖，manifest 引用与候选版本不变；合并后重校验通过才登记修订记录，越界、错来源、登记观测改值与单位时空错误被拒绝并保留原候选，明确报告的缺项与冲突不被改写
-
-#### Scenario: PR-S36 修订不构成决定也不提前接纳
-
-- **WHEN** 人工修订已保存但尚未经原复核批准，或批准后进入运行
-- **THEN** 修订记录只是原候选的后继候选与登记记录，决定状态仍由原复核流程给出；人工修改的原文陈述或估计在批准后标为 human-statement，不提前登记为实测，识别与评估仍按各自事务接纳事实
-
 ### Requirement: PR-R15 编制命令复用原动作并登记真实运行
 工程编制命令 MUST 使用 `POST /api/v1/projects/:projectId/rule-compilation` 的既有 `RuleCompilationCommandV1`，保留原 action 字段并增加 `prepare-session` 与 `prepare-source-revision` 两个准备分支，不接收额外工程、主体或授权字段；当前主体来自 Cookie，工程来自路径，服务端 MUST 按原 action 所需资格、实际 manifest 空间和来源逐项授权。唯一 `RuleCompilationCommandResultV1` MUST 为严格联合 `commit(AtomicCommitReceiptV1)` 或 `workflow(StartWorkflowRunResultV1)`，两者直接复用 contracts/ports 唯一 Schema。独立编制策略未配置时，编制 action MUST 明确未就绪，基础资料维护、会话/已发布规则读取和既有人工核查继续可用，MUST NOT 注册空任务或以合成草稿回退。
 
 #### Scenario: PR-S38 编制命令固定真实会话与运行
 
 - **WHEN** 用户提交编制会话、反馈、来源修订、编译、确认发布或人工核查命令
-- **THEN** create-session、submit-feedback、request-source-revision MUST 先保存实际 manifest/反馈 C04 工件再调用原 store.mutate，不接受客户端代写 artifactRef；compile-revision MUST 按 sessionId/expectedRevision 调用原 readPreparation，冻结实际 session/manifest/baseDraft/feedback/previousTask，并以命令稳定身份经同一个 WorkflowPort 启动 `project-rule-compilation`，真实 C30 run 作为 C08 parent；confirm-and-publish MUST 调用原 confirmAndPublish 并固定用户选中的精确草稿/条款/评分候选和范围，继续原 C07/C19/C16 原子发布，不新增审批；record-manual-check MUST 复用已接通的真实核查 writer 与证据验证
+- **THEN** create-session、submit-feedback、request-source-revision MUST 先保存实际 manifest/反馈 C04 工件再调用原 store.mutate，不接受客户端代写 artifactRef；compile-revision MUST 按 sessionId/expectedRevision 调用原 readPreparation，冻结实际 session/manifest/baseDraft/feedback/previousTask，并以命令稳定身份经同一个 WorkflowPort 启动 `project-rule-compilation`，真实 C30 run 作为 C08 parent；confirm-and-publish MUST 调用原 confirmAndPublish 并固定用户选中的精确草稿/条款/评分候选和范围，携带人填写的非空理由，沿 C19/C16 同一事务写入发布和确认记录。需要额外确认的评分冲突不得由集中发布代为确认，不新增审批；record-manual-check MUST 复用已接通的真实核查 writer 与证据验证
 - **AND** 结果为 commit 或 workflow 严格联合，成功提交 MUST 引用会话、发布或核查的真实事实，workflow 分支 MUST 原样保留运行的成功、等待及失败结果，排队不投影为草稿完成
 
 #### Scenario: PR-S41 选择输入由服务端准备完整清单
@@ -360,3 +342,36 @@ C19 校验 MUST 使用冻结配置的指标集合、精确条款清单、编制�
 
 - **WHEN** 用户在当前编制会话提交合法的来源更新
 - **THEN** 新的来源清单引用当前有效发布作为修订基线，原发布及历史清单仍可读取
+
+### Requirement: 规则事实修订提交即生效并必填理由
+
+规则事实修订命令 MUST 去掉必填的复核任务引用前置，改由命令自身携带必填理由作为提交即生效的人工确认，并 MUST 记录提交人、理由与时间。修订在原候选、校验与 manifest 精确匹配且理由齐备时立即生效，不需要先存在的复核任务或批准证明；理由缺失、候选或 manifest 不匹配、越权或来源不合格时 MUST 拒绝且不改变既有事实。生效后的修订只沿原事实接纳模块被识别与评估消费，不改写原候选、任务身份与已耗用预算。
+
+#### Scenario: 修订提交即生效
+- **WHEN** 用户对精确事实候选提交带必填理由的修订
+- **THEN** 修订立即生效并登记提交人、理由与时间，既有候选与校验记录保持不可变
+- **AND** 不产生复核任务或批准证明
+
+#### Scenario: 缺理由或不匹配时拒绝
+- **WHEN** 修订命令缺少必填理由，或原候选、校验与 manifest 不精确匹配
+- **THEN** 系统拒绝修订并保留原候选与既有事实
+- **AND** 不以部分生效或默认值补足
+
+### Requirement: PR-R14 事实任务读取与同候选人工修订
+
+系统 MUST 复用既有事实要求、候选操作、条目、issue 与来源 Schema。业务读只接受精确事实任务引用，按登记候选、校验、manifest 和冻结来源复验当前阅读者资格。历史复核记录仅供授权追溯。修订 MUST 从精确候选反查该任务，在原事务保存不可变修订、校验、理由、操作者、时间、审计和回执，不再等待第二次审批。
+
+#### Scenario: PR-S34 事实与来源读取沿冻结来源复验
+
+- **WHEN** 用户读取事实任务、要求来源目录或单个来源
+- **THEN** 按 manifest 要求顺序分页并保留缺项，每页至多 50 项；返回真实证据及正文或登记值，不可用时给出结构化原因，跨工程、撤权或引用错配拒绝
+
+#### Scenario: PR-S35 同候选批量修订保留未列项
+
+- **WHEN** 用户确认同一原候选的多项替换并填写理由
+- **THEN** 只替换指定操作，保留其余操作和未解决的缺项、冲突；不覆盖原候选、不接受整份 manifest，同一要求不可重复，沿原校验器和来源读取重验，拒绝越界、错来源、登记观测改值及单位时空错误
+
+#### Scenario: PR-S36 修订生效与运行接纳分开
+
+- **WHEN** 用户提交修订后续办事实任务
+- **THEN** 修订即时生效，人工修订的陈述或估计在接纳时标为 human-statement，不冒充实测；显式任务恢复与 RI/RA 接纳独立执行，原冻结事实不被改写

@@ -207,6 +207,8 @@ export const KnowledgePublicationOriginSchema = z.discriminatedUnion("kind", [
     reviewTaskRef: ReviewTaskRefV1Schema,
     reviewDecisionRef: ReviewDecisionRefV1Schema,
   }),
+  // 发布命令自带人工确认（design D-06）：确认人即发布命令执行者，不再产生独立复核事实。
+  z.strictObject({ kind: z.literal("command-confirmed"), confirmedBy: IdentifierSchema }),
   z.strictObject({
     kind: z.literal("derived-approved"),
     parentReleaseRefs: z.array(KnowledgeReleaseRefV1Schema).min(1),
@@ -234,6 +236,19 @@ export const KnowledgeReleaseV2Schema = z
         reviewDecisionRef: origin.reviewDecisionRef,
       });
       if (!parsed.success) for (const issue of parsed.error.issues) context.addIssue({ ...issue });
+    } else if (origin.kind === "command-confirmed") {
+      if (origin.confirmedBy !== release.actorId)
+        context.addIssue({
+          code: "custom",
+          path: ["publicationOrigin", "confirmedBy"],
+          message: "confirmation actor mismatch",
+        });
+      if (release.restoredFromReleaseRef !== undefined && release.reasonCode === undefined)
+        context.addIssue({
+          code: "custom",
+          path: ["reasonCode"],
+          message: "rollback requires a reason",
+        });
     } else if (origin.kind === "derived-approved") {
       if (!["retrieval-evidence-base", "applicable-rule-set"].includes(release.definitionType))
         context.addIssue({

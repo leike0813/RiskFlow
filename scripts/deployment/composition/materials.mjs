@@ -8,6 +8,7 @@ import {
   MaterialLibraryCommandServiceV1,
 } from "../../../packages/core/dist/materials/index.js";
 import {
+  createProjectMaterialMaintenancePort,
   MaterialArtifactReaderV1,
   MaterialDocumentReaderV1,
   MaterialRetrievalSourceReaderV2,
@@ -22,7 +23,6 @@ import {
   PostgresKnowledgeGovernanceAdapter,
   PostgresMaterialPublicationReaderV1,
 } from "../../../packages/adapters/dist/knowledge-governance/index.js";
-import { createPostgresReviewAuditAdapter } from "../../../packages/adapters/dist/review-audit/index.js";
 import { recordProjectRuleSourceImpacts } from "../../../packages/adapters/dist/project-rules/index.js";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -79,20 +79,11 @@ export const createDeploymentMaterialsV1 = ({ foundation, secrets, now }) => {
       });
     },
   };
-  const review = createPostgresReviewAuditAdapter({
-    db,
-    transactionUnit,
-    access,
-    materialAccess: access,
-    now,
-  });
   const governance = new PostgresKnowledgeGovernanceAdapter({
     db,
     transactionUnit,
     access,
     materialAccess: access,
-    reviewAudit: review,
-    materialReview: review,
     now,
   });
   const adoptions = new PostgresProjectMaterialAdoptionStoreV1({
@@ -193,6 +184,7 @@ export const createDeploymentMaterialsV1 = ({ foundation, secrets, now }) => {
     catalog,
     publication,
     sharing,
+    maintenance: createProjectMaterialMaintenancePort(catalog),
     commands: new MaterialLibraryCommandServiceV1({ catalog, publication, sharing }),
     adoptionStore: adoptions,
     adoptions: new ProjectMaterialAdoptionServiceV1(adoptions, store, publications, access),

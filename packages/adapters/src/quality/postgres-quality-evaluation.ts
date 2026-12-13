@@ -26,7 +26,7 @@ import type {
 } from "@riskflow/core/identification/candidate-finalization";
 import type { IdentificationGraphRegistrationStoreV1 } from "@riskflow/core/identification/graph";
 import { grantsBranchActions } from "@riskflow/core/access";
-import { MODULE_BRANCH_ACTION_V1 } from "@riskflow/contracts/ports";
+import { requiredActionsForBranchV1 } from "@riskflow/contracts/ports";
 import {
   ResolveEngineeringDataReadQueryV1Schema,
   type EngineeringDataReadResolutionResultV1,
@@ -326,7 +326,7 @@ export class PostgresQualityEvaluationAdapter
       });
       return context.projectId === input.projectId &&
         context.actorId === input.actorId &&
-        context.grantedActions.length === MODULE_BRANCH_ACTION_V1[branch].length &&
+        context.grantedActions.length === requiredActionsForBranchV1(branch).length &&
         grantsBranchActions(context.grantedActions, branch)
         ? context
         : undefined;
@@ -360,7 +360,7 @@ export class PostgresQualityEvaluationAdapter
         result.failedWorkItemRefs.length !== 0 ||
         result.skippedWorkItemRefs.length !== 0 ||
         result.rejectedGroupRefs.length !== 0 ||
-        result.pendingReviewTaskRefs.length !== 0 ||
+        result.pendingApprovalSubmissionRefs.length !== 0 ||
         result.cancelledReasonCode !== undefined
       )
         return failed;

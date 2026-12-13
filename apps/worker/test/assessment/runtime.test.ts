@@ -46,8 +46,8 @@ import {
   ModuleErrorV1Schema,
   MonitoringSnapshotRefV1Schema,
   ProjectRevisionRefV1Schema,
-  ReviewDecisionRefV1Schema,
-  ReviewTaskRefV1Schema,
+  ApprovalDecisionRefV1Schema,
+  ApprovalSubmissionRefV1Schema,
   ResponseRecommendationRefV1Schema,
   RiskAssessmentRecordRefV1Schema,
   RouteDecisionRefV1Schema,
@@ -336,7 +336,7 @@ interface AssessmentWorldV1 {
       NonNullable<AssessmentGraphPortsV1["scoringAgent"]>["ensureTask"]
     >[0][];
     readonly scoringReview: Parameters<
-      NonNullable<AssessmentGraphPortsV1["scoringAgent"]>["requestReview"]
+      NonNullable<AssessmentGraphPortsV1["scoringAgent"]>["readAccepted"]
     >[0][];
     readonly warningOpen: OpenWarningCommandV1[];
     readonly calculateDeviation: Parameters<ResponseLifecycleServiceV1["calculateDeviation"]>[0][];
@@ -874,27 +874,17 @@ const createPortDoubles = (world: AssessmentWorldV1): AssessmentPortDoublesV1 =>
           },
         };
       }
-      const candidateRef = scoringCandidateRefOf(command.payload.agentTaskRef.reference.entityId);
-      if (world.scoringReview === "required") {
-        return {
-          kind: "succeeded",
-          result: {
-            kind: "review-required",
-            candidateRef,
-            reasonCodes: ["assessment-scoring-review-required"],
-          },
-        };
-      }
+      if (command.kind !== "submit-scoring") throw new Error("评分需要人工决定");
       return {
         kind: "succeeded",
         result: {
-          kind: "accepted",
-          acceptedScoringRef: parseRef(
-            ContentArtifactRefV1Schema,
-            "content-artifact",
-            `assessment-scoring-accepted:${command.payload.contextRef.reference.entityId}`,
-            digest("assessment-scoring-accepted-v1"),
-          ),
+          kind: "submitted",
+          approvalSubmissionRef: ApprovalSubmissionRefV1Schema.parse({
+            kind: "approval-submission",
+            approvalPoint: "scoring-acceptance",
+            targetRef: command.payload.scoringCandidateRef,
+            reference: versionRef("scoring-submission", digest(command.commandId)),
+          }),
         },
       };
     },
@@ -987,20 +977,14 @@ const createPortDoubles = (world: AssessmentWorldV1): AssessmentPortDoublesV1 =>
         result: {
           kind: "calibration",
           calibrationSuggestionRef,
-          reviewTaskRef: ReviewTaskRefV1Schema.parse({
-            kind: "review-task",
+          approvalSubmissionRef: ApprovalSubmissionRefV1Schema.parse({
+            kind: "approval-submission",
             reference: versionRef(
               `calibration-review-task:${calibrationSuggestionRef.reference.entityId}`,
               digest("calibration-review-task-v1"),
             ),
-            reviewType: "calibration-suggestion",
+            approvalPoint: "calibration-approval",
             targetRef: calibrationSuggestionRef,
-            waitingRunRef: parseRef(
-              WorkflowRunRefV1Schema,
-              "workflow-run",
-              `calibration-review-run:${PROJECT_ID}`,
-              digest("calibration-review-run-v1"),
-            ),
           }),
         },
       });
@@ -1062,18 +1046,15 @@ const createPortDoubles = (world: AssessmentWorldV1): AssessmentPortDoublesV1 =>
         }),
       };
     },
-    requestReview: async (input) => {
+    readAccepted: async (input) => {
       world.calls.scoringReview.push(input);
-      return ReviewTaskRefV1Schema.parse({
-        kind: "review-task",
-        reference: versionRef(
-          `assessment-scoring-review-task:${input.candidateRef.reference.entityId}`,
-          digest(`assessment-scoring-review-task:${input.candidateRef.reference.entityId}`),
-        ),
-        reviewType: "assessment-scoring",
-        targetRef: input.candidateRef,
-        waitingRunRef: input.run.runRef,
-      });
+      if (world.scoringReview === "required") return undefined;
+      return parseRef(
+        ContentArtifactRefV1Schema,
+        "content-artifact",
+        `assessment-scoring-accepted:${input.contextRef.reference.entityId}`,
+        digest("assessment-scoring-accepted-v1"),
+      );
     },
   },
   policies: {
@@ -2195,7 +2176,7 @@ describe("C30 评估子图运行时（真实 PostgreSQL + 真实 LangGraph）", 
       harness.world.calls.scoring.filter((entry) => entry.kind === "prepare-scoring"),
     ).toHaveLength(1);
     expect(
-      harness.world.calls.scoring.filter((entry) => entry.kind === "accept-scoring"),
+      harness.world.calls.scoring.filter((entry) => entry.kind === "submit-scoring"),
     ).toHaveLength(0);
     expect(harness.world.calls.evaluate).toHaveLength(0);
     const waitingState = await harness.checkpointState(scope.threadId);
@@ -2217,17 +2198,17 @@ describe("C30 评估子图运行时（真实 PostgreSQL + 真实 LangGraph）", 
     );
     expect(reviewed.status).toBe("waiting");
     expect(reviewed.stage).toBe("A3");
-    expect(reviewed.lastWaitingRef?.kind).toBe("review");
-    const reviewTaskRef = reviewed.lastWaitingRef?.reviewTaskRef;
-    if (reviewTaskRef === undefined) throw new Error("the scoring review must be awaited");
-    expect(reviewTaskRef.reviewType).toBe("assessment-scoring");
+    expect(reviewed.lastWaitingRef?.kind).toBe("approval");
+    const approvalSubmissionRef = reviewed.lastWaitingRef?.approvalSubmissionRef;
+    if (approvalSubmissionRef === undefined) throw new Error("the scoring review must be awaited");
+    expect(approvalSubmissionRef.approvalPoint).toBe("scoring-acceptance");
     expect(harness.world.calls.scoringReview).toHaveLength(1);
     expect(
-      harness.world.calls.scoring.filter((entry) => entry.kind === "accept-scoring"),
+      harness.world.calls.scoring.filter((entry) => entry.kind === "submit-scoring"),
     ).toHaveLength(1);
     expect(harness.world.calls.evaluate).toHaveLength(0);
     const reviewState = await harness.checkpointState(scope.threadId);
-    expect(reviewState.reviewTaskRefs).toContainEqual(reviewTaskRef);
+    expect(reviewState.approvalSubmissionRefs).toContainEqual(approvalSubmissionRef);
     expect(reviewState.acceptedScoringRef).toBeUndefined();
 
     // 人工复核决定：接受时带回精确复核引用，接受后才进入确定性评估。
@@ -2238,23 +2219,23 @@ describe("C30 评估子图运行时（真实 PostgreSQL + 真实 LangGraph）", 
         suffix: "scoring-review-resolved",
         cause: {
           kind: "review-resolved",
-          reviewDecisionRef: parseRef(
-            ReviewDecisionRefV1Schema,
-            "review-decision",
-            `review-decision:${reviewTaskRef.reference.entityId}`,
+          approvalSubmissionRef,
+          approvalDecisionRef: parseRef(
+            ApprovalDecisionRefV1Schema,
+            "approval-decision",
+            `review-decision:${approvalSubmissionRef.reference.entityId}`,
             digest("assessment-scoring-review-decision-v1"),
           ),
         },
       }),
     );
     expect(completed.status, JSON.stringify(completed)).toBe("completed");
-    const acceptCalls = harness.world.calls.scoring.filter(
-      (entry) => entry.kind === "accept-scoring",
+    expect(harness.world.calls.scoringReview.at(-1)?.approvalSubmissionRef).toEqual(
+      approvalSubmissionRef,
     );
-    expect(acceptCalls).toHaveLength(2);
-    expect(acceptCalls[1]?.payload).toMatchObject({ reviewTaskRef });
-    const acceptedScoringRef = acceptCalls[1]?.payload.contextRef;
-    expect(acceptedScoringRef).toBeDefined();
+    expect(harness.world.calls.scoring.every((entry) => entry.kind !== "accept-scoring")).toBe(
+      true,
+    );
     const evaluateCalls = harness.world.calls.evaluate;
     expect(evaluateCalls.length).toBeGreaterThan(0);
     expect(evaluateCalls.every((entry) => entry.payload.acceptedScoringRef !== undefined)).toBe(
@@ -2262,7 +2243,7 @@ describe("C30 评估子图运行时（真实 PostgreSQL + 真实 LangGraph）", 
     );
     const finalState = await harness.checkpointState(scope.threadId);
     expect(finalState.acceptedScoringRef).toBeDefined();
-    expect(finalState.reviewTaskRefs).toContainEqual(reviewTaskRef);
+    expect(finalState.approvalSubmissionRefs).toContainEqual(approvalSubmissionRef);
   });
 
   it("A3 客观指标：评分不适用时按原路径直接评估，不建评分任务", async () => {
@@ -2312,7 +2293,7 @@ describe("C30 评估子图运行时（真实 PostgreSQL + 真实 LangGraph）", 
       { stage: "A3", detailCode: "assessment-scoring-agent-terminal-failure" },
     );
     expect(
-      harness.world.calls.scoring.filter((entry) => entry.kind === "accept-scoring"),
+      harness.world.calls.scoring.filter((entry) => entry.kind === "submit-scoring"),
     ).toHaveLength(0);
     expect(harness.world.calls.evaluate).toHaveLength(0);
     expect(await harness.rows(scope.runRef)).toContainEqual(

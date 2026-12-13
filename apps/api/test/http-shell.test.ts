@@ -16,16 +16,18 @@ import {
   type ApiPortsV1,
   type HttpAccessLogEntryV1,
 } from "../src/index.js";
-import { MODULE_BRANCH_ACTION_V1 } from "@riskflow/contracts/ports";
+import {
+  UNIT_SCOPED_COMMAND_BRANCHES_V1,
+  isUnitScopedCommandBranchV1,
+  requiredActionsForBranchV1,
+} from "@riskflow/contracts/ports";
 import type {
   ApplicableRuleSetAssemblyPortV1,
   EngineeringDataPortV1,
   HumanDecisionFeedbackCommandV1,
   HumanDecisionFeedbackPortV1,
-  ProjectionPortV1,
   WarningResponsePortV1,
   WarningResponseRecordSuccessV1,
-  WorkflowPortV1,
 } from "@riskflow/contracts/ports";
 import { AccessErrorV1Schema, AccessServiceError } from "@riskflow/core/access";
 import type { LocalIdentityAccessV1 } from "@riskflow/core/access";
@@ -246,6 +248,54 @@ describe("正式资料与监测交付HTTP", () => {
       const paths = (await app.inject({ method: "GET", url: "/api/v1/openapi.json" })).json().paths;
       const route = paths["/api/v1/material-library/materials/{id}/originals/{versionId}"].get;
       expect(route.responses[200].content["application/octet-stream"]).toBeDefined();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("工程资料维护由路径和会话确定工程与操作者，拒绝越权及自报身份", async () => {
+    const receipt = {
+      resultRef: { kind: "material-item", reference: { entityId: "source", versionId: "2" } },
+      auditEntryId: "audit",
+      eventRefs: [],
+      replayed: false,
+    };
+    const app = buildApi({
+      access: accessStub(),
+      publicOrigin: ORIGIN,
+      ports: {
+        projectMaterialMaintenance: {
+          async execute({ sessionToken, projectId }) {
+            if (sessionToken !== "opaque-token" || projectId !== "managed")
+              throw new MaterialError("AUTHORIZATION_DENIED");
+            return receipt;
+          },
+        },
+      },
+    });
+    const payload = {
+      ...identity,
+      action: {
+        kind: "revise-placement",
+        materialId: "source",
+        expectedRevision: 1,
+        spatialScopeRefs: [scope],
+        status: "removed",
+        reason: "重复登记",
+      },
+    };
+    const request = (projectId: string, body = payload) =>
+      app.inject({
+        method: "POST",
+        url: `/api/v1/projects/${projectId}/material-maintenance`,
+        headers,
+        payload: body,
+      });
+    try {
+      expect((await request("managed")).json()).toEqual(receipt);
+      expect((await request("other")).statusCode).toBe(404);
+      const forged = { ...payload, projectId: "managed" };
+      expect((await request("other", forged)).statusCode).toBe(400);
     } finally {
       await app.close();
     }
@@ -627,17 +677,10 @@ describe("运行事实HTTP接线", () => {
     const { taskFixture } =
       await import("../../../packages/core/test/project-rules-runtime-facts.fixture.js");
     const task = taskFixture("http-review-resume");
-    const reviewTaskRef = {
-      kind: "review-task",
-      reference: { entityId: "fact-review", versionId: "1" },
-      reviewType: "rule-facts",
-      targetRef: task.envelope.frozenInputRef,
-      waitingRunRef: task.envelope.parentRunRef,
-    };
     const payload = {
       agentTaskRef: task.envelope.agentTaskRef,
       resumeReason: "user-confirmed",
-      ruleFactReview: { expectedTaskVersion: 3, reviewTaskRef },
+      ruleFactReview: { expectedTaskVersion: 3, revisionRef: task.envelope.frozenInputRef },
     };
     const branches: string[] = [];
     let writes = 0;
@@ -712,13 +755,6 @@ describe("运行事实HTTP接线", () => {
     const task = taskFixture("http-task");
     const data = fixture();
     const target = { kind: "task" as const, agentTaskRef: task.envelope.agentTaskRef };
-    const reviewTaskRef = {
-      kind: "review-task" as const,
-      reference: { entityId: "review", versionId: "1" },
-      reviewType: "rule-facts" as const,
-      targetRef: data.candidate.manifestRef,
-      waitingRunRef: task.envelope.parentRunRef,
-    };
     const app = buildApi({
       access: accessStub((branch) => branches.push(branch)),
       publicOrigin: ORIGIN,
@@ -737,7 +773,7 @@ describe("运行事实HTTP接线", () => {
           },
           async revise(context, command) {
             expect(context.authorization.grantedActions).toEqual(
-              expect.arrayContaining(MODULE_BRANCH_ACTION_V1["review-audit.decide-review"]),
+              expect.arrayContaining(requiredActionsForBranchV1("risk-identification.supplement")),
             );
             expect(command.replacements).toHaveLength(1);
             return {
@@ -751,12 +787,12 @@ describe("运行事实HTTP接线", () => {
     });
     try {
       const headers = { origin: ORIGIN, cookie: `${HTTP_COOKIE_NAME_V1}=opaque-token` };
-      for (const queryTarget of [target, { kind: "review" as const, reviewTaskRef }]) {
+      {
         const result = await app.inject({
           method: "POST",
           url: "/api/v1/projects/project/rule-facts/queries",
           headers,
-          payload: { kind: "facts", target: queryTarget },
+          payload: { kind: "facts", target },
         });
         expect(result.statusCode).toBe(200);
         expect(result.json()).toMatchObject({ kind: "succeeded", result: { kind: "facts" } });
@@ -770,18 +806,13 @@ describe("运行事实HTTP接线", () => {
           commandId: "revise",
           idempotencyKey: "revise",
           issuedAt: NOW,
-          reviewTaskRef,
-          candidateRef: reviewTaskRef.targetRef,
+          candidateRef: data.candidate.manifestRef,
           replacements: data.candidate.operations,
           reason: "原文核对",
         },
       });
       expect(saved.statusCode).toBe(200);
-      expect(branches).toEqual([
-        "agent-task.read",
-        "review-audit.read",
-        "review-audit.decide-review",
-      ]);
+      expect(branches).toEqual(["agent-task.read", "risk-identification.supplement"]);
       const rejected = await app.inject({
         method: "POST",
         url: "/api/v1/projects/project/rule-facts/queries",
@@ -812,9 +843,6 @@ describe("登记资料原件HTTP", () => {
       publicOrigin: ORIGIN,
       ports: {
         sourceOriginal: {
-          read: async () => {
-            throw new Error("unused");
-          },
           open: async (query) => {
             expect(query.payload.sourceVersionRef).toEqual(sourceVersionRef);
             return {
@@ -851,7 +879,7 @@ describe("登记资料原件HTTP", () => {
       expect(result.rawPayload).toEqual(Buffer.from("%PDF"));
       expect(result.headers["cache-control"]).toBe("no-store");
       expect(result.headers["content-disposition"]).toContain("attachment");
-      expect(branches).toEqual(["engineering-data.source-original-read"]);
+      expect(branches).toEqual(["engineering-data.source-segments"]);
       expect(closed.length).toBeGreaterThan(0);
       const openapi = await app.inject({ method: "GET", url: "/api/v1/openapi.json" });
       expect(
@@ -875,9 +903,6 @@ describe("登记资料原件HTTP", () => {
       publicOrigin: ORIGIN,
       ports: {
         sourceOriginal: {
-          read: async () => {
-            throw new Error("unused");
-          },
           open: async () => {
             opened++;
             throw makeArtifactError(code, "original-test");
@@ -925,6 +950,14 @@ const scope = {
   kind: "spatial-scope" as const,
   reference: { entityId: "scope", versionId: "1" },
 };
+/** 评估单元参数：业务侧空间区段 + 工程侧工序，与授权范围 `requestedSpatialScopeRefs` 语义独立。 */
+const unit = {
+  businessSpatialScopeRef: scope,
+  engineeringProcessRef: {
+    kind: "engineering-process" as const,
+    reference: { entityId: "process", versionId: "1" },
+  },
+};
 
 const session = (token: string) => ({
   sessionRef: { entityId: "session", versionId: "1" },
@@ -959,7 +992,6 @@ const accessStub = (onAuthorize?: (branch: string) => void): LocalIdentityAccess
     references: [],
   }),
   readSession: async () => sessionMetadata(),
-  readSession: async () => sessionMetadata(),
   authorize: async (request) => {
     onAuthorize?.(request.branch);
     return {
@@ -971,7 +1003,7 @@ const accessStub = (onAuthorize?: (branch: string) => void): LocalIdentityAccess
         },
         actorId: "actor",
         projectId: request.projectId,
-        grantedActions: [...MODULE_BRANCH_ACTION_V1[request.branch]],
+        grantedActions: [...requiredActionsForBranchV1(request.branch)],
         spatialScopeRefs: [scope],
         sourceAccessGrantRefs: [],
         authorizationPolicyRef: { entityId: "policy", versionId: "1" },
@@ -1090,9 +1122,9 @@ const humanDecisionFeedbackResult = (
 ): WarningResponseRecordSuccessV1 => {
   switch (command.kind) {
     case "adopt-recommendation":
-      return command.payload.decision === "declined"
-        ? { kind: "decline", routeDecisionRef }
-        : { kind: "adoption", routeDecisionRef, forecastRunRef };
+      return { kind: "adoption", routeDecisionRef, forecastRunRef };
+    case "return-recommendation":
+      return { kind: "decline", routeDecisionRef };
     case "record-execution":
       return { kind: "execution", executionRecordRef };
     case "record-feedback":
@@ -1133,16 +1165,31 @@ const assessmentRecordRef = {
   reference: { entityId: "assessment", versionId: "1" },
 };
 
+const targetRef = {
+  kind: "recommendation-candidate" as const,
+  reference: { entityId: "candidate", versionId: "1" },
+};
+const approvalSubmissionRef = {
+  kind: "approval-submission" as const,
+  reference: { entityId: "submission", versionId: "1" },
+  approvalPoint: "response-adoption" as const,
+  targetRef,
+};
 const adoptPayload = {
-  responseRecommendationRef: recommendationRef,
-  decision: "adopted" as const,
-  reasonCode: "reason-adopt",
+  approvalSubmissionRef,
+  targetRef,
+  decision: {
+    reviewType: "response-candidate" as const,
+    kind: "submit-revised-candidate" as const,
+    revisedCandidateRef: targetRef,
+  },
   preActionMonitoringSnapshotRef: monitoringSnapshotRef,
 };
 const declinePayload = {
-  responseRecommendationRef: recommendationRef,
-  decision: "declined" as const,
-  reasonCode: "reason-decline",
+  approvalSubmissionRef,
+  targetRef,
+  decision: { reviewType: "response-candidate" as const, kind: "reject" as const },
+  reason: "现场约束不满足",
 };
 const executionPayload = {
   actionSource: {
@@ -1174,41 +1221,16 @@ const humanDecisionBody = (commandId: string, payload: Record<string, unknown>) 
   issuedAt: NOW,
   requestedSpatialScopeRefs: [scope],
   requestedSourceVersionRefs: [],
+  unit,
   payload,
 });
 
-const projectionPort = (onSubscribe: (request: unknown) => void): ProjectionPortV1 => ({
-  query: async () => {
-    throw new Error("unused");
-  },
-  subscribe: async (request) => {
+const eventPort = (
+  onSubscribe: (request: unknown) => void,
+): NonNullable<ApiPortsV1["runEventSubscription"]> => ({
+  subscribeWithSourceAuthorization: async (request) => {
     onSubscribe(request);
     return { kind: "succeeded", result: { eventRefs: [] } };
-  },
-  export: async () => {
-    throw new Error("unused");
-  },
-});
-
-const workflowPort = (onResume: (command: unknown) => void): WorkflowPortV1 => ({
-  startRun: async () => {
-    throw new Error("unused");
-  },
-  resumeRun: async (command) => {
-    onResume(command);
-    return {
-      kind: "succeeded",
-      result: {
-        workflowRunRef: {
-          kind: "workflow-run",
-          reference: { entityId: "run", versionId: "1" },
-        },
-        disposition: "created",
-      },
-    };
-  },
-  cancelRun: async () => {
-    throw new Error("unused");
   },
 });
 
@@ -1549,142 +1571,17 @@ describe("C09 HTTP shell", () => {
     await app.close();
   });
 
-  it("forwards an explicit site artifact through the public assessment start", async () => {
-    let seen: unknown;
-    const app = appFor({
-      workflow: {
-        ...workflowPort(() => {}),
-        startRun: async (command) => {
-          seen = command.payload;
-          return {
-            kind: "succeeded",
-            result: {
-              workflowRunRef: {
-                kind: "workflow-run",
-                reference: { entityId: "run-site", versionId: "1" },
-              },
-              disposition: "created",
-            },
-          };
-        },
-      },
-    });
-    const site = { kind: "content-artifact", reference: { entityId: "site", versionId: "1" } };
-    const payload = {
-      entryMode: "assess",
-      graphVersion: { entityId: "graph", versionId: "1" },
-      retryPolicyRef: { entityId: "retry", versionId: "1" },
-      riskInput: { kind: "external-risk-event", reference: { entityId: "event", versionId: "1" } },
-      spatialScopeRef: scope,
-      applicabilityMetadataSnapshotRef: {
-        kind: "applicability-metadata-snapshot",
-        reference: { entityId: "applicability", versionId: "1" },
-      },
-      siteContextArtifactRef: site,
-    };
-    const post = (body: unknown) =>
-      app.inject({
+  it("通用工作流控制只在服务端运行", async () => {
+    const app = appFor();
+    for (const kind of ["start-run", "resume-run", "cancel-run"]) {
+      const result = await app.inject({
         method: "POST",
-        url: "/api/v1/projects/project/commands/workflow.start-run",
+        url: `/api/v1/projects/project/commands/workflow.${kind}`,
         headers: { ...jsonHeaders, cookie: `${HTTP_COOKIE_NAME_V1}=opaque-token` },
-        payload: {
-          schemaVersion: "1",
-          commandId: "start-site",
-          idempotencyKey: "start-site",
-          issuedAt: NOW,
-          requestedSpatialScopeRefs: [scope],
-          requestedSourceVersionRefs: [],
-          payload: body,
-        },
+        payload: {},
       });
-    try {
-      expect((await post(payload)).statusCode).toBe(200);
-      expect(seen).toEqual(payload);
-      expect(
-        (await post({ ...payload, siteContextArtifactRef: { ...site, kind: "source-version" } }))
-          .statusCode,
-      ).toBe(400);
-    } finally {
-      await app.close();
+      expect(result.statusCode).toBe(404);
     }
-  });
-
-  it("forwards the identification-preparation-ready resume cause through the shared strict schema", async () => {
-    const resumed: Record<string, unknown>[] = [];
-    const app = buildApi({
-      access: accessStub(),
-      ports: {
-        workflow: workflowPort((command) => resumed.push(command as Record<string, unknown>)),
-      },
-      publicOrigin: ORIGIN,
-      now: () => new Date(NOW),
-      idGenerator: () => "request-id",
-    });
-    const runRef = { kind: "workflow-run", reference: { entityId: "run", versionId: "1" } };
-    const snapshotRef = {
-      kind: "identification-preparation-snapshot",
-      reference: { entityId: "preparation", versionId: "1" },
-    };
-    const post = (resumeCause: unknown) =>
-      app.inject({
-        method: "POST",
-        url: "/api/v1/projects/project/commands/workflow.resume-run",
-        headers: { ...jsonHeaders, cookie: `${HTTP_COOKIE_NAME_V1}=opaque-token` },
-        payload: {
-          schemaVersion: "1",
-          commandId: "command-resume",
-          idempotencyKey: "idempotency-resume",
-          issuedAt: NOW,
-          requestedSpatialScopeRefs: [scope],
-          requestedSourceVersionRefs: [],
-          payload: { workflowRunRef: runRef, expectedStateVersion: "state-v1", resumeCause },
-        },
-      });
-
-    const accepted = await post({
-      kind: "identification-preparation-ready",
-      identificationPreparationSnapshotRef: snapshotRef,
-    });
-    expect(accepted.statusCode).toBe(200);
-    // 路由与端口共用同一份公共 Schema：端口收到的就是命令提交的精确准备引用。
-    expect(resumed[0]).toMatchObject({
-      kind: "resume-run",
-      projectId: "project",
-      actorId: "actor",
-      payload: {
-        workflowRunRef: runRef,
-        expectedStateVersion: "state-v1",
-        resumeCause: {
-          kind: "identification-preparation-ready",
-          identificationPreparationSnapshotRef: snapshotRef,
-        },
-      },
-    });
-
-    // 额外字段、缺失引用与错误引用类型都在授权和端口调用之前按契约失败。
-    for (const resumeCause of [
-      {
-        kind: "identification-preparation-ready",
-        identificationPreparationSnapshotRef: snapshotRef,
-        knowledgePreparationTaskRef: {
-          kind: "knowledge-preparation-task",
-          reference: { entityId: "task", versionId: "1" },
-        },
-      },
-      { kind: "identification-preparation-ready" },
-      {
-        kind: "identification-preparation-ready",
-        identificationPreparationSnapshotRef: {
-          kind: "knowledge-preparation-task",
-          reference: { entityId: "task", versionId: "1" },
-        },
-      },
-    ]) {
-      const rejected = await post(resumeCause);
-      expect(rejected.statusCode).toBe(400);
-      expect(rejected.json().code).toBe("CONTRACT_INVALID");
-    }
-    expect(resumed).toHaveLength(1);
     await app.close();
   });
 
@@ -1744,6 +1641,7 @@ describe("C09 HTTP shell", () => {
           issuedAt: NOW,
           requestedSpatialScopeRefs: [scope],
           requestedSourceVersionRefs: [],
+          unit,
           payload,
         },
       });
@@ -1761,6 +1659,7 @@ describe("C09 HTTP shell", () => {
       projectId: "project",
       actorId: "actor",
       issuedAt: NOW,
+      unit,
       payload: { agentTaskRef },
     });
     expect(authorizedBranches).toEqual(["engineering-data.complete-identification-preparation"]);
@@ -1808,7 +1707,7 @@ describe("C09 HTTP shell", () => {
   });
 
   it("documents the standard SSE resume header", async () => {
-    const app = appFor({ projection: projectionPort(() => undefined) });
+    const app = appFor({ runEventSubscription: eventPort(() => undefined) });
     const response = await app.inject({ method: "GET", url: "/api/v1/openapi.json" });
     const document = response.json() as {
       paths: Record<string, { get: { parameters: Array<{ name: string; in: string }> } }>;
@@ -1840,7 +1739,7 @@ describe("C09 HTTP shell", () => {
     ).toThrow();
   });
 
-  it("passes the exact workflow run reference and durable cursor to ProjectionPortV1", async () => {
+  it("passes the exact workflow run reference and durable cursor to the run event reader", async () => {
     const workflowRunRef = {
       kind: "workflow-run" as const,
       reference: { entityId: "run:变径@一", versionId: "version:2" },
@@ -1849,7 +1748,7 @@ describe("C09 HTTP shell", () => {
     const app = buildApi({
       access: accessStub(),
       ports: {
-        projection: projectionPort((request) => {
+        runEventSubscription: eventPort((request) => {
           seen = request as Record<string, unknown>;
         }),
       },
@@ -1908,9 +1807,6 @@ describe("C09 HTTP shell", () => {
         },
       },
       ports: {
-        projection: projectionPort(() => {
-          throw new Error("unexpected legacy subscription");
-        }),
         runEventSubscription: {
           async subscribeWithSourceAuthorization(request, authorizeEvent) {
             for (let index = 0; index < 2; index += 1) {
@@ -1956,7 +1852,7 @@ describe("C09 HTTP shell", () => {
     let subscribeCalls = 0;
     const app = buildApi({
       access: accessStub(() => authorizeCalls++),
-      ports: { projection: projectionPort(() => subscribeCalls++) },
+      ports: { runEventSubscription: eventPort(() => subscribeCalls++) },
       publicOrigin: ORIGIN,
       now: () => new Date(NOW),
       idGenerator: () => "request-id",
@@ -2293,7 +2189,7 @@ describe("C09 HTTP shell", () => {
     });
 
     const declined = await send(
-      "warning-response.adopt-recommendation",
+      "warning-response.return-recommendation",
       "command-decline",
       declinePayload,
     );
@@ -2336,7 +2232,7 @@ describe("C09 HTTP shell", () => {
 
     expect(humanCommands.map((command) => [command.kind, command.commandId])).toEqual([
       ["adopt-recommendation", "command-adopt"],
-      ["adopt-recommendation", "command-decline"],
+      ["return-recommendation", "command-decline"],
       ["record-execution", "command-execution"],
       ["record-feedback", "command-feedback"],
       ["record-execution", "command-execution"],
@@ -2352,12 +2248,149 @@ describe("C09 HTTP shell", () => {
     expect(legacyCommands).toHaveLength(0);
     expect(authorizedBranches).toEqual([
       "warning-response.adopt-recommendation",
-      "warning-response.adopt-recommendation",
+      "warning-response.return-recommendation",
       "warning-response.record-execution",
       "warning-response.record-feedback",
       "warning-response.record-execution",
     ]);
     await app.close();
+  });
+
+  it("按单元落位的写命令缺单元参数在传输层以契约失败拒绝", async () => {
+    const authorizedBranches: string[] = [];
+    const humanCommands: HumanDecisionFeedbackCommandV1[] = [];
+    const app = buildApi({
+      access: accessStub((branch) => authorizedBranches.push(branch)),
+      ports: {
+        humanDecisionFeedback: humanDecisionFeedbackPort((command) => humanCommands.push(command)),
+      },
+      publicOrigin: ORIGIN,
+      now: () => new Date(NOW),
+      idGenerator: () => "request-id",
+    });
+    const url = "/api/v1/projects/project/commands/warning-response.adopt-recommendation";
+    const headers = { ...jsonHeaders, cookie: `${HTTP_COOKIE_NAME_V1}=opaque-token` };
+    const body = humanDecisionBody("command-adopt", adoptPayload);
+    const withoutUnit: Record<string, unknown> = { ...body };
+    delete withoutUnit.unit;
+
+    const missing = await app.inject({ method: "POST", url, headers, payload: withoutUnit });
+    expect(missing.statusCode).toBe(400);
+    expect(missing.json().code).toBe("CONTRACT_INVALID");
+    expect(humanCommands).toHaveLength(0);
+
+    const accepted = await app.inject({ method: "POST", url, headers, payload: body });
+    expect(accepted.statusCode).toBe(200);
+    // 单元参数逐字段搬进领域请求；授权范围由会话决定，不被单元参数改写。
+    expect(humanCommands[0]).toMatchObject({ unit });
+    await app.close();
+  });
+
+  it("单元端口独立激活，未注入的启动和维护入口不注册也不进入 OpenAPI", async () => {
+    const branches = [
+      "risk-identification.preflight-unit",
+      "risk-identification.start-unit",
+      "engineering-data.maintain-process",
+      "engineering-data.bind-process",
+      "engineering-data.bind-segment",
+      "engineering-data.bind-monitoring-series",
+    ] as const;
+    const calls: unknown[] = [];
+    const app = buildApi({
+      access: accessStub(),
+      ports: {
+        unitPreflight: async (command) => {
+          calls.push(command);
+          return {
+            kind: "succeeded",
+            result: {
+              unit: command.unit!,
+              canStart: false,
+              missing: ["资料缺项"],
+              readableSegmentCount: 0,
+              unboundSegmentCount: 0,
+            },
+          };
+        },
+      },
+      publicOrigin: ORIGIN,
+      now: () => new Date(NOW),
+    });
+    try {
+      const paths = (await app.inject({ method: "GET", url: "/api/v1/openapi.json" })).json().paths;
+      const unit = {
+        businessSpatialScopeRef: scope,
+        engineeringProcessRef: {
+          kind: "engineering-process",
+          reference: { entityId: "ep", versionId: "1" },
+        },
+      };
+      const headers = { ...jsonHeaders, cookie: `${HTTP_COOKIE_NAME_V1}=opaque-token` };
+      const payload = {
+        ...sourceBody(),
+        unit,
+        payload: {
+          projectRevisionRef: {
+            kind: "project-revision",
+            reference: { entityId: "project", versionId: "1" },
+          },
+        },
+      };
+      for (const branch of branches) {
+        const path = `/api/v1/projects/{projectId}/commands/${branch}`;
+        const response = await app.inject({
+          method: "POST",
+          url: path.replace("{projectId}", "project"),
+          headers,
+          payload,
+        });
+        if (branch === "risk-identification.preflight-unit") {
+          expect(paths[path]).toBeDefined();
+          expect(response.statusCode).toBe(200);
+          expect(response.json()).toMatchObject({
+            kind: "succeeded",
+            result: { unit, canStart: false },
+          });
+        } else {
+          expect(paths[path]).toBeUndefined();
+          expect(response.statusCode).toBe(404);
+        }
+        expect(requiredActionsForBranchV1(branch)).toEqual([
+          branch.startsWith("engineering-data.") ? "manage-project" : "start-identification",
+        ]);
+      }
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toMatchObject({ kind: "preflight-unit", unit, projectId: "project" });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("每条按单元落位的写命令路由条目在传输信封强制单元参数", () => {
+    const entries = HTTP_ROUTE_CATALOG_V1.filter(
+      (entry) => entry.mode === "command" && isUnitScopedCommandBranchV1(entry.branch),
+    );
+    expect(entries.map((entry) => entry.branch).sort()).toEqual(
+      [...UNIT_SCOPED_COMMAND_BRANCHES_V1].sort(),
+    );
+    for (const entry of entries) {
+      const result = entry.requestSchema.safeParse({
+        schemaVersion: "1",
+        commandId: "command-unit",
+        idempotencyKey: "idempotency-unit",
+        issuedAt: NOW,
+        requestedSpatialScopeRefs: [scope],
+        requestedSourceVersionRefs: [],
+        payload: {},
+      });
+      expect(result.success, entry.branch).toBe(false);
+      if (!result.success) {
+        expect(
+          result.error.issues.some((issue) => issue.path.join(".") === "unit"),
+          entry.branch,
+        ).toBe(true);
+      }
+    }
   });
 
   it("keeps the other record branches on the original port and each set unavailable without its port", async () => {
@@ -2437,14 +2470,13 @@ describe("C09 HTTP shell", () => {
     // 路由拆分不改变路径、分支、能力值，只改变承载端口。
     const recordBranches = [
       "warning-response.acknowledge",
-      "warning-response.calculate-deviation",
       "warning-response.create-calibration-suggestion",
       "warning-response.adopt-recommendation",
       "warning-response.record-execution",
       "warning-response.record-feedback",
     ];
     const catalog = HTTP_ROUTE_CATALOG_V1.filter((entry) => recordBranches.includes(entry.branch));
-    expect(catalog).toHaveLength(6);
+    expect(catalog).toHaveLength(5);
     expect(
       catalog.map((entry) => [
         entry.branch,
@@ -2454,12 +2486,6 @@ describe("C09 HTTP shell", () => {
       ]),
     ).toEqual([
       ["warning-response.acknowledge", "acknowledge", "warningResponse", ["acknowledge-warning"]],
-      [
-        "warning-response.calculate-deviation",
-        "calculate-deviation",
-        "warningResponse",
-        ["record-execution-and-feedback"],
-      ],
       [
         "warning-response.create-calibration-suggestion",
         "create-calibration-suggestion",
@@ -2714,46 +2740,38 @@ describe("C32 read surface routes", () => {
       payload: queryBody(payload),
     });
 
-  it("routes the four engineering-data catalog branches to the catalog port", async () => {
-    const seen: { kind?: string; projectId?: string; actorId?: string }[] = [];
+  it("监测序列明细和目录共享授权分支", async () => {
     const authorizedBranches: string[] = [];
+    const monitoringSeriesRef = {
+      kind: "monitoring-series",
+      reference: { entityId: "series", versionId: "1" },
+    };
     const app = buildApi({
       access: accessStub((branch) => authorizedBranches.push(branch)),
       ports: {
         engineeringDataCatalog: {
           read: async (query) => {
-            seen.push(query);
+            expect(query).toMatchObject({
+              kind: "series-observations",
+              projectId: "project",
+              actorId: "actor",
+              payload: { monitoringSeriesRef },
+            });
             return {
               kind: "succeeded",
-              result: {
-                kind: "context-read",
-                projectId: query.projectId,
-                contextStatus: "active",
-                missingApplicabilityDimensions: [],
-                spatialScopes: [],
-              },
+              result: { kind: "series-observations", monitoringSeriesRef, items: [] },
             };
           },
         },
       },
       publicOrigin: ORIGIN,
-      now: () => new Date(NOW),
-      idGenerator: () => "request-id",
     });
-
-    const response = await postQuery(app, "engineering-data.context-read", {});
+    const response = await postQuery(app, "engineering-data.monitoring-catalog", {
+      kind: "series-observations",
+      monitoringSeriesRef,
+    });
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      kind: "succeeded",
-      result: { kind: "context-read", contextStatus: "active" },
-    });
-    expect(authorizedBranches).toEqual(["engineering-data.context-read"]);
-    expect(seen[0]).toMatchObject({
-      kind: "context-read",
-      projectId: "project",
-      actorId: "actor",
-      queryId: "query-1",
-    });
+    expect(authorizedBranches).toEqual(["engineering-data.monitoring-catalog"]);
     await app.close();
   });
 
@@ -3043,7 +3061,9 @@ describe("C32 read surface routes", () => {
       idGenerator: () => "request-id",
     });
     // 契约外字段在 transport 严格信封处即被拒绝，不进入端口。
-    const invalid = await postQuery(active, "engineering-data.context-read", { leaked: true });
+    const invalid = await postQuery(active, "engineering-data.monitoring-catalog", {
+      leaked: true,
+    });
     expect(invalid.statusCode).toBe(400);
     expect(invalid.json().code).toBe("CONTRACT_INVALID");
     await app.close();
@@ -3108,7 +3128,7 @@ describe("C33 read surface routes", () => {
                 workItemCoverage: [],
                 mergeGroups: [],
                 agentTaskRefs: [],
-                reviewTaskRefs: [],
+                approvalSubmissionRefs: [],
                 resultCounts: {
                   plannedWorkItemCount: 0,
                   completedWorkItemCount: 0,
@@ -3204,7 +3224,7 @@ describe("C33 read surface routes", () => {
                 workItemCoverage: [],
                 mergeGroups: [],
                 agentTaskRefs: [],
-                reviewTaskRefs: [],
+                approvalSubmissionRefs: [],
                 resultCounts: {
                   plannedWorkItemCount: 0,
                   completedWorkItemCount: 0,
@@ -3268,16 +3288,16 @@ describe("C33 read surface routes", () => {
     await app.close();
   });
 
-  it("routes review-audit.queue-read to the queue read port", async () => {
+  it("routes review-audit.read to the queue read port", async () => {
     const seen: Record<string, unknown>[] = [];
     const authorizedBranches: string[] = [];
     const app = buildApi({
       access: accessStub((branch) => authorizedBranches.push(branch)),
       ports: {
-        reviewQueueRead: {
+        reviewAuditRead: {
           read: async (query) => {
             seen.push({ kind: query.kind, payload: query.payload });
-            return { kind: "succeeded", result: { kind: "queue-read", items: [] } };
+            return { kind: "succeeded", result: { kind: "decision-queue", items: [] } };
           },
         },
       },
@@ -3286,14 +3306,17 @@ describe("C33 read surface routes", () => {
       idGenerator: () => "request-id",
     });
 
-    const response = await postQuery(app, "review-audit.queue-read", { status: "pending" });
+    const response = await postQuery(app, "review-audit.read", {
+      kind: "decision-queue",
+      status: "submitted",
+    });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({
       kind: "succeeded",
-      result: { kind: "queue-read", items: [] },
+      result: { kind: "decision-queue", items: [] },
     });
-    expect(authorizedBranches).toEqual(["review-audit.queue-read"]);
-    expect(seen[0]).toMatchObject({ kind: "queue-read", payload: { status: "pending" } });
+    expect(authorizedBranches).toEqual(["review-audit.read"]);
+    expect(seen[0]).toMatchObject({ kind: "decision-queue", payload: { status: "submitted" } });
     await app.close();
   });
 
@@ -3339,7 +3362,7 @@ describe("C33 read surface routes", () => {
       "risk-identification.run-read",
       "risk-identification.record-catalog",
       "risk-identification.record-read",
-      "review-audit.queue-read",
+      "review-audit.read",
     ]) {
       const response = await postQuery(app, branch, {});
       expect(response.statusCode).toBe(404);
@@ -3348,7 +3371,7 @@ describe("C33 read surface routes", () => {
     const active = buildApi({
       access: accessStub(),
       ports: {
-        reviewQueueRead: {
+        reviewAuditRead: {
           read: async () => {
             throw new Error("should not be reached");
           },
@@ -3359,7 +3382,7 @@ describe("C33 read surface routes", () => {
       idGenerator: () => "request-id",
     });
     // 契约外字段在 transport 严格信封处即被拒绝，不进入端口。
-    const invalid = await postQuery(active, "review-audit.queue-read", { leaked: true });
+    const invalid = await postQuery(active, "review-audit.read", { leaked: true });
     expect(invalid.statusCode).toBe(400);
     expect(invalid.json().code).toBe("CONTRACT_INVALID");
     await app.close();
@@ -3564,7 +3587,7 @@ describe("C34 assessment and warning-response read surface", () => {
       reference: { entityId: "sug-1", versionId: "1" },
     };
     const decisionRef = {
-      kind: "review-decision" as const,
+      kind: "approval-decision" as const,
       reference: { entityId: "dec-1", versionId: "1" },
     };
 
@@ -3573,7 +3596,7 @@ describe("C34 assessment and warning-response read surface", () => {
         await postCommand(app, "warning-response.calibration-review-outcome", "command-reject", {
           schemaVersion: "1",
           calibrationSuggestionRef: suggestionRef,
-          reviewDecisionRef: decisionRef,
+          approvalDecisionRef: decisionRef,
           outcome: "reject",
         })
       ).statusCode,
@@ -3583,7 +3606,7 @@ describe("C34 assessment and warning-response read surface", () => {
         await postCommand(app, "warning-response.calibration-governance-draft", "command-draft", {
           schemaVersion: "1",
           calibrationSuggestionRef: suggestionRef,
-          reviewDecisionRef: decisionRef,
+          approvalDecisionRef: decisionRef,
           outcome: "approve-draft-creation",
         })
       ).statusCode,
@@ -3604,7 +3627,7 @@ describe("C34 assessment and warning-response read surface", () => {
         await postCommand(app, "warning-response.calibration-review-outcome", "command-mismatch", {
           schemaVersion: "1",
           calibrationSuggestionRef: suggestionRef,
-          reviewDecisionRef: decisionRef,
+          approvalDecisionRef: decisionRef,
           outcome: "approve-draft-creation",
         })
       ).statusCode,
@@ -3618,7 +3641,7 @@ describe("C34 assessment and warning-response read surface", () => {
           {
             schemaVersion: "1",
             calibrationSuggestionRef: suggestionRef,
-            reviewDecisionRef: decisionRef,
+            approvalDecisionRef: decisionRef,
             outcome: "reject",
           },
         )
@@ -3636,7 +3659,7 @@ describe("C34 assessment and warning-response read surface", () => {
       reference: { entityId: "sug-1", versionId: "1" },
     };
     const decisionRef = {
-      kind: "review-decision" as const,
+      kind: "approval-decision" as const,
       reference: { entityId: "dec-1", versionId: "1" },
     };
     const draftShape = {
@@ -3685,7 +3708,7 @@ describe("C34 assessment and warning-response read surface", () => {
       {
         schemaVersion: "1",
         calibrationSuggestionRef: suggestionRef,
-        reviewDecisionRef: decisionRef,
+        approvalDecisionRef: decisionRef,
         outcome: "reject",
       },
     );
@@ -3696,7 +3719,7 @@ describe("C34 assessment and warning-response read surface", () => {
       {
         schemaVersion: "1",
         calibrationSuggestionRef: suggestionRef,
-        reviewDecisionRef: decisionRef,
+        approvalDecisionRef: decisionRef,
         outcome: "approve-draft-creation",
       },
     );
@@ -3930,6 +3953,53 @@ describe("C35 有界窄读与系统面路由", () => {
     });
     expect(response.statusCode).toBe(400);
     expect(seen.reads).toHaveLength(0);
+  });
+
+  it("系统知识命令仅接收系统范围，交由会话授权的治理端口执行", async () => {
+    const releaseRef = {
+      kind: "knowledge-release" as const,
+      reference: { entityId: "public", versionId: "1" },
+    };
+    const seen: unknown[] = [];
+    const app = buildWithPorts({
+      systemAdministration: administrationStub({ reads: [], commands: [] }, true),
+      systemKnowledgeGovernance: {
+        async governSystem(input) {
+          seen.push(input);
+          return {
+            kind: "succeeded",
+            result: { kind: "release", knowledgeReleaseRef: releaseRef },
+          };
+        },
+      },
+    });
+    const url = "/api/v1/operations/knowledge/commands";
+    const command = {
+      schemaVersion: "1",
+      commandId: "public-stop",
+      idempotencyKey: "public-stop",
+      issuedAt: NOW,
+      scope: "system",
+      action: { kind: "deactivate-release", releaseRef, reasonCode: "superseded" },
+    };
+    try {
+      for (const payload of [
+        { ...command, scope: "project" },
+        { ...command, projectId: "private" },
+      ])
+        expect(
+          (await app.inject({ method: "POST", url, headers: cookieHeaders, payload })).statusCode,
+        ).toBe(400);
+      expect(
+        (await app.inject({ method: "POST", url, headers: cookieHeaders, payload: command }))
+          .statusCode,
+      ).toBe(200);
+      expect(seen).toEqual([{ sessionToken: "opaque-token", command }]);
+      const paths = (await app.inject({ method: "GET", url: "/api/v1/openapi.json" })).json().paths;
+      expect(paths[url].post.operationId).toBe("riskflow_knowledge-governance-command");
+    } finally {
+      await app.close();
+    }
   });
 
   it("requires the current administrator proof before serving operations queries", async () => {
@@ -4738,6 +4808,24 @@ describe("CH-4 工程工作区专用接缝", () => {
       },
     });
     expect(crossProject.statusCode).toBe(400);
+    expect(seen).toHaveLength(0);
+  });
+
+  it("系统路由不走分支信封，不接受单元参数", async () => {
+    const seen: Record<string, unknown>[] = [];
+    const app = buildWithPorts(workspacePorts(seen));
+    const withUnit = await app.inject({
+      method: "POST",
+      url: "/api/v1/projects/project/engineering-workspace/queries",
+      headers: cookieHeaders,
+      payload: {
+        queryId: "query-1",
+        requestedAt: NOW,
+        unit,
+        payload: { kind: "context" },
+      },
+    });
+    expect(withUnit.statusCode).toBe(400);
     expect(seen).toHaveLength(0);
   });
 

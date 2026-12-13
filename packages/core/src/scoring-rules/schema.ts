@@ -19,7 +19,7 @@ import {
   ContentArtifactRefV1Schema,
   KnowledgeReleaseRefV1Schema,
   KnowledgeRevisionRefV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   ModuleErrorV1Schema,
   ProjectRevisionRefV1Schema,
   ProjectRuleScoringProvenanceV1Schema,
@@ -817,8 +817,8 @@ export const ScoringRuleValidationViewV1Schema = z.strictObject({
 });
 export type ScoringRuleValidationViewV1 = z.infer<typeof ScoringRuleValidationViewV1Schema>;
 
-const requiredPrepareActions = MODULE_BRANCH_ACTION_V1["knowledge-modeling.assessment-basis"];
-const requiredDataCleaningActions = MODULE_BRANCH_ACTION_V1["engineering-data.evidence-access"];
+const requiredPrepareActions = requiredActionsForBranchV1("knowledge-modeling.assessment-basis");
+const requiredDataCleaningActions = requiredActionsForBranchV1("engineering-data.evidence-access");
 
 export const PrepareScoringRuleAuthoringV1Schema = z
   .strictObject({

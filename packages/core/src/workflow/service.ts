@@ -7,6 +7,7 @@ import type { VersionReference } from "@riskflow/contracts/common";
 import type { AssessmentEntrySnapshotRefV1 } from "@riskflow/contracts/workflows";
 import type {
   ApplicabilityMetadataSnapshotRefV1,
+  AssessmentReasonV1,
   AuthorizationContextV2,
   ContentArtifactRefV1,
   ContractReferenceV1,
@@ -824,6 +825,14 @@ export const assessmentReasonForWorkflowReassessmentV1 = (
   | "applicable-rule-set"
   | "weight-or-strategy"
   | "risk-matrix" => (reason === "weight-strategy" ? "weight-or-strategy" : reason);
+
+/**
+ * 评估侧理由到工作流重评原因的唯一映射：与 `assessmentReasonForWorkflowReassessmentV1` 互逆，
+ * 供命令处理在内部启动重评运行时构造 `reassess` 入口载荷；两套取值仍各守一份事实源。
+ */
+export const workflowReassessmentReasonForAssessmentV1 = (
+  reason: AssessmentReasonV1,
+): WorkflowReassessmentReasonV1 => (reason === "weight-or-strategy" ? "weight-strategy" : reason);
 
 /** 从公开 `reassess` 启动载荷取出不可变重评入口事实；非重评返回 undefined。 */
 export const reassessmentEntryFromStartPayloadV1 = (

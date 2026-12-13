@@ -36,7 +36,6 @@ describe("C27 处置建议 PostgreSQL 链", () => {
     state.setMeasureAvailability("available");
     state.setValidationOverrides(null);
     state.setSiteContextOverrides(null);
-    state.setReviewEnabled(true);
   });
 
   afterAll(async () => {
@@ -78,7 +77,7 @@ describe("C27 处置建议 PostgreSQL 链", () => {
     let mode: "satisfied" | "conflict" | "denied" = "satisfied";
     const reads: { input: unknown; record: unknown }[] = [];
     const constraints: { input: unknown; record: unknown; basis: unknown }[] = [];
-    // 只合成工程规则窄读；预警、候选、三项校验、C04/C07/C03和正式建议仍走真实实现。
+    // 只合成工程规则窄读；预警、候选、三项校验、C04/C03和正式建议仍走真实实现。
     const ruleBasis: NonNullable<Parameters<typeof startRecommendationFixture>[1]> = {
       readProjectRuleBasis: async (input) => {
         reads.push({ input: input.inputSnapshotRef, record: input.assessmentRecordRef });
@@ -219,7 +218,7 @@ describe("C27 处置建议 PostgreSQL 链", () => {
         } else {
           expect(result).toMatchObject(
             scenario === "conflict"
-              ? { kind: "succeeded", result: { kind: "waiting-review" } }
+              ? { kind: "succeeded", result: { kind: "candidate" } }
               : { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } },
           );
           expect(await state.countRows("response_recommendations")).toBe(before);
@@ -603,8 +602,136 @@ describe("C27 处置建议 PostgreSQL 链", () => {
     expect(await state.countReceiptsForCommand("c27-bind-command")).toBe(1);
   });
 
+  pgIt("真实 submit-recommendation 固定候选理由与单元，重复提交返回同一待审提交", async () => {
+    const state = fixture!;
+    const { opened, queryResultRef, agent } = await freezeAndBind({
+      prefix: "c27-submit",
+      assessments: 1,
+    });
+    const unit = state.evaluationUnitRef;
+    const bound = await state.createCandidate({
+      commandId: "c27-submit-bind",
+      unit,
+      warningResponseTaskRef: opened.taskRef,
+      measureCandidateQueryResultRef: queryResultRef,
+      agentTaskResultRef: agent.agentResultRef!,
+      responseGenerationPolicyRef: state.generationPolicyRef,
+    });
+    expect(bound.kind).toBe("succeeded");
+    if (bound.kind !== "succeeded" || bound.result.kind !== "candidate") return;
+    const candidateRef = bound.result.recommendationCandidateRef;
+    const recorded = await state.validateAndRecord({
+      commandId: "c27-submit-validation",
+      recommendationCandidateRef: candidateRef,
+      responseValidationPolicyRef: state.validationPolicyRef,
+      siteContextRef: state.siteContextRef,
+    });
+    expect(recorded.kind).toBe("succeeded");
+    if (recorded.kind !== "succeeded" || recorded.result.kind !== "recorded") return;
+
+    const reason = "现场已核对措施和作业窗口，提交审批。";
+    const submitted = await state.submitRecommendation({
+      commandId: "c27-submit-command",
+      recommendationCandidateRef: candidateRef,
+      reason,
+      unit,
+    });
+    expect(submitted.kind).toBe("succeeded");
+    if (submitted.kind !== "succeeded" || submitted.result.kind !== "submitted") return;
+    const approvalSubmissionRef = submitted.result.approvalSubmissionRef;
+    const submission = await state.db
+      .selectFrom("business.approval_submissions")
+      .select(["submission_reason", "target_ref", "status"])
+      .where("project_id", "=", state.projectId)
+      .where("approval_submission_id", "=", approvalSubmissionRef.reference.entityId)
+      .where("version_id", "=", approvalSubmissionRef.reference.versionId)
+      .executeTakeFirst();
+    expect(submission).toMatchObject({
+      submission_reason: reason,
+      status: "submitted",
+      target_ref: candidateRef,
+    });
+
+    const placementFor = (factKind: string, entityId: string, versionId: string) =>
+      state.db
+        .selectFrom("business.evaluation_unit_placements")
+        .selectAll()
+        .where("project_id", "=", state.projectId)
+        .where("fact_kind", "=", factKind)
+        .where("fact_entity_id", "=", entityId)
+        .where("fact_version_id", "=", versionId)
+        .executeTakeFirst();
+    const [candidatePlacement, approvalPlacement] = await Promise.all([
+      placementFor(
+        "recommendation-candidate",
+        candidateRef.reference.entityId,
+        candidateRef.reference.versionId,
+      ),
+      placementFor(
+        "approval-submission",
+        approvalSubmissionRef.reference.entityId,
+        approvalSubmissionRef.reference.versionId,
+      ),
+    ]);
+    expect(
+      [candidatePlacement, approvalPlacement].map((row) =>
+        row === undefined
+          ? undefined
+          : {
+              factKind: row.fact_kind,
+              factEntityId: row.fact_entity_id,
+              factVersionId: row.fact_version_id,
+              businessSpatialScopeEntityId: row.business_spatial_scope_entity_id,
+              businessSpatialScopeVersionId: row.business_spatial_scope_version_id,
+              engineeringProcessEntityId: row.engineering_process_entity_id,
+              engineeringProcessVersionId: row.engineering_process_version_id,
+            },
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        {
+          factKind: "recommendation-candidate",
+          factEntityId: candidateRef.reference.entityId,
+          factVersionId: candidateRef.reference.versionId,
+          businessSpatialScopeEntityId: unit.businessSpatialScopeRef.reference.entityId,
+          businessSpatialScopeVersionId: unit.businessSpatialScopeRef.reference.versionId,
+          engineeringProcessEntityId: unit.engineeringProcessRef.reference.entityId,
+          engineeringProcessVersionId: unit.engineeringProcessRef.reference.versionId,
+        },
+        {
+          factKind: "approval-submission",
+          factEntityId: approvalSubmissionRef.reference.entityId,
+          factVersionId: approvalSubmissionRef.reference.versionId,
+          businessSpatialScopeEntityId: unit.businessSpatialScopeRef.reference.entityId,
+          businessSpatialScopeVersionId: unit.businessSpatialScopeRef.reference.versionId,
+          engineeringProcessEntityId: unit.engineeringProcessRef.reference.entityId,
+          engineeringProcessVersionId: unit.engineeringProcessRef.reference.versionId,
+        },
+      ]),
+    );
+
+    const repeated = await state.submitRecommendation({
+      commandId: "c27-submit-replay",
+      recommendationCandidateRef: candidateRef,
+      reason,
+      unit,
+    });
+    expect(repeated).toMatchObject({
+      kind: "succeeded",
+      result: { kind: "submitted", approvalSubmissionRef },
+    });
+    const conflictingReason = await state.submitRecommendation({
+      commandId: "c27-submit-conflicting-reason",
+      recommendationCandidateRef: candidateRef,
+      reason: "对同一待审候选替换原提交理由。",
+      unit,
+    });
+    expect(conflictingReason).toMatchObject({ kind: "failed", error: { code: "STALE_VERSION" } });
+  });
+
   pgIt("create-candidate 拒绝错配、过期与失败结果", async () => {
     const state = fixture!;
+    const before = await state.countRows("response_recommendations");
     const { opened, queryResultRef, agent } = await freezeAndBind({
       prefix: "c27-mismatch",
       assessments: 1,
@@ -661,7 +788,7 @@ describe("C27 处置建议 PostgreSQL 链", () => {
     expect(
       await state.countCommandRows("recommendation_candidates", "c27-mismatch-failed-command"),
     ).toBe(0);
-    expect(await state.countRows("response_recommendations")).toBe(0);
+    expect(await state.countRows("response_recommendations")).toBe(before);
   });
 
   pgIt("三项均通过时正式建议入库并可重放", async () => {
@@ -782,7 +909,7 @@ describe("C27 处置建议 PostgreSQL 链", () => {
     }
   });
 
-  pgIt("冻结映射缺失或措施未覆盖已解析指标时待复核且无正式建议", async () => {
+  pgIt("冻结映射缺失或措施未覆盖已解析指标时只保留失败候选", async () => {
     for (const variant of ["missing-mapping", "uncovered-target"] as const) {
       const state = await startRecommendationFixture(variant);
       try {
@@ -797,7 +924,7 @@ describe("C27 处置建议 PostgreSQL 链", () => {
           responseValidationPolicyRef: state.validationPolicyRef,
           siteContextRef: state.siteContextRef,
         });
-        expect(result.kind === "succeeded" && result.result.kind).toBe("waiting-review");
+        expect(result.kind === "succeeded" && result.result.kind).toBe("candidate");
         const row = await state.db
           .selectFrom("business.recommendation_validations")
           .selectAll()
@@ -806,7 +933,7 @@ describe("C27 处置建议 PostgreSQL 链", () => {
         expect(row?.trigger_consistency_passed).toBe(false);
         expect(row?.standards_compliance_passed).toBe(true);
         expect(row?.site_feasibility_passed).toBe(true);
-        expect(row?.review_task_id).toBeTruthy();
+        expect(row?.review_task_id).toBeNull();
         const evidence = row?.validation_payload as {
           diagnostics: { reasonCode: string }[];
         };
@@ -826,7 +953,7 @@ describe("C27 处置建议 PostgreSQL 链", () => {
     }
   });
 
-  pgIt("任一项失败或依据缺失时保留失败快照并进入复核", async () => {
+  pgIt("任一项失败或依据缺失时保留失败快照且不能提交采纳", async () => {
     const state = fixture!;
     const missingTarget = await freezeAndBind({ prefix: "c27-fail-trigger", assessments: 1 });
     state.setValidationOverrides({
@@ -840,13 +967,18 @@ describe("C27 处置建议 PostgreSQL 链", () => {
     });
     expect(triggerRejected.kind).toBe("succeeded");
     if (triggerRejected.kind !== "succeeded") return;
-    expect(triggerRejected.result.kind).toBe("waiting-review");
-    const reviewTaskRef =
-      triggerRejected.result.kind === "waiting-review"
-        ? triggerRejected.result.reviewTaskRef
-        : undefined;
-    expect(reviewTaskRef?.reviewType).toBe("response-candidate");
-    expect(reviewTaskRef?.targetRef).toEqual(missingTarget.agent.candidateRef);
+    expect(triggerRejected.result).toEqual({
+      kind: "candidate",
+      recommendationCandidateRef: missingTarget.agent.candidateRef,
+    });
+    expect(
+      await state.submitRecommendation({
+        commandId: "c27-submit-invalid-candidate",
+        recommendationCandidateRef: missingTarget.agent.candidateRef!,
+        reason: "验证失败候选不能提交采纳",
+        unit: state.evaluationUnitRef,
+      }),
+    ).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
     const triggerValidation = await state.db
       .selectFrom("business.recommendation_validations")
       .selectAll()
@@ -856,12 +988,12 @@ describe("C27 处置建议 PostgreSQL 链", () => {
     expect(triggerValidation?.trigger_consistency_passed).toBe(false);
     expect(triggerValidation?.standards_compliance_passed).toBe(true);
     expect(triggerValidation?.site_feasibility_passed).toBe(true);
-    expect(triggerValidation?.review_task_id).toBe(reviewTaskRef?.reference.entityId);
+    expect(triggerValidation?.review_task_id).toBeNull();
     expect(
       await state.countCommandRows("response_recommendations", "c27-fail-trigger-command"),
     ).toBe(0);
 
-    // C07 成功而 C27 事务失败后，同键重试复用同一 review ref，且不产生正式建议。
+    // 审计冲突回滚后，同键重试只写一次校验事实。
     const auditConflict = validateAuditId("c27-fail-retry-command");
     const retried = await freezeAndBind({ prefix: "c27-fail-retry", assessments: 1 });
     state.setValidationOverrides({
@@ -885,8 +1017,10 @@ describe("C27 处置建议 PostgreSQL 链", () => {
       responseValidationPolicyRef: state.validationPolicyRef,
       siteContextRef: state.siteContextRef,
     });
-    expect(retry.kind).toBe("succeeded");
-    if (retry.kind !== "succeeded" || retry.result.kind !== "waiting-review") return;
+    expect(retry).toMatchObject({
+      kind: "succeeded",
+      result: { kind: "candidate", recommendationCandidateRef: retried.agent.candidateRef },
+    });
     const retriedRow = await state.db
       .selectFrom("business.recommendation_validations")
       .selectAll()
@@ -894,8 +1028,8 @@ describe("C27 处置建议 PostgreSQL 链", () => {
       .where("candidate_id", "=", retried.agent.candidateRef!.reference.entityId)
       .executeTakeFirst();
     expect(retriedRow?.standards_compliance_passed).toBe(false);
-    expect(retriedRow?.review_task_id).toBe(retry.result.reviewTaskRef.reference.entityId);
-    expect(await state.countReviewTasks(retried.agent.candidateRef!.reference.entityId)).toBe(1);
+    expect(retriedRow?.review_task_id).toBeNull();
+    expect(await state.countReviewTasks(retried.agent.candidateRef!.reference.entityId)).toBe(0);
     expect(
       await state.countCommandRows("recommendation_validations", "c27-fail-retry-command"),
     ).toBe(1);
@@ -903,7 +1037,7 @@ describe("C27 处置建议 PostgreSQL 链", () => {
       0,
     );
 
-    // 现场资源与工序依据不足同样只进入复核。
+    // 现场资源与工序依据不足同样保留候选。
     const siteFailed = await freezeAndBind({ prefix: "c27-fail-site", assessments: 1 });
     state.setSiteContextOverrides({ availableResources: [], processStatus: "已完工" });
     const siteRejected = await state.validateAndRecord({
@@ -912,7 +1046,7 @@ describe("C27 处置建议 PostgreSQL 链", () => {
       responseValidationPolicyRef: state.validationPolicyRef,
       siteContextRef: state.siteContextRef,
     });
-    expect(siteRejected.kind === "succeeded" && siteRejected.result.kind).toBe("waiting-review");
+    expect(siteRejected.kind === "succeeded" && siteRejected.result.kind).toBe("candidate");
     const siteValidation = await state.db
       .selectFrom("business.recommendation_validations")
       .selectAll()

@@ -62,26 +62,24 @@ const REQUIRED_DEPENDENCIES = [
 
 describe("C24 识别子图组合根", () => {
   it.each([
-    "knowledge-revision",
-    "rule-conflict",
-    "response-candidate",
-    "calibration-suggestion",
-    "identification-group",
-  ] as const)("复核决定 %s 仅在识别类型进入识别恢复", async (reviewType) => {
+    ["response-adoption", "recommendation-candidate"],
+    ["calibration-approval", "calibration-suggestion"],
+    ["scoring-acceptance", "content-artifact"],
+    ["identification-acceptance", "identification-group"],
+  ] as const)("审批决定 %s 仅在识别类型进入识别恢复", async (approvalPoint, targetKind) => {
     const ref = (kind: string) => ({ kind, reference: { entityId: kind, versionId: "1" } });
-    const reviewTaskRef = {
-      ...ref("review-task"),
-      reviewType,
-      targetRef: ref(reviewType),
-      waitingRunRef: ref("workflow-run"),
+    const approvalSubmissionRef = {
+      ...ref("approval-submission"),
+      approvalPoint,
+      targetRef: ref(targetKind),
     };
     const event = DomainEventV1Schema.parse({
       schemaVersion: "1",
-      eventId: `review-${reviewType}`,
+      eventId: `approval-${approvalPoint}`,
       eventVersion: 1,
-      eventType: "review.review-resolved.v1",
+      eventType: "approval.decided.v1",
       projectId: "project-1",
-      aggregateRef: reviewTaskRef,
+      aggregateRef: ref("approval-submission"),
       occurredAt: "2026-10-17T00:00:00.000Z",
       recordedAt: "2026-10-17T00:00:00.000Z",
       causationId: "decide-review",
@@ -91,8 +89,8 @@ describe("C24 识别子图组合根", () => {
       authorizationContextRef: ref("authorization-context"),
       auditTrailRef: ref("audit-trail"),
       payload: {
-        reviewTaskRef,
-        reviewDecisionRef: ref("review-decision"),
+        approvalSubmissionRef,
+        approvalDecisionRef: ref("approval-decision"),
         resumeRunRef: ref("workflow-run"),
       },
     });
@@ -111,12 +109,12 @@ describe("C24 识别子图组合根", () => {
       },
     };
     const result = createIdentificationGraphComposition(options).consumeRecoveryEvent(event);
-    if (reviewType === "identification-group") {
+    if (approvalPoint === "identification-acceptance") {
       await expect(result).rejects.toBeInstanceOf(TypeError);
       expect(recoveryRequests).toBe(1);
     } else {
       await expect(result).resolves.toEqual({
-        resultRef: event.payload.reviewDecisionRef,
+        resultRef: event.payload.approvalDecisionRef,
         replayed: false,
       });
       expect(recoveryRequests).toBe(0);

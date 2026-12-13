@@ -13,6 +13,8 @@ import { MaterialCatalogChangeV1Schema } from "../materials/index.js";
 import { ProjectRuleImpactSeverityV1Schema } from "../project-rules/index.js";
 import {
   ApplicabilityMetadataSnapshotRefV1Schema,
+  ApprovalDecisionRefV1Schema,
+  ApprovalSubmissionRefV1Schema,
   AssessmentInputSnapshotRefV1Schema,
   AssessmentPreparationSnapshotRefV1Schema,
   AuthorizationContextRefV1Schema,
@@ -375,7 +377,7 @@ export const DomainEventV1Schema = z.discriminatedUnion("eventType", [
     z.strictObject({
       deviationRecordRef: DeviationRecordRefV1Schema,
       calibrationSuggestionRef: CalibrationSuggestionRefV1Schema,
-      reviewTaskRef: ReviewTaskRefV1Schema,
+      approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
     }),
   ),
   eventSchema(
@@ -416,5 +418,25 @@ export const DomainEventV1Schema = z.discriminatedUnion("eventType", [
         message: "review run mismatch",
       });
   }),
+  // 审批事实事件（design D-05／D-20）：只携带跨模块引用，不复制候选、规则、证据或模型正文。
+  eventSchema(
+    "approval.submitted.v1",
+    z.strictObject({
+      approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
+      waitingRunRef: WorkflowRunRefV1Schema.optional(),
+    }),
+  ),
+  eventSchema(
+    "approval.withdrawn.v1",
+    z.strictObject({ approvalSubmissionRef: ApprovalSubmissionRefV1Schema }),
+  ),
+  eventSchema(
+    "approval.decided.v1",
+    z.strictObject({
+      approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
+      approvalDecisionRef: ApprovalDecisionRefV1Schema,
+      resumeRunRef: WorkflowRunRefV1Schema.optional(),
+    }),
+  ),
 ]);
 export type DomainEventV1 = z.infer<typeof DomainEventV1Schema>;

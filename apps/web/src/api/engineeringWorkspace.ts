@@ -11,7 +11,10 @@ import {
   type SpatialBusinessRevisionV1,
 } from "@riskflow/contracts/engineering-workspace";
 import { clientError, nextCommandId, postRaw, unwrapQueryResult } from "./client.js";
-import { MemberProjectPageV1Schema } from "@riskflow/contracts/ports";
+import {
+  MemberProjectPageV1Schema,
+  type EngineeringSpatialScopeNodeV1,
+} from "@riskflow/contracts/ports";
 
 export const readMemberProjects = async (cursor?: string, signal?: AbortSignal) => {
   const response = await fetch(
@@ -60,6 +63,8 @@ export interface EngineeringWorkspaceContextView {
   readonly projectId: string;
   readonly project: ProjectBusinessRevisionView | null;
   readonly spatial: SpatialBusinessRevisionView | null;
+  readonly spatialScopes: readonly EngineeringSpatialScopeNodeV1[];
+  readonly missingApplicabilityDimensions: readonly string[];
 }
 export type EngineeringWorkspaceIngestionItemView = EngineeringWorkspaceIngestionItemV1 & {
   readonly detail: string;
@@ -191,6 +196,8 @@ export const readEngineeringWorkspaceContext = async (
       result.spatial === null
         ? null
         : { ...result.spatial, recordedAt: result.spatial.systemTime.recordedAt },
+    spatialScopes: result.spatialScopes,
+    missingApplicabilityDimensions: result.missingApplicabilityDimensions,
   };
 };
 

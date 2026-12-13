@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
   ModuleErrorV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   type AgentTaskRefV1,
   type AuthorizationContextV2,
   type KnowledgeRetrievalQueryV1,
@@ -758,7 +758,7 @@ const makeHarness = (overrides: HarnessOverrides = {}) => {
     ) {
       return await (overrides.issueReadContext?.(input) ??
         Promise.resolve(
-          authorization({ grantedActions: [...MODULE_BRANCH_ACTION_V1[input.branch]] }),
+          authorization({ grantedActions: [...requiredActionsForBranchV1(input.branch)] }),
         ));
     },
     async verifyCurrent(input: {
@@ -1308,7 +1308,7 @@ describe("C21 relationship-context and retrieval review", () => {
     const harness = makeHarness({
       issueReadContext: async (input) => {
         issuedInvocationId = input.invocationId;
-        return authorization({ grantedActions: [...MODULE_BRANCH_ACTION_V1[input.branch]] });
+        return authorization({ grantedActions: [...requiredActionsForBranchV1(input.branch)] });
       },
       inputReader: {
         async readExact(input: { queryId: string; workItemRef: typeof workItemRef }) {
@@ -2342,7 +2342,7 @@ describe("C21 relationship-context and retrieval review", () => {
     const harness = makeHarness({
       issueReadContext: async (input) => {
         issued.push(input);
-        return authorization({ grantedActions: [...MODULE_BRANCH_ACTION_V1[input.branch]] });
+        return authorization({ grantedActions: [...requiredActionsForBranchV1(input.branch)] });
       },
     });
     const prepared = await harness.service.prepareReview({

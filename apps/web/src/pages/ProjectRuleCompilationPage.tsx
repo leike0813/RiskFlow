@@ -148,6 +148,7 @@ export function compilationConfirmAction(
   scopeIds: readonly string[],
   scopes: readonly ProjectRuleScopeV1[],
   selectedArtifacts: readonly string[],
+  reason: string,
 ): Extract<RuleCompilationCommandV1["action"], { kind: "confirm-and-publish" }> {
   const revision = session.latestRevision;
   if (
@@ -175,6 +176,7 @@ export function compilationConfirmAction(
     throw new Error("PUBLICATION_SELECTION_REQUIRED");
   return {
     kind: "confirm-and-publish",
+    reason: reason.trim(),
     sessionId: session.session.sessionId,
     expectedRevision: session.session.revision,
     draftRef: revision.reference,
@@ -1127,6 +1129,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
   const [referenceIds, setReferenceIds] = useState<string[]>([]);
   const [supplement, setSupplement] = useState("");
   const [reason, setReason] = useState("");
+  const [publishReason, setPublishReason] = useState("");
   const [showConfirm, setShowConfirm] = useState(false);
   const [publishArtifacts, setPublishArtifacts] = useState<string[]>([]);
   const [sourceEvidence, setSourceEvidence] = useState<{
@@ -1756,6 +1759,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                           setSelectedScopeValues([]);
                           setPublishArtifacts([text(revision.draftArtifactRef.reference)]);
                           update({ publishCursor: undefined });
+                          setPublishReason("");
                           setShowConfirm(true);
                         }}
                       >
@@ -2303,6 +2307,14 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
             ]}
           />
         )}
+        <label>
+          发布理由
+          <Input.TextArea
+            value={publishReason}
+            maxLength={4000}
+            onChange={(event) => setPublishReason(event.target.value)}
+          />
+        </label>
         <ConfirmButton
           label="确认发布"
           scope={confirmationScope}
@@ -2317,6 +2329,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
             text(session.session.currentDraftRef) === text(revision.reference) &&
             header.state.kind === "ready" &&
             header.state.value?.kind === "draft" &&
+            publishReason.trim() &&
             publishScopes.length &&
             publishScopes.every((id) => revision.readyScopeIds?.includes(id) !== false) &&
             publishArtifacts.includes(text(revision.draftArtifactRef.reference))
@@ -2328,6 +2341,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
             draftRef,
             publishScopes,
             publishArtifacts,
+            publishReason,
           ])}
           createPlan={() => {
             if (!session || header.state.kind !== "ready" || header.state.value?.kind !== "draft")
@@ -2341,6 +2355,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                   publishScopes,
                   selectedScopeValues,
                   publishArtifacts,
+                  publishReason,
                 ),
               ),
               "发布选中范围与规则",

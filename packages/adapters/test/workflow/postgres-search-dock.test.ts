@@ -9,22 +9,14 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
   AuthorizationContextV2Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   ModuleErrorV1Schema,
-  ReviewRequestV1Schema,
-  ReviewTaskRefV1Schema,
-  ReviewTodoReadQueryV1Schema,
-  ReviewTodoReadResultV1Schema,
   SearchReadQueryV1Schema,
   SearchReadResultV1Schema,
   SearchSourceRequestV1Schema,
-  StartAgentTaskCommandV1Schema,
   type AuthorizationContextV2,
   type ModuleBranchV1,
   type ModuleErrorV1,
-  type ReviewTodoReadResultV1,
-  type ReviewTodoReadPortV1,
-  type ReviewTodoSourceCollectionV1,
   type SearchObjectTypeV1,
   type SearchReadPortV1,
   type SearchReadResultV1,
@@ -39,33 +31,20 @@ import type {
   AuthorizationDecisionV1,
   BusinessActionAuthorizationInputV1,
 } from "@riskflow/core/access";
-import {
-  AgentCommandProposalV1Schema,
-  prepareAgentTaskStart,
-  type AgentTaskDefinitionV1,
-} from "@riskflow/core/agent-runtime";
-import { ArtifactPutCommandV1Schema } from "@riskflow/core/artifacts";
 import { StandardizedRiskRecordWriteV1Schema } from "@riskflow/core/identification/candidate-finalization";
 import type { AtomicCommandV1, AtomicCommitV1 } from "@riskflow/core/persistence";
-import { createResponseRecommendationTaskDefinition } from "@riskflow/core/recommendation";
 import { authorizationScopeDigest } from "@riskflow/core/retrieval";
-import {
-  createReviewTodoReadService,
-  createSearchReadService,
-  searchDockTimestampV1,
-} from "@riskflow/core/search-dock";
+import { createSearchReadService, searchDockTimestampV1 } from "@riskflow/core/search-dock";
 
 import { PostgresEngineeringDataCatalogAdapter } from "../../src/engineering-data/catalog/index.js";
 import { PostgresRiskCandidateFinalizationAdapter } from "../../src/identification/candidate-finalization/postgres-risk-candidate-adapter.js";
 import { PostgresRiskIdentificationReadAdapter } from "../../src/identification/read/index.js";
-import {
-  PostgresReviewAuditAdapter,
-  PostgresReviewQueueReadAdapter,
-} from "../../src/review-audit/index.js";
+import { PostgresReviewQueueReadAdapter } from "../../src/review-audit/index.js";
 import {
   startRecommendationFixture,
   type RecommendationPostgresFixtureV1,
 } from "../recommendation/fixture.js";
+import { seedReviewTask, type ReviewAuditPostgresFixture } from "../review-audit/fixture.js";
 
 const REQUESTED_AT = "2040-01-01T00:00:00.000Z";
 const AS_OF = searchDockTimestampV1(new Date(REQUESTED_AT));
@@ -73,7 +52,6 @@ const RISK_RECORDED_AT = "2034-01-01T00:00:00.123456Z";
 const SCALE_RECORDED_AT = "2035-02-03T04:05:06.000001Z";
 const PAGE_SIZE = 20;
 const SCALE_PER_SEARCH_KIND = 100;
-const SCALE_PER_TODO_SOURCE = 60;
 const ITERATIONS = 200;
 const SEARCH_CANDIDATE_BOUND = 255;
 const SOURCE_SCAN_BOUND = 51;
@@ -93,39 +71,32 @@ const SEARCH_SOURCE_BY_KIND: Record<
   { readonly actions: readonly ActionV1[]; readonly branch: ModuleBranchV1 }
 > = {
   "standardized-risk-record": {
-    actions: MODULE_BRANCH_ACTION_V1["risk-identification.record-catalog"],
+    actions: requiredActionsForBranchV1("risk-identification.record-catalog"),
     branch: "risk-identification.record-catalog",
   },
   "source-version": {
-    actions: MODULE_BRANCH_ACTION_V1["engineering-data.source-catalog"],
+    actions: requiredActionsForBranchV1("engineering-data.source-catalog"),
     branch: "engineering-data.source-catalog",
   },
   "warning-response-task": {
-    actions: MODULE_BRANCH_ACTION_V1["warning-response.read"],
+    actions: requiredActionsForBranchV1("warning-response.read"),
     branch: "warning-response.read",
   },
   "review-task": {
-    actions: MODULE_BRANCH_ACTION_V1["review-audit.queue-read"],
-    branch: "review-audit.queue-read",
+    actions: requiredActionsForBranchV1("review-audit.read"),
+    branch: "review-audit.read",
   },
   "risk-assessment-record": {
-    actions: MODULE_BRANCH_ACTION_V1["risk-assessment.read"],
+    actions: requiredActionsForBranchV1("risk-assessment.read"),
     branch: "risk-assessment.read",
   },
 };
 
 type SearchSuccessV1 = Extract<SearchReadResultV1, { kind: "succeeded" }>["result"];
-type TodoSuccessV1 = Extract<ReviewTodoReadResultV1, { kind: "succeeded" }>["result"];
 
 const expectSearchSucceeded = (result: SearchReadResultV1): SearchSuccessV1 => {
   expect(result.kind).toBe("succeeded");
   if (result.kind !== "succeeded") throw new TypeError("search read failed");
-  return result.result;
-};
-
-const expectTodoSucceeded = (result: ReviewTodoReadResultV1): TodoSuccessV1 => {
-  expect(result.kind).toBe("succeeded");
-  if (result.kind !== "succeeded") throw new TypeError("todo read failed");
   return result.result;
 };
 
@@ -175,27 +146,11 @@ interface SearchHitSeedV1 {
   readonly reference: { readonly entityId: string; readonly versionId: string };
 }
 
-interface TodoSeedsV1 {
-  readonly pendingReview: string;
-  readonly decidedReview: string;
-  readonly acknowledgedWarning: string;
-  readonly unacknowledgedWarning: string;
-  readonly confirmedCommand: string;
-  readonly waitingCommand: string;
-  readonly undecidedRecommendation: string;
-  readonly adoptedRecommendation: string;
-}
-
-type TodoSourceNameV1 = "reviews" | "warnings" | "commands" | "recommendations";
-
 interface SearchDockFixtureV1 {
   readonly state: RecommendationPostgresFixtureV1;
   readonly searchSources: SearchSourceCollectionV1;
-  readonly todoSources: ReviewTodoSourceCollectionV1;
   readonly search: SearchReadPortV1;
-  readonly todo: ReviewTodoReadPortV1;
   readonly hits: readonly SearchHitSeedV1[];
-  readonly todoSeeds: TodoSeedsV1;
   setRevokedBranch(branch: string | undefined): void;
   searchRead(
     port: SearchReadPortV1,
@@ -207,15 +162,6 @@ interface SearchDockFixtureV1 {
       readonly pageSize?: number;
     },
   ): Promise<SearchReadResultV1>;
-  todoRead(
-    port: ReviewTodoReadPortV1,
-    options?: {
-      readonly source?: TodoSourceNameV1;
-      readonly cursor?: string;
-      readonly pageSize?: number;
-      readonly retryCursor?: string;
-    },
-  ): Promise<ReviewTodoReadResultV1>;
   seedRiskRecords(
     records: readonly { readonly suffix: string; readonly riskEvent: string }[],
     occurredAt: string,
@@ -228,7 +174,6 @@ interface SearchDockFixtureV1 {
   }): Promise<void>;
   sql<T>(statement: string, values?: readonly unknown[]): Promise<T[]>;
   seedSearchScale(): Promise<void>;
-  seedTodoScale(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -438,319 +383,24 @@ const startSearchDockFixture = async (): Promise<SearchDockFixtureV1> => {
     const assessmentRecordRef = opened.assessmentRecordRefs[0];
     if (assessmentRecordRef === undefined) throw new TypeError("assessment record missing");
     const warningRows = await state.c26.warningRows({ assessmentRecordRef });
-    const unacknowledgedWarning = warningRows[0];
-    if (unacknowledgedWarning === undefined) throw new TypeError("warning record missing");
+    if (warningRows[0] === undefined) throw new TypeError("warning record missing");
 
-    const acknowledgedOpen = await state.openWarnings({
-      commandPrefix: "search-dock-warning-ack",
-      assessments: 1,
-    });
-    const acknowledgedAssessment = acknowledgedOpen.assessmentRecordRefs[0];
-    if (acknowledgedAssessment === undefined) {
-      throw new TypeError("acknowledged assessment record missing");
-    }
-    const acknowledgedRows = await state.c26.warningRows({
-      assessmentRecordRef: acknowledgedAssessment,
-    });
-    const acknowledgedWarning = acknowledgedRows[0];
-    if (acknowledgedWarning === undefined) throw new TypeError("acknowledged warning missing");
-    const acknowledged = await state.c26.adapter.acknowledge(
-      await state.c26.acknowledgeCommand({
-        commandId: "search-dock-warning-acknowledge",
-        warningRecordRef: refOf(
-          "warning-record",
-          acknowledgedWarning.warningRecordId,
-          acknowledgedWarning.versionId,
-        ),
-        warningResponseTaskRef: acknowledgedOpen.taskRef,
-      }),
-    );
-    if (acknowledged.kind !== "succeeded") {
-      throw new TypeError(`warning acknowledge failed: ${acknowledged.kind}`);
-    }
-
-    // ---------------------------------------------------------------- 复核任务（真实 C33 写路径）
-    const reviewAudit = new PostgresReviewAuditAdapter({
-      db,
+    // ---------------------------------------------------------------- 历史复核任务（只读登记行）
+    // 复核请求与决定入口已退场：搜索仍按历史登记行取复核任务，行由夹具按登记形状直接播种。
+    const reviewFixture: ReviewAuditPostgresFixture = {
+      postgres: postgres.postgres,
+      runtime: postgres.runtime,
       transactionUnit: postgres.transactionUnit,
-      access,
-      now: clock,
-    });
-    const requestReview = async (suffix: string) => {
-      const decision = await access.authorizeBusinessAction({
-        actorId,
-        projectId,
-        actions: [...MODULE_BRANCH_ACTION_V1["review-audit.request-review"]],
-        branch: "review-audit.request-review",
-        invocationId: `search-dock-review-request-${suffix}`,
-        requestedSpatialScopeRefs: [],
-        requestedSourceVersionRefs: [],
-      });
-      const request = ReviewRequestV1Schema.parse({
-        kind: "request-review",
-        commandId: `search-dock-review-request-${suffix}`,
-        idempotencyKey: `search-dock-review-request-${suffix}`,
-        projectId,
-        actorId,
-        issuedAt: REQUESTED_AT,
-        authorization: decision.context,
-        payload: {
-          reviewType: "identification-group",
-          targetRef: refOf("identification-group", `search-dock-review-target-${suffix}`),
-          validationSnapshotRef: refOf(
-            "validation-snapshot",
-            `search-dock-review-validation-${suffix}`,
-          ),
-          evidenceSnapshotRef: refOf("evidence-snapshot", `search-dock-review-evidence-${suffix}`),
-          waitingRunRef: refOf("workflow-run", `search-dock-review-run-${suffix}`),
-          reviewPolicyRef: plainRef("review-policy"),
-        },
-      });
-      const result = await reviewAudit.requestReview(request);
-      if (result.kind !== "succeeded") {
-        throw new TypeError(`review request failed: ${result.kind}`);
-      }
-      const rows = await sqlRows<{ review_task_ref: unknown }>(
-        "SELECT review_task_ref FROM business.review_tasks WHERE project_id = $1 AND review_task_id = $2",
-        [projectId, result.result.reviewTaskRef.reference.entityId],
-      );
-      const row = rows[0];
-      if (row === undefined) throw new TypeError("review task row missing");
-      // 登记行由本模块写路径经 ReviewTaskRefV1Schema 构造，读回即精确任务主体。
-      return {
-        reviewTaskRef: ReviewTaskRefV1Schema.parse(row.review_task_ref),
-        reference: result.result.reviewTaskRef.reference,
-      };
+      close: async () => undefined,
     };
-    const pendingReview = await requestReview("pending");
-    const decidedReview = await requestReview("decided");
-    const decideAuthorization = await access.authorizeBusinessAction({
-      actorId,
+    const pendingReview = await seedReviewTask(reviewFixture, {
       projectId,
-      actions: [...MODULE_BRANCH_ACTION_V1["review-audit.decide-review"]],
-      branch: "review-audit.decide-review",
-      invocationId: "search-dock-review-decide",
-      requestedSpatialScopeRefs: [],
-      requestedSourceVersionRefs: [],
-    });
-    const decided = await reviewAudit.decideReview({
-      kind: "decide-review",
-      commandId: "search-dock-review-decide",
-      idempotencyKey: "search-dock-review-decide",
-      projectId,
-      actorId,
-      issuedAt: REQUESTED_AT,
-      authorization: decideAuthorization.context,
-      payload: {
-        reviewTaskRef: decidedReview.reviewTaskRef,
-        targetRef: decidedReview.reviewTaskRef.targetRef,
-        decision: { reviewType: "identification-group", kind: "approve-unchanged" },
-        reasonCode: "reviewed",
-      },
-    });
-    if (decided.kind !== "succeeded") {
-      throw new TypeError(`review decision failed: ${decided.kind}`);
-    }
-
-    // ---------------------------------------------------------------- 命令提案（真实 C04 创建 + 提案工件）
-    const artifactAuthorization = await access.authorizeBusinessAction({
-      actorId,
-      projectId,
-      actions: [...MODULE_BRANCH_ACTION_V1["agent-task.start-task"]],
-      branch: "agent-task.start-task",
-      invocationId: "search-dock-command-artifact",
-      requestedSpatialScopeRefs: [],
-      requestedSourceVersionRefs: [],
-    });
-    const definition = createResponseRecommendationTaskDefinition({
-      policy: state.agentPolicy,
-      port: {
-        validateIncrement: () => {
-          throw new TypeError("search dock fixture does not validate agent increments");
-        },
-        finalizeIncrement: () => {
-          throw new TypeError("search dock fixture does not finalize agent increments");
-        },
-      } as never,
-    });
-    // 交互式等待确认只用于待办证据：把已登记定义的可触发模式扩到 interactive，
-    // 其余元数据、预算与工具策略仍取真实定义。
-    const interactiveDefinition = {
-      ...definition,
-      metadata: { ...definition.metadata, supportedTriggerModes: ["embedded", "interactive"] },
-    };
-    const seedWaitingCommand = async (suffix: string) => {
-      const startCommand = StartAgentTaskCommandV1Schema.parse({
-        kind: "start-task",
-        commandId: `search-dock-command-${suffix}`,
-        idempotencyKey: `search-dock-command-${suffix}`,
-        projectId,
-        actorId,
-        issuedAt: REQUESTED_AT,
-        authorization: artifactAuthorization.context,
-        payload: {
-          taskType: definition.metadata.taskType,
-          triggerMode: "interactive",
-          parentRunRef: refOf("workflow-run", "search-dock-command-run"),
-          frozenInputRef: refOf("knowledge-query-result", `search-dock-command-input-${suffix}`),
-          modelDeploymentRef: state.agentPolicy.budgetPolicy.modelDeploymentRef,
-          promptTemplateRef: state.agentPolicy.budgetPolicy.promptTemplateRef,
-          toolPolicyRef: state.agentPolicy.toolPolicyRef,
-          budgetPolicyRef: state.agentPolicy.budgetPolicy.policyRef,
-          incrementSchemaRef: state.agentPolicy.incrementSchemaRef,
-          validationPolicyRef: state.agentPolicy.validationPolicyRef,
-        },
-      });
-      const prepared = prepareAgentTaskStart(
-        startCommand,
-        interactiveDefinition as AgentTaskDefinitionV1,
-        REQUESTED_AT,
-      );
-      await state.agentTasks.createTask(prepared);
-      const targetRef = refOf(
-        "content-artifact",
-        `search-dock-command-target-${suffix}`,
-        `sha256:${sha(`search-dock-command-target-${suffix}`)}`,
-      );
-      const proposal = AgentCommandProposalV1Schema.parse({
-        schemaVersion: "1",
-        commandProposalRef: refOf("command-proposal", `search-dock-proposal-${suffix}`),
-        taskRef: prepared.taskRef,
-        projectId,
-        targetRef,
-        expectedTargetVersion: targetRef.reference,
-        commandArtifactRef: refOf(
-          "content-artifact",
-          `search-dock-command-artifact-${suffix}`,
-          `sha256:${sha(`search-dock-command-artifact-${suffix}`)}`,
-        ),
-        commandIdempotencyKey: `search-dock-apply-${suffix}`,
-        expectedEffect: "fixture-effect",
-        externalEffects: [],
-        proposedAt: REQUESTED_AT,
-      });
-      const artifact = await postgres.artifactStore.put(
-        ArtifactPutCommandV1Schema.parse({
-          schemaVersion: "1",
-          commandId: `search-dock-proposal-artifact-${suffix}`,
-          idempotencyKey: `search-dock-proposal-artifact-${suffix}`,
-          projectId,
-          actorId,
-          issuedAt: REQUESTED_AT,
-          authorization: artifactAuthorization.context,
-          requiredAction: "manage-assistant-task",
-          artifactId: `search-dock-proposal-${suffix}`,
-          artifactKind: "diagnostic",
-          purposeCode: "agent-command-proposal",
-          mediaType: "application/json",
-          parentArtifactRefs: [],
-          evidenceReferences: [],
-          additionalSpatialScopeRefs: [],
-          additionalSourceAccessGrantRefs: [],
-        }),
-        (async function* () {
-          yield new TextEncoder().encode(JSON.stringify(proposal));
-        })(),
-      );
-      // 等待确认的落位沿用 agent-runtime 用例的同一夹具写法：任务本体走真实创建，
-      // 提案引用、工件引用与等待状态由一次定向写入落位。
-      await adminPool.query(
-        `UPDATE business.agent_tasks
-            SET status = 'waiting-user-confirmation',
-                current_proposal_ref = $1::jsonb,
-                current_proposal_artifact_ref = $2::jsonb,
-                updated_at = $3
-          WHERE agent_task_id = $4`,
-        [
-          JSON.stringify(proposal.commandProposalRef),
-          JSON.stringify(artifact.artifactRef),
-          REQUESTED_AT,
-          prepared.taskRef.reference.entityId,
-        ],
-      );
-      return { taskRef: prepared.taskRef, proposalRef: proposal.commandProposalRef, targetRef };
-    };
-    const waitingCommand = await seedWaitingCommand("waiting");
-    const confirmedCommand = await seedWaitingCommand("confirmed");
-    await adminPool.query(
-      `INSERT INTO business.agent_command_confirmations
-         (agent_task_id, proposal_entity_id, proposal_version_id, proposal_ref, decision,
-          actor_id, authorization_context_ref, target_version_ref, command_idempotency_key, decided_at)
-       VALUES ($1, $2, $3, $4::jsonb, 'confirmed', $5, $6::jsonb, $7::jsonb, $8, $9)`,
-      [
-        confirmedCommand.taskRef.reference.entityId,
-        confirmedCommand.proposalRef.reference.entityId,
-        confirmedCommand.proposalRef.reference.versionId,
-        JSON.stringify(confirmedCommand.proposalRef),
-        actorId,
-        JSON.stringify(artifactAuthorization.context.authorizationContextRef),
-        JSON.stringify(confirmedCommand.targetRef.reference),
-        "search-dock-apply-confirmed",
-        REQUESTED_AT,
-      ],
-    );
-
-    // ---------------------------------------------------------------- 建议（真实 C27 写路径）
-    for (const prefix of ["search-dock-recommendation-a", "search-dock-recommendation-b"]) {
-      const seedOpened = await state.openWarnings({
-        commandPrefix: `${prefix}-open`,
-        assessments: 1,
-      });
-      const query = await state.measureCandidates({
-        queryId: `${prefix}-query`,
-        warningResponseTaskRef: seedOpened.taskRef,
-        assessmentRecordRef: seedOpened.assessmentRecordRefs[0]!,
-        measureLibraryReleaseRef: state.measureLibraryReleaseRef,
-      });
-      if (query.kind !== "succeeded") {
-        throw new TypeError(`recommendation candidates failed: ${JSON.stringify(query)}`);
-      }
-      const agent = await state.runAgent({
-        suffix: `${prefix}-agent`,
-        queryResultRef: query.result.knowledgeQueryResultRef,
-        selections: [{ measureId: "measure-grouting", order: 1 }],
-      });
-      const bound = await state.createCandidate({
-        commandId: `${prefix}-bind`,
-        warningResponseTaskRef: seedOpened.taskRef,
-        measureCandidateQueryResultRef: query.result.knowledgeQueryResultRef,
-        agentTaskResultRef: agent.agentResultRef!,
-      });
-      if (bound.kind !== "succeeded") {
-        throw new TypeError(`recommendation bind failed: ${JSON.stringify(bound)}`);
-      }
-      const recorded = await state.validateAndRecord({
-        commandId: `${prefix}-record`,
-        recommendationCandidateRef: agent.candidateRef!,
-        responseValidationPolicyRef: state.validationPolicyRef,
-        siteContextRef: state.siteContextRef,
-      });
-      if (recorded.kind !== "succeeded" || recorded.result.kind !== "recorded") {
-        throw new TypeError(`recommendation record failed: ${JSON.stringify(recorded)}`);
-      }
-    }
-    // 决定写在 C41 自己的表内：只决定来源全序里的第一条，使第一页整页已决定。
-    const orderedRecommendations = await sqlRows<{
-      recommendation_id: string;
-      version_id: string;
-    }>(
-      `SELECT recommendation_id, version_id
-         FROM business.response_recommendations
-        WHERE project_id = $1
-        ORDER BY recorded_at ASC, recommendation_id ASC, version_id ASC`,
-      [projectId],
-    );
-    const adoptedRecommendation = orderedRecommendations[0];
-    const undecidedRecommendation = orderedRecommendations[1];
-    if (adoptedRecommendation === undefined || undecidedRecommendation === undefined) {
-      throw new TypeError("recommendation ordering needs two rows");
-    }
-    await state.recordDecision({
-      responseRecommendationRef: {
-        entityId: adoptedRecommendation.recommendation_id,
-        versionId: adoptedRecommendation.version_id,
-      },
-      state: "adopted",
+      suffix: "search-dock-pending",
+      reviewType: "identification-group",
+      target: refOf("identification-group", "search-dock-review-target-pending"),
+      waitingRunRef: refOf("workflow-run", "search-dock-review-run-pending"),
+      requestedBy: actorId,
+      requestedAt: REQUESTED_AT,
     });
 
     // ---------------------------------------------------------------- 六个真实来源
@@ -764,11 +414,6 @@ const startSearchDockFixture = async (): Promise<SearchDockFixtureV1> => {
       db,
       access,
       artifactStore: postgres.artifactStore,
-      resolvers: {
-        resolveReadQuery: (query, options) => postgres.registry.resolveReadQuery(query, options),
-        resolveSnapshotQuery: (query, options) =>
-          postgres.monitoringStore.resolveSnapshotQuery(query, options),
-      },
       now: clock,
     });
     const reviewQueue = new PostgresReviewQueueReadAdapter({
@@ -776,22 +421,13 @@ const startSearchDockFixture = async (): Promise<SearchDockFixtureV1> => {
       authorization: access,
       now: clock,
     });
-    // 建议待办的契约形状由 C26 门面原样转出（design D-03）：C27 的 `readTodoCandidates`
-    // 是 C27→C26 的内部接缝，不能直接当聚合来源注入；C26 需要接上所属方才能读取。
-    const warningAdapter = state.c26.withOwningReaders({ recommendations: state.adapter });
 
     const searchSources: SearchSourceCollectionV1 = {
       riskRecords: identification,
       sourceVersions: catalog,
-      warningTasks: warningAdapter,
+      warningTasks: state.c26.adapter,
       reviewTasks: reviewQueue,
       assessmentRecords: c25.engine,
-    };
-    const todoSources: ReviewTodoSourceCollectionV1 = {
-      reviews: reviewQueue,
-      warnings: warningAdapter,
-      commands: state.agentTasks,
-      recommendations: warningAdapter as never,
     };
 
     let revokedBranch: string | undefined;
@@ -803,28 +439,20 @@ const startSearchDockFixture = async (): Promise<SearchDockFixtureV1> => {
       if (revokedBranch === undefined || input.branch !== revokedBranch) return decision;
       return { ...decision, context: { ...decision.context, grantedActions: [] } };
     };
-    const createServices = (
-      searchOverrides: Partial<SearchSourceCollectionV1> = {},
-      todoOverrides: Partial<ReviewTodoSourceCollectionV1> = {},
-    ) => {
+    const createServices = (searchOverrides: Partial<SearchSourceCollectionV1> = {}) => {
       const options = {
         searchSources: { ...searchSources, ...searchOverrides },
-        todoSources: { ...todoSources, ...todoOverrides },
-        reviewAssociations: { runs: identification, tasks: state.agentTasks },
         authorizeBusinessAction,
         now: clock,
       };
-      return {
-        search: createSearchReadService(options),
-        todo: createReviewTodoReadService(options),
-      };
+      return { search: createSearchReadService(options) };
     };
     const services = createServices();
 
     let queryCount = 0;
     const entryAuthorization = async (
       actions: readonly ActionV1[],
-      branch: "projection.search" | "review-todo.read",
+      branch: "projection.search",
     ): Promise<AuthorizationContextV2> => {
       const decision = await access.authorizeBusinessAction({
         actorId,
@@ -840,7 +468,7 @@ const startSearchDockFixture = async (): Promise<SearchDockFixtureV1> => {
     const searchRead: SearchDockFixtureV1["searchRead"] = async (port, keyword, options = {}) => {
       const queryId = `search-dock-query-${++queryCount}`;
       const authorization = await entryAuthorization(
-        MODULE_BRANCH_ACTION_V1["projection.search"],
+        requiredActionsForBranchV1("projection.search"),
         "projection.search",
       );
       const query = SearchReadQueryV1Schema.parse({
@@ -860,29 +488,6 @@ const startSearchDockFixture = async (): Promise<SearchDockFixtureV1> => {
       });
       return SearchReadResultV1Schema.parse(await port.read(query));
     };
-    const todoRead: SearchDockFixtureV1["todoRead"] = async (port, options = {}) => {
-      const queryId = `search-dock-todo-${++queryCount}`;
-      const authorization = await entryAuthorization(
-        MODULE_BRANCH_ACTION_V1["review-todo.read"],
-        "review-todo.read",
-      );
-      const query = ReviewTodoReadQueryV1Schema.parse({
-        queryId,
-        projectId,
-        actorId,
-        requestedAt: REQUESTED_AT,
-        authorization,
-        kind: "todo-read",
-        payload: {
-          ...(options.source === undefined ? {} : { source: options.source }),
-          ...(options.cursor === undefined ? {} : { cursor: options.cursor }),
-          ...(options.pageSize === undefined ? {} : { pageSize: options.pageSize }),
-          ...(options.retryCursor === undefined ? {} : { retryCursor: options.retryCursor }),
-        },
-      });
-      return ReviewTodoReadResultV1Schema.parse(await port.read(query as never));
-    };
-
     // ---------------------------------------------------------------- 规模夹具（性能采样专用）
     const seedAssessmentScale = async (count: number): Promise<void> => {
       const template = (
@@ -1017,112 +622,11 @@ const startSearchDockFixture = async (): Promise<SearchDockFixtureV1> => {
         })),
       });
     };
-    const seedWarningRecordScale = async (count: number): Promise<void> => {
-      const template = (
-        await sqlRows<{ warning_record_id: string }>(
-          "SELECT warning_record_id FROM business.warning_records WHERE project_id = $1 ORDER BY recorded_at ASC LIMIT 1",
-          [projectId],
-        )
-      )[0];
-      if (template === undefined) throw new TypeError("warning record scale template missing");
-      const warningIds = Array.from(
-        { length: count },
-        (_, index) => `${SCALE_KEYWORD}-warning-${index}`,
-      );
-      await cloneRows({
-        table: "business.warning_records",
-        template: { column: "warning_record_id", value: template.warning_record_id },
-        overrides: warningIds.map((warningId, index) => ({
-          warning_record_id: warningId,
-          version_id: "1",
-          assessment_record_id: `${SCALE_KEYWORD}-record-${index}`,
-          assessment_record_version_id: "1",
-          recorded_at: SCALE_RECORDED_AT,
-        })),
-      });
-      await cloneRows({
-        table: "business.warning_response_task_warnings",
-        template: { column: "warning_record_id", value: template.warning_record_id },
-        overrides: warningIds.map((warningId, index) => ({
-          task_id: `${SCALE_KEYWORD}-warning-task-${index}`,
-          first_included_version_id: "1",
-          warning_record_id: warningId,
-          warning_record_version_id: "1",
-          recorded_at: SCALE_RECORDED_AT,
-        })),
-      });
-    };
-    const seedCommandScale = async (count: number): Promise<void> => {
-      const template = (
-        await sqlRows<{
-          agent_task_id: string;
-          agent_task_ref: Record<string, unknown>;
-          current_proposal_ref: Record<string, unknown>;
-        }>(
-          "SELECT agent_task_id, agent_task_ref, current_proposal_ref FROM business.agent_tasks WHERE project_id = $1 AND status = 'waiting-user-confirmation' ORDER BY updated_at ASC LIMIT 1",
-          [projectId],
-        )
-      )[0];
-      if (template === undefined) throw new TypeError("command scale template missing");
-      const refWith = (
-        ref: Record<string, unknown>,
-        entityId: string,
-      ): Record<string, unknown> => ({
-        ...ref,
-        reference: { entityId, versionId: "1" },
-      });
-      await cloneRows({
-        table: "business.agent_tasks",
-        template: { column: "agent_task_id", value: template.agent_task_id },
-        overrides: Array.from({ length: count }, (_, index) => {
-          const taskId = `scale-command-${index}`;
-          return {
-            agent_task_id: taskId,
-            version_id: "1",
-            // 引用的完整形状来自真实任务：只替换标识，任务类型与策略引用保持原样。
-            agent_task_ref: refWith(template.agent_task_ref, taskId),
-            command_id: `scale-command-start-${index}`,
-            idempotency_key: `scale-command-start-${index}`,
-            current_proposal_ref: refWith(
-              template.current_proposal_ref,
-              `scale-command-proposal-${index}`,
-            ),
-            updated_at: new Date(Date.parse(SCALE_RECORDED_AT) + index).toISOString(),
-          };
-        }),
-      });
-    };
-    const seedRecommendationScale = async (count: number): Promise<void> => {
-      const template = (
-        await sqlRows<{ recommendation_id: string }>(
-          "SELECT recommendation_id FROM business.response_recommendations WHERE project_id = $1 ORDER BY recorded_at ASC LIMIT 1",
-          [projectId],
-        )
-      )[0];
-      if (template === undefined) throw new TypeError("recommendation scale template missing");
-      await cloneRows({
-        table: "business.response_recommendations",
-        template: { column: "recommendation_id", value: template.recommendation_id },
-        overrides: Array.from({ length: count }, (_, index) => ({
-          recommendation_id: `scale-recommendation-${index}`,
-          version_id: "1",
-          site_context_entity_id: `scale-site-context-${index}`,
-          site_context_version_id: "1",
-          recorded_at: SCALE_RECORDED_AT,
-        })),
-      });
-    };
     const seedSearchScale: SearchDockFixtureV1["seedSearchScale"] = async () => {
       await seedAssessmentScale(SCALE_PER_SEARCH_KIND);
       await seedWarningTaskScale(SCALE_PER_SEARCH_KIND);
       await seedReviewScale(SCALE_PER_SEARCH_KIND);
       await seedSourceVersionScale(SCALE_PER_SEARCH_KIND);
-    };
-    const seedTodoScale: SearchDockFixtureV1["seedTodoScale"] = async () => {
-      // 复核规模行已由搜索规模夹具登记（100 ≥ 60），重复登记会撞主键。
-      await seedWarningRecordScale(SCALE_PER_TODO_SOURCE);
-      await seedCommandScale(SCALE_PER_TODO_SOURCE);
-      await seedRecommendationScale(SCALE_PER_TODO_SOURCE);
     };
 
     const hits: readonly SearchHitSeedV1[] = [
@@ -1152,8 +656,8 @@ const startSearchDockFixture = async (): Promise<SearchDockFixtureV1> => {
       },
       {
         kind: "review-task",
-        keyword: pendingReview.reference.entityId,
-        reference: { ...pendingReview.reference },
+        keyword: pendingReview.reviewTaskRef.reference.entityId,
+        reference: { ...pendingReview.reviewTaskRef.reference },
       },
       {
         kind: "risk-assessment-record",
@@ -1165,30 +669,16 @@ const startSearchDockFixture = async (): Promise<SearchDockFixtureV1> => {
     return {
       state,
       searchSources,
-      todoSources,
       search: services.search,
-      todo: services.todo,
       hits,
-      todoSeeds: {
-        pendingReview: pendingReview.reference.entityId,
-        decidedReview: decidedReview.reference.entityId,
-        acknowledgedWarning: acknowledgedWarning.warningRecordId,
-        unacknowledgedWarning: unacknowledgedWarning.warningRecordId,
-        confirmedCommand: confirmedCommand.taskRef.reference.entityId,
-        waitingCommand: waitingCommand.taskRef.reference.entityId,
-        undecidedRecommendation: undecidedRecommendation.recommendation_id,
-        adoptedRecommendation: adoptedRecommendation.recommendation_id,
-      },
       setRevokedBranch(value) {
         revokedBranch = value;
       },
       searchRead,
-      todoRead,
       seedRiskRecords,
       cloneRows,
       sql: sqlRows,
       seedSearchScale,
-      seedTodoScale,
       async close() {
         await state.close();
       },
@@ -1199,7 +689,7 @@ const startSearchDockFixture = async (): Promise<SearchDockFixtureV1> => {
   }
 };
 
-describe.sequential("CH-9 PostgreSQL search and review todo aggregate read", () => {
+describe.sequential("CH-9 PostgreSQL search aggregate read", () => {
   let fixture: SearchDockFixtureV1 | undefined;
 
   const requireFixture = (): SearchDockFixtureV1 => {
@@ -1360,7 +850,6 @@ describe.sequential("CH-9 PostgreSQL search and review todo aggregate read", () 
           search: async (request) => ({ kind: "failed", error: injectedFailure(request.queryId) }),
         },
       },
-      todoSources: f.todoSources,
       authorizeBusinessAction: async (input) =>
         f.state.c26.c25.postgres.access.authorizeBusinessAction(input),
       now: () => new Date(REQUESTED_AT),
@@ -1417,131 +906,50 @@ describe.sequential("CH-9 PostgreSQL search and review todo aggregate read", () 
     expect(recovered.nextCursor).toBe(baseline.nextCursor);
   });
 
-  it("四个待办来源只列真实未决事项，已决定/已确认/已采纳一律不出现", async () => {
+  it("复核来源撤权后搜索该来源立即 forbidden，恢复后重新可读", async () => {
     const f = requireFixture();
-    const result = expectTodoSucceeded(await f.todoRead(f.todo, { pageSize: 50 }));
-    expect(Object.keys(result.sources).sort()).toEqual([
-      "commands",
-      "recommendations",
-      "reviews",
-      "warnings",
-    ]);
-
-    const reviews = result.sources.reviews;
-    const warnings = result.sources.warnings;
-    const commands = result.sources.commands;
-    const recommendations = result.sources.recommendations;
-    if (
-      reviews?.kind !== "ready" ||
-      warnings?.kind !== "ready" ||
-      commands?.kind !== "ready" ||
-      recommendations?.kind !== "ready"
-    ) {
-      throw new TypeError(`todo sources must all be ready: ${JSON.stringify(result.sources)}`);
-    }
-
-    const reviewIds = reviews.items.map((item) => item.subjectRef.reference.entityId);
-    expect(reviewIds).toContain(f.todoSeeds.pendingReview);
-    expect(reviewIds).not.toContain(f.todoSeeds.decidedReview);
-    expect(reviews.pageCount).toBe(reviews.items.length);
-
-    const warningIds = warnings.items.map((item) => item.subjectRef.reference.entityId);
-    expect(warningIds).toContain(f.todoSeeds.unacknowledgedWarning);
-    expect(warningIds).not.toContain(f.todoSeeds.acknowledgedWarning);
-    for (const item of warnings.items) expect(item.status).toBe("unacknowledged");
-
-    // 等待确认的命令只以提案为主体出现；已确认的命令整条不出现。
-    expect(
-      commands.items.some(
-        (item) => item.agentTaskRef.reference.entityId === f.todoSeeds.waitingCommand,
-      ),
-    ).toBe(true);
-    expect(
-      commands.items.some(
-        (item) => item.agentTaskRef.reference.entityId === f.todoSeeds.confirmedCommand,
-      ),
-    ).toBe(false);
-    for (const item of commands.items) {
-      // 契约的公开任务状态把内部等待确认收敛为 waiting。
-      expect(item.status).toBe("waiting");
-      expect(item.subjectRef.kind).toBe("command-proposal");
-    }
-
-    const recommendationIds = recommendations.items.map(
-      (item) => item.subjectRef.reference.entityId,
-    );
-    expect(recommendationIds).toContain(f.todoSeeds.undecidedRecommendation);
-    expect(recommendationIds).not.toContain(f.todoSeeds.adoptedRecommendation);
-    for (const item of recommendations.items) expect(item.decisionState).toBe("undecided");
-  });
-
-  it("建议页整页已决定时返回空列表但仍给出继续位置", async () => {
-    const f = requireFixture();
-    const first = expectTodoSucceeded(
-      await f.todoRead(f.todo, { source: "recommendations", pageSize: 1 }),
-    );
-    const source = first.sources.recommendations;
-    if (source === undefined || source.kind !== "ready") {
-      throw new TypeError("recommendations source must be ready");
-    }
-    // 全序第一条已有人工采纳决定：本页可见事项为空，但候选位置仍前进。
-    expect(source.items).toEqual([]);
-    expect(source.pageCount).toBe(0);
-    expect(source.nextCursor).toBeDefined();
-    if (source.nextCursor === undefined) throw new TypeError("recommendations cursor missing");
-
-    const second = expectTodoSucceeded(
-      await f.todoRead(f.todo, {
-        source: "recommendations",
-        pageSize: 1,
-        cursor: source.nextCursor,
-      }),
-    );
-    const nextSource = second.sources.recommendations;
-    if (nextSource === undefined || nextSource.kind !== "ready") {
-      throw new TypeError("recommendations continuation must be ready");
-    }
-    expect(nextSource.items.map((item) => item.subjectRef.reference.entityId)).toContain(
-      f.todoSeeds.undecidedRecommendation,
-    );
-  });
-
-  it("来源撤权后该来源立即 forbidden，其余来源仍按各自证据读取", async () => {
-    const f = requireFixture();
-    f.setRevokedBranch("review-audit.queue-read");
+    const reviewHit = f.hits.find((hit) => hit.kind === "review-task");
+    if (reviewHit === undefined) throw new TypeError("review hit seed missing");
+    const otherHit = f.hits[0];
+    if (otherHit === undefined) throw new TypeError("search hit seed missing");
+    f.setRevokedBranch("review-audit.read");
     try {
-      const revoked = expectTodoSucceeded(await f.todoRead(f.todo, { pageSize: 10 }));
-      expect(revoked.sources.reviews).toEqual({ kind: "forbidden" });
-      expect(revoked.sources.warnings?.kind).toBe("ready");
-      expect(revoked.sources.commands?.kind).toBe("ready");
-      expect(revoked.sources.recommendations?.kind).toBe("ready");
-      expect(JSON.stringify(revoked.sources.reviews)).not.toContain(f.todoSeeds.pendingReview);
-
-      const reviewHit = f.hits.find((hit) => hit.kind === "review-task");
-      if (reviewHit === undefined) throw new TypeError("review hit seed missing");
-      const searchRevoked = expectSearchSucceeded(
+      const revoked = expectSearchSucceeded(
         await f.searchRead(f.search, reviewHit.keyword, {
           objectType: "review-task",
           pageSize: 10,
         }),
       );
-      expect(searchRevoked.sources["review-task"]).toEqual({ kind: "forbidden" });
-      expect(searchRevoked.items).toEqual([]);
-      expect(searchRevoked.complete).toBe(true);
+      expect(revoked.sources["review-task"]).toEqual({ kind: "forbidden" });
+      expect(revoked.items).toEqual([]);
+      expect(revoked.complete).toBe(true);
+      // 撤权只影响该来源：其它来源仍按各自证据读取。
+      const other = expectSearchSucceeded(
+        await f.searchRead(f.search, otherHit.keyword, {
+          objectType: otherHit.kind,
+          pageSize: 10,
+        }),
+      );
+      expect(other.sources[otherHit.kind]).toEqual({ kind: "ready", pageCount: 1 });
     } finally {
       f.setRevokedBranch(undefined);
     }
 
-    const restored = expectTodoSucceeded(await f.todoRead(f.todo, { pageSize: 10 }));
-    expect(restored.sources.reviews?.kind).toBe("ready");
+    const restored = expectSearchSucceeded(
+      await f.searchRead(f.search, reviewHit.keyword, {
+        objectType: "review-task",
+        pageSize: 10,
+      }),
+    );
+    expect(restored.sources["review-task"]).toEqual({ kind: "ready", pageCount: 1 });
+    expect(restored.items).toHaveLength(1);
   });
 
   it("固定规模 200 次首屏/续页/重试采样：只断言设计上界，不设生产时延目标", async () => {
     const f = requireFixture();
 
-    // 五类搜索各 ≥100 条、四来源各 ≥60 条候选（同刻 Unicode 与未授权行同时在场）。
+    // 五类搜索各 ≥100 条候选（同刻 Unicode 与未授权行同时在场）。
     await f.seedSearchScale();
-    await f.seedTodoScale();
 
     // 每来源自身至多 pageSize+1 条候选（这里是 51）。
     let sourceScanMax = 0;
@@ -1591,7 +999,6 @@ describe.sequential("CH-9 PostgreSQL search and review todo aggregate read", () 
           search: async (request) => ({ kind: "failed", error: injectedFailure(request.queryId) }),
         },
       },
-      todoSources: f.todoSources,
       authorizeBusinessAction: async (input) =>
         f.state.c26.c25.postgres.access.authorizeBusinessAction(input),
       now: () => new Date(REQUESTED_AT),
@@ -1642,105 +1049,18 @@ describe.sequential("CH-9 PostgreSQL search and review todo aggregate read", () 
       expect(retry.retryCursor).toBe(retryCursor);
     }
 
-    // 四来源各 ≥60 条候选，且每来源一页至多 pageSize 条。
-    let todoScanMax = 0;
-    const todoScanCounts: Partial<Record<TodoSourceNameV1, number>> = {};
-    for (const source of ["reviews", "warnings", "commands", "recommendations"] as const) {
-      const result = expectTodoSucceeded(await f.todoRead(f.todo, { source, pageSize: 50 }));
-      const status = result.sources[source];
-      if (status?.kind !== "ready") throw new TypeError(`${source} must be ready`);
-      todoScanCounts[source] = status.items.length;
-      expect(status.items.length).toBeLessThanOrEqual(50);
-      todoScanMax = Math.max(todoScanMax, status.items.length);
-    }
-    // 四来源各 ≥60 条候选，因此每来源一页都取满 50 条（建议页可能因候选已决定少一条）。
-    expect(todoScanCounts).toEqual({
-      reviews: 50,
-      warnings: 50,
-      commands: 50,
-      recommendations: 49,
-    });
-
-    const todoFirst = expectTodoSucceeded(
-      await f.todoRead(f.todo, { source: "reviews", pageSize: 50 }),
-    );
-    const reviewsPage = todoFirst.sources.reviews;
-    if (reviewsPage === undefined || reviewsPage.kind !== "ready") {
-      throw new TypeError("reviews page must be ready");
-    }
-    const todoNextCursor = reviewsPage.nextCursor;
-    if (todoNextCursor === undefined) throw new TypeError("todo continuation missing");
-
-    const failingTodo = createReviewTodoReadService({
-      searchSources: f.searchSources,
-      todoSources: {
-        ...f.todoSources,
-        warnings: {
-          ...f.todoSources.warnings,
-          readTodoWarnings: async (request) => ({
-            kind: "failed",
-            error: injectedFailure(request.queryId),
-          }),
-        },
-      },
-      authorizeBusinessAction: async (input) =>
-        f.state.c26.c25.postgres.access.authorizeBusinessAction(input),
-      now: () => new Date(REQUESTED_AT),
-    });
-    const todoRetrySeed = expectTodoSucceeded(
-      await f.todoRead(failingTodo, { source: "warnings", pageSize: 20 }),
-    );
-    expect(todoRetrySeed.sources.warnings?.kind).toBe("unavailable");
-    const warningFailure = todoRetrySeed.sources.warnings;
-    if (warningFailure?.kind !== "unavailable" || warningFailure.retryCursor === undefined)
-      throw new TypeError("todo failure retry cursor missing");
-
-    const todoFirstSamples: number[] = [];
-    const todoNextSamples: number[] = [];
-    const todoRetrySamples: number[] = [];
-    for (let index = 0; index < ITERATIONS; index += 1) {
-      const started = performance.now();
-      expectTodoSucceeded(await f.todoRead(f.todo, { pageSize: 20 }));
-      todoFirstSamples.push(performance.now() - started);
-
-      const nextStarted = performance.now();
-      expectTodoSucceeded(
-        await f.todoRead(f.todo, {
-          source: "reviews",
-          pageSize: 50,
-          cursor: todoNextCursor,
-        }),
-      );
-      todoNextSamples.push(performance.now() - nextStarted);
-
-      const retryStarted = performance.now();
-      const retried = expectTodoSucceeded(
-        await f.todoRead(failingTodo, {
-          source: "warnings",
-          pageSize: 20,
-          retryCursor: warningFailure.retryCursor,
-        }),
-      );
-      todoRetrySamples.push(performance.now() - retryStarted);
-      // 重试仍停在原位：失败来源保持不可用，不伪装成空页。
-      expect(retried.sources.warnings?.kind).toBe("unavailable");
-    }
-
     expect(sourceScanMax).toBeLessThanOrEqual(SOURCE_SCAN_BOUND);
-    expect(todoScanMax).toBeLessThanOrEqual(SOURCE_SCAN_BOUND);
 
     const summary = {
       command: "pnpm exec vitest run packages/adapters/test/workflow/postgres-search-dock.test.ts",
       scale: {
         searchPerKind: SCALE_PER_SEARCH_KIND,
-        todoPerSource: SCALE_PER_TODO_SOURCE,
         iterations: ITERATIONS,
       },
       bounds: {
         searchCandidatesMax: SEARCH_CANDIDATE_BOUND,
         sourceScanMax: SOURCE_SCAN_BOUND,
         observedSearchSourceScan: sourceScanMax,
-        observedTodoSourceScan: todoScanMax,
       },
       latencyMs: {
         search: {
@@ -1748,21 +1068,14 @@ describe.sequential("CH-9 PostgreSQL search and review todo aggregate read", () 
           next: latency(searchNextSamples),
           retry: latency(searchRetrySamples),
         },
-        todo: {
-          first: latency(todoFirstSamples),
-          next: latency(todoNextSamples),
-          retry: latency(todoRetrySamples),
-        },
       },
       bytes: {
         searchFirstPage: Buffer.byteLength(JSON.stringify(searchFirst), "utf8"),
-        todoFirstPage: Buffer.byteLength(JSON.stringify(todoFirst), "utf8"),
       },
     };
     // 规模证据只记录事实：应用行上界与 p50/p95，不声明任何未经批准的生产 SLA。
     console.log(`[search-dock-scale] ${JSON.stringify(summary)}`);
     expect(summary.latencyMs.search.first.p50).toBeGreaterThan(0);
-    expect(summary.latencyMs.todo.first.p50).toBeGreaterThan(0);
   }, 600_000);
 });
 

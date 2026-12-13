@@ -28,6 +28,7 @@ import {
   type RiskDashboardAssessmentsSourceResultV1,
   type RiskDashboardDocumentsSourceResultV1,
   type RiskDashboardMonitoringSourceResultV1,
+  type ReviewTodoSourceCollectionV1,
   type RiskDashboardReadQueryV1,
   type RiskDashboardReadResultV1,
   type RiskDashboardReviewsSourceResultV1,
@@ -47,12 +48,20 @@ import {
   type BusinessActionAuthorizationInputV1,
 } from "../access/index.js";
 
+import { dashboardTimestampV1 } from "./timestamp.js";
+import { createDashboardTodoRead } from "./todo.js";
+
+export { dashboardTimestampV1 };
+
+/** 看板读请求：仪表盘摘要与变化页（待办读由 `todo` 查询单独承载）。 */
+type DashboardReadQueryV1 = Extract<RiskDashboardReadQueryV1, { kind: "read" }>;
+
 /** 六个来源各自的业务读分支与对应能力位（design D-03）。 */
 const SOURCE_BRANCHES_V1 = {
   riskRecords: "risk-identification.record-catalog",
   assessments: "risk-assessment.read",
   warnings: "warning-response.read",
-  reviews: "review-audit.queue-read",
+  reviews: "review-audit.read",
   documents: "engineering-data.source-catalog",
   monitoring: "engineering-data.monitoring-catalog",
 } as const satisfies Record<keyof RiskDashboardSourcesV1, ModuleBranchV1>;
@@ -103,12 +112,6 @@ export interface RiskDashboardCursorV1 {
     readonly versionId: string;
   };
 }
-
-/** 六位小数 UTC 时间文本：字符串序与时间序一致，可直接用于游标比较。 */
-export const dashboardTimestampV1 = (value: Date): string => {
-  const iso = value.toISOString();
-  return `${iso.slice(0, 19)}.${iso.slice(20, 23)}000Z`;
-};
 
 const encodeCursorV1 = (cursor: RiskDashboardCursorV1): string =>
   Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
@@ -295,6 +298,8 @@ const mergeTimelineV1 = (
 export interface RiskDashboardReadServiceOptionsV1 {
   /** 六个来源的窄读实现；由所属模块提供，组合层只调用其公开窄读方法。 */
   readonly sources: RiskDashboardSourcesV1;
+  /** 四个待办来源的窄读实现；未注入时 `todo` 查询按各来源不可用收口。 */
+  readonly todoSources?: ReviewTodoSourceCollectionV1;
   /** 当前授权决定：按来源分支单独签发，不复用入口能力。 */
   readonly authorizeBusinessAction: (
     input: BusinessActionAuthorizationInputV1,
@@ -318,7 +323,7 @@ export const createRiskDashboardReadService = (
    */
   const authorizeSource = async (
     source: SourceKey,
-    query: RiskDashboardReadQueryV1,
+    query: DashboardReadQueryV1,
   ): Promise<
     | { readonly kind: "granted"; readonly decision: AuthorizationDecisionV1 }
     | { readonly kind: "denied" }
@@ -376,8 +381,17 @@ export const createRiskDashboardReadService = (
     }
   };
 
+  const todoRead = createDashboardTodoRead({
+    ...(options.todoSources === undefined ? {} : { todoSources: options.todoSources }),
+    authorizeBusinessAction: options.authorizeBusinessAction,
+    ...(options.now === undefined ? {} : { now: options.now }),
+  });
+
   return {
-    read: async (query: RiskDashboardReadQueryV1): Promise<RiskDashboardReadResultV1> => {
+    read: async (request: RiskDashboardReadQueryV1): Promise<RiskDashboardReadResultV1> => {
+      // 待办四来源聚合由同一读面的 `todo` 查询承载（design D-25）。
+      if (request.kind === "todo") return todoRead.read(request);
+      const query = request;
       const occurredAt = dashboardTimestampV1(now());
       const pageSize = Math.min(
         query.payload.timelinePageSize ?? TIMELINE_PAGE_SIZE_DEFAULT_V1,
@@ -418,6 +432,7 @@ export const createRiskDashboardReadService = (
         ...(query.payload.spatialScopeRef === undefined
           ? {}
           : { spatialScopeRef: query.payload.spatialScopeRef }),
+        ...(query.unit === undefined ? {} : { unit: query.unit }),
       };
       const timelineRequest = { asOf, pageSize, ...(after === undefined ? {} : { after }) };
 

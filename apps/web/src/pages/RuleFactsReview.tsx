@@ -21,13 +21,7 @@ import {
 import { availabilityFromBusiness } from "../shared/actions";
 import "./RuleFactsReview.css";
 
-/** 复核决定分支声明的四个审批动作（review-audit.decide-review）。 */
-const RULE_FACT_REVISION_ACTIONS = [
-  "accept-identification-results",
-  "accept-or-revise-scoring",
-  "adopt-and-close-response",
-  "approve-calibration",
-] as const;
+const RULE_FACT_REVISION_ACTIONS = ["supplement-site-facts-and-corrections"] as const;
 
 const SOURCE_LABEL: Readonly<Record<RuleRuntimeFactSourceV1["kind"] | "human-statement", string>> =
   {
@@ -331,8 +325,8 @@ export function RuleFactsReview({
   const evidenceId = useId();
   const revisedCallback = useRef(onRevised);
   revisedCallback.current = onRevised;
-  const revisionId = target.kind === "review" ? params.get("factRevision") : null;
-  const revisionVersion = target.kind === "review" ? params.get("factRevisionVersion") : null;
+  const revisionId = onRevised ? params.get("factRevision") : null;
+  const revisionVersion = onRevised ? params.get("factRevisionVersion") : null;
   const revisionRef =
     revisionId && revisionVersion
       ? ContentArtifactRefV1Schema.parse({
@@ -390,7 +384,6 @@ export function RuleFactsReview({
   };
   const canSave =
     !revisionRef &&
-    target.kind === "review" &&
     page?.candidateRef &&
     Object.keys(edits).length > 0 &&
     Object.keys(edits).length <= 50 &&
@@ -419,7 +412,6 @@ export function RuleFactsReview({
                   const fact = row.fact;
                   const editable =
                     !revisionRef &&
-                    target.kind === "review" &&
                     availability === "allowed" &&
                     operation?.operation === "propose-fact" &&
                     ["document-statement", "model-estimate"].includes(operation.source.kind);
@@ -563,7 +555,7 @@ export function RuleFactsReview({
               下一页
             </button>
           </div>
-          {target.kind === "review" && onRevised ? (
+          {onRevised ? (
             <>
               {revisionRef ? (
                 <button
@@ -602,7 +594,7 @@ export function RuleFactsReview({
                 />
               </label>
               <ConfirmButton<PreparedRuleFactRevisionV1>
-                label={`保存修订（${Object.keys(edits).length}项）`}
+                label={`确认修订（${Object.keys(edits).length}项）`}
                 scope={scope}
                 requiredPermission={{ kind: "business", actions: RULE_FACT_REVISION_ACTIONS }}
                 availability={availabilityFromBusiness(
@@ -616,8 +608,7 @@ export function RuleFactsReview({
                     throw clientError("CONTRACT_INVALID");
                   const request = prepareRuleFactRevision({
                     projectId: scope.projectId,
-                    reviewTaskRef: target.reviewTaskRef,
-                    candidateRef: ContentArtifactRefV1Schema.parse(target.reviewTaskRef.targetRef),
+                    candidateRef: page.candidateRef,
                     replacements: Object.values(edits),
                     reason,
                   });
@@ -625,13 +616,13 @@ export function RuleFactsReview({
                     confirmationId: `confirm-${request.command.commandId}`,
                     operationId: "rule-facts.revise",
                     scope,
-                    targets: [asContractReference(target.reviewTaskRef)],
+                    targets: [asContractReference(target.agentTaskRef)],
                     inputVersions: [page.candidateRef.reference],
                     expectedFacts: ["rule-fact-revision-saved"],
                     externalEffects: [],
                     impact: "standard",
                     summary: {
-                      action: "保存事实修订",
+                      action: "确认事实修订",
                       target: `${Object.keys(edits).length}项事实`,
                     },
                     commandId: request.command.commandId,

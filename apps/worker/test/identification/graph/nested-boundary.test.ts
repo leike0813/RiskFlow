@@ -280,7 +280,7 @@ describe(`C24 嵌套图边界（真实父/子 StateGraph + 真实 C03 PostgreSQL
     const outcome = nested.childOutcome;
     expect(outcome?.state.status).toBe("waiting");
     expect(outcome?.state.runRef).toEqual(run.runRef);
-    expect(outcome?.state.waitingRef?.kind).toBe("review");
+    expect(outcome?.state.waitingRef?.kind).toBe("approval");
     expect(nested.parentState.status).toBe("waiting");
     expect(nested.parentState.identificationRunRef).toEqual(run.runRef);
     expect(nested.parentState.waitingRefs).toEqual(
@@ -367,7 +367,8 @@ describe(`C24 嵌套图边界（真实父/子 StateGraph + 真实 C03 PostgreSQL
       expectedRunVersionId: cursor.runVersionId,
       resumeCause: {
         kind: "review-resolved",
-        reviewDecisionRef: reviewDecisionRefFor(REVIEW_GROUP),
+        approvalSubmissionRef: reviewRoute.approvalSubmissionRef,
+        approvalDecisionRef: reviewDecisionRefFor(REVIEW_GROUP),
       },
     });
     const resumed = await harness.runtime.resume(resumeCommand);
@@ -401,7 +402,8 @@ describe(`C24 嵌套图边界（真实父/子 StateGraph + 真实 C03 PostgreSQL
       harness.resumeCommand(run, {
         resumeCause: {
           kind: "review-resolved",
-          reviewDecisionRef: reviewDecisionRefFor(REVIEW_GROUP),
+          approvalSubmissionRef: reviewRoute.approvalSubmissionRef,
+          approvalDecisionRef: reviewDecisionRefFor(REVIEW_GROUP),
         },
       }),
     );
@@ -436,7 +438,8 @@ describe(`C24 嵌套图边界（真实父/子 StateGraph + 真实 C03 PostgreSQL
           expectedRunVersionId: cursor.runVersionId,
           resumeCause: {
             kind: "review-resolved",
-            reviewDecisionRef: reviewDecisionRefFor(REVIEW_GROUP),
+            approvalSubmissionRef: reviewRoute.approvalSubmissionRef,
+            approvalDecisionRef: reviewDecisionRefFor(REVIEW_GROUP),
           },
         }),
       ),
@@ -523,7 +526,8 @@ describe(`C24 嵌套图边界（真实父/子 StateGraph + 真实 C03 PostgreSQL
       expectedRunVersionId: cursor.runVersionId,
       resumeCause: {
         kind: "review-resolved",
-        reviewDecisionRef: reviewDecisionRefFor(REVIEW_GROUP),
+        approvalSubmissionRef: reviewRoute.approvalSubmissionRef,
+        approvalDecisionRef: reviewDecisionRefFor(REVIEW_GROUP),
       },
     });
 

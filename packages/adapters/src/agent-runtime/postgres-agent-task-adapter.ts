@@ -104,6 +104,7 @@ import {
   ArtifactStoreError,
   type ArtifactRefV1,
   type ArtifactReferenceGuardV1,
+  type ArtifactManifestReaderV1,
   type ArtifactStoreV1,
 } from "@riskflow/core/artifacts";
 import {
@@ -118,7 +119,6 @@ import type { ModelGatewayPortV1 } from "@riskflow/core/model";
 import {
   AgentTaskResultRefV1Schema,
   DiagnosticArtifactRefV1Schema,
-  ContentArtifactRefV1Schema,
   AgentTaskRefV1Schema,
   AgentTaskTypeV1Schema,
   AuthorizationContextV2Schema,
@@ -148,6 +148,7 @@ import {
   type ConfirmAgentCommandV1,
   type ContractReferenceV1,
   type ModuleBranchV1,
+  requiredActionsForBranchV1,
   type ReadActionV1,
   type ModuleErrorV1,
   type ResumeAgentTaskCommandV1,
@@ -161,8 +162,9 @@ import {
 } from "@riskflow/contracts/common";
 
 import { PostgresPersistenceError, mapPostgresError } from "../postgres/pool.js";
-import type { PostgresReviewAuditAdapter } from "../review-audit/postgres-review-audit-adapter.js";
+import { RuleRuntimeFactRevisionV1Schema } from "@riskflow/contracts/project-rules";
 import { getPostgresTransaction, PostgresTransactionUnit } from "../postgres/transaction-unit.js";
+import { placementsOutsideUnit } from "../evaluation-units/unit-placement.js";
 import type { PostgresDatabase } from "../postgres/types.js";
 import type { PostgresLocalIdentityAccess } from "../auth/postgres-local-identity-access.js";
 
@@ -650,7 +652,6 @@ export interface PostgresAgentTaskAdapterOptions {
   readonly commandExecutor?: AgentCommandExecutorV1;
   readonly modelGateway?: ModelGatewayPortV1;
   readonly now?: () => string;
-  readonly ruleFactReviews?: Pick<PostgresReviewAuditAdapter, "readRuleFactDecision">;
   readonly resolveWorkflowRelease?: (
     command: StartAgentTaskCommandV1,
   ) => Promise<import("@riskflow/contracts/workflows").WorkflowReleaseV1 | undefined>;
@@ -680,9 +681,10 @@ export class PostgresAgentTaskAdapter
   readonly #registry: AgentTaskDefinitionRegistry;
   readonly #commandExecutor?: AgentCommandExecutorV1;
   readonly #authorization?: PostgresAgentTaskAdapterOptions["authorization"];
-  readonly #referenceGuard: ArtifactReferenceGuardV1;
+  readonly #referenceGuard: ArtifactReferenceGuardV1 & {
+    readonly readManifest?: ArtifactManifestReaderV1;
+  };
   readonly #now: () => string;
-  readonly #ruleFactReviews?: PostgresAgentTaskAdapterOptions["ruleFactReviews"];
   readonly #resolveWorkflowRelease?: PostgresAgentTaskAdapterOptions["resolveWorkflowRelease"];
   readonly #claimScope?: PostgresAgentTaskAdapterOptions["claimScope"];
   readonly artifactStore?: ArtifactStoreV1;
@@ -698,7 +700,6 @@ export class PostgresAgentTaskAdapter
     if (options.authorization !== undefined) this.#authorization = options.authorization;
     if (options.artifactStore !== undefined) this.artifactStore = options.artifactStore;
     if (options.modelGateway !== undefined) this.modelGateway = options.modelGateway;
-    if (options.ruleFactReviews !== undefined) this.#ruleFactReviews = options.ruleFactReviews;
     if (options.resolveWorkflowRelease !== undefined)
       this.#resolveWorkflowRelease = options.resolveWorkflowRelease;
     if (options.claimScope !== undefined) this.#claimScope = options.claimScope;
@@ -1195,25 +1196,29 @@ export class PostgresAgentTaskAdapter
       internalStatus === "waiting-user-confirmation" &&
       this.#authorization?.authorizeBusinessAction
     ) {
-      const entry = actions.find((action) => action.branch === "agent-task.resume-task");
-      try {
-        const decision = await this.#authorization.authorizeBusinessAction({
-          actorId: query.actorId,
-          projectId: query.projectId,
-          invocationId: `${query.queryId}:resume`,
-          branch: "agent-task.resume-task",
-          actions: ["manage-assistant-task"],
-          requestedSpatialScopeRefs: query.authorization.spatialScopeRefs,
-          requestedSourceVersionRefs: [],
-          requestedSourceAccessGrantRefs: query.authorization.sourceAccessGrantRefs,
-        });
-        if (entry) {
-          entry.availability = decision.redacted ? "denied" : "allowed";
-          delete entry.reasonCode;
+      const branches: ModuleBranchV1[] = ["agent-task.resume-task"];
+      if ("kind" in domainReview && domainReview.kind === "revision-required")
+        branches.push("risk-identification.supplement");
+      for (const branch of branches) {
+        let availability: ReadActionV1["availability"] = "denied";
+        try {
+          const decision = await this.#authorization.authorizeBusinessAction({
+            actorId: query.actorId,
+            projectId: query.projectId,
+            invocationId: `${query.queryId}:${branch}`,
+            branch,
+            actions: [...requiredActionsForBranchV1(branch)],
+            requestedSpatialScopeRefs: query.authorization.spatialScopeRefs,
+            requestedSourceVersionRefs: [],
+            requestedSourceAccessGrantRefs: query.authorization.sourceAccessGrantRefs,
+          });
+          if (!decision.redacted) availability = "allowed";
+        } catch (error) {
+          if (!(error instanceof AccessServiceError)) throw error;
         }
-      } catch (error) {
-        if (!(error instanceof AccessServiceError)) throw error;
-        if (entry) entry.availability = "denied";
+        const index = actions.findIndex((action) => action.branch === branch);
+        if (index >= 0) actions[index] = { branch, availability };
+        else actions.push({ branch, availability });
       }
     }
     if (internalStatus === "waiting-user-confirmation" && currentProposal !== undefined) {
@@ -1820,6 +1825,23 @@ export class PostgresAgentTaskAdapter
     });
   }
 
+  async findRuleFactTaskByCandidate(input: {
+    projectId: string;
+    candidateRef: import("@riskflow/contracts/ports").ContentArtifactRefV1;
+  }): Promise<AgentTaskSnapshotV1 | undefined> {
+    const rows = await this.#db
+      .selectFrom("business.agent_tasks")
+      .selectAll()
+      .where("project_id", "=", input.projectId)
+      .where("task_type", "=", "rule-fact-extraction")
+      .where(
+        sql<SqlBool>`execution -> 'domainReview' -> 'candidateArtifactRef' = ${JSON.stringify(input.candidateRef)}::jsonb`,
+      )
+      .limit(2)
+      .execute();
+    return rows.length === 1 && rows[0] ? rowSnapshot(rows[0]) : undefined;
+  }
+
   async getTask(taskRef: AgentTaskRefV1): Promise<AgentTaskSnapshotV1 | undefined> {
     const parsed = AgentTaskRefV1Schema.parse(taskRef);
     const row = await this.#selectTaskById(taskId(parsed));
@@ -2301,12 +2323,33 @@ export class PostgresAgentTaskAdapter
         }),
       );
     const input = valid.payload.ruleFactInput;
+    const structured = "kind" in input;
+    const attachment = structured && input.kind === "attach-record" ? input : undefined;
+    if (attachment) {
+      const record = await this.#referenceGuard.readManifest?.(
+        valid.projectId,
+        attachment.recordArtifactRef,
+      );
+      if (
+        !record ||
+        record.access.projectId !== valid.projectId ||
+        !attachment.evidenceReferences.every((ref) =>
+          record.evidenceReferences.some((registered) => isDeepStrictEqual(registered, ref)),
+        )
+      )
+        throw new AgentRuntimeError(
+          makeAgentError({
+            code: "AGENT_AUTHORIZATION_DENIED",
+            category: "authorization",
+            stage: "resume.rule-facts.attachment",
+          }),
+        );
+    }
     const bytes = new TextEncoder().encode(
       JSON.stringify({
         schemaVersion: "1",
         agentTaskRef: valid.payload.agentTaskRef,
-        partialResultRef: input.partialResultRef,
-        text: input.text,
+        ...input,
         createdBy: valid.actorId,
         createdAt: valid.issuedAt,
       }),
@@ -2321,11 +2364,15 @@ export class PostgresAgentTaskAdapter
         actorId: valid.actorId,
         issuedAt: valid.issuedAt,
         authorization: valid.authorization,
-        requiredAction: "manage-assistant-task",
+        requiredAction: structured
+          ? "supplement-site-facts-and-corrections"
+          : "manage-assistant-task",
         artifactKind: "diagnostic",
         purposeCode: "agent-resume-evidence",
         mediaType: "application/json",
-        parentArtifactRefs: [input.partialResultRef],
+        parentArtifactRefs: attachment
+          ? [input.partialResultRef, attachment.recordArtifactRef]
+          : [input.partialResultRef],
         evidenceReferences: [],
         additionalSpatialScopeRefs: [],
         additionalSourceAccessGrantRefs: [],
@@ -2338,12 +2385,7 @@ export class PostgresAgentTaskAdapter
   }
 
   async #prepareRuleFactReview(command: ResumeAgentTaskCommandV1) {
-    if (
-      !("ruleFactReview" in command.payload) ||
-      !this.#ruleFactReviews ||
-      !this.#authorization?.authorizeBusinessAction ||
-      !this.artifactStore
-    )
+    if (!("ruleFactReview" in command.payload) || !this.artifactStore)
       throw new AgentRuntimeError(
         makeAgentError({
           code: "AGENT_INPUT_INVALID",
@@ -2367,61 +2409,42 @@ export class PostgresAgentTaskAdapter
           taskRef: agentTaskRef,
         }),
       );
-    const requestId = `${command.commandId}:review-read`;
-    const read = await this.#authorization.authorizeBusinessAction({
-      projectId: command.projectId,
-      actorId: command.actorId,
-      invocationId: requestId,
-      branch: "review-audit.read",
-      actions: ["read-audit-and-trace"],
-      requestedSpatialScopeRefs: command.authorization.spatialScopeRefs,
-      requestedSourceVersionRefs: [],
-      requestedSourceAccessGrantRefs: command.authorization.sourceAccessGrantRefs,
-    });
-    if (read.redacted)
-      throw new AgentRuntimeError(
-        makeAgentError({
-          code: "AGENT_AUTHORIZATION_DENIED",
-          category: "authorization",
-          stage: "resume.rule-facts.review-read",
-          taskRef: agentTaskRef,
-        }),
-      );
-    const result = await this.#ruleFactReviews.readRuleFactDecision({
-      projectId: command.projectId,
-      actorId: command.actorId,
-      requestId,
-      requestedAt: command.issuedAt,
-      authorization: read.context,
-      reviewTaskRef: ruleFactReview.reviewTaskRef,
-      candidateRef: ContentArtifactRefV1Schema.parse(ruleFactReview.reviewTaskRef.targetRef),
-    });
-    if (result.status !== "decided")
+    const { revisionRef } = ruleFactReview;
+    const receipt = await this.#db
+      .selectFrom("business.command_receipts")
+      .select("command_id")
+      .where("project_id", "=", command.projectId)
+      .where("command_kind", "=", "rule-facts.revise")
+      .where("completed_at", "is not", null)
+      .where("result_ref", "=", jsonValue(revisionRef))
+      .executeTakeFirst();
+    if (!receipt)
       throw new AgentRuntimeError(
         makeAgentError({
           code: "AGENT_CONFIRMATION_REQUIRED",
           category: "confirmation",
-          stage: "resume.rule-facts.review-undecided",
+          stage: "resume.rule-facts.revision-unregistered",
           taskRef: agentTaskRef,
         }),
       );
-    const review = result.review;
+    const revision = RuleRuntimeFactRevisionV1Schema.parse(
+      await this.#readJsonArtifact(
+        task,
+        revisionRef,
+        command.authorization,
+        "knowledge-modeling.rule-fact-revision",
+        "manage-assistant-task",
+      ),
+    );
     if (
-      review.projectId !== command.projectId ||
-      review.decision.reviewType !== "rule-facts" ||
-      !["approve-candidate", "approve-revised-candidate", "return-for-revision"].includes(
-        review.decision.kind,
-      ) ||
-      !isDeepStrictEqual(review.reviewTaskRef, ruleFactReview.reviewTaskRef) ||
-      !isDeepStrictEqual(review.targetRef, ruleFactReview.reviewTaskRef.targetRef) ||
-      !isDeepStrictEqual(review.waitingRunRef, task.envelope.parentRunRef) ||
-      !isDeepStrictEqual(review.evidenceSnapshotRef, task.envelope.frozenInputRef)
+      revision.projectId !== command.projectId ||
+      !isDeepStrictEqual(revision.manifestRef, task.envelope.frozenInputRef)
     )
       throw new AgentRuntimeError(
         makeAgentError({
           code: "AGENT_INPUT_INVALID",
           category: "input",
-          stage: "resume.rule-facts.review-binding",
+          stage: "resume.rule-facts.revision-binding",
           taskRef: agentTaskRef,
         }),
       );
@@ -2429,8 +2452,7 @@ export class PostgresAgentTaskAdapter
       JSON.stringify({
         schemaVersion: "1",
         agentTaskRef,
-        reviewTaskRef: review.reviewTaskRef,
-        reviewDecisionRef: review.reviewDecisionRef,
+        revisionRef,
         createdBy: command.actorId,
         createdAt: command.issuedAt,
       }),
@@ -2449,11 +2471,7 @@ export class PostgresAgentTaskAdapter
         artifactKind: "diagnostic",
         purposeCode: "agent-resume-evidence",
         mediaType: "application/json",
-        parentArtifactRefs: [
-          review.targetRef,
-          review.evidenceSnapshotRef,
-          review.validationSnapshotRef,
-        ].map((reference) => ArtifactRefV1Schema.parse(reference)),
+        parentArtifactRefs: [revisionRef],
         evidenceReferences: [],
         additionalSpatialScopeRefs: [],
         additionalSourceAccessGrantRefs: [],
@@ -2462,20 +2480,18 @@ export class PostgresAgentTaskAdapter
         yield bytes;
       })(),
     );
-    return { evidence: written, review };
+    return { evidence: written, revision };
   }
 
   async resumeTask(command: ResumeAgentTaskCommandV1) {
     try {
       const valid = ResumeAgentTaskCommandV1Schema.parse(command);
-      await this.#verify(
-        valid.authorization,
-        valid.projectId,
-        "agent-task.resume-task",
-        valid.commandId,
-      );
       const taskRef = valid.payload.agentTaskRef;
       const supplement = "ruleFactInput" in valid.payload ? valid.payload.ruleFactInput : undefined;
+      const structured = supplement && "kind" in supplement;
+      const branch = structured ? "risk-identification.supplement" : "agent-task.resume-task";
+      const action = structured ? "supplement-site-facts-and-corrections" : "manage-assistant-task";
+      await this.#verify(valid.authorization, valid.projectId, branch, valid.commandId);
       const reviewSupplement =
         "ruleFactReview" in valid.payload ? valid.payload.ruleFactReview : undefined;
       const reviewResume = reviewSupplement ? await this.#prepareRuleFactReview(valid) : undefined;
@@ -2494,8 +2510,8 @@ export class PostgresAgentTaskAdapter
             actorId: valid.actorId,
             projectId: valid.projectId,
             invocationId: `${valid.commandId}:evidence`,
-            branch: "agent-task.resume-task",
-            actions: ["manage-assistant-task"],
+            branch,
+            actions: [action],
             requestedSpatialScopeRefs: evidence.manifest.access.spatialScopeRefs,
             requestedSourceVersionRefs: [],
             requestedSourceAccessGrantRefs: evidence.manifest.access.sourceAccessGrantRefs,
@@ -2517,7 +2533,7 @@ export class PostgresAgentTaskAdapter
         );
       }
       const atomic = commandFor({
-        kind: "agent-task.resume-task",
+        kind: branch,
         commandId: valid.commandId,
         idempotencyKey: valid.idempotencyKey,
         projectId: valid.projectId,
@@ -2529,8 +2545,35 @@ export class PostgresAgentTaskAdapter
       const snapshot = await this.#commandTransaction(
         atomic,
         taskRef,
-        "agent-task.resume-task",
+        branch,
         async (transaction, current, now, context) => {
+          if (structured) {
+            const parent = current.envelope.parentRunRef;
+            if (
+              !parent ||
+              (
+                await placementsOutsideUnit(getPostgresTransaction(context), {
+                  projectId: valid.projectId,
+                  unit: valid.unit,
+                  facts: [
+                    taskRef,
+                    parent,
+                    supplement.partialResultRef,
+                    ...(supplement.kind === "attach-record" ? [supplement.recordArtifactRef] : []),
+                  ].map((ref) => ({ factKind: ref.kind, ...ref.reference })),
+                })
+              ).size > 0
+            ) {
+              throw new AgentRuntimeError(
+                makeAgentError({
+                  code: "AGENT_AUTHORIZATION_DENIED",
+                  category: "authorization",
+                  stage: "resume.rule-facts.scope",
+                  taskRef,
+                }),
+              );
+            }
+          }
           if (reviewSupplement && reviewResume) {
             const wait = current.execution?.domainReview;
             if (
@@ -2538,14 +2581,14 @@ export class PostgresAgentTaskAdapter
               current.state.status !== "waiting-user-confirmation" ||
               current.state.taskVersion !== reviewSupplement.expectedTaskVersion ||
               !wait ||
-              "kind" in wait ||
-              !isDeepStrictEqual(wait.reviewTaskRef, reviewSupplement.reviewTaskRef) ||
-              !isDeepStrictEqual(wait.candidateArtifactRef, reviewResume.review.targetRef) ||
+              ("kind" in wait
+                ? wait.kind !== "revision-required"
+                : !isDeepStrictEqual(wait.reviewTaskRef, reviewResume.revision.reviewTaskRef)) ||
               !isDeepStrictEqual(
-                wait.validationArtifactRef,
-                reviewResume.review.validationSnapshotRef,
+                wait.candidateArtifactRef,
+                reviewResume.revision.originalCandidateRef,
               ) ||
-              !isDeepStrictEqual(wait.frozenInputRef, reviewResume.review.evidenceSnapshotRef) ||
+              !isDeepStrictEqual(wait.frozenInputRef, reviewResume.revision.manifestRef) ||
               wait.candidateVersion !== current.state.latestCandidateVersion
             )
               throw new AgentRuntimeError(
@@ -2564,7 +2607,7 @@ export class PostgresAgentTaskAdapter
               current.state.taskVersion !== supplement.expectedTaskVersion ||
               current.state.status !== "waiting-user-confirmation" ||
               !current.execution?.domainReview ||
-              !("kind" in current.execution.domainReview) ||
+              !("partialResultRef" in current.execution.domainReview) ||
               !isDeepStrictEqual(
                 current.execution.domainReview.partialResultRef,
                 supplement.partialResultRef,
@@ -2614,17 +2657,23 @@ export class PostgresAgentTaskAdapter
               }),
             );
           if (current.state.status === "pending") return;
-          if (
-            current.execution?.domainReview &&
-            ("kind" in current.execution.domainReview || reviewSupplement)
-          ) {
+          if (current.execution?.domainReview) {
+            if (!supplement && !reviewSupplement)
+              throw new AgentRuntimeError(
+                makeAgentError({
+                  code: "AGENT_CONFIRMATION_REQUIRED",
+                  category: "confirmation",
+                  stage: "task.resume.rule-facts",
+                  taskRef,
+                }),
+              );
             await this.#assertArtifactUsable(
               context,
               current,
               evidenceRef,
               "agent-resume-evidence",
               evidenceAuthorization,
-              "manage-assistant-task",
+              action,
               materialAccessDecisions,
             );
             await transaction
@@ -2634,6 +2683,9 @@ export class PostgresAgentTaskAdapter
                   ...current.execution,
                   domainReview: {
                     ...current.execution.domainReview,
+                    ...(reviewSupplement && "kind" in current.execution.domainReview
+                      ? { revisionRef: reviewSupplement.revisionRef }
+                      : {}),
                     resumeEvidenceRef: evidenceRef,
                   },
                 }),
@@ -5020,6 +5072,12 @@ export class PostgresAgentTaskAdapter
     const now = IsoDateTimeSchema.parse(input.now ?? this.#now());
     const taskRef = AgentTaskRefV1Schema.parse(input.taskRef);
     const review = AgentDomainReviewV1Schema.parse(input.review);
+    const waitRef =
+      "partialResultRef" in review
+        ? review.partialResultRef
+        : "reviewTaskRef" in review
+          ? review.reviewTaskRef
+          : review.candidateArtifactRef;
     const command = await this.#taskCommand({
       taskRef,
       commandKind: "agent-task.domain-review-wait",
@@ -5028,12 +5086,8 @@ export class PostgresAgentTaskAdapter
         "domain-review-wait",
         taskId(taskRef),
         input.leaseToken,
-        "kind" in review
-          ? review.partialResultRef.reference.entityId
-          : review.reviewTaskRef.reference.entityId,
-        "kind" in review
-          ? review.partialResultRef.reference.versionId
-          : review.reviewTaskRef.reference.versionId,
+        waitRef.reference.entityId,
+        waitRef.reference.versionId,
       ]),
       actorId: input.workerId,
       payload: { taskRef, review, workerId: input.workerId, leaseToken: input.leaseToken, now },
@@ -5112,7 +5166,7 @@ export class PostgresAgentTaskAdapter
           review.validationArtifactRef,
           "agent-validation",
         );
-        if ("kind" in review) {
+        if ("partialResultRef" in review) {
           await this.#assertArtifactUsable(
             context,
             current,
@@ -5138,7 +5192,9 @@ export class PostgresAgentTaskAdapter
               ...current.execution,
               phase: "turn-finished",
               domainReview: review,
-              ...("kind" in review ? { partialResultRef: review.partialResultRef } : {}),
+              ...("partialResultRef" in review
+                ? { partialResultRef: review.partialResultRef }
+                : {}),
             }),
           })
           .where("agent_task_id", "=", taskId(taskRef))

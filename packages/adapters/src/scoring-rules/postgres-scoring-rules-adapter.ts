@@ -21,11 +21,12 @@ import {
   KnowledgeReleaseRefV1Schema,
   KnowledgeResolutionResultV1Schema,
   KnowledgeRevisionRefV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  BRANCH_REQUIRED_ACTIONS_V1,
   ModuleErrorV1Schema,
   ReviewTaskRefV1Schema,
   RuleConflictRefV1Schema,
   StartAgentTaskResultV1Schema,
+  requiredActionsForBranchV1,
   type AuthorizationContextV2,
   type ApplicableRuleSetAssemblyCommandV1,
   type ApplicableRuleSetAssemblyResultV1,
@@ -231,6 +232,13 @@ interface RuleConflictReviewLinkRow {
   persisted_at: TimestampColumn;
 }
 
+interface KnowledgeReleaseConfirmationRow {
+  release_id: string;
+  version_id: string;
+  project_id: string;
+  confirmed_conflict_refs: JsonColumn | null;
+}
+
 interface ApplicableRuleSetRevisionMetadataRow {
   revision_id: string;
   version_id: string;
@@ -271,6 +279,7 @@ type ScoringRulesDatabase = PostgresDatabase & {
   "business.scoring_rule_revision_metadata": ScoringRuleRevisionMetadataRow;
   "business.rule_relations": RuleRelationRow;
   "business.rule_conflict_review_links": RuleConflictReviewLinkRow;
+  "business.knowledge_releases": KnowledgeReleaseConfirmationRow;
   "business.applicable_rule_set_revision_metadata": ApplicableRuleSetRevisionMetadataRow;
   "business.assessment_basis_release_sets": AssessmentBasisReleaseSetRow;
 };
@@ -278,13 +287,21 @@ type ScoringRulesDatabase = PostgresDatabase & {
 type ScoringRulesTransaction = Transaction<ScoringRulesDatabase>;
 
 const jsonbValue = (value: unknown): unknown => JSON.stringify(value) as unknown;
+const sameCanonicalSet = (left: readonly unknown[], right: readonly unknown[]) =>
+  left.length === right.length &&
+  new Set(left.map(canonicalJson)).size === left.length &&
+  new Set(right.map(canonicalJson)).size === right.length &&
+  left.every((value) =>
+    right.some((candidate) => canonicalJson(candidate) === canonicalJson(value)),
+  );
 
 const BASIS_READ_SUCCEEDED_ACTION = "knowledge.read-assessment-basis-release-set.succeeded";
 const BASIS_READ_UNAVAILABLE_ACTION = "knowledge.read-assessment-basis-release-set.unavailable";
 
 /** 本接缝按 `knowledge-modeling.assessment-basis` 复验，C04 正文读声明同一动作。 */
-const BASIS_MEMBER_READ_ACTION_V1 =
-  MODULE_BRANCH_ACTION_V1["knowledge-modeling.assessment-basis"][0];
+const BASIS_MEMBER_READ_ACTION_V1 = requiredActionsForBranchV1(
+  "knowledge-modeling.assessment-basis",
+)[0];
 
 const asTransaction = (context: TransactionContextV1): ScoringRulesTransaction =>
   getPostgresTransaction(context) as unknown as ScoringRulesTransaction;
@@ -340,7 +357,7 @@ const moduleError = (
         code: value.code,
         category: "authorization",
         retryable: false,
-        requiredActions: [...MODULE_BRANCH_ACTION_V1[value.branch]],
+        requiredActions: [...requiredActionsForBranchV1(value.branch)],
         authorizationPolicyRef: ACCESS_POLICY_REF_V1,
       });
     case "ENTITY_NOT_FOUND":
@@ -545,7 +562,6 @@ export interface PostgresScoringRulesAdapterOptionsV1 {
   readonly preparationSnapshot: AssessmentPreparationSnapshotReaderV1;
   readonly submitRevision: ScoringRulesRevisionSubmitterV1;
   readonly derivedPublisher?: Pick<PostgresKnowledgeGovernanceAdapter, "publishDerivedRelease">;
-  readonly conflictReview?: ScoringRulesConflictReviewLinkerV1;
   readonly conflictDecisions?: ScoringRulesConflictDecisionReaderV1;
   readonly startAgentTask: (
     request: ScoringRulesAgentTaskStartRequestV1,
@@ -612,7 +628,6 @@ export class PostgresScoringRulesAdapter
   readonly #preparationSnapshot: AssessmentPreparationSnapshotReaderV1;
   readonly #submitRevision: ScoringRulesRevisionSubmitterV1;
   readonly #derivedPublisher: PostgresScoringRulesAdapterOptionsV1["derivedPublisher"];
-  readonly #conflictReview: ScoringRulesConflictReviewLinkerV1 | undefined;
   readonly #conflictDecisions: ScoringRulesConflictDecisionReaderV1 | undefined;
   readonly #startAgentTask: PostgresScoringRulesAdapterOptionsV1["startAgentTask"];
   readonly #policy: ScoringRulesPolicyV1;
@@ -644,7 +659,6 @@ export class PostgresScoringRulesAdapter
     this.#preparationSnapshot = options.preparationSnapshot;
     this.#submitRevision = options.submitRevision;
     this.#derivedPublisher = options.derivedPublisher;
-    this.#conflictReview = options.conflictReview;
     this.#conflictDecisions = options.conflictDecisions;
     this.#startAgentTask = options.startAgentTask;
     this.#policy = options.policy;
@@ -1162,13 +1176,6 @@ export class PostgresScoringRulesAdapter
         asContractReference(input.task.envelope.agentTaskRef),
       );
     }
-    // 修订与全部关系事实已随 C16 提交事务耐久；此处只按稳定身份补 C07 task/link。
-    await this.#ensureConflictReviewLinks({
-      projectId: input.task.envelope.projectId,
-      revisionRef: submitted.revisionRef,
-      authorization: input.task.envelope.authorization,
-      issuedAt: input.task.envelope.createdAt,
-    });
     return {
       kind: "agent-task-result",
       reference: {
@@ -1751,29 +1758,84 @@ export class PostgresScoringRulesAdapter
         targetRef: asContractReference(input.revisionRef),
       });
     }
-    // 进入 C16 人工审核前：关系事实、快照摘要、比较基线与全部 C07 决定必须精确闭合。
-    if (metadata.definitionType === "structured-scoring-rule") {
-      // 配置包直导只在提交事务里写关系事实，此处按稳定身份补缺失的 C07 task/link 再门禁。
-      await this.#ensureConflictReviewLinks({
-        projectId: input.projectId,
-        revisionRef: input.revisionRef,
-        authorization: input.authorization,
-        issuedAt: input.authorization.decidedAt,
+    // 冲突集合只由最终发布命令确认；这里仅确认提交修订和比较基线存在。
+  }
+
+  async readConflictConfirmations(input: {
+    readonly projectId: string;
+    readonly requestId: string;
+    readonly requestedAt: string;
+    readonly revisionRef: KnowledgeRevisionRefV1;
+    readonly authorization: AuthorizationContextV2;
+  }): Promise<
+    readonly {
+      readonly relationRef: RuleConflictRefV1;
+      readonly retainedRuleVersionRef: VersionReference;
+      readonly excludedRuleVersionRef: VersionReference;
+    }[]
+  > {
+    const deny = () =>
+      new ScoringRuleError({
+        code: "AUTHORIZATION_DENIED",
+        reasonCode: "scoring-rule-project-mismatch",
+        targetRef: asContractReference(input.revisionRef),
       });
-      await this.#assertRelationGate({
-        projectId: input.projectId,
-        revisionRef: input.revisionRef,
-        authorization: input.authorization,
-        db: this.#db,
-        requestedAt: this.#now().toISOString(),
-        ...(input.baseReleaseRef === undefined
+    if (
+      input.authorization.projectId !== input.projectId ||
+      !grantsBranchActions(input.authorization.grantedActions, "knowledge-modeling.governance-read")
+    )
+      throw deny();
+    const verified = await this.#access.verify({
+      authorizationContextRef: input.authorization.authorizationContextRef,
+      projectId: input.projectId,
+      branch: "knowledge-modeling.governance-read",
+      invocationId: input.requestId,
+      requestedSpatialScopeRefs: [],
+      requestedSourceVersionRefs: [],
+      requestedAt: input.requestedAt,
+    });
+    if (
+      verified.context.projectId !== input.projectId ||
+      verified.context.actorId !== input.authorization.actorId
+    )
+      throw deny();
+    const metadata = await this.#findRevisionMetadata(input.projectId, input.revisionRef);
+    if (metadata?.definitionType !== "structured-scoring-rule")
+      failScoringRule("scoring-rule-revision-unverified", asContractReference(input.revisionRef));
+    const relations = await this.#findRevisionRelations(input.projectId, input.revisionRef);
+    if (
+      metadata.relationDigest === undefined ||
+      scoringRuleRelationSnapshotDigest({
+        policyRef: this.#policy.conflictPriorityPolicyRef,
+        candidateContentDigest: metadata.contentDigest,
+        ...(metadata.baseReleaseRef === undefined
           ? {}
-          : { declaredBaseReleaseRef: input.baseReleaseRef }),
-        ...(input.baseRevisionRef === undefined
+          : { baseReleaseRef: metadata.baseReleaseRef }),
+        ...(metadata.baseRevisionRef === undefined
           ? {}
-          : { declaredBaseRevisionRef: input.baseRevisionRef }),
-      });
-    }
+          : { baseRevisionRef: metadata.baseRevisionRef }),
+        relations,
+      }) !== metadata.relationDigest
+    )
+      failScoringRule("scoring-rule-relation-unresolved", asContractReference(input.revisionRef));
+    return relations.flatMap((relation) => {
+      if (relation.relationKind !== "conflict") return [];
+      if (
+        relation.retainedRuleVersionRef === undefined ||
+        relation.excludedRuleVersionRef === undefined
+      )
+        failScoringRule("scoring-rule-relation-unresolved", asContractReference(input.revisionRef));
+      return [
+        {
+          relationRef: RuleConflictRefV1Schema.parse({
+            kind: "rule-conflict",
+            reference: { entityId: `rule-relation:${relation.relationId}`, versionId: "1" },
+          }),
+          retainedRuleVersionRef: relation.retainedRuleVersionRef,
+          excludedRuleVersionRef: relation.excludedRuleVersionRef,
+        },
+      ];
+    });
   }
 
   async appendRelease(
@@ -1804,9 +1866,10 @@ export class PostgresScoringRulesAdapter
         await this.#assertRelationGate({
           projectId: input.command.projectId,
           revisionRef: input.revisionRef,
-          authorization: input.command.authorization,
           db: transaction,
-          requestedAt: input.command.issuedAt,
+          ...(input.command.confirmedConflictRefs === undefined
+            ? {}
+            : { confirmedConflictRefs: input.command.confirmedConflictRefs }),
           ...(input.command.baseReleaseRef === undefined
             ? {}
             : { declaredBaseReleaseRef: input.command.baseReleaseRef }),
@@ -2285,10 +2348,29 @@ export class PostgresScoringRulesAdapter
             asContractReference(member.releaseRef),
           );
         }
+        const conflictRefs = await this.#readConfirmedConflictRefs(
+          request.projectId,
+          member.releaseRef,
+        );
+        const conflictingRelations = persistedRelations.filter(
+          (relation) => relation.relationKind === "conflict",
+        );
+        const expectedConflictRefs = conflictingRelations.map((relation) =>
+          RuleConflictRefV1Schema.parse({
+            kind: "rule-conflict",
+            reference: { entityId: `rule-relation:${relation.relationId}`, versionId: "1" },
+          }),
+        );
+        if (conflictRefs !== undefined && !sameCanonicalSet(conflictRefs, expectedConflictRefs)) {
+          failScoringRule(
+            "scoring-rule-relation-unresolved",
+            asContractReference(member.releaseRef),
+          );
+        }
         for (const relation of persistedRelations) {
           relations.push(relation);
           if (relation.relationKind !== "conflict") continue;
-          // 已发布修订的冲突都必须有精确批准：仍从 C07 当前决定事实逐条复验。
+          // 新发布冻结精确确认集合；历史发布仍解析旧 C07 决定。
           if (
             relation.retainedRuleVersionRef === undefined ||
             relation.excludedRuleVersionRef === undefined
@@ -2298,27 +2380,29 @@ export class PostgresScoringRulesAdapter
               asContractReference(member.releaseRef),
             );
           }
-          const link = await this.#findReviewLink(request.projectId, relation.relationId);
-          const reader = this.#conflictDecisions;
-          if (link === undefined || reader === undefined) {
-            failScoringRule(
-              "scoring-rule-relation-unresolved",
-              asContractReference(member.releaseRef),
-            );
-          }
-          const decision = await reader.readRuleConflictDecision({
-            projectId: request.projectId,
-            relationRef: RuleConflictRefV1Schema.parse(link.reviewTaskRef.targetRef),
-            reviewTaskRef: link.reviewTaskRef,
-            authorization,
-            invocationId: `scoring-rule-conflict-assembly-${relation.relationId.slice(0, 32)}`,
-            requestedAt: request.requestedAt,
-          });
-          if (decision.kind !== "decided" || decision.decision !== "approve-publication") {
-            failScoringRule(
-              "scoring-rule-relation-unresolved",
-              asContractReference(member.releaseRef),
-            );
+          if (conflictRefs === undefined) {
+            const link = await this.#findReviewLink(request.projectId, relation.relationId);
+            const reader = this.#conflictDecisions;
+            if (link === undefined || reader === undefined) {
+              failScoringRule(
+                "scoring-rule-relation-unresolved",
+                asContractReference(member.releaseRef),
+              );
+            }
+            const decision = await reader.readRuleConflictDecision({
+              projectId: request.projectId,
+              relationRef: RuleConflictRefV1Schema.parse(link.reviewTaskRef.targetRef),
+              reviewTaskRef: link.reviewTaskRef,
+              authorization,
+              invocationId: `scoring-rule-conflict-assembly-${relation.relationId.slice(0, 32)}`,
+              requestedAt: request.requestedAt,
+            });
+            if (decision.kind !== "decided" || decision.decision !== "approve-publication") {
+              failScoringRule(
+                "scoring-rule-relation-unresolved",
+                asContractReference(member.releaseRef),
+              );
+            }
           }
           approvedConflicts.push({
             relationId: relation.relationId,
@@ -3106,9 +3190,9 @@ export class PostgresScoringRulesAdapter
       });
     }
     const grantedActions = input.authorization.grantedActions;
-    const branches = (Object.keys(MODULE_BRANCH_ACTION_V1) as ModuleBranchV1[])
+    const branches = (Object.keys(BRANCH_REQUIRED_ACTIONS_V1) as ModuleBranchV1[])
       .filter((branch) => {
-        const declared = MODULE_BRANCH_ACTION_V1[branch];
+        const declared = requiredActionsForBranchV1(branch);
         return (
           declared.length === grantedActions.length &&
           declared.every((action) => grantedActions.includes(action))
@@ -3197,6 +3281,23 @@ export class PostgresScoringRulesAdapter
     return rows.map((row) => relationFromRow(row));
   }
 
+  async #readConfirmedConflictRefs(
+    projectId: string,
+    releaseRef: KnowledgeReleaseRefV1,
+  ): Promise<readonly RuleConflictRefV1[] | undefined> {
+    const row = await this.#db
+      .selectFrom("business.knowledge_releases")
+      .select("confirmed_conflict_refs")
+      .where("project_id", "=", projectId)
+      .where("release_id", "=", releaseRef.reference.entityId)
+      .where("version_id", "=", releaseRef.reference.versionId)
+      .executeTakeFirst();
+    if (row === undefined || row.confirmed_conflict_refs === null) return undefined;
+    if (!Array.isArray(row.confirmed_conflict_refs))
+      failScoringRule("scoring-rule-relation-unresolved", asContractReference(releaseRef));
+    return row.confirmed_conflict_refs.map((reference) => RuleConflictRefV1Schema.parse(reference));
+  }
+
   /**
    * C16 审核/发布前的关系门禁：复验快照摘要、比较基线一致与全部精确 C07 决定。
    * 任一缺失、未决、错目标、非批准或基线不符都抛错，让调用方事务整体失败。
@@ -3204,9 +3305,8 @@ export class PostgresScoringRulesAdapter
   async #assertRelationGate(input: {
     readonly projectId: string;
     readonly revisionRef: KnowledgeRevisionRefV1;
-    readonly authorization: AuthorizationContextV2;
     readonly db: Kysely<ScoringRulesDatabase>;
-    readonly requestedAt: string;
+    readonly confirmedConflictRefs?: readonly RuleConflictRefV1[];
     readonly declaredBaseReleaseRef?: KnowledgeReleaseRefV1;
     readonly declaredBaseRevisionRef?: KnowledgeRevisionRefV1;
   }): Promise<void> {
@@ -3276,144 +3376,28 @@ export class PostgresScoringRulesAdapter
         "STALE_VERSION",
       );
     }
-    for (const relation of relations) {
-      if (relation.relationKind !== "conflict") continue;
-      if (
-        relation.retainedRuleVersionRef === undefined ||
-        relation.excludedRuleVersionRef === undefined
-      ) {
-        failScoringRule("scoring-rule-relation-unresolved", asContractReference(input.revisionRef));
-      }
-      const link = await this.#findReviewLink(input.projectId, relation.relationId);
-      if (link === undefined || link.reviewTaskRef.reviewType !== "rule-conflict") {
-        failScoringRule("scoring-rule-relation-unresolved", asContractReference(input.revisionRef));
-      }
-      const reader = this.#conflictDecisions;
-      if (reader === undefined) {
-        failScoringRule("scoring-rule-relation-unresolved", asContractReference(input.revisionRef));
-      }
-      const decision = await reader.readRuleConflictDecision({
-        projectId: input.projectId,
-        relationRef: RuleConflictRefV1Schema.parse(link.reviewTaskRef.targetRef),
-        reviewTaskRef: link.reviewTaskRef,
-        authorization: input.authorization,
-        invocationId: `scoring-rule-conflict-gate-${relation.relationId.slice(0, 32)}`,
-        requestedAt: input.requestedAt,
-      });
-      if (decision.kind !== "decided" || decision.decision !== "approve-publication") {
-        failScoringRule("scoring-rule-relation-unresolved", asContractReference(input.revisionRef));
-      }
-    }
-  }
-
-  /** 提交成功后按稳定身份补链：失败只留下仍被门禁的候选修订，重试只补缺失事实。 */
-  async #ensureConflictReviewLinks(input: {
-    readonly projectId: string;
-    readonly revisionRef: KnowledgeRevisionRefV1;
-    readonly authorization: AuthorizationContextV2;
-    readonly issuedAt: string;
-  }): Promise<void> {
-    const relations = await this.#findRevisionRelations(input.projectId, input.revisionRef);
-    for (const relation of relations) {
-      if (relation.relationKind !== "conflict") continue;
-      if ((await this.#findReviewLink(input.projectId, relation.relationId)) !== undefined) {
-        continue;
-      }
-      const linker = this.#conflictReview;
-      if (linker === undefined) {
-        failScoringRule("scoring-rule-relation-unresolved", asContractReference(input.revisionRef));
-      }
-      const identity = sha256CanonicalJson({
-        projectId: input.projectId,
-        revisionRef: input.revisionRef,
-        relationId: relation.relationId,
-      });
-      const created = await linker.ensureConflictReviewTask({
-        projectId: input.projectId,
-        relation,
-        authorization: input.authorization,
-        commandId: `rule-conflict-${identity}`,
-        idempotencyKey: `rule-conflict-${identity}`,
-        issuedAt: input.issuedAt,
-      });
-      if (created.kind === "failed" || created.reviewTaskRef.reviewType !== "rule-conflict") {
-        failScoringRule("scoring-rule-relation-unresolved", asContractReference(input.revisionRef));
-      }
-      await this.#appendReviewLink({
-        projectId: input.projectId,
-        actorId: input.authorization.actorId,
-        relation,
-        authorization: input.authorization,
-        created,
-        issuedAt: input.issuedAt,
-      });
-    }
-  }
-
-  /** relation→C07 task 的只追加链接；同键同载荷重放不重复，异载荷冲突。 */
-  async #appendReviewLink(input: {
-    readonly projectId: string;
-    readonly actorId: string;
-    readonly relation: ScoringRuleRelationV1;
-    readonly authorization: AuthorizationContextV2;
-    readonly created: { readonly reviewTaskRef: ReviewTaskRefV1; readonly reviewAttemptId: string };
-    readonly issuedAt: string;
-  }): Promise<void> {
-    const recordedAt = this.#now().toISOString();
-    const auditEntryId = `${input.created.reviewAttemptId}:link`;
-    const atomic = atomicCommandFor(
-      {
-        commandId: `${input.created.reviewAttemptId}:link`,
-        idempotencyKey: `${input.created.reviewAttemptId}:link`,
-        projectId: input.projectId,
-        actorId: input.actorId,
-        issuedAt: input.issuedAt,
-        authorization: input.authorization,
-      },
-      "knowledge.link-rule-conflict-review.v1",
-      {
-        relationId: input.relation.relationId,
-        reviewAttemptId: input.created.reviewAttemptId,
-      },
+    const conflicts = relations.filter((relation) => relation.relationKind === "conflict");
+    const expectedConflictRefs = conflicts.map((relation) =>
+      RuleConflictRefV1Schema.parse({
+        kind: "rule-conflict",
+        reference: { entityId: `rule-relation:${relation.relationId}`, versionId: "1" },
+      }),
     );
-    await this.#transactionUnit.execute(atomic, async (context): Promise<AtomicCommitV1> => {
-      const transaction = asTransaction(context);
-      await transaction
-        .insertInto("business.rule_conflict_review_links")
-        .values({
-          link_id: `${input.relation.relationId}:${input.created.reviewAttemptId}`,
-          relation_id: input.relation.relationId,
-          version_id: "1",
-          project_id: input.projectId,
-          attempt: 1,
-          review_attempt_id: input.created.reviewAttemptId,
-          review_task_ref: jsonbValue(input.created.reviewTaskRef),
-          command_id: atomic.commandId,
-          audit_entry_id: auditEntryId,
-          occurred_at: input.issuedAt,
-          recorded_at: recordedAt,
-          persisted_at: recordedAt,
-        } as never)
-        .onConflict((conflict) => conflict.columns(["link_id"]).doNothing())
-        .execute();
-      return {
-        resultRef: input.created.reviewTaskRef,
-        audit: {
-          auditEntryId,
-          projectId: input.projectId,
-          action: "knowledge.link-rule-conflict-review",
-          targetRef: input.created.reviewTaskRef,
-          actorRef: input.actorId,
-          authorizationContextRef: input.authorization.authorizationContextRef,
-          occurredAt: input.issuedAt,
-          recordedAt,
-          version: input.created.reviewTaskRef.reference,
-          commandId: atomic.commandId,
-          idempotencyKey: atomic.idempotencyKey,
-        },
-        events: [],
-      };
-    });
+    if (
+      conflicts.some(
+        (relation) =>
+          relation.retainedRuleVersionRef === undefined ||
+          relation.excludedRuleVersionRef === undefined,
+      )
+    ) {
+      failScoringRule("scoring-rule-relation-unresolved", asContractReference(input.revisionRef));
+    }
+    if (!sameCanonicalSet(expectedConflictRefs, input.confirmedConflictRefs ?? []))
+      failScoringRule(
+        "scoring-rule-relation-unresolved",
+        asContractReference(input.revisionRef),
+        input.confirmedConflictRefs === undefined ? "BUSINESS_BLOCKED" : "STALE_VERSION",
+      );
   }
 
   async #findReviewLink(

@@ -18,7 +18,7 @@ import type { ArtifactStoreV1 } from "@riskflow/core/artifacts";
 import type { TransactionUnitV1 } from "@riskflow/core/persistence";
 import {
   AuthorizationContextV2Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   type AuthorizationContextV2,
   type ContractReferenceV1,
   type ExportArtifactRefV1,
@@ -87,7 +87,7 @@ const authorizationFor = (branch: ModuleBranchV1): AuthorizationContextV2 =>
     },
     actorId: ACTOR_ID,
     projectId: PROJECT_ID,
-    grantedActions: [...MODULE_BRANCH_ACTION_V1[branch]],
+    grantedActions: [...requiredActionsForBranchV1(branch)],
     spatialScopeRefs: [SPATIAL_SCOPE_REF],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: { entityId: "authorization-policy", versionId: "v1" },
@@ -112,7 +112,7 @@ const createAccess = () => {
         reference: { entityId: "access-diagnostic", versionId: "1" },
       },
       contextRefs: [],
-      requiredActions: [...MODULE_BRANCH_ACTION_V1[branch]],
+      requiredActions: [...requiredActionsForBranchV1(branch)],
       authorizationPolicyRef: { entityId: "authorization-policy", versionId: "v1" },
     });
   return {

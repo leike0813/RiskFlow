@@ -1825,28 +1825,33 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
   // ---- 11. C07 真实批准后，以精确决定通过页面创建 C29/C16 未发布草案 ----
   const queue = await postBranch(
     page,
-    "review-audit.queue-read",
+    "review-audit.read",
     {
       schemaVersion: "1",
       queryId: `spec-cal-review-${crypto.randomUUID()}`,
       requestedAt: new Date().toISOString(),
       requestedSpatialScopeRefs: [],
       requestedSourceVersionRefs: [],
-      payload: { reviewType: "calibration-suggestion", status: "pending", pageSize: 50 },
+      payload: {
+        kind: "decision-queue",
+        approvalPoint: "calibration-approval",
+        status: "submitted",
+        pageSize: 50,
+      },
     },
     "queries",
   );
   expect(queue.status, JSON.stringify(queue.body)).toBe(200);
-  const reviewTask = queue.body.result.items.find(
+  const approvalSubmission = queue.body.result.items.find(
     (item) =>
-      item.reviewTaskRef.targetRef.reference.entityId ===
+      item.approvalSubmissionRef.targetRef.reference.entityId ===
       calibrationSuggestionRef.reference.entityId,
   );
-  expect(reviewTask).toBeTruthy();
+  expect(approvalSubmission).toBeTruthy();
   const decisionId = `spec-cal-approve-${crypto.randomUUID()}`;
   const approved = await postBranch(
     page,
-    "review-audit.decide-review",
+    "warning-response.approve-calibration",
     {
       schemaVersion: "1",
       commandId: decisionId,
@@ -1855,20 +1860,17 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
       requestedSpatialScopeRefs: [],
       requestedSourceVersionRefs: [],
       payload: {
-        reviewTaskRef: reviewTask.reviewTaskRef,
-        targetRef: reviewTask.reviewTaskRef.targetRef,
+        approvalSubmissionRef: approvalSubmission.approvalSubmissionRef,
+        targetRef: approvalSubmission.approvalSubmissionRef.targetRef,
         decision: { reviewType: "calibration-suggestion", kind: "approve-draft-creation" },
-        reasonCode: "calibration-verification",
       },
     },
     "commands",
   );
   expect(approved.status, JSON.stringify(approved.body)).toBe(200);
-  const reviewDecisionRef = approved.body.result.reviewDecisionRef;
+  const reviewDecisionRef = approved.body.result.approvalDecisionRef;
   await page.reload();
-  await page
-    .getByRole("combobox", { name: "已有整体决定", exact: true })
-    .selectOption(JSON.stringify(reviewDecisionRef));
+  expect(reviewDecisionRef.kind).toBe("approval-decision");
   await page.getByRole("button", { name: "创建治理草案", exact: true }).click();
   const draftResponse = page.waitForResponse((response) =>
     response.url().includes("/commands/warning-response.calibration-governance-draft"),

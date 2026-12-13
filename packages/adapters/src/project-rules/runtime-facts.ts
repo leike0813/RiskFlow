@@ -9,7 +9,9 @@ import {
 import {
   RuleRuntimeFactCandidateV1Schema,
   RuleRuntimeFactManifestV1Schema,
+  RuleRuntimeFactRevisionV1Schema,
   RuleRuntimeFactSetV1Schema,
+  RuleRuntimeFactValidationArtifactV1Schema,
   type RuleRuntimeFactSetV1,
   type RuleRuntimeFactCandidateV1,
   type RuleRuntimeFactSourceV1,
@@ -29,8 +31,8 @@ import {
   type AgentDomainReviewV1,
   type AgentTaskSnapshotV1,
 } from "@riskflow/core/agent-runtime";
-import { type ArtifactRefV1, type ArtifactStoreV1 } from "@riskflow/core/artifacts";
 import type { ReviewDecisionStateV1 } from "@riskflow/core/review-audit";
+import { type ArtifactRefV1, type ArtifactStoreV1 } from "@riskflow/core/artifacts";
 import type { PostgresReviewAuditAdapter } from "../review-audit/postgres-review-audit-adapter.js";
 
 export interface RuleFactExtractionArtifactPortV1 extends RuleFactExtractionTaskPortV1 {
@@ -67,16 +69,16 @@ export interface RuleFactExtractionSourcesV1 extends RuleRuntimeFactValidationPo
 /** C04只保存不可变正文；已生效事实引用仍由C08终态及RI/RA原事务接纳。 */
 export const createRuleFactExtractionTaskPortV1 = (options: {
   readonly artifacts: ArtifactStoreV1;
-  readonly reviews: Pick<PostgresReviewAuditAdapter, "requestReview" | "readRuleFactDecision">;
+  /** 仅解析历史事实集合中的复核决定；新确认不调用复核。 */
+  readonly historicalReviews?: Pick<PostgresReviewAuditAdapter, "readRuleFactDecision">;
+  readonly authorizeHistoricalReview?: (
+    task: AgentTaskSnapshotV1,
+    requestId: string,
+  ) => Promise<AuthorizationContextV2>;
   readonly sources: (
     task: AgentTaskSnapshotV1,
     manifest: RuleRuntimeFactManifestV1,
   ) => RuleFactExtractionSourcesV1 | Promise<RuleFactExtractionSourcesV1>;
-  readonly authorizeReview: (
-    task: AgentTaskSnapshotV1,
-    branch: "review-audit.request-review" | "review-audit.read",
-    requestId: string,
-  ) => Promise<AuthorizationContextV2>;
   readonly now?: () => string;
 }): RuleFactExtractionArtifactPortV1 => {
   const now = options.now ?? (() => new Date().toISOString());
@@ -202,7 +204,6 @@ export const createRuleFactExtractionTaskPortV1 = (options: {
     recorded: Pick<AgentCandidateVersionV1, "candidateArtifactRef" | "candidateVersion"> & {
       validationArtifactRef: ArtifactRefV1;
     },
-    review?: ReviewDecisionStateV1,
   ) => {
     const { manifest, manifestRef } = await manifestFor(task);
     const candidateRef = ContentArtifactRefV1Schema.parse(recorded.candidateArtifactRef);
@@ -225,19 +226,6 @@ export const createRuleFactExtractionTaskPortV1 = (options: {
       !isDeepStrictEqual(validation.candidate, candidate)
     )
       throw new TypeError("RULE_FACT_VALIDATION_BINDING_MISMATCH");
-    const revisedRef =
-      review?.decision.kind === "approve-revised-candidate"
-        ? ContentArtifactRefV1Schema.parse(review.decision.revisedCandidateRef)
-        : undefined;
-    const revisedCandidate =
-      revisedRef === undefined
-        ? undefined
-        : {
-            reference: revisedRef,
-            candidate: RuleRuntimeFactCandidateV1Schema.parse(
-              await read(task, revisedRef, "agent-candidate"),
-            ),
-          };
     const facts = await acceptRuleRuntimeFactCandidate({
       task,
       manifest,
@@ -246,8 +234,6 @@ export const createRuleFactExtractionTaskPortV1 = (options: {
       candidateRef,
       validationRef,
       ports: await options.sources(task, manifest),
-      ...(review ? { review } : {}),
-      ...(revisedCandidate ? { revisedCandidate } : {}),
     });
     const previousFactSetRef = task.execution?.partialResultRef;
     if (previousFactSetRef) facts.previousFactSetRef = previousFactSetRef;
@@ -261,13 +247,100 @@ export const createRuleFactExtractionTaskPortV1 = (options: {
           manifestRef,
           candidateRef,
           validationRef,
-          ...(revisedRef ? [revisedRef] : []),
           ...(previousFactSetRef ? [previousFactSetRef] : []),
         ],
         "content",
       ),
     );
     return { result, facts };
+  };
+  const acceptConfirmedRevision = async (
+    review: AgentDomainReviewV1,
+    task: AgentTaskSnapshotV1,
+  ): Promise<
+    | { readonly kind: "waiting" }
+    | {
+        readonly kind: "input-required";
+        readonly wait: AgentDomainReviewV1;
+      }
+    | {
+        readonly kind: "approved";
+        readonly resultRef: import("@riskflow/contracts/ports").AgentTaskResultRefV1;
+      }
+  > => {
+    if (!("kind" in review) || review.kind !== "revision-required" || !review.revisionRef)
+      return { kind: "waiting" };
+    const revisionRef = ContentArtifactRefV1Schema.parse(review.revisionRef);
+    const candidateRef = ContentArtifactRefV1Schema.parse(review.candidateArtifactRef);
+    const revision = RuleRuntimeFactRevisionV1Schema.parse(
+      await read(task, revisionRef, "knowledge-modeling.rule-fact-revision"),
+    );
+    const { manifest, manifestRef } = await manifestFor(task);
+    if (
+      revision.projectId !== manifest.projectId ||
+      !isDeepStrictEqual(revision.originalCandidateRef, candidateRef) ||
+      !isDeepStrictEqual(revision.manifestRef, manifestRef)
+    )
+      throw new TypeError("RULE_FACT_REVISION_BINDING_MISMATCH");
+    const candidate = RuleRuntimeFactCandidateV1Schema.parse(
+      await read(task, candidateRef, "agent-candidate"),
+    );
+    const revisedCandidate = RuleRuntimeFactCandidateV1Schema.parse(
+      await read(task, revision.revisedCandidateRef, "agent-candidate"),
+    );
+    const validation = RuleRuntimeFactValidationArtifactV1Schema.parse(
+      await read(task, revision.validationRef, "agent-validation"),
+    );
+    if (
+      !isDeepStrictEqual(validation.candidate, revisedCandidate) ||
+      !isDeepStrictEqual(validation.manifestRef, manifestRef) ||
+      !isDeepStrictEqual(revisedCandidate.manifestRef, manifestRef) ||
+      candidate.candidateVersion !== review.candidateVersion
+    )
+      throw new TypeError("RULE_FACT_REVISION_BINDING_MISMATCH");
+    const accepted = await acceptRuleRuntimeFactCandidate({
+      task,
+      manifest,
+      manifestRef,
+      candidate,
+      candidateRef,
+      validationRef: ContentArtifactRefV1Schema.parse(review.validationArtifactRef),
+      revisionRef,
+      revisedCandidate: { reference: revision.revisedCandidateRef, candidate: revisedCandidate },
+      ports: await options.sources(task, manifest),
+    });
+    const result = ContentArtifactRefV1Schema.parse(
+      await put(
+        task,
+        `${candidate.candidateVersion}:fact-set`,
+        "knowledge-modeling.rule-runtime-facts",
+        accepted,
+        [
+          manifestRef,
+          candidateRef,
+          revision.validationRef,
+          revisionRef,
+          revision.revisedCandidateRef,
+        ],
+        "content",
+      ),
+    );
+    if (accepted.issues.length) {
+      const wait = inputWait(
+        candidate,
+        task,
+        {
+          candidateArtifactRef: candidateRef,
+          validationArtifactRef: ContentArtifactRefV1Schema.parse(review.validationArtifactRef),
+        },
+        result,
+      );
+      return { kind: "input-required", wait };
+    }
+    return {
+      kind: "approved",
+      resultRef: buildCompletedAgentTaskResult(task.envelope.agentTaskRef, result),
+    };
   };
   const inputWait = (
     candidate: RuleRuntimeFactCandidateV1,
@@ -279,6 +352,19 @@ export const createRuleFactExtractionTaskPortV1 = (options: {
   ): AgentDomainReviewV1 => ({
     kind: "input-required",
     partialResultRef,
+    candidateArtifactRef: recorded.candidateArtifactRef,
+    candidateVersion: candidate.candidateVersion,
+    validationArtifactRef: recorded.validationArtifactRef,
+    frozenInputRef: task.envelope.frozenInputRef,
+  });
+  const revisionWait = (
+    candidate: RuleRuntimeFactCandidateV1,
+    task: AgentTaskSnapshotV1,
+    recorded: Pick<AgentCandidateVersionV1, "candidateArtifactRef"> & {
+      validationArtifactRef: ArtifactRefV1;
+    },
+  ): AgentDomainReviewV1 => ({
+    kind: "revision-required",
     candidateArtifactRef: recorded.candidateArtifactRef,
     candidateVersion: candidate.candidateVersion,
     validationArtifactRef: recorded.validationArtifactRef,
@@ -377,59 +463,26 @@ export const createRuleFactExtractionTaskPortV1 = (options: {
         items,
       };
     },
-    async requestReview(candidate, task, recorded) {
-      const { manifestRef, result } = await check(candidate, task);
+    async prepareCandidateWait(candidate, task, recorded) {
+      const { result } = await check(candidate, task);
       if (!result.valid || !result.complete) throw new TypeError("RULE_FACT_CANDIDATE_INVALID");
       if (!recorded.validation || recorded.validation.disposition !== "accepted")
         throw new TypeError("RULE_FACT_VALIDATION_REQUIRED");
+      const metadata = {
+        ...recorded,
+        validationArtifactRef: recorded.validation.validationArtifactRef,
+      };
       if (!result.outcomes.some((entry) => entry.status === "needs-review")) {
         if (!result.outcomes.some((entry) => entry.status === "missing")) return undefined;
-        const metadata = {
-          ...recorded,
-          validationArtifactRef: recorded.validation.validationArtifactRef,
-        };
         const partial = await persistFactSet(candidate, task, metadata);
         return inputWait(candidate, task, metadata, partial.result);
       }
-      const candidateRef = ContentArtifactRefV1Schema.parse(recorded.candidateArtifactRef);
-      const requestId = `${task.envelope.agentTaskRef.reference.entityId}:${candidate.candidateVersion}:review`;
-      const authorization = await options.authorizeReview(
-        task,
-        "review-audit.request-review",
-        requestId,
-      );
-      const resultRef = await options.reviews.requestReview({
-        kind: "request-review",
-        commandId: requestId,
-        idempotencyKey: requestId,
-        projectId: task.envelope.projectId,
-        actorId: task.envelope.actorId,
-        authorization,
-        issuedAt: recorded.createdAt,
-        payload: {
-          reviewType: "rule-facts",
-          targetRef: candidateRef,
-          validationSnapshotRef: recorded.validation.validationArtifactRef,
-          evidenceSnapshotRef: manifestRef,
-          reviewPolicyRef: task.envelope.validationPolicyRef,
-          waitingRunRef: task.envelope.parentRunRef,
-        },
-      });
-      if (resultRef.kind !== "succeeded")
-        throw Object.assign(new Error("RULE_FACT_REVIEW_REQUEST_FAILED"), {
-          ...(resultRef.kind === "failed"
-            ? { moduleError: resultRef.error }
-            : { waiting: resultRef.waiting }),
-        });
-      return {
-        reviewTaskRef: resultRef.result.reviewTaskRef,
-        candidateArtifactRef: candidateRef,
-        candidateVersion: candidate.candidateVersion,
-        validationArtifactRef: recorded.validation.validationArtifactRef,
-        frozenInputRef: manifestRef,
-      };
+      return revisionWait(candidate, task, metadata);
     },
     async resolveReview(review: AgentDomainReviewV1, task) {
+      if ("kind" in review && review.kind === "revision-required") {
+        return acceptConfirmedRevision(review, task);
+      }
       if ("kind" in review) {
         if (!review.resumeEvidenceRef) return { kind: "waiting" };
         const evidence = await read(task, review.resumeEvidenceRef, "agent-resume-evidence");
@@ -443,9 +496,11 @@ export const createRuleFactExtractionTaskPortV1 = (options: {
           },
         };
       }
+      if (!options.historicalReviews || !options.authorizeHistoricalReview)
+        throw new TypeError("RULE_FACT_HISTORICAL_REVIEW_UNAVAILABLE");
       const requestId = `${task.envelope.agentTaskRef.reference.entityId}:review:${randomUUID()}`;
-      const authorization = await options.authorizeReview(task, "review-audit.read", requestId);
-      const result = await options.reviews.readRuleFactDecision({
+      const authorization = await options.authorizeHistoricalReview(task, requestId);
+      const result = await options.historicalReviews.readRuleFactDecision({
         projectId: task.envelope.projectId,
         actorId: task.envelope.actorId,
         requestId,
@@ -468,12 +523,64 @@ export const createRuleFactExtractionTaskPortV1 = (options: {
       const candidate = RuleRuntimeFactCandidateV1Schema.parse(
         await read(task, review.candidateArtifactRef, "agent-candidate"),
       );
-      const persisted = await persistFactSet(candidate, task, review, result.review);
-      return persisted.facts.issues.length
-        ? { kind: "input-required", wait: inputWait(candidate, task, review, persisted.result) }
+      const { manifest, manifestRef } = await manifestFor(task);
+      const revisedRef =
+        result.review.decision.kind === "approve-revised-candidate"
+          ? ContentArtifactRefV1Schema.parse(result.review.decision.revisedCandidateRef)
+          : undefined;
+      const facts = await acceptRuleRuntimeFactCandidate({
+        task,
+        manifest,
+        manifestRef,
+        candidate,
+        candidateRef: ContentArtifactRefV1Schema.parse(review.candidateArtifactRef),
+        validationRef: ContentArtifactRefV1Schema.parse(review.validationArtifactRef),
+        review: result.review,
+        ...(revisedRef
+          ? {
+              revisedCandidate: {
+                reference: revisedRef,
+                candidate: RuleRuntimeFactCandidateV1Schema.parse(
+                  await read(task, revisedRef, "agent-candidate"),
+                ),
+              },
+            }
+          : {}),
+        ports: await options.sources(task, manifest),
+      });
+      const resultRef = ContentArtifactRefV1Schema.parse(
+        await put(
+          task,
+          `${candidate.candidateVersion}:fact-set`,
+          "knowledge-modeling.rule-runtime-facts",
+          facts,
+          [
+            manifestRef,
+            review.candidateArtifactRef,
+            review.validationArtifactRef,
+            ...(revisedRef ? [revisedRef] : []),
+          ],
+          "content",
+        ),
+      );
+      return facts.issues.length
+        ? {
+            kind: "input-required",
+            wait: inputWait(
+              candidate,
+              task,
+              {
+                candidateArtifactRef: ContentArtifactRefV1Schema.parse(review.candidateArtifactRef),
+                validationArtifactRef: ContentArtifactRefV1Schema.parse(
+                  review.validationArtifactRef,
+                ),
+              },
+              resultRef,
+            ),
+          }
         : {
             kind: "approved",
-            resultRef: buildCompletedAgentTaskResult(task.envelope.agentTaskRef, persisted.result),
+            resultRef: buildCompletedAgentTaskResult(task.envelope.agentTaskRef, resultRef),
           };
     },
     async complete(candidate, task, recorded) {
@@ -495,22 +602,53 @@ export const createRuleFactExtractionTaskPortV1 = (options: {
       const candidate = RuleRuntimeFactCandidateV1Schema.parse(
         await read(task, factSet.candidateRef, "agent-candidate"),
       );
-      const human = factSet.facts.find((fact) => fact.acceptance.kind === "human");
+      const revisionAcceptance = factSet.facts.find(
+        (fact) => fact.acceptance.kind === "human" && "revisionRef" in fact.acceptance,
+      )?.acceptance;
+      const revisionRef =
+        revisionAcceptance?.kind === "human" && "revisionRef" in revisionAcceptance
+          ? revisionAcceptance.revisionRef
+          : undefined;
+      const revision =
+        revisionRef !== undefined
+          ? RuleRuntimeFactRevisionV1Schema.parse(
+              await read(task, revisionRef, "knowledge-modeling.rule-fact-revision"),
+            )
+          : undefined;
+      if (
+        revision &&
+        (revision.projectId !== manifest.projectId ||
+          !isDeepStrictEqual(revision.originalCandidateRef, factSet.candidateRef) ||
+          !isDeepStrictEqual(revision.manifestRef, manifestRef) ||
+          factSet.facts.some(
+            (fact) =>
+              fact.acceptance.kind === "human" &&
+              "revisionRef" in fact.acceptance &&
+              !isDeepStrictEqual(fact.acceptance.revisionRef, revisionRef),
+          ))
+      )
+        throw new TypeError("RULE_FACT_REVISION_BINDING_MISMATCH");
+      const human = factSet.facts.find(
+        (fact) => fact.acceptance.kind === "human" && "reviewTaskRef" in fact.acceptance,
+      );
       let review: ReviewDecisionStateV1 | undefined;
-      if (human?.acceptance.kind === "human") {
+      const reviewAcceptance = human?.acceptance;
+      if (reviewAcceptance?.kind === "human" && "reviewTaskRef" in reviewAcceptance) {
+        if (!options.historicalReviews || !options.authorizeHistoricalReview)
+          throw new TypeError("RULE_FACT_HISTORICAL_REVIEW_UNAVAILABLE");
         const requestId = `${task.envelope.agentTaskRef.reference.entityId}:accepted-review:${randomUUID()}`;
-        const result = await options.reviews.readRuleFactDecision({
+        const result = await options.historicalReviews.readRuleFactDecision({
           projectId: manifest.projectId,
           actorId: task.envelope.actorId,
           requestId,
           requestedAt: now(),
-          authorization: await options.authorizeReview(task, "review-audit.read", requestId),
-          reviewTaskRef: human.acceptance.reviewTaskRef,
+          authorization: await options.authorizeHistoricalReview(task, requestId),
+          reviewTaskRef: reviewAcceptance.reviewTaskRef,
           candidateRef: factSet.candidateRef,
         });
         if (
           result.status !== "decided" ||
-          !isDeepStrictEqual(result.review.reviewDecisionRef, human.acceptance.reviewDecisionRef)
+          !isDeepStrictEqual(result.review.reviewDecisionRef, reviewAcceptance.reviewDecisionRef)
         )
           throw new TypeError("RULE_FACT_REVIEW_UNAVAILABLE");
         review = result.review;
@@ -521,15 +659,20 @@ export const createRuleFactExtractionTaskPortV1 = (options: {
         (deterministic?.acceptance.kind === "deterministic"
           ? deterministic.acceptance.validationRef
           : undefined) ??
+        revision?.validationRef ??
         task.execution?.domainReview?.validationArtifactRef;
       if (!validationRef || validationRef.kind !== "content-artifact")
         throw new TypeError("RULE_FACT_VALIDATION_REQUIRED");
+      const revisedRef = revision?.revisedCandidateRef;
+      const candidateUnderValidation = revisedRef
+        ? RuleRuntimeFactCandidateV1Schema.parse(await read(task, revisedRef, "agent-candidate"))
+        : candidate;
       const validation = await read(task, validationRef, "agent-validation");
       if (
         typeof validation !== "object" ||
         validation === null ||
         !("candidate" in validation) ||
-        !isDeepStrictEqual(validation.candidate, candidate) ||
+        !isDeepStrictEqual(validation.candidate, candidateUnderValidation) ||
         !("manifestRef" in validation) ||
         !isDeepStrictEqual(validation.manifestRef, manifestRef)
       )
@@ -547,12 +690,17 @@ export const createRuleFactExtractionTaskPortV1 = (options: {
         validationRef,
         ports: await options.sources(task, manifest),
         ...(review ? { review } : {}),
-        ...(revised
+        ...(revisionRef !== undefined ? { revisionRef } : {}),
+        ...(revised || revisedRef
           ? {
               revisedCandidate: {
-                reference: revised,
+                reference: ContentArtifactRefV1Schema.parse(revised ?? revisedRef),
                 candidate: RuleRuntimeFactCandidateV1Schema.parse(
-                  await read(task, revised, "agent-candidate"),
+                  await read(
+                    task,
+                    ContentArtifactRefV1Schema.parse(revised ?? revisedRef),
+                    "agent-candidate",
+                  ),
                 ),
               },
             }

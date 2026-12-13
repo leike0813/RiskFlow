@@ -9,12 +9,12 @@ import {
   IsoDateTimeSchema,
   VersionReferenceSchema,
   EvidenceReferenceV2Schema,
-  PersistedEvidenceReferenceSchema,
   MonitoringDeliveryRefV1Schema,
 } from "../common/index.js";
 import { MonitoringIndicatorSchema } from "../vocabulary/index.js";
 import {
   MonitoringBatchRefV1Schema,
+  MonitoringSampleViewV1Schema,
   MonitoringSeriesRefV1Schema,
   MonitoringSnapshotRefV1Schema,
   SourceIngestionWorkspaceRefV1Schema,
@@ -165,20 +165,10 @@ export const MonitoringDeliveryReceiptV1Schema = z.strictObject({
 });
 export type MonitoringDeliveryReceiptV1 = z.infer<typeof MonitoringDeliveryReceiptV1Schema>;
 
-const sampleView = z.strictObject({
-  sampleVersionRef: z.strictObject({
-    kind: z.literal("monitoring-sample-version"),
-    reference: VersionReferenceSchema,
-  }),
-  sourceSampleKey: IdentifierSchema,
-  sampledAt: IsoDateTimeSchema,
-  value: z.number().finite(),
-  unit,
-  canonicalValue: z.number().finite(),
-  canonicalUnit: unit,
+/** 监测工作区的样本视图：契约层样本视图加导入来源的元数据与溯源。 */
+const sampleView = MonitoringSampleViewV1Schema.extend({
   sourceMetadata: MonitoringSourceMetadataV2Schema.optional(),
   sourceProvenance: MonitoringSourceProvenanceV3Schema.optional(),
-  evidenceReferences: z.array(PersistedEvidenceReferenceSchema).min(1).max(128),
 });
 export const MonitoringMeasurementTransformV1Schema = z.strictObject({
   kind: z.literal("baseline-difference"),
@@ -323,11 +313,6 @@ export const MonitoringWorkspaceQueryV1Schema = z.strictObject({
       monitoringBatchRef: MonitoringBatchRefV1Schema,
       after: samplePosition.optional(),
     }),
-    z.strictObject({
-      kind: z.literal("series-observations"),
-      monitoringSeriesRef: MonitoringSeriesRefV1Schema,
-      before: IsoDateTimeSchema.optional(),
-    }),
   ]),
 });
 export type MonitoringWorkspaceQueryV1 = z.infer<typeof MonitoringWorkspaceQueryV1Schema>;
@@ -416,20 +401,6 @@ export const MonitoringWorkspaceResultV1Schema = z.strictObject({
       monitoringBatchRef: MonitoringBatchRefV1Schema,
       items: z.array(sampleView).max(50),
       next: samplePosition.optional(),
-    }),
-    z.strictObject({
-      kind: z.literal("series-observations"),
-      monitoringSeriesRef: MonitoringSeriesRefV1Schema,
-      items: z
-        .array(
-          sampleView.extend({
-            monitoringBatchRef: MonitoringBatchRefV1Schema,
-            previousSampleVersionRef: sampleView.shape.sampleVersionRef.optional(),
-          }),
-        )
-        .max(50),
-      conflictingTimes: z.array(IsoDateTimeSchema).max(50).optional(),
-      nextBefore: IsoDateTimeSchema.optional(),
     }),
     z.strictObject({ kind: z.literal("series"), monitoringSeriesRef: MonitoringSeriesRefV1Schema }),
     z.strictObject({ kind: z.literal("policy"), policyRef: VersionReferenceSchema }),

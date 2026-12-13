@@ -12,7 +12,7 @@ import {
   AssessmentBasisReleaseSetRefV1Schema,
   AssessmentEvaluationCommandV1Schema,
   AssessmentEvaluationResultV1Schema,
-  AssessmentPreparationCommandV1Schema,
+  AssessmentStartCommandV1Schema,
   AssessmentPreparationResultV1Schema,
   AssessmentPreparationSnapshotRefV1Schema,
   AssessmentRunResultRefV1Schema,
@@ -42,15 +42,13 @@ import {
   KnowledgeGovernanceCommandV1Schema,
   KnowledgeGovernanceCommandResultV1Schema,
   KnowledgeGovernanceSuccessV1Schema,
-  KnowledgeRevisionApprovalProofQueryV1Schema,
-  KnowledgeRevisionApprovalProofResultV1Schema,
-  KnowledgeRevisionApprovalProofV1Schema,
   KnowledgeResolutionCommandV1Schema,
   KnowledgeResolutionSuccessV1Schema,
   KnowledgeRetrievalQueryV1Schema,
   HumanDecisionProofQueryV1Schema,
   HumanDecisionProofV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  BRANCH_REQUIRED_ACTIONS_V1,
+  requiredActionsForBranchV1,
   ProjectAccessPresentationV2Schema,
   ModuleErrorV1Schema,
   OpenWarningCommandV1Schema,
@@ -66,9 +64,7 @@ import {
   ResponseWorkflowBindingProofQueryV1Schema,
   ResponseWorkflowBindingProofV1Schema,
   WorkflowRunCompletionProofQueryV1Schema,
-  ReviewDecisionCommandV1Schema,
   ReviewDecisionV1Schema,
-  ReviewRequestV1Schema,
   ReviewTaskRefV1Schema,
   RiskRecordTraceReadRequestV1Schema,
   RiskRecordTraceReadResultV1Schema,
@@ -91,7 +87,6 @@ import {
   RiskInputFactFieldV1Schema,
   RiskInputVersionRefV1Schema,
   RuleConflictRefV1Schema,
-  RunSubscriptionRequestV1Schema,
   ModuleBranchV1Schema,
   StartAgentTaskCommandV1Schema,
   StartAgentTaskPayloadV1Schema,
@@ -172,17 +167,10 @@ const reviewTaskRef = {
   targetRef: { kind: "identification-group", reference: { entityId: "group", versionId: "v1" } },
   waitingRunRef: workflowRunRef,
 };
-const knowledgeReviewTaskRef = {
-  ...version("review-task", "knowledge-review"),
-  reviewType: "knowledge-revision",
-  targetRef: version("knowledge-revision"),
-  waitingRunRef: workflowRunRef,
-};
-const calibrationReviewTaskRef = {
-  ...version("review-task", "calibration-review"),
-  reviewType: "calibration-suggestion",
-  targetRef: version("calibration-suggestion"),
-  waitingRunRef: workflowRunRef,
+const approvalSubmissionRef = {
+  ...version("approval-submission"),
+  approvalPoint: "identification-acceptance",
+  targetRef: reviewTaskRef.targetRef,
 };
 const ruleConflictRef = version("rule-conflict", "rule-relation-1");
 
@@ -288,13 +276,13 @@ describe("module interface contracts", () => {
     expect(ActionV1Schema.safeParse("database.query").success).toBe(false);
     // 分支只声明闭合动作枚举，不残留能力位字面量。
     expect(
-      Object.values(MODULE_BRANCH_ACTION_V1)
+      Object.values(BRANCH_REQUIRED_ACTIONS_V1)
         .flat()
         .filter((action) => !(ACTION_V1_VALUES as readonly string[]).includes(action)),
     ).toEqual([]);
     // C35 起另有 `agent-task.read` 窄读分支；两条分支都只声明读工程业务事实动作。
-    expect(MODULE_BRANCH_ACTION_V1["agent-task.read"]).toEqual(["read-project-business-facts"]);
-    expect(MODULE_BRANCH_ACTION_V1["agent-task.read-failure-evidence"]).toEqual([
+    expect(requiredActionsForBranchV1("agent-task.read")).toEqual(["read-project-business-facts"]);
+    expect(requiredActionsForBranchV1("agent-task.read-failure-evidence")).toEqual([
       "read-project-business-facts",
     ]);
     expect(AgentTaskTypeV1Schema.safeParse("retrieval-review").success).toBe(true);
@@ -477,17 +465,10 @@ describe("module interface contracts", () => {
       ],
       [
         KnowledgeGovernanceCommandV1Schema,
-        command("request-review", {
-          revisionRef: version("knowledge-revision"),
-          reviewPolicyRef: policyRef,
-        }),
-      ],
-      [
-        KnowledgeGovernanceCommandV1Schema,
         command("publish-approved-release", {
           revisionRef: version("knowledge-revision"),
-          reviewDecisionRef: version("review-decision"),
           effectiveFrom: now,
+          reason: "治理内审核通过",
         }),
       ],
       [
@@ -501,8 +482,8 @@ describe("module interface contracts", () => {
         KnowledgeGovernanceCommandV1Schema,
         command("rollback-by-new-release", {
           historicalReleaseRef: version("knowledge-release", "historical"),
-          reviewDecisionRef: version("review-decision"),
           reasonCode: "rollback",
+          reason: "规则冲突回滚",
         }),
       ],
       [
@@ -601,27 +582,30 @@ describe("module interface contracts", () => {
         }),
       ],
       [
-        AssessmentPreparationCommandV1Schema,
+        AssessmentStartCommandV1Schema,
         command("initial", {
           preparationSnapshotRef: assessmentPreparationRef,
-          assessmentBasisReleaseSetRef: version("assessment-basis-release-set"),
+          changedInputRefs: [version("source-version")],
+          reason: "applicable-rule-set",
         }),
       ],
       [
-        AssessmentPreparationCommandV1Schema,
+        AssessmentStartCommandV1Schema,
         command("reassessment", {
           preparationSnapshotRef: assessmentPreparationRef,
-          assessmentBasisReleaseSetRef: version("assessment-basis-release-set"),
           previousAssessmentRecordRef: assessmentRecordRef,
+          changedInputRefs: [version("monitoring-snapshot")],
           reason: "monitoring-snapshot",
         }),
       ],
       [
-        AssessmentPreparationCommandV1Schema,
+        AssessmentStartCommandV1Schema,
         command("historical-backfill", {
           preparationSnapshotRef: assessmentPreparationRef,
           assessmentBasisReleaseSetRef: version("assessment-basis-release-set"),
           effectiveAt: now,
+          changedInputRefs: [version("source-version")],
+          reason: "applicability-metadata",
         }),
       ],
       [
@@ -663,9 +647,18 @@ describe("module interface contracts", () => {
       [
         WarningResponseRecordCommandV1Schema,
         command("adopt-recommendation", {
-          responseRecommendationRef: version("response-recommendation"),
-          decision: "adopted",
-          reasonCode: "approved",
+          approvalSubmissionRef: {
+            kind: "approval-submission",
+            reference: { entityId: "approval-submission", versionId: "v1" },
+            approvalPoint: "response-adoption",
+            targetRef: version("recommendation-candidate"),
+          },
+          targetRef: version("recommendation-candidate"),
+          decision: {
+            reviewType: "response-candidate",
+            kind: "submit-revised-candidate",
+            revisedCandidateRef: version("recommendation-candidate", "revised"),
+          },
         }),
       ],
       [
@@ -712,17 +705,6 @@ describe("module interface contracts", () => {
         }),
       ],
       [
-        ReviewRequestV1Schema,
-        command("request-review", {
-          reviewType: "identification-group",
-          targetRef: reviewTaskRef.targetRef,
-          validationSnapshotRef: version("validation-snapshot"),
-          evidenceSnapshotRef: version("evidence-snapshot"),
-          waitingRunRef: workflowRunRef,
-          reviewPolicyRef: policyRef,
-        }),
-      ],
-      [
         TraceQueryV1Schema,
         query("trace", {
           subjectRef: version("standardized-risk-record"),
@@ -730,17 +712,10 @@ describe("module interface contracts", () => {
         }),
       ],
       [
-        KnowledgeRevisionApprovalProofQueryV1Schema,
-        query("verify-knowledge-revision-approval", {
-          revisionRef: version("knowledge-revision"),
-          reviewDecisionRef: version("review-decision"),
-        }),
-      ],
-      [
         CalibrationSuggestionApprovalProofQueryV1Schema,
         query("verify-calibration-suggestion-approval", {
           calibrationSuggestionRef: version("calibration-suggestion"),
-          reviewDecisionRef: version("review-decision"),
+          approvalDecisionRef: version("approval-decision"),
         }),
       ],
     ] as const;
@@ -819,9 +794,9 @@ describe("module interface contracts", () => {
 
     // D-49 完成入口复用冻结动作，且只接受完整精确任务引用：缺引用、平铺引用与
     // 任何附加字段都在契约处拒绝，不提供清单、结果或来源覆盖入口。
-    expect(MODULE_BRANCH_ACTION_V1["engineering-data.complete-identification-preparation"]).toEqual(
-      ["freeze-identification-and-assessment-input"],
-    );
+    expect(
+      requiredActionsForBranchV1("engineering-data.complete-identification-preparation"),
+    ).toEqual(["freeze-identification-and-assessment-input"]);
     for (const invalidCompletion of [
       command("complete-identification-preparation", {}),
       command("complete-identification-preparation", agentTaskRef),
@@ -839,7 +814,7 @@ describe("module interface contracts", () => {
       ).toBe(false);
     }
 
-    expect(MODULE_BRANCH_ACTION_V1["warning-response.acknowledge"]).toEqual([
+    expect(requiredActionsForBranchV1("warning-response.acknowledge")).toEqual([
       "acknowledge-warning",
     ]);
     const acknowledgeCommand = command("acknowledge", {
@@ -888,86 +863,33 @@ describe("module interface contracts", () => {
     ).toBe(false);
   });
 
-  it("keeps knowledge revision approval proof strict and closed", () => {
-    const validQuery = query("verify-knowledge-revision-approval", {
-      revisionRef: version("knowledge-revision"),
-      reviewDecisionRef: version("review-decision"),
-    });
-    expect(MODULE_BRANCH_ACTION_V1["review-audit.verify-knowledge-revision-approval"]).toEqual([
-      "read-audit-and-trace",
-    ]);
-    expect(KnowledgeRevisionApprovalProofQueryV1Schema.safeParse(validQuery).success).toBe(true);
-    expect(
-      KnowledgeRevisionApprovalProofQueryV1Schema.safeParse({
-        ...validQuery,
-        extra: true,
-      }).success,
-    ).toBe(false);
-    expect(
-      KnowledgeRevisionApprovalProofQueryV1Schema.safeParse({
-        ...validQuery,
-        projectId: "project-2",
-      }).success,
-    ).toBe(false);
-    expect(
-      KnowledgeRevisionApprovalProofQueryV1Schema.safeParse({
-        ...validQuery,
-        actorId: "actor-2",
-      }).success,
-    ).toBe(false);
-    expect(
-      KnowledgeRevisionApprovalProofQueryV1Schema.safeParse({
-        ...validQuery,
-        authorization: {
-          ...validQuery.authorization,
-          grantedActions: ["submit-rule-and-knowledge-revision"],
-        },
-      }).success,
-    ).toBe(false);
-
-    const approved = {
-      kind: "approved" as const,
-      revisionRef: version("knowledge-revision"),
-      reviewTaskRef: knowledgeReviewTaskRef,
-      reviewDecisionRef: version("review-decision"),
-      decidedAt: later,
-    };
-    expect(KnowledgeRevisionApprovalProofV1Schema.safeParse(approved).success).toBe(true);
-    expect(
-      KnowledgeRevisionApprovalProofResultV1Schema.safeParse({
-        kind: "succeeded",
-        result: approved,
-      }).success,
-    ).toBe(true);
-    expect(
-      KnowledgeRevisionApprovalProofResultV1Schema.safeParse({
-        kind: "succeeded",
-        result: { ...approved, decision: { kind: "approve-publication" } },
-      }).success,
-    ).toBe(false);
-    expect(
-      KnowledgeRevisionApprovalProofResultV1Schema.safeParse({
-        kind: "succeeded",
-        result: { kind: "not-approved", reason: "decision-not-found", extra: true },
-      }).success,
-    ).toBe(false);
-
-    const requiresApprovalProofPort = (
-      port: ReviewAuditPortV1,
-    ): ReviewAuditPortV1["verifyKnowledgeRevisionApproval"] => port.verifyKnowledgeRevisionApproval;
-    expect(requiresApprovalProofPort).toBeTypeOf("function");
+  it("retires review request, review decision and knowledge revision approval proof", () => {
+    // 复核请求、复核决定与知识修订批准证明不再是对外机制：复核审计端口只剩追溯读取。
+    const traceOnly = (port: ReviewAuditPortV1): ReviewAuditPortV1["trace"] => port.trace;
+    expect(traceOnly).toBeTypeOf("function");
+    // 已退场分支标识只用于解析历史落库标识，解析动作时稳定失败。
+    for (const retired of [
+      "review-audit.request-review",
+      "review-audit.decide-review",
+      "review-audit.verify-knowledge-revision-approval",
+      "knowledge-modeling.request-review",
+      "review-audit.queue-read",
+      "review-todo.read",
+    ] as const) {
+      expect(() => requiredActionsForBranchV1(retired)).toThrowError(/retired branch/);
+    }
   });
 
-  it("keeps calibration suggestion approval proof strict and additive", () => {
-    expect(MODULE_BRANCH_ACTION_V1["risk-assessment.read-input-snapshot"]).toEqual([
+  it("keeps calibration suggestion approval proof strict and approval-decision based", () => {
+    expect(requiredActionsForBranchV1("risk-assessment.read-input-snapshot")).toEqual([
       "read-project-business-facts",
     ]);
-    expect(MODULE_BRANCH_ACTION_V1["review-audit.verify-calibration-suggestion-approval"]).toEqual([
-      "read-audit-and-trace",
-    ]);
+    expect(
+      requiredActionsForBranchV1("review-audit.verify-calibration-suggestion-approval"),
+    ).toEqual(["read-audit-and-trace"]);
     const validQuery = query("verify-calibration-suggestion-approval", {
       calibrationSuggestionRef: version("calibration-suggestion"),
-      reviewDecisionRef: version("review-decision"),
+      approvalDecisionRef: version("approval-decision"),
     });
     expect(CalibrationSuggestionApprovalProofQueryV1Schema.safeParse(validQuery).success).toBe(
       true,
@@ -981,18 +903,18 @@ describe("module interface contracts", () => {
         authorization: { ...authorization, grantedActions: ["submit-rule-and-knowledge-revision"] },
       },
       query("verify-calibration-suggestion-approval", {
-        reviewDecisionRef: version("review-decision"),
+        approvalDecisionRef: version("approval-decision"),
       }),
       query("verify-calibration-suggestion-approval", {
         calibrationSuggestionRef: version("calibration-suggestion"),
       }),
       query("verify-calibration-suggestion-approval", {
         calibrationSuggestionRef: version("deviation-record"),
-        reviewDecisionRef: version("review-decision"),
+        approvalDecisionRef: version("approval-decision"),
       }),
       query("verify-calibration-suggestion-approval", {
         calibrationSuggestionRef: version("calibration-suggestion"),
-        reviewDecisionRef: version("review-decision"),
+        approvalDecisionRef: version("approval-decision"),
         decision: { kind: "approve-draft-creation" },
       }),
     ]) {
@@ -1005,8 +927,12 @@ describe("module interface contracts", () => {
     const approved = {
       kind: "approved-for-draft" as const,
       calibrationSuggestionRef: version("calibration-suggestion"),
-      reviewTaskRef: calibrationReviewTaskRef,
-      reviewDecisionRef: version("review-decision"),
+      approvalSubmissionRef: {
+        ...version("approval-submission"),
+        approvalPoint: "calibration-approval" as const,
+        targetRef: version("calibration-suggestion"),
+      },
+      approvalDecisionRef: version("approval-decision"),
       decidedAt: later,
     };
     expect(CalibrationSuggestionApprovalProofV1Schema.safeParse(approved).success).toBe(true);
@@ -1103,43 +1029,53 @@ describe("module interface contracts", () => {
         knowledgeRevisionRef: version("knowledge-revision"),
       }).success,
     ).toBe(true);
+    // 知识修订复核请求退场后不再有命令可产生复核任务成功结果。
     expect(
       KnowledgeGovernanceSuccessV1Schema.safeParse({
         kind: "review-task",
-        reviewTaskRef: knowledgeReviewTaskRef,
+        reviewTaskRef: {
+          ...version("review-task", "knowledge-review"),
+          reviewType: "knowledge-revision",
+          targetRef: version("knowledge-revision"),
+          waitingRunRef: workflowRunRef,
+        },
+      }).success,
+    ).toBe(false);
+
+    const submitRevisionCommand = command("submit-revision", {
+      definitionType: "risk-mechanism",
+      candidateArtifactRef: version("content-artifact", "candidate"),
+      evidenceReferences: [
+        {
+          locator: { sourceSegmentId: "资料ID-章节ID-资料段ID" },
+          sourceVersion: { entityId: "source", versionId: "v1" },
+        },
+      ],
+    });
+    expect(
+      KnowledgeGovernanceCommandResultV1Schema.safeParse({
+        command: submitRevisionCommand,
+        result: {
+          kind: "succeeded",
+          result: { kind: "revision", knowledgeRevisionRef: version("knowledge-revision") },
+        },
       }).success,
     ).toBe(true);
+    expect(
+      KnowledgeGovernanceCommandResultV1Schema.safeParse({
+        command: submitRevisionCommand,
+        result: {
+          kind: "succeeded",
+          result: { kind: "release", knowledgeReleaseRef: version("knowledge-release") },
+        },
+      }).success,
+    ).toBe(false);
     expect(
       KnowledgeGovernanceSuccessV1Schema.safeParse({
         kind: "preparation",
         knowledgePreparationTaskRef: version("knowledge-preparation-task"),
       }).success,
     ).toBe(false);
-
-    const requestReviewCommand = command("request-review", {
-      revisionRef: version("knowledge-revision"),
-      reviewPolicyRef: policyRef,
-    });
-    expect(
-      KnowledgeGovernanceCommandResultV1Schema.safeParse({
-        command: requestReviewCommand,
-        result: {
-          kind: "succeeded",
-          result: { kind: "review-task", reviewTaskRef: knowledgeReviewTaskRef },
-        },
-      }).success,
-    ).toBe(true);
-    for (const mismatchedResult of [
-      { kind: "revision", knowledgeRevisionRef: version("knowledge-revision") },
-      { kind: "release", knowledgeReleaseRef: version("knowledge-release") },
-    ]) {
-      expect(
-        KnowledgeGovernanceCommandResultV1Schema.safeParse({
-          command: requestReviewCommand,
-          result: { kind: "succeeded", result: mismatchedResult },
-        }).success,
-      ).toBe(false);
-    }
 
     expect(
       IdentificationAnalysisSuccessV1Schema.safeParse({
@@ -1463,13 +1399,6 @@ describe("module interface contracts", () => {
       ).success,
     ).toBe(true);
     expect(
-      RunSubscriptionRequestV1Schema.safeParse(
-        query("subscribe", {
-          workflowRunRef,
-        }),
-      ).success,
-    ).toBe(true);
-    expect(
       ProjectionExportRequestV1Schema.safeParse(
         query("export", {
           sourceRef: version("query-result"),
@@ -1669,44 +1598,6 @@ describe("module interface contracts", () => {
       expect(ReviewDecisionV1Schema.safeParse(decision).success).toBe(true);
     }
 
-    const validReviewDecision = command("decide-review", {
-      reviewTaskRef,
-      targetRef: reviewTaskRef.targetRef,
-      decision: { reviewType: "identification-group", kind: "reject" },
-      reasonCode: "reviewed",
-    });
-    expect(ReviewDecisionCommandV1Schema.safeParse(validReviewDecision).success).toBe(true);
-    expect(
-      ReviewDecisionCommandV1Schema.safeParse({
-        ...validReviewDecision,
-        payload: {
-          ...validReviewDecision.payload,
-          decision: { reviewType: "knowledge-revision", kind: "reject" },
-        },
-      }).success,
-    ).toBe(false);
-    expect(
-      ReviewDecisionCommandV1Schema.safeParse({
-        ...validReviewDecision,
-        payload: {
-          ...validReviewDecision.payload,
-          targetRef: version("knowledge-revision"),
-        },
-      }).success,
-    ).toBe(false);
-    expect(
-      ReviewRequestV1Schema.safeParse(
-        command("request-review", {
-          reviewType: "knowledge-revision",
-          targetRef: reviewTaskRef.targetRef,
-          validationSnapshotRef: version("validation-snapshot"),
-          evidenceSnapshotRef: version("evidence-snapshot"),
-          waitingRunRef: workflowRunRef,
-          reviewPolicyRef: policyRef,
-        }),
-      ).success,
-    ).toBe(false);
-
     const completedAgentTaskResults = [
       {
         taskType: "data-cleaning",
@@ -1819,26 +1710,16 @@ describe("module interface contracts", () => {
     ).toBe(false);
   });
 
-  it("closes rule conflict references across review request, task and event", () => {
+  it("closes rule conflict references across task and event", () => {
     const ruleConflictReviewTaskRef = {
       ...version("review-task", "rule-conflict-review"),
       reviewType: "rule-conflict",
       targetRef: ruleConflictRef,
       waitingRunRef: workflowRunRef,
     };
-    const ruleConflictRequest = command("request-review", {
-      reviewType: "rule-conflict",
-      targetRef: ruleConflictRef,
-      validationSnapshotRef: version("validation-snapshot"),
-      evidenceSnapshotRef: version("evidence-snapshot"),
-      waitingRunRef: workflowRunRef,
-      reviewPolicyRef: policyRef,
-    });
-
     expect(RuleConflictRefV1Schema.safeParse(ruleConflictRef).success).toBe(true);
     expect(ContractReferenceV1Schema.safeParse(ruleConflictRef).success).toBe(true);
     expect(ReviewTaskRefV1Schema.safeParse(ruleConflictReviewTaskRef).success).toBe(true);
-    expect(ReviewRequestV1Schema.safeParse(ruleConflictRequest).success).toBe(true);
     expect(
       DomainEventV1Schema.safeParse({
         ...eventMetadata,
@@ -1874,12 +1755,6 @@ describe("module interface contracts", () => {
     ).toBe(false);
     expect(
       ContractReferenceV1Schema.safeParse({ ...ruleConflictRef, kind: "rule-conflicts" }).success,
-    ).toBe(false);
-    expect(
-      ReviewRequestV1Schema.safeParse({
-        ...ruleConflictRequest,
-        payload: { ...ruleConflictRequest.payload, targetRef: version("knowledge-revision") },
-      }).success,
     ).toBe(false);
     expect(
       ReviewTaskRefV1Schema.safeParse({
@@ -2050,7 +1925,11 @@ describe("module interface contracts", () => {
         payload: {
           deviationRecordRef: version("deviation-record"),
           calibrationSuggestionRef: version("calibration-suggestion"),
-          reviewTaskRef,
+          approvalSubmissionRef: {
+            ...version("approval-submission"),
+            approvalPoint: "calibration-approval",
+            targetRef: version("calibration-suggestion"),
+          },
         },
       },
       {
@@ -2368,7 +2247,7 @@ describe("module interface contracts", () => {
       { modelContextArtifactSetRefs: [], candidateSetRef: version("identification-candidate-set") },
       { validatedCandidateSetRef: version("validated-candidate-set"), reviewTaskRefs: [] },
       { mergePlanRef: version("merge-plan"), skippedMergeGroupRefs: [] },
-      { acceptanceRouteSetRef: version("acceptance-route-set"), reviewTaskRefs: [] },
+      { acceptanceRouteSetRef: version("acceptance-route-set"), approvalSubmissionRefs: [] },
       { standardizedRiskRecordRefs: [], eventRefs: [] },
       { identificationRunResultRef: version("identification-run-result") },
     ];
@@ -2412,7 +2291,7 @@ describe("module interface contracts", () => {
       IdentificationStageResultV1Schema.safeParse(
         stageResult("I1", {
           resultKind: "waiting",
-          waitingRef: { kind: "review", reviewTaskRef },
+          waitingRef: { kind: "approval", approvalSubmissionRef },
         }),
       ).success,
     ).toBe(true);
@@ -2508,10 +2387,10 @@ describe("module interface contracts", () => {
       inputSnapshotRef: identificationInputRef,
       status: "waiting",
       stage: "I7",
-      waitingRef: { kind: "review", reviewTaskRef },
+      waitingRef: { kind: "approval", approvalSubmissionRef },
       agentTaskRefs: [agentTaskRef],
       acceptedRiskRecordRefs: [version("standardized-risk-record")],
-      reviewTaskRefs: [reviewTaskRef],
+      approvalSubmissionRefs: [approvalSubmissionRef],
       rejectedGroupRefs: [],
       failedWorkItemRefs: [],
     };
@@ -2549,7 +2428,7 @@ describe("module interface contracts", () => {
       warningRecordRefs: [warningRecordRef],
       warningResponseTaskRefs: [warningResponseTaskRef],
       agentTaskRefs: [],
-      reviewTaskRefs: [],
+      approvalSubmissionRefs: [],
       resultRef: version("assessment-run-result"),
     };
     expect(AssessmentGraphStateV1Schema.safeParse(assessmentState).success).toBe(true);
@@ -2616,7 +2495,7 @@ describe("module interface contracts", () => {
         ...topState,
         status: "running",
         resultRef: undefined,
-        waitingRefs: [{ kind: "review", reviewTaskRef }],
+        waitingRefs: [{ kind: "approval", approvalSubmissionRef }],
       }).success,
     ).toBe(false);
     expect(
@@ -2624,7 +2503,7 @@ describe("module interface contracts", () => {
         ...topState,
         status: "waiting",
         resultRef: undefined,
-        waitingRefs: [{ kind: "review", reviewTaskRef }],
+        waitingRefs: [{ kind: "approval", approvalSubmissionRef }],
       }).success,
     ).toBe(true);
     expect(
@@ -3371,10 +3250,20 @@ describe("C41 additive human decision and feedback command wiring", () => {
   const executionRecordRef = version("execution-record");
 
   it("keeps the adoption decision selectors optional and the decline result free of runs", () => {
+    // 采纳决定按审批提交收口（design D-24）：载荷最小集＝审批提交引用 + 审批对象引用 + 决定种类。
     const base = {
-      responseRecommendationRef: recommendationRef,
-      decision: "adopted",
-      reasonCode: "risk-accepted",
+      approvalSubmissionRef: {
+        kind: "approval-submission",
+        reference: { entityId: "approval-submission", versionId: "v1" },
+        approvalPoint: "response-adoption",
+        targetRef: version("recommendation-candidate"),
+      },
+      targetRef: version("recommendation-candidate"),
+      decision: {
+        reviewType: "response-candidate",
+        kind: "submit-revised-candidate",
+        revisedCandidateRef: version("recommendation-candidate", "revised"),
+      },
     };
     expect(
       WarningResponseRecordCommandV1Schema.safeParse(command("adopt-recommendation", base)).success,
@@ -3678,9 +3567,9 @@ const transientFailure = {
 
 describe("C35 有界窄读分支与共享构造", () => {
   it("三条窄读分支复用既有动作且不新增动作", () => {
-    expect(MODULE_BRANCH_ACTION_V1["agent-task.read"]).toEqual(["read-project-business-facts"]);
-    expect(MODULE_BRANCH_ACTION_V1["review-audit.read"]).toEqual(["read-audit-and-trace"]);
-    expect(MODULE_BRANCH_ACTION_V1["projection.report-read"]).toEqual(["export-report"]);
+    expect(requiredActionsForBranchV1("agent-task.read")).toEqual(["read-project-business-facts"]);
+    expect(requiredActionsForBranchV1("review-audit.read")).toEqual(["read-audit-and-trace"]);
+    expect(requiredActionsForBranchV1("projection.report-read")).toEqual(["export-report"]);
     // 分支名进入唯一事实源，模块 branch 枚举随之闭合。
     expect(ModuleBranchV1Schema.safeParse("agent-task.read").success).toBe(true);
     expect(ModuleBranchV1Schema.safeParse("review-audit.read").success).toBe(true);
@@ -3792,7 +3681,7 @@ describe("C19 applicable-rule-set assembly contract", () => {
   };
 
   it("maps the assembly branch to the existing assemble action", () => {
-    expect(MODULE_BRANCH_ACTION_V1["knowledge-modeling.assemble-applicable-rule-set"]).toEqual([
+    expect(requiredActionsForBranchV1("knowledge-modeling.assemble-applicable-rule-set")).toEqual([
       "assemble-applicable-rule-set",
     ]);
     expect(
@@ -3891,14 +3780,10 @@ describe("C19 applicable-rule-set assembly contract", () => {
 });
 
 describe("CH-2 入口动作与当前工程动作呈现", () => {
-  it("review-todo.read 是独立入口分支且只声明读工程业务事实动作", () => {
-    expect(MODULE_BRANCH_ACTION_V1["review-todo.read"]).toEqual(["read-project-business-facts"]);
+  it("review-todo.read 已退场，解析动作时稳定失败", () => {
+    expect(() => requiredActionsForBranchV1("review-todo.read")).toThrowError(/retired branch/);
     expect(ActionV1Schema.safeParse("read-project-business-facts").success).toBe(true);
     expect(ActionV1Schema.safeParse("read-todo").success).toBe(false);
-    // 入口分支不得顺带声明任何写动作。
-    expect(Object.values(MODULE_BRANCH_ACTION_V1["review-todo.read"])).toEqual([
-      "read-project-business-facts",
-    ]);
   });
 
   it("动作呈现响应是严格投影，不接受凭据、角色或来源字段", () => {
@@ -3993,7 +3878,7 @@ describe("CH-3 风险总览仪表盘契约", () => {
   });
 
   it("入口分支复用既有投影读动作，不新增动作", () => {
-    expect(MODULE_BRANCH_ACTION_V1["projection.dashboard-read"]).toEqual([
+    expect(requiredActionsForBranchV1("projection.dashboard-read")).toEqual([
       "read-project-business-facts",
     ]);
     // 请求的授权必须确实持有该动作。

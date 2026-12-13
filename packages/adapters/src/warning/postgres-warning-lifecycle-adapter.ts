@@ -4,6 +4,11 @@ import { isDeepStrictEqual } from "node:util";
 import { sql, type Kysely, type Selectable, type Transaction } from "kysely";
 
 import {
+  placedOutsideUnitPredicate,
+  readUnitPlacement,
+} from "../evaluation-units/unit-placement.js";
+
+import {
   ACCESS_POLICY_REF_V1,
   AccessServiceError,
   grantsBranchActions,
@@ -43,8 +48,8 @@ import {
 } from "@riskflow/core/persistence";
 import { DomainEventV1Schema } from "@riskflow/contracts/events";
 import {
-  MODULE_BRANCH_ACTION_V1,
   ModuleErrorV1Schema,
+  requiredActionsForBranchV1,
   OpenWarningCommandV1Schema,
   RISK_DASHBOARD_MATRIX_LEVEL_LIMIT_V1,
   riskDashboardTimelineResumeV1,
@@ -90,6 +95,7 @@ import {
   type SearchSourceRequestV1,
   type SearchSourceResultV1,
   type ResponseRecommendationRefV1,
+  type RecommendationCandidateRefV1,
   type RiskAssessmentRecordRefV1,
   type RiskDashboardTimelineEventV1,
   type RiskDashboardWarningsSourceRequestV1,
@@ -958,6 +964,7 @@ export class PostgresWarningAssessmentContextReader implements WarningAssessment
  */
 /** C26 组合 `recommendation-read` 时从 C27 取得的精确事实；不含归属 C41 的终局决定。 */
 export type C26RecommendationViewV1 = {
+  readonly recommendationCandidateRef: RecommendationCandidateRefV1;
   readonly responseRecommendationRef: ResponseRecommendationRefV1;
   readonly recommendation: ResponseRecommendation;
   readonly taskRef: WarningResponseTaskRefV1;
@@ -1075,10 +1082,13 @@ export type C29CalibrationViewV1 = {
   readonly validationPolicyRef: VersionReference;
   readonly operations: readonly unknown[];
   readonly status: string;
-  readonly reviewTaskRef: unknown;
+  /** 历史建议仍带复核任务引用；审批点提交不再创建复核任务。 */
+  readonly reviewTaskRef?: unknown;
   readonly deviationRecordRef: ContractReferenceV1;
   readonly deviationRecordVersionId: string;
   readonly reviewDecisionRef?: ContractReferenceV1;
+  readonly approvalSubmissionRef?: ContractReferenceV1;
+  readonly approvalDecisionRef?: ContractReferenceV1;
   readonly candidateArtifactRef?: ContractReferenceV1;
   readonly knowledgeRevisionRef?: ContractReferenceV1;
   /** 私有偏差事实引用：只在本域内传给 C28，不作为公共引用 kind 暴露。 */
@@ -1411,7 +1421,7 @@ export class PostgresWarningLifecycleAdapter
       readonly actorId: string;
       readonly authorization: AuthorizationContextV2;
     },
-    branch: keyof typeof MODULE_BRANCH_ACTION_V1,
+    branch: ModuleBranchV1,
   ): Promise<AuthorizationContextV2> {
     if (
       command.projectId !== command.authorization.projectId ||
@@ -2721,7 +2731,7 @@ export class PostgresWarningLifecycleAdapter
       stageCode: "warning-response.read",
       occurredAt: this.#nowIso(),
       causalRunId: query.queryId,
-      requiredActions: [...MODULE_BRANCH_ACTION_V1["warning-response.read"]],
+      requiredActions: [...requiredActionsForBranchV1("warning-response.read")],
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
     });
   }
@@ -2942,6 +2952,28 @@ export class PostgresWarningLifecycleAdapter
       }
       const scopeIds = this.#dashboardScopeIds(request, verified);
       if (scopeIds === undefined) return denied();
+      // 看板各子查询按同一单元口径过滤；缺省恒真，谓词形状只声明一次。
+      const taskUnit = placedOutsideUnitPredicate({
+        projectId: request.projectId,
+        factKind: "warning-response-task",
+        factEntityId: sql<string>`t.task_id`,
+        factVersionId: sql<string>`t.current_version_id`,
+        unit: request.unit,
+      });
+      const recordUnit = placedOutsideUnitPredicate({
+        projectId: request.projectId,
+        factKind: "warning-record",
+        factEntityId: sql<string>`r.warning_record_id`,
+        factVersionId: sql<string>`r.version_id`,
+        unit: request.unit,
+      });
+      const eventUnit = placedOutsideUnitPredicate({
+        projectId: request.projectId,
+        factKind: "warning-record",
+        factEntityId: sql<string>`w.warning_record_id`,
+        factVersionId: sql<string>`w.version_id`,
+        unit: request.unit,
+      });
 
       const summary = (
         await sql<{
@@ -2958,14 +2990,16 @@ export class PostgresWarningLifecycleAdapter
           (SELECT count(*)::text FROM business.warning_response_tasks t
             WHERE t.project_id = ${request.projectId}
               AND t.status = 'open'
-              AND t.spatial_scope_entity_id = ANY(${scopeIds})) AS open_task_count,
+              AND t.spatial_scope_entity_id = ANY(${scopeIds})
+              AND ${taskUnit}) AS open_task_count,
           (SELECT count(DISTINCT w.warning_record_id)::text
              FROM business.warning_response_task_warnings w
              JOIN business.warning_response_tasks t
                ON t.project_id = w.project_id AND t.task_id = w.task_id
             WHERE w.project_id = ${request.projectId}
               AND t.status = 'open'
-              AND t.spatial_scope_entity_id = ANY(${scopeIds})) AS open_task_warning_count,
+              AND t.spatial_scope_entity_id = ANY(${scopeIds})
+              AND ${taskUnit}) AS open_task_warning_count,
           COALESCE(
             (SELECT jsonb_agg(
                       jsonb_build_object('warningLevel', bounded.risk_level_id, 'count', bounded.count)
@@ -2974,12 +3008,14 @@ export class PostgresWarningLifecycleAdapter
                        FROM business.warning_records r
                       WHERE r.project_id = ${request.projectId}
                         AND r.spatial_scope_entity_id = ANY(${scopeIds})
+                        AND ${recordUnit}
                       GROUP BY r.risk_level_id
                       LIMIT ${RISK_DASHBOARD_MATRIX_LEVEL_LIMIT_V1 + 1}) bounded),
             '[]'::jsonb) AS level_counts,
           (SELECT count(*)::text FROM business.warning_records r
             WHERE r.project_id = ${request.projectId}
               AND r.spatial_scope_entity_id = ANY(${scopeIds})
+              AND ${recordUnit}
               AND NOT EXISTS (SELECT 1 FROM business.warning_acknowledgements a
                                WHERE a.project_id = r.project_id
                                  AND a.warning_record_id = r.warning_record_id
@@ -2992,6 +3028,7 @@ export class PostgresWarningLifecycleAdapter
                        FROM business.warning_records r
                       WHERE r.project_id = ${request.projectId}
                         AND r.spatial_scope_entity_id = ANY(${scopeIds})
+                        AND ${recordUnit}
                         AND NOT EXISTS (SELECT 1 FROM business.warning_acknowledgements a
                                          WHERE a.project_id = r.project_id
                                            AND a.warning_record_id = r.warning_record_id
@@ -3044,6 +3081,7 @@ export class PostgresWarningLifecycleAdapter
          WHERE w.project_id = ${request.projectId}
            AND w.spatial_scope_entity_id = ANY(${scopeIds})
            AND w.recorded_at <= ${asOf}::timestamptz
+           AND ${eventUnit}
            ${resumeClause}
          ORDER BY w.recorded_at DESC, w.warning_record_id COLLATE "C" ASC, w.version_id COLLATE "C" ASC
          LIMIT ${pageSize + 1}
@@ -3461,6 +3499,13 @@ export class PostgresWarningLifecycleAdapter
           FROM business.warning_records w
          WHERE w.project_id = ${command.projectId}
            AND w.spatial_scope_entity_id = ANY(${scopeIds})
+           AND ${placedOutsideUnitPredicate({
+             projectId: command.projectId,
+             factKind: "warning-record",
+             factEntityId: sql<string>`w.warning_record_id`,
+             factVersionId: sql<string>`w.version_id`,
+             unit: command.unit,
+           })}
            ${command.payload.triggerType === undefined ? sql`` : sql`AND w.trigger_type = ${command.payload.triggerType}`}
            ${command.payload.riskInput === undefined ? sql`` : sql`AND w.risk_input_kind = ${command.payload.riskInput.kind} AND w.risk_input_entity_id = ${command.payload.riskInput.reference.entityId} AND w.risk_input_version_id = ${command.payload.riskInput.reference.versionId}`}
            ${
@@ -3533,6 +3578,7 @@ export class PostgresWarningLifecycleAdapter
           actorId: command.actorId,
           requestedAt: command.requestedAt,
           authorization,
+          unit: command.unit,
           payload: {
             operation: "record-catalog",
             recordRefs: items.map((item) => item.assessmentRecordRef),
@@ -3620,6 +3666,13 @@ export class PostgresWarningLifecycleAdapter
             ON v.project_id = t.project_id AND v.task_id = t.task_id AND v.version_id = t.current_version_id
          WHERE t.project_id = ${command.projectId}
            AND t.spatial_scope_entity_id = ANY(${scopeIds})
+           AND ${placedOutsideUnitPredicate({
+             projectId: command.projectId,
+             factKind: "warning-response-task",
+             factEntityId: sql<string>`t.task_id`,
+             factVersionId: sql<string>`t.current_version_id`,
+             unit: command.unit,
+           })}
            ${command.payload.status === undefined ? sql`` : sql`AND t.status = ${command.payload.status}`}
            ${
              command.payload.riskInput === undefined
@@ -3697,6 +3750,7 @@ export class PostgresWarningLifecycleAdapter
           actorId: command.actorId,
           requestedAt: command.requestedAt,
           authorization,
+          unit: command.unit,
           payload: { pageSize: 50, recordRefs: refs },
         });
         if (read.kind === "failed" && read.error.code !== "AUTHORIZATION_DENIED") throw read.error;
@@ -4872,6 +4926,18 @@ export class PostgresWarningLifecycleAdapter
     if (!scopeIds.includes(view.view.spatialScopeEntityId)) {
       throw new WarningResponseReadFailure(this.#readBlocked(command, "warning-record-not-found"));
     }
+    const { recommendationCandidateRef, responseRecommendationRef, taskRef } = view.view;
+    const placement = (
+      ref: typeof recommendationCandidateRef | typeof responseRecommendationRef | typeof taskRef,
+    ) =>
+      readUnitPlacement(this.#db as unknown as Kysely<PostgresDatabase>, command.projectId, {
+        factKind: ref.kind,
+        ...ref.reference,
+      });
+    const unit =
+      (await placement(recommendationCandidateRef)) ??
+      (await placement(responseRecommendationRef)) ??
+      (await placement(taskRef));
     // 附加来源独立成败（design D-06）：C41 故障保持原类别，不转成「尚未决定」，
     // 也不因故障抹去已取得的建议正文；附加调用抛异常同样只收口该区域。
     const decisionResult = await this.#readDecisionAttachment(
@@ -4884,6 +4950,8 @@ export class PostgresWarningLifecycleAdapter
         kind: "recommendation-read",
         actorId: command.actorId,
         recommendation: view.view.recommendation,
+        recommendationCandidateRef: view.view.recommendationCandidateRef,
+        ...(unit ? { unit } : {}),
         responseRecommendationRef: view.view.responseRecommendationRef,
         taskRef: view.view.taskRef,
         validationResults: [...view.view.validationResults],
@@ -4891,7 +4959,7 @@ export class PostgresWarningLifecycleAdapter
         validationPolicyRef: view.view.validationPolicyRef,
         measureReleaseRefs: [...view.view.measureReleaseRefs],
         decision: decisionResult,
-        actions: await this.#readActions(command, ["warning-response.adopt-recommendation"]),
+        actions: await this.#readActions(command, ["warning-response.submit-recommendation"]),
       },
     });
   }
@@ -5289,12 +5357,18 @@ export class PostgresWarningLifecycleAdapter
         validationPolicyRef: exact.validationPolicyRef,
         operations: exact.operations,
         status: exact.status,
-        reviewTaskRef: exact.reviewTaskRef,
+        ...(exact.reviewTaskRef === undefined ? {} : { reviewTaskRef: exact.reviewTaskRef }),
         deviationRecordRef: exact.deviationRecordRef,
         deviationRecordVersionId: exact.deviationRecordVersionId,
         ...(exact.reviewDecisionRef === undefined
           ? {}
           : { reviewDecisionRef: exact.reviewDecisionRef }),
+        ...(exact.approvalSubmissionRef === undefined
+          ? {}
+          : { approvalSubmissionRef: exact.approvalSubmissionRef }),
+        ...(exact.approvalDecisionRef === undefined
+          ? {}
+          : { approvalDecisionRef: exact.approvalDecisionRef }),
         ...(exact.candidateArtifactRef === undefined
           ? {}
           : { candidateArtifactRef: exact.candidateArtifactRef }),

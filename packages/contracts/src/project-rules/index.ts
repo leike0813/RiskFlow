@@ -966,6 +966,7 @@ export const RuleCompilationCommandV1Schema = z.strictObject({
     }),
     z.strictObject({
       kind: z.literal("confirm-and-publish"),
+      reason: z.string().trim().min(1).max(4000),
       sessionId: IdentifierSchema,
       expectedRevision: z.number().int().positive(),
       draftRef: VersionReferenceSchema,
@@ -1263,8 +1264,9 @@ export const RuleRuntimeFactEntryV1Schema = z.strictObject({
   ]),
   value: ScalarValueSchema,
   unit: IdentifierSchema.optional(),
-  acceptance: z.discriminatedUnion("kind", [
+  acceptance: z.union([
     z.strictObject({ kind: z.literal("deterministic"), validationRef: ContentArtifactRefV1Schema }),
+    z.strictObject({ kind: z.literal("human"), revisionRef: ContentArtifactRefV1Schema }),
     z.strictObject({
       kind: z.literal("human"),
       reviewTaskRef: ReviewTaskRefV1Schema,
@@ -1341,7 +1343,8 @@ export type RuleRuntimeFactSourceReadV1 = z.infer<typeof RuleRuntimeFactSourceRe
 export const RuleRuntimeFactRevisionV1Schema = z.strictObject({
   schemaVersion: z.literal("1"),
   projectId: IdentifierSchema,
-  reviewTaskRef: ReviewTaskRefV1Schema,
+  // 规则事实修订提交即生效，不再有复核任务前置；字段只保留为历史修订记录的可解析性，新修订不写。
+  reviewTaskRef: ReviewTaskRefV1Schema.optional(),
   originalCandidateRef: ContentArtifactRefV1Schema,
   revisedCandidateRef: ContentArtifactRefV1Schema,
   validationRef: ContentArtifactRefV1Schema,
@@ -1351,10 +1354,14 @@ export const RuleRuntimeFactRevisionV1Schema = z.strictObject({
   createdAt: IsoDateTimeSchema,
 });
 export type RuleRuntimeFactRevisionV1 = z.infer<typeof RuleRuntimeFactRevisionV1Schema>;
-export const RuleFactReviewTargetV1Schema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("review"), reviewTaskRef: ReviewTaskRefV1Schema }),
-  z.strictObject({ kind: z.literal("task"), agentTaskRef: AgentTaskRefV1Schema }),
-]);
+/**
+ * 事实任务读取目标（PR-R14 承接）：复核任务与「待决定」状态已退场，读取只接受精确事实任务引用
+ * 并复验当前阅读者权限。
+ */
+export const RuleFactReviewTargetV1Schema = z.strictObject({
+  kind: z.literal("task"),
+  agentTaskRef: AgentTaskRefV1Schema,
+});
 export type RuleFactReviewTargetV1 = z.infer<typeof RuleFactReviewTargetV1Schema>;
 const ruleFactPage = {
   offset: z.number().int().nonnegative().default(0),
@@ -1386,7 +1393,6 @@ export const RuleFactRevisionCommandV1Schema = z.strictObject({
   commandId: IdentifierSchema,
   idempotencyKey: IdentifierSchema,
   issuedAt: IsoDateTimeSchema,
-  reviewTaskRef: ReviewTaskRefV1Schema,
   candidateRef: ContentArtifactRefV1Schema,
   replacements: z.array(RuleRuntimeFactOperationV1Schema).min(1).max(50),
   reason: z.string().trim().min(1).max(4000),
@@ -1407,7 +1413,6 @@ export const RuleFactReviewResultV1Schema = z.discriminatedUnion("kind", [
     validationRef: ContentArtifactRefV1Schema.optional(),
     partialResultRef: ContentArtifactRefV1Schema.optional(),
     resultRef: ContentArtifactRefV1Schema.optional(),
-    reviewTaskRef: ReviewTaskRefV1Schema.optional(),
     revisionRef: ContentArtifactRefV1Schema.optional(),
     totalCount: z.number().int().nonnegative(),
     nextOffset: z.number().int().nonnegative().optional(),

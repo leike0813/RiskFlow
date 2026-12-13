@@ -9,6 +9,7 @@ import {
 } from "@riskflow/core/access";
 import {
   ModuleErrorV1Schema,
+  type EngineeringSpatialScopeNodeV1,
   type ModuleBranchV1,
   type ModuleErrorV1,
   type MonitoringBatchCatalogItemV1,
@@ -55,6 +56,7 @@ import type {
   ProjectBusinessRevisionV1,
   SpatialBusinessRevisionV1,
 } from "@riskflow/contracts/engineering-workspace";
+import { APPLICABILITY_METADATA_DIMENSION_VALUES } from "@riskflow/contracts/vocabulary";
 
 /**
  * 工程工作区窄读适配器（design D-03、D-06）。
@@ -291,9 +293,10 @@ const branchFor = (payload: {
   readonly kind: string;
   readonly subject?: WorkspaceSubjectV1;
 }): ModuleBranchV1 => {
-  if (payload.kind === "context") return "engineering-data.context-read";
+  // 工程上下文与修订目录归入工程数据目录读面的存活分支（IP-05 R5，D-21 不得签发已退场分支）。
+  if (payload.kind === "context") return "engineering-data.source-catalog";
   if (payload.kind === "project-revisions" || payload.kind === "spatial-revisions") {
-    return "engineering-data.context-read";
+    return "engineering-data.source-catalog";
   }
   if (payload.kind === "resolve-monitoring" || payload.kind === "monitoring-snapshots") {
     return "engineering-data.monitoring-catalog";
@@ -305,6 +308,11 @@ const branchFor = (payload: {
   }
   return "engineering-data.source-catalog";
 };
+
+/** 上下文读面空间区段树的上限，与契约的 256 一致。 */
+const SPATIAL_SCOPE_NODE_MAX_V1 = 256;
+/** 修订目录单次读取上限：50 条正式页加一条探测。 */
+const REVISION_READ_PAGE_SIZE_V1 = 51;
 
 const positionSchema = z.strictObject({
   recordedAt: IsoDateTimeSchema,
@@ -590,7 +598,7 @@ export class PostgresEngineeringWorkspaceAdapter implements EngineeringWorkspace
         authorizationContextRef: decision.context.authorizationContextRef,
         invocationId: request.queryId,
         projectId: request.projectId,
-        branch: "engineering-data.context-read",
+        branch: "engineering-data.source-catalog",
         requestedSpatialScopeRefs: [scopeRef],
         requestedSourceVersionRefs: [],
         requestedAt: decision.context.decidedAt,
@@ -624,7 +632,75 @@ export class PostgresEngineeringWorkspaceAdapter implements EngineeringWorkspace
       projectId: request.projectId,
       project: project ?? null,
       spatial: spatial ?? null,
+      spatialScopes:
+        project === undefined || project === null
+          ? []
+          : await this.#activeSpatialScopeNodes(request, decision, project.projectRevisionRef),
+      // 修订已解析即三个必含维度齐全；工程修订未登记时列出全部必含维度。
+      missingApplicabilityDimensions:
+        project === undefined || project === null
+          ? [...APPLICABILITY_METADATA_DIMENSION_VALUES]
+          : [],
     });
+  }
+
+  /**
+   * 工程上下文读面的空间区段树（IP-05 R5）。
+   *
+   * 先按该工程修订与授权可见性取已登记的空间修订，再按稳定空间身份解析每个区段的当前修订：
+   * 区段树按区段给出节点，不重复登记同一区段的历史修订（修订目录由 `spatial-revisions` 承载）。
+   * 最多 256 个区段；非生效状态的当前修订不进入树。
+   */
+  async #activeSpatialScopeNodes(
+    request: EngineeringWorkspaceReadRequestV1,
+    decision: AuthorizationDecisionV1,
+    projectRevisionRef: ProjectRevisionRefV1,
+  ): Promise<EngineeringSpatialScopeNodeV1[]> {
+    const visibility = await this.#access.workspaceVisibility(
+      decision.context,
+      "engineering-data.source-catalog",
+    );
+    const nodes: EngineeringSpatialScopeNodeV1[] = [];
+    const seenScopeIds = new Set<string>();
+    let after: EngineeringRevisionReadPositionV1 | undefined;
+    while (seenScopeIds.size < SPATIAL_SCOPE_NODE_MAX_V1) {
+      const rows = await this.#contextSource.listSpatialRevisions({
+        projectId: request.projectId,
+        projectRevisionRef,
+        visibility,
+        limit: REVISION_READ_PAGE_SIZE_V1,
+        ...(after === undefined ? {} : { after }),
+      });
+      for (const row of rows) {
+        const scopeId = row.spatialScopeRef.reference.entityId;
+        if (seenScopeIds.has(scopeId)) continue;
+        seenScopeIds.add(scopeId);
+        const current = await this.#contextSource.readCurrentSpatialRevision(
+          request.projectId,
+          scopeId,
+        );
+        if (current === undefined || current.status !== "active") continue;
+        nodes.push({
+          spatialScopeRef: current.spatialScopeRef,
+          ...(current.parentScopeRef === undefined
+            ? {}
+            : { parentSpatialScopeRef: current.parentScopeRef }),
+          name: current.name,
+          ...(current.worksiteLocation === ""
+            ? {}
+            : { worksiteLocation: current.worksiteLocation }),
+        });
+        if (seenScopeIds.size >= SPATIAL_SCOPE_NODE_MAX_V1) break;
+      }
+      const last = rows.at(-1);
+      if (rows.length < REVISION_READ_PAGE_SIZE_V1 || last === undefined) break;
+      after = {
+        recordedAt: last.systemTime.recordedAt,
+        entityId: last.spatialScopeRef.reference.entityId,
+        versionId: last.spatialScopeRef.reference.versionId,
+      };
+    }
+    return nodes;
   }
 
   /**
@@ -694,7 +770,7 @@ export class PostgresEngineeringWorkspaceAdapter implements EngineeringWorkspace
     const after = cursorFor(request)?.revision;
     const visibility = await this.#access.workspaceVisibility(
       decision.context,
-      "engineering-data.context-read",
+      "engineering-data.source-catalog",
     );
     const items = await this.#contextSource.listSpatialRevisions({
       projectId: request.projectId,

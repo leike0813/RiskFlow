@@ -3,6 +3,7 @@
  * 措施库正文、C19 basis 成员与部署策略由夹具按精确引用提供；上游事实一律经正式 adapter 持久化。
  */
 import type { Kysely } from "kysely";
+import type { EvaluationUnitRefV1 } from "@riskflow/contracts/common";
 
 import { ArtifactPutCommandV1Schema, type ArtifactStoreV1 } from "@riskflow/core/artifacts";
 import {
@@ -48,7 +49,6 @@ import {
   ModuleErrorV1Schema,
   RecommendationCommandV1Schema,
   RecommendationResultV1Schema,
-  ReviewDecisionCommandV1Schema,
   StartAgentTaskCommandV1Schema,
   type AuthorizationContextV2,
   type KnowledgeQueryResultRefV1,
@@ -66,12 +66,14 @@ import {
   governedReleaseResolutionInvocationId,
   PostgresKnowledgeGovernanceAdapter,
 } from "../../src/knowledge-governance/index.js";
-import { PostgresReviewAuditAdapter } from "../../src/review-audit/index.js";
+import {
+  PostgresApprovalAdapter,
+  PostgresReviewAuditAdapter,
+} from "../../src/review-audit/index.js";
 import {
   createPostgresRecommendationAdapter,
   PostgresRecommendationContextReader,
   type PostgresRecommendationAdapter,
-  type RecommendationReviewAuthorizationProviderV1,
 } from "../../src/recommendation/index.js";
 import type { WarningResponseRouteDecisionReaderV1 } from "../../src/warning/index.js";
 import type { PostgresDatabase } from "../../src/postgres/types.js";
@@ -155,6 +157,7 @@ export interface RecommendationPostgresFixtureV1 {
   readonly generationPolicyRef: { readonly entityId: string; readonly versionId: string };
   readonly validationPolicyRef: { readonly entityId: string; readonly versionId: string };
   readonly siteContextRef: { readonly entityId: string; readonly versionId: string };
+  readonly evaluationUnitRef: EvaluationUnitRefV1;
   /** 冻结并打开预警：每次评估产生一批预警，同一风险输入聚合到同一任务版本。 */
   openWarnings(input: {
     readonly commandPrefix: string;
@@ -178,7 +181,6 @@ export interface RecommendationPostgresFixtureV1 {
   setMeasureAvailability(value: "available" | "missing" | "primary-only"): void;
   setValidationOverrides(value: RecommendationValidationOverridesV1 | null): void;
   setSiteContextOverrides(value: RecommendationSiteContextOverridesV1 | null): void;
-  setReviewEnabled(value: boolean): void;
   measureCandidates(input: {
     readonly queryId: string;
     readonly warningResponseTaskRef: WarningResponseTaskRefV1;
@@ -216,11 +218,18 @@ export interface RecommendationPostgresFixtureV1 {
   createCandidate(input: {
     readonly commandId: string;
     readonly spatialScope?: "root" | "restricted";
+    readonly unit?: EvaluationUnitRefV1;
     readonly warningResponseTaskRef: WarningResponseTaskRefV1;
     readonly measureCandidateQueryResultRef: KnowledgeQueryResultRefV1;
     readonly agentTaskResultRef: AgentTaskResultRefV1;
     readonly responseGenerationPolicyRef?:
       { readonly entityId: string; readonly versionId: string } | undefined;
+  }): Promise<RecommendationResultV1>;
+  submitRecommendation(input: {
+    readonly commandId: string;
+    readonly recommendationCandidateRef: RecommendationCandidateRefV1;
+    readonly reason: string;
+    readonly unit: EvaluationUnitRefV1;
   }): Promise<RecommendationResultV1>;
   validateAndRecord(input: {
     readonly commandId: string;
@@ -357,6 +366,13 @@ export const startRecommendationFixture = async (
   const rootSpatialScopeRef = {
     kind: "spatial-scope" as const,
     reference: { entityId: rootRow.scope_id, versionId: rootRow.current_revision_id },
+  };
+  const evaluationUnitRef: EvaluationUnitRefV1 = {
+    businessSpatialScopeRef: rootSpatialScopeRef,
+    engineeringProcessRef: {
+      kind: "engineering-process",
+      reference: { entityId: "c27-engineering-process-fixture", versionId: "1" },
+    },
   };
   const restrictedSpatialScopeRef = {
     kind: "spatial-scope" as const,
@@ -714,17 +730,11 @@ export const startRecommendationFixture = async (
     access,
     now: () => new Date(C27_FIXTURE_TIME),
   });
-  let reviewEnabled = true;
-  const reviewAuthorization: RecommendationReviewAuthorizationProviderV1 = {
-    authorize: async (input) =>
-      reviewEnabled
-        ? authorizeFor({
-            branch: "review-audit.request-review",
-            invocationId: input.invocationId,
-            requestedAt: input.requestedAt,
-          })
-        : Promise.reject(new Error("c27-review-disabled")),
-  };
+  const approval = new PostgresApprovalAdapter({
+    db,
+    transactionUnit,
+    now: () => new Date(C27_FIXTURE_TIME),
+  });
 
   // C18 治理链：夹具用 C27 自己的真实会话把处置用途的九类配置经 C16 提交 → C07 人工批准 →
   // C16 发布，再由 C18 按 purpose=response 解析已发布成员，不使用内存投影或兜底。
@@ -766,7 +776,7 @@ export const startRecommendationFixture = async (
   });
   for (const member of configurationMembers) {
     const govern = async (
-      kind: "submit-revision" | "request-review" | "publish-approved-release",
+      kind: "submit-revision" | "publish-approved-release",
       payload: unknown,
     ) => {
       const commandId = `c27-govern:${member.definitionType}:${kind}`;
@@ -795,38 +805,10 @@ export const startRecommendationFixture = async (
       evidenceReferences: [c25Evidence(`c27-${member.definitionType}`)],
     });
     if (revision.kind !== "revision") throw new Error("C27 configuration revision missing");
-    const review = await govern("request-review", {
-      revisionRef: revision.knowledgeRevisionRef,
-      reviewPolicyRef: c25Version("review-policy"),
-    });
-    if (review.kind !== "review-task") throw new Error("C27 configuration review missing");
-    const commandId = `c27-govern:${member.definitionType}:decide`;
-    const decision = await reviewAudit.decideReview(
-      ReviewDecisionCommandV1Schema.parse({
-        kind: "decide-review",
-        commandId,
-        idempotencyKey: commandId,
-        projectId,
-        actorId: managerId,
-        issuedAt: C27_FIXTURE_TIME,
-        authorization: await authorizeFor({
-          branch: "review-audit.decide-review",
-          invocationId: commandId,
-        }),
-        payload: {
-          reviewTaskRef: review.reviewTaskRef,
-          targetRef: review.reviewTaskRef.targetRef,
-          decision: { reviewType: "knowledge-revision", kind: "approve-publication" },
-          reasonCode: "synthetic-client-reviewed",
-        },
-      }),
-    );
-    if (decision.kind !== "succeeded")
-      throw new Error(`C27 configuration approval: ${JSON.stringify(decision)}`);
     const published = await govern("publish-approved-release", {
       revisionRef: revision.knowledgeRevisionRef,
-      reviewDecisionRef: decision.result.reviewDecisionRef,
       effectiveFrom: C27_FIXTURE_TIME,
+      reason: "synthetic-fixture-publication-confirmation",
     });
     if (published.kind !== "release") throw new Error("C27 configuration release missing");
     member.releaseRef = published.knowledgeReleaseRef;
@@ -947,12 +929,11 @@ export const startRecommendationFixture = async (
     db,
     transactionUnit,
     access,
+    approval,
     artifactStore,
     reader: contextReader,
     policies,
     agentTasks,
-    reviewAudit,
-    reviewAuthorization,
     taskAuthorization: {
       authorize: async (input) =>
         authorizeFor({
@@ -1075,6 +1056,7 @@ export const startRecommendationFixture = async (
     generationPolicyRef: c25Version("response-generation-policy"),
     validationPolicyRef: c25Version("response-validation-policy"),
     siteContextRef: c25Version("site-context-c27"),
+    evaluationUnitRef,
     async openWarnings(input) {
       let taskRef: WarningResponseTaskRefV1 | undefined;
       const warningRefs = new Set<string>();
@@ -1157,9 +1139,6 @@ export const startRecommendationFixture = async (
     },
     setSiteContextOverrides(value) {
       siteOverrides = value;
-    },
-    setReviewEnabled(value) {
-      reviewEnabled = value;
     },
     async measureCandidates(input) {
       const authorization = await authorizeFor({
@@ -1355,6 +1334,7 @@ export const startRecommendationFixture = async (
         projectId,
         actorId: managerId,
         issuedAt: C27_FIXTURE_TIME,
+        ...(input.unit === undefined ? {} : { unit: input.unit }),
         authorization: await authorizeFor({
           branch: "warning-response.create-candidate",
           invocationId: input.commandId,
@@ -1369,6 +1349,27 @@ export const startRecommendationFixture = async (
         },
       }) as Extract<RecommendationCommandV1, { kind: "create-candidate" }>;
       return RecommendationResultV1Schema.parse(await adapter.createCandidate(command));
+    },
+    async submitRecommendation(input) {
+      const command = RecommendationCommandV1Schema.parse({
+        kind: "submit-recommendation",
+        commandId: input.commandId,
+        idempotencyKey: input.commandId,
+        projectId,
+        actorId: managerId,
+        issuedAt: C27_FIXTURE_TIME,
+        unit: input.unit,
+        authorization: await authorizeFor({
+          branch: "warning-response.submit-recommendation",
+          invocationId: input.commandId,
+          requestedAt: C27_FIXTURE_TIME,
+        }),
+        payload: {
+          recommendationCandidateRef: input.recommendationCandidateRef,
+          reason: input.reason,
+        },
+      });
+      return RecommendationResultV1Schema.parse(await adapter.submitRecommendation(command));
     },
     async validateAndRecord(input) {
       const command = RecommendationCommandV1Schema.parse({

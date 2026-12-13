@@ -5,7 +5,8 @@ import { sha256CanonicalJson } from "@riskflow/core/persistence";
 import { AccessServiceError } from "@riskflow/core/access";
 import { DomainEventV1Schema } from "@riskflow/contracts/events";
 import {
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
+  AssessmentStartCommandV1Schema,
   ActualAssessmentProofResultV1Schema,
   AgentTaskRefV1Schema,
   RiskDashboardAssessmentsSourceResultV1Schema,
@@ -608,6 +609,78 @@ describe("C25 PostgreSQL risk assessment engine", () => {
       monitoringSnapshotRefs: fixture.monitoringSnapshotRefs,
       ...(sourceFieldFacts === undefined ? {} : { sourceFieldFacts }),
     });
+
+  it.each([
+    ["initial", "assess"],
+    ["reassessment", "reassess"],
+    ["historical-backfill", "historical-backfill"],
+  ] as const)(
+    "从 %s 按部署策略启动运行，原样传入业务单元并复用启动身份",
+    async (kind, entryMode) => {
+      const previousAssessmentRecordRef = {
+        kind: "risk-assessment-record",
+        reference: { entityId: "previous", versionId: "1" },
+      };
+      const previous = kind === "reassessment" ? { previousAssessmentRecordRef } : {};
+      const unit = {
+        businessSpatialScopeRef: fixture.businessSpatialScopeRef,
+        engineeringProcessRef: {
+          kind: "engineering-process",
+          reference: { entityId: "process", versionId: "1" },
+        },
+      } as const;
+      const preparation = await fixture.freezePreparation({
+        suffix: "start-" + kind,
+        unit,
+        entryMode,
+        triggerReasonCode: kind,
+        withCausalRun: false,
+        monitoringSnapshotRefs: fixture.monitoringSnapshotRefs,
+        ...previous,
+      });
+      const command = AssessmentStartCommandV1Schema.parse({
+        ...(await fixture.prepareCommand({ kind, commandId: "start-" + kind, preparation })),
+        unit,
+        payload: {
+          preparationSnapshotRef: preparation,
+          changedInputRefs: [preparation],
+          reason: "applicability-metadata",
+          ...previous,
+          ...(kind === "historical-backfill"
+            ? {
+                assessmentBasisReleaseSetRef: fixture.basisRef,
+                effectiveAt: "2029-12-01T00:00:00.000Z",
+              }
+            : {}),
+        },
+      });
+      const wrongUnit = {
+        ...unit,
+        engineeringProcessRef: {
+          ...unit.engineeringProcessRef,
+          reference: { entityId: "foreign", versionId: "1" },
+        },
+      };
+      expect(await fixture.engine.start({ ...command, unit: wrongUnit })).toMatchObject({
+        kind: "failed",
+        error: { code: "STALE_VERSION" },
+      });
+      const first = await fixture.engine.start(command);
+      expect(first).toMatchObject({ kind: "succeeded" });
+      expect(await fixture.engine.start(command)).toEqual(first);
+      const latest = fixture.starts.at(-1);
+      expect(latest).toMatchObject({
+        unit,
+        payload: {
+          entryMode,
+          graphVersion: { entityId: "c25-risk-flow" },
+          retryPolicyRef: { entityId: "c25-retry" },
+          ...previous,
+        },
+      });
+      expect(latest?.idempotencyKey).toEqual(fixture.starts.at(-2)?.idempotencyKey);
+    },
+  );
 
   it("当前身份检查不携资料授权增量时仍按准备和实际输入权限评估", async () => {
     const preparation = await freshPreparation("current-evaluate-scope");
@@ -2324,7 +2397,7 @@ describe("C25 PostgreSQL risk assessment engine", () => {
       authorizeDownstream: async (input) => ({
         ...base,
         projectId: input.projectId,
-        grantedActions: [...MODULE_BRANCH_ACTION_V1[input.branch]],
+        grantedActions: [...requiredActionsForBranchV1(input.branch)],
       }),
       entryContext: {
         readAuthorizedSourceVersions: async () => ({
@@ -2440,8 +2513,7 @@ describe("C25 PostgreSQL risk assessment engine", () => {
     expect(firstPage.result.externalEventItems).toHaveLength(1);
     expect(firstPage.result.applicabilityNextCursor).toBeDefined();
     expect(firstPage.result.externalEventNextCursor).toBeDefined();
-    // 运行策略未注入：只给 unavailable，不伪造可用部署配置。
-    expect(firstPage.result.runPolicy).toMatchObject({ kind: "unavailable" });
+    expect(firstPage.result.runPolicy).toMatchObject({ kind: "available" });
     const firstApplicabilityRef = JSON.stringify(
       firstPage.result.applicabilityItems[0]!.snapshotRef,
     );
@@ -4356,17 +4428,6 @@ describe("C25 Agent 判断评分接入", () => {
       ],
       scoringPolicy: () => ({ budgetPolicy: scoringBudgetPolicy }),
       scoringTasks: { getTask: async () => currentTask },
-      scoringReview: {
-        readAssessmentScoringDecision: async () => ({
-          status: "decided",
-          decision: { reviewType: "assessment-scoring", kind: "approve-candidate" },
-          reviewDecisionRef: {
-            kind: "review-decision",
-            reference: { entityId: "scoring-review-proof", versionId: "1" },
-          },
-          actorId: fixture.managerId,
-        }),
-      },
       readAssessmentEvidenceSlice: async (input) => ({
         kind: "succeeded",
         items: input.evidenceReferences.map((evidenceReference) => ({
@@ -4522,6 +4583,25 @@ describe("C25 Agent 判断评分接入", () => {
         changedAt: "2030-01-01T00:00:00.000Z",
       }),
     };
+  };
+
+  const approveScoring = async (id: string) => {
+    const result = currentTask?.state.resultRef;
+    if (result?.status !== "completed" || !("incrementRef" in result))
+      throw new Error("评分候选缺失");
+    const submitted = await fixture.engine.scoring(
+      await fixture.scoringCommand(id + "-submit", "submit-scoring", {
+        scoringCandidateRef: result.incrementRef,
+      }),
+    );
+    if (submitted.kind !== "succeeded" || submitted.result.kind !== "submitted") return submitted;
+    return fixture.engine.scoring(
+      await fixture.scoringCommand(id, "accept-scoring", {
+        approvalSubmissionRef: submitted.result.approvalSubmissionRef,
+        targetRef: result.incrementRef,
+        decision: { reviewType: "assessment-scoring", kind: "approve-candidate" },
+      }),
+    );
   };
 
   const scoringContextArtifact = async (inputSnapshotRef: unknown) =>
@@ -4725,14 +4805,11 @@ describe("C25 Agent 判断评分接入", () => {
       authorization: await fixture.readAuthorization("scoring-task-authorization"),
     });
     try {
-      const accepted = await fixture.engine.scoring(
-        (await fixture.acceptScoringCommand({
-          commandId: "c25-scoring-accept",
-          contextRef,
-          agentTaskRef,
-        })) as never,
-      );
-      expect(accepted).toMatchObject({ kind: "succeeded", result: { kind: "accepted" } });
+      const accepted = await approveScoring("c25-scoring-accept");
+      expect(accepted, JSON.stringify(accepted)).toMatchObject({
+        kind: "succeeded",
+        result: { kind: "decided" },
+      });
     } finally {
       currentTask = undefined;
     }
@@ -4768,24 +4845,7 @@ describe("C25 Agent 判断评分接入", () => {
       authorization: await fixture.readAuthorization("scoring-incomplete-coverage-authorization"),
     });
     try {
-      const command = await fixture.acceptScoringCommand({
-        commandId: "c25-scoring-coverage-approved",
-        contextRef,
-        agentTaskRef,
-      });
-      const accepted = await fixture.engine.scoring({
-        ...command,
-        payload: {
-          ...command.payload,
-          reviewTaskRef: {
-            kind: "review-task",
-            reference: { entityId: "coverage-review", versionId: "1" },
-            reviewType: "assessment-scoring",
-            targetRef: candidateRef,
-            waitingRunRef: currentTask.envelope.parentRunRef,
-          },
-        },
-      } as never);
+      const accepted = await approveScoring("c25-scoring-coverage-approved");
       expect(accepted).toMatchObject({
         kind: "failed",
         error: {
@@ -4837,13 +4897,7 @@ describe("C25 Agent 判断评分接入", () => {
       refs: mismatchedRefs,
     });
     try {
-      const accepted = await fixture.engine.scoring(
-        (await fixture.acceptScoringCommand({
-          commandId: "c25-scoring-accept-mismatched",
-          contextRef,
-          agentTaskRef,
-        })) as never,
-      );
+      const accepted = await approveScoring("c25-scoring-accept-mismatched");
       expect(accepted).toMatchObject({ kind: "failed", error: { code: "STALE_VERSION" } });
     } finally {
       currentTask = undefined;
@@ -4898,7 +4952,6 @@ describe("C25 Agent 判断评分接入", () => {
     expect(context.evidence.length).toBeGreaterThan(0);
 
     const taskId = "scoring-task-e2e";
-    const agentTaskRef = scoringTaskRef(taskId);
     const initialTask = scoringTask({
       taskId,
       contextRef,
@@ -4966,24 +5019,15 @@ describe("C25 Agent 判断评分接入", () => {
       }),
     };
     try {
-      const accepted = await fixture.engine.scoring(
-        (await fixture.acceptScoringCommand({
-          commandId: "c25-scoring-accept-e2e",
-          contextRef,
-          agentTaskRef,
-        })) as never,
-      );
-      expect(accepted).toMatchObject({ kind: "succeeded", result: { kind: "accepted" } });
-      if (accepted.kind !== "succeeded" || accepted.result.kind !== "accepted") {
+      const accepted = await approveScoring("c25-scoring-accept-e2e");
+      expect(accepted, JSON.stringify(accepted)).toMatchObject({
+        kind: "succeeded",
+        result: { kind: "decided" },
+      });
+      if (accepted.kind !== "succeeded" || accepted.result.kind !== "decided") {
         throw new Error(`accept-scoring failed: ${JSON.stringify(accepted).slice(0, 500)}`);
       }
-      const repeated = await fixture.engine.scoring(
-        (await fixture.acceptScoringCommand({
-          commandId: "c25-scoring-accept-e2e-repeat",
-          contextRef,
-          agentTaskRef,
-        })) as never,
-      );
+      const repeated = await approveScoring("c25-scoring-accept-e2e");
       expect(repeated).toEqual(accepted);
 
       const command = await fixture.evaluateCommand({
@@ -5025,6 +5069,9 @@ describe("C25 Agent 判断评分接入", () => {
           indicators: expect.arrayContaining([
             expect.objectContaining({
               indicatorId: "indicator-possibility-1",
+              judgment: expect.objectContaining({
+                approvalDecisionRef: accepted.result.approvalDecisionRef,
+              }),
               originalScoringCandidate: expect.objectContaining({ status: "scored", baseScore: 5 }),
             }),
           ]),

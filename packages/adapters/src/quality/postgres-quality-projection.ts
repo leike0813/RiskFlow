@@ -2,7 +2,7 @@ import type { ColumnType, Kysely, Selectable } from "kysely";
 import { sql } from "kysely";
 
 import {
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   ModuleErrorV1Schema,
   ProjectionQueryV1Schema,
   ProjectionQuerySuccessV1Schema,
@@ -258,7 +258,8 @@ export class PostgresQualityProjectionAdapter {
     if (
       authorization.projectId !== query.projectId ||
       authorization.actorId !== query.actorId ||
-      authorization.grantedActions.length !== MODULE_BRANCH_ACTION_V1["projection.query"].length ||
+      authorization.grantedActions.length !==
+        requiredActionsForBranchV1("projection.query").length ||
       !grantsBranchActions(authorization.grantedActions, "projection.query") ||
       authorization.spatialScopeRefs.length === 0
     ) {

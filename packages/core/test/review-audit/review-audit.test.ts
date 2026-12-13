@@ -1,25 +1,14 @@
 import { describe, expect, it } from "vitest";
 
+import { ReviewDecisionV1Schema, type ReviewTargetRefV1 } from "@riskflow/contracts/ports";
 import {
-  ReviewDecisionCommandV1Schema,
-  ReviewDecisionV1Schema,
-  ReviewTaskRefV1Schema,
-  ReviewRequestV1Schema,
-  type ReviewRequestV1,
-  type ReviewTargetRefV1,
-} from "@riskflow/contracts/ports";
-import {
-  createPendingReviewTask,
   mapReviewActivityToDisplay,
   ReviewActivityPageV1Schema,
   ReviewActivityProjectionV1Schema,
   ReviewAuditReadQueryV1Schema,
   ReviewAuditReadResultV1Schema,
-  ReviewTaskDetailV1Schema,
   ReviewTaskStateV1Schema,
   reviewActivityDisplayText,
-  supersedeReviewTask,
-  validateReviewDecision,
 } from "../../src/review-audit/index.js";
 
 const timestamp = "2030-01-01T00:00:00.000Z";
@@ -53,175 +42,43 @@ const target = (kind: ReviewTargetRefV1["kind"], entityId: string): ReviewTarget
     reference: { entityId, versionId: "1" },
   }) as ReviewTargetRefV1;
 
-const requestFor = (
-  reviewType: ReviewRequestV1["payload"]["reviewType"],
-  targetRef: ReviewTargetRefV1,
-  suffix = reviewType,
-): ReviewRequestV1 =>
-  ReviewRequestV1Schema.parse({
-    kind: "request-review",
-    commandId: `request-${suffix}`,
-    idempotencyKey: `request-${suffix}`,
-    projectId: "project-1",
-    actorId: "actor-1",
-    issuedAt: timestamp,
-    authorization,
-    payload: {
-      reviewType,
-      targetRef,
+/** 历史复核任务引用：只读解析与活动读仍按登记行形状消费，不再由写侧构造。 */
+const identificationTaskRef = {
+  kind: "review-task" as const,
+  reference: { entityId: "task-id", versionId: "1" },
+  reviewType: "identification-group" as const,
+  targetRef: target("identification-group", "group-1"),
+  waitingRunRef: {
+    kind: "workflow-run" as const,
+    reference: { entityId: "run-id", versionId: "1" },
+  },
+};
+
+describe("review-audit core", () => {
+  it("历史复核任务状态保持严格解析，未知字段失败关闭", () => {
+    const state = {
+      reviewTaskRef: identificationTaskRef,
+      projectId: "project-1",
       validationSnapshotRef: {
         kind: "validation-snapshot",
-        reference: { entityId: `validation-${suffix}`, versionId: "1" },
+        reference: { entityId: "validation-id", versionId: "1" },
       },
       evidenceSnapshotRef: {
         kind: "evidence-snapshot",
-        reference: { entityId: `evidence-${suffix}`, versionId: "1" },
-      },
-      waitingRunRef: {
-        kind: "workflow-run",
-        reference: { entityId: `run-${suffix}`, versionId: "1" },
+        reference: { entityId: "evidence-id", versionId: "1" },
       },
       reviewPolicyRef: { entityId: "review-policy", versionId: "1" },
-    },
-  });
-
-const taskRefFor = (request: ReviewRequestV1, suffix: string) => ({
-  kind: "review-task" as const,
-  reference: { entityId: `task-${suffix}`, versionId: "1" },
-  reviewType: request.payload.reviewType,
-  targetRef: request.payload.targetRef,
-  waitingRunRef: request.payload.waitingRunRef,
-});
-
-it("公共知识确认可不绑定运行，其他复核仍需真实运行", () => {
-  const knowledge = requestFor(
-    "knowledge-revision",
-    target("knowledge-revision", "public-revision"),
-  );
-  const standalone = { ...knowledge, payload: { ...knowledge.payload, waitingRunRef: undefined } };
-  expect(ReviewRequestV1Schema.safeParse(standalone).success).toBe(true);
-  const task = { ...taskRefFor(knowledge, "standalone"), waitingRunRef: undefined };
-  expect(ReviewTaskRefV1Schema.safeParse(task).success).toBe(true);
-  const state = createPendingReviewTask({
-    request: standalone,
-    reviewTaskRef: ReviewTaskRefV1Schema.parse(task),
-    requestedAt: timestamp,
-  });
-  expect(validateReviewDecision(state, decisionFor(knowledge, task))).toEqual({ ok: true });
-  const identification = requestFor(
-    "identification-group",
-    target("identification-group", "group"),
-  );
-  expect(
-    ReviewRequestV1Schema.safeParse({
-      ...identification,
-      payload: { ...identification.payload, waitingRunRef: undefined },
-    }).success,
-  ).toBe(false);
-  expect(
-    ReviewTaskRefV1Schema.safeParse({
-      ...taskRefFor(identification, "missing"),
-      waitingRunRef: undefined,
-    }).success,
-  ).toBe(false);
-});
-
-const decisionFor = (request: ReviewRequestV1, taskRef: ReturnType<typeof taskRefFor>) =>
-  ReviewDecisionCommandV1Schema.parse({
-    kind: "decide-review",
-    commandId: `decide-${request.payload.reviewType}`,
-    idempotencyKey: `decide-${request.payload.reviewType}`,
-    projectId: request.projectId,
-    actorId: request.actorId,
-    issuedAt: timestamp,
-    authorization,
-    payload: {
-      reviewTaskRef: taskRef,
-      targetRef: request.payload.targetRef,
-      decision: {
-        reviewType: request.payload.reviewType,
-        ...(request.payload.reviewType === "identification-group"
-          ? { kind: "approve-unchanged" as const }
-          : request.payload.reviewType === "knowledge-revision" ||
-              request.payload.reviewType === "rule-conflict"
-            ? { kind: "approve-publication" as const }
-            : request.payload.reviewType === "response-candidate"
-              ? { kind: "return-upstream" as const }
-              : { kind: "approve-draft-creation" as const }),
+      status: "pending",
+      requestedBy: "actor-1",
+      requestedAuthorizationContextRef: {
+        kind: "authorization-context",
+        reference: { entityId: "authorization-1", versionId: "1" },
       },
-      reasonCode: "reviewed",
-    },
-  });
-
-describe("review-audit core", () => {
-  const cases = [
-    ["identification-group", target("identification-group", "group-1")],
-    ["knowledge-revision", target("knowledge-revision", "knowledge-1")],
-    ["rule-conflict", target("rule-conflict", "conflict-1")],
-    ["response-candidate", target("response-candidate", "candidate-1")],
-    ["calibration-suggestion", target("calibration-suggestion", "calibration-1")],
-  ] as const;
-
-  it("schema and reference state stays strict", () => {
-    const request = requestFor(cases[0][0], cases[0][1]);
-    expect(ReviewRequestV1Schema.safeParse(request).success).toBe(true);
-    expect(ReviewRequestV1Schema.safeParse({ ...request, unexpected: true }).success).toBe(false);
-    const task = createPendingReviewTask({
-      request,
-      reviewTaskRef: taskRefFor(request, "identification"),
       requestedAt: timestamp,
-      recordedAt: timestamp,
-    });
-    expect(ReviewTaskStateV1Schema.safeParse(task).success).toBe(true);
-    expect(task.status).toBe("pending");
+    };
+    expect(ReviewTaskStateV1Schema.safeParse(state).success).toBe(true);
     expect(
-      ReviewTaskStateV1Schema.safeParse({ ...task, supersededByActor: "actor-2" }).success,
-    ).toBe(false);
-  });
-
-  it("accepts representative decision types", () => {
-    for (const [reviewType, targetRef] of cases) {
-      const request = requestFor(reviewType, targetRef);
-      const taskRef = taskRefFor(request, reviewType);
-      const command = decisionFor(request, taskRef);
-      expect(ReviewDecisionV1Schema.safeParse(command.payload.decision).success).toBe(true);
-      expect(ReviewDecisionCommandV1Schema.safeParse(command).success).toBe(true);
-      const task = createPendingReviewTask({
-        request,
-        reviewTaskRef: taskRef,
-        requestedAt: timestamp,
-      });
-      expect(validateReviewDecision(task, command)).toEqual({ ok: true });
-    }
-  });
-
-  it("rejects stale and mismatched decision state", () => {
-    const request = requestFor(cases[0][0], cases[0][1]);
-    const taskRef = taskRefFor(request, "stale");
-    const task = createPendingReviewTask({
-      request,
-      reviewTaskRef: taskRef,
-      requestedAt: timestamp,
-    });
-    const command = decisionFor(request, taskRef);
-    const superseded = supersedeReviewTask(task, {
-      at: "2030-01-01T00:00:01.000Z",
-      commandId: "request-new-version",
-      actorRef: "actor-1",
-    });
-    expect(superseded.status).toBe("superseded");
-    expect(validateReviewDecision(superseded, command)).toMatchObject({
-      ok: false,
-      resultCode: "STALE_VERSION",
-    });
-    expect(
-      ReviewDecisionCommandV1Schema.safeParse({
-        ...command,
-        payload: {
-          ...command.payload,
-          decision: { reviewType: "knowledge-revision", kind: "reject" },
-        },
-      }).success,
+      ReviewTaskStateV1Schema.safeParse({ ...state, supersededByActor: "actor-2" }).success,
     ).toBe(false);
   });
 
@@ -244,13 +101,7 @@ describe("review-audit core", () => {
   });
 });
 
-describe("C35 统一复核详情与活动读取契约", () => {
-  const identificationRequest = requestFor(
-    "identification-group",
-    target("identification-group", "group-1"),
-    "id",
-  );
-  const identificationTaskRef = taskRefFor(identificationRequest, "id");
+describe("C35 审批提交详情、决定队列与活动读取契约", () => {
   const readAuthorization = {
     ...authorization,
     grantedActions: ["read-audit-and-trace" as const],
@@ -263,68 +114,8 @@ describe("C35 统一复核详情与活动读取契约", () => {
     authorization: readAuthorization,
   };
 
-  it("任务详情只按精确实体与身份版本定位，并剔除请求方授权引用", () => {
-    const task = createPendingReviewTask({
-      request: identificationRequest,
-      reviewTaskRef: identificationTaskRef,
-      requestedAt: timestamp,
-    });
-    const detail = {
-      kind: "task-detail",
-      reviewTaskRef: identificationTaskRef,
-      projectId: task.projectId,
-      reviewType: task.reviewTaskRef.reviewType,
-      status: task.status,
-      targetRef: task.reviewTaskRef.targetRef,
-      validationSnapshotRef: task.validationSnapshotRef,
-      evidenceSnapshotRef: task.evidenceSnapshotRef,
-      reviewPolicyRef: task.reviewPolicyRef,
-      waitingRunRef: task.reviewTaskRef.waitingRunRef,
-      requestedBy: task.requestedBy,
-      requestedAt: task.requestedAt,
-      actions: [],
-    };
-    expect(ReviewTaskDetailV1Schema.safeParse(detail).success).toBe(true);
-    expect(
-      ReviewAuditReadQueryV1Schema.safeParse({
-        ...readQueryBase,
-        kind: "task-detail",
-        payload: {
-          reviewTaskRef: { kind: "review-task", reference: identificationTaskRef.reference },
-        },
-      }).success,
-    ).toBe(true);
-    // 原任务状态里的请求方授权引用不得进入详情：出现即失败关闭。
-    expect(
-      ReviewTaskDetailV1Schema.safeParse({
-        ...detail,
-        requestedAuthorizationContextRef: task.requestedAuthorizationContextRef,
-      }).success,
-    ).toBe(false);
-    // 详情不足以替代精确身份：用错版本定位必须失败。
-    expect(
-      ReviewAuditReadQueryV1Schema.safeParse({
-        ...readQueryBase,
-        kind: "task-detail",
-        payload: {
-          reviewTaskRef: {
-            ...identificationTaskRef,
-            reference: { entityId: "task-id", versionId: "2" },
-          },
-        },
-      }).success,
-    ).toBe(true);
-    expect(
-      ReviewAuditReadQueryV1Schema.safeParse({
-        ...readQueryBase,
-        kind: "task-detail",
-        payload: { reviewTaskRef: "task-id" },
-      }).success,
-    ).toBe(false);
-  });
-
-  it("五类决定沿原联合原样通过，详情不归并决定种类", () => {
-    // 五类复核任务各自只有一条原联合允许的通过路径，详情不得把它们统称为"原样通过"。
+  it("五类决定沿原联合原样通过，不得跨复核类型归并", () => {
+    // 五类复核任务各自只有一条原联合允许的通过路径，不得把它们统称为"原样通过"。
     const ownDecisionByReviewType = {
       "identification-group": "approve-unchanged",
       "knowledge-revision": "approve-publication",

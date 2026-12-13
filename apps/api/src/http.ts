@@ -13,6 +13,7 @@ import {
   MaterialError,
   type MaterialCatalogReaderV1,
   type ProjectMaterialAdoptionServiceV1,
+  type ProjectMaterialMaintenancePortV1,
   type MaterialLibraryCommandServiceV1,
   type MaterialDocumentReadPortV1,
 } from "@riskflow/core/materials";
@@ -21,6 +22,7 @@ import {
   MaterialCatalogPageV1Schema,
   MaterialCommandV1Schema,
   ProjectMaterialAdoptionCommandV1Schema,
+  ProjectMaterialMaintenanceCommandV1Schema,
   ProjectMaterialAdoptionQueryV1Schema,
   ProjectMaterialAdoptionResultV1Schema,
 } from "@riskflow/contracts/materials";
@@ -82,18 +84,14 @@ import type { SourceProcessingPortV1 } from "@riskflow/core/engineering-data/con
 import {
   ApplicableRuleSetAssemblyCommandV1Schema,
   ApplicableRuleSetAssemblyResultV1Schema,
-  AssessmentEvaluationCommandV1Schema,
-  AssessmentEvaluationResultV1Schema,
   AssessmentScoringCommandV1Schema,
   AssessmentScoringResultV1Schema,
   type AssessmentScoringCommandV1,
-  AssessmentPreparationCommandV1Schema,
-  AssessmentPreparationResultV1Schema,
+  AssessmentStartCommandV1Schema,
+  StartWorkflowRunResultV1Schema,
   AuthorizationContextRefV1Schema,
   CancelAgentTaskCommandV1Schema,
   CancelAgentTaskResultV1Schema,
-  CancelWorkflowRunCommandV1Schema,
-  CancelWorkflowRunResultV1Schema,
   ConfirmAgentCommandV1Schema,
   ConfirmAgentCommandResultV1Schema,
   ContractReferenceV1Schema,
@@ -104,72 +102,66 @@ import {
   EngineeringDataCommandV1Schema,
   EngineeringDataQueryV1Schema,
   EngineeringDataReadResultV1Schema,
-  SourceOriginalQueryV1Schema,
-  SourceOriginalReadResultV1Schema,
   type SourceOriginalReadPortV1,
-  type SourceOriginalQueryV1,
   EngineeringFreezeCommandV1Schema,
   EngineeringFreezeResultV1Schema,
-  IdentificationAnalysisCommandV1Schema,
-  IdentificationAnalysisResultV1Schema,
+  UnitPreflightCommandV1Schema,
+  UnitPreflightResultV1Schema,
+  StartUnitCommandV1Schema,
+  UnitMaintenanceCommandV1Schema,
+  UnitMaintenanceResultV1Schema,
+  type UnitPreflightCommandV1,
+  type UnitPreflightResultV1,
+  type StartUnitCommandV1,
+  type UnitMaintenanceCommandV1,
+  type UnitMaintenanceResultV1,
+  IdentificationSupplementCommandV1Schema,
+  IdentificationSupplementResultV1Schema,
+  type IdentificationSupplementCommandV1,
+  type IdentificationSupplementResultV1,
   IdentificationFinalizationCommandV1Schema,
   IdentificationFinalizationResultV1Schema,
-  IdentificationPlanCommandV1Schema,
-  IdentificationPlanResultV1Schema,
+  SystemKnowledgeGovernanceCommandV1Schema,
+  type SystemKnowledgeGovernanceCommandV1,
   KnowledgeGovernanceCommandV1Schema,
   KnowledgeGovernanceReadQueryV1Schema,
   KnowledgeGovernanceReadResultV1Schema,
   KnowledgeGovernanceResultV1Schema,
   KnowledgeResolutionCommandV1Schema,
   KnowledgeResolutionResultV1Schema,
-  KnowledgeRetrievalQueryV1Schema,
   KnowledgeRetrievalReadQueryV1Schema,
   KnowledgeRetrievalReadResultV1Schema,
-  KnowledgeRetrievalResultV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  EvaluationUnitRefV1Schema,
   ModuleErrorV1Schema,
-  OpenWarningCommandV1Schema,
-  OpenWarningResultV1Schema,
+  isUnitScopedCommandBranchV1,
+  requiredActionsForBranchV1,
   ProjectionExportRequestV1Schema,
   ProjectionExportResultV1Schema,
   ProjectionQueryResultV1Schema,
   ProjectionQueryV1Schema,
   ProjectionResultReadQueryResultV1Schema,
   ProjectionResultReadQueryV1Schema,
-  ProjectionSubscriptionResultV1Schema,
   RecommendationCommandV1Schema,
   RecommendationResultV1Schema,
-  ResumeAgentTaskCommandV1Schema,
+  PublicResumeAgentTaskCommandV1Schema,
   ResumeAgentTaskResultV1Schema,
-  ResumeWorkflowRunCommandV1Schema,
-  ResumeWorkflowRunResultV1Schema,
-  ReviewDecisionCommandV1Schema,
-  ReviewDecisionResultV1Schema,
-  ReviewQueueReadQueryV1Schema,
-  ReviewQueueReadResultV1Schema,
-  ReviewRequestResultV1Schema,
-  ReviewRequestV1Schema,
   RiskAssessmentReadQueryV1Schema,
   RiskAssessmentReadResultV1Schema,
   RiskDashboardReadQueryV1Schema,
   RiskDashboardReadResultV1Schema,
-  ReviewTodoReadQueryV1Schema,
-  ReviewTodoReadResultV1Schema,
   SearchReadQueryV1Schema,
   SearchReadResultV1Schema,
   RiskIdentificationReadQueryV1Schema,
   RiskIdentificationReadResultV1Schema,
+  CalibrationApprovalCommandResultV1Schema,
   CalibrationGovernanceCommandV1Schema,
   CalibrationGovernanceDraftResultV1Schema,
   CalibrationReviewOutcomeResultV1Schema,
   WarningResponseReadQueryV1Schema,
   WarningResponseReadResultV1Schema,
-  RunSubscriptionRequestV1Schema,
   SpatialScopeRefV1Schema,
   StartAgentTaskCommandV1Schema,
   StartAgentTaskResultV1Schema,
-  StartWorkflowRunCommandV1Schema,
-  StartWorkflowRunResultV1Schema,
   TraceQueryV1Schema,
   TraceResultV1Schema,
   WarningResponseRecordCommandV1Schema,
@@ -178,10 +170,8 @@ import {
   type AgentTaskPortV1,
   type ApplicableRuleSetAssemblyCommandV1,
   type ApplicableRuleSetAssemblyPortV1,
-  type AssessmentEvaluationCommandV1,
-  type AssessmentPreparationCommandV1,
+  type AssessmentStartCommandV1,
   type CancelAgentTaskCommandV1,
-  type CancelWorkflowRunCommandV1,
   type ConfirmAgentCommandV1,
   type EngineeringDataCatalogPortV1,
   type EngineeringDataCatalogQueryV1,
@@ -191,19 +181,15 @@ import {
   type EngineeringFreezeCommandV1,
   type HumanDecisionFeedbackCommandV1,
   type HumanDecisionFeedbackPortV1,
-  type IdentificationAnalysisCommandV1,
   type IdentificationFinalizationCommandV1,
-  type IdentificationPlanCommandV1,
   type KnowledgeGovernanceCommandV1,
   type KnowledgeGovernanceReadPortV1,
   type KnowledgeGovernanceReadQueryV1,
   type KnowledgeModelingPortV1,
   type KnowledgeResolutionCommandV1,
-  type KnowledgeRetrievalQueryV1,
   type KnowledgeRetrievalReadPortV1,
   type KnowledgeRetrievalReadQueryV1,
   type ModuleBranchV1,
-  type OpenWarningCommandV1,
   type ProjectionExportRequestV1,
   type ProjectionPortV1,
   type ProjectionQueryResultV1,
@@ -213,17 +199,10 @@ import {
   type RecommendationCommandV1,
   type RiskDashboardReadPortV1,
   type RiskDashboardReadQueryV1,
-  type ReviewTodoReadPortV1,
-  type ReviewTodoReadQueryV1,
   type SearchReadPortV1,
   type SearchReadQueryV1,
   type ResumeAgentTaskCommandV1,
-  type ResumeWorkflowRunCommandV1,
   type ReviewAuditPortV1,
-  type ReviewDecisionCommandV1,
-  type ReviewQueueReadPortV1,
-  type ReviewQueueReadQueryV1,
-  type ReviewRequestV1,
   type RiskAssessmentPortV1,
   type RiskAssessmentReadPortV1,
   type RiskAssessmentReadQueryV1,
@@ -241,13 +220,11 @@ import {
   type SourceAccessGrantRefV1,
   type SourceVersionRefV1,
   type StartAgentTaskCommandV1,
-  type StartWorkflowRunCommandV1,
   type TraceQueryV1,
   ProjectAccessPresentationV2Schema,
   MemberProjectPageV1Schema,
   type WarningResponsePortV1,
   type WarningResponseRecordCommandV1,
-  type WorkflowPortV1,
 } from "@riskflow/contracts/ports";
 import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import {
@@ -386,6 +363,7 @@ const httpEnvelopeBase = {
   schemaVersion: z.literal(HTTP_SCHEMA_VERSION_V1),
   requestedSpatialScopeRefs: RequestedSpatialScopeRefSetV1Schema,
   requestedSourceVersionRefs: SourceVersionRefSetV1Schema,
+  unit: EvaluationUnitRefV1Schema.optional(),
 };
 
 export const HttpCommandRequestV1Schema = z.strictObject({
@@ -527,9 +505,14 @@ const payloadSchemaFor = (schema: ZodType, kind: string): ZodType => {
   return payload as ZodType;
 };
 
-const commandTransportSchemaFor = (schema: ZodType, kind: string): ZodType =>
+/**
+ * 命令传输信封：按单元落位的分支在此强制 `unit`，缺失以契约失败拒绝；
+ * 「哪些命令按单元落位」只由契约层的 `isUnitScopedCommandBranchV1` 判定。
+ */
+const commandTransportSchemaFor = (schema: ZodType, kind: string, requiresUnit: boolean): ZodType =>
   z.strictObject({
     ...httpEnvelopeBase,
+    ...(requiresUnit ? { unit: EvaluationUnitRefV1Schema } : {}),
     commandId: IdentifierSchema,
     idempotencyKey: IdentifierSchema,
     issuedAt: IsoDateTimeSchema,
@@ -541,7 +524,22 @@ const queryTransportSchemaFor = (schema: ZodType, kind: string): ZodType =>
     ...httpEnvelopeBase,
     queryId: IdentifierSchema,
     requestedAt: IsoDateTimeSchema,
-    payload: payloadSchemaFor(schema, kind),
+    payload:
+      kind === "monitoring-catalog"
+        ? z.union([
+            payloadSchemaFor(schema, kind),
+            EngineeringDataCatalogQueryV1Schema.options[2].shape.payload.extend({
+              kind: z.literal("series-observations"),
+            }),
+          ])
+        : schema === RiskDashboardReadQueryV1Schema
+          ? z.union([
+              payloadSchemaFor(schema, kind),
+              RiskDashboardReadQueryV1Schema.options[1].shape.payload.safeExtend({
+                kind: z.literal("todo"),
+              }),
+            ])
+          : payloadSchemaFor(schema, kind),
   });
 
 /** 多 kind 领域的查询信封：payload 就是该领域自己的联合，`kind` 由请求体携带。 */
@@ -576,6 +574,7 @@ export type QualityProjectionCandidateSelectionV1 =
 
 export interface ApiPortsV1 {
   readonly materialCatalog?: Pick<MaterialCatalogReaderV1, "read">;
+  readonly projectMaterialMaintenance?: ProjectMaterialMaintenancePortV1;
   readonly materialCommands?: Pick<MaterialLibraryCommandServiceV1, "execute">;
   readonly materialAdoptions?: Pick<ProjectMaterialAdoptionServiceV1, "execute">;
   readonly materialAdoptionRead?: Pick<ProjectMaterialAdoptionServiceV1, "read">;
@@ -596,6 +595,18 @@ export interface ApiPortsV1 {
   readonly knowledgeModeling?: KnowledgeModelingPortV1;
   /** C19 组装窄端口：独立注入位，未注入时对应命令分支不激活。 */
   readonly applicableRuleSetAssembly?: ApplicableRuleSetAssemblyPortV1;
+  readonly unitPreflight?: (command: UnitPreflightCommandV1) => Promise<UnitPreflightResultV1>;
+  readonly startUnit?: (
+    command: StartUnitCommandV1,
+  ) => Promise<z.infer<typeof StartWorkflowRunResultV1Schema>>;
+  readonly unitMaintenance?: (
+    command: UnitMaintenanceCommandV1,
+  ) => Promise<UnitMaintenanceResultV1>;
+  readonly identificationSupplement?: {
+    supplement(
+      command: IdentificationSupplementCommandV1,
+    ): Promise<IdentificationSupplementResultV1>;
+  };
   readonly riskIdentification?: RiskIdentificationPortV1;
   readonly riskAssessment?: RiskAssessmentPortV1;
   readonly warningResponse?: WarningResponsePortV1;
@@ -603,7 +614,6 @@ export interface ApiPortsV1 {
   readonly humanDecisionFeedback?: HumanDecisionFeedbackPortV1;
   readonly reviewAudit?: ReviewAuditPortV1;
   readonly agentTask?: AgentTaskPortV1;
-  readonly workflow?: WorkflowPortV1;
   readonly projection?: ProjectionPortV1;
   /** SSE 逐事件签发后复验；HTTP 负责当前会话，reader 负责精确运行与事件范围。 */
   readonly runEventSubscription?: {
@@ -620,9 +630,8 @@ export interface ApiPortsV1 {
   readonly knowledgeGovernanceRead?: KnowledgeGovernanceReadPortV1;
   readonly knowledgeRetrievalRead?: KnowledgeRetrievalReadPortV1;
   readonly projectionResultRead?: ProjectionResultReadPortV1;
-  // C33 只读面两条独立注入位；未注入时对应五条查询分支不激活。
+  // C33 只读面独立注入位；未注入时对应查询分支不激活。
   readonly riskIdentificationRead?: RiskIdentificationReadPortV1;
-  readonly reviewQueueRead?: ReviewQueueReadPortV1;
   // C34 只读面两条与校准治理一条独立注入位；未注入时对应四条分支不激活（design D-03、IP-08）。
   readonly riskAssessmentRead?: RiskAssessmentReadPortV1;
   readonly warningResponseRead?: WarningResponseReadPortV1;
@@ -637,16 +646,21 @@ export interface ApiPortsV1 {
    */
   readonly riskDashboardRead?: RiskDashboardReadPortV1;
   /**
-   * CH-9 搜索与待办读面：两条独立可选注入位，未注入时对应查询分支不激活。
+   * CH-9 搜索读面：独立可选注入位，未注入时对应查询分支不激活。
    * 入口能力与来源读权分别判定，组合层不因缺来源而伪造空结果。
    */
   readonly searchRead?: SearchReadPortV1;
-  readonly reviewTodoRead?: ReviewTodoReadPortV1;
   /**
    * C35 独立系统管理面注入位：HTTP 只从唯一 Cookie 取会话 token 并转交，
    * 不构造管理授权上下文，管理身份证明全部在所属适配器内完成（design D-10）。
    */
   readonly systemAdministration?: SystemAdministrationPortV1;
+  readonly systemKnowledgeGovernance?: {
+    governSystem(input: {
+      sessionToken: string;
+      command: SystemKnowledgeGovernanceCommandV1;
+    }): Promise<z.infer<typeof KnowledgeGovernanceResultV1Schema>>;
+  };
   readonly workflowManagement?: WorkflowManagementPortV1;
   /**
    * C35 应用输出接缝：健康与模型版本读取。整体未注入时 `/api/v1/operations/queries`
@@ -728,12 +742,16 @@ const route = (definition: RouteDefinitionV1): HttpRouteEntryV1 =>
     ...definition,
     method: "POST" as const,
     path: `/api/v1/projects/:projectId/${definition.mode === "command" ? "commands" : "queries"}/${definition.branch}`,
-    requiredActions: MODULE_BRANCH_ACTION_V1[definition.branch],
+    requiredActions: requiredActionsForBranchV1(definition.branch),
     activationPortKeys: [definition.portKey, ...definition.activationPortKeys],
     requestSchema:
       definition.transportPayloadSchema === undefined
         ? definition.mode === "command"
-          ? commandTransportSchemaFor(definition.moduleRequestSchema, definition.domainKind)
+          ? commandTransportSchemaFor(
+              definition.moduleRequestSchema,
+              definition.domainKind,
+              isUnitScopedCommandBranchV1(definition.branch),
+            )
           : queryTransportSchemaFor(definition.moduleRequestSchema, definition.domainKind)
         : queryTransportSchemaForPayload(
             definition.moduleRequestSchema,
@@ -852,32 +870,17 @@ const invokeKnowledgeGovern: HttpInvokerV1 = (ports, request) =>
 const invokeKnowledgeResolve: HttpInvokerV1 = (ports, request) =>
   ports.knowledgeModeling?.resolve(request as KnowledgeResolutionCommandV1) ??
   missingPort("knowledgeModeling");
-const invokeKnowledgeRetrieve: HttpInvokerV1 = (ports, request) =>
-  ports.knowledgeModeling?.retrieve(request as KnowledgeRetrievalQueryV1) ??
-  missingPort("knowledgeModeling");
 const invokeApplicableRuleSetAssembly: HttpInvokerV1 = (ports, request) =>
   ports.applicableRuleSetAssembly?.assemble(request as ApplicableRuleSetAssemblyCommandV1) ??
   missingPort("applicableRuleSetAssembly");
-const invokeIdentificationPlan: HttpInvokerV1 = (ports, request) =>
-  ports.riskIdentification?.plan(request as IdentificationPlanCommandV1) ??
-  missingPort("riskIdentification");
-const invokeIdentificationAnalyze: HttpInvokerV1 = (ports, request) =>
-  ports.riskIdentification?.analyze(request as IdentificationAnalysisCommandV1) ??
-  missingPort("riskIdentification");
 const invokeIdentificationFinalize: HttpInvokerV1 = (ports, request) =>
   ports.riskIdentification?.finalize(request as IdentificationFinalizationCommandV1) ??
   missingPort("riskIdentification");
-const invokeAssessmentPrepare: HttpInvokerV1 = (ports, request) =>
-  ports.riskAssessment?.prepare(request as AssessmentPreparationCommandV1) ??
-  missingPort("riskAssessment");
-const invokeAssessmentEvaluate: HttpInvokerV1 = (ports, request) =>
-  ports.riskAssessment?.evaluate(request as AssessmentEvaluationCommandV1) ??
-  missingPort("riskAssessment");
+const invokeAssessmentStart: HttpInvokerV1 = (ports, request) =>
+  ports.riskAssessment?.start(request as AssessmentStartCommandV1) ?? missingPort("riskAssessment");
 const invokeAssessmentScoring: HttpInvokerV1 = (ports, request) =>
   ports.riskAssessment?.scoring?.(request as AssessmentScoringCommandV1) ??
   missingPort("riskAssessment.scoring");
-const invokeWarningOpen: HttpInvokerV1 = (ports, request) =>
-  ports.warningResponse?.open(request as OpenWarningCommandV1) ?? missingPort("warningResponse");
 const invokeWarningRecommend: HttpInvokerV1 = (ports, request) =>
   ports.warningResponse?.recommend(request as RecommendationCommandV1) ??
   missingPort("warningResponse");
@@ -888,10 +891,6 @@ const invokeWarningRecord: HttpInvokerV1 = (ports, request) =>
 const invokeHumanDecisionFeedback: HttpInvokerV1 = (ports, request) =>
   ports.humanDecisionFeedback?.record(request as HumanDecisionFeedbackCommandV1) ??
   missingPort("humanDecisionFeedback");
-const invokeReviewRequest: HttpInvokerV1 = (ports, request) =>
-  ports.reviewAudit?.requestReview(request as ReviewRequestV1) ?? missingPort("reviewAudit");
-const invokeReviewDecision: HttpInvokerV1 = (ports, request) =>
-  ports.reviewAudit?.decideReview(request as ReviewDecisionCommandV1) ?? missingPort("reviewAudit");
 const invokeReviewTrace: HttpInvokerV1 = (ports, request) =>
   ports.reviewAudit?.trace(request as TraceQueryV1) ?? missingPort("reviewAudit");
 const invokeAgentStart: HttpInvokerV1 = (ports, request) =>
@@ -902,18 +901,10 @@ const invokeAgentCancel: HttpInvokerV1 = (ports, request) =>
   ports.agentTask?.cancelTask(request as CancelAgentTaskCommandV1) ?? missingPort("agentTask");
 const invokeAgentConfirm: HttpInvokerV1 = (ports, request) =>
   ports.agentTask?.confirmCommand(request as ConfirmAgentCommandV1) ?? missingPort("agentTask");
-const invokeWorkflowStart: HttpInvokerV1 = (ports, request) =>
-  ports.workflow?.startRun(request as StartWorkflowRunCommandV1) ?? missingPort("workflow");
-const invokeWorkflowResume: HttpInvokerV1 = (ports, request) =>
-  ports.workflow?.resumeRun(request as ResumeWorkflowRunCommandV1) ?? missingPort("workflow");
-const invokeWorkflowCancel: HttpInvokerV1 = (ports, request) =>
-  ports.workflow?.cancelRun(request as CancelWorkflowRunCommandV1) ?? missingPort("workflow");
 const invokeProjectionQuery: HttpInvokerV1 = (ports, request) =>
   ports.projection?.query(request as ProjectionQueryV1) ??
   ports.qualityProjectionQuery?.query(request as ProjectionQueryV1) ??
   missingPort("projection");
-const invokeProjectionSubscribe: HttpInvokerV1 = (ports, request) =>
-  ports.projection?.subscribe(request as RunSubscriptionRequestV1) ?? missingPort("projection");
 const invokeProjectionExport: HttpInvokerV1 = (ports, request) =>
   ports.projection?.export(request as ProjectionExportRequestV1) ?? missingPort("projection");
 // C32 只读面：三条新端口直接转发 `read`；projection.result-read 把既有 readPage
@@ -940,6 +931,7 @@ const invokeProjectionResultRead: HttpInvokerV1 = async (ports, request) => {
     ...(query.payload.cursor === undefined ? {} : { cursor: query.payload.cursor }),
     limit: query.payload.limit ?? 50,
     authorization: query.authorization,
+    ...(query.unit === undefined ? {} : { unit: query.unit }),
   });
   return page.kind === "page"
     ? { kind: "succeeded", result: page }
@@ -949,8 +941,6 @@ const invokeProjectionResultRead: HttpInvokerV1 = async (ports, request) => {
 const invokeRiskIdentificationRead: HttpInvokerV1 = (ports, request) =>
   ports.riskIdentificationRead?.read(request as RiskIdentificationReadQueryV1) ??
   missingPort("riskIdentificationRead");
-const invokeReviewQueueRead: HttpInvokerV1 = (ports, request) =>
-  ports.reviewQueueRead?.read(request as ReviewQueueReadQueryV1) ?? missingPort("reviewQueueRead");
 // C34 只读面：两条新只读端口直接转发 `read`；校准治理按本次命令的 kind 分派到对应用例。
 const invokeRiskAssessmentRead: HttpInvokerV1 = (ports, request) =>
   ports.riskAssessmentRead?.read(request as RiskAssessmentReadQueryV1) ??
@@ -973,29 +963,18 @@ const invokeRiskDashboardRead: HttpInvokerV1 = (ports, request) =>
 // CH-9 搜索与待办读面：直接转发 `read`；来源读权由组合层按来源分支分别判定。
 const invokeSearchRead: HttpInvokerV1 = (ports, request) =>
   ports.searchRead?.read(request as SearchReadQueryV1) ?? missingPort("searchRead");
-const invokeReviewTodoRead: HttpInvokerV1 = (ports, request) =>
-  ports.reviewTodoRead?.read(request as ReviewTodoReadQueryV1) ?? missingPort("reviewTodoRead");
 const invokeCalibrationGovernance: HttpInvokerV1 = (ports, request) => {
   const command = request as CalibrationGovernanceCommandV1;
   const governance = ports.calibrationGovernance;
   if (governance === undefined) return missingPort("calibrationGovernance");
   return command.kind === "create-calibration-governance-draft"
     ? governance.createGovernanceDraft(command)
-    : governance.recordReviewOutcome(command);
+    : command.kind === "record-calibration-review-outcome"
+      ? governance.recordReviewOutcome(command)
+      : governance.decideApproval(command);
 };
 
 export const HTTP_ROUTE_CATALOG_V1: readonly HttpRouteEntryV1[] = Object.freeze([
-  route({
-    branch: "engineering-data.source-original-read",
-    domainKind: "source-original",
-    mode: "query",
-    moduleRequestSchema: SourceOriginalQueryV1Schema,
-    resultSchema: SourceOriginalReadResultV1Schema,
-    portKey: "sourceOriginal",
-    activationPortKeys: [],
-    invoke: (ports, request) =>
-      ports.sourceOriginal?.read(request as SourceOriginalQueryV1) ?? missingPort("sourceOriginal"),
-  }),
   ...commandRoutes(
     EngineeringDataCommandV1Schema,
     EngineeringDataApplyResultV1Schema,
@@ -1043,7 +1022,6 @@ export const HTTP_ROUTE_CATALOG_V1: readonly HttpRouteEntryV1[] = Object.freeze(
     invokeKnowledgeGovern,
     [
       ["knowledge-modeling.submit-revision", "submit-revision"],
-      ["knowledge-modeling.request-review", "request-review"],
       ["knowledge-modeling.publish-approved-release", "publish-approved-release"],
       ["knowledge-modeling.deactivate-release", "deactivate-release"],
       ["knowledge-modeling.rollback-by-new-release", "rollback-by-new-release"],
@@ -1067,33 +1045,44 @@ export const HTTP_ROUTE_CATALOG_V1: readonly HttpRouteEntryV1[] = Object.freeze(
     invokeApplicableRuleSetAssembly,
     [["knowledge-modeling.assemble-applicable-rule-set", "assemble-applicable-rule-set"]],
   ),
-  ...queryRoutes(
-    KnowledgeRetrievalQueryV1Schema,
-    KnowledgeRetrievalResultV1Schema,
-    "knowledgeModeling",
-    invokeKnowledgeRetrieve,
+  ...commandRoutes(
+    UnitPreflightCommandV1Schema,
+    UnitPreflightResultV1Schema,
+    "unitPreflight",
+    (ports, request) =>
+      ports.unitPreflight?.(request as UnitPreflightCommandV1) ?? missingPort("unitPreflight"),
+    [["risk-identification.preflight-unit", "preflight-unit"]],
+  ),
+  ...commandRoutes(
+    StartUnitCommandV1Schema,
+    StartWorkflowRunResultV1Schema,
+    "startUnit",
+    (ports, request) =>
+      ports.startUnit?.(request as StartUnitCommandV1) ?? missingPort("startUnit"),
+    [["risk-identification.start-unit", "start-unit"]],
+  ),
+  ...commandRoutes(
+    UnitMaintenanceCommandV1Schema,
+    UnitMaintenanceResultV1Schema,
+    "unitMaintenance",
+    (ports, request) =>
+      ports.unitMaintenance?.(request as UnitMaintenanceCommandV1) ??
+      missingPort("unitMaintenance"),
     [
-      ["knowledge-modeling.hybrid-evidence", "hybrid-evidence"],
-      ["knowledge-modeling.relationship-context", "relationship-context"],
-      ["knowledge-modeling.measure-candidates", "measure-candidates"],
+      ["engineering-data.maintain-process", "maintain-process"],
+      ["engineering-data.bind-process", "bind-process"],
+      ["engineering-data.bind-segment", "bind-segment"],
+      ["engineering-data.bind-monitoring-series", "bind-monitoring-series"],
     ],
   ),
   ...commandRoutes(
-    IdentificationPlanCommandV1Schema,
-    IdentificationPlanResultV1Schema,
-    "riskIdentification",
-    invokeIdentificationPlan,
-    [["risk-identification.plan", "plan"]],
-  ),
-  ...commandRoutes(
-    IdentificationAnalysisCommandV1Schema,
-    IdentificationAnalysisResultV1Schema,
-    "riskIdentification",
-    invokeIdentificationAnalyze,
-    [
-      ["risk-identification.assemble-and-infer", "assemble-and-infer"],
-      ["risk-identification.repair-and-validate", "repair-and-validate"],
-    ],
+    IdentificationSupplementCommandV1Schema,
+    IdentificationSupplementResultV1Schema,
+    "identificationSupplement",
+    (ports, request) =>
+      ports.identificationSupplement?.supplement(request as IdentificationSupplementCommandV1) ??
+      missingPort("identificationSupplement"),
+    [["risk-identification.supplement", "supplement"]],
   ),
   ...commandRoutes(
     IdentificationFinalizationCommandV1Schema,
@@ -1101,16 +1090,18 @@ export const HTTP_ROUTE_CATALOG_V1: readonly HttpRouteEntryV1[] = Object.freeze(
     "riskIdentification",
     invokeIdentificationFinalize,
     [
-      ["risk-identification.merge-run-candidates", "merge-run-candidates"],
-      ["risk-identification.route-acceptance", "route-acceptance"],
+      ["risk-identification.approve-acceptance", "approve-acceptance"],
+      ["risk-identification.return-acceptance", "return-acceptance"],
+      ["risk-identification.withdraw-acceptance", "withdraw-acceptance"],
+      ["risk-identification.resubmit-acceptance", "resubmit-acceptance"],
       ["risk-identification.accept-groups", "accept-groups"],
     ],
   ),
   ...commandRoutes(
-    AssessmentPreparationCommandV1Schema,
-    AssessmentPreparationResultV1Schema,
+    AssessmentStartCommandV1Schema,
+    StartWorkflowRunResultV1Schema,
     "riskAssessment",
-    invokeAssessmentPrepare,
+    invokeAssessmentStart,
     [
       ["risk-assessment.initial", "initial"],
       ["risk-assessment.reassessment", "reassessment"],
@@ -1118,39 +1109,25 @@ export const HTTP_ROUTE_CATALOG_V1: readonly HttpRouteEntryV1[] = Object.freeze(
     ],
   ),
   ...commandRoutes(
-    AssessmentEvaluationCommandV1Schema,
-    AssessmentEvaluationResultV1Schema,
-    "riskAssessment",
-    invokeAssessmentEvaluate,
-    [["risk-assessment.evaluate", "evaluate"]],
-  ),
-  ...commandRoutes(
     AssessmentScoringCommandV1Schema,
     AssessmentScoringResultV1Schema,
     "riskAssessment",
     invokeAssessmentScoring,
     [
-      ["risk-assessment.prepare-scoring", "prepare-scoring"],
+      ["risk-assessment.submit-scoring", "submit-scoring"],
+      ["risk-assessment.return-scoring", "return-scoring"],
+      ["risk-assessment.withdraw-scoring", "withdraw-scoring"],
+      ["risk-assessment.resubmit-scoring", "resubmit-scoring"],
       ["risk-assessment.accept-scoring", "accept-scoring"],
       ["risk-assessment.revise-scoring", "revise-scoring"],
     ],
-  ),
-  ...commandRoutes(
-    OpenWarningCommandV1Schema,
-    OpenWarningResultV1Schema,
-    "warningResponse",
-    invokeWarningOpen,
-    [["warning-response.open", "open"]],
   ),
   ...commandRoutes(
     RecommendationCommandV1Schema,
     RecommendationResultV1Schema,
     "warningResponse",
     invokeWarningRecommend,
-    [
-      ["warning-response.create-candidate", "create-candidate"],
-      ["warning-response.validate-and-record", "validate-and-record"],
-    ],
+    [["warning-response.submit-recommendation", "submit-recommendation"]],
   ),
   ...commandRoutes(
     WarningResponseRecordCommandV1Schema,
@@ -1160,7 +1137,8 @@ export const HTTP_ROUTE_CATALOG_V1: readonly HttpRouteEntryV1[] = Object.freeze(
     [
       ["warning-response.acknowledge", "acknowledge"],
       ["warning-response.close-task", "close-task"],
-      ["warning-response.calculate-deviation", "calculate-deviation"],
+      ["warning-response.withdraw-recommendation", "withdraw-recommendation"],
+      ["warning-response.resubmit-recommendation", "resubmit-recommendation"],
       ["warning-response.create-calibration-suggestion", "create-calibration-suggestion"],
     ],
   ),
@@ -1172,23 +1150,10 @@ export const HTTP_ROUTE_CATALOG_V1: readonly HttpRouteEntryV1[] = Object.freeze(
     invokeHumanDecisionFeedback,
     [
       ["warning-response.adopt-recommendation", "adopt-recommendation"],
+      ["warning-response.return-recommendation", "return-recommendation"],
       ["warning-response.record-execution", "record-execution"],
       ["warning-response.record-feedback", "record-feedback"],
     ],
-  ),
-  ...commandRoutes(
-    ReviewRequestV1Schema,
-    ReviewRequestResultV1Schema,
-    "reviewAudit",
-    invokeReviewRequest,
-    [["review-audit.request-review", "request-review"]],
-  ),
-  ...commandRoutes(
-    ReviewDecisionCommandV1Schema,
-    ReviewDecisionResultV1Schema,
-    "reviewAudit",
-    invokeReviewDecision,
-    [["review-audit.decide-review", "decide-review"]],
   ),
   ...queryRoutes(TraceQueryV1Schema, TraceResultV1Schema, "reviewAudit", invokeReviewTrace, [
     ["review-audit.trace", "trace"],
@@ -1201,7 +1166,7 @@ export const HTTP_ROUTE_CATALOG_V1: readonly HttpRouteEntryV1[] = Object.freeze(
     [["agent-task.start-task", "start-task"]],
   ),
   ...commandRoutes(
-    ResumeAgentTaskCommandV1Schema,
+    PublicResumeAgentTaskCommandV1Schema,
     ResumeAgentTaskResultV1Schema,
     "agentTask",
     invokeAgentResume,
@@ -1221,27 +1186,6 @@ export const HTTP_ROUTE_CATALOG_V1: readonly HttpRouteEntryV1[] = Object.freeze(
     invokeAgentConfirm,
     [["agent-task.confirm-command", "confirm-command"]],
   ),
-  ...commandRoutes(
-    StartWorkflowRunCommandV1Schema,
-    StartWorkflowRunResultV1Schema,
-    "workflow",
-    invokeWorkflowStart,
-    [["workflow.start-run", "start-run"]],
-  ),
-  ...commandRoutes(
-    ResumeWorkflowRunCommandV1Schema,
-    ResumeWorkflowRunResultV1Schema,
-    "workflow",
-    invokeWorkflowResume,
-    [["workflow.resume-run", "resume-run"]],
-  ),
-  ...commandRoutes(
-    CancelWorkflowRunCommandV1Schema,
-    CancelWorkflowRunResultV1Schema,
-    "workflow",
-    invokeWorkflowCancel,
-    [["workflow.cancel-run", "cancel-run"]],
-  ),
   ...queryRoutes(
     ProjectionQueryV1Schema,
     ProjectionQueryResultV1Schema,
@@ -1249,13 +1193,6 @@ export const HTTP_ROUTE_CATALOG_V1: readonly HttpRouteEntryV1[] = Object.freeze(
     invokeProjectionQuery,
     [["projection.query", "query"]],
     ["qualityProjectionQuery"],
-  ),
-  ...queryRoutes(
-    RunSubscriptionRequestV1Schema,
-    ProjectionSubscriptionResultV1Schema,
-    "projection",
-    invokeProjectionSubscribe,
-    [["projection.subscribe", "subscribe"]],
   ),
   ...queryRoutes(
     ProjectionExportRequestV1Schema,
@@ -1271,10 +1208,8 @@ export const HTTP_ROUTE_CATALOG_V1: readonly HttpRouteEntryV1[] = Object.freeze(
     "engineeringDataCatalog",
     invokeEngineeringDataCatalog,
     [
-      ["engineering-data.context-read", "context-read"],
       ["engineering-data.source-catalog", "source-catalog"],
       ["engineering-data.monitoring-catalog", "monitoring-catalog"],
-      ["engineering-data.read-result", "read-result"],
     ],
   ),
   ...queryRoutes(
@@ -1310,13 +1245,6 @@ export const HTTP_ROUTE_CATALOG_V1: readonly HttpRouteEntryV1[] = Object.freeze(
       ["risk-identification.record-catalog", "record-catalog"],
       ["risk-identification.record-read", "record-read"],
     ],
-  ),
-  ...queryRoutes(
-    ReviewQueueReadQueryV1Schema,
-    ReviewQueueReadResultV1Schema,
-    "reviewQueueRead",
-    invokeReviewQueueRead,
-    [["review-audit.queue-read", "queue-read"]],
   ),
   // C34 只读面与校准治理四条分支：运行路由与 OpenAPI 从同一条目派生；未注入不激活。
   ...queryRoutes(
@@ -1375,18 +1303,31 @@ export const HTTP_ROUTE_CATALOG_V1: readonly HttpRouteEntryV1[] = Object.freeze(
     invokeSearchRead,
     [["projection.search", "search"]],
   ),
-  ...queryRoutes(
-    ReviewTodoReadQueryV1Schema,
-    ReviewTodoReadResultV1Schema,
-    "reviewTodoRead",
-    invokeReviewTodoRead,
-    [["review-todo.read", "todo-read"]],
-  ),
   ...commandRoutesByResult(
     CalibrationGovernanceCommandV1Schema,
     "calibrationGovernance",
     invokeCalibrationGovernance,
     [
+      [
+        "warning-response.approve-calibration",
+        "approve-calibration",
+        CalibrationApprovalCommandResultV1Schema,
+      ],
+      [
+        "warning-response.return-calibration",
+        "return-calibration",
+        CalibrationApprovalCommandResultV1Schema,
+      ],
+      [
+        "warning-response.withdraw-calibration",
+        "withdraw-calibration",
+        CalibrationApprovalCommandResultV1Schema,
+      ],
+      [
+        "warning-response.resubmit-calibration",
+        "resubmit-calibration",
+        CalibrationApprovalCommandResultV1Schema,
+      ],
       [
         "warning-response.calibration-review-outcome",
         "record-calibration-review-outcome",
@@ -1443,6 +1384,7 @@ export const assembleCommandRequest = (
     issuedAt: parsed.issuedAt,
     authorization: authorization.context,
     payload: parsed.payload,
+    ...(parsed.unit === undefined ? {} : { unit: parsed.unit }),
   });
 };
 
@@ -1477,6 +1419,7 @@ export const assembleQueryRequest = (
     requestedAt: parsed.requestedAt,
     authorization: authorization.context,
     payload,
+    ...(parsed.unit === undefined ? {} : { unit: parsed.unit }),
   });
 };
 
@@ -1988,6 +1931,7 @@ export type HttpSessionRouteKindV1 =
  * 激活条件都是"对应端口已注入"，没有隐式兜底。
  */
 export type HttpSystemRouteKindV1 =
+  | "knowledge-governance-command"
   | "workflow-management-query"
   | "workflow-management-command"
   | "rule-compilation-command"
@@ -1996,6 +1940,7 @@ export type HttpSystemRouteKindV1 =
   | "material-import-query"
   | "material-catalog-query"
   | "material-library-command"
+  | "project-material-maintenance"
   | "material-adoption-command"
   | "material-adoption-query"
   | "material-document-query"
@@ -2166,6 +2111,18 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     requiresSession: true,
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["materialCatalog"] as const,
+  }),
+  systemRouteEntry({
+    method: "POST" as const,
+    path: "/api/v1/projects/:projectId/material-maintenance",
+    kind: "project-material-maintenance" as const,
+    requiredActions: ["manage-project"],
+    operationId: "material-maintenance.execute",
+    requestSchema: ProjectMaterialMaintenanceCommandV1Schema,
+    resultSchema: AtomicCommitReceiptV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["projectMaterialMaintenance"] as const,
   }),
   systemRouteEntry({
     method: "POST" as const,
@@ -2361,7 +2318,17 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
     mediaType: HTTP_JSON_MEDIA_TYPE_V1,
     activationPortKeys: ["systemAdministration", "systemOperationsRead"] as const,
   }),
-  // CH-2 独立入口能力读面（design D-07）：只有路径上的工程，没有 body/query 参数；
+  systemRouteEntry({
+    method: "POST",
+    path: "/api/v1/operations/knowledge/commands",
+    kind: "knowledge-governance-command",
+    requiredActions: ["govern-system-knowledge"],
+    requestSchema: SystemKnowledgeGovernanceCommandV1Schema,
+    resultSchema: KnowledgeGovernanceResultV1Schema,
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["systemAdministration", "systemKnowledgeGovernance"],
+  }),
   systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/operations/workflows/queries",
@@ -2539,12 +2506,12 @@ export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = O
 ]);
 
 /**
- * 系统路由的激活判定（design D-12）：SSE 需要完整 projection port；C35 四条系统面路由
+ * 系统路由的激活判定（design D-12）：SSE 需要按来源授权的运行事件端口；C35 四条系统面路由
  * 需要它们声明的注入位全部就位。未激活的路由既不注册也不出现在 OpenAPI——
  * OpenAPI 与实际可调用集合必须同源。
  */
 export const isSystemRouteActive = (entry: HttpSystemRouteEntryV1, ports: ApiPortsV1): boolean => {
-  if (entry.kind === "sse") return ports.projection !== undefined;
+  if (entry.kind === "sse") return ports.runEventSubscription !== undefined;
   if (entry.kind === "member-projects") return ports.projectAccessPresentation?.list !== undefined;
   if (entry.activationPortKeys === undefined) return true;
   return entry.activationPortKeys.every((portKey) => ports[portKey] !== undefined);

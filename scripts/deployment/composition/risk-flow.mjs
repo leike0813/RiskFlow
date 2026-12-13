@@ -168,6 +168,7 @@ export const createDeploymentHumanDecisionFeedbackV1 = (options) => {
     throw new TypeError("DEPLOYMENT_RISK_FLOW_PORT_INVALID:authorizeDownstream");
   }
   const adapter = createPostgresHumanDecisionFeedbackAdapter({
+    approval: requiredMethod(options.approval, "approval", "decide"),
     db: required(foundation.runtime?.db, "foundation.runtime.db"),
     transactionUnit: requiredMethod(
       foundation.transactionUnit,

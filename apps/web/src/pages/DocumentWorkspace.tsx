@@ -12,7 +12,10 @@ import {
   type EvidenceReferenceV2,
   type MaterialParseResultRefV1,
 } from "@riskflow/contracts/common";
-import { MaterialMetadataInputV1Schema } from "@riskflow/contracts/materials";
+import {
+  MaterialMetadataInputV1Schema,
+  type ProjectMaterialMaintenanceCommandV1,
+} from "@riskflow/contracts/materials";
 import { ContentArtifactRefV1Schema } from "@riskflow/contracts/ports";
 import {
   SOURCE_IMPORT_LIMITS_V1,
@@ -46,7 +49,13 @@ import {
   readPublishedProjectRuleSet,
   readShareableKnowledgeRelease,
 } from "../api/operations";
-import { prepareMaterialCommand, readMaterialImports, sendMaterialCommand } from "../api/materials";
+import {
+  prepareMaterialMaintenance,
+  sendMaterialMaintenance,
+  prepareMaterialCommand,
+  readMaterialImports,
+  sendMaterialCommand,
+} from "../api/materials";
 import {
   SOURCE_FILE_ACCEPT_V1,
   sourceFileIssueV1,
@@ -459,6 +468,8 @@ function Workspace() {
   const writable =
     base.state.kind === "ready" &&
     base.state.value.access.actions.includes("register-source-and-monitoring");
+  const canMaintain =
+    base.state.kind === "ready" && base.state.value.access.actions.includes("manage-project");
   const shareEligible = usePageQuery(async (id, signal) => {
     const access = await C09_CLIENT_V1.readProjectAccessPresentation(id, signal);
     if (!access.actions.includes("submit-rule-and-knowledge-revision")) return false;
@@ -914,12 +925,7 @@ function Workspace() {
     const first = prepared.commands[0];
     if (!first) throw new Error("COMMAND_REQUIRED");
     const targetRef =
-      first.payload.kind === "revise-source"
-        ? first.payload.sourceVersionRef
-        : first.payload.kind === "revise-placement" ||
-            first.payload.kind === "record-parse-correction"
-          ? sourceRef
-          : undefined;
+      first.payload.kind === "revise-source" ? first.payload.sourceVersionRef : undefined;
     const affectedFiles = new Map<
       string,
       { fileName: string; byteLength?: number; metadata: SourceWorkspaceMetadataV1 }
@@ -954,23 +960,8 @@ function Workspace() {
       operationId: "engineering-data.source-import",
       scope: confirmationScope,
       targets: targetRef ? [targetRef] : [],
-      inputVersions:
-        first.payload.kind === "revise-placement" ||
-        first.payload.kind === "record-parse-correction"
-          ? [
-              {
-                entityId: first.payload.materialId,
-                versionId: String(first.payload.expectedRevision),
-              },
-            ]
-          : targetRef
-            ? [targetRef.reference]
-            : [],
-      expectedFacts:
-        first.payload.kind === "revise-placement" ||
-        first.payload.kind === "record-parse-correction"
-          ? [action, first.payload.reason]
-          : [action],
+      inputVersions: targetRef ? [targetRef.reference] : [],
+      expectedFacts: [action],
       summary: {
         action,
         target,
@@ -980,11 +971,7 @@ function Workspace() {
         impact:
           prepared.files && prepared.files.length > 0
             ? prepared.files.map((file) => `${file.name} · ${file.size} 字节`).join("；")
-            : first.payload.kind === "revise-placement"
-              ? `${first.payload.status === "active" ? "适用" : "已移除"} · ${first.payload.spatialScopeRefs.map((scope) => scope.reference.entityId).join("、")} · ${first.payload.reason}`
-              : first.payload.kind === "record-parse-correction"
-                ? `${first.payload.previousParseResultRef.reference.entityId}@${first.payload.previousParseResultRef.reference.versionId} → ${first.payload.correctedParseResultRef.reference.entityId}@${first.payload.correctedParseResultRef.reference.versionId} · ${first.payload.reason}`
-                : fileSummary || target,
+            : fileSummary || target,
       },
       externalEffects: [prepared.files && prepared.files.length > 0 ? "保存到待整理列表" : action],
       impact: "standard",
@@ -1073,14 +1060,6 @@ function Workspace() {
       setRecovery(undefined);
       setFiles([]);
       setMetadata({});
-      if (
-        commands.some(
-          (command) =>
-            command.payload.kind === "revise-placement" ||
-            command.payload.kind === "record-parse-correction",
-        )
-      )
-        base.retry();
       if (revisionRef) {
         const targetKey = refKey(revisionRef);
         setSelectionParam([targetKey]);
@@ -1781,7 +1760,7 @@ function Workspace() {
                 解析历史
               </Button>
               <Button
-                disabled={!material || !writable}
+                disabled={!material || !canMaintain}
                 onClick={() => {
                   setPlacementScopes(material?.placement?.spatialScopeRefs ?? []);
                   setPlacementStatus(
@@ -1794,7 +1773,7 @@ function Workspace() {
                 适用范围
               </Button>
               <Button
-                disabled={!material || !writable}
+                disabled={!material || !canMaintain}
                 onClick={() => {
                   setParseCursor(undefined);
                   setCorrectionFrom(undefined);
@@ -2034,43 +2013,98 @@ function Workspace() {
               maxLength={4000}
               onChange={(event) => setMaintenanceReason(event.target.value)}
             />
-            {action(
-              "确认资料修订",
-              () => {
-                if (!projectId || !material) throw new Error("CONTEXT_REQUIRED");
-                const payload: SourceImportCommandV1["payload"] =
-                  maintenance === "placement"
-                    ? {
-                        kind: "revise-placement",
-                        materialId: material.item.materialId,
-                        expectedRevision: material.item.revision,
-                        spatialScopeRefs: placementScopes,
-                        status: placementStatus,
-                        reason: maintenanceReason,
-                      }
-                    : {
-                        kind: "record-parse-correction",
-                        materialId: material.item.materialId,
-                        expectedRevision: material.item.revision,
-                        previousParseResultRef: correctionFrom!,
-                        correctedParseResultRef: correctionTo!,
-                        reason: maintenanceReason,
-                      };
-                return plan(
-                  { commands: [prepareSourceImport(projectId, payload)] },
-                  maintenance === "placement" ? "修订资料适用范围" : "登记解析纠错",
-                  item?.name ?? material.item.materialId,
-                );
-              },
-              !!material &&
-                !!maintenanceReason.trim() &&
-                (maintenance === "placement"
-                  ? placementScopes.length > 0
-                  : !!correctionFrom &&
-                    !!correctionTo &&
-                    JSON.stringify(correctionFrom) !== JSON.stringify(correctionTo) &&
-                    usage.state.kind === "ready" &&
-                    usage.state.value?.kind === "rule-usage"),
+            {canMaintain && projectId && material && confirmationScope && (
+              <ConfirmButton<ProjectMaterialMaintenanceCommandV1>
+                label="确认资料修订"
+                scope={confirmationScope}
+                requiredPermission={{ kind: "business", actions: ["manage-project"] }}
+                availability={
+                  maintenanceReason.trim() &&
+                  (maintenance === "placement"
+                    ? placementScopes.length > 0
+                    : correctionFrom &&
+                      correctionTo &&
+                      JSON.stringify(correctionFrom) !== JSON.stringify(correctionTo) &&
+                      usage.state.kind === "ready" &&
+                      usage.state.value?.kind === "rule-usage")
+                    ? { kind: "allowed" }
+                    : { kind: "blocked", reasons: [{ code: "input-required" }] }
+                }
+                intentRevision={JSON.stringify([
+                  sourceKey,
+                  material.item.revision,
+                  maintenance,
+                  maintenanceReason,
+                  placementScopes,
+                  placementStatus,
+                  correctionFrom,
+                  correctionTo,
+                ])}
+                createPlan={() => {
+                  const payload: ProjectMaterialMaintenanceCommandV1["action"] =
+                    maintenance === "placement"
+                      ? {
+                          kind: "revise-placement",
+                          materialId: material.item.materialId,
+                          expectedRevision: material.item.revision,
+                          spatialScopeRefs: placementScopes,
+                          status: placementStatus,
+                          reason: maintenanceReason,
+                        }
+                      : {
+                          kind: "record-parse-correction",
+                          materialId: material.item.materialId,
+                          expectedRevision: material.item.revision,
+                          previousParseResultRef: correctionFrom!,
+                          correctedParseResultRef: correctionTo!,
+                          reason: maintenanceReason,
+                        };
+                  const request = prepareMaterialMaintenance(projectId, payload);
+                  const action =
+                    payload.kind === "revise-placement"
+                      ? payload.status === "removed"
+                        ? "移除资料"
+                        : "调整适用范围"
+                      : "登记解析纠错";
+                  const impact =
+                    payload.kind === "revise-placement"
+                      ? payload.spatialScopeRefs
+                          .map(
+                            (scope) =>
+                              scopeNames.get(scope.reference.entityId) ?? scope.reference.entityId,
+                          )
+                          .join("、")
+                      : `${payload.previousParseResultRef.reference.versionId} → ${payload.correctedParseResultRef.reference.versionId}`;
+                  return {
+                    confirmationId: `confirm-${request.commandId}`,
+                    operationId: "material-maintenance.execute",
+                    scope: confirmationScope,
+                    targets: sourceRef ? [sourceRef] : [],
+                    inputVersions: [
+                      { entityId: payload.materialId, versionId: String(payload.expectedRevision) },
+                    ],
+                    expectedFacts: [action, payload.reason],
+                    summary: {
+                      action,
+                      target: item?.name ?? payload.materialId,
+                      impact: `${impact} · ${payload.reason}`,
+                    },
+                    externalEffects: [action],
+                    impact: "standard",
+                    commandId: request.commandId,
+                    idempotencyKey: request.idempotencyKey,
+                    request,
+                  };
+                }}
+                submit={async ({ request }) => {
+                  const receipt = await sendMaterialMaintenance(projectId, request);
+                  setMaintenance(undefined);
+                  base.retry();
+                  refresh();
+                  return { kind: "reference", resultRef: receipt.resultRef };
+                }}
+                onClosed={() => {}}
+              />
             )}
           </>
         )}

@@ -1,3 +1,4 @@
+/* global window, document, getComputedStyle */
 /**
  * A 轮原生缩放补充取证：各窗口 × 缩放组合下是否存在横向溢出或被裁内容（不属于产品代码）。
  *

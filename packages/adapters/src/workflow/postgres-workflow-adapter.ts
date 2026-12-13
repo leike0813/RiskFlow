@@ -35,7 +35,7 @@ import type {
 import {
   AuthorizationContextV2Schema,
   ContractReferenceV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   ModuleErrorV1Schema,
   ReviewTaskRefV1Schema,
   WaitingRefV1Schema,
@@ -146,13 +146,14 @@ const WORKFLOW_BRANCHES_V1 = [
   "risk-assessment.evaluate",
   "warning-response.open",
   "warning-response.create-candidate",
-  "review-audit.request-review",
+  "risk-assessment.submit-scoring",
+  "warning-response.submit-recommendation",
   "agent-task.start-task",
 ] as const satisfies readonly ModuleBranchV1[];
 
 const branchForActions = (actions: readonly ActionV1[]): ModuleBranchV1 | undefined =>
   WORKFLOW_BRANCHES_V1.find((branch) => {
-    const declared = MODULE_BRANCH_ACTION_V1[branch];
+    const declared = requiredActionsForBranchV1(branch);
     return (
       declared.length === actions.length && declared.every((action) => actions.includes(action))
     );
@@ -636,7 +637,7 @@ class WorkflowGraphPersistence {
     if (input.authorization.actorId !== input.actorId) return undefined;
     const branch = branchForActions(input.authorization.grantedActions);
     if (branch === undefined) return undefined;
-    const actions = [...MODULE_BRANCH_ACTION_V1[branch]];
+    const actions = [...requiredActionsForBranchV1(branch)];
     try {
       const decision = await this.#authorization.verify({
         authorizationContextRef: input.authorization.authorizationContextRef,

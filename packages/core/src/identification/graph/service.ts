@@ -27,7 +27,7 @@ import {
   type IdentificationWorkItemRefV1,
   type IdentificationWorkPlanRefV1,
   type IdentificationZeroResultRefV1,
-  type ReviewTaskRefV1,
+  type ApprovalSubmissionRefV1,
   type StandardizedRiskRecordRefV1,
   type WaitingRefV1,
   type WorkflowRunRefV1,
@@ -107,7 +107,7 @@ export type IdentificationGraphGroupOutcomeV1 =
   | {
       readonly kind: "pending-review";
       readonly groupRef: IdentificationGroupRefV1;
-      readonly reviewTaskRef: ReviewTaskRefV1;
+      readonly approvalSubmissionRef: ApprovalSubmissionRefV1;
     }
   | { readonly kind: "failed"; readonly groupRef: IdentificationGroupRefV1 };
 
@@ -433,7 +433,10 @@ export const summarizeIdentificationRun = (input: {
   readonly recordedAt: string;
 }):
   | { readonly kind: "ready"; readonly runResult: IdentificationGraphRunResultV1 }
-  | { readonly kind: "waiting"; readonly pendingReviewTaskRefs: readonly ReviewTaskRefV1[] }
+  | {
+      readonly kind: "waiting";
+      readonly pendingApprovalSubmissionRefs: readonly ApprovalSubmissionRefV1[];
+    }
   | { readonly kind: "blocked"; readonly reasonCode: string } => {
   if (input.plannedWorkItemRefs.length === 0) {
     return blockedOutcome(BLOCKED_WORK_ITEM_OUTCOME_INCONSISTENT_REASON_CODE);
@@ -476,7 +479,7 @@ export const summarizeIdentificationRun = (input: {
   });
 
   const rejectedGroupRefs: IdentificationGroupRefV1[] = [];
-  const pendingReviewTaskRefs: ReviewTaskRefV1[] = [];
+  const pendingApprovalSubmissionRefs: ApprovalSubmissionRefV1[] = [];
   for (const outcome of input.groupOutcomes) {
     switch (outcome.kind) {
       case "rejected":
@@ -484,15 +487,15 @@ export const summarizeIdentificationRun = (input: {
         rejectedGroupRefs.push(outcome.groupRef);
         break;
       case "pending-review":
-        pendingReviewTaskRefs.push(outcome.reviewTaskRef);
+        pendingApprovalSubmissionRefs.push(outcome.approvalSubmissionRef);
         break;
       case "accepted":
       case "failed":
         break;
     }
   }
-  if (pendingReviewTaskRefs.length > 0) {
-    return { kind: "waiting", pendingReviewTaskRefs };
+  if (pendingApprovalSubmissionRefs.length > 0) {
+    return { kind: "waiting", pendingApprovalSubmissionRefs };
   }
 
   return {
@@ -508,7 +511,7 @@ export const summarizeIdentificationRun = (input: {
       acceptedRiskRecordRefs: input.acceptedRiskRecordRefs,
       acceptedEventRefs: input.acceptedEventRefs,
       rejectedGroupRefs,
-      pendingReviewTaskRefs: [],
+      pendingApprovalSubmissionRefs: [],
       failedWorkItemRefs,
       skippedWorkItemRefs,
       zeroResults,
@@ -554,8 +557,8 @@ export const toWaitingRef = (input: {
       });
     case "human-review":
       return WaitingRefV1Schema.parse({
-        kind: "review",
-        reviewTaskRef: input.waiting.reviewTaskRef,
+        kind: "approval",
+        approvalSubmissionRef: input.waiting.approvalSubmissionRef,
       });
     case "rule-fact-extraction-agent":
     case "retrieval-review-agent":

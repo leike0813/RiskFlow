@@ -249,7 +249,7 @@ export class MaterialCatalogServiceV1 {
     const decision = await this.access.authorizeMaterialBusinessAction({
       principal: request.principal,
       ownerScope: request.ownerScope,
-      action: "manage-system",
+      action: request.ownerScope.kind === "project" ? "manage-project" : "manage-system",
       materialIds: command.action.kind === "create-material" ? [] : [command.action.materialId],
       ...((command.action.kind === "create-material" ||
         command.action.kind === "revise-placement") &&

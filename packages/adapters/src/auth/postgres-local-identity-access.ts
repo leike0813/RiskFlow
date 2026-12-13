@@ -37,6 +37,7 @@ import {
   CanonicalLoginNameV1Schema,
   IdentityAdministrationCommandV1Schema,
   isAuthorizationSubset,
+  isActionAllowed,
   isBranchAllowed,
   isRegisteredAccessPolicyVersion,
   LoginCommandV1Schema,
@@ -242,17 +243,22 @@ export type WorkspaceVisibilityV1 = (
   spatialScopeRefs: RawBuilder<unknown>,
 ) => RawBuilder<boolean>;
 
+/** 系统范围判权结果：当前系统管理员身份与本次调用的系统管理授权引用。 */
+export type SystemAdministrationAuthorizationV1 = {
+  readonly actorId: string;
+  readonly authorizationContextRef: AuthorizationContextRefV1;
+};
+
 export interface PostgresLocalIdentityAccess extends LocalIdentityAccessV1 {
   authorizeWorkflowAdministration(
     caller: { readonly sessionToken: string; readonly invocationId: string },
     context?: TransactionContextV1,
-  ): Promise<
-    | {
-        readonly actorId: string;
-        readonly authorizationContextRef: AuthorizationContextRefV1;
-      }
-    | undefined
-  >;
+  ): Promise<SystemAdministrationAuthorizationV1 | undefined>;
+  /** 系统级知识治理的系统范围判权：与工作流包管理同一接缝，只认当前系统管理员会话。 */
+  authorizeSystemKnowledgeGovernance(
+    caller: { readonly sessionToken: string; readonly invocationId: string },
+    context?: TransactionContextV1,
+  ): Promise<SystemAdministrationAuthorizationV1 | undefined>;
   authorizeMaterialBusinessAction(
     input: MaterialBusinessActionAuthorizationInputV1,
   ): Promise<MaterialAccessDecisionV1>;
@@ -2431,12 +2437,15 @@ export const createPostgresLocalIdentityAccess = (
     database: AccessDb,
     actorId: string,
     projectId: string,
-    branch: ModuleBranchV1,
+    requirement: ModuleBranchV1 | { action: ActionV1 },
     requestedSpatialScopeRefs: readonly SpatialScopeRefV1[],
     requestedSourceVersionRefs: readonly SourceVersionRefV1[],
     stage: string,
   ): Promise<CurrentAccess> => {
-    ModuleBranchV1Schema.parse(branch);
+    const branch =
+      typeof requirement === "string" ? ModuleBranchV1Schema.parse(requirement) : undefined;
+    const requiredActions =
+      typeof requirement === "string" ? branchActions(requirement) : [requirement.action];
     if (projectId === SYSTEM_NAMESPACE) throw authorizationDenied(stage, branch);
     const account = assertActiveAccount(await queryAccount(database, actorId), stage, clock);
     const project = await queryProject(database, projectId);
@@ -2446,7 +2455,9 @@ export const createPostgresLocalIdentityAccess = (
     if (
       membership === undefined ||
       membership.status !== "active" ||
-      !isBranchAllowed(projectRolesFromStoredRoles(membership.roles), branch)
+      !requiredActions.every((action) =>
+        isActionAllowed(projectRolesFromStoredRoles(membership.roles), action),
+      )
     )
       throw authorizationDenied(stage, branch);
     const currentScopeRevisions = await queryCurrentScopeRevisions(database, projectId);
@@ -2490,7 +2501,7 @@ export const createPostgresLocalIdentityAccess = (
       evaluateSourceAccess({
         accountId: actorId,
         projectId,
-        requiredActions: branchActions(branch),
+        requiredActions,
         grantedActions: actionsForRoles(projectRolesFromStoredRoles(membership.roles)),
         membershipActive: membership.status === "active",
         grantedScopeRefs: membershipScopeRefs,
@@ -3510,7 +3521,11 @@ export const createPostgresLocalIdentityAccess = (
             : assertActiveAccount(await queryAccount(tx, input.principal.actorId), stage, clock);
         if (account.password_change_required) throw authorizationDenied(stage);
         const namespace = ownerScopeNamespace(input.ownerScope);
-        if (input.ownerScope.kind === "project" && namespace === SYSTEM_NAMESPACE)
+        if (
+          input.ownerScope.kind === "project"
+            ? namespace === SYSTEM_NAMESPACE || action === "manage-system"
+            : action === "manage-project" || action === "register-source-and-monitoring"
+        )
           throw authorizationDenied(stage);
         if (input.frozenDecision !== undefined) {
           const frozen = MaterialAccessDecisionV1Schema.parse(input.frozenDecision);
@@ -3626,7 +3641,7 @@ export const createPostgresLocalIdentityAccess = (
             namespace,
             action === "read-source-content-and-originals"
               ? "engineering-data.evidence-access"
-              : "engineering-data.register-source-delivery",
+              : { action },
             requestedScopes,
             targets.flatMap((target) => target.sourceVersionRefs),
             stage,
@@ -3652,18 +3667,7 @@ export const createPostgresLocalIdentityAccess = (
                 : contextRef(randomId("material-access"), "1"),
             actorId: account.account_id,
             projectId: namespace,
-            grantedActions: Array.from(
-              new Set<ActionV1>([
-                action,
-                ...(input.ownerScope.kind === "system"
-                  ? []
-                  : branchActions(
-                      action === "read-source-content-and-originals"
-                        ? "engineering-data.evidence-access"
-                        : "engineering-data.register-source-delivery",
-                    )),
-              ]),
-            ),
+            grantedActions: [action],
             spatialScopeRefs,
             sourceAccessGrantRefs,
             authorizationPolicyRef: ACCESS_POLICY_REF_V1,
@@ -5185,10 +5189,16 @@ export const createPostgresLocalIdentityAccess = (
     return revision?.registered_by;
   };
 
-  return {
-    systemAdministration,
-    async authorizeWorkflowAdministration(caller, context) {
-      const stage = "administration.workflow-package";
+  /**
+   * 系统范围判权：会话必须是当前系统管理员；授权引用按 invocationId 复用，
+   * 同一 commandId 的网络重试才认得是同一次命令。
+   */
+  const authorizeSystemAdministration =
+    (stage: string) =>
+    async (
+      caller: { readonly sessionToken: string; readonly invocationId: string },
+      context?: TransactionContextV1,
+    ): Promise<SystemAdministrationAuthorizationV1 | undefined> => {
       const authorize = async (tx: AccessDb) => {
         const identity = await currentAdministrationIdentity(tx, caller.sessionToken, stage, true);
         return {
@@ -5214,7 +5224,16 @@ export const createPostgresLocalIdentityAccess = (
           return undefined;
         throw accessError;
       }
-    },
+    };
+
+  return {
+    systemAdministration,
+    authorizeWorkflowAdministration: authorizeSystemAdministration(
+      "administration.workflow-package",
+    ),
+    authorizeSystemKnowledgeGovernance: authorizeSystemAdministration(
+      "administration.knowledge-governance",
+    ),
     async authorizeSourceImportWork(input) {
       return db.transaction().execute(async (transaction) => {
         const tx = transaction as unknown as AccessDb;

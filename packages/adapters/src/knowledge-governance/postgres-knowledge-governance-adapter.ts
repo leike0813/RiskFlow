@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 
 import { sql, type ColumnType, type Kysely, type Selectable, type Transaction } from "kysely";
 
@@ -11,7 +10,7 @@ import {
 } from "@riskflow/core/access";
 import { MaterialError, type MaterialPublicationGovernancePortV1 } from "@riskflow/core/materials";
 import type { ProjectRulePublicationReaderV1 } from "@riskflow/core/project-rules";
-import type { PostgresReviewAuditAdapter } from "../review-audit/postgres-review-audit-adapter.js";
+import type { PostgresLocalIdentityAccess } from "../auth/postgres-local-identity-access.js";
 import {
   MaterialPublicationSourceV1Schema,
   MaterialPackageApprovalV1Schema,
@@ -28,7 +27,6 @@ import {
 import {
   KnowledgeLifecycleError,
   selectGovernedReleaseCandidates,
-  validateApprovalProof,
   validateCandidateArtifactIdentity,
   validatePublicationTimeline,
   validateRevisionBase,
@@ -36,7 +34,6 @@ import {
   KnowledgeReleaseDecisionV1Schema,
   KnowledgeReleaseV2Schema,
   KnowledgeRevisionV1Schema,
-  KnowledgeReviewLinkV1Schema,
   ResolveGovernedReleasesRequestV1Schema,
   type KnowledgeRelease,
   type KnowledgeRevisionV1,
@@ -73,26 +70,22 @@ import {
   KnowledgeGovernanceCommandV1Schema,
   type ContentArtifactRefV1,
   type KnowledgeDefinitionTypeV1,
-  KnowledgeRevisionApprovalProofResultV1Schema,
-  KnowledgeRevisionApprovalProofQueryV1Schema,
   KnowledgeRevisionRefV1Schema,
   KnowledgeReleaseRefV1Schema,
   KnowledgeGovernanceResultV1Schema,
-  MODULE_BRANCH_ACTION_V1,
-  ReviewRequestV1Schema,
-  ReviewTaskRefV1Schema,
+  requiredActionsForBranchV1,
+  AuthorizationContextV2Schema,
+  type AuthorizationContextRefV1,
   type AuthorizationContextV2,
   type ContractReferenceV1,
   type KnowledgeGovernanceCommandV1,
   type KnowledgeGovernanceResultForCommandV1,
-  type KnowledgeRevisionApprovalProofV1,
   type KnowledgeRevisionRefV1,
   type KnowledgeReleaseRefV1,
   type ModuleBranchV1,
   type ModuleErrorV1,
-  type ReviewAuditPortV1,
-  type ReviewDecisionRefV1,
-  type ReviewTaskRefV1,
+  SystemKnowledgeGovernanceCommandV1Schema,
+  type SystemKnowledgeGovernanceCommandV1,
 } from "@riskflow/contracts/ports";
 import {
   IdentifierSchema,
@@ -111,7 +104,6 @@ type ProjectRulePublicationTransaction = {
   auditEntryId: string;
   commits: AtomicCommitV1[];
   command: AtomicCommandV1;
-  approval?: Extract<KnowledgeRevisionApprovalProofV1, { kind: "approved" }>;
 };
 type TimestampColumn = ColumnType<Date, Date | string | undefined, Date | string>;
 
@@ -193,6 +185,8 @@ interface KnowledgeReleaseRow {
   revision_ref: JsonColumn;
   review_task_ref: JsonColumn | null;
   review_decision_ref: JsonColumn | null;
+  confirmed_conflict_refs: JsonColumn | null;
+  confirmation_reason: string | null;
   publication_origin: JsonColumn | null;
   derivation_scope_key: string | null;
   effective_from: TimestampColumn;
@@ -287,6 +281,12 @@ const assessmentConfigurationDomainError = (error: AssessmentConfigurationError)
   return mapped;
 };
 
+const scoringRuleDomainError = (error: ScoringRuleError) => {
+  const mapped = makePersistenceError("TRANSACTION_FAILED", "knowledge-governance.scoring-rules");
+  Object.defineProperty(mapped, "scoringRuleFailure", { value: error.failure });
+  return mapped;
+};
+
 const atomicPayload = (value: object): Record<string, JsonValue> =>
   jsonValue(value) as Record<string, JsonValue>;
 
@@ -333,20 +333,38 @@ const auditCommit = (input: {
   idempotencyKey: input.command.idempotencyKey,
 });
 
-const commitWithoutEvents = (input: {
-  command: AtomicCommandV1;
-  targetRef: ContractReferenceV1;
-  action: string;
-  occurredAt: string;
-  recordedAt: string;
-  auditEntryId?: string;
-}): AtomicCommitV1 => {
-  const audit = auditCommit(input);
-  return { resultRef: input.targetRef, audit, events: [] };
-};
-
 const knowledgeBranch = (kind: KnowledgeGovernanceCommandV1["kind"]): ModuleBranchV1 =>
   `knowledge-modeling.${kind}` as ModuleBranchV1;
+
+/** 系统范围只承载公共识别知识与统一评估方法；工程私有定义类型不得借系统命令发布。 */
+const isSystemScopedDefinitionTypeV1 = (definitionType: KnowledgeDefinitionTypeV1): boolean =>
+  isIdentificationKnowledgeDefinitionTypeV1(definitionType) ||
+  isAssessmentConfigurationDefinitionTypeV1(definitionType) ||
+  definitionType === "structured-scoring-rule";
+
+/**
+ * 系统范围的授权上下文：主体与授权引用来自系统管理接缝，工程固定为系统命名空间，
+ * 授予动作只取该命令分支声明的动作。它不经过 C06 的工程判权——那条路径明确拒绝系统命名空间。
+ */
+const systemGovernanceAuthorization = (
+  command: SystemKnowledgeGovernanceCommandV1,
+  identity: {
+    readonly actorId: string;
+    readonly authorizationContextRef: AuthorizationContextRefV1;
+  },
+): AuthorizationContextV2 =>
+  AuthorizationContextV2Schema.parse({
+    schemaVersion: "2",
+    authorizationContextRef: identity.authorizationContextRef,
+    actorId: identity.actorId,
+    projectId: SYSTEM_NAMESPACE,
+    spatialScopeRefs: [],
+    sourceAccessGrantRefs: [],
+    authorizationPolicyRef: ACCESS_POLICY_REF_V1,
+    decidedAt: command.issuedAt,
+    grantedActions: [...requiredActionsForBranchV1(knowledgeBranch(command.action.kind))],
+    invocation: { kind: "human" },
+  });
 
 const refKey = (value: {
   readonly reference: { readonly entityId: string; readonly versionId: string };
@@ -404,7 +422,7 @@ const moduleError = (
       code: value.code,
       category: "authorization",
       retryable: false,
-      requiredActions: [...MODULE_BRANCH_ACTION_V1[value.branch]],
+      requiredActions: [...requiredActionsForBranchV1(value.branch)],
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
     };
   }
@@ -520,26 +538,6 @@ const revisionFromRow = (row: Selectable<KnowledgeRevisionRow>) =>
     persistedAt: asIso(row.persisted_at),
   });
 
-const reviewLinkFromRow = (row: Selectable<KnowledgeReviewLinkRow>) =>
-  KnowledgeReviewLinkV1Schema.parse({
-    reviewAttemptId: row.review_attempt_id,
-    projectId: row.project_id,
-    revisionRef: row.revision_ref,
-    reviewPolicyRef: row.review_policy_ref,
-    validationSnapshotRef: row.validation_snapshot_ref,
-    evidenceSnapshotRef: row.evidence_snapshot_ref,
-    waitingRunRef: row.waiting_run_ref ?? undefined,
-    ...(row.review_task_ref === null ? {} : { reviewTaskRef: row.review_task_ref }),
-    ...(row.review_decision_ref === null ? {} : { reviewDecisionRef: row.review_decision_ref }),
-    state: row.state,
-    requestedBy: row.requested_by,
-    authorizationContextRef: row.authorization_context_ref,
-    requestedAt: asIso(row.requested_at),
-    occurredAt: asIso(row.occurred_at),
-    recordedAt: asIso(row.recorded_at),
-    persistedAt: asIso(row.persisted_at),
-  });
-
 const releaseFromRow = (row: Selectable<KnowledgeReleaseRow>) =>
   KnowledgeReleaseV2Schema.parse({
     schemaVersion: "2",
@@ -554,11 +552,16 @@ const releaseFromRow = (row: Selectable<KnowledgeReleaseRow>) =>
     projectId: row.project_id,
     definitionType: row.definition_type,
     revisionRef: row.revision_ref,
-    publicationOrigin: row.publication_origin ?? {
-      kind: "human-reviewed",
-      reviewTaskRef: row.review_task_ref,
-      reviewDecisionRef: row.review_decision_ref,
-    },
+    publicationOrigin:
+      row.publication_origin ??
+      (row.review_task_ref === null || row.review_decision_ref === null
+        ? // 发布命令自带人工确认（design D-06）：确认人即发布命令执行者。
+          { kind: "command-confirmed", confirmedBy: row.actor_ref }
+        : {
+            kind: "human-reviewed",
+            reviewTaskRef: row.review_task_ref,
+            reviewDecisionRef: row.review_decision_ref,
+          }),
     effectiveFrom: asIso(row.effective_from),
     ...(row.restored_from_release_ref === null
       ? {}
@@ -607,63 +610,11 @@ export const governedReleaseResolutionInvocationId = (input: {
     asOfRecordedAt: input.asOfRecordedAt,
   })}`;
 
-/**
- * C16→C07 的结构化授权请求：C16 派生精确 `invocationId`、`branch` 和目标引用，
- * provider 只把请求交给受信来源与 C06，不得改写调用身份或能力。
- */
-export type KnowledgeGovernanceReviewAuthorizationRequestV1 =
-  | {
-      readonly task: "request-review";
-      readonly projectId: string;
-      readonly actorId: string;
-      readonly invocationId: string;
-      readonly requestedAt: string;
-      readonly branch: "review-audit.request-review";
-      readonly reviewAttemptId: string;
-      readonly revisionRef: KnowledgeRevisionRefV1;
-    }
-  | {
-      readonly task: "verify-knowledge-revision-approval";
-      readonly projectId: string;
-      readonly actorId: string;
-      readonly invocationId: string;
-      readonly requestedAt: string;
-      readonly branch: "review-audit.verify-knowledge-revision-approval";
-      readonly revisionRef: KnowledgeRevisionRefV1;
-      readonly reviewDecisionRef: ReviewDecisionRefV1;
-    };
-
-export interface KnowledgeGovernanceReviewAuthorizationProviderV1 {
-  authorize(
-    input: KnowledgeGovernanceReviewAuthorizationRequestV1,
-  ): Promise<AuthorizationContextV2>;
-}
-
-/** D-11：复核上下文必须绑定请求的工程、actor 且只携带该分支声明的动作，不得多带。 */
-const reviewContextMatches = (
-  context: AuthorizationContextV2,
-  request: KnowledgeGovernanceReviewAuthorizationRequestV1,
-  requiredActions: readonly ActionV1[],
-): boolean =>
-  context.projectId === request.projectId &&
-  context.actorId === request.actorId &&
-  context.grantedActions.length === requiredActions.length &&
-  requiredActions.every((action) => context.grantedActions.includes(action));
-
 export interface PostgresKnowledgeGovernanceAdapterOptionsV1 {
   readonly db: Kysely<PostgresDatabase>;
   readonly transactionUnit: TransactionUnitV1;
   readonly access: LocalIdentityAccessV1;
-  readonly reviewAudit: ReviewAuditPortV1;
-  readonly materialReview?: Pick<
-    PostgresReviewAuditAdapter,
-    "confirmMaterialRevisionInTransaction"
-  >;
   readonly materialAccess?: Pick<MaterialAuthorizationPortV1, "verifyMaterialAccessDecision">;
-  readonly projectRuleReview?: Pick<
-    PostgresReviewAuditAdapter,
-    "confirmProjectRuleRevisionInTransaction" | "readProjectRuleApprovalInTransaction"
-  >;
   readonly now?: () => Date;
   /** Optional C18 content policy; C18 definition types are blocked without it. */
   readonly assessmentConfigurationPolicy?: AssessmentConfigurationGovernancePolicyV1;
@@ -671,11 +622,11 @@ export interface PostgresKnowledgeGovernanceAdapterOptionsV1 {
   readonly identificationKnowledgePolicy?: IdentificationKnowledgeGovernancePolicyV1;
   /** Optional C19 content policy; C19 definition types are blocked without it. */
   readonly scoringRulesPolicy?: ScoringRulesGovernancePolicyV1;
-  /**
-   * D-11：C16→C07 结构化授权来源。C16 派生精确调用身份与分支，provider 返回上下文后
-   * C16 复验工程/actor/唯一能力；缺失或绑定不符在 C07 读取前关闭失败。
-   */
-  readonly reviewAuthorizationProvider?: KnowledgeGovernanceReviewAuthorizationProviderV1;
+  /** 系统级知识治理的系统范围判权接缝；未注入时系统级命令关闭失败。 */
+  readonly systemAdministration?: Pick<
+    PostgresLocalIdentityAccess,
+    "authorizeSystemKnowledgeGovernance"
+  >;
 }
 
 export interface DerivedKnowledgeReleaseInput {
@@ -705,33 +656,26 @@ export interface DerivedKnowledgeReleaseInput {
 }
 
 export class PostgresKnowledgeGovernanceAdapter {
-  readonly #materialReview: PostgresKnowledgeGovernanceAdapterOptionsV1["materialReview"];
   readonly #materialAccess: PostgresKnowledgeGovernanceAdapterOptionsV1["materialAccess"];
   readonly #db: Kysely<KnowledgeGovernanceDatabase>;
   readonly #transactionUnit: TransactionUnitV1;
   readonly #access: LocalIdentityAccessV1;
-  readonly #reviewAudit: ReviewAuditPortV1;
-  readonly #projectRuleReview: PostgresKnowledgeGovernanceAdapterOptionsV1["projectRuleReview"];
   readonly #now: () => Date;
   readonly #assessmentConfigurationPolicy: AssessmentConfigurationGovernancePolicyV1 | undefined;
   readonly #identificationKnowledgePolicy: IdentificationKnowledgeGovernancePolicyV1 | undefined;
   readonly #scoringRulesPolicy: ScoringRulesGovernancePolicyV1 | undefined;
-  readonly #reviewAuthorizationProvider:
-    KnowledgeGovernanceReviewAuthorizationProviderV1 | undefined;
+  readonly #systemAdministration: PostgresKnowledgeGovernanceAdapterOptionsV1["systemAdministration"];
 
   constructor(options: PostgresKnowledgeGovernanceAdapterOptionsV1) {
     this.#db = options.db as unknown as Kysely<KnowledgeGovernanceDatabase>;
     this.#transactionUnit = options.transactionUnit;
     this.#access = options.access;
-    this.#reviewAudit = options.reviewAudit;
-    this.#materialReview = options.materialReview;
     this.#materialAccess = options.materialAccess;
-    this.#projectRuleReview = options.projectRuleReview;
     this.#now = options.now ?? (() => new Date());
     this.#assessmentConfigurationPolicy = options.assessmentConfigurationPolicy;
     this.#identificationKnowledgePolicy = options.identificationKnowledgePolicy;
     this.#scoringRulesPolicy = options.scoringRulesPolicy;
-    this.#reviewAuthorizationProvider = options.reviewAuthorizationProvider;
+    this.#systemAdministration = options.systemAdministration;
   }
 
   /** 编制输入只能冻结本定义的精确当前发布，沿用原修订基线检查。 */
@@ -923,29 +867,18 @@ export class PostgresKnowledgeGovernanceAdapter {
     input: {
       submitCommand: Extract<KnowledgeGovernanceCommandV1, { kind: "submit-revision" }>;
       publicationAuthorization: AuthorizationContextV2;
-      requestAuthorization: AuthorizationContextV2;
-      decisionAuthorization: AuthorizationContextV2;
-      workflowRunRef: import("@riskflow/contracts/ports").WorkflowRunRefV1;
-      validationRef: ContentArtifactRefV1;
+      reason: string;
       auditEntryId: string;
       outerCommand: AtomicCommandV1;
     },
   ) {
     const command = input.submitCommand;
-    if (
-      !this.#projectRuleReview ||
-      !["project-rule-set", "structured-scoring-rule"].includes(command.payload.definitionType)
-    )
+    if (!["project-rule-set", "structured-scoring-rule"].includes(command.payload.definitionType))
       throw new TypeError("PROJECT_RULE_PUBLICATION_UNAVAILABLE");
     if (
       command.projectId !== input.outerCommand.projectId ||
       command.actorId !== input.outerCommand.actorRef ||
-      [
-        command.authorization,
-        input.publicationAuthorization,
-        input.requestAuthorization,
-        input.decisionAuthorization,
-      ].some(
+      [command.authorization, input.publicationAuthorization].some(
         (authorization) =>
           authorization.projectId !== command.projectId ||
           authorization.actorId !== command.actorId ||
@@ -965,58 +898,6 @@ export class PostgresKnowledgeGovernanceAdapter {
     if (submitted.result.kind !== "revision")
       throw new TypeError("PROJECT_RULE_SUBMIT_RESULT_INVALID");
     const revisionRef = submitted.result.knowledgeRevisionRef;
-    const policy = { entityId: "project-rule-confirmation", versionId: "1" };
-    const confirmed = await this.#projectRuleReview.confirmProjectRuleRevisionInTransaction(
-      context,
-      {
-        projectId: command.projectId,
-        commandId: command.commandId,
-        idempotencyKey: command.idempotencyKey,
-        issuedAt: command.issuedAt,
-        revisionRef,
-        waitingRunRef: input.workflowRunRef,
-        validationSnapshotRef: input.validationRef,
-        evidenceSnapshotRef: command.payload.candidateArtifactRef,
-        reviewPolicyRef: policy,
-        requestAuthorization: input.requestAuthorization,
-        decisionAuthorization: input.decisionAuthorization,
-      },
-    );
-    const recordedAt = nowIso(this.#now);
-    await asKnowledgeTransaction(context)
-      .insertInto("business.knowledge_review_links")
-      .values({
-        review_attempt_id: randomId("project-rule-confirmation"),
-        version_id: "1",
-        project_id: command.projectId,
-        revision_id: revisionRef.reference.entityId,
-        revision_version_id: revisionRef.reference.versionId,
-        revision_ref: jsonbValue(revisionRef),
-        review_policy_entity_id: policy.entityId,
-        review_policy_version_id: policy.versionId,
-        review_policy_ref: jsonbValue(policy),
-        validation_snapshot_ref: jsonbValue(input.validationRef),
-        evidence_snapshot_ref: jsonbValue(command.payload.candidateArtifactRef),
-        waiting_run_ref: jsonbValue(input.workflowRunRef),
-        review_task_ref: jsonbValue(confirmed.reviewTaskRef),
-        review_decision_ref: jsonbValue(confirmed.reviewDecisionRef),
-        state: "linked",
-        requested_by: command.actorId,
-        authorization_context_ref: jsonbValue(command.authorization.authorizationContextRef),
-        command_id: input.outerCommand.commandId,
-        audit_entry_id: input.auditEntryId,
-        requested_at: command.issuedAt,
-        occurred_at: command.issuedAt,
-        recorded_at: recordedAt,
-      })
-      .execute();
-    batch.approval = {
-      kind: "approved",
-      revisionRef,
-      reviewTaskRef: confirmed.reviewTaskRef,
-      reviewDecisionRef: confirmed.reviewDecisionRef,
-      decidedAt: confirmed.decidedAt,
-    };
     const published = await this.#publish(
       {
         ...command,
@@ -1024,8 +905,8 @@ export class PostgresKnowledgeGovernanceAdapter {
         authorization: input.publicationAuthorization,
         payload: {
           revisionRef,
-          reviewDecisionRef: confirmed.reviewDecisionRef,
           effectiveFrom: command.issuedAt,
+          reason: input.reason,
         },
       },
       batch,
@@ -1037,8 +918,7 @@ export class PostgresKnowledgeGovernanceAdapter {
     return {
       releaseRef: published.result.knowledgeReleaseRef,
       revisionRef,
-      reviewDecisionRef: confirmed.reviewDecisionRef,
-      events: [...confirmed.events, ...batch.commits.flatMap((commit) => commit.events)],
+      events: batch.commits.flatMap((commit) => commit.events),
     };
   }
 
@@ -1056,8 +936,6 @@ export class PostgresKnowledgeGovernanceAdapter {
         : MaterialPackageApprovalV1Schema.parse(input.packageApproval);
     if (packageApproval !== undefined && packageApproval.registeredBy !== command.actorRef)
       throw new MaterialError("AUTHORIZATION_DENIED");
-    if (packageApproval === undefined && this.#materialReview === undefined)
-      throw new MaterialError("BUSINESS_BLOCKED");
     const tx = asKnowledgeTransaction(context);
     await this.#lock(tx, `${SYSTEM_NAMESPACE}:material-publication:${source.materialId}`);
     const definitionRow = await tx
@@ -1150,32 +1028,8 @@ export class PostgresKnowledgeGovernanceAdapter {
         recorded_at: audit.recordedAt,
       })
       .execute();
-    const policy = { entityId: "material-maintainer-confirmation", versionId: "1" };
-    const proof =
-      packageApproval !== undefined
-        ? undefined
-        : await this.#materialReview!.confirmMaterialRevisionInTransaction(context, {
-            commandId: command.commandId,
-            idempotencyKey: command.idempotencyKey,
-            issuedAt: occurredAt,
-            revisionRef,
-            validationSnapshotRef: input.candidateArtifactRef,
-            evidenceSnapshotRef: input.candidateArtifactRef,
-            reviewPolicyRef: policy,
-            access,
-          });
-    if (proof !== undefined)
-      validateApprovalProof({
-        projectId: SYSTEM_NAMESPACE,
-        revisionRef,
-        reviewDecisionRef: proof.reviewDecisionRef,
-        proof: {
-          kind: "approved",
-          revisionRef,
-          reviewTaskRef: proof.reviewTaskRef,
-          reviewDecisionRef: proof.reviewDecisionRef,
-        },
-      });
+    // 发布命令自带人工确认（design D-06）：资料发布不再要求独立复核确认；预置批准记录仍按
+    // packageApproval 落库，其余发布按命令确认人自证。
     const releaseRef = KnowledgeReleaseRefV1Schema.parse({
       kind: "knowledge-release",
       reference: { entityId: randomId("knowledge-release"), versionId: "1" },
@@ -1192,34 +1046,6 @@ export class PostgresKnowledgeGovernanceAdapter {
       currentRelease,
       expectedBaseReleaseRef: currentRelease?.releaseRef,
     });
-    if (proof !== undefined)
-      await tx
-        .insertInto("business.knowledge_review_links")
-        .values({
-          review_attempt_id: randomId("material-confirmation"),
-          version_id: "1",
-          project_id: SYSTEM_NAMESPACE,
-          revision_id: revisionRef.reference.entityId,
-          revision_version_id: revisionRef.reference.versionId,
-          revision_ref: jsonbValue(revisionRef),
-          review_policy_entity_id: policy.entityId,
-          review_policy_version_id: policy.versionId,
-          review_policy_ref: jsonbValue(policy),
-          validation_snapshot_ref: jsonbValue(input.candidateArtifactRef),
-          evidence_snapshot_ref: jsonbValue(input.candidateArtifactRef),
-          waiting_run_ref: null,
-          review_task_ref: jsonbValue(proof.reviewTaskRef),
-          review_decision_ref: jsonbValue(proof.reviewDecisionRef),
-          state: "linked",
-          requested_by: command.actorRef,
-          authorization_context_ref: jsonbValue(command.authorizationContextRef),
-          command_id: command.commandId,
-          audit_entry_id: audit.auditEntryId,
-          requested_at: occurredAt,
-          occurred_at: occurredAt,
-          recorded_at: audit.recordedAt,
-        })
-        .execute();
     await tx
       .insertInto("business.knowledge_releases")
       .values({
@@ -1232,8 +1058,10 @@ export class PostgresKnowledgeGovernanceAdapter {
         revision_id: revisionRef.reference.entityId,
         revision_version_id: revisionRef.reference.versionId,
         revision_ref: jsonbValue(revisionRef),
-        review_task_ref: proof === undefined ? null : jsonbValue(proof.reviewTaskRef),
-        review_decision_ref: proof === undefined ? null : jsonbValue(proof.reviewDecisionRef),
+        review_task_ref: null,
+        review_decision_ref: null,
+        confirmed_conflict_refs: null,
+        confirmation_reason: input.reason,
         publication_origin: packageApproval === undefined ? null : jsonbValue(packageApproval),
         material_publication_source: jsonbValue(source),
         derivation_scope_key: null,
@@ -1248,18 +1076,17 @@ export class PostgresKnowledgeGovernanceAdapter {
         recorded_at: audit.recordedAt,
       })
       .execute();
-    const publishedAudit = { ...audit, targetRef: releaseRef, version: releaseRef.reference };
+    // 资料发布理由已随候选工件保存；审计以 reasonRef 指向该精确工件，和既有材料审计证据一致。
+    const publishedAudit = {
+      ...audit,
+      targetRef: releaseRef,
+      version: releaseRef.reference,
+      reasonRef: input.candidateArtifactRef,
+    };
     return {
       resultRef: releaseRef,
       audit: publishedAudit,
       events: [
-        ...(proof?.events ?? []).map((event) => ({
-          ...event,
-          auditTrailRef: {
-            kind: "audit-trail" as const,
-            reference: { entityId: audit.auditEntryId, versionId: releaseRef.reference.versionId },
-          },
-        })),
         this.#materialPublicationEvent(command, publishedAudit, source, releaseRef, "published"),
       ],
     };
@@ -1565,6 +1392,8 @@ export class PostgresKnowledgeGovernanceAdapter {
           revision_ref: jsonbValue(revisionRef),
           review_task_ref: null,
           review_decision_ref: null,
+          confirmed_conflict_refs: null,
+          confirmation_reason: null,
           publication_origin: jsonbValue(release.publicationOrigin),
           derivation_scope_key: input.derivationScopeKey ?? null,
           effective_from: input.effectiveFrom,
@@ -1601,9 +1430,6 @@ export class PostgresKnowledgeGovernanceAdapter {
       case "submit-revision":
         result = await this.#submit(valid);
         break;
-      case "request-review":
-        result = await this.#requestReview(valid);
-        break;
       case "publish-approved-release":
         result = await this.#publish(valid);
         break;
@@ -1615,6 +1441,86 @@ export class PostgresKnowledgeGovernanceAdapter {
         break;
     }
     return result as KnowledgeGovernanceResultForCommandV1<T>;
+  }
+
+  /**
+   * 系统级知识治理（design D-09）：主体与授权由会话确定，命令落在系统命名空间，
+   * 与工程范围的定义、修订和发布集合隔离。判权走系统管理接缝——只有当前系统管理员会话
+   * 能拿到系统管理授权引用；工程范围的动作判权明确拒绝系统命名空间，不能复用。
+   */
+  async governSystem(input: {
+    readonly sessionToken: string;
+    readonly command: SystemKnowledgeGovernanceCommandV1;
+  }): Promise<ReturnType<typeof KnowledgeGovernanceResultV1Schema.parse>> {
+    const parsed = SystemKnowledgeGovernanceCommandV1Schema.safeParse(input.command);
+    if (!parsed.success) {
+      return {
+        kind: "failed",
+        error: moduleError({
+          code: "UNSUPPORTED_CONTRACT",
+          causalRunId: "knowledge-governance-system",
+        }),
+      };
+    }
+    const command = parsed.data;
+    const branch = knowledgeBranch(command.action.kind);
+    const administration = this.#systemAdministration;
+    if (administration === undefined) {
+      return {
+        kind: "failed",
+        error: moduleError({ code: "UNSUPPORTED_CONTRACT", causalRunId: command.commandId }),
+      };
+    }
+    const identity = await administration.authorizeSystemKnowledgeGovernance({
+      sessionToken: input.sessionToken,
+      invocationId: command.commandId,
+    });
+    if (identity === undefined) {
+      return {
+        kind: "failed",
+        error: moduleError({
+          code: "AUTHORIZATION_DENIED",
+          branch,
+          causalRunId: command.commandId,
+        }),
+      };
+    }
+    if (
+      command.action.kind === "submit-revision" &&
+      !isSystemScopedDefinitionTypeV1(command.action.definitionType)
+    ) {
+      return {
+        kind: "failed",
+        error: moduleError({
+          code: "BUSINESS_BLOCKED",
+          blockerKind: "system-scope-definition-type-not-allowed",
+          blockerRef: asContractReference(command.action.candidateArtifactRef),
+          causalRunId: command.commandId,
+        }),
+      };
+    }
+    const authorized = systemGovernanceAuthorization(command, identity);
+    const { kind, ...payload } = command.action;
+    const internal = KnowledgeGovernanceCommandV1Schema.parse({
+      commandId: command.commandId,
+      idempotencyKey: command.idempotencyKey,
+      projectId: SYSTEM_NAMESPACE,
+      actorId: identity.actorId,
+      issuedAt: command.issuedAt,
+      kind,
+      authorization: authorized,
+      payload,
+    });
+    switch (internal.kind) {
+      case "submit-revision":
+        return this.#submit(internal, undefined, authorized);
+      case "publish-approved-release":
+        return this.#publish(internal, undefined, authorized);
+      case "deactivate-release":
+        return this.#deactivate(internal, authorized);
+      case "rollback-by-new-release":
+        return this.#rollback(internal, authorized);
+    }
   }
 
   async resolveGovernedReleases(input: {
@@ -1781,14 +1687,17 @@ export class PostgresKnowledgeGovernanceAdapter {
   async #submit(
     command: Extract<KnowledgeGovernanceCommandV1, { kind: "submit-revision" }>,
     batch?: ProjectRulePublicationTransaction,
+    authorized?: AuthorizationContextV2,
   ): Promise<ReturnType<typeof KnowledgeGovernanceResultV1Schema.parse>> {
     try {
-      const verifiedAuthorization = await this.#verifyAuthorization(
-        command.authorization,
-        command.projectId,
-        command.commandId,
-        knowledgeBranch(command.kind),
-      );
+      const verifiedAuthorization =
+        authorized ??
+        (await this.#verifyAuthorization(
+          command.authorization,
+          command.projectId,
+          command.commandId,
+          knowledgeBranch(command.kind),
+        ));
       const prepared = await this.#prepareAssessmentConfiguration(command, verifiedAuthorization);
       const preparedScoring = await this.#prepareScoringRuleRevision(
         command,
@@ -1931,6 +1840,7 @@ export class PostgresKnowledgeGovernanceAdapter {
                 version_id: definitionRef.reference.versionId,
                 project_id: command.projectId,
                 definition_type: command.payload.definitionType,
+                owner_kind: command.projectId === SYSTEM_NAMESPACE ? "system" : "project",
                 subject_key: subjectKey,
                 created_by: atomic.actorRef,
                 authorization_context_ref: jsonbValue(atomic.authorizationContextRef),
@@ -2020,319 +1930,20 @@ export class PostgresKnowledgeGovernanceAdapter {
     }
   }
 
-  async #requestReview(
-    command: Extract<KnowledgeGovernanceCommandV1, { kind: "request-review" }>,
-  ): Promise<ReturnType<typeof KnowledgeGovernanceResultV1Schema.parse>> {
-    try {
-      const verifiedAuthorization = await this.#verifyAuthorization(
-        command.authorization,
-        command.projectId,
-        command.commandId,
-        knowledgeBranch(command.kind),
-      );
-      const checkedRevision = await this.#findRevision(
-        this.#db,
-        command.projectId,
-        command.payload.revisionRef,
-      );
-      if (checkedRevision !== undefined) {
-        await this.#assertAssessmentConfigurationMetadata(
-          command,
-          checkedRevision,
-          verifiedAuthorization,
-        );
-        await this.#assertScoringRuleMetadata(command, checkedRevision, verifiedAuthorization);
-      }
-      const reviewAttemptId = `knowledge-review-attempt-${sha256CanonicalJson({
-        projectId: command.projectId,
-        revisionRef: command.payload.revisionRef,
-        reviewPolicyRef: command.payload.reviewPolicyRef,
-      })}`;
-      const prepareCommand = atomicCommand(
-        command,
-        "knowledge.request-review.prepare.v1",
-        {
-          revisionRef: command.payload.revisionRef,
-          reviewPolicyRef: command.payload.reviewPolicyRef,
-        },
-        `${reviewAttemptId}:prepare`,
-        `${reviewAttemptId}:prepare`,
-      );
-      await this.#runTransaction(
-        command,
-        async (tx, atomic) => {
-          await this.#lock(tx, `${command.projectId}:${refKey(command.payload.revisionRef)}`);
-          const revisionCandidate = await this.#findRevision(
-            tx,
-            command.projectId,
-            command.payload.revisionRef,
-          );
-          if (revisionCandidate === undefined) {
-            throwLifecycle(
-              "ENTITY_NOT_FOUND",
-              "knowledge-revision-not-found",
-              targetForRevision(command.payload.revisionRef),
-            );
-          }
-          const revision = revisionCandidate as NonNullable<typeof revisionCandidate>;
-          const facts = await this.#releaseFacts(
-            tx,
-            command.projectId,
-            revision.definitionRef.reference.entityId,
-          );
-          if (
-            facts.releases.some((release) =>
-              versionedReferenceEquals(release.revisionRef, revision.revisionRef),
-            )
-          ) {
-            throwLifecycle(
-              "BUSINESS_BLOCKED",
-              "revision-already-published",
-              targetForRevision(revision.revisionRef),
-            );
-          }
-          const existing = await tx
-            .selectFrom("business.knowledge_review_links")
-            .selectAll()
-            .where("review_attempt_id", "=", reviewAttemptId)
-            .where("project_id", "=", command.projectId)
-            .executeTakeFirst();
-          if (existing !== undefined) {
-            const link = reviewLinkFromRow(existing);
-            if (!versionedReferenceEquals(link.revisionRef, revision.revisionRef)) {
-              throwLifecycle(
-                "STALE_VERSION",
-                "review-attempt-target-mismatch",
-                targetForRevision(revision.revisionRef),
-              );
-            }
-            return commitWithoutEvents({
-              command: atomic,
-              targetRef: targetForRevision(revision.revisionRef),
-              action: "knowledge.request-review.prepare",
-              occurredAt: command.issuedAt,
-              recordedAt: nowIso(this.#now),
-            });
-          }
-          const recordedAt = nowIso(this.#now);
-          const validationSnapshotRef = ContractReferenceV1Schema.parse({
-            kind: "validation-snapshot",
-            reference: {
-              entityId: `knowledge-validation-${revision.revisionRef.reference.entityId}`,
-              versionId: sha256CanonicalJson({
-                revisionRef: revision.revisionRef,
-                candidateArtifactRef: revision.candidateArtifactRef,
-                evidenceReferences: revision.evidenceReferences,
-              }),
-            },
-          });
-          const evidenceSnapshotRef = ContractReferenceV1Schema.parse({
-            kind: "evidence-snapshot",
-            reference: {
-              entityId: `knowledge-evidence-${revision.revisionRef.reference.entityId}`,
-              versionId: sha256CanonicalJson(revision.evidenceReferences),
-            },
-          });
-          const waitingRunRef = {
-            kind: "workflow-run" as const,
-            reference: {
-              entityId: `knowledge-review:${revision.revisionRef.reference.entityId}`,
-              versionId: reviewAttemptId,
-            },
-          };
-          const audit = auditCommit({
-            command: atomic,
-            targetRef: targetForRevision(revision.revisionRef),
-            action: "knowledge.request-review.prepare",
-            occurredAt: command.issuedAt,
-            recordedAt,
-          });
-          await tx
-            .insertInto("business.knowledge_review_links")
-            .values({
-              review_attempt_id: reviewAttemptId,
-              version_id: "1",
-              project_id: command.projectId,
-              revision_id: revision.revisionRef.reference.entityId,
-              revision_version_id: revision.revisionRef.reference.versionId,
-              revision_ref: jsonbValue(revision.revisionRef),
-              review_policy_entity_id: command.payload.reviewPolicyRef.entityId,
-              review_policy_version_id: command.payload.reviewPolicyRef.versionId,
-              review_policy_ref: jsonbValue(command.payload.reviewPolicyRef),
-              validation_snapshot_ref: jsonbValue(validationSnapshotRef),
-              evidence_snapshot_ref: jsonbValue(evidenceSnapshotRef),
-              waiting_run_ref: jsonbValue(waitingRunRef),
-              review_task_ref: null,
-              review_decision_ref: null,
-              state: "waiting",
-              requested_by: atomic.actorRef,
-              authorization_context_ref: jsonbValue(atomic.authorizationContextRef),
-              command_id: atomic.commandId,
-              audit_entry_id: audit.auditEntryId,
-              requested_at: command.issuedAt,
-              occurred_at: command.issuedAt,
-              recorded_at: recordedAt,
-              persisted_at: recordedAt,
-            })
-            .execute();
-          return { resultRef: targetForRevision(revision.revisionRef), audit, events: [] };
-        },
-        prepareCommand,
-      );
-      const linkRow = await this.#db
-        .selectFrom("business.knowledge_review_links")
-        .selectAll()
-        .where("review_attempt_id", "=", reviewAttemptId)
-        .where("project_id", "=", command.projectId)
-        .executeTakeFirst();
-      if (linkRow === undefined) {
-        throwLifecycle(
-          "ENTITY_NOT_FOUND",
-          "review-attempt-not-found",
-          targetForRevision(command.payload.revisionRef),
-        );
-      }
-      const link = reviewLinkFromRow(linkRow as NonNullable<typeof linkRow>);
-      let reviewTaskRef = link.reviewTaskRef;
-      if (reviewTaskRef === undefined) {
-        // D-11：C16 派生精确调用身份与分支，provider 只解析受信来源与 C06 授权。
-        const reviewAuthorization = await this.#reviewAuthorization(
-          {
-            task: "request-review",
-            projectId: command.projectId,
-            actorId: command.actorId,
-            invocationId: `${reviewAttemptId}:review`,
-            requestedAt: command.issuedAt,
-            branch: "review-audit.request-review",
-            reviewAttemptId,
-            revisionRef: link.revisionRef,
-          },
-          MODULE_BRANCH_ACTION_V1["review-audit.request-review"],
-        );
-        if (reviewAuthorization === undefined) {
-          return {
-            kind: "failed",
-            error: moduleError({
-              code: "AUTHORIZATION_DENIED",
-              branch: knowledgeBranch(command.kind),
-              causalRunId: command.commandId,
-            }),
-          };
-        }
-        const request = ReviewRequestV1Schema.parse({
-          kind: "request-review",
-          commandId: `${reviewAttemptId}:review`,
-          idempotencyKey: `${reviewAttemptId}:review`,
-          projectId: command.projectId,
-          actorId: reviewAuthorization.actorId,
-          issuedAt: command.issuedAt,
-          authorization: reviewAuthorization,
-          payload: {
-            reviewType: "knowledge-revision",
-            targetRef: link.revisionRef,
-            validationSnapshotRef: link.validationSnapshotRef,
-            evidenceSnapshotRef: link.evidenceSnapshotRef,
-            waitingRunRef: link.waitingRunRef,
-            reviewPolicyRef: link.reviewPolicyRef,
-          },
-        });
-        const reviewResult = await this.#reviewAudit.requestReview(request);
-        if (reviewResult.kind !== "succeeded") {
-          return {
-            kind: "failed",
-            error:
-              "error" in reviewResult
-                ? reviewResult.error
-                : moduleError({
-                    code: "TERMINAL_FAILURE",
-                    causalRunId: command.commandId,
-                  }),
-          };
-        }
-        reviewTaskRef = ReviewTaskRefV1Schema.parse(reviewResult.result.reviewTaskRef);
-      }
-      const receipt = await this.#runTransaction(command, async (tx, atomic) => {
-        await this.#lock(tx, `${command.projectId}:${reviewAttemptId}`);
-        const row = await tx
-          .selectFrom("business.knowledge_review_links")
-          .selectAll()
-          .where("review_attempt_id", "=", reviewAttemptId)
-          .where("project_id", "=", command.projectId)
-          .executeTakeFirst();
-        if (row === undefined) {
-          throwLifecycle(
-            "ENTITY_NOT_FOUND",
-            "review-attempt-not-found",
-            targetForRevision(command.payload.revisionRef),
-          );
-        }
-        const link = reviewLinkFromRow(row as NonNullable<typeof row>);
-        if (!versionedReferenceEquals(link.revisionRef, command.payload.revisionRef)) {
-          throwLifecycle(
-            "STALE_VERSION",
-            "review-attempt-target-mismatch",
-            targetForRevision(command.payload.revisionRef),
-          );
-        }
-        KnowledgeReviewLinkV1Schema.parse({
-          ...link,
-          reviewTaskRef,
-          state: "linked",
-        });
-        if (
-          link.reviewTaskRef !== undefined &&
-          !versionedReferenceEquals(link.reviewTaskRef, reviewTaskRef)
-        ) {
-          throwLifecycle(
-            "STALE_VERSION",
-            "review-task-mismatch",
-            targetForRevision(command.payload.revisionRef),
-          );
-        }
-        await tx
-          .updateTable("business.knowledge_review_links")
-          .set({ review_task_ref: jsonbValue(reviewTaskRef), state: "linked" })
-          .where("review_attempt_id", "=", reviewAttemptId)
-          .where("project_id", "=", command.projectId)
-          .execute();
-        const recordedAt = nowIso(this.#now);
-        const audit = auditCommit({
-          command: atomic,
-          targetRef: asContractReference(reviewTaskRef),
-          action: "knowledge.request-review",
-          occurredAt: command.issuedAt,
-          recordedAt,
-        });
-        return { resultRef: asContractReference(reviewTaskRef), audit, events: [] };
-      });
-      const linkedTask = ReviewTaskRefV1Schema.parse(receipt.resultRef);
-      return KnowledgeGovernanceResultV1Schema.parse({
-        kind: "succeeded",
-        result: { kind: "review-task", reviewTaskRef: linkedTask },
-      });
-    } catch (error) {
-      return {
-        kind: "failed",
-        error: await this.#mapError(error, {
-          branch: knowledgeBranch(command.kind),
-          causalRunId: command.commandId,
-          command: atomicCommand(command),
-        }),
-      };
-    }
-  }
-
   async #publish(
     command: Extract<KnowledgeGovernanceCommandV1, { kind: "publish-approved-release" }>,
     batch?: ProjectRulePublicationTransaction,
+    authorized?: AuthorizationContextV2,
   ): Promise<ReturnType<typeof KnowledgeGovernanceResultV1Schema.parse>> {
     try {
-      const verifiedAuthorization = await this.#verifyAuthorization(
-        command.authorization,
-        command.projectId,
-        command.commandId,
-        knowledgeBranch(command.kind),
-      );
+      const verifiedAuthorization =
+        authorized ??
+        (await this.#verifyAuthorization(
+          command.authorization,
+          command.projectId,
+          command.commandId,
+          knowledgeBranch(command.kind),
+        ));
       if (verifiedAuthorization.invocation.kind !== "human") {
         return {
           kind: "failed",
@@ -2343,85 +1954,7 @@ export class PostgresKnowledgeGovernanceAdapter {
           }),
         };
       }
-      const approvalAuthorization = batch?.approval
-        ? undefined
-        : await this.#reviewAuthorization(
-            {
-              task: "verify-knowledge-revision-approval",
-              projectId: command.projectId,
-              actorId: command.actorId,
-              invocationId: `${command.commandId}:approval`,
-              requestedAt: command.issuedAt,
-              branch: "review-audit.verify-knowledge-revision-approval",
-              revisionRef: command.payload.revisionRef,
-              reviewDecisionRef: command.payload.reviewDecisionRef,
-            },
-            MODULE_BRANCH_ACTION_V1["review-audit.verify-knowledge-revision-approval"],
-          );
-      if (approvalAuthorization === undefined && !batch?.approval) {
-        return {
-          kind: "failed",
-          error: moduleError({
-            code: "AUTHORIZATION_DENIED",
-            branch: knowledgeBranch(command.kind),
-            causalRunId: command.commandId,
-          }),
-        };
-      }
-      const proofResult = batch?.approval
-        ? {
-            kind: "succeeded" as const,
-            result: await this.#projectRuleReview!.readProjectRuleApprovalInTransaction(
-              batch.context,
-              {
-                projectId: command.projectId,
-                revisionRef: command.payload.revisionRef,
-                reviewDecisionRef: command.payload.reviewDecisionRef,
-              },
-            ),
-          }
-        : await this.#reviewAudit.verifyKnowledgeRevisionApproval(
-            KnowledgeRevisionApprovalProofQueryV1Schema.parse({
-              queryId: `${command.commandId}:approval`,
-              projectId: command.projectId,
-              actorId: approvalAuthorization!.actorId,
-              requestedAt: command.issuedAt,
-              kind: "verify-knowledge-revision-approval",
-              authorization: approvalAuthorization,
-              payload: {
-                revisionRef: command.payload.revisionRef,
-                reviewDecisionRef: command.payload.reviewDecisionRef,
-              },
-            }),
-          );
-      const parsedProofResult = KnowledgeRevisionApprovalProofResultV1Schema.parse(proofResult);
-      if (parsedProofResult.kind !== "succeeded") {
-        return {
-          kind: "failed",
-          error:
-            "error" in parsedProofResult
-              ? parsedProofResult.error
-              : moduleError({ code: "TERMINAL_FAILURE", causalRunId: command.commandId }),
-        };
-      }
-      const proof = parsedProofResult.result as KnowledgeRevisionApprovalProofV1;
-      if (proof.kind !== "approved") {
-        throwLifecycle(
-          "BUSINESS_BLOCKED",
-          `review-${proof.reason}`,
-          targetForRevision(command.payload.revisionRef),
-        );
-      }
-      const approvedProof = proof as Extract<
-        KnowledgeRevisionApprovalProofV1,
-        { kind: "approved" }
-      >;
-      validateApprovalProof({
-        projectId: command.projectId,
-        revisionRef: command.payload.revisionRef,
-        reviewDecisionRef: command.payload.reviewDecisionRef,
-        proof: approvedProof,
-      });
+      // 发布命令自带人工确认（design D-06）：不再读取或要求独立批准证明与复核链接。
       const receipt = await this.#runPublicationTransaction(
         command,
         batch,
@@ -2441,39 +1974,6 @@ export class PostgresKnowledgeGovernanceAdapter {
           }
           const revision = revisionCandidate as NonNullable<typeof revisionCandidate>;
           await this.#lock(tx, `${command.projectId}:${revision.definitionType}`);
-          validateApprovalProof({
-            projectId: command.projectId,
-            revisionRef: revision.revisionRef,
-            reviewDecisionRef: command.payload.reviewDecisionRef,
-            proof: approvedProof,
-          });
-          const link = await this.#findMatchingReviewLink(
-            tx,
-            command.projectId,
-            revision.revisionRef,
-            approvedProof.reviewTaskRef,
-          );
-          if (link === undefined) {
-            throwLifecycle(
-              "BUSINESS_BLOCKED",
-              "review-link-required",
-              targetForRevision(revision.revisionRef),
-            );
-          }
-          const requiredLink = link as NonNullable<typeof link>;
-          if (
-            requiredLink.reviewDecisionRef !== undefined &&
-            !versionedReferenceEquals(
-              requiredLink.reviewDecisionRef,
-              approvedProof.reviewDecisionRef,
-            )
-          ) {
-            throwLifecycle(
-              "STALE_VERSION",
-              "review-decision-mismatch",
-              targetForRevision(revision.revisionRef),
-            );
-          }
           const definitionRow = await tx
             .selectFrom("business.knowledge_definitions")
             .selectAll()
@@ -2539,7 +2039,7 @@ export class PostgresKnowledgeGovernanceAdapter {
             occurredAt: command.issuedAt,
             recordedAt,
           });
-          // C19 最终关系/C07 门禁必须在 release INSERT 前观察同一事务状态。
+          // C19 最终关系门禁必须在 release INSERT 前观察同一事务状态。
           const scoringEvents = await this.#appendScoringRuleRelease(context, {
             command,
             authorization: verifiedAuthorization,
@@ -2561,8 +2061,15 @@ export class PostgresKnowledgeGovernanceAdapter {
               revision_id: revision.revisionRef.reference.entityId,
               revision_version_id: revision.revisionRef.reference.versionId,
               revision_ref: jsonbValue(revision.revisionRef),
-              review_task_ref: jsonbValue(approvedProof.reviewTaskRef),
-              review_decision_ref: jsonbValue(approvedProof.reviewDecisionRef),
+              review_task_ref: null,
+              review_decision_ref: null,
+              confirmed_conflict_refs:
+                command.kind === "publish-approved-release" &&
+                command.payload.confirmedConflictRefs !== undefined
+                  ? jsonbValue(command.payload.confirmedConflictRefs)
+                  : null,
+              confirmation_reason:
+                command.kind === "publish-approved-release" ? command.payload.reason : null,
               publication_origin: null,
               derivation_scope_key: null,
               effective_from: command.payload.effectiveFrom,
@@ -2577,14 +2084,6 @@ export class PostgresKnowledgeGovernanceAdapter {
               persisted_at: recordedAt,
             })
             .execute();
-          if (requiredLink.reviewDecisionRef === undefined) {
-            await tx
-              .updateTable("business.knowledge_review_links")
-              .set({ review_decision_ref: jsonbValue(approvedProof.reviewDecisionRef) })
-              .where("review_attempt_id", "=", requiredLink.reviewAttemptId)
-              .where("project_id", "=", command.projectId)
-              .execute();
-          }
           const assessmentEvents = await this.#appendAssessmentConfigurationRelease(context, {
             command,
             atomic,
@@ -2628,14 +2127,17 @@ export class PostgresKnowledgeGovernanceAdapter {
 
   async #deactivate(
     command: Extract<KnowledgeGovernanceCommandV1, { kind: "deactivate-release" }>,
+    authorized?: AuthorizationContextV2,
   ): Promise<ReturnType<typeof KnowledgeGovernanceResultV1Schema.parse>> {
     try {
-      const verifiedAuthorization = await this.#verifyAuthorization(
-        command.authorization,
-        command.projectId,
-        command.commandId,
-        knowledgeBranch(command.kind),
-      );
+      const verifiedAuthorization =
+        authorized ??
+        (await this.#verifyAuthorization(
+          command.authorization,
+          command.projectId,
+          command.commandId,
+          knowledgeBranch(command.kind),
+        ));
       if (verifiedAuthorization.invocation.kind !== "human") {
         return {
           kind: "failed",
@@ -2729,14 +2231,17 @@ export class PostgresKnowledgeGovernanceAdapter {
 
   async #rollback(
     command: Extract<KnowledgeGovernanceCommandV1, { kind: "rollback-by-new-release" }>,
+    authorized?: AuthorizationContextV2,
   ): Promise<ReturnType<typeof KnowledgeGovernanceResultV1Schema.parse>> {
     try {
-      const verifiedAuthorization = await this.#verifyAuthorization(
-        command.authorization,
-        command.projectId,
-        command.commandId,
-        knowledgeBranch(command.kind),
-      );
+      const verifiedAuthorization =
+        authorized ??
+        (await this.#verifyAuthorization(
+          command.authorization,
+          command.projectId,
+          command.commandId,
+          knowledgeBranch(command.kind),
+        ));
       if (verifiedAuthorization.invocation.kind !== "human") {
         return {
           kind: "failed",
@@ -2747,6 +2252,8 @@ export class PostgresKnowledgeGovernanceAdapter {
           }),
         };
       }
+      // 回滚命令自带人工确认（design D-06）：以历史发布的原精确修订追加新发布，不再要求独立
+      // 批准证明或复核链接；确认人即命令执行者，必填理由随命令载荷登记，原因码落发布行。
       const historicalCandidate = await this.#findRelease(
         this.#db,
         command.projectId,
@@ -2770,72 +2277,6 @@ export class PostgresKnowledgeGovernanceAdapter {
         initialFacts.decisions,
         command.issuedAt,
       );
-      // 回滚的批准证明针对待恢复的历史修订，不是命令载荷中的 release。
-      const approvalAuthorization = await this.#reviewAuthorization(
-        {
-          task: "verify-knowledge-revision-approval",
-          projectId: command.projectId,
-          actorId: command.actorId,
-          invocationId: `${command.commandId}:approval`,
-          requestedAt: command.issuedAt,
-          branch: "review-audit.verify-knowledge-revision-approval",
-          revisionRef: historical.revisionRef,
-          reviewDecisionRef: command.payload.reviewDecisionRef,
-        },
-        MODULE_BRANCH_ACTION_V1["review-audit.read"],
-      );
-      if (approvalAuthorization === undefined) {
-        return {
-          kind: "failed",
-          error: moduleError({
-            code: "AUTHORIZATION_DENIED",
-            branch: knowledgeBranch(command.kind),
-            causalRunId: command.commandId,
-          }),
-        };
-      }
-      const proofResult = await this.#reviewAudit.verifyKnowledgeRevisionApproval(
-        KnowledgeRevisionApprovalProofQueryV1Schema.parse({
-          queryId: `${command.commandId}:approval`,
-          projectId: command.projectId,
-          actorId: approvalAuthorization.actorId,
-          requestedAt: command.issuedAt,
-          kind: "verify-knowledge-revision-approval",
-          authorization: approvalAuthorization,
-          payload: {
-            revisionRef: historical.revisionRef,
-            reviewDecisionRef: command.payload.reviewDecisionRef,
-          },
-        }),
-      );
-      const parsedProofResult = KnowledgeRevisionApprovalProofResultV1Schema.parse(proofResult);
-      if (parsedProofResult.kind !== "succeeded") {
-        return {
-          kind: "failed",
-          error:
-            "error" in parsedProofResult
-              ? parsedProofResult.error
-              : moduleError({ code: "TERMINAL_FAILURE", causalRunId: command.commandId }),
-        };
-      }
-      const proof = parsedProofResult.result as KnowledgeRevisionApprovalProofV1;
-      if (proof.kind !== "approved") {
-        throwLifecycle(
-          "BUSINESS_BLOCKED",
-          `review-${proof.reason}`,
-          targetForRelease(command.payload.historicalReleaseRef),
-        );
-      }
-      const approvedProof = proof as Extract<
-        KnowledgeRevisionApprovalProofV1,
-        { kind: "approved" }
-      >;
-      validateApprovalProof({
-        projectId: command.projectId,
-        revisionRef: historical.revisionRef,
-        reviewDecisionRef: command.payload.reviewDecisionRef,
-        proof: approvedProof,
-      });
       const receipt = await this.#runTransaction(command, async (tx, atomic, context) => {
         await this.#lock(tx, `${command.projectId}:${historical.definitionRef.reference.entityId}`);
         const currentHistoricalCandidate = await this.#findRelease(
@@ -2866,36 +2307,6 @@ export class PostgresKnowledgeGovernanceAdapter {
           );
         }
         const revision = revisionCandidate as NonNullable<typeof revisionCandidate>;
-        validateApprovalProof({
-          projectId: command.projectId,
-          revisionRef: revision.revisionRef,
-          reviewDecisionRef: command.payload.reviewDecisionRef,
-          proof: approvedProof,
-        });
-        const link = await this.#findMatchingReviewLink(
-          tx,
-          command.projectId,
-          revision.revisionRef,
-          approvedProof.reviewTaskRef,
-        );
-        if (link === undefined) {
-          throwLifecycle(
-            "BUSINESS_BLOCKED",
-            "review-link-required",
-            targetForRevision(revision.revisionRef),
-          );
-        }
-        const requiredLink = link as NonNullable<typeof link>;
-        if (
-          requiredLink.reviewDecisionRef !== undefined &&
-          !versionedReferenceEquals(requiredLink.reviewDecisionRef, approvedProof.reviewDecisionRef)
-        ) {
-          throwLifecycle(
-            "STALE_VERSION",
-            "review-decision-mismatch",
-            targetForRevision(revision.revisionRef),
-          );
-        }
         const facts = await this.#releaseFacts(
           tx,
           command.projectId,
@@ -2942,8 +2353,10 @@ export class PostgresKnowledgeGovernanceAdapter {
             revision_id: revision.revisionRef.reference.entityId,
             revision_version_id: revision.revisionRef.reference.versionId,
             revision_ref: jsonbValue(revision.revisionRef),
-            review_task_ref: jsonbValue(approvedProof.reviewTaskRef),
-            review_decision_ref: jsonbValue(approvedProof.reviewDecisionRef),
+            review_task_ref: null,
+            review_decision_ref: null,
+            confirmed_conflict_refs: null,
+            confirmation_reason: command.payload.reason,
             publication_origin: null,
             derivation_scope_key: null,
             effective_from: command.issuedAt,
@@ -2958,14 +2371,6 @@ export class PostgresKnowledgeGovernanceAdapter {
             persisted_at: recordedAt,
           })
           .execute();
-        if (requiredLink.reviewDecisionRef === undefined) {
-          await tx
-            .updateTable("business.knowledge_review_links")
-            .set({ review_decision_ref: jsonbValue(approvedProof.reviewDecisionRef) })
-            .where("review_attempt_id", "=", requiredLink.reviewAttemptId)
-            .where("project_id", "=", command.projectId)
-            .execute();
-        }
         const assessmentEvents = await this.#appendAssessmentConfigurationRelease(context, {
           command,
           atomic,
@@ -3049,6 +2454,7 @@ export class PostgresKnowledgeGovernanceAdapter {
         if (error instanceof KnowledgeLifecycleError) throw lifecycleDomainError(error);
         if (error instanceof AssessmentConfigurationError)
           throw assessmentConfigurationDomainError(error);
+        if (error instanceof ScoringRuleError) throw scoringRuleDomainError(error);
         throw error;
       }
     });
@@ -3077,28 +2483,6 @@ export class PostgresKnowledgeGovernanceAdapter {
    * 该分支声明的动作，C16 再用精确 `invocationId`、`branch`、工程与空 scope 向 C06 亲自复验，
    * 两步都通过才交给 C07，不允许用 C07 兜底或回退命令 authorization。
    */
-  async #reviewAuthorization(
-    request: KnowledgeGovernanceReviewAuthorizationRequestV1,
-    requiredActions: readonly ActionV1[],
-  ): Promise<AuthorizationContextV2 | undefined> {
-    const provider = this.#reviewAuthorizationProvider;
-    if (provider === undefined) return undefined;
-    const context = await provider.authorize(request);
-    if (!reviewContextMatches(context, request, requiredActions)) return undefined;
-    const decision = await this.#access.verify({
-      authorizationContextRef: context.authorizationContextRef,
-      invocationId: request.invocationId,
-      projectId: request.projectId,
-      branch: request.branch,
-      requestedSpatialScopeRefs: [],
-      requestedSourceVersionRefs: [],
-      requestedAt: request.requestedAt,
-    });
-    const verified = decision.context;
-    if (!reviewContextMatches(verified, request, requiredActions)) return undefined;
-    return verified;
-  }
-
   async #prepareAssessmentConfiguration(
     command: Extract<KnowledgeGovernanceCommandV1, { kind: "submit-revision" }>,
     authorization: AuthorizationContextV2,
@@ -3136,27 +2520,6 @@ export class PostgresKnowledgeGovernanceAdapter {
       });
     }
     await policy.appendPreparedRevision(context, input);
-  }
-
-  async #assertAssessmentConfigurationMetadata(
-    command: KnowledgeGovernanceCommandV1,
-    revision: KnowledgeRevisionV1,
-    authorization: AuthorizationContextV2,
-  ): Promise<void> {
-    if (!isAssessmentConfigurationDefinitionTypeV1(revision.definitionType)) return;
-    const policy = this.#assessmentConfigurationPolicy;
-    if (policy === undefined) {
-      throw new AssessmentConfigurationError({
-        code: "BUSINESS_BLOCKED",
-        reasonCode: "assessment-configuration-policy-required",
-        targetRef: asContractReference(revision.revisionRef),
-      });
-    }
-    await policy.assertRevisionMetadata({
-      projectId: command.projectId,
-      revisionRef: revision.revisionRef,
-      authorization,
-    });
   }
 
   async #appendIdentificationKnowledgeRelease(
@@ -3292,31 +2655,6 @@ export class PostgresKnowledgeGovernanceAdapter {
     await policy.appendPreparedRevision(context, input);
   }
 
-  async #assertScoringRuleMetadata(
-    command: KnowledgeGovernanceCommandV1,
-    revision: KnowledgeRevisionV1,
-    authorization: AuthorizationContextV2,
-  ): Promise<void> {
-    if (!isScoringRulesDefinitionTypeV1(revision.definitionType)) return;
-    const policy = this.#scoringRulesPolicy;
-    if (policy === undefined) {
-      throw new ScoringRuleError({
-        code: "BUSINESS_BLOCKED",
-        reasonCode: "scoring-rule-policy-required",
-        targetRef: asContractReference(revision.revisionRef),
-      });
-    }
-    await policy.assertRevisionMetadata({
-      projectId: command.projectId,
-      revisionRef: revision.revisionRef,
-      authorization,
-      ...(revision.baseReleaseRef === undefined ? {} : { baseReleaseRef: revision.baseReleaseRef }),
-      ...(revision.baseRevisionRef === undefined
-        ? {}
-        : { baseRevisionRef: revision.baseRevisionRef }),
-    });
-  }
-
   async #appendScoringRuleRelease(
     context: TransactionContextV1,
     input: {
@@ -3357,6 +2695,10 @@ export class PostgresKnowledgeGovernanceAdapter {
         ...(input.revision.baseRevisionRef === undefined
           ? {}
           : { baseRevisionRef: input.revision.baseRevisionRef }),
+        ...(input.command.kind === "publish-approved-release" &&
+        input.command.payload.confirmedConflictRefs !== undefined
+          ? { confirmedConflictRefs: input.command.payload.confirmedConflictRefs }
+          : {}),
       },
       revisionRef: input.revision.revisionRef,
       definitionType: input.revision.definitionType as ScoringRulesDefinitionTypeV1,
@@ -3455,29 +2797,6 @@ export class PostgresKnowledgeGovernanceAdapter {
     return releases
       .filter((release) => Date.parse(release.effectiveFrom) <= requiredTime)
       .sort((left, right) => Date.parse(right.effectiveFrom) - Date.parse(left.effectiveFrom))[0];
-  }
-
-  async #findMatchingReviewLink(
-    db: Kysely<KnowledgeGovernanceDatabase>,
-    projectId: string,
-    revisionRef: KnowledgeRevisionRefV1,
-    reviewTaskRef: ReviewTaskRefV1,
-  ) {
-    const rows = await db
-      .selectFrom("business.knowledge_review_links")
-      .selectAll()
-      .where("project_id", "=", projectId)
-      .where("revision_id", "=", revisionRef.reference.entityId)
-      .where("revision_version_id", "=", revisionRef.reference.versionId)
-      .where("state", "=", "linked")
-      .execute();
-    return rows
-      .map(reviewLinkFromRow)
-      .find(
-        (link) =>
-          link.reviewTaskRef !== undefined &&
-          versionedReferenceEquals(link.reviewTaskRef, reviewTaskRef),
-      );
   }
 
   async #lookupPriorCommand(command: AtomicCommandV1): Promise<string> {

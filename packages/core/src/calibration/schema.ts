@@ -18,7 +18,7 @@ import {
   ContractReferenceV1Schema,
   DeviationRecordRefV1Schema,
   KnowledgeReleaseRefV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   ModuleErrorV1Schema,
   ProjectRuleExecutionBasisV1Schema,
   type CalibrationReviewOutcomeCommandV1 as ContractsCalibrationReviewOutcomeCommandV1,
@@ -446,10 +446,12 @@ export const toCalibrationModuleError = (
 
 /** C29 四个用例各自映射的既有分支所属动作；不新增动作枚举值。 */
 export const CALIBRATION_BRANCH_ACTIONS_V1 = {
-  prepareInput: MODULE_BRANCH_ACTION_V1["warning-response.create-calibration-suggestion"],
-  createSuggestion: MODULE_BRANCH_ACTION_V1["warning-response.create-calibration-suggestion"],
-  recordReviewOutcome: MODULE_BRANCH_ACTION_V1["warning-response.create-calibration-suggestion"],
-  createGovernanceDraft: MODULE_BRANCH_ACTION_V1["warning-response.create-calibration-suggestion"],
+  prepareInput: requiredActionsForBranchV1("warning-response.create-calibration-suggestion"),
+  createSuggestion: requiredActionsForBranchV1("warning-response.create-calibration-suggestion"),
+  recordReviewOutcome: requiredActionsForBranchV1("warning-response.create-calibration-suggestion"),
+  createGovernanceDraft: requiredActionsForBranchV1(
+    "warning-response.create-calibration-suggestion",
+  ),
 } as const satisfies Readonly<Record<string, readonly ActionV1[]>>;
 
 export type CalibrationBranchV1 = ModuleBranchV1;

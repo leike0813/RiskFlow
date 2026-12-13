@@ -14,6 +14,7 @@ import {
   MaterialCatalogPageV1Schema,
   MaterialCommandV1Schema,
   ProjectMaterialAdoptionCommandV1Schema,
+  ProjectMaterialMaintenanceCommandV1Schema,
   ProjectMaterialAdoptionQueryV1Schema,
   ProjectMaterialAdoptionResultV1Schema,
 } from "@riskflow/contracts/materials";
@@ -71,6 +72,8 @@ import {
   NormalizedMonitoringDeliveryV1Schema,
 } from "@riskflow/contracts/engineering-workspace";
 import {
+  SystemKnowledgeGovernanceCommandV1Schema,
+  SystemKnowledgeGovernanceCommandResultV1Schema,
   ProjectionQueryV1Schema,
   ProjectAccessPresentationV2Schema,
   MemberProjectPageV1Schema,
@@ -802,6 +805,17 @@ const runSystem = async (input: {
         .type(HTTP_JSON_MEDIA_TYPE_V1)
         .send(MaterialCatalogPageV1Schema.parse(result));
     }
+    if (input.entry.kind === "project-material-maintenance") {
+      const result = await input.ports.projectMaterialMaintenance!.execute({
+        projectId: pathProjectId(input.request),
+        sessionToken: token as string,
+        command: ProjectMaterialMaintenanceCommandV1Schema.parse(input.request.body),
+      });
+      return input.reply
+        .code(200)
+        .type(HTTP_JSON_MEDIA_TYPE_V1)
+        .send(AtomicCommitReceiptV1Schema.parse(result));
+    }
     if (input.entry.kind === "material-adoption-command") {
       const result = await input.ports.materialAdoptions!.execute({
         projectId: pathProjectId(input.request),
@@ -878,11 +892,7 @@ const runSystem = async (input: {
         access: input.options.access,
         invocationId: input.requestId,
         projectId,
-        branch: command
-          ? "review-audit.decide-review"
-          : query?.target.kind === "task"
-            ? "agent-task.read"
-            : "review-audit.read",
+        branch: command ? "risk-identification.supplement" : "agent-task.read",
         sessionToken: token as string,
         requestedSpatialScopeRefs: [],
         requestedSourceVersionRefs: [],
@@ -1146,6 +1156,21 @@ const runSystem = async (input: {
         );
       return input.reply.code(200).type(HTTP_JSON_MEDIA_TYPE_V1).send(result);
     }
+    if (input.entry.kind === "knowledge-governance-command") {
+      const governance = input.ports.systemKnowledgeGovernance;
+      if (!governance) throw new HttpTransportError(notFound(input.requestId, input.now));
+      const command = SystemKnowledgeGovernanceCommandV1Schema.parse(input.request.body);
+      const result = await governance.governSystem({ sessionToken: token as string, command });
+      if (result.kind === "failed")
+        return responseFailure(
+          input.reply,
+          mapHttpError({ error: result.error, requestId: input.requestId, now: input.now }),
+        );
+      return input.reply
+        .code(200)
+        .type(HTTP_JSON_MEDIA_TYPE_V1)
+        .send(SystemKnowledgeGovernanceCommandResultV1Schema.parse({ command, result }).result);
+    }
     if (
       input.entry.kind === "workflow-management-query" ||
       input.entry.kind === "workflow-management-command"
@@ -1332,7 +1357,7 @@ export const buildApi = (options: BuildApiOptionsV1): FastifyInstance => {
             access: options.access,
             invocationId: requestId,
             projectId: params.projectId,
-            branch: "engineering-data.source-original-read",
+            branch: "engineering-data.source-segments",
             sessionToken: token as string,
             requestedSpatialScopeRefs: [],
             requestedSourceVersionRefs: [sourceVersionRef],
@@ -1558,8 +1583,8 @@ export const buildApi = (options: BuildApiOptionsV1): FastifyInstance => {
     );
   }
 
-  const projection = ports.projection;
-  if (projection !== undefined) {
+  const subscription = ports.runEventSubscription;
+  if (subscription !== undefined) {
     app.get("/api/v1/projects/:projectId/runs/:runId/events", async (request, reply) => {
       const requestId = requestIdFor(request, generateId);
       const now = requestNow(clock);
@@ -1630,8 +1655,6 @@ export const buildApi = (options: BuildApiOptionsV1): FastifyInstance => {
                     : { afterEventId: context.afterEventId }),
                 },
               });
-              const subscription = ports.runEventSubscription;
-              if (subscription === undefined) return projection.subscribe(queryRequest);
               return subscription.subscribeWithSourceAuthorization(queryRequest, async (scope) => {
                 const currentToken = cookieToken(request);
                 if (currentToken === null)

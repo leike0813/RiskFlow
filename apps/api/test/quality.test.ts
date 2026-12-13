@@ -1,7 +1,10 @@
 /** 合成夹具：本文件所有工程、身份与查询结果均为测试用合成数据。 */
 import { describe, expect, it } from "vitest";
 
-import { MODULE_BRANCH_ACTION_V1, type ProjectionQuerySuccessV1 } from "@riskflow/contracts/ports";
+import {
+  requiredActionsForBranchV1,
+  type ProjectionQuerySuccessV1,
+} from "@riskflow/contracts/ports";
 import type { LocalIdentityAccessV1 } from "@riskflow/core/access";
 
 import {
@@ -670,7 +673,7 @@ describe("C36 质量查询接线", () => {
     expect(entries.map((entry) => entry.route)).toEqual([
       "/api/v1/projects/:projectId/queries/projection.query",
     ]);
-    expect(MODULE_BRANCH_ACTION_V1["projection.query"]).toEqual(["read-project-business-facts"]);
+    expect(requiredActionsForBranchV1("projection.query")).toEqual(["read-project-business-facts"]);
     await app.close();
   });
 });

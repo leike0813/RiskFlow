@@ -29,6 +29,7 @@ import {
   ContentArtifactRefV1Schema,
   ModuleErrorV1Schema,
   ProjectRevisionRefV1Schema,
+  SourceOriginalInfoV1Schema,
   SourceVersionRefV1Schema,
   SpatialScopeRefV1Schema,
   type AuthorizationContextV2,
@@ -62,10 +63,14 @@ import type { PostgresDatabase } from "../../postgres/types.js";
 import { DocumentParserError } from "../document-conversion/schema.js";
 import { parseCsv, parseDocx, parseTextPlain, parseXlsx } from "../document-conversion/parsers.js";
 import type { PostgresEngineeringContextSourceRegistry } from "./postgres-engineering-context-source-registry.js";
+import { sourceOriginalFileNameV1, sourceOriginalPreviewKindV1 } from "./source-original-reader.js";
 
 const BRANCH = "engineering-data.source-catalog" as const;
-/** 正文与原件结构读按内容读分支签发：工件读要求「读资料正文与原件」。 */
-const CONTENT_BRANCH = "engineering-data.source-original-read" as const;
+/**
+ * 正文与原件结构读的授权分支：工件读要求「读资料正文与原件」，
+ * 因此签发分支必须授予该动作（目录读分支只授予读工程业务事实，不能签发）。
+ */
+const CONTENT_BRANCH = "engineering-data.source-segments" as const;
 const PAGE_SIZE = 50;
 const CONTENT_BYTES_MAX = 512 * 1024;
 const CONTENT_ROWS_MAX = 50;
@@ -86,6 +91,7 @@ interface DocumentSourceVersionRow {
   source_artifact_ref: JsonColumn;
   access_status: "pending-access" | "ready";
   previous_source_version_id: string | null;
+  registered_by: string;
   recorded_at: Date;
 }
 
@@ -114,6 +120,7 @@ type DocumentRow = Pick<
   | "spatial_scope_refs"
   | "source_artifact_ref"
   | "previous_source_version_id"
+  | "registered_by"
   | "recorded_at"
 > &
   Pick<DocumentDeliveryRow, "source_category" | "descriptor" | "occurred_at"> & {
@@ -678,6 +685,7 @@ export class SourceDocumentReaderV1 implements SourceDocumentsPortV1 {
         "version.spatial_scope_refs",
         "version.source_artifact_ref",
         "version.previous_source_version_id",
+        "version.registered_by",
         "version.recorded_at",
         "delivery.source_category",
         "delivery.descriptor",
@@ -1037,8 +1045,44 @@ export class SourceDocumentReaderV1 implements SourceDocumentsPortV1 {
       result: {
         kind: "metadata",
         item: await this.#toItem(row, request.projectId),
+        original: await this.#originalInfo(row, request.projectId, input.sourceVersionRef),
         ...(material === undefined ? {} : { material }),
       },
+    });
+  }
+
+  /**
+   * 原件元数据（IP-05 R1）：原件读面退场后由本 kind 承载，字节仍走受权二进制通路。
+   *
+   * 只取已登记事实：交付 descriptor、材料信息与来源版本审计列；不打开原件字节。
+   */
+  async #originalInfo(row: DocumentRow, projectId: string, sourceVersionRef: SourceVersionRefV1) {
+    const information = MaterialMetadataRevisionV1Schema.parse(row.material_metadata);
+    const descriptor = SourceDeliveryDescriptorV1Schema.safeParse(row.descriptor);
+    if (!descriptor.success) throw new Error("source document descriptor is invalid");
+    const media = await this.#artifactFields(
+      projectId,
+      ContentArtifactRefV1Schema.parse(row.source_artifact_ref),
+    );
+    if (media === undefined) throw denied();
+    const originalFileName =
+      descriptor.data.kind === "file-upload" ? descriptor.data.originalFileName : undefined;
+    return SourceOriginalInfoV1Schema.parse({
+      kind: "source-original",
+      sourceVersionRef,
+      sourceName: information.name,
+      registeredBy: row.registered_by,
+      registeredAt: iso(row.recorded_at),
+      deliveryKind: descriptor.data.kind,
+      ...(originalFileName === undefined ? {} : { originalFileName }),
+      fileName: sourceOriginalFileNameV1({
+        ...(originalFileName === undefined ? {} : { originalFileName }),
+        sourceName: information.name,
+        mediaType: media.mediaType,
+      }),
+      mediaType: media.mediaType,
+      byteLength: media.byteLength,
+      previewKind: sourceOriginalPreviewKindV1(media.mediaType),
     });
   }
 

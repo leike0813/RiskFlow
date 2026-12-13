@@ -43,7 +43,7 @@ import {
   AssessmentInputSnapshotRefV1Schema,
   AssessmentPreparationSnapshotRefV1Schema,
   AuthorizationContextV2Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   ModuleErrorV1Schema,
   type HumanDecisionProofPortV1,
   MonitoringSnapshotRefV1Schema,
@@ -54,7 +54,7 @@ import {
   CalibrationSuggestionRefV1Schema,
   ContentArtifactRefV1Schema,
   DeviationRecordRefV1Schema,
-  ReviewTaskRefV1Schema,
+  ApprovalSubmissionRefV1Schema,
   RiskRecordTraceReadResultV1Schema,
   WarningResponseRecordResultV1Schema,
   SpatialScopeRefV1Schema,
@@ -257,13 +257,13 @@ const createAccess = () => {
             occurredAt: TIMESTAMP,
             diagnosticRef: refOf("diagnostic-artifact", "c30-access-diagnostic"),
             contextRefs: [],
-            requiredActions: [...MODULE_BRANCH_ACTION_V1[requestInput.branch]],
+            requiredActions: [...requiredActionsForBranchV1(requestInput.branch)],
             authorizationPolicyRef: versionRef("authorization-policy"),
           });
         }
         return {
           context: contextFor(
-            MODULE_BRANCH_ACTION_V1[requestInput.branch],
+            requiredActionsForBranchV1(requestInput.branch),
             requestInput.authorizationContextRef,
           ),
           contextRef: requestInput.authorizationContextRef,
@@ -666,17 +666,11 @@ const createPortDoubles = (world: AcceptanceWorldV1): AssessmentPortDoublesV1 =>
     validateAndRecord: async (command) => {
       if (world.recommendation === "validation-rejected") {
         return {
-          kind: "failed",
-          error: ModuleErrorV1Schema.parse({
-            code: "BUSINESS_BLOCKED",
-            category: "business-blocked",
-            retryable: false,
-            stageCode: "warning-response.validate-and-record",
-            occurredAt: TIMESTAMP,
-            causalRunId: "c30-acceptance",
-            blockerKind: "three-constraints-rejected",
-            blockerRef: command.payload.recommendationCandidateRef,
-          }),
+          kind: "succeeded",
+          result: {
+            kind: "candidate",
+            recommendationCandidateRef: command.payload.recommendationCandidateRef,
+          },
         };
       }
       return {
@@ -800,19 +794,14 @@ const createPortDoubles = (world: AcceptanceWorldV1): AssessmentPortDoublesV1 =>
         result: {
           kind: "calibration",
           calibrationSuggestionRef: suggestionRef,
-          reviewTaskRef: ReviewTaskRefV1Schema.parse({
-            kind: "review-task",
+          approvalSubmissionRef: ApprovalSubmissionRefV1Schema.parse({
+            kind: "approval-submission",
             reference: versionRef(
               `calibration-review-task:${suggestionRef.reference.entityId}`,
               digest("calibration-review-task-v1"),
             ),
-            reviewType: "calibration-suggestion",
+            approvalPoint: "calibration-approval",
             targetRef: suggestionRef,
-            waitingRunRef: refOf(
-              "workflow-run",
-              `calibration-review-run:${PROJECT_ID}`,
-              digest("review-run"),
-            ),
           }),
         },
       });

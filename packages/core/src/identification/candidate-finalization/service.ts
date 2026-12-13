@@ -9,11 +9,13 @@ import type {
 import { DomainEventV1Schema, type DomainEventV1 } from "@riskflow/contracts/events";
 import {
   IdentificationAnalysisCommandV1Schema,
+  IdentificationSupplementCommandV1Schema,
+  type IdentificationSupplementCommandV1,
+  type IdentificationSupplementResultV1,
   IdentificationAnalysisResultV1Schema,
   IdentificationFinalizationCommandV1Schema,
   IdentificationFinalizationResultV1Schema,
   ModuleErrorV1Schema,
-  ReviewRequestV1Schema,
   type AuthorizationContextV2,
   type ContractReferenceV1,
   type IdentificationAnalysisCommandV1,
@@ -28,7 +30,7 @@ import {
   type DomainEventRefV1,
   type ModuleErrorV1,
   type ModuleBranchV1,
-  type ReviewTaskRefV1,
+  type ApprovalSubmissionRefV1,
   type SourceVersionRefV1,
 } from "@riskflow/contracts/ports";
 import type {
@@ -1358,7 +1360,7 @@ export class RiskCandidateFinalizationService {
       "model",
       "artifactStore",
       "transactionUnit",
-      "review",
+      "approval",
     ];
     for (const key of required) {
       if (options[key] === undefined) {
@@ -1395,7 +1397,12 @@ export class RiskCandidateFinalizationService {
     command: IdentificationFinalizationCommandV1,
   ): Promise<IdentificationFinalizationResultV1> {
     const parsed = IdentificationFinalizationCommandV1Schema.safeParse(command);
-    if (!parsed.success) {
+    if (
+      !parsed.success ||
+      (parsed.data.kind !== "merge-run-candidates" &&
+        parsed.data.kind !== "route-acceptance" &&
+        parsed.data.kind !== "accept-groups")
+    ) {
       return IdentificationFinalizationResultV1Schema.parse({
         kind: "failed",
         error: unsupportedContract(
@@ -1938,6 +1945,7 @@ export class RiskCandidateFinalizationService {
    */
   async #persistRows(input: {
     readonly requests: readonly ArtifactPersistRequestV1[];
+    readonly unit?: AtomicCommandV1["unit"];
     readonly parentArtifactRefs?: readonly ArtifactRefV1[];
     readonly occurredAt: string;
     readonly authorization: AuthorizationContextV2;
@@ -1976,6 +1984,7 @@ export class RiskCandidateFinalizationService {
     if (primary === undefined) throw new TypeError("at least one result row is required");
     const command: AtomicCommandV1 = AtomicCommandV1Schema.parse({
       projectId: primary.projectId,
+      ...(input.unit ? { unit: input.unit } : {}),
       commandKind: input.commandKind,
       commandId: input.commandId,
       idempotencyKey: input.idempotencyKey,
@@ -3594,6 +3603,146 @@ export class RiskCandidateFinalizationService {
     return { kind: "resolved", candidates, contextOfCandidate, validationOfCandidate };
   }
 
+  async #readRouteSet(
+    command: IdentificationFinalizationCommandV1,
+    authorization: AuthorizationContextV2,
+    requestedAt: string,
+    ref: NonNullable<MergePlanV1["reroute"]>["acceptanceRouteSetRef"],
+  ) {
+    const row = await this.#readRow({
+      projectId: command.projectId,
+      resultKind: "acceptance-route-set",
+      resultId: ref.reference.entityId,
+      resultVersionId: ref.reference.versionId,
+    });
+    if (row?.resultKind !== "acceptance-route-set")
+      throw new RiskCandidateFinalizationError(
+        blocked({
+          causalRunId: command.commandId,
+          occurredAt: requestedAt,
+          blockerKind: "acceptance-route-set-not-found",
+          blockerRef: ref,
+        }),
+      );
+    return this.#readRegistered<AcceptanceRouteSetV1>({
+      row,
+      projectId: command.projectId,
+      actorId: command.actorId,
+      requestedAt,
+      authorization,
+      purposeCode: RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1.acceptanceRouteSet,
+    });
+  }
+
+  /** 仅替换已决定组的成员。其他组保留原决定、等待和快照。 */
+  async #resolveReroute(
+    command: Extract<IdentificationFinalizationCommandV1, { kind: "merge-run-candidates" }>,
+    authorization: AuthorizationContextV2,
+    occurredAt: string,
+    reroute: NonNullable<MergePlanV1["reroute"]>,
+  ) {
+    const { projectId, actorId, commandId } = command;
+    const { groupRef } = reroute;
+    const stale = () =>
+      new RiskCandidateFinalizationError(
+        blocked({
+          causalRunId: commandId,
+          occurredAt,
+          blockerKind: "review-decision-stale",
+          blockerRef: groupRef,
+        }),
+      );
+    const previous = await this.#readRouteSet(
+      command,
+      authorization,
+      occurredAt,
+      reroute.acceptanceRouteSetRef,
+    );
+    const route = previous.routes.find((item) =>
+      sameRef(item.groupRef.reference, groupRef.reference),
+    );
+    if (
+      route?.routeKind !== "review" ||
+      !sameRef(previous.workPlanRef.reference, command.payload.workPlanRef.reference)
+    )
+      throw stale();
+    const invocationId = `${commandId}:trace`;
+    const decision = await this.#options.reviewDecisionReader.readIdentificationGroupDecision({
+      projectId,
+      groupRef,
+      approvalSubmissionRef: route.approvalSubmissionRef,
+      invocationId,
+      requestedAt: occurredAt,
+      authorization: await this.#options.authorization.issueBranchContext({
+        projectId,
+        actorId,
+        invocationId,
+        requestedAt: occurredAt,
+        branch: "review-audit.trace",
+        parentAuthorization: authorization,
+        requestedSpatialScopeRefs: [...authorization.spatialScopeRefs],
+        requestedSourceVersionRefs: [],
+      }),
+    });
+    if (
+      decision.kind !== "decided" ||
+      !sameRef(decision.approvalDecisionRef.reference, reroute.approvalDecisionRef.reference) ||
+      decisionDispositionFor(decision.decisionKind) !== "reroute"
+    )
+      throw stale();
+    const read = async <T>(
+      resultKind: RiskCandidateFinalizationResultRowV1["resultKind"],
+      ref: VersionReference,
+      purposeCode: string,
+    ) => {
+      const row = await this.#readRow({
+        projectId,
+        resultKind,
+        resultId: ref.entityId,
+        resultVersionId: ref.versionId,
+      });
+      if (row?.resultKind !== resultKind) throw stale();
+      return this.#readRegistered<T>({
+        row,
+        projectId,
+        actorId,
+        authorization,
+        requestedAt: occurredAt,
+        purposeCode,
+      });
+    };
+    const purpose = RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1;
+    const group = await read<IdentificationGroupV1>(
+      "identification-group",
+      groupRef.reference,
+      purpose.group,
+    );
+    const plan = await read<MergePlanV1>(
+      "merge-plan",
+      (route.originalMergePlanRef ?? previous.mergePlanRef).reference,
+      purpose.mergePlan,
+    );
+    const validatedCandidateSetRefs = [...plan.validatedCandidateSetRefs];
+    const separate = decision.decisionKind === "keep-separate";
+    if (separate) {
+      if (group.members.length < 2) throw stale();
+    } else {
+      if (!decision.revisedCandidateSetRef) throw stale();
+      const { revision } = await read<RiskCandidateSetV1>(
+        "candidate-set",
+        decision.revisedCandidateSetRef.reference,
+        purpose.candidateSet,
+      );
+      if (!revision || !sameRef(revision.groupRef.reference, groupRef.reference)) throw stale();
+      const source = validatedCandidateSetRefs.findIndex((ref) =>
+        sameRef(ref.reference, revision.sourceValidatedCandidateSetRef.reference),
+      );
+      if (source < 0) throw stale();
+      validatedCandidateSetRefs[source] = revision.validatedCandidateSetRef;
+    }
+    return { groupRef, group, validatedCandidateSetRefs, separate };
+  }
+
   async #mergeRunCandidates(
     command: Extract<
       IdentificationFinalizationCommandV1,
@@ -3662,11 +3811,15 @@ export class RiskCandidateFinalizationService {
       );
     }
     assertMergePolicyWeights(mergePolicy);
+    const reroute = command.payload.reroute;
+    const change = reroute && (await this.#resolveReroute(command, current, occurredAt, reroute));
+    const validatedCandidateSetRefs =
+      change?.validatedCandidateSetRefs ?? command.payload.validatedCandidateSetRefs;
     const validatedRows: Extract<
       RiskCandidateFinalizationResultRowV1,
       { readonly resultKind: "validated-candidate-set" }
     >[] = [];
-    for (const ref of command.payload.validatedCandidateSetRefs) {
+    for (const ref of validatedCandidateSetRefs) {
       const row = await this.#readRow({
         projectId: command.projectId,
         resultKind: "validated-candidate-set",
@@ -3702,6 +3855,24 @@ export class RiskCandidateFinalizationService {
         }),
       );
     }
+    const candidates = change
+      ? resolved.candidates.filter((candidate) =>
+          change.group.members.some(
+            (member) =>
+              member.candidateId === candidate.candidateId &&
+              sameRef(member.workItemRef.reference, candidate.workItemRef.reference),
+          ),
+        )
+      : resolved.candidates;
+    if (change && candidates.length !== change.group.members.length)
+      throw new RiskCandidateFinalizationError(
+        blocked({
+          causalRunId: command.commandId,
+          occurredAt,
+          blockerKind: "reroute-member-mismatch",
+          blockerRef: change.groupRef,
+        }),
+      );
     const embedding = await options.model.embedRiskEvents({
       projectId: command.projectId,
       actorId: command.actorId,
@@ -3715,13 +3886,13 @@ export class RiskCandidateFinalizationService {
           : [],
       embeddingDeploymentRef: mergePolicy.embeddingDeploymentRef,
       budgetPolicyRef: mergePolicy.embeddingBudgetPolicyRef,
-      texts: resolved.candidates.map((candidate) => candidate.riskEvent),
+      texts: candidates.map((candidate) => candidate.riskEvent),
       authorization: current,
     });
     if (embedding.kind === "failed") {
       throw new RiskCandidateFinalizationError(embedding.error);
     }
-    if (embedding.vectors.length !== resolved.candidates.length) {
+    if (embedding.vectors.length !== candidates.length) {
       throw new RiskCandidateFinalizationError(
         terminalFailure({
           causalRunId: command.commandId,
@@ -3730,11 +3901,15 @@ export class RiskCandidateFinalizationService {
         }),
       );
     }
-    const drafts = buildMergeGroups({
-      candidates: resolved.candidates,
-      vectors: embedding.vectors,
-      policy: mergePolicy,
-    });
+    const drafts = change?.separate
+      ? candidates.flatMap((candidate, index) =>
+          buildMergeGroups({
+            candidates: [candidate],
+            vectors: [embedding.vectors[index]!],
+            policy: mergePolicy,
+          }),
+        )
+      : buildMergeGroups({ candidates, vectors: embedding.vectors, policy: mergePolicy });
     const identificationRunRef = identificationRunOfWorkPlan(command.projectId, workPlan.read);
     const groupRequests: ArtifactPersistRequestV1[] = [];
     const groupEntries: MergePlanV1["groups"] = [];
@@ -3830,16 +4005,15 @@ export class RiskCandidateFinalizationService {
         value: group,
       });
     }
-    const evaluatedCandidateRefs = resolved.candidates.map((candidate) => ({
+    const evaluatedCandidateRefs = candidates.map((candidate) => ({
       kind: "content-artifact" as const,
       reference: candidate.candidateRef,
     }));
     const mergePlanDigest = sha256CanonicalJson({
       identificationRunRef: identificationRunRef.reference,
       workPlanRef: command.payload.workPlanRef.reference,
-      validatedCandidateSetRefs: command.payload.validatedCandidateSetRefs.map(
-        (ref) => ref.reference,
-      ),
+      ...(reroute && { reroute }),
+      validatedCandidateSetRefs: validatedCandidateSetRefs.map((ref) => ref.reference),
       mergePolicyRef: mergePolicy.policyRef,
       embeddingDeploymentRef: mergePolicy.embeddingDeploymentRef,
       groupEntries: groupEntries.map((entry) => ({
@@ -3861,7 +4035,8 @@ export class RiskCandidateFinalizationService {
       identificationRunRef,
       inputSnapshotRef: workPlan.read.inputSnapshotRef,
       policySetRef: workPlan.read.inputSnapshot.identificationPolicySetRef,
-      validatedCandidateSetRefs: [...command.payload.validatedCandidateSetRefs],
+      ...(reroute && { reroute }),
+      validatedCandidateSetRefs: [...validatedCandidateSetRefs],
       mergePolicyRef: mergePolicy.policyRef,
       embeddingDeploymentRef: mergePolicy.embeddingDeploymentRef,
       embeddingArtifactRef: {
@@ -4096,7 +4271,24 @@ export class RiskCandidateFinalizationService {
     );
     const routeRequests: ArtifactPersistRequestV1[] = [];
     const routes: AcceptanceRouteV1[] = [];
-    const reviewTaskRefs: ReviewTaskRefV1[] = [];
+    const approvalSubmissionRefs: ApprovalSubmissionRefV1[] = [];
+    if (mergePlan.reroute) {
+      const { acceptanceRouteSetRef, groupRef } = mergePlan.reroute;
+      const previous = await this.#readRouteSet(
+        command,
+        current,
+        occurredAt,
+        acceptanceRouteSetRef,
+      );
+      for (const route of previous.routes) {
+        if (sameRef(groupRef.reference, route.groupRef.reference)) continue;
+        routes.push({
+          ...route,
+          originalMergePlanRef: route.originalMergePlanRef ?? previous.mergePlanRef,
+        });
+        if (route.routeKind === "review") approvalSubmissionRefs.push(route.approvalSubmissionRef);
+      }
+    }
     for (const entry of mergePlan.groups) {
       const groupRow = await this.#readRow({
         projectId: command.projectId,
@@ -4365,61 +4557,29 @@ export class RiskCandidateFinalizationService {
           }),
         );
       }
-      const reviewAuthorization = await options.authorization.issueBranchContext({
+      const submissionId = `${command.commandId}:acceptance:${entry.groupVersionId}`;
+      const submitted = await options.approval.submit({
+        commandId: submissionId,
+        idempotencyKey: submissionId,
         projectId: command.projectId,
         actorId: command.actorId,
-        invocationId: `${command.commandId}:review:${entry.groupVersionId}`,
-        requestedAt: occurredAt,
-        branch: "review-audit.request-review",
-        parentAuthorization: current,
-        requestedSpatialScopeRefs: [...current.spatialScopeRefs],
-        requestedSourceVersionRefs: [],
+        issuedAt: occurredAt,
+        authorizationContextRef: current.authorizationContextRef,
+        unit: command.unit,
+        approvalPoint: "identification-acceptance",
+        targetRef: entry.groupRef,
+        waitingRunRef: identificationRunRef,
       });
-      const reviewResult = await options.review.requestReview(
-        ReviewRequestV1Schema.parse({
-          commandId: `${command.commandId}:review:${entry.groupVersionId}`,
-          idempotencyKey: `${command.commandId}:review:${entry.groupVersionId}`,
-          projectId: command.projectId,
-          actorId: command.actorId,
-          issuedAt: occurredAt,
-          kind: "request-review",
-          authorization: reviewAuthorization,
-          payload: {
-            reviewType: "identification-group",
-            targetRef: entry.groupRef,
-            validationSnapshotRef: {
-              kind: "validation-snapshot",
-              reference: validationSnapshotRef.reference,
-            },
-            evidenceSnapshotRef: {
-              kind: "evidence-snapshot",
-              reference: evidenceSnapshotRef.reference,
-            },
-            waitingRunRef: identificationRunRef,
-            reviewPolicyRef: forcedReviewPolicy.reviewPolicyRef,
-          },
-        }),
-      );
-      if (reviewResult.kind === "failed") {
-        throw new RiskCandidateFinalizationError(reviewResult.error);
-      }
-      if (reviewResult.kind !== "succeeded") {
-        throw new RiskCandidateFinalizationError(
-          terminalFailure({
-            causalRunId: command.commandId,
-            occurredAt,
-            stage: "review-request-unexpected-outcome",
-          }),
-        );
-      }
-      reviewTaskRefs.push(reviewResult.result.reviewTaskRef);
+      if (submitted.kind === "failed") throw new RiskCandidateFinalizationError(submitted.error);
+      const { approvalSubmissionRef } = submitted.value.submission;
+      approvalSubmissionRefs.push(approvalSubmissionRef);
       routes.push({
         routeKind: "review",
         groupId: entry.groupId,
         groupVersionId: entry.groupVersionId,
         groupRef: entry.groupRef,
         compositeConfidence: confidenceOutcome.confidence,
-        reviewTaskRef: reviewResult.result.reviewTaskRef,
+        approvalSubmissionRef,
         waitingRunRef: identificationRunRef,
         validationSnapshotRef,
         evidenceSnapshotRef,
@@ -4444,7 +4604,7 @@ export class RiskCandidateFinalizationService {
               routeKind: route.routeKind,
               groupId: route.groupId,
               groupVersionId: route.groupVersionId,
-              reviewTaskRef: route.reviewTaskRef.reference,
+              approvalSubmissionRef: route.approvalSubmissionRef.reference,
             },
       ),
     });
@@ -4523,7 +4683,7 @@ export class RiskCandidateFinalizationService {
         }),
       );
     }
-    return { kind: "route", acceptanceRouteSetRef, reviewTaskRefs };
+    return { kind: "route", acceptanceRouteSetRef, approvalSubmissionRefs };
   }
 
   // --------------------------------- RI-S63～S65 验收决定、标准化记录与事件原子成立
@@ -4541,30 +4701,12 @@ export class RiskCandidateFinalizationService {
       causalRunId: command.commandId,
       policyRef: command.authorization.authorizationPolicyRef,
     });
-    const routeRow = await this.#readRow({
-      projectId: command.projectId,
-      resultKind: "acceptance-route-set",
-      resultId: command.payload.acceptanceRouteSetRef.reference.entityId,
-      resultVersionId: command.payload.acceptanceRouteSetRef.reference.versionId,
-    });
-    if (routeRow === undefined || routeRow.resultKind !== "acceptance-route-set") {
-      throw new RiskCandidateFinalizationError(
-        blocked({
-          causalRunId: command.commandId,
-          occurredAt,
-          blockerKind: "acceptance-route-set-not-found",
-          blockerRef: command.payload.acceptanceRouteSetRef,
-        }),
-      );
-    }
-    const routeSet = await this.#readRegistered<AcceptanceRouteSetV1>({
-      row: routeRow,
-      projectId: command.projectId,
-      actorId: command.actorId,
-      requestedAt: occurredAt,
-      purposeCode: RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1.acceptanceRouteSet,
-      authorization: current,
-    });
+    const routeSet = await this.#readRouteSet(
+      command,
+      current,
+      occurredAt,
+      command.payload.acceptanceRouteSetRef,
+    );
     // 记录的空间范围与来源版本只能来自组内成员工作项对应的已登记工作计划：工作项是识别域内
     // 唯一同时带这两个事实的登记对象。工作计划整份读一次并按精确 ref 建索引，不逐组重读。
     const workPlanRead = await options.workPlanReader.readExact({
@@ -4642,7 +4784,7 @@ export class RiskCandidateFinalizationService {
     const skippedGroupRefs: AcceptanceRouteSetV1["routes"][number]["groupRef"][] = [];
     for (const route of routeSet.routes) {
       let decisionKind: string;
-      let reviewDecisionRef: VersionReference | undefined;
+      let approvalDecisionRef: VersionReference | undefined;
       if (route.routeKind === "automatic") {
         const automaticKey = `route-decision\u0000${referenceKey(route.routeDecisionRef.reference)}`;
         if (!decisionKeys.has(automaticKey)) {
@@ -4701,7 +4843,7 @@ export class RiskCandidateFinalizationService {
           await options.reviewDecisionReader.readIdentificationGroupDecision({
             projectId: command.projectId,
             groupRef: route.groupRef,
-            reviewTaskRef: route.reviewTaskRef,
+            approvalSubmissionRef: route.approvalSubmissionRef,
             authorization: reviewAuthorization,
             invocationId: `${command.commandId}:review-read:${route.groupVersionId}`,
             requestedAt: occurredAt,
@@ -4722,7 +4864,7 @@ export class RiskCandidateFinalizationService {
           skippedGroupRefs.push(route.groupRef);
           continue;
         }
-        const reviewKey = `review-decision\u0000${referenceKey(read.reviewDecisionRef.reference)}`;
+        const reviewKey = `approval-decision\u0000${referenceKey(read.approvalDecisionRef.reference)}`;
         if (!decisionKeys.has(reviewKey)) {
           throw new RiskCandidateFinalizationError(
             blocked({
@@ -4734,7 +4876,7 @@ export class RiskCandidateFinalizationService {
           );
         }
         decisionKind = read.decisionKind;
-        reviewDecisionRef = read.reviewDecisionRef.reference;
+        approvalDecisionRef = read.approvalDecisionRef.reference;
         expectedDecisionKeys.add(reviewKey);
       }
       const disposition = decisionDispositionFor(decisionKind);
@@ -4904,12 +5046,15 @@ export class RiskCandidateFinalizationService {
         workPlanRef: routeSet.workPlanRef,
         identificationRunRef: routeSet.identificationRunRef,
         inputSnapshotRef: routeSet.inputSnapshotRef,
-        mergePlanRef: routeSet.mergePlanRef,
+        mergePlanRef: route.originalMergePlanRef ?? routeSet.mergePlanRef,
         ...(route.routeKind === "automatic" ? { routeDecisionRef: route.routeDecisionRef } : {}),
-        ...(reviewDecisionRef === undefined
+        ...(approvalDecisionRef === undefined
           ? {}
           : {
-              reviewDecisionRef: { kind: "review-decision" as const, reference: reviewDecisionRef },
+              approvalDecisionRef: {
+                kind: "approval-decision" as const,
+                reference: approvalDecisionRef,
+              },
             }),
         groupId: route.groupId,
         groupVersionId: route.groupVersionId,
@@ -5014,6 +5159,7 @@ export class RiskCandidateFinalizationService {
       actorRef: command.actorId,
       authorizationContextRef: closing.authorizationContextRef,
       issuedAt: command.issuedAt,
+      ...(command.unit === undefined ? {} : { unit: command.unit }),
     });
     let abort:
       | { readonly kind: "replayed" }
@@ -5157,7 +5303,7 @@ export class RiskCandidateFinalizationService {
   // ------------------------------------------- C23 人工修订窄端口（D-03/D-04/D-08）
 
   /**
-   * C23 人工修订窄端口（design D-03/D-04/D-08）：以调用者提交的 `review-audit.decide-review`
+   * C23 人工修订窄端口（design D-03/D-04/D-08）：以调用者提交的 `risk-identification.approve-acceptance`
    * 上下文复验当前授权，证明目标候选同时属于任务目标组、来源候选集与来源已校验集，构造只改写
    * 允许字段的不可变后继候选集，按来源已校验集冻结的策略重跑确定性校验，并在一个 C03 事务登记
    * 两类既有结果与一条审计。不调用模型、不写正式记录、不发领域事件；失败以闭合结果返回。
@@ -5183,14 +5329,128 @@ export class RiskCandidateFinalizationService {
     }
   }
 
+  async correctCandidate(
+    command: IdentificationSupplementCommandV1,
+  ): Promise<IdentificationSupplementResultV1> {
+    const parsed = IdentificationSupplementCommandV1Schema.safeParse(command);
+    if (!parsed.success || parsed.data.payload.kind !== "result-correction")
+      return {
+        kind: "failed",
+        error: unsupportedContract(command.commandId, this.#now().toISOString()),
+      };
+    const { groupRef } = parsed.data.payload;
+    const key = {
+      projectId: command.projectId,
+      groupEntityId: groupRef.reference.entityId,
+      requestDigest: groupRef.reference.versionId,
+    };
+    try {
+      const result = await this.#prepareReviewRevision(
+        {
+          ...parsed.data,
+          ...parsed.data.payload,
+          invocationId: command.commandId,
+          validationSnapshotRef: validationSnapshotRefFor(key),
+          evidenceSnapshotRef: evidenceSnapshotRefFor(key),
+        },
+        "risk-identification.supplement",
+      );
+      return {
+        kind: "succeeded",
+        result: {
+          kind: "candidate-revised",
+          revisedCandidateSetRef: result.revisedCandidateSetRef,
+        },
+      };
+    } catch (error) {
+      if (error instanceof RiskCandidateFinalizationError)
+        return { kind: "failed", error: error.details };
+      throw error;
+    }
+  }
+
+  async verifyApprovalTarget(
+    command: Extract<
+      IdentificationFinalizationCommandV1,
+      { kind: "approve-acceptance" | "resubmit-acceptance" }
+    >,
+  ): Promise<ModuleErrorV1 | undefined> {
+    const { targetRef } = command.payload;
+    if (
+      command.kind === "resubmit-acceptance" ||
+      command.payload.decision.kind === "keep-separate"
+    ) {
+      const row =
+        targetRef.kind === "identification-group" &&
+        (await this.#readRow({
+          projectId: command.projectId,
+          resultKind: "identification-group",
+          resultId: targetRef.reference.entityId,
+          resultVersionId: targetRef.reference.versionId,
+        }));
+      if (!row || row.resultKind !== "identification-group")
+        return blocked({
+          causalRunId: command.commandId,
+          occurredAt: command.issuedAt,
+          blockerKind: "identification-group-not-found",
+          blockerRef: targetRef,
+        });
+      const group = await this.#readRegistered<IdentificationGroupV1>({
+        row,
+        projectId: command.projectId,
+        actorId: command.actorId,
+        requestedAt: command.issuedAt,
+        authorization: command.authorization,
+        purposeCode: RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1.group,
+      });
+      if (command.kind === "approve-acceptance" && group.members.length < 2)
+        return blocked({
+          causalRunId: command.commandId,
+          occurredAt: command.issuedAt,
+          blockerKind: "group-not-splittable",
+          blockerRef: targetRef,
+        });
+      return;
+    }
+    const { decision } = command.payload;
+    if (decision.kind !== "approve-revised-candidate") return;
+    const ref = decision.revisedCandidateRef;
+    const row = await this.#readRow({
+      projectId: command.projectId,
+      resultKind: "candidate-set",
+      resultId: ref.reference.entityId,
+      resultVersionId: ref.reference.versionId,
+    });
+    if (row?.resultKind === "candidate-set" && targetRef.kind === "identification-group") {
+      const set = await this.#readRegistered<RiskCandidateSetV1>({
+        row,
+        projectId: command.projectId,
+        actorId: command.actorId,
+        requestedAt: command.issuedAt,
+        authorization: command.authorization,
+        purposeCode: RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1.candidateSet,
+      });
+      if (set.revision && sameRef(set.revision.groupRef.reference, targetRef.reference)) return;
+    }
+    return blocked({
+      causalRunId: command.commandId,
+      occurredAt: command.issuedAt,
+      blockerKind: "revision-group-mismatch",
+      blockerRef: targetRef,
+    });
+  }
+
   async #prepareReviewRevision(
-    input: IdentificationReviewRevisionRequestV1,
-  ): Promise<IdentificationReviewRevisionOutcomeV1> {
+    input: IdentificationReviewRevisionRequestV1 & { readonly unit?: AtomicCommandV1["unit"] },
+    branch:
+      | "risk-identification.approve-acceptance"
+      | "risk-identification.supplement" = "risk-identification.approve-acceptance",
+  ): Promise<Extract<IdentificationReviewRevisionOutcomeV1, { kind: "revised" }>> {
     const options = this.#options;
     const occurredAt = input.issuedAt;
     const current = await this.#requireCurrent({
       authorization: input.authorization,
-      branch: "review-audit.decide-review",
+      branch,
       causalRunId: input.invocationId,
       policyRef: input.authorization.authorizationPolicyRef,
     });
@@ -5548,7 +5808,7 @@ export class RiskCandidateFinalizationService {
           authorizationDenied({
             causalRunId: input.invocationId,
             occurredAt,
-            requiredActions: branchActions("review-audit.decide-review"),
+            requiredActions: branchActions(branch),
             policyRef: input.authorization.authorizationPolicyRef,
           }),
         );
@@ -5690,7 +5950,14 @@ export class RiskCandidateFinalizationService {
           }),
           artifactId: this.#artifactID("candidate-set", revisedCandidateSetRef.reference),
           purposeCode: RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1.candidateSet,
-          value: revisedSet,
+          value: {
+            ...revisedSet,
+            revision: {
+              groupRef: input.groupRef,
+              sourceValidatedCandidateSetRef: input.sourceValidatedCandidateSetRef,
+              validatedCandidateSetRef,
+            },
+          },
         },
         {
           row: RiskCandidateFinalizationResultRowV1Schema.parse({
@@ -5721,6 +5988,7 @@ export class RiskCandidateFinalizationService {
       occurredAt,
       authorization: current,
       actorId: input.actorId,
+      unit: input.unit,
       commandKind: "identification.review-revision-validated",
       commandId: revisionCommandId,
       idempotencyKey: `${input.idempotencyKey}:revision`,

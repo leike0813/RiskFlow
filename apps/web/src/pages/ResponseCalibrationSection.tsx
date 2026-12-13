@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { randomId } from "../shared/randomId.js";
+import { useState } from "react";
 import type { CalibrationChangeSummaryV1 } from "@riskflow/contracts/ports";
 import { Card } from "../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
@@ -21,8 +22,8 @@ import {
   type CalibrationView,
   type KindRef,
 } from "../api/operations";
-import { FieldCard, FieldRow, stateTone } from "./assessmentResponseShared";
-import { readReviewTaskDetail } from "../api/agentAuditOperations";
+import { FieldRow, stateTone } from "./assessmentResponseShared";
+import { readApprovalSubmission } from "../api/operations";
 
 const CALIBRATION_STATUS_LABEL: Readonly<Record<string, string>> = {
   "pending-review": "待复核",
@@ -160,7 +161,6 @@ export interface ResponseCalibrationSectionProps {
 export default function ResponseCalibrationSection({ recordRef }: ResponseCalibrationSectionProps) {
   const { selector, context } = useEngineering();
   const [tick, setTick] = useState(0);
-  const [selectedDecision, setSelectedDecision] = useState<KindRef | null>(null);
   const contextKey = JSON.stringify([
     selector.projectId,
     selector.revisionId,
@@ -169,9 +169,6 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
     recordRef.reference.entityId,
     recordRef.reference.versionId,
   ]);
-  useEffect(() => {
-    setSelectedDecision(null);
-  }, [contextKey]);
 
   const calibration = usePageQuery<CalibrationView>(
     (projectId, signal) => readCalibrationSuggestion(projectId, recordRef, signal),
@@ -183,41 +180,42 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
       tick,
     ],
   );
-  const reviewTaskRef =
-    calibration.state.kind === "ready" ? calibration.state.value.reviewTaskRef : undefined;
+  const approvalSubmissionRef =
+    calibration.state.kind === "ready" ? calibration.state.value.approvalSubmissionRef : undefined;
   const review = usePageQuery(
     (projectId, signal) =>
-      reviewTaskRef === undefined
+      approvalSubmissionRef === undefined
         ? Promise.resolve(null)
-        : readReviewTaskDetail(
-            projectId,
-            { kind: "review-task", reference: reviewTaskRef.reference },
-            signal,
-          ),
-    [reviewTaskRef?.reference.entityId, reviewTaskRef?.reference.versionId, context.revision, tick],
+        : readApprovalSubmission(projectId, approvalSubmissionRef.reference, signal),
+    [
+      approvalSubmissionRef?.reference.entityId,
+      approvalSubmissionRef?.reference.versionId,
+      context.revision,
+      tick,
+    ],
   );
 
   const scope = useProjectConfirmationScope();
 
   const calibrationPlan = (
     suggestionRef: KindRef,
-    reviewDecisionRef: KindRef,
+    approvalDecisionRef: KindRef,
     outcome: CalibrationReviewOutcomeV1 | "approve-draft-creation",
   ): CommandConfirmationPlanV1<PreparedCommandV1> => {
     // 请求在打开确认这一刻定型：命令身份、幂等键与两条收口分支各自的载荷此后不再重算。
     if (scope === undefined || scope.kind !== "project") throw clientError("CONTRACT_INVALID");
-    const commandId = `demo-cal-${outcome}-${suggestionRef.reference.entityId}-${suggestionRef.reference.versionId}-${reviewDecisionRef.reference.entityId}-${reviewDecisionRef.reference.versionId}`;
+    const commandId = randomId();
     const request =
       outcome === "approve-draft-creation"
         ? prepareCalibrationGovernanceDraft(scope.projectId, {
             commandId,
             calibrationSuggestionRef: suggestionRef,
-            reviewDecisionRef,
+            approvalDecisionRef,
           })
         : prepareCalibrationReviewOutcome(scope.projectId, {
             commandId,
             calibrationSuggestionRef: suggestionRef,
-            reviewDecisionRef,
+            approvalDecisionRef,
             outcome,
           });
     return {
@@ -227,13 +225,8 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
           ? "warning-response.calibration-governance-draft"
           : "warning-response.calibration-review-outcome",
       scope,
-      targets: [asContractReference(suggestionRef), asContractReference(reviewDecisionRef)],
-      inputVersions: [
-        {
-          entityId: suggestionRef.reference.entityId,
-          versionId: suggestionRef.reference.versionId,
-        },
-      ],
+      targets: [asContractReference(suggestionRef), asContractReference(approvalDecisionRef)],
+      inputVersions: [suggestionRef.reference, approvalDecisionRef.reference],
       expectedFacts: ["calibration-suggestion:v1"],
       summary: {
         action:
@@ -258,9 +251,6 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
     };
   };
 
-  const decideRef = (value: CalibrationView): KindRef | null =>
-    value.reviewDecisionRef ?? selectedDecision;
-
   const actions = calibration.state.kind === "ready" ? calibration.state.value.actions : [];
   const outcomeAvailability = actionAvailability(
     actions,
@@ -270,14 +260,6 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
     actions,
     "warning-response.calibration-governance-draft",
   );
-  const hasDecisionFor = (outcome: string): boolean => {
-    const decision = review.state.kind === "ready" ? review.state.value?.decision : undefined;
-    return (
-      calibration.state.kind === "ready" &&
-      decideRef(calibration.state.value) !== null &&
-      decision?.decision.kind === outcome
-    );
-  };
 
   return (
     <PageStateView
@@ -335,9 +317,6 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
                 })}
               </ol>
             )}
-            <p className="ar-note">
-              摘要只用于呈现，完整重建入口是候选工件引用；摘要不能作为写命令载荷。
-            </p>
           </Card>
 
           <Card title="证据与冻结策略" style={{ marginTop: 16 }}>
@@ -370,149 +349,82 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
             </dl>
           </Card>
 
-          {(outcomeAvailability === "allowed" || draftAvailability === "allowed") && (
-            <Card title="复核决定" style={{ marginTop: 16 }}>
-              <PageStateView state={review.state} title="复核决定" onRetry={review.retry}>
-                {(task) =>
-                  task?.decision === undefined ? (
-                    <p className="ar-note">请先在该建议的复核任务中完成整体决定。</p>
-                  ) : (
-                    <label className="ar-form-field">
-                      已有整体决定
-                      <select
-                        value={decideRef(value) === null ? "" : JSON.stringify(decideRef(value))}
-                        onChange={(event) =>
-                          setSelectedDecision(
-                            event.target.value === "" ? null : task.decision!.reviewDecisionRef,
-                          )
-                        }
-                      >
-                        <option value="">请选择已登记决定</option>
-                        <option value={JSON.stringify(task.decision.reviewDecisionRef)}>
-                          {REVIEW_KIND_LABEL[String(task.decision.decision.kind)] ??
-                            "已登记整体决定"}
-                        </option>
-                      </select>
-                    </label>
-                  )
-                }
-              </PageStateView>
-            </Card>
-          )}
-          <div className="ar-two-col" style={{ marginTop: 16 }}>
-            <FieldCard title="记录拒绝 / 退回">
-              <p className="ar-note">
-                两条收口分支各走各自的公共命令。收口成功输出偏差记录引用与版本； 不创建后继候选。
-              </p>
-              <ConfirmButton
-                label="记录拒绝"
-                tone="danger"
-                availability={availabilityFromBusiness(
-                  outcomeAvailability === "hidden" || outcomeAvailability === null
-                    ? "hidden"
-                    : outcomeAvailability === "allowed" && hasDecisionFor("reject")
-                      ? "allowed"
-                      : "business-unavailable",
-                  { kind: "business", actions: ["approve-calibration"] },
-                )}
-                requiredPermission={{
-                  kind: "business",
-                  actions: ["approve-calibration"],
-                }}
-                scope={scope}
-                intentRevision={JSON.stringify([contextKey, selectedDecision])}
-                createPlan={() => {
-                  const reviewDecisionRef = decideRef(value);
-                  if (reviewDecisionRef === null) throw clientError("CONTRACT_INVALID");
-                  return calibrationPlan(
-                    value.calibrationSuggestionRef,
-                    reviewDecisionRef,
-                    "reject",
-                  );
-                }}
-                submit={async (plan) => ({
-                  kind: "reference",
-                  resultRef: asContractReference(
-                    (await sendCalibrationReviewOutcome(plan.request)).deviationRecordRef,
-                  ),
-                })}
-                onSucceeded={() => setTick((value) => value + 1)}
-              />
-              <ConfirmButton
-                label="记录退回"
-                availability={availabilityFromBusiness(
-                  outcomeAvailability === "hidden" || outcomeAvailability === null
-                    ? "hidden"
-                    : outcomeAvailability === "allowed" && hasDecisionFor("return-for-revision")
-                      ? "allowed"
-                      : "business-unavailable",
-                  { kind: "business", actions: ["approve-calibration"] },
-                )}
-                requiredPermission={{
-                  kind: "business",
-                  actions: ["approve-calibration"],
-                }}
-                scope={scope}
-                intentRevision={JSON.stringify([contextKey, selectedDecision])}
-                createPlan={() => {
-                  const reviewDecisionRef = decideRef(value);
-                  if (reviewDecisionRef === null) throw clientError("CONTRACT_INVALID");
-                  return calibrationPlan(
-                    value.calibrationSuggestionRef,
-                    reviewDecisionRef,
-                    "return-for-revision",
-                  );
-                }}
-                submit={async (plan) => ({
-                  kind: "reference",
-                  resultRef: asContractReference(
-                    (await sendCalibrationReviewOutcome(plan.request)).deviationRecordRef,
-                  ),
-                })}
-                onSucceeded={() => setTick((value) => value + 1)}
-              />
-            </FieldCard>
-
-            <FieldCard title="创建治理草案">
-              <p className="ar-note">
-                批准只生成未发布修订：草案、知识修订与候选工件按精确引用登记，
-                发布仍由既有知识治理负责。
-              </p>
-              <ConfirmButton
-                label="创建治理草案"
-                availability={availabilityFromBusiness(
-                  draftAvailability === "hidden" || draftAvailability === null
-                    ? "hidden"
-                    : draftAvailability === "allowed" && hasDecisionFor("approve-draft-creation")
-                      ? "allowed"
-                      : "business-unavailable",
-                  { kind: "business", actions: ["approve-calibration"] },
-                )}
-                requiredPermission={{
-                  kind: "business",
-                  actions: ["approve-calibration"],
-                }}
-                scope={scope}
-                intentRevision={JSON.stringify([contextKey, selectedDecision])}
-                createPlan={() => {
-                  const reviewDecisionRef = decideRef(value);
-                  if (reviewDecisionRef === null) throw clientError("CONTRACT_INVALID");
-                  return calibrationPlan(
-                    value.calibrationSuggestionRef,
-                    reviewDecisionRef,
-                    "approve-draft-creation",
-                  );
-                }}
-                submit={async (plan) => ({
-                  kind: "reference",
-                  resultRef: asContractReference(
-                    (await sendCalibrationGovernanceDraft(plan.request)).knowledgeRevisionRef,
-                  ),
-                })}
-                onSucceeded={() => setTick((value) => value + 1)}
-              />
-            </FieldCard>
-          </div>
+          {approvalSubmissionRef &&
+            (outcomeAvailability === "allowed" || draftAvailability === "allowed") && (
+              <Card title="审批决定" style={{ marginTop: 16 }}>
+                <PageStateView state={review.state} title="审批决定" onRetry={review.retry}>
+                  {(task) => {
+                    if (!task?.decision)
+                      return (
+                        <p className="ar-note">
+                          {task?.status === "withdrawn" ? "提交已撤回" : "等待校准审批"}
+                        </p>
+                      );
+                    const { approvalDecisionRef, decision } = task.decision;
+                    if (
+                      decision.reviewType !== "calibration-suggestion" ||
+                      task.approvalSubmissionRef.targetRef.kind !==
+                        value.calibrationSuggestionRef.kind ||
+                      task.approvalSubmissionRef.targetRef.reference.entityId !==
+                        value.calibrationSuggestionRef.reference.entityId ||
+                      task.approvalSubmissionRef.targetRef.reference.versionId !==
+                        value.calibrationSuggestionRef.reference.versionId
+                    )
+                      return <p className="ar-note">无法核对审批对象</p>;
+                    const outcome = decision.kind;
+                    const draft = outcome === "approve-draft-creation";
+                    const allowed = draft ? draftAvailability : outcomeAvailability;
+                    return (
+                      <>
+                        <p>
+                          {REVIEW_KIND_LABEL[outcome]} {task.decision.reason}
+                        </p>
+                        {allowed === "allowed" && !value.approvalDecisionRef && (
+                          <ConfirmButton
+                            label={
+                              draft
+                                ? "创建治理草案"
+                                : outcome === "reject"
+                                  ? "记录拒绝"
+                                  : "记录退回"
+                            }
+                            tone={outcome === "reject" ? "danger" : "primary"}
+                            availability={availabilityFromBusiness(allowed, {
+                              kind: "business",
+                              actions: ["approve-calibration"],
+                            })}
+                            requiredPermission={{
+                              kind: "business",
+                              actions: ["approve-calibration"],
+                            }}
+                            scope={scope}
+                            intentRevision={JSON.stringify([contextKey, approvalDecisionRef])}
+                            createPlan={() =>
+                              calibrationPlan(
+                                value.calibrationSuggestionRef,
+                                approvalDecisionRef,
+                                outcome,
+                              )
+                            }
+                            submit={async (plan) => ({
+                              kind: "reference",
+                              resultRef: asContractReference(
+                                draft
+                                  ? (await sendCalibrationGovernanceDraft(plan.request))
+                                      .knowledgeRevisionRef
+                                  : (await sendCalibrationReviewOutcome(plan.request))
+                                      .deviationRecordRef,
+                              ),
+                            })}
+                            onSucceeded={() => setTick((value) => value + 1)}
+                          />
+                        )}
+                      </>
+                    );
+                  }}
+                </PageStateView>
+              </Card>
+            )}
           <Card title="追溯与重放" style={{ marginTop: 16 }}>
             <p className="ar-note">以下为校准建议、偏差事实、候选工件与冻结策略引用。</p>
             <TechnicalDetails
@@ -537,20 +449,20 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
                   label: "偏差记录",
                   value: `${value.deviationRecordRef.reference.entityId} · ${value.deviationRecordVersionId}`,
                 },
-                ...(value.reviewTaskRef === undefined
+                ...(value.approvalSubmissionRef === undefined
                   ? []
                   : [
                       {
                         label: "复核任务",
-                        value: `${value.reviewTaskRef.reference.entityId} · ${value.reviewTaskRef.reference.versionId}`,
+                        value: `${value.approvalSubmissionRef.reference.entityId} · ${value.approvalSubmissionRef.reference.versionId}`,
                       },
                     ]),
-                ...(value.reviewDecisionRef === undefined
+                ...(value.approvalDecisionRef === undefined
                   ? []
                   : [
                       {
-                        label: "复核决定",
-                        value: `${value.reviewDecisionRef.reference.entityId} · ${value.reviewDecisionRef.reference.versionId}`,
+                        label: "审批决定",
+                        value: `${value.approvalDecisionRef.reference.entityId} · ${value.approvalDecisionRef.reference.versionId}`,
                       },
                     ]),
                 ...(value.candidateArtifactRef === undefined

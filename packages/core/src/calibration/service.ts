@@ -99,7 +99,7 @@ export const deriveCalibrationSuggestionRef = (input: {
 /** 退回决定预留后继版本；身份只由精确前驱与精确决定决定。 */
 export const deriveSuccessorCalibrationSuggestionRef = (input: {
   readonly predecessorSuggestionRef: VersionReference;
-  readonly reviewDecisionRef: VersionReference;
+  readonly approvalDecisionRef: VersionReference;
 }): { readonly kind: "calibration-suggestion"; readonly reference: VersionReference } => {
   const predecessorVersion = Number.parseInt(input.predecessorSuggestionRef.versionId, 10);
   if (!Number.isSafeInteger(predecessorVersion) || predecessorVersion < 1) {

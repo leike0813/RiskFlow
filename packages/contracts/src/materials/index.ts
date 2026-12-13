@@ -213,6 +213,9 @@ export const MaterialPackageApprovalV1Schema = z.strictObject({
 export type MaterialPackageApprovalV1 = z.infer<typeof MaterialPackageApprovalV1Schema>;
 export const MaterialPublicationApprovalV1Schema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("user-confirmed"), decisionRef: VersionReferenceSchema }),
+  // 发布命令自带人工确认（design D-06）：知识发布不再有独立复核决定，确认人即发布命令执行者；
+  // 读面只给出确认人，理由正文不进入读面。
+  z.strictObject({ kind: z.literal("command-confirmed"), confirmedBy: IdentifierSchema }),
   MaterialPackageApprovalV1Schema,
 ]);
 export type MaterialPublicationApprovalV1 = z.infer<typeof MaterialPublicationApprovalV1Schema>;
@@ -335,12 +338,29 @@ export type MaterialCatalogMutationCommandV1 = z.infer<
   typeof MaterialCatalogMutationCommandV1Schema
 >;
 
+/**
+ * 工程资料材料维护命令（MAT-R11）：工程域材料的适用放置与解析纠错由本工程项目管理员受理，
+ * 与公共库目录维护分属不同对象层级；两条 action 与公共库共用同一形状，载荷字段只声明一次。
+ * 工程归属由服务端按路由确定，客户端不自报归属。
+ */
+export const ProjectMaterialMaintenanceCommandV1Schema = z.strictObject({
+  ...materialCommandIdentity,
+  action: z.discriminatedUnion("kind", [
+    MaterialPlacementActionV1Schema,
+    MaterialParseCorrectionActionV1Schema,
+  ]),
+});
+export type ProjectMaterialMaintenanceCommandV1 = z.infer<
+  typeof ProjectMaterialMaintenanceCommandV1Schema
+>;
+
 export const MaterialCommandV1Schema = z.strictObject({
   ...materialCommandIdentity,
   action: z.discriminatedUnion("kind", [
     ...materialCatalogActions,
     z.strictObject({
       kind: z.literal("publish"),
+      reason: z.string().trim().min(1).max(4000),
       materialId: IdentifierSchema,
       expectedRevision: z.number().int().positive(),
       originalRef: MaterialOriginalRefV1Schema,

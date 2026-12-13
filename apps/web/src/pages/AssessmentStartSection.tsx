@@ -3,14 +3,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent 
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   ContractReferenceV1Schema,
+  ASSESSMENT_REASON_V1_VALUES,
+  type AssessmentReasonV1,
   type ContractReferenceV1,
   type RiskInputFactFieldV1,
 } from "@riskflow/contracts/ports";
 import type { EvidenceReference } from "@riskflow/contracts/common";
-import {
-  WORKFLOW_REASSESSMENT_REASONS_V1,
-  type WorkflowReassessmentReasonV1,
-} from "@riskflow/contracts/vocabulary";
 import { Card } from "../components/Card";
 import { MissingItemsNotice } from "../components/MissingItemsNotice";
 import { ViewDisclosure } from "../components/ViewDisclosure.js";
@@ -19,7 +17,7 @@ import { PageStateView } from "../components/PageStateView";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { clientError } from "../api/client";
 import { availabilityFromBusiness } from "../shared/actions.js";
-import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
+import { useCurrentUnit, useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import {
   actionAvailability,
   asContractReference,
@@ -47,14 +45,12 @@ import {
 } from "../api/operations";
 import { FieldCard, FieldRow, NextPageButton, VersionRefText } from "./assessmentResponseShared";
 import {
-  ASSESSMENT_REASSESSMENT_REASON_DEFAULT_V1,
   assessmentRefUpdate,
   assessmentReassessmentReasonCandidateV1,
   assessmentRiskInputUpdate,
   isMonitoringChangeReferenceV1,
   parseAssessmentStartSelection,
   pendingCatalogQueryV1,
-  reassessmentEntryFactsV1,
   withAssessmentSelection,
   type AssessmentSelectionUpdateV1,
 } from "./assessmentShared";
@@ -585,6 +581,7 @@ function ChangedInputPicker({
  */
 export default function AssessmentStartSection() {
   const { selector } = useEngineering();
+  const unit = useCurrentUnit();
   const navigate = useNavigate();
   const projectPath = useProjectPath();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -615,9 +612,9 @@ export default function AssessmentStartSection() {
   >({});
   const [changedRefs, setChangedRefs] = useState<readonly ContractReferenceV1[]>([]);
   const [pasteError, setPasteError] = useState<string | null>(null);
-  const [reason, setReason] = useState<WorkflowReassessmentReasonV1>(
-    ASSESSMENT_REASSESSMENT_REASON_DEFAULT_V1,
-  );
+  const [reason, setReason] = useState<AssessmentReasonV1>("applicability-metadata");
+  const [historicalBackfill, setHistoricalBackfill] = useState(false);
+  const [effectiveAt, setEffectiveAt] = useState(() => new Date().toISOString().slice(0, 16));
 
   const entryMode: "assess" | "reassess" =
     selection.entryMode.kind === "selected" ? selection.entryMode.value : "assess";
@@ -856,7 +853,8 @@ export default function AssessmentStartSection() {
     if (previousRecord === null) {
       updateSelection({ ...assessmentRefUpdate("previous", record.assessmentRecordRef) });
     }
-    setReason(assessmentReassessmentReasonCandidateV1(record.reassessmentReason));
+    const candidateReason = assessmentReassessmentReasonCandidateV1(record.reassessmentReason);
+    setReason(candidateReason === "weight-strategy" ? "weight-or-strategy" : candidateReason);
     setChangedRefs(record.changedInputRefs.filter(isMonitoringChangeReferenceV1));
     setPasteError(null);
   }, [reassessPrefillKey, predecessorRecord.state, previousRecord, updateSelection]);
@@ -894,14 +892,14 @@ export default function AssessmentStartSection() {
   );
   const riskSourceVersionRefs = riskSources.state.kind === "ready" ? riskSources.state.value : null;
 
-  const runPolicy =
-    entry.state.kind === "ready" && entry.state.value?.runPolicy.kind === "available"
-      ? entry.state.value.runPolicy
-      : null;
   const preparationMissingKinds =
     entry.state.kind === "ready" ? (entry.state.value?.preparationMissingKinds ?? []) : [];
-  const actionBranch =
-    entryMode === "assess" ? "risk-assessment.initial" : "risk-assessment.reassessment";
+  const startMode = historicalBackfill
+    ? "historical-backfill"
+    : entryMode === "assess"
+      ? "initial"
+      : "reassessment";
+  const actionBranch = `risk-assessment.${startMode}`;
   const availability =
     entry.state.kind === "ready" && entry.state.value !== null
       ? actionAvailability(entry.state.value.actions, actionBranch)
@@ -931,29 +929,31 @@ export default function AssessmentStartSection() {
     applicability === null ||
     (entryMode === "reassess" && (previousRecord === null || !changedComplete));
   const runnable =
+    unit !== undefined &&
+    scope !== null &&
+    referenceKey(unit.businessSpatialScopeRef) === referenceKey(scope) &&
     !invalidSelection &&
     availability === "allowed" &&
     sourceFieldDraft === "" &&
     (!hasPreparationEvidence || (riskSourceVersionRefs?.length ?? 0) > 0) &&
     !missing &&
-    runPolicy !== null &&
     preparationMissingKinds.length === 0;
 
   // 重评入口事实：前驱、原因与变化引用进身份，改写即换新身份。
-  const reassessmentFacts = reassessmentEntryFactsV1({
-    entryMode,
-    previousRecord,
-    reason,
-    changedInputRefs: changedRefs,
-  });
+  const startChangedInputRefs =
+    entryMode === "reassess"
+      ? changedRefs
+      : [scope, revisionRef, riskInput, applicability, ...monitoringSnapshotRefs]
+          .filter((ref): ref is KindRef => ref !== null)
+          .map(asContractReference);
 
   // 同一输入组合重试复用同一身份；任一引用／版本／策略变化即换新身份，不刷新时间蒙混。
   const identity = JSON.stringify({
+    unit,
     assessmentSources: selector.assessmentSources,
     projectId: selector.projectId,
     entryMode,
-    graphVersion: runPolicy?.graphVersion ?? null,
-    retryPolicyRef: runPolicy?.retryPolicyRef ?? null,
+    startMode,
     projectRevisionRef: revisionRef?.reference ?? null,
     spatialScopeRef: scope?.reference ?? null,
     riskInput,
@@ -963,9 +963,10 @@ export default function AssessmentStartSection() {
     sourceFieldDraft,
     supplementaryEvidenceReferences,
     riskSourceVersionRefs,
-    previousAssessmentRecordRef: reassessmentFacts.previousAssessmentRecordRef,
-    reason: reassessmentFacts.reason,
-    changedInputRefs: reassessmentFacts.changedInputRefs,
+    previousAssessmentRecordRef: previousRecord,
+    reason,
+    changedInputRefs: startChangedInputRefs,
+    effectiveAt: historicalBackfill ? effectiveAt : null,
   });
   const identityRef = useRef({ identity: "", commandId: "" });
   if (identityRef.current.identity !== identity) {
@@ -1134,27 +1135,6 @@ export default function AssessmentStartSection() {
                       label="续页（适用性）"
                     />
                   </FieldCard>
-
-                  <ViewDisclosure title="运行策略" required={value.runPolicy.kind !== "available"}>
-                    <FieldCard title="运行策略">
-                      {value.runPolicy.kind === "available" ? (
-                        <dl>
-                          <FieldRow label="图版本">
-                            <VersionRefText reference={value.runPolicy.graphVersion} />
-                          </FieldRow>
-                          <FieldRow label="重试策略">
-                            <VersionRefText reference={value.runPolicy.retryPolicyRef} />
-                          </FieldRow>
-                        </dl>
-                      ) : (
-                        <p className="ar-note">
-                          部署未注入合格的运行策略（{value.runPolicy.reasonCode}
-                          ），当前不能启动运行。
-                        </p>
-                      )}
-                      <p className="ar-note">启动时冻结运行编排图与重试策略的精确版本。</p>
-                    </FieldCard>
-                  </ViewDisclosure>
                 </div>
               )
             }
@@ -1189,7 +1169,37 @@ export default function AssessmentStartSection() {
                   {label}
                 </button>
               ))}
+              <button
+                type="button"
+                className={`wc-chip${historicalBackfill ? " wc-chip--active" : ""}`}
+                onClick={() => setHistoricalBackfill((value) => !value)}
+              >
+                历史回填
+              </button>
             </div>
+            <label className="ar-form-field">
+              评估依据
+              <select
+                value={reason}
+                onChange={(event) => setReason(event.target.value as AssessmentReasonV1)}
+              >
+                {ASSESSMENT_REASON_V1_VALUES.map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {historicalBackfill && (
+              <label className="ar-form-field">
+                评估生效时间
+                <input
+                  type="datetime-local"
+                  value={effectiveAt}
+                  onChange={(event) => setEffectiveAt(event.target.value)}
+                />
+              </label>
+            )}
             <PageStateView
               state={pending.state}
               title="待评估风险输入"
@@ -1335,21 +1345,6 @@ export default function AssessmentStartSection() {
                 {riskInput === null && (
                   <p className="ar-note">前驱目录按所选精确风险输入查询，请先选择风险输入。</p>
                 )}
-                <label className="ar-form-field">
-                  重评原因
-                  <select
-                    value={reason}
-                    onChange={(event) =>
-                      setReason(event.target.value as WorkflowReassessmentReasonV1)
-                    }
-                  >
-                    {WORKFLOW_REASSESSMENT_REASONS_V1.map((value) => (
-                      <option key={value} value={value}>
-                        {value}
-                      </option>
-                    ))}
-                  </select>
-                </label>
                 <ChangedInputPicker
                   changedRefs={changedRefs}
                   pasteError={pasteError}
@@ -1360,7 +1355,7 @@ export default function AssessmentStartSection() {
                   riskInput={riskInput}
                   summaryFor={changeSummary}
                 />
-                <p className="ar-note">请选择前驱评估记录，并注明本次重评的原因和变化依据。</p>
+                <p className="ar-note">请选择前驱评估记录和变化依据。</p>
               </>
             )}
           </Card>
@@ -1462,19 +1457,26 @@ export default function AssessmentStartSection() {
               createPlan={() => {
                 // 请求在打开确认这一刻定型：命令身份、幂等键与冻结输入此后不再重算。
                 if (
+                  !unit ||
+                  !runnable ||
                   scopeGuard === undefined ||
                   scopeGuard.kind !== "project" ||
                   scope === null ||
                   revisionRef === null ||
                   riskInput === null ||
                   applicability === null ||
-                  runPolicy === null
+                  startChangedInputRefs.length === 0
                 )
                   throw clientError("CONTRACT_INVALID");
                 const request = prepareStartAssessment(scopeGuard.projectId, {
+                  unit,
                   commandId,
-                  graphVersion: runPolicy.graphVersion,
-                  retryPolicyRef: runPolicy.retryPolicyRef,
+                  entryMode: startMode,
+                  reason,
+                  changedInputRefs: startChangedInputRefs,
+                  ...(historicalBackfill
+                    ? { effectiveAt: new Date(effectiveAt).toISOString() }
+                    : {}),
                   riskInput,
                   spatialScopeRef: scope,
                   projectRevisionRef: revisionRef,
@@ -1492,14 +1494,12 @@ export default function AssessmentStartSection() {
                   ...(entryMode === "reassess" && previousRecord !== null
                     ? {
                         previousAssessmentRecordRef: previousRecord,
-                        reason,
-                        changedInputRefs: [...changedRefs],
                       }
                     : {}),
                 });
                 return {
-                  confirmationId: `confirm-${request.envelope.commandId}`,
-                  operationId: "workflow.start-run",
+                  confirmationId: `confirm-${request.commandId}`,
+                  operationId: actionBranch,
                   scope: scopeGuard,
                   targets: [
                     asContractReference(scope),
@@ -1548,7 +1548,11 @@ export default function AssessmentStartSection() {
                       : "workflow-assessment:v1",
                   ],
                   summary: {
-                    action: entryMode === "reassess" ? "启动重新评估" : "启动风险评估",
+                    action: historicalBackfill
+                      ? "补录历史评估"
+                      : entryMode === "reassess"
+                        ? "启动重新评估"
+                        : "启动风险评估",
                     target: !hasPreparationEvidence
                       ? "已选择的风险及评估依据"
                       : [
@@ -1569,8 +1573,8 @@ export default function AssessmentStartSection() {
                         "准备成功后登记一次评估运行；失败后重试复用原命令身份",
                       ],
                   impact: "standard",
-                  commandId: request.envelope.commandId,
-                  idempotencyKey: request.envelope.idempotencyKey,
+                  commandId: request.commandId,
+                  idempotencyKey: request.commandId,
                   request,
                 };
               }}

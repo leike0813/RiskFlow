@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { MODULE_BRANCH_ACTION_V1 } from "../../packages/contracts/dist/ports/index.js";
+import { requiredActionsForBranchV1 } from "../../packages/contracts/dist/ports/index.js";
 
 import {
   AgentTaskEnvelopeV1Schema,
@@ -55,8 +55,8 @@ const authorization = Object.freeze({
   projectId: "project",
   grantedActions: [
     "manage-assistant-task",
-    ...MODULE_BRANCH_ACTION_V1["warning-response.read"],
-    ...MODULE_BRANCH_ACTION_V1["warning-response.calculate-deviation"],
+    ...requiredActionsForBranchV1("warning-response.read"),
+    ...requiredActionsForBranchV1("warning-response.calculate-deviation"),
   ],
   spatialScopeRefs: [SCOPE],
   sourceAccessGrantRefs: [{ kind: "source-access-grant", reference: ref("grant-1") }],
@@ -582,7 +582,7 @@ describe("deployment response model step", () => {
     }
     expect(fixture.calls.verify.map((call) => call.requiredActions)).toEqual([
       ["manage-assistant-task"],
-      [...MODULE_BRANCH_ACTION_V1["warning-response.read"]],
+      [...requiredActionsForBranchV1("warning-response.read")],
     ]);
     expect(fixture.calls.downstream[0]).toMatchObject({
       branch: "warning-response.read",
@@ -643,7 +643,7 @@ describe("deployment response model step", () => {
     });
     expect(fixture.calls.verify.map((call) => call.requiredActions)).toEqual([
       ["manage-assistant-task"],
-      [...MODULE_BRANCH_ACTION_V1["warning-response.calculate-deviation"]],
+      [...requiredActionsForBranchV1("warning-response.calculate-deviation")],
     ]);
     const binding = userPayload(rendered);
     const candidate = calibrationCandidateOf(binding.taskRef, { resultRef: binding.resultRef });

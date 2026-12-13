@@ -13,6 +13,10 @@ import { PostgresRetrievalAdapter } from "../../../packages/adapters/dist/retrie
 import { PostgresIdentificationPreparationKnowledgeReader } from "../../../packages/adapters/dist/identification-knowledge/index.js";
 import { DeploymentAuthorizationError } from "../../../packages/adapters/dist/auth/index.js";
 import { createDeploymentAcceptanceRouteReaderV1 } from "../../../packages/adapters/dist/deployment/index.js";
+import {
+  createApprovalFinalizationPortV1,
+  createIdentificationSupplementPortV1,
+} from "../../../packages/adapters/dist/identification/candidate-finalization/index.js";
 import { createPostgresRiskIdentificationReadAdapter } from "../../../packages/adapters/dist/identification/read/index.js";
 import { createPostgresKnowledgeGovernanceReadAdapter } from "../../../packages/adapters/dist/knowledge-governance/index.js";
 import {
@@ -678,7 +682,7 @@ export const createDeploymentGovernedIdentificationInputV2 = ({
             projectId: input.projectId,
             actorId: input.actorId,
             issuedAt: input.requestedAt,
-            authorization: await authorizeRead("engineering-data.context-read", commandId),
+            authorization: await authorizeRead("engineering-data.source-catalog", commandId),
             projectRevisionRef: snapshot.projectRevisionRef,
             spatialScopeRef,
             formedAt: input.requestedAt,
@@ -1274,8 +1278,8 @@ export const createDeploymentIdentificationV1 = (options) => {
   ).resolveRecoveryAuthorization;
 
   const review = required(options.review, "review");
-  requiredMethod(review.port, "review.port", "requestReview");
-  requiredMethod(review.port, "review.port", "decideReview");
+  const approval = requiredMethod(options.approval, "approval", "submit");
+  requiredMethod(approval, "approval", "decide");
   requiredMethod(
     review.pendingReviewReader,
     "review.pendingReviewReader",
@@ -1593,7 +1597,7 @@ export const createDeploymentIdentificationV1 = (options) => {
           )
         );
       }),
-    review: { requestReview: review.port.requestReview.bind(review.port) },
+    approval,
     modelContextReader: context.modelContextReader,
     workPlanReader: workPlan.port,
     policyProvider: createRiskCandidatePolicyProviderV1(projects, resolveDeploymentPolicies.reader),
@@ -1614,7 +1618,7 @@ export const createDeploymentIdentificationV1 = (options) => {
   const humanReview = createIdentificationHumanReviewComposition({
     pendingReviewReader: review.pendingReviewReader,
     reviewRevision: candidate.service,
-    review: { decideReview: review.port.decideReview.bind(review.port) },
+    approval,
   });
 
   const graph = createIdentificationGraphComposition({
@@ -1688,10 +1692,20 @@ export const createDeploymentIdentificationV1 = (options) => {
       riskIdentification: {
         plan: (command) => graph.adapter.readRegisteredWorkPlan(command),
         analyze: (command) => candidate.service.analyze(command),
-        finalize: (command) => candidate.service.finalize(command),
+        ...createApprovalFinalizationPortV1({
+          access,
+          approval,
+          verifyApprovalTarget: (command) => candidate.service.verifyApprovalTarget(command),
+          finalize: (command) => candidate.service.finalize(command),
+        }),
       },
+      identificationSupplement: createIdentificationSupplementPortV1(
+        cleaning.agentTaskAdapter,
+        candidate.service,
+      ),
       riskIdentificationRead,
       knowledgeModeling: knowledge.adapter,
+      systemKnowledgeGovernance: knowledge.systemKnowledgeGovernance,
     },
     capabilities: { deploymentAuthorization },
     worker: {
@@ -1705,7 +1719,7 @@ export const createDeploymentIdentificationV1 = (options) => {
           : {}),
         "knowledge.identification-basis-published.v1": (event) =>
           retrieval.projectionHandler.handle(event),
-        "review.review-resolved.v1": graph.consumeRecoveryEvent,
+        "approval.decided.v1": graph.consumeRecoveryEvent,
       },
     },
     readers: {

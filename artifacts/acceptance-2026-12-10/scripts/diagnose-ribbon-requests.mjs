@@ -19,7 +19,7 @@ const events = [];
 const describe = (request) => {
   const url = request.url();
   if (!url.includes("/queries/")) return null;
-  let payload = null;
+  let payload;
   try {
     payload = request.postDataJSON()?.payload ?? null;
   } catch {

@@ -96,6 +96,8 @@ import * as sourceImpactsMigration from "../../src/postgres/migrations/knowledge
 import * as sharedRetrievalMigration from "../../src/postgres/migrations/knowledge-modeling/reorganize-materials-and-governed-project-rules/000073_shared_material_retrieval.js";
 import * as materialQueryBoundsMigration from "../../src/postgres/migrations/knowledge-modeling/reorganize-materials-and-governed-project-rules/000074_material_query_bounds.js";
 import * as workflowGovernanceMigration from "../../src/postgres/migrations/platform/standardize-and-govern-workflows/000075_workflow_governance.js";
+import * as approvalMigration from "../../src/postgres/migrations/review-audit/reshape-command-and-read-surfaces/000077_approval_submissions_and_decisions.js";
+import * as placementMigration from "../../src/postgres/migrations/platform/reshape-command-and-read-surfaces/000078_evaluation_unit_placements.js";
 import * as membershipSingleRoleMigration from "../../src/postgres/migrations/platform/unify-authorization-on-actions/000076_membership_single_role.js";
 
 import * as fixtureMigration from "./fixtures/migrations/platform/deliver-postgresql-outbox-and-checkpoint-foundation/900001_fixture_fact.js";
@@ -729,6 +731,20 @@ const testMigrationManifest = [
         "unify-authorization-on-actions",
         "membership_single_role",
         membershipSingleRoleMigration,
+      ],
+      [
+        77,
+        "review-audit",
+        "reshape-command-and-read-surfaces",
+        "approval_submissions_and_decisions",
+        approvalMigration,
+      ],
+      [
+        78,
+        "platform",
+        "reshape-command-and-read-surfaces",
+        "evaluation_unit_placements",
+        placementMigration,
       ],
     ] as const
   ).map(([sequence, domain, change, name, module]) => ({

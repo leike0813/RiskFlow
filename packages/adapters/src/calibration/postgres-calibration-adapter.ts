@@ -72,23 +72,38 @@ import {
   type CreateCalibrationSuggestionCommandV1,
 } from "@riskflow/core/calibration";
 import {
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   AgentTaskResultRefV1Schema,
+  ApprovalDecisionRefV1Schema,
+  ApprovalSubmissionRefV1Schema,
   ReviewTaskRefV1Schema,
-  ReviewRequestV1Schema,
   WarningResponseRecordCommandV1Schema,
   WarningResponseRecordResultV1Schema,
   type AuthorizationContextV2,
+  type ApprovalSubmissionRefV1,
   type ContractReferenceV1,
   type WorkflowRunRefV1,
   ContentArtifactRefV1Schema,
+  WorkflowRunRefV1Schema,
   type CalibrationSuggestionApprovalProofQueryV1,
   type CalibrationSuggestionApprovalProofResultV1,
   ReviewDecisionRefV1Schema,
   type CalibrationChangeSummaryV1,
   type CalibrationOperationValidationV1,
   type CalibrationSuggestionRefV1,
+  type CalibrationApprovalCommandResultV1,
   type CalibrationGovernanceCommandV1,
+} from "@riskflow/contracts/ports";
+import { readApprovalForWaiting } from "../review-audit/postgres-approval-adapter.js";
+import {
+  approvalCommandRouteV1,
+  executeApprovalCommandV1,
+  verifyApprovalCommandV1,
+  type ApprovalCommandOutcomeV1,
+  type ApprovalCommandPortV1,
+} from "../review-audit/approval-commands.js";
+import type { PostgresApprovalAdapter } from "../review-audit/postgres-approval-adapter.js";
+import {
   type ContentArtifactRefV1,
   type DeviationRecordRefV1,
   type KnowledgeGovernanceCommandV1,
@@ -96,8 +111,6 @@ import {
   type ModuleBranchV1,
   type ModuleErrorV1,
   type SpatialScopeRefV1,
-  type ReviewRequestResultV1,
-  type ReviewRequestV1,
   type ReviewTaskRefV1,
   type WarningResponseRecordResultV1,
   DeviationRecordRefV1Schema,
@@ -144,20 +157,6 @@ const CALIBRATION_INPUT_PURPOSE_CODE_V1 = "warning-response.calibration-input-sn
 const DEVIATION_FACT_BRANCH_V1 = "warning-response.calculate-deviation" as const;
 const BASIS_BRANCH_V1 = "knowledge-modeling.assessment-basis" as const;
 const AGENT_RESULT_BRANCH_V1 = "agent-task.read-failure-evidence" as const;
-const REVIEW_REQUEST_BRANCH_V1 = "review-audit.request-review" as const;
-
-/**
- * 复核请求的命令身份：C06 只认签发时的 `invocation_id`，签发侧与调用侧必须用同一个值，
- * 否则复核请求在复验处一律被判越权。
- */
-const calibrationReviewRequestIdFor = (input: {
-  readonly projectId: string;
-  readonly suggestionRef: VersionReference;
-}): string =>
-  `calibration-review-${sha256CanonicalJson({
-    projectId: input.projectId,
-    suggestionRef: input.suggestionRef,
-  }).slice(0, 32)}`;
 /** C08 写入候选增量工件时使用的既有目的码；读取必须与 manifest 完全一致。 */
 const AGENT_INCREMENT_PURPOSE_CODE_V1 = "agent-increment";
 
@@ -166,7 +165,6 @@ const CALIBRATION_PURPOSE_BRANCHES_V1 = {
   inputSnapshot: "risk-assessment.read-input-snapshot",
   basis: BASIS_BRANCH_V1,
   agentResult: AGENT_RESULT_BRANCH_V1,
-  reviewRequest: REVIEW_REQUEST_BRANCH_V1,
   reviewProof: "review-audit.verify-calibration-suggestion-approval",
   governance: GOVERNANCE_BRANCH_V1,
 } as const satisfies Record<string, ModuleBranchV1>;
@@ -204,9 +202,14 @@ interface SuggestionRow {
   candidate_digest: string;
   candidate_payload: JsonColumn;
   validation_payload: JsonColumn;
-  review_task_id: string;
-  review_task_version_id: string;
-  review_task_ref: JsonColumn;
+  review_task_id: string | null;
+  review_task_version_id: string | null;
+  review_task_ref: JsonColumn | null;
+  approval_submission_id: string | null;
+  approval_submission_version_id: string | null;
+  approval_submission_ref: JsonColumn | null;
+  approval_returned_decision_ref: JsonColumn | null;
+  approval_approved_decision_ref: JsonColumn | null;
   spatial_scope_entity_id: string;
   spatial_scope_version_id: string;
   status: string;
@@ -223,8 +226,10 @@ interface DeviationRecordRow {
   suggestion_id: string;
   suggestion_version_id: string;
   review_status: string;
-  review_task_ref: JsonColumn;
+  review_task_ref: JsonColumn | null;
   review_decision_ref: JsonColumn | null;
+  approval_submission_ref: JsonColumn | null;
+  approval_decision_ref: JsonColumn | null;
   record_payload: JsonColumn;
   content_digest: string;
   recorded_at: Date;
@@ -236,8 +241,12 @@ interface GovernanceDraftRow {
   version_id: string;
   suggestion_id: string;
   suggestion_version_id: string;
-  review_decision_id: string;
-  review_decision_version_id: string;
+  review_decision_id: string | null;
+  review_decision_version_id: string | null;
+  approval_submission_id: string | null;
+  approval_submission_version_id: string | null;
+  approval_decision_id: string | null;
+  approval_decision_version_id: string | null;
   knowledge_revision_id: string;
   knowledge_revision_version_id: string;
   candidate_artifact_id: string;
@@ -253,8 +262,10 @@ interface SuggestionLineageReservationRow {
   predecessor_suggestion_version_id: string;
   successor_suggestion_id: string;
   successor_suggestion_version_id: string;
-  review_decision_id: string;
-  review_decision_version_id: string;
+  review_decision_id: string | null;
+  review_decision_version_id: string | null;
+  approval_decision_id: string | null;
+  approval_decision_version_id: string | null;
   command_id: string;
 }
 
@@ -291,6 +302,7 @@ const atomicCommand = (
     readonly actorId: string;
     readonly issuedAt: string;
     readonly authorization: AuthorizationContextV2;
+    readonly unit?: AtomicCommandV1["unit"];
   },
   commandKind: string,
   payload: object,
@@ -303,11 +315,11 @@ const atomicCommand = (
   actorRef: command.actorId,
   authorizationContextRef: command.authorization.authorizationContextRef,
   issuedAt: command.issuedAt,
+  ...(command.unit === undefined ? {} : { unit: command.unit }),
 });
 
-/** C29 只消费 C07 复核请求与校准批准证明，不声明完整 `ReviewAuditPortV1`。 */
+/** C29 只消费 C07 校准批准证明，不声明完整 `ReviewAuditPortV1`。 */
 export interface CalibrationReviewSeamV1 {
-  requestReview(request: ReviewRequestV1): Promise<ReviewRequestResultV1>;
   verifyCalibrationSuggestionApproval(
     query: CalibrationSuggestionApprovalProofQueryV1,
   ): Promise<CalibrationSuggestionApprovalProofResultV1>;
@@ -362,6 +374,8 @@ export interface PostgresCalibrationAdapterOptionsV1 {
   readonly reviews: CalibrationReviewSeamV1;
   readonly governance: CalibrationGovernanceSeamV1;
   readonly authorizeDownstream: CalibrationDownstreamAuthorizerV1;
+  /** 审批写端口（design D-24）：校准批准审批点的决定、撤回与重提由它登记。 */
+  readonly approval?: ApprovalCommandPortV1 & Pick<PostgresApprovalAdapter, "readSubmissionForRun">;
   readonly now?: () => Date;
 }
 
@@ -383,6 +397,7 @@ export class PostgresCalibrationAdapter
   readonly #reviews: CalibrationReviewSeamV1;
   readonly #governance: CalibrationGovernanceSeamV1;
   readonly #authorizeDownstream: CalibrationDownstreamAuthorizerV1;
+  readonly #approval: PostgresCalibrationAdapterOptionsV1["approval"];
   readonly #now: () => Date;
 
   constructor(options: PostgresCalibrationAdapterOptionsV1) {
@@ -397,6 +412,7 @@ export class PostgresCalibrationAdapter
     this.#reviews = options.reviews;
     this.#governance = options.governance;
     this.#authorizeDownstream = options.authorizeDownstream;
+    this.#approval = options.approval;
     this.#now = options.now ?? (() => new Date());
   }
 
@@ -563,7 +579,7 @@ export class PostgresCalibrationAdapter
           downstream.basis,
           frozenInputRef,
           CALIBRATION_INPUT_PURPOSE_CODE_V1,
-          MODULE_BRANCH_ACTION_V1[BASIS_BRANCH_V1][0],
+          requiredActionsForBranchV1(BASIS_BRANCH_V1)[0],
         ),
       );
       const candidate = CalibrationCandidateV1Schema.parse(
@@ -572,7 +588,7 @@ export class PostgresCalibrationAdapter
           downstream.basis,
           result.incrementArtifactRef,
           AGENT_INCREMENT_PURPOSE_CODE_V1,
-          MODULE_BRANCH_ACTION_V1[BASIS_BRANCH_V1][0],
+          requiredActionsForBranchV1(BASIS_BRANCH_V1)[0],
         ),
       );
       const inputSnapshotRef = deriveCalibrationInputSnapshotRef({
@@ -636,31 +652,6 @@ export class PostgresCalibrationAdapter
         baseContentDigest: snapshot.baseContentDigest,
       });
       const suggestionRef = creation.suggestionRef;
-      // 复核授权按复核请求自身的命令身份另签：C06 一上下文一 `invocation_id`，
-      // 用建议命令 id 签发而按复核命令 id 复验，必然被判越权。
-      const reviewRequestId = calibrationReviewRequestIdFor({
-        projectId: valid.projectId,
-        suggestionRef: suggestionRef.reference,
-      });
-      const reviewAuthorization = (
-        await this.#purposeContexts(
-          {
-            invocationId: reviewRequestId,
-            projectId: valid.projectId,
-            actorId: valid.actorId,
-            requestedAt: valid.issuedAt,
-            spatialScopeRefs: valid.authorization.spatialScopeRefs,
-          },
-          ["reviewRequest"],
-        )
-      ).reviewRequest;
-      const reviewTaskRef = await this.#requestReview({
-        command: valid,
-        verified: reviewAuthorization,
-        reviewRequestId,
-        suggestionRef,
-        parentRunRef: result.parentRunRef,
-      });
       const recordedAt = this.#nowIso();
       const record = this.#buildPendingDeviationRecord({
         snapshot,
@@ -669,10 +660,38 @@ export class PostgresCalibrationAdapter
         actorId: verified.actorId,
         recordedAt,
       });
+      let createdApprovalSubmissionRef = creation.approvalSubmissionRef;
       await this.#executeWithRetry(
         atomicCommand(valid, CALIBRATION_COMMAND_KIND_V1, valid.payload),
         async (context): Promise<AtomicCommitV1> => {
           const transaction = asCalibrationTransaction(context);
+          let approvalSubmissionRef = createdApprovalSubmissionRef;
+          if (approvalSubmissionRef === undefined) {
+            const port = this.#approval;
+            if (port === undefined) {
+              failCalibration("calibration-review-task-unavailable", suggestionRef);
+            }
+            const submitted = await port.createSubmissionInTransaction(context, {
+              projectId: valid.projectId,
+              commandId: valid.commandId,
+              approvalPoint: "calibration-approval",
+              targetRef: suggestionRef,
+              submittedByActorId: verified.actorId,
+              submittedAt: valid.issuedAt,
+              waitingRunRef: result.parentRunRef,
+            });
+            if (!submitted.ok) {
+              failCalibration(
+                submitted.resultCode === "STALE_VERSION"
+                  ? "calibration-idempotency-conflict"
+                  : "calibration-review-task-unavailable",
+                suggestionRef,
+                submitted.resultCode,
+              );
+            }
+            approvalSubmissionRef = submitted.value.submission.approvalSubmissionRef;
+          }
+          createdApprovalSubmissionRef = approvalSubmissionRef;
           await transaction
             .insertInto("business.calibration_suggestions")
             .values({
@@ -700,9 +719,12 @@ export class PostgresCalibrationAdapter
               candidate_digest: candidateDigest,
               candidate_payload: jsonValue(candidate),
               validation_payload: jsonValue(outcome.validation),
-              review_task_id: reviewTaskRef.reference.entityId,
-              review_task_version_id: reviewTaskRef.reference.versionId,
-              review_task_ref: jsonValue(reviewTaskRef),
+              review_task_id: null,
+              review_task_version_id: null,
+              review_task_ref: null,
+              approval_submission_id: approvalSubmissionRef.reference.entityId,
+              approval_submission_version_id: approvalSubmissionRef.reference.versionId,
+              approval_submission_ref: jsonValue(approvalSubmissionRef),
               parent_run_id: result.parentRunRef.reference.entityId,
               parent_run_version_id: result.parentRunRef.reference.versionId,
               spatial_scope_entity_id: fact.spatialScopeRef.reference.entityId,
@@ -735,11 +757,10 @@ export class PostgresCalibrationAdapter
               record,
               deviationFactRef: snapshot.deviationFactRef.reference,
               suggestionRef: suggestionRef.reference,
-              reviewTaskRef,
               versionNumber: 1,
               reviewStatus: "pending",
               auditEntryId: `audit-${valid.commandId}:calibration-suggestion`,
-              reviewDecisionRef: undefined,
+              approvalSubmissionRef,
             });
           } else {
             await transaction
@@ -805,19 +826,22 @@ export class PostgresCalibrationAdapter
                 payload: {
                   deviationRecordRef: valid.payload.deviationRecordRef,
                   calibrationSuggestionRef: suggestionRef,
-                  reviewTaskRef,
+                  approvalSubmissionRef,
                 },
               }),
             ],
           };
         },
       );
+      if (createdApprovalSubmissionRef === undefined) {
+        failCalibration("calibration-contract-drift", suggestionRef);
+      }
       return WarningResponseRecordResultV1Schema.parse({
         kind: "succeeded",
         result: {
           kind: "calibration",
           calibrationSuggestionRef: suggestionRef,
-          reviewTaskRef,
+          approvalSubmissionRef: createdApprovalSubmissionRef,
         },
       });
     } catch (error: unknown) {
@@ -830,6 +854,13 @@ export class PostgresCalibrationAdapter
   async recordReviewOutcome(
     command: CalibrationReviewOutcomeCommandV1 | CalibrationGovernanceCommandV1,
   ): Promise<CalibrationReviewOutcomeResultV1> {
+    if (
+      "kind" in command &&
+      command.kind !== "record-calibration-review-outcome" &&
+      command.kind !== "create-calibration-governance-draft"
+    ) {
+      return { kind: "failed", error: this.#unsupportedContract(command.commandId) };
+    }
     const verification = await this.#verifySuggestions(command, false);
     if (verification.kind === "failed") return verification;
     try {
@@ -844,6 +875,13 @@ export class PostgresCalibrationAdapter
   async createGovernanceDraft(
     command: CalibrationReviewOutcomeCommandV1 | CalibrationGovernanceCommandV1,
   ): Promise<CalibrationGovernanceDraftResultV1> {
+    if (
+      "kind" in command &&
+      command.kind !== "record-calibration-review-outcome" &&
+      command.kind !== "create-calibration-governance-draft"
+    ) {
+      return { kind: "failed", error: this.#unsupportedContract(command.commandId) };
+    }
     const verification = await this.#verifySuggestions(command, true);
     if (verification.kind === "failed") return verification;
     try {
@@ -851,6 +889,82 @@ export class PostgresCalibrationAdapter
     } catch (error: unknown) {
       return { kind: "failed", error: this.#toModuleError(error, command.commandId) };
     }
+  }
+
+  /* ----------------------------------------------------------- decideApproval */
+
+  /**
+   * 校准批准审批点的四条命令（design D-24）：批准、退回、撤回与重提只登记审批提交与决定，
+   * 草案仍由 `createGovernanceDraft` 凭批准证明创建；未注入审批写端口即按契约不支持收口。
+   */
+  async decideApproval(
+    command: CalibrationGovernanceCommandV1,
+  ): Promise<CalibrationApprovalCommandResultV1> {
+    const route = approvalCommandRouteV1(command.kind);
+    const port = this.#approval;
+    if (route === undefined || route.approvalPoint !== "calibration-approval" || port === undefined)
+      return { kind: "failed", error: this.#unsupportedContract(command.commandId) };
+    const denied = await verifyApprovalCommandV1(this.#access, command, route.branch);
+    if (denied !== undefined) return { kind: "failed", error: denied };
+    if (command.kind === "withdraw-calibration")
+      return this.#approvalResult(
+        await executeApprovalCommandV1(port, {
+          command,
+          operation: "withdraw",
+          approvalSubmissionRef: command.payload.approvalSubmissionRef,
+          ...(command.payload.reason === undefined ? {} : { reason: command.payload.reason }),
+        }),
+      );
+    if (command.kind === "resubmit-calibration")
+      return this.#approvalResult(
+        await executeApprovalCommandV1(port, {
+          command,
+          operation: "resubmit",
+          approvalSubmissionRef: command.payload.approvalSubmissionRef,
+          targetRef: command.payload.targetRef,
+          ...(command.payload.reason === undefined ? {} : { reason: command.payload.reason }),
+        }),
+      );
+    if (command.kind === "approve-calibration" || command.kind === "return-calibration")
+      return this.#approvalResult(
+        await executeApprovalCommandV1(port, {
+          command,
+          operation: "decide",
+          approvalSubmissionRef: command.payload.approvalSubmissionRef,
+          targetRef: command.payload.targetRef,
+          decision: command.payload.decision,
+          ...(command.payload.reason === undefined ? {} : { reason: command.payload.reason }),
+        }),
+      );
+    return { kind: "failed", error: this.#unsupportedContract(command.commandId) };
+  }
+
+  #approvalResult(outcome: ApprovalCommandOutcomeV1): CalibrationApprovalCommandResultV1 {
+    if (outcome.kind === "failed") return { kind: "failed", error: outcome.error };
+    if (outcome.kind === "decided")
+      return {
+        kind: "succeeded",
+        result: {
+          kind: "decided",
+          approvalSubmissionRef: outcome.approvalSubmissionRef,
+          approvalDecisionRef: outcome.approvalDecisionRef,
+        },
+      };
+    if (outcome.kind === "withdrawn")
+      return {
+        kind: "succeeded",
+        result: { kind: "withdrawn", approvalSubmissionRef: outcome.approvalSubmissionRef },
+      };
+    return {
+      kind: "succeeded",
+      result: {
+        kind: "resubmitted",
+        approvalSubmissionRef: outcome.approvalSubmissionRef,
+        ...(outcome.supersededApprovalSubmissionRef === undefined
+          ? {}
+          : { supersededApprovalSubmissionRef: outcome.supersededApprovalSubmissionRef }),
+      },
+    };
   }
 
   /* ----------------------------------------------------------------- internals */
@@ -897,7 +1011,7 @@ export class PostgresCalibrationAdapter
         kind: "verify-calibration-suggestion-approval",
         payload: {
           calibrationSuggestionRef: command.payload.calibrationSuggestionRef,
-          reviewDecisionRef: command.payload.reviewDecisionRef,
+          approvalDecisionRef: command.payload.approvalDecisionRef,
         },
       });
       if (proof.kind !== "succeeded") {
@@ -933,7 +1047,7 @@ export class PostgresCalibrationAdapter
       const replay = await this.#loadLineageReservationByDecision(
         this.#db,
         command.projectId,
-        command.payload.reviewDecisionRef.reference,
+        command.payload.approvalDecisionRef.reference,
       );
       if (replay !== undefined) {
         if (
@@ -991,7 +1105,7 @@ export class PostgresCalibrationAdapter
       command.payload.outcome === "return-for-revision"
         ? deriveSuccessorCalibrationSuggestionRef({
             predecessorSuggestionRef: command.payload.calibrationSuggestionRef.reference,
-            reviewDecisionRef: command.payload.reviewDecisionRef.reference,
+            approvalDecisionRef: command.payload.approvalDecisionRef.reference,
           })
         : undefined;
     const record =
@@ -1017,7 +1131,7 @@ export class PostgresCalibrationAdapter
           const reservationId = `calibration-lineage-${sha256CanonicalJson({
             projectId: command.projectId,
             predecessorSuggestionRef: command.payload.calibrationSuggestionRef.reference,
-            reviewDecisionRef: command.payload.reviewDecisionRef.reference,
+            approvalDecisionRef: command.payload.approvalDecisionRef.reference,
           }).slice(0, 32)}`;
           await transaction
             .insertInto("business.calibration_suggestion_lineage_reservations")
@@ -1029,8 +1143,10 @@ export class PostgresCalibrationAdapter
               predecessor_suggestion_version_id: row.version_id,
               successor_suggestion_id: successorRef!.reference.entityId,
               successor_suggestion_version_id: successorRef!.reference.versionId,
-              review_decision_id: command.payload.reviewDecisionRef.reference.entityId,
-              review_decision_version_id: command.payload.reviewDecisionRef.reference.versionId,
+              review_decision_id: null,
+              review_decision_version_id: null,
+              approval_decision_id: command.payload.approvalDecisionRef.reference.entityId,
+              approval_decision_version_id: command.payload.approvalDecisionRef.reference.versionId,
               command_id: command.commandId,
               idempotency_key: command.idempotencyKey,
               audit_entry_id: `audit-${command.commandId}:calibration-review-outcome`,
@@ -1041,7 +1157,7 @@ export class PostgresCalibrationAdapter
           const stored = await this.#loadLineageReservationByDecision(
             transaction,
             command.projectId,
-            command.payload.reviewDecisionRef.reference,
+            command.payload.approvalDecisionRef.reference,
           );
           if (
             stored === undefined ||
@@ -1051,7 +1167,10 @@ export class PostgresCalibrationAdapter
             stored.successor_suggestion_id !== successorRef!.reference.entityId ||
             stored.successor_suggestion_version_id !== successorRef!.reference.versionId
           ) {
-            failCalibration("calibration-idempotency-conflict", command.payload.reviewDecisionRef);
+            failCalibration(
+              "calibration-idempotency-conflict",
+              command.payload.approvalDecisionRef,
+            );
           }
         }
         {
@@ -1068,12 +1187,16 @@ export class PostgresCalibrationAdapter
               entityId: row.suggestion_id,
               versionId: row.version_id,
             },
-            reviewTaskRef: ReviewTaskRefV1Schema.parse(row.review_task_ref),
+            ...(row.review_task_ref === null
+              ? {}
+              : { reviewTaskRef: ReviewTaskRefV1Schema.parse(row.review_task_ref) }),
             versionNumber: nextVersionNumber,
             reviewStatus: command.payload.outcome === "reject" ? "rejected" : "pending",
             auditEntryId: `audit-${command.commandId}:calibration-review-outcome`,
-            reviewDecisionRef:
-              command.payload.outcome === "reject" ? command.payload.reviewDecisionRef : undefined,
+            approvalSubmissionRef: proof.approvalSubmissionRef,
+            ...(command.payload.outcome === "reject"
+              ? { approvalDecisionRef: command.payload.approvalDecisionRef }
+              : {}),
           });
         }
         return {
@@ -1153,7 +1276,7 @@ export class PostgresCalibrationAdapter
           },
         },
         CALIBRATION_INPUT_PURPOSE_CODE_V1,
-        MODULE_BRANCH_ACTION_V1[BASIS_BRANCH_V1][0],
+        requiredActionsForBranchV1(BASIS_BRANCH_V1)[0],
       ),
     );
     const document = await this.#readTargetDocument(command.commandId, downstream.basis, snapshot);
@@ -1232,7 +1355,7 @@ export class PostgresCalibrationAdapter
       entityId: `calibration-draft-${sha256CanonicalJson({
         suggestionId: row.suggestion_id,
         suggestionVersionId: row.version_id,
-        reviewDecisionRef: command.payload.reviewDecisionRef.reference,
+        approvalDecisionRef: command.payload.approvalDecisionRef.reference,
       }).slice(0, 32)}`,
       versionId: "1",
     };
@@ -1267,8 +1390,12 @@ export class PostgresCalibrationAdapter
             suggestion_version_id: row.version_id,
             review_task_id: row.review_task_id,
             review_task_version_id: row.review_task_version_id,
-            review_decision_id: command.payload.reviewDecisionRef.reference.entityId,
-            review_decision_version_id: command.payload.reviewDecisionRef.reference.versionId,
+            review_decision_id: null,
+            review_decision_version_id: null,
+            approval_submission_id: proof.approvalSubmissionRef.reference.entityId,
+            approval_submission_version_id: proof.approvalSubmissionRef.reference.versionId,
+            approval_decision_id: command.payload.approvalDecisionRef.reference.entityId,
+            approval_decision_version_id: command.payload.approvalDecisionRef.reference.versionId,
             decided_at: new Date(command.issuedAt),
             definition_type: snapshot.targetDefinitionType,
             base_release_entity_id: snapshot.targetReleaseRef.reference.entityId,
@@ -1310,11 +1437,14 @@ export class PostgresCalibrationAdapter
             versionId: row.deviation_fact_version_id,
           },
           suggestionRef: { entityId: row.suggestion_id, versionId: row.version_id },
-          reviewTaskRef: ReviewTaskRefV1Schema.parse(row.review_task_ref),
+          ...(row.review_task_ref === null
+            ? {}
+            : { reviewTaskRef: ReviewTaskRefV1Schema.parse(row.review_task_ref) }),
           versionNumber: nextVersionNumber,
           reviewStatus: "approved",
           auditEntryId: `audit-${command.commandId}:calibration-governance-draft`,
-          reviewDecisionRef: command.payload.reviewDecisionRef,
+          approvalSubmissionRef: proof.approvalSubmissionRef,
+          approvalDecisionRef: command.payload.approvalDecisionRef,
         });
         return {
           // C03 回执只承载公共引用：草案关联本身是 C29 私有事实。
@@ -1432,7 +1562,7 @@ export class PostgresCalibrationAdapter
       requestedAt: input.requestedAt,
       requestedSpatialScopeRefs: input.spatialScopeRefs,
     });
-    const actions: readonly ActionV1[] = MODULE_BRANCH_ACTION_V1[input.branch];
+    const actions: readonly ActionV1[] = requiredActionsForBranchV1(input.branch);
     const requested = new Set(
       input.spatialScopeRefs.map(
         (scope) => `${scope.reference.entityId}\u0000${scope.reference.versionId}`,
@@ -1465,9 +1595,9 @@ export class PostgresCalibrationAdapter
   /** 草案创建必须同时具备三项既有授权；任一缺失都不得读取建议或决定正文。 */
   #assertGovernanceCapabilities(authorization: AuthorizationContextV2): void {
     const required = [
-      ...MODULE_BRANCH_ACTION_V1[CALIBRATION_BRANCH_V1],
+      ...requiredActionsForBranchV1(CALIBRATION_BRANCH_V1),
       "read-audit-and-trace",
-      ...MODULE_BRANCH_ACTION_V1[GOVERNANCE_BRANCH_V1],
+      ...requiredActionsForBranchV1(GOVERNANCE_BRANCH_V1),
     ] as readonly ActionV1[];
     for (const action of required) {
       if (!authorization.grantedActions.includes(action)) {
@@ -1602,7 +1732,7 @@ export class PostgresCalibrationAdapter
       snapshot.targetDefinitionType === "structured-scoring-rule"
         ? STRUCTURED_SCORING_RULE_ARTIFACT_PURPOSE_CODE_V1
         : ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1,
-      MODULE_BRANCH_ACTION_V1[BASIS_BRANCH_V1][0],
+      requiredActionsForBranchV1(BASIS_BRANCH_V1)[0],
     );
     const document: CalibrationTargetDocumentV1 =
       snapshot.targetDefinitionType === "structured-scoring-rule"
@@ -1636,54 +1766,6 @@ export class PostgresCalibrationAdapter
       });
     }
     return read.result;
-  }
-
-  async #requestReview(input: {
-    readonly command: CreateCalibrationSuggestionCommandV1;
-    readonly verified: AuthorizationContextV2;
-    readonly reviewRequestId: string;
-    readonly suggestionRef: {
-      readonly kind: "calibration-suggestion";
-      readonly reference: VersionReference;
-    };
-    readonly parentRunRef: { readonly kind: string; readonly reference: VersionReference };
-  }): Promise<ReviewTaskRefV1> {
-    const reviewRequestId = input.reviewRequestId;
-    const requested = await this.#reviews.requestReview(
-      ReviewRequestV1Schema.parse({
-        commandId: reviewRequestId,
-        idempotencyKey: reviewRequestId,
-        projectId: input.command.projectId,
-        actorId: input.command.actorId,
-        issuedAt: input.command.issuedAt,
-        kind: "request-review",
-        authorization: input.verified,
-        payload: {
-          reviewType: "calibration-suggestion",
-          targetRef: input.suggestionRef,
-          validationSnapshotRef: {
-            kind: "validation-snapshot",
-            reference: {
-              entityId: `calibration-validation-${input.suggestionRef.reference.entityId.slice(-32)}`,
-              versionId: "1",
-            },
-          },
-          evidenceSnapshotRef: {
-            kind: "evidence-snapshot",
-            reference: {
-              entityId: `calibration-evidence-${input.suggestionRef.reference.entityId.slice(-32)}`,
-              versionId: "1",
-            },
-          },
-          waitingRunRef: input.parentRunRef,
-          reviewPolicyRef: input.command.payload.calibrationValidationPolicyRef,
-        },
-      }),
-    );
-    if (requested.kind !== "succeeded") {
-      return failCalibration("calibration-review-task-unavailable", input.suggestionRef);
-    }
-    return requested.result.reviewTaskRef;
   }
 
   /** pending 公共偏差记录：真实建议标识、真实预测/实际风险变化与精确阈值版本。 */
@@ -1772,13 +1854,20 @@ export class PostgresCalibrationAdapter
     readonly record: DeviationRecord;
     readonly deviationFactRef: VersionReference;
     readonly suggestionRef: VersionReference;
-    readonly reviewTaskRef: ReviewTaskRefV1;
+    readonly reviewTaskRef?: ReviewTaskRefV1;
+    readonly approvalSubmissionRef?: ApprovalSubmissionRefV1;
     readonly versionNumber: number;
     readonly reviewStatus: "pending" | "approved" | "rejected";
     /** 同事务唯一审计条目 id：C03 每个命令只写一条，记录行必须精确引用它。 */
     readonly auditEntryId: string;
-    readonly reviewDecisionRef:
-      { readonly kind: "review-decision"; readonly reference: VersionReference } | undefined;
+    readonly reviewDecisionRef?: {
+      readonly kind: "review-decision";
+      readonly reference: VersionReference;
+    };
+    readonly approvalDecisionRef?: {
+      readonly kind: "approval-decision";
+      readonly reference: VersionReference;
+    };
   }): Promise<void> {
     await input.transaction
       .insertInto("business.calibration_deviation_records")
@@ -1793,9 +1882,13 @@ export class PostgresCalibrationAdapter
         suggestion_id: input.suggestionRef.entityId,
         suggestion_version_id: input.suggestionRef.versionId,
         review_status: input.reviewStatus,
-        review_task_ref: jsonValue(input.reviewTaskRef),
+        review_task_ref: input.reviewTaskRef === undefined ? null : jsonValue(input.reviewTaskRef),
         review_decision_ref:
           input.reviewDecisionRef === undefined ? null : jsonValue(input.reviewDecisionRef),
+        approval_submission_ref:
+          input.approvalSubmissionRef === undefined ? null : jsonValue(input.approvalSubmissionRef),
+        approval_decision_ref:
+          input.approvalDecisionRef === undefined ? null : jsonValue(input.approvalDecisionRef),
         record_payload: jsonValue(input.record),
         content_digest: sha256CanonicalJson(input.record),
         audit_entry_id: input.auditEntryId,
@@ -1841,6 +1934,7 @@ export class PostgresCalibrationAdapter
   ): Promise<{
     readonly suggestionRef: CalibrationSuggestionRefV1;
     readonly reservation?: SuggestionLineageReservationRow;
+    readonly approvalSubmissionRef?: ApprovalSubmissionRefV1;
   }> {
     const replay = await this.#db
       .selectFrom("business.calibration_suggestions")
@@ -1854,6 +1948,13 @@ export class PostgresCalibrationAdapter
           kind: "calibration-suggestion",
           reference: { entityId: replay.suggestion_id, versionId: replay.version_id },
         },
+        ...(replay.approval_submission_ref === null
+          ? {}
+          : {
+              approvalSubmissionRef: ApprovalSubmissionRefV1Schema.parse(
+                replay.approval_submission_ref,
+              ),
+            }),
       };
     }
 
@@ -1940,8 +2041,8 @@ export class PostgresCalibrationAdapter
       .selectFrom("business.calibration_suggestion_lineage_reservations")
       .selectAll()
       .where("project_id", "=", projectId)
-      .where("review_decision_id", "=", decisionRef.entityId)
-      .where("review_decision_version_id", "=", decisionRef.versionId)
+      .where("approval_decision_id", "=", decisionRef.entityId)
+      .where("approval_decision_version_id", "=", decisionRef.versionId)
       .executeTakeFirst();
     return row as SuggestionLineageReservationRow | undefined;
   }
@@ -2051,10 +2152,16 @@ export class PostgresCalibrationAdapter
   }
 
   /** 证明是唯一批准依据：非批准必须落在调用方声明的非批准决定上。 */
-  #assertProofOutcome(proof: CalibrationProofV1, command: CalibrationReviewOutcomeCommandV1): void {
+  #assertProofOutcome(
+    proof: CalibrationProofV1,
+    command: CalibrationReviewOutcomeCommandV1,
+  ): asserts proof is Exclude<CalibrationProofV1, { kind: "not-approved" }> {
     if (proof.kind === "not-approved") {
       if (proof.reason === "decision-not-found") {
-        failCalibration("calibration-review-decision-not-found", command.payload.reviewDecisionRef);
+        failCalibration(
+          "calibration-review-decision-not-found",
+          command.payload.approvalDecisionRef,
+        );
       }
       failCalibration(
         "calibration-review-target-mismatch",
@@ -2073,7 +2180,7 @@ export class PostgresCalibrationAdapter
         proof.calibrationSuggestionRef.reference,
         command.payload.calibrationSuggestionRef.reference,
       ) ||
-      !refEquals(proof.reviewDecisionRef.reference, command.payload.reviewDecisionRef.reference)
+      !refEquals(proof.approvalDecisionRef.reference, command.payload.approvalDecisionRef.reference)
     ) {
       failCalibration(
         "calibration-review-decision-not-approval",
@@ -2233,7 +2340,7 @@ export class PostgresCalibrationAdapter
         },
       },
       causalRunId,
-      MODULE_BRANCH_ACTION_V1[CALIBRATION_BRANCH_V1][0],
+      requiredActionsForBranchV1(CALIBRATION_BRANCH_V1)[0],
     );
   }
 
@@ -2243,7 +2350,7 @@ export class PostgresCalibrationAdapter
       return toCalibrationModuleError(
         failure,
         causalRunId,
-        MODULE_BRANCH_ACTION_V1[CALIBRATION_BRANCH_V1][0],
+        requiredActionsForBranchV1(CALIBRATION_BRANCH_V1)[0],
       );
     }
     if (error instanceof AccessServiceError) {
@@ -2257,7 +2364,7 @@ export class PostgresCalibrationAdapter
           },
         },
         causalRunId,
-        MODULE_BRANCH_ACTION_V1[CALIBRATION_BRANCH_V1][0],
+        requiredActionsForBranchV1(CALIBRATION_BRANCH_V1)[0],
       );
     }
     const mapped = mapPostgresError(error, "warning-response.calibration.adapter");
@@ -2279,7 +2386,7 @@ export class PostgresCalibrationAdapter
         },
       },
       causalRunId,
-      MODULE_BRANCH_ACTION_V1[CALIBRATION_BRANCH_V1][0],
+      requiredActionsForBranchV1(CALIBRATION_BRANCH_V1)[0],
     );
   }
 
@@ -2374,11 +2481,42 @@ export class PostgresCalibrationAdapter
       suggestion.validation_payload,
     );
     const review = ReviewTaskRefV1Schema.safeParse(suggestion.review_task_ref);
+    const approvalSubmissionRef = ApprovalSubmissionRefV1Schema.safeParse(
+      suggestion.approval_submission_ref,
+    );
     const result = AgentTaskResultRefV1Schema.safeParse(suggestion.agent_task_result_ref);
+    const hasValidReview =
+      review.success &&
+      suggestion.review_task_id !== null &&
+      suggestion.review_task_version_id !== null &&
+      refEquals(review.data.reference, {
+        entityId: suggestion.review_task_id,
+        versionId: suggestion.review_task_version_id,
+      }) &&
+      review.data.reviewType === "calibration-suggestion" &&
+      refEquals(review.data.targetRef.reference, suggestionRef) &&
+      isDeepStrictEqual(review.data.waitingRunRef, input.parentRunRef);
+    const submittedApproval =
+      approvalSubmissionRef.success &&
+      approvalSubmissionRef.data.approvalPoint === "calibration-approval" &&
+      isDeepStrictEqual(approvalSubmissionRef.data.targetRef, {
+        kind: "calibration-suggestion",
+        reference: suggestionRef,
+      })
+        ? await this.#approval?.readSubmissionForRun(
+            input.projectId,
+            approvalSubmissionRef.data,
+            input.parentRunRef,
+          )
+        : undefined;
+    const hasValidApproval =
+      approvalSubmissionRef.success &&
+      submittedApproval !== undefined &&
+      submittedApproval.projectId === input.projectId &&
+      isDeepStrictEqual(submittedApproval.approvalSubmissionRef, approvalSubmissionRef.data);
     return (
       candidate.success &&
       validation.success &&
-      review.success &&
       result.success &&
       result.data.status === "completed" &&
       candidate.data.resultRef.status === "completed" &&
@@ -2408,13 +2546,7 @@ export class PostgresCalibrationAdapter
       }) &&
       refEquals(candidate.data.resultRef.reference, result.data.reference) &&
       isDeepStrictEqual(candidate.data.taskRef, result.data.agentTaskRef) &&
-      refEquals(review.data.reference, {
-        entityId: suggestion.review_task_id,
-        versionId: suggestion.review_task_version_id,
-      }) &&
-      review.data.reviewType === "calibration-suggestion" &&
-      refEquals(review.data.targetRef.reference, suggestionRef) &&
-      isDeepStrictEqual(review.data.waitingRunRef, input.parentRunRef)
+      (hasValidReview || hasValidApproval)
     );
   }
 
@@ -2449,6 +2581,8 @@ export class PostgresCalibrationAdapter
       return { kind: "failed", error: { code: "CALIBRATION_SUGGESTION_NOT_FOUND" } };
     }
     const suggestion = row as SuggestionRow;
+    // 审批点提交不再创建复核任务：历史建议仍给原复核任务引用，新建议不伪造。
+    const reviewTaskRef = ReviewTaskRefV1Schema.safeParse(suggestion.review_task_ref);
     const candidate = CalibrationCandidateV1Schema.parse(suggestion.candidate_payload);
     const validation = CalibrationCandidateValidationV1Schema.parse(suggestion.validation_payload);
     const record = await this.#loadCurrentDeviationRecord(
@@ -2460,14 +2594,50 @@ export class PostgresCalibrationAdapter
       return { kind: "failed", error: { code: "CALIBRATION_DEVIATION_RECORD_NOT_FOUND" } };
     }
     // 复核状态与决定只在偏差记录版本上追加登记：按当前版本给出，不回读建议行的初始状态。
-    const decisionRef =
+    // 决定引用按三态解析：历史复核决定、新审批决定，或尚未决定。
+    const reviewDecisionRef =
       record.review_decision_ref === null
         ? undefined
         : ReviewDecisionRefV1Schema.parse(record.review_decision_ref);
-    const draft =
-      decisionRef === undefined
+    const approvalDecisionRef =
+      record.approval_decision_ref === null
         ? undefined
-        : await this.#loadDraftByDecision(input.projectId, suggestionRef, decisionRef.reference);
+        : ApprovalDecisionRefV1Schema.parse(record.approval_decision_ref);
+    const storedApprovalSubmissionRef =
+      record.approval_submission_ref === null
+        ? suggestion.approval_submission_ref === null
+          ? undefined
+          : ApprovalSubmissionRefV1Schema.parse(suggestion.approval_submission_ref)
+        : ApprovalSubmissionRefV1Schema.parse(record.approval_submission_ref);
+    const parentRunRef = WorkflowRunRefV1Schema.parse({
+      kind: "workflow-run",
+      reference: {
+        entityId: suggestion.parent_run_id,
+        versionId: suggestion.parent_run_version_id,
+      },
+    });
+    const successorApprovalSubmissionRef =
+      storedApprovalSubmissionRef === undefined
+        ? undefined
+        : await readApprovalForWaiting(
+            this.#db,
+            input.projectId,
+            storedApprovalSubmissionRef,
+            parentRunRef,
+          );
+    const approvalSubmissionRef = successorApprovalSubmissionRef ?? storedApprovalSubmissionRef;
+    const draft =
+      reviewDecisionRef !== undefined
+        ? await this.#loadDraftByDecision(input.projectId, suggestionRef, {
+            kind: "review",
+            reference: reviewDecisionRef.reference,
+          })
+        : approvalDecisionRef !== undefined
+          ? await this.#loadDraftByDecision(input.projectId, suggestionRef, {
+              kind: "approval",
+              reference: approvalDecisionRef.reference,
+            })
+          : undefined;
     return {
       kind: "succeeded",
       view: {
@@ -2493,7 +2663,7 @@ export class PostgresCalibrationAdapter
         },
         operations: operationValidationsOf(candidate, validation),
         status: suggestionStatusOf(record.review_status),
-        reviewTaskRef: ReviewTaskRefV1Schema.parse(suggestion.review_task_ref),
+        ...(reviewTaskRef.success ? { reviewTaskRef: reviewTaskRef.data } : {}),
         deviationRecordRef: {
           kind: "deviation-record",
           reference: DeviationRecordSchema.parse(record.record_payload).version.reference,
@@ -2513,7 +2683,9 @@ export class PostgresCalibrationAdapter
         rationale: candidate.rationale,
         evidenceReferences: candidate.evidenceReferences,
         agentPolicy: await this.#readFrozenAgentPolicy(input, suggestion),
-        ...(decisionRef === undefined ? {} : { reviewDecisionRef: decisionRef }),
+        ...(reviewDecisionRef === undefined ? {} : { reviewDecisionRef }),
+        ...(approvalSubmissionRef === undefined ? {} : { approvalSubmissionRef }),
+        ...(approvalDecisionRef === undefined ? {} : { approvalDecisionRef }),
         ...(draft === undefined
           ? {}
           : {
@@ -2569,7 +2741,7 @@ export class PostgresCalibrationAdapter
           },
           CALIBRATION_INPUT_PURPOSE_CODE_V1,
           // 该读取发生在只读分支内，声明并复验的也是只读分支能力。
-          MODULE_BRANCH_ACTION_V1[CALIBRATION_READ_BRANCH_V1][0],
+          requiredActionsForBranchV1(CALIBRATION_READ_BRANCH_V1)[0],
         ),
       );
       return {
@@ -2587,7 +2759,7 @@ export class PostgresCalibrationAdapter
 
   /** 冻结策略附加读取的错误定型：沿既有 ArtifactStoreError／ModuleError 映射，不新增错误体系。 */
   #frozenPolicyFailure(error: unknown, causalRunId: string): ModuleErrorV1 {
-    const requiredAction = MODULE_BRANCH_ACTION_V1[CALIBRATION_READ_BRANCH_V1][0];
+    const requiredAction = requiredActionsForBranchV1(CALIBRATION_READ_BRANCH_V1)[0];
     if (error instanceof ArtifactStoreError) {
       const targetRef = {
         kind: "content-artifact",
@@ -2720,7 +2892,7 @@ export class PostgresCalibrationAdapter
           },
         },
         CALIBRATION_INPUT_PURPOSE_CODE_V1,
-        MODULE_BRANCH_ACTION_V1[CALIBRATION_READ_BRANCH_V1][0],
+        requiredActionsForBranchV1(CALIBRATION_READ_BRANCH_V1)[0],
       ),
     );
     return {
@@ -2870,21 +3042,31 @@ export class PostgresCalibrationAdapter
     return row as DeviationRecordRow | undefined;
   }
 
-  /** 草案按建议与批准决定精确取：同一决定只登记一项未发布草案。 */
+  /** 草案按建议与批准决定精确取：同一决定只登记一项未发布草案；决定列按复核或审批取。 */
   async #loadDraftByDecision(
     projectId: string,
     suggestionRef: VersionReference,
-    decisionRef: VersionReference,
+    decision: {
+      readonly kind: "review" | "approval";
+      readonly reference: VersionReference;
+    },
   ): Promise<GovernanceDraftRow | undefined> {
-    const row = await this.#db
+    const scoped = this.#db
       .selectFrom("business.calibration_governance_drafts")
       .selectAll()
       .where("project_id", "=", projectId)
       .where("suggestion_id", "=", suggestionRef.entityId)
-      .where("suggestion_version_id", "=", suggestionRef.versionId)
-      .where("review_decision_id", "=", decisionRef.entityId)
-      .where("review_decision_version_id", "=", decisionRef.versionId)
-      .executeTakeFirst();
+      .where("suggestion_version_id", "=", suggestionRef.versionId);
+    const row =
+      decision.kind === "review"
+        ? await scoped
+            .where("review_decision_id", "=", decision.reference.entityId)
+            .where("review_decision_version_id", "=", decision.reference.versionId)
+            .executeTakeFirst()
+        : await scoped
+            .where("approval_decision_id", "=", decision.reference.entityId)
+            .where("approval_decision_version_id", "=", decision.reference.versionId)
+            .executeTakeFirst();
     return row as GovernanceDraftRow | undefined;
   }
 }
@@ -3035,8 +3217,8 @@ type CalibrationProofV1 =
   | {
       readonly kind: "approved-for-draft" | "rejected" | "returned-for-revision";
       readonly calibrationSuggestionRef: { readonly reference: VersionReference };
-      readonly reviewTaskRef: ReviewTaskRefV1;
-      readonly reviewDecisionRef: { readonly reference: VersionReference };
+      readonly approvalSubmissionRef: ApprovalSubmissionRefV1;
+      readonly approvalDecisionRef: { readonly reference: VersionReference };
       readonly decidedAt: string;
     }
   | {

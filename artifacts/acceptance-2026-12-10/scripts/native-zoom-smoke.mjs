@@ -1,3 +1,4 @@
+/* global window */
 /**
  * 原生缩放链路冒烟预检（不属于产品代码，仅用于本轮实机验收的宿主自检）。
  * 验证：xvfb 下有头 Chromium 可启动、CDP 可设真实外窗口、xdotool 可按窗口类找到窗口并发送原生 Ctrl+plus。

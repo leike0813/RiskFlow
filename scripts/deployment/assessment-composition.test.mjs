@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { MODULE_BRANCH_ACTION_V1 } from "../../packages/contracts/dist/ports/index.js";
+import { requiredActionsForBranchV1 } from "../../packages/contracts/dist/ports/index.js";
 import {
   fixture as factFixture,
   taskFixture as factTaskFixture,
@@ -195,7 +195,7 @@ it("RA事实任务固定自身风险输入，同任务部分事实接纳及来�
   // 下游签发按分支声明的动作给出，测试替身与真实适配器保持同一口径。
   const authorize = async ({ branch }) => ({
     ...task.envelope.authorization,
-    grantedActions: [...MODULE_BRANCH_ACTION_V1[branch]],
+    grantedActions: [...requiredActionsForBranchV1(branch)],
   });
   const input = {
     projectId: task.envelope.projectId,
@@ -655,7 +655,6 @@ const options = (overrides = {}) => {
     checkpointer: { getTuple: () => undefined },
     basis: { readAssessmentBasisReleaseSet: () => undefined },
     review: {
-      requestReview: () => undefined,
       verifyCalibrationSuggestionApproval: () => undefined,
     },
     workflowAdapter: {
@@ -671,7 +670,13 @@ const options = (overrides = {}) => {
       readRouteDecisionRefsForRecommendations: () => undefined,
     },
     taskAuthorization: { authorize: () => undefined },
-    reviewAuthorization: { authorize: () => undefined },
+    approval: {
+      submit: vi.fn(),
+      decide: vi.fn(),
+      readSubmissionForRun: vi.fn(),
+      readDecisionForWaiting: vi.fn(),
+      readDecisionForSubmission: vi.fn(),
+    },
     measureReleaseReader: { readPublishedMeasureReleases: () => undefined },
     recommendationAgent: {
       resolveSiteContextRef: () => undefined,
@@ -938,7 +943,7 @@ describe("评估生产组合的装配契约", () => {
       "governance",
       "routeDecisions",
       "taskAuthorization",
-      "reviewAuthorization",
+      "approval",
       "measureReleaseReader",
       "recommendationAgent",
       "calibrationAgent",
@@ -956,9 +961,9 @@ describe("评估生产组合的装配契约", () => {
   });
 
   it("端口存在但缺方法时同样失败关闭", () => {
-    expect(() =>
-      createDeploymentAssessmentV1(options({ review: { requestReview: () => undefined } })),
-    ).toThrow("DEPLOYMENT_ASSESSMENT_PORT_INVALID:review.verifyCalibrationSuggestionApproval");
+    expect(() => createDeploymentAssessmentV1(options({ review: {} }))).toThrow(
+      "DEPLOYMENT_ASSESSMENT_PORT_INVALID:review.verifyCalibrationSuggestionApproval",
+    );
     // C26 的决定定位与决定关系分页都调用新 reader：只实现正文读取的对象不能通过装配。
     expect(() =>
       createDeploymentAssessmentV1(
@@ -1047,7 +1052,7 @@ describe("C25 预测与校准策略按冻结依据精确解析", () => {
     },
     projectId,
     actorId,
-    grantedActions: [...MODULE_BRANCH_ACTION_V1["knowledge-modeling.assessment-basis"]],
+    grantedActions: [...requiredActionsForBranchV1("knowledge-modeling.assessment-basis")],
     spatialScopeRefs: [],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: reference("auth-policy"),
@@ -1513,7 +1518,7 @@ describe("C27/C29 生产 Agent provider", () => {
             kind: "authorization-context",
             reference: reference("authorization-" + String(grants.length + 1)),
           },
-          grantedActions: [...MODULE_BRANCH_ACTION_V1["agent-task.start-task"]],
+          grantedActions: [...requiredActionsForBranchV1("agent-task.start-task")],
         };
         grants.push(grant);
         return grant;
@@ -1701,7 +1706,7 @@ describe("C27/C29 生产 Agent provider", () => {
       resolveProject: (projectId) => projects.get(projectId),
       authorizeDownstream: async () => ({
         ...input.run.authorization,
-        grantedActions: [...MODULE_BRANCH_ACTION_V1["agent-task.start-task"]],
+        grantedActions: [...requiredActionsForBranchV1("agent-task.start-task")],
       }),
       siteBindings: [],
       siteContextReader: { read: vi.fn() },
@@ -1755,7 +1760,7 @@ describe("C27/C29 生产 Agent provider", () => {
         authorizations.push(request);
         return {
           ...input.run.authorization,
-          grantedActions: [...MODULE_BRANCH_ACTION_V1["agent-task.start-task"]],
+          grantedActions: [...requiredActionsForBranchV1("agent-task.start-task")],
         };
       },
       siteBindings: [],
@@ -1828,7 +1833,7 @@ describe("C27/C29 生产 Agent provider", () => {
       resolveProject: (projectId) => projects.get(projectId),
       authorizeDownstream: async () => ({
         ...input.run.authorization,
-        grantedActions: [...MODULE_BRANCH_ACTION_V1["agent-task.start-task"]],
+        grantedActions: [...requiredActionsForBranchV1("agent-task.start-task")],
       }),
       siteBindings: [],
       siteContextReader: { read: vi.fn() },
@@ -1869,7 +1874,7 @@ describe("C27/C29 生产 Agent provider", () => {
       resolveProject: (projectId) => projects.get(projectId),
       authorizeDownstream: async () => ({
         ...recommendationInput.run.authorization,
-        grantedActions: [...MODULE_BRANCH_ACTION_V1["agent-task.start-task"]],
+        grantedActions: [...requiredActionsForBranchV1("agent-task.start-task")],
       }),
       siteBindings: [],
       siteContextReader: { read: vi.fn() },
@@ -1924,7 +1929,7 @@ describe("C27/C29 生产 Agent provider", () => {
         calibrationAuthorizations.push(request);
         return {
           ...calibrationInput.run.authorization,
-          grantedActions: [...MODULE_BRANCH_ACTION_V1["agent-task.start-task"]],
+          grantedActions: [...requiredActionsForBranchV1("agent-task.start-task")],
         };
       },
     });
@@ -2023,7 +2028,7 @@ describe("C27/C29 生产 Agent provider", () => {
     const currentAuthorization = {
       ...run.authorization,
       decidedAt: "2026-10-11T01:00:00.000Z",
-      grantedActions: [...MODULE_BRANCH_ACTION_V1["warning-response.validate-and-record"]],
+      grantedActions: [...requiredActionsForBranchV1("warning-response.validate-and-record")],
     };
     const authorize = vi.fn(async () => currentAuthorization);
     const siteContextReader = {
@@ -2083,7 +2088,7 @@ describe("C28 措施发布读取经 C19 正式成员确认", () => {
       schemaVersion: "2",
       projectId: "project-a",
       actorId: "actor-1",
-      grantedActions: [...MODULE_BRANCH_ACTION_V1["knowledge-modeling.assessment-basis"]],
+      grantedActions: [...requiredActionsForBranchV1("knowledge-modeling.assessment-basis")],
       spatialScopeRefs: [],
       decidedAt: "2026-10-11T00:00:00.000Z",
     },
@@ -2099,7 +2104,7 @@ describe("C28 措施发布读取经 C19 正式成员确认", () => {
     },
     projectId: request.projectId,
     actorId: request.actorId,
-    grantedActions: [...MODULE_BRANCH_ACTION_V1["knowledge-modeling.assessment-basis"]],
+    grantedActions: [...requiredActionsForBranchV1("knowledge-modeling.assessment-basis")],
     spatialScopeRefs: [],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: reference("auth-policy"),

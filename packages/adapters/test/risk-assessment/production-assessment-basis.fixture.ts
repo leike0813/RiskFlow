@@ -1,6 +1,6 @@
 /**
  * IP-04 生产评估依据装配夹具（design D-12）：在 C25 已经跑起来的同一个真实数据库上，
- * 把「C15 真实清洗收口 → C19 规则编制 → C16/C07 人工审核发布 → C18 配置发布 →
+ * 把「C15 真实清洗收口 → C19 规则编制 → C16 人工确认发布 → C18 配置发布 →
  * C19 适用规则集组装与审核发布 → C19 公共依据解析」串成一条真实链路，
  * 并把真实 C11 生产准备读取接缝交给 C19。
  *
@@ -46,8 +46,6 @@ import {
   governedReleaseResolutionInvocationId,
   PostgresKnowledgeGovernanceAdapter,
 } from "../../src/knowledge-governance/index.js";
-import type { KnowledgeGovernanceReviewAuthorizationProviderV1 } from "../../src/knowledge-governance/index.js";
-import { PostgresReviewAuditAdapter } from "../../src/review-audit/index.js";
 import { PostgresScoringRulesAdapter } from "../../src/scoring-rules/index.js";
 import { makeAssessmentConfigurationFixtureSet } from "../../../core/test/assessment-config/fixture.js";
 import { realStandardCleaningDocument } from "../scoring-rules/fixture.js";
@@ -153,7 +151,6 @@ export interface ProductionBasisWorldV1 {
 
 export interface ProductionBasisFixtureV1 {
   readonly cleaning: DataCleaningPostgresFixture;
-  readonly reviewAudit: PostgresReviewAuditAdapter;
   readonly governance: PostgresKnowledgeGovernanceAdapter;
   readonly configuration: PostgresAssessmentConfigurationAdapter;
   readonly scoringRules: PostgresScoringRulesAdapter;
@@ -163,13 +160,13 @@ export interface ProductionBasisFixtureV1 {
   readonly readAssessmentPreparationSnapshot: DataCleaningPostgresFixture["registry"]["readAssessmentPreparationSnapshot"];
   /** 在既有 C15 world 上完成冻结与清洗收口，并发布 C18 配置集合。 */
   prepareWorld(suffix: string): Promise<ProductionBasisWorldV1>;
-  /** 对既有 C16 修订执行请求审阅 → 人工批准 → 发布（全部真实 C07/C16 + 真实 C06）。 */
+  /** 对既有 C16 修订执行带理由的人工确认发布。 */
   approveAndPublish(input: {
     readonly world: ProductionBasisWorldV1;
     readonly revisionRef: KnowledgeRevisionRefV1;
   }): Promise<KnowledgeReleaseRefV1>;
   /**
-   * D-12 完整顺序：已发布配置与规则 → C11 冻结准备 → C19 组装 → C16/C07 审核发布
+   * D-12 完整顺序：已发布配置与规则 → C11 冻结准备 → C19 组装 → C16 确认发布
    * 适用规则集 → C19 解析出公共依据。返回 `resolve` 的实际输出，不预造引用。
    */
   publishAssessmentBasis(input: {
@@ -229,7 +226,6 @@ export const startProductionAssessmentBasisFixture =
     const now = () => new Date();
     const nowIso = () => now().toISOString();
 
-    const reviewAudit = new PostgresReviewAuditAdapter({ db, transactionUnit, access, now });
     const scoringRulesRef: { current?: PostgresScoringRulesAdapter } = {};
     const agentTasksRef: { current?: PostgresAgentTaskAdapter } = {};
     const governanceRef: { current?: PostgresKnowledgeGovernanceAdapter } = {};
@@ -255,16 +251,6 @@ export const startProductionAssessmentBasisFixture =
         throw new Error(`actor ${actorId} is not a member of ${projectId}`);
       }
       return world.authorizeBranch(invocationId, branch);
-    };
-
-    /**
-     * C16→C07 的结构化授权来源：真实会话按 C16 派生的精确 `invocationId` 与分支签发，
-     * C16 随后用同一 invocationId、同一分支、同一 actor 亲自向 C06 复验。用别的
-     * invocationId 签发会在 C06 的绑定复验处被拒，因此这里不做任何改写。
-     */
-    const reviewAuthorizationProvider: KnowledgeGovernanceReviewAuthorizationProviderV1 = {
-      authorize: (input) =>
-        authorizeByWorld(input.projectId, input.branch, input.invocationId, input.actorId),
     };
 
     const configuration = new PostgresAssessmentConfigurationAdapter({
@@ -420,9 +406,7 @@ export const startProductionAssessmentBasisFixture =
       db,
       transactionUnit,
       access,
-      reviewAudit,
       now,
-      reviewAuthorizationProvider,
       assessmentConfigurationPolicy:
         configuration as unknown as AssessmentConfigurationGovernancePolicyV1,
       scoringRulesPolicy: scoringRules,
@@ -468,56 +452,13 @@ export const startProductionAssessmentBasisFixture =
       return result.artifactRef as ContentArtifactRefV1;
     };
 
-    /** 人工审核与发布：C16 提交审阅 → C07 记录决定 → C16 在同一事务发布正式发布集。 */
+    /** 人工审核与发布：C16 在同一事务记录确认和发布版本。 */
     const approveAndPublish = async (input: {
       readonly world: ProductionBasisWorldV1;
       readonly revisionRef: KnowledgeRevisionRefV1;
     }): Promise<KnowledgeReleaseRefV1> => {
       const { world, revisionRef } = input;
       const revisionKey = revisionRef.reference.entityId;
-      const requested = await governance.govern(
-        KnowledgeGovernanceCommandV1Schema.parse({
-          kind: "request-review",
-          commandId: `${revisionKey}:review`,
-          idempotencyKey: `${revisionKey}:review`,
-          projectId: world.world.projectId,
-          actorId: world.actorId,
-          issuedAt: PRODUCTION_BASIS_ISSUED_AT,
-          authorization: await world.authorize(
-            "knowledge-modeling.request-review",
-            `${revisionKey}:review`,
-          ),
-          payload: {
-            revisionRef,
-            reviewPolicyRef: { entityId: "production-basis-review-policy", versionId: "1" },
-          },
-        }),
-      );
-      if (requested.kind !== "succeeded" || requested.result.kind !== "review-task") {
-        throw new Error(`C16 request-review failed: ${JSON.stringify(requested).slice(0, 600)}`);
-      }
-      const reviewTaskRef = requested.result.reviewTaskRef;
-      const decided = await reviewAudit.decideReview({
-        kind: "decide-review",
-        commandId: `${revisionKey}:decision`,
-        idempotencyKey: `${revisionKey}:decision`,
-        projectId: world.world.projectId,
-        actorId: world.actorId,
-        issuedAt: PRODUCTION_BASIS_ISSUED_AT,
-        authorization: await world.authorize(
-          "review-audit.decide-review",
-          `${revisionKey}:decision`,
-        ),
-        payload: {
-          reviewTaskRef,
-          targetRef: reviewTaskRef.targetRef,
-          decision: { reviewType: "knowledge-revision", kind: "approve-publication" },
-          reasonCode: "production-basis-approved",
-        },
-      } as never);
-      if (decided.kind !== "succeeded") {
-        throw new Error(`C07 decide failed: ${JSON.stringify(decided).slice(0, 600)}`);
-      }
       const published = await governance.govern(
         KnowledgeGovernanceCommandV1Schema.parse({
           kind: "publish-approved-release",
@@ -532,7 +473,7 @@ export const startProductionAssessmentBasisFixture =
           ),
           payload: {
             revisionRef,
-            reviewDecisionRef: decided.result.reviewDecisionRef,
+            reason: "合成样本，待甲方复核",
             effectiveFrom: PRODUCTION_BASIS_PUBLISH_AT,
           },
         }),
@@ -543,7 +484,7 @@ export const startProductionAssessmentBasisFixture =
       return published.result.knowledgeReleaseRef;
     };
 
-    /** C18 配置集合：逐类走 C16 提交 → C07 决定 → C16 发布，不存在独立发布入口。 */
+    /** C18 配置集合：逐类走 C16 提交和确认发布，不存在独立发布入口。 */
     const publishConfigurationSet = async (
       world: ProductionBasisWorldV1,
       documents: Readonly<Record<string, unknown>>,
@@ -767,7 +708,7 @@ export const startProductionAssessmentBasisFixture =
     };
 
     /**
-     * D-12 完整顺序：已发布配置与规则 → C11 冻结准备 → C19 组装 → C16/C07 审核发布
+     * D-12 完整顺序：已发布配置与规则 → C11 冻结准备 → C19 组装 → C16 确认发布
      * 适用规则集 → C19 解析出公共依据。返回的是 `resolve` 的实际输出，不预造引用。
      */
     const publishAssessmentBasis = async (input: {
@@ -919,7 +860,6 @@ export const startProductionAssessmentBasisFixture =
 
     return {
       cleaning,
-      reviewAudit,
       governance,
       configuration,
       scoringRules,

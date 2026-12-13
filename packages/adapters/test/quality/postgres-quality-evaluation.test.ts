@@ -1752,7 +1752,7 @@ describe("C36 正式零结果公开读组合", () => {
       failedWorkItemRefs: [],
       skippedWorkItemRefs: [],
       rejectedGroupRefs: [],
-      pendingReviewTaskRefs: [],
+      pendingApprovalSubmissionRefs: [],
       zeroResults: [{ workItemRef, zeroResultRef }],
     };
     let current = true;

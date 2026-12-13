@@ -1,6 +1,10 @@
 import type { SpatialScopeRefV1 } from "@riskflow/contracts/ports";
 import type { ActionV1 } from "@riskflow/contracts/vocabulary";
-import type { VersionReference } from "@riskflow/contracts/common";
+import {
+  EngineeringProcessRefV1Schema,
+  type EngineeringProcessRefV1,
+  type VersionReference,
+} from "@riskflow/contracts/common";
 
 import type { SessionMetadataViewV1 } from "../api/http.js";
 import type { SafeHttpErrorV1 } from "../api/errors.js";
@@ -17,6 +21,7 @@ export type WebContextV1 = Readonly<{
   projectId: string | null;
   spatialScopeRef: SpatialScopeRefV1 | null;
   processNodeId: string | null;
+  engineeringProcessRef?: EngineeringProcessRefV1;
 }>;
 
 export type PageLoadStateV1<T> =
@@ -96,6 +101,10 @@ const sameSpatialScope = (
 const sameContext = (left: WebContextV1, right: WebContextV1): boolean =>
   left.projectId === right.projectId &&
   left.processNodeId === right.processNodeId &&
+  left.engineeringProcessRef?.reference.entityId ===
+    right.engineeringProcessRef?.reference.entityId &&
+  left.engineeringProcessRef?.reference.versionId ===
+    right.engineeringProcessRef?.reference.versionId &&
   sameSpatialScope(left.spatialScopeRef, right.spatialScopeRef);
 
 const nextRevision = (revision: number): number => {
@@ -126,6 +135,10 @@ export const reduceWebContext = (
     const projectId = action.context.projectId;
     const spatialScopeRef = action.context.spatialScopeRef;
     const processNodeId = action.context.processNodeId;
+    const process = EngineeringProcessRefV1Schema.optional().safeParse(
+      action.context.engineeringProcessRef,
+    );
+    if (!process.success || (process.data && !spatialScopeRef)) return current;
     if (projectId !== null && !nonEmpty(projectId)) return current;
     if (spatialScopeRef !== null && !validSpatialScopeRef(spatialScopeRef)) return current;
     if (spatialScopeRef !== null && projectId === null) return current;
@@ -135,6 +148,7 @@ export const reduceWebContext = (
       projectId: projectId?.trim() ?? null,
       spatialScopeRef: spatialScopeRef === null ? null : freezeSpatialScopeRef(spatialScopeRef),
       processNodeId: processNodeId?.trim() ?? null,
+      ...(process.data ? { engineeringProcessRef: process.data } : {}),
     });
   }
   if (action.type === "project-selected") {

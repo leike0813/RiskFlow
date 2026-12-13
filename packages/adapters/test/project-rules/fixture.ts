@@ -305,7 +305,6 @@ export const startProjectRuleFixture = async () => {
     transactionUnit: fixture.transactionUnit,
     access: fixture.access,
     reviewAudit: review,
-    materialReview: review,
     materialAccess,
     projectRuleReview: review,
     assessmentConfigurationPolicy:
@@ -388,6 +387,92 @@ export const startProjectRuleFixture = async () => {
       manifest: stored.manifest,
       access,
     };
+  };
+
+  const registerProjectSourceDelivery = async (
+    id: string,
+    sourceCategory: string,
+  ): Promise<string> => {
+    const deliveryAuthorization = await authorizeScopes(id, [world.spatialScopeRef]);
+    const sourceBytes = new TextEncoder().encode(`item,value\n${id},1\n`);
+    const putDeliveryArtifact = async (
+      artifactId: string,
+      purposeCode: string,
+      mediaType: string,
+      content: Uint8Array,
+    ) => {
+      const stored = await fixture.artifactStore.put(
+        ArtifactPutCommandV1Schema.parse({
+          schemaVersion: "1",
+          commandId: `${artifactId}:put`,
+          idempotencyKey: `${artifactId}:put`,
+          projectId: world.projectId,
+          actorId: world.uploaderId,
+          issuedAt: now().toISOString(),
+          authorization: deliveryAuthorization,
+          requiredAction: "register-source-and-monitoring",
+          artifactId,
+          artifactKind: "content",
+          purposeCode,
+          mediaType,
+          parentArtifactRefs: [],
+          evidenceReferences: [],
+          additionalSpatialScopeRefs: [],
+          additionalSourceAccessGrantRefs: [],
+        }),
+        (async function* () {
+          yield content;
+        })(),
+      );
+      return ContentArtifactRefV1Schema.parse(stored.artifactRef);
+    };
+    const sourceArtifactRef = await putDeliveryArtifact(
+      `${id}:source`,
+      "engineering-data.register-source-delivery",
+      "text/csv",
+      sourceBytes,
+    );
+    const metadata = SourceDeliveryMetadataEnvelopeV1Schema.parse({
+      schemaVersion: "1",
+      projectRevisionRef: world.projectRevisionRef,
+      spatialScopeRefs: [world.spatialScopeRef],
+      registeredByAccountId: world.uploaderId,
+      sourceItemId: id,
+      sourceItemName: id,
+      sourceCategory,
+      sourceMetadata: {
+        documentType: sourceCategory,
+        formedAt: now().toISOString(),
+        sourceOrganization: "owner",
+      },
+      descriptor: { kind: "file-upload", contentFingerprint: id, originalFileName: `${id}.csv` },
+      applicabilityMetadataSnapshotRef: world.applicabilitySnapshotRef,
+    });
+    const metadataArtifactRef = await putDeliveryArtifact(
+      `${id}:metadata`,
+      "engineering-data.register-source-delivery",
+      "application/json",
+      new TextEncoder().encode(JSON.stringify(metadata)),
+    );
+    const delivery = await fixture.registry.apply({
+      commandId: id,
+      idempotencyKey: id,
+      projectId: world.projectId,
+      actorId: world.uploaderId,
+      issuedAt: now().toISOString(),
+      authorization: deliveryAuthorization,
+      kind: "register-source-delivery",
+      payload: {
+        sourceConnectionRef: { entityId: "file-upload", versionId: "1" },
+        deliveryKey: id,
+        sourceArtifactRef,
+        metadataArtifactRef,
+        occurredAt: now().toISOString(),
+      },
+    });
+    if (delivery.kind !== "succeeded" || delivery.result.kind !== "register-source-delivery")
+      throw new Error(`project-rule source registration failed: ${JSON.stringify(delivery)}`);
+    return id;
   };
 
   await executeCatalog(
@@ -656,6 +741,7 @@ export const startProjectRuleFixture = async () => {
         originalRef: standardOriginalRef,
         parseResultRef: standardParse.parseResultRef,
         visibility: { kind: "library-shared" },
+        reason: "project-rule 来源发布回归",
       },
     }),
   });
@@ -784,7 +870,7 @@ export const startProjectRuleFixture = async () => {
     if (item === undefined) throw new Error("project-rule fixture project fact is missing");
     await executeCatalog(
       { kind: "project", projectId: world.projectId },
-      world.uploaderId,
+      world.freezerId,
       MaterialCatalogMutationCommandV1Schema.parse({
         schemaVersion: "1",
         commandId: "project-rule-fact:metadata-name",
@@ -836,6 +922,7 @@ export const startProjectRuleFixture = async () => {
           originalRef: standardOriginalRef,
           parseResultRef: standardParse.parseResultRef,
           visibility: { kind: "library-shared" },
+          reason: "project-rule 来源重新发布回归",
         },
       },
     });
@@ -896,6 +983,7 @@ export const startProjectRuleFixture = async () => {
     materialAccess,
     materialCatalog,
     materialStore,
+    registerProjectSourceDelivery,
     spaces,
     reviseProjectFactName,
     withdrawStandard,

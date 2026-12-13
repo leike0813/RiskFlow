@@ -529,7 +529,7 @@ const assertResumeReferences = (input: {
       // （design D-08）。
       if (
         input.cursor.stage === "assessment" &&
-        (input.cursor.status !== "waiting" || waiting?.kind !== "review")
+        (input.cursor.status !== "waiting" || waiting?.kind !== "approval")
       )
         blocked("review-waiting-reference-mismatch");
       return;
@@ -767,7 +767,7 @@ const resumeValueOfCause = (cause: ResumeCauseV1): RiskFlowResumeValueV1 => {
     case "agent-task-failed":
       return { kind: cause.kind, agentTaskRef: cause.agentTaskRef };
     case "review-resolved":
-      return { kind: cause.kind, reviewDecisionRef: cause.reviewDecisionRef };
+      return cause;
     case "identification-preparation-ready":
       return {
         kind: "inputs-ready",
@@ -1175,18 +1175,12 @@ export const createRiskFlowGraphRuntime = (
                 agentTaskResultRef: command.resumeCause.agentTaskResultRef,
               },
             }
-          : command.resumeCause.kind === "agent-task-failed"
+          : command.resumeCause.kind === "agent-task-failed" ||
+              command.resumeCause.kind === "review-resolved"
             ? { identificationResumeCause: command.resumeCause }
-            : command.resumeCause.kind === "review-resolved"
-              ? {
-                  identificationResumeCause: {
-                    kind: "review-resolved" as const,
-                    reviewDecisionRef: command.resumeCause.reviewDecisionRef,
-                  },
-                }
-              : command.resumeCause.kind === "transient-recovered"
-                ? { identificationResumeCause: { kind: "transient-recovered" as const } }
-                : {}),
+            : command.resumeCause.kind === "transient-recovered"
+              ? { identificationResumeCause: { kind: "transient-recovered" as const } }
+              : {}),
     };
     if (command.bindIdentificationPreparation && cursorBefore.status === "cancelled") {
       throw runFailure({
@@ -1242,13 +1236,7 @@ export const createRiskFlowGraphRuntime = (
         if (
           latest.state.status !== "waiting" ||
           !waiting ||
-          !assessmentWaitingMatches(
-            waiting,
-            run.assessmentResumeCause,
-            cursorBefore.lastWaitingRef,
-            child,
-            run.runRef,
-          )
+          !assessmentWaitingMatches(waiting, run.assessmentResumeCause, cursorBefore.lastWaitingRef)
         )
           continue;
         if (target)

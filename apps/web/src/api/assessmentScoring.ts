@@ -8,7 +8,11 @@
  * 页面只拿到这里定义的轻量视图：core 的评分 Schema 不进入 web，形状漂移
  * 一律收敛为 TERMINAL_FAILURE，页面据此进入失败态而不是渲染半个结果。
  */
-import { randomId } from "../shared/randomId.js";
+import {
+  ApprovalDecisionRefV1Schema,
+  ContentArtifactRefV1Schema,
+  type ApprovalSubmissionDetailV1,
+} from "@riskflow/contracts/ports";
 import {
   PersistedEvidenceReferenceSchema,
   type PersistedEvidenceReference,
@@ -242,7 +246,7 @@ const asScalar = (value: unknown): number | boolean | string => {
 export const readAssessmentScoringReview = async (
   projectId: string,
   refs: {
-    readonly contextRef: ScoringArtifactRef;
+    readonly contextRef?: ScoringArtifactRef;
     readonly candidateRef: ScoringArtifactRef;
   },
   signal?: AbortSignal,
@@ -253,7 +257,7 @@ export const readAssessmentScoringReview = async (
       branch: ASSESSMENT_SCORING_READ_BRANCH,
       payload: {
         operation: "scoring-read",
-        contextRef: artifactRefOf(refs.contextRef),
+        ...(refs.contextRef ? { contextRef: artifactRefOf(refs.contextRef) } : {}),
         candidateRef: artifactRefOf(refs.candidateRef),
       },
       ...(signal === undefined ? {} : { signal }),
@@ -266,48 +270,37 @@ export const readAssessmentScoringReview = async (
   const covered = new Set(candidate.items.map((item) => item.indicatorId));
   if (context.indicators.some((indicator) => !covered.has(indicator.indicatorId))) throw drift();
   return {
-    contextRef: refs.contextRef,
+    contextRef: ContentArtifactRefV1Schema.parse(result.contextRef).reference,
     candidateRef: refs.candidateRef,
     context,
     candidate,
   };
 };
 
-/** 修订命令身份：每次编辑取新身份，避免同键异载荷被幂等冲突挡回。 */
-const newRevisionCommandId = randomId;
-
-/** 准备评分修订命令：载荷在打开确认这一刻定型，确认后按原字节重发。 */
 export const prepareScoringRevision = (input: {
-  readonly projectId: string;
-  readonly contextRef: ScoringArtifactRef;
-  readonly candidateRef: ScoringArtifactRef;
+  readonly detail: Pick<ApprovalSubmissionDetailV1, "projectId" | "approvalSubmissionRef" | "unit">;
   readonly items: readonly ScoringRevisionItem[];
-}): PreparedCommandV1 =>
-  prepareCommand({
-    projectId: input.projectId,
+}): PreparedCommandV1 => {
+  const { projectId, approvalSubmissionRef, unit } = input.detail;
+  if (!unit || approvalSubmissionRef.approvalPoint !== "scoring-acceptance" || !input.items.length)
+    throw clientError("CONTRACT_INVALID");
+  return prepareCommand({
+    projectId,
     branch: ASSESSMENT_SCORING_REVISION_BRANCH,
+    unit,
     payload: {
-      contextRef: artifactRefOf(input.contextRef),
-      candidateRef: artifactRefOf(input.candidateRef),
-      items: input.items.map((item) => ({
-        indicatorId: item.indicatorId,
-        levelId: item.levelId,
-        baseScore: item.baseScore,
-        ...(item.judgedValue === undefined ? {} : { judgedValue: item.judgedValue }),
-        ...(item.unit === undefined ? {} : { unit: item.unit }),
-        reason: item.reason,
-        evidenceReferences: [...item.evidenceReferences],
-        evidenceRequirementsCovered: [...item.evidenceRequirementsCovered],
-      })),
+      approvalSubmissionRef,
+      targetRef: approvalSubmissionRef.targetRef,
+      items: input.items,
+      reason: input.items
+        .map((item) => item.reason)
+        .join("；")
+        .slice(0, 4000),
     },
-    commandId: newRevisionCommandId(),
   });
+};
 
-/** 发送评分修订命令并取回新候选引用；服务端失败按其错误码收口，不吞错。 */
-export const sendScoringRevision = async (
-  prepared: PreparedCommandV1,
-  signal?: AbortSignal,
-): Promise<{ readonly candidateRef: ScoringArtifactRef }> => {
+export const sendScoringRevision = async (prepared: PreparedCommandV1, signal?: AbortSignal) => {
   const envelope = asRecord(await sendPreparedCommand(prepared, signal));
   if (envelope.kind === "failed") {
     const error = asRecord(envelope.error);
@@ -315,14 +308,8 @@ export const sendScoringRevision = async (
   }
   if (envelope.kind !== "succeeded") throw drift();
   const result = asRecord(envelope.result);
-  if (result.kind !== "revised") throw drift();
-  const reference = asRecord(asRecord(result.candidateRef).reference);
-  return {
-    candidateRef: {
-      entityId: asString(reference.entityId),
-      versionId: asString(reference.versionId),
-    },
-  };
+  if (result.kind !== "decided") throw drift();
+  return ApprovalDecisionRefV1Schema.parse(result.approvalDecisionRef);
 };
 
 /** 复核者逐项改判的草稿：一项对应一个指标的档位、分数、依据、证据与覆盖确认。 */

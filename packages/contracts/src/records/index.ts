@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import {
   AuditInfoSchema,
+  ApprovalDecisionRefV1Schema,
   EvidenceLocatorSchema,
   ScoringRuleEvidenceLocatorV1Schema,
   EvidenceReferenceSchema,
@@ -257,6 +258,7 @@ export const IndicatorResultSchema = z.strictObject({
         reference: VersionReferenceSchema,
       }),
       agentTaskId: IdentifierSchema,
+      approvalDecisionRef: ApprovalDecisionRefV1Schema.optional(),
       reviewDecisionRef: z
         .strictObject({ kind: z.literal("review-decision"), reference: VersionReferenceSchema })
         .optional(),

@@ -43,7 +43,7 @@ import {
   type SpatialScopeRefV1,
   type ContentArtifactRefV1,
 } from "@riskflow/contracts/ports";
-import { MODULE_BRANCH_ACTION_V1 } from "@riskflow/contracts/ports";
+import { requiredActionsForBranchV1 } from "@riskflow/contracts/ports";
 import {
   ArtifactReadRequestV1Schema,
   ArtifactPutCommandV1Schema,
@@ -351,7 +351,7 @@ export class MonitoringWorkspaceServiceV1 implements MonitoringWorkspacePortV1 {
       ? await this.options.access.authorizeBusinessAction({
           projectId: r.projectId,
           actorId: r.actorId,
-          actions: [...MODULE_BRANCH_ACTION_V1[branch]],
+          actions: [...requiredActionsForBranchV1(branch)],
           branch,
           invocationId,
           requestedSpatialScopeRefs: resolved as SpatialScopeRefV1[],
@@ -842,40 +842,6 @@ export class MonitoringWorkspaceServiceV1 implements MonitoringWorkspacePortV1 {
         jobs.push(this.#public(row));
       }
       return this.#result({ kind: "jobs", jobs });
-    }
-    if (p.kind === "series-observations") {
-      const branch = "engineering-data.monitoring-snapshot-query";
-      const seriesAuthorization = await this.#seriesAuthorization(r, p.monitoringSeriesRef, branch);
-      const rows = await this.options.monitoring.listSeriesObservations({
-        projectId: r.projectId,
-        monitoringSeriesRef: p.monitoringSeriesRef,
-        ...(p.before ? { before: p.before } : {}),
-        visibility: await this.options.access.workspaceVisibility(seriesAuthorization, branch),
-      });
-      const page = rows.slice(0, 50);
-      const nextBefore = rows.length > 50 ? page.at(-1)?.sample.sampledAt : undefined;
-      const conflictingTimes = page
-        .filter(({ conflicting }) => conflicting)
-        .map(({ sample }) => sample.sampledAt)
-        .reverse();
-      return this.#result({
-        kind: "series-observations",
-        monitoringSeriesRef: p.monitoringSeriesRef,
-        items: page
-          .filter(({ conflicting }) => !conflicting)
-          .map(({ sample }) => ({
-            ...monitoringSampleView(sample),
-            monitoringBatchRef: sample.monitoringBatchRef,
-            ...(sample.previousSampleVersionRef
-              ? {
-                  previousSampleVersionRef: sample.previousSampleVersionRef,
-                }
-              : {}),
-          }))
-          .reverse(),
-        ...(conflictingTimes.length > 0 && { conflictingTimes }),
-        ...(nextBefore === undefined ? {} : { nextBefore }),
-      });
     }
     if (p.kind === "samples") {
       const batch = await this.options.monitoring.readBatchDefinition(

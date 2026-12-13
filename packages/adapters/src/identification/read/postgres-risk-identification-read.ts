@@ -27,14 +27,16 @@ import {
 } from "@riskflow/core/identification/graph";
 import type { IdentificationGraphWorkPlanBodyV1 } from "@riskflow/core/identification/graph";
 import type { JsonValue } from "@riskflow/core/persistence";
+import { placedOutsideUnitPredicate } from "../../evaluation-units/unit-placement.js";
 import {
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
+  ReviewDecisionRefV1Schema,
   IdentificationCandidateSetRefV1Schema,
   IdentificationInputSnapshotRefV1Schema,
   IdentificationWorkItemRefV1Schema,
   KnowledgeReleaseRefV1Schema,
   ModuleErrorV1Schema,
-  ReviewDecisionRefV1Schema,
+  ApprovalDecisionRefV1Schema,
   RISK_DASHBOARD_GROUP_LIMIT_V1,
   riskDashboardTimelineResumeV1,
   RiskIdentificationReadQueryV1Schema,
@@ -46,8 +48,10 @@ import {
   StandardizedRiskRecordRefV1Schema,
   WorkflowRunRefV1Schema,
   type AgentTaskRefV1,
+  type ReviewDecisionRefV1,
   type AuthorizationContextV2,
   type AuthorizationContextRefV1,
+  type EvaluationUnitRefV1,
   type IdentificationCandidateSetRefV1,
   type IdentificationInputSnapshotRefV1,
   type IdentificationRunStageV1,
@@ -55,8 +59,8 @@ import {
   type KnowledgeReleaseRefV1,
   type ModuleBranchV1,
   type ModuleErrorV1,
-  type ReviewDecisionRefV1,
-  type ReviewTaskRefV1,
+  type ApprovalDecisionRefV1,
+  type ApprovalSubmissionRefV1,
   type RiskDashboardProcessCountV1,
   type RiskDashboardRiskRecordsSourceRequestV1,
   type RiskDashboardRiskRecordsSourceResultV1,
@@ -100,7 +104,7 @@ const READ_ACTION_V1 = "read-project-business-facts";
 
 /** 调用方必须持有分支声明的全部动作，缺一即拒绝。 */
 const grantsBranch = (grantedActions: readonly ActionV1[], branch: ModuleBranchV1): boolean => {
-  const declared: readonly ActionV1[] = MODULE_BRANCH_ACTION_V1[branch];
+  const declared: readonly ActionV1[] = requiredActionsForBranchV1(branch);
   return declared.every((action) => grantedActions.includes(action));
 };
 
@@ -115,7 +119,7 @@ const RUN_READ_BOUNDS_V1 = {
   workItemCoverage: 256,
   mergeGroups: 256,
   agentTaskRefs: 64,
-  reviewTaskRefs: 64,
+  approvalSubmissionRefs: 64,
   acceptedRiskRecordRefs: 500,
   groupRefs: 256,
   revisedCandidateRefs: 256,
@@ -192,6 +196,7 @@ interface StandardizedRiskRecordDbRow {
   identification_run_ref: JsonValue;
   route_decision_ref: JsonValue | null;
   review_decision_ref: JsonValue | null;
+  approval_decision_ref: JsonValue | null;
   source_segment_ids: JsonValue;
   mechanism_entry_ids: JsonValue;
   spatial_scope_refs: JsonValue | null;
@@ -348,7 +353,7 @@ const readError = (
         code: value.code,
         category: "authorization",
         retryable: false,
-        requiredActions: [...MODULE_BRANCH_ACTION_V1[value.branch]],
+        requiredActions: [...requiredActionsForBranchV1(value.branch)],
         authorizationPolicyRef: ACCESS_POLICY_REF_V1,
       });
     case "UNSUPPORTED_CONTRACT":
@@ -631,7 +636,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
           .authorizeBusinessAction({
             projectId: query.projectId,
             actorId: query.actorId,
-            actions: [...MODULE_BRANCH_ACTION_V1[READ_BRANCH_V1[query.kind]]],
+            actions: [...requiredActionsForBranchV1(READ_BRANCH_V1[query.kind])],
             branch: READ_BRANCH_V1[query.kind],
             invocationId: query.queryId,
             authorizationContextRef: verified.authorizationContextRef,
@@ -802,12 +807,17 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     }
   }
 
-  /** 指定运行的最新 run-state 登记行；不存在即该运行在当前工程不可证明。 */
+  /**
+   * 指定运行的最新 run-state 登记行；不存在即该运行在当前工程不可证明。
+   * 单元过滤作用在已选出的最新版本上：最新版本登记在其它单元时该运行不可见，
+   * 不回落到更早的状态版本冒充当前状态。
+   */
   async #latestRunStateRow(
     projectId: string,
     runId: string,
+    unit?: EvaluationUnitRefV1 | undefined,
   ): Promise<IdentificationGraphResultRowV1 | undefined> {
-    const row = await this.#db
+    const latest = this.#db
       .selectFrom(GRAPH_TABLE)
       .selectAll()
       .where("project_id", "=", projectId)
@@ -816,6 +826,19 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       .orderBy("persisted_at", "desc")
       .orderBy("run_version_id", "desc")
       .limit(1)
+      .as("latest");
+    const row = await this.#db
+      .selectFrom(latest)
+      .selectAll()
+      .where(
+        placedOutsideUnitPredicate({
+          projectId,
+          factKind: "workflow-run",
+          factEntityId: sql<string>`run_id`,
+          factVersionId: sql<string>`run_version_id`,
+          unit,
+        }),
+      )
       .executeTakeFirst();
     return row === undefined ? undefined : this.#graphRow(row);
   }
@@ -825,6 +848,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     projectId: string,
     runId: string,
     runVersionId: string,
+    unit?: EvaluationUnitRefV1 | undefined,
   ): Promise<IdentificationGraphResultRowV1 | undefined> {
     const row = await this.#db
       .selectFrom(GRAPH_TABLE)
@@ -833,6 +857,15 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       .where("result_kind", "=", "run-state")
       .where("run_id", "=", runId)
       .where("run_version_id", "=", runVersionId)
+      .where(
+        placedOutsideUnitPredicate({
+          projectId,
+          factKind: "workflow-run",
+          factEntityId: sql<string>`run_id`,
+          factVersionId: sql<string>`run_version_id`,
+          unit,
+        }),
+      )
       .executeTakeFirst();
     return row === undefined ? undefined : this.#graphRow(row);
   }
@@ -896,7 +929,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       started_by: string;
       started_at: TimestampColumn;
     }): Promise<RiskIdentificationRunListItemV1 | undefined> => {
-      const row = await this.#latestRunStateRow(query.projectId, group.run_id);
+      const row = await this.#latestRunStateRow(query.projectId, group.run_id, query.unit);
       if (row === undefined) return undefined;
       const runState = await this.#runStateOf(
         row,
@@ -1182,8 +1215,8 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     // 精确版本重放：只命中该 runVersionId 的 run-state 版本，不回落到"最新"。
     const stateRow =
       requestedVersionId === undefined
-        ? await this.#latestRunStateRow(query.projectId, runId)
-        : await this.#runStateRowOfVersion(query.projectId, runId, requestedVersionId);
+        ? await this.#latestRunStateRow(query.projectId, runId, query.unit)
+        : await this.#runStateRowOfVersion(query.projectId, runId, requestedVersionId, query.unit);
     if (stateRow === undefined) return denied();
     const bound = this.#stateBound(stateRow);
     const runState = await this.#runStateOf(
@@ -1225,7 +1258,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     // 当前阶段未完成时以 run-state 状态如实呈现，失败阶段携带错误码与可重试标记。
     const completedStages = new Set<IdentificationRunStageV1>();
     const agentTaskRefs = new Map<string, AgentTaskRefV1>();
-    const reviewTaskRefs = new Map<string, ReviewTaskRefV1>();
+    const approvalSubmissionRefs = new Map<string, ApprovalSubmissionRefV1>();
     const workItemFailures = new Map<
       string,
       Pick<RiskIdentificationWorkItemCoverageV1, "failureStage" | "failureCode">
@@ -1267,9 +1300,9 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
           }
         }
       }
-      if (stageResult.stage === "I5" || stageResult.stage === "I7") {
-        for (const ref of stageResult.reviewTaskRefs) {
-          reviewTaskRefs.set(refKey(ref.reference), ref);
+      if (stageResult.stage === "I7") {
+        for (const ref of stageResult.approvalSubmissionRefs) {
+          approvalSubmissionRefs.set(refKey(ref.reference), ref);
         }
       }
     }
@@ -1567,8 +1600,8 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       agentTaskRefs.set(refKey(ref.reference), ref);
     }
     if (runState.lastWaitingRef?.kind === "human-review") {
-      const ref = runState.lastWaitingRef.reviewTaskRef;
-      reviewTaskRefs.set(refKey(ref.reference), ref);
+      const ref = runState.lastWaitingRef.approvalSubmissionRef;
+      approvalSubmissionRefs.set(refKey(ref.reference), ref);
     }
 
     let waitingRef: WaitingRefV1 | undefined;
@@ -1581,7 +1614,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       workItemCoverage.length > RUN_READ_BOUNDS_V1.workItemCoverage ||
       mergeGroups.length > RUN_READ_BOUNDS_V1.mergeGroups ||
       agentTaskRefs.size > RUN_READ_BOUNDS_V1.agentTaskRefs ||
-      reviewTaskRefs.size > RUN_READ_BOUNDS_V1.reviewTaskRefs ||
+      approvalSubmissionRefs.size > RUN_READ_BOUNDS_V1.approvalSubmissionRefs ||
       runState.acceptedRiskRecordRefs.length > RUN_READ_BOUNDS_V1.acceptedRiskRecordRefs ||
       runState.pendingGroupRefs.length > RUN_READ_BOUNDS_V1.groupRefs ||
       runState.rejectedGroupRefs.length > RUN_READ_BOUNDS_V1.groupRefs ||
@@ -1602,7 +1635,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       workItemCoverage,
       mergeGroups,
       agentTaskRefs: [...agentTaskRefs.values()],
-      reviewTaskRefs: [...reviewTaskRefs.values()],
+      approvalSubmissionRefs: [...approvalSubmissionRefs.values()],
       resultCounts: {
         plannedWorkItemCount: workItems.length,
         completedWorkItemCount: runState.completedWorkItemRefs.length,
@@ -1638,7 +1671,8 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       AND jsonb_array_length(spatial_scope_refs) > 0
       AND jsonb_array_length(source_version_refs) > 0
       AND jsonb_array_length(evidence_references) > 0
-      AND (route_decision_ref IS NOT NULL OR review_decision_ref IS NOT NULL)`;
+      AND (route_decision_ref IS NOT NULL OR review_decision_ref IS NOT NULL
+        OR approval_decision_ref IS NOT NULL)`;
   }
 
   /** 记录行 → 目录条目；正文不可信或验收事实缺席的记录不进入目录（不伪造验收方式）。 */
@@ -1647,10 +1681,11 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     if (!envelope.success || envelope.data.riskRecordId !== row.risk_record_id) return undefined;
     const riskRecordRef = StandardizedRiskRecordRefV1Schema.safeParse(row.risk_record_ref);
     if (!riskRecordRef.success) return undefined;
+    // 审批决定同属人工验收：目录不新增验收方式枚举，历史复核决定与新审批决定共用 `review`。
     const acceptanceKind =
       row.route_decision_ref !== null
         ? ("automatic" as const)
-        : row.review_decision_ref !== null
+        : row.review_decision_ref !== null || row.approval_decision_ref !== null
           ? ("review" as const)
           : undefined;
     if (acceptanceKind === undefined) return undefined;
@@ -1709,12 +1744,23 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
         // 目录与仪表盘共用同一 accepted 候选；验收方式再按请求收窄。
         .where(this.#candidateRecordPredicate(query.projectId))
         .where(
+          placedOutsideUnitPredicate({
+            projectId: query.projectId,
+            factKind: "standardized-risk-record",
+            factEntityId: sql<string>`risk_record_id`,
+            factVersionId: sql<string>`version_id`,
+            unit: query.unit,
+          }),
+        )
+        .where(
           query.payload.acceptanceKind === "automatic"
             ? sql<SqlBool>`route_decision_ref IS NOT NULL`
             : query.payload.acceptanceKind === "review"
-              ? sql<SqlBool>`route_decision_ref IS NULL AND review_decision_ref IS NOT NULL`
+              ? sql<SqlBool>`route_decision_ref IS NULL
+                  AND (review_decision_ref IS NOT NULL OR approval_decision_ref IS NOT NULL)`
               : // 未指定验收路线时只纳入已成立自动或人工验收的记录，与 #catalogItem 的判定一致
-                sql<SqlBool>`(route_decision_ref IS NOT NULL OR review_decision_ref IS NOT NULL)`,
+                sql<SqlBool>`(route_decision_ref IS NOT NULL OR review_decision_ref IS NOT NULL
+                  OR approval_decision_ref IS NOT NULL)`,
         );
       const withProcessNode =
         query.payload.processNodeId === undefined
@@ -1862,6 +1908,15 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
         .selectAll()
         .where("project_id", "=", query.projectId)
         .where("risk_record_id", "=", recordId)
+        .where(
+          placedOutsideUnitPredicate({
+            projectId: query.projectId,
+            factKind: "standardized-risk-record",
+            factEntityId: sql<string>`risk_record_id`,
+            factVersionId: sql<string>`version_id`,
+            unit: query.unit,
+          }),
+        )
         .executeTakeFirst();
     } catch (error) {
       throw mapPostgresError(error, `${STAGE_CODE_V1}.record-read`);
@@ -1988,6 +2043,15 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
           sql<unknown>`jsonb_array_elements(${this.#dashboardRequiredSources()})`.as("source"),
         )
         .where(this.#candidateRecordPredicate(request.projectId))
+        .where(
+          placedOutsideUnitPredicate({
+            projectId: request.projectId,
+            factKind: "standardized-risk-record",
+            factEntityId: sql<string>`risk_record_id`,
+            factVersionId: sql<string>`version_id`,
+            unit: request.unit,
+          }),
+        )
         .where(this.#dashboardSpatialPredicate(scopeEntityIds, spatialScopeRef))
         .distinct()
         .limit(DASHBOARD_SOURCE_LIMIT_V1 + 1)
@@ -2012,6 +2076,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
         scopeEntityIds,
         visibleSources,
         ...(spatialScopeRef === undefined ? {} : { spatialScopeRef }),
+        unit: request.unit,
       });
 
       const countRow = await scoped.select(sql<string>`count(*)`.as("count")).executeTakeFirst();
@@ -2280,10 +2345,20 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     readonly scopeEntityIds: readonly string[];
     readonly visibleSources: readonly SourceVersionRefV1[];
     readonly spatialScopeRef?: SpatialScopeRefV1;
+    readonly unit?: EvaluationUnitRefV1 | undefined;
   }) {
     const query = this.#db
       .selectFrom(RECORDS_TABLE)
       .where(this.#candidateRecordPredicate(input.projectId))
+      .where(
+        placedOutsideUnitPredicate({
+          projectId: input.projectId,
+          factKind: "standardized-risk-record",
+          factEntityId: sql<string>`risk_record_id`,
+          factVersionId: sql<string>`version_id`,
+          unit: input.unit,
+        }),
+      )
       .where(
         sql<SqlBool>`NOT EXISTS (
           SELECT 1 FROM jsonb_array_elements(${this.#dashboardRequiredSources()}) AS declared
@@ -2294,16 +2369,23 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     return query;
   }
 
-  /** 验收决定引用：自动路线为路由决定，人工路线为已成立的复核决定；两者必居其一。 */
+  /**
+   * 验收决定引用：自动路线为路由决定，人工路线为已成立的复核决定或审批决定；
+   * 三者必居其一（数据库约束保证），读面按登记列原样解析，不重建引用。
+   */
   #acceptanceDecisionRef(
     row: StandardizedRiskRecordDbRow,
-  ): RouteDecisionRefV1 | ReviewDecisionRefV1 | undefined {
+  ): RouteDecisionRefV1 | ReviewDecisionRefV1 | ApprovalDecisionRefV1 | undefined {
     if (row.route_decision_ref !== null) {
       const parsed = RouteDecisionRefV1Schema.safeParse(row.route_decision_ref);
       return parsed.success ? parsed.data : undefined;
     }
     if (row.review_decision_ref !== null) {
       const parsed = ReviewDecisionRefV1Schema.safeParse(row.review_decision_ref);
+      return parsed.success ? parsed.data : undefined;
+    }
+    if (row.approval_decision_ref !== null) {
+      const parsed = ApprovalDecisionRefV1Schema.safeParse(row.approval_decision_ref);
       return parsed.success ? parsed.data : undefined;
     }
     return undefined;

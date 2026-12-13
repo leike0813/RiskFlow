@@ -35,7 +35,7 @@ import {
   type SourceVersionRefV1,
   type StructuredDocumentConversionRefV1,
 } from "@riskflow/contracts/ports";
-import { MODULE_BRANCH_ACTION_V1 } from "@riskflow/contracts/ports";
+import { requiredActionsForBranchV1 } from "@riskflow/contracts/ports";
 import {
   ArtifactPutCommandV1Schema,
   ArtifactReadRequestV1Schema,
@@ -186,7 +186,7 @@ export class SourceIngestionServiceV1 implements SourceIngestionPortV1 {
       invocationId: c.id + ":artifacts",
       projectId: c.projectId,
       actorId: c.ownerId,
-      actions: [...MODULE_BRANCH_ACTION_V1[branch]],
+      actions: [...requiredActionsForBranchV1(branch)],
       branch,
       requestedSpatialScopeRefs: [
         ...new Map(
@@ -364,7 +364,7 @@ export class SourceIngestionServiceV1 implements SourceIngestionPortV1 {
       invocationId: c.id + ":source:" + reference.sourceVersionRef.reference.entityId,
       projectId: c.projectId,
       actorId: c.ownerId,
-      actions: [...MODULE_BRANCH_ACTION_V1["engineering-data.source-catalog"]],
+      actions: [...requiredActionsForBranchV1("engineering-data.source-catalog")],
       branch: "engineering-data.source-catalog",
       requestedSpatialScopeRefs: source.spatialScopeRefs,
       requestedSourceVersionRefs: [reference.sourceVersionRef],
@@ -931,7 +931,7 @@ export class SourceIngestionServiceV1 implements SourceIngestionPortV1 {
           invocationId: id,
           projectId: row.project_id,
           actorId: row.owner_id,
-          actions: [...MODULE_BRANCH_ACTION_V1["engineering-data.register-source-delivery"]],
+          actions: [...requiredActionsForBranchV1("engineering-data.register-source-delivery")],
           branch: "engineering-data.register-source-delivery",
           requestedSpatialScopeRefs: [],
           requestedSourceVersionRefs: [],

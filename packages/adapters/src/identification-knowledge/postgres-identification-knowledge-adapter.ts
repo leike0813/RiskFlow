@@ -86,7 +86,7 @@ import {
   KnowledgeReleaseRefV1Schema,
   KnowledgeResolutionCommandV1Schema,
   KnowledgeRevisionRefV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   ModuleErrorV1Schema,
   StartAgentTaskCommandV1Schema,
   ProcessModelReleaseRefV1Schema,
@@ -113,7 +113,6 @@ import {
   type IdentificationPreparationSnapshotRefV1,
   type ModuleBranchV1,
   type ModuleErrorV1,
-  type ReviewTaskRefV1,
   type SourceSegmentSetRefV1,
   type SourceVersionRefV1,
   type SpatialScopeRefV1,
@@ -426,7 +425,7 @@ const moduleError = (
       code: value.code,
       category: "authorization",
       retryable: false,
-      requiredActions: [...MODULE_BRANCH_ACTION_V1[value.branch]],
+      requiredActions: [...requiredActionsForBranchV1(value.branch)],
       authorizationPolicyRef: ACCESS_POLICY_REF_V1,
     };
   }
@@ -2287,24 +2286,6 @@ export class PostgresIdentificationKnowledgeAdapter {
         ...command,
         authorization: verified,
       } as KnowledgeGovernanceCommandV1;
-      if (command.kind === "request-review") {
-        const binding = await this.#findRevisionBindingByRef(
-          command.projectId,
-          command.payload.revisionRef,
-        );
-        if (binding !== undefined && binding.binding_kind !== "validated") {
-          return KnowledgeGovernanceResultV1Schema.parse({
-            kind: "failed",
-            error: moduleError({
-              code: "BUSINESS_BLOCKED",
-              causalRunId: command.commandId,
-              blockerKind: "failure-review-only",
-              blockerRef: asContractReference(command.payload.revisionRef),
-            }),
-          });
-        }
-        return await this.#governance.govern(verifiedCommand);
-      }
       if (command.kind === "publish-approved-release") {
         const binding = await this.#findRevisionBindingByRef(
           command.projectId,
@@ -2321,7 +2302,8 @@ export class PostgresIdentificationKnowledgeAdapter {
             }),
           });
         }
-        // 发布绑定与组合事件由注入 C16 的 release policy 在同一事务提交；façade 不补写。
+        // 发布绑定与组合事件由注入 C16 的 release policy 在同一事务提交；失败修订仍被上述
+        // 绑定门禁挡在发布命令的人工确认之前。
         return await this.#governance.govern(verifiedCommand);
       }
       return await this.#governance.govern(verifiedCommand);
@@ -3467,8 +3449,9 @@ export class PostgresIdentificationKnowledgeAdapter {
     const rows = await this.#db
       .selectFrom("business.identification_knowledge_authoring_attempts")
       .selectAll()
-      // 停在 `failure-revision-bound` 的尝试只补未完成阶段；已成立的事实不会重复创建。
-      .where("stage", "in", ["prepared", "task-started", "failure-revision-bound"])
+      // `failure-revision-bound` 是失败修订的终态：不可发布修订等待发布路径的人工处置，
+      // 不再补建复核阶段。
+      .where("stage", "in", ["prepared", "task-started"])
       // 显式顺序：同一批失败不会持续把后面的工程排在异常工程之后。
       .orderBy("project_id", "asc")
       .orderBy("attempt_id", "asc")
@@ -3510,17 +3493,16 @@ export class PostgresIdentificationKnowledgeAdapter {
   }
 
   /**
-   * 收口单个 attempt：任何结构化失败（C08 窄读拒绝、C16 提交/复核失败、授权拒绝、CAS 冲突）
-   * 都以携带原 `ModuleErrorV1` 的错误上抛，由逐 attempt 隔离层写入 `failures[]`。
-   * 只有真正收口完成的 attempt 才返回，不回 `false`/`undefined` 掩盖原因。
+   * 收口单个 attempt：失败修订由发布路径的人工确认处置，本模块只登记不可发布修订。
+   * 结构化拒绝都以携带原 `ModuleErrorV1` 的错误上抛，由逐 attempt 隔离层写入 `failures[]`。
    */
   async #settleOneFailure(row: AuthoringAttemptRow): Promise<void> {
     const taskRef = AgentTaskRefV1Schema.parse(row.agent_task_ref);
-    // 失败修订绑定是上一步的稳定事实：已有绑定时只补未完成的复核阶段，不重复读取或创建。
-    let bound = await this.#findFailureBinding(row.project_id, taskRef);
+    // 失败修订绑定是上一步的稳定事实：已有绑定时不重复读取证据或创建修订。
+    const bound = await this.#findFailureBinding(row.project_id, taskRef);
     if (bound === undefined) {
       const evidence = await this.#readTerminalFailureEvidence(row, taskRef);
-      bound = await this.#bindFailureRevision(row, taskRef, evidence);
+      await this.#bindFailureRevision(row, taskRef, evidence);
     } else if (row.stage !== "failure-revision-bound") {
       const failureCommandId = `${taskRef.reference.entityId}:failure-revision`;
       const authorization = await this.#authorize({
@@ -3532,38 +3514,6 @@ export class PostgresIdentificationKnowledgeAdapter {
       });
       await this.#recordFailureAttempt(row, taskRef, bound.failureArtifactRef, authorization);
     }
-    const reviewCommandId = `${taskRef.reference.entityId}:failure-review`;
-    const reviewAuthorization = await this.#authorize({
-      projectId: row.project_id,
-      actorId: row.actor_ref,
-      invocationId: reviewCommandId,
-      // C16 复核分支（C07 的评审请求由 C16 内部按其自身接缝签发）。
-      branch: "knowledge-modeling.request-review",
-      requestedAt: nowIso(this.#now),
-    });
-    const review = await this.#requestFailureReview(
-      row,
-      bound.revisionRef,
-      reviewCommandId,
-      reviewAuthorization,
-    );
-    // 逐阶段 CAS：授权或复核失败保留上一阶段事实，重放只向前补未完成阶段。
-    await this.#advanceAuthoringAttempt({
-      projectId: row.project_id,
-      actorId: row.actor_ref,
-      authorization: reviewAuthorization,
-      taskRef,
-      commandSuffix: "link-failure-review",
-      commandKind: "knowledge.identification-knowledge.link-authoring-review.v1",
-      action: "identification-knowledge.link-authoring-review",
-      expectedStages: ["failure-revision-bound"],
-      stage: "review-linked",
-      resultRef: asContractReference(review),
-      values: {
-        failure_artifact_ref: jsonbValue(bound.failureArtifactRef),
-        review_task_ref: jsonbValue(review),
-      },
-    });
   }
 
   /**
@@ -3764,7 +3714,7 @@ export class PostgresIdentificationKnowledgeAdapter {
         events: [],
       } satisfies AtomicCommitV1;
     });
-    // 逐阶段 CAS：失败修订绑定成立后先停到 `failure-revision-bound`，授权或复核失败不回退该事实。
+    // 逐阶段 CAS：失败修订绑定成立后停在 `failure-revision-bound`，该事实不回退。
     await this.#recordFailureAttempt(row, taskRef, failureArtifactRef, authorization);
     return { revisionRef, failureArtifactRef };
   }
@@ -3847,38 +3797,6 @@ export class PostgresIdentificationKnowledgeAdapter {
     });
   }
 
-  /** D-09：失败修订由 C16 转 C07 复核，绑定 failure-review-only 永不可发布。 */
-  async #requestFailureReview(
-    row: AuthoringAttemptRow,
-    revisionRef: { readonly reference: { readonly entityId: string; readonly versionId: string } },
-    commandId: string,
-    authorization: AuthorizationContextV2,
-  ): Promise<ReviewTaskRefV1> {
-    const reviewCommand = KnowledgeGovernanceCommandV1Schema.parse({
-      kind: "request-review",
-      commandId,
-      idempotencyKey: commandId,
-      projectId: row.project_id,
-      actorId: authorization.actorId,
-      issuedAt: nowIso(this.#now),
-      authorization,
-      payload: {
-        revisionRef: asContractReference(revisionRef),
-        reviewPolicyRef: { entityId: "identification-knowledge-failure-review", versionId: "1" },
-      },
-    }) as Extract<KnowledgeGovernanceCommandV1, { kind: "request-review" }>;
-    const requested = await this.#governance.govern(reviewCommand);
-    if (requested.kind !== "succeeded") {
-      throw new IdentificationKnowledgeModuleError(requested.error);
-    }
-    if (requested.result.kind !== "review-task") {
-      throw new IdentificationKnowledgeModuleError(
-        moduleError({ code: "TERMINAL_FAILURE", causalRunId: commandId }),
-      );
-    }
-    return requested.result.reviewTaskRef;
-  }
-
   // ------------------------------------------------------------------- helpers
 
   async #verifyAuthorization(
@@ -3893,7 +3811,7 @@ export class PostgresIdentificationKnowledgeAdapter {
       if (
         context.projectId !== projectId ||
         context.actorId !== actorId ||
-        context.grantedActions.length !== MODULE_BRANCH_ACTION_V1[branch].length ||
+        context.grantedActions.length !== requiredActionsForBranchV1(branch).length ||
         !grantsBranchActions(context.grantedActions, branch)
       )
         throw new IdentificationKnowledgeModuleError(

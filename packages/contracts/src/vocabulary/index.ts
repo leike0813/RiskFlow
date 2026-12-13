@@ -389,3 +389,24 @@ export const RULE_COVERAGE_STATUS_VALUES_V1 = [
 ] as const;
 export const RuleCoverageStatusV1Schema = z.enum(RULE_COVERAGE_STATUS_VALUES_V1);
 export type RuleCoverageStatusV1 = z.infer<typeof RuleCoverageStatusV1Schema>;
+
+/** 四个审批点（design D-04／D-24）：人工决定的唯一入口；知识发布与规则事实生效由各自命令自带确认。 */
+export const APPROVAL_POINT_V1_VALUES = [
+  "identification-acceptance",
+  "scoring-acceptance",
+  "response-adoption",
+  "calibration-approval",
+] as const;
+export const ApprovalPointV1Schema = z.enum(APPROVAL_POINT_V1_VALUES);
+export type ApprovalPointV1 = z.infer<typeof ApprovalPointV1Schema>;
+
+/** 审批提交五态（design D-05）：approved／returned／withdrawn／superseded 为终态，不可改写。 */
+export const APPROVAL_SUBMISSION_STATUS_V1_VALUES = [
+  "submitted",
+  "approved",
+  "returned",
+  "withdrawn",
+  "superseded",
+] as const;
+export const ApprovalSubmissionStatusV1Schema = z.enum(APPROVAL_SUBMISSION_STATUS_V1_VALUES);
+export type ApprovalSubmissionStatusV1 = z.infer<typeof ApprovalSubmissionStatusV1Schema>;

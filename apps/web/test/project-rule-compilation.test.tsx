@@ -184,8 +184,10 @@ describe("工程规则编制工作区", () => {
       ["B"],
       [scope("A"), scope("B")],
       [artifactKey("draft-body"), artifactKey("scoring-body")],
+      "已核对条款",
     );
     expect(action).toMatchObject({
+      reason: "已核对条款",
       sessionId: "compilation-session",
       expectedRevision: 7,
       draftRef,
@@ -194,8 +196,14 @@ describe("工程规则编制工作区", () => {
       selectedArtifactRefs: [artifact("draft-body"), artifact("scoring-body")],
     });
     expect(
-      compilationConfirmAction(session, header, ["A"], [scope("A")], [artifactKey("draft-body")])
-        .selectedArtifactRefs,
+      compilationConfirmAction(
+        session,
+        header,
+        ["A"],
+        [scope("A")],
+        [artifactKey("draft-body")],
+        "已核对条款",
+      ).selectedArtifactRefs,
     ).toEqual([artifact("draft-body")]);
   });
 
@@ -213,6 +221,7 @@ describe("工程规则编制工作区", () => {
         ["A"],
         [scope("A")],
         [artifactKey("draft-body")],
+        "已核对条款",
       ),
     ).toThrow();
     expect(session).toEqual(before);
@@ -224,7 +233,7 @@ describe("工程规则编制工作区", () => {
     { scopes: ["A"], artifacts: [artifactKey("draft-body"), artifactKey("other-task")] },
   ])("未解析的范围或工件不被静默丢弃", ({ scopes, artifacts }) => {
     expect(() =>
-      compilationConfirmAction(session, header, scopes, [scope("A")], artifacts),
+      compilationConfirmAction(session, header, scopes, [scope("A")], artifacts, "已核对条款"),
     ).toThrow();
   });
 
@@ -233,10 +242,11 @@ describe("工程规则编制工作区", () => {
     current.latestRevision!.readyScopeIds = ["A"];
     const selected = [artifactKey("draft-body")];
     expect(() =>
-      compilationConfirmAction(current, header, ["B"], [scope("B")], selected),
+      compilationConfirmAction(current, header, ["B"], [scope("B")], selected, "已核对条款"),
     ).toThrow();
     expect(
-      compilationConfirmAction(current, header, ["A"], [scope("A")], selected).availableScopes,
+      compilationConfirmAction(current, header, ["A"], [scope("A")], selected, "已核对条款")
+        .availableScopes,
     ).toEqual([scope("A")]);
   });
 
@@ -250,6 +260,7 @@ describe("工程规则编制工作区", () => {
       selected.map((item) => item.scopeId),
       selected,
       [artifactKey("draft-body")],
+      "已核对条款",
     );
     expect(action.availableScopes).toEqual([scope("B")]);
   });
@@ -262,6 +273,7 @@ describe("工程规则编制工作区", () => {
       ["B"],
       [scope("B")],
       [artifactKey("draft-body")],
+      "已核对条款",
     );
     const plan = compilationPlan(
       confirmationScope,

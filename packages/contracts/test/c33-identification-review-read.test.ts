@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  MODULE_BRANCH_ACTION_V1,
-  ReviewQueuePageV1Schema,
-  ReviewQueueReadQueryV1Schema,
-  ReviewQueueReadResultV1Schema,
+  requiredActionsForBranchV1,
   RiskIdentificationReadQueryV1Schema,
   RiskIdentificationReadResultV1Schema,
   RiskIdentificationReadSuccessV1Schema,
@@ -38,11 +35,10 @@ const queryBase = {
 
 const runRef = versionRef("workflow-run", "run-1");
 
-const reviewTaskRef = {
-  kind: "review-task",
+const approvalSubmissionRef = {
+  kind: "approval-submission",
   reference: { entityId: "task-1", versionId: "v1" },
-  waitingRunRef: runRef,
-  reviewType: "identification-group",
+  approvalPoint: "identification-acceptance",
   targetRef: versionRef("identification-group", "group-1"),
 };
 
@@ -61,20 +57,22 @@ const recordBody = {
 const compositeConfidence = { value: 0.8, basis: ["basis-1"] };
 
 describe("C33 branch-action 映射", () => {
-  it("五条新 branch 全部映射到既有动作", () => {
-    expect(MODULE_BRANCH_ACTION_V1["risk-identification.run-list"]).toEqual([
+  it("四条识别读 branch 映射到既有动作，复核队列读已退场", () => {
+    expect(requiredActionsForBranchV1("risk-identification.run-list")).toEqual([
       "read-project-business-facts",
     ]);
-    expect(MODULE_BRANCH_ACTION_V1["risk-identification.run-read"]).toEqual([
+    expect(requiredActionsForBranchV1("risk-identification.run-read")).toEqual([
       "read-project-business-facts",
     ]);
-    expect(MODULE_BRANCH_ACTION_V1["risk-identification.record-catalog"]).toEqual([
+    expect(requiredActionsForBranchV1("risk-identification.record-catalog")).toEqual([
       "read-project-business-facts",
     ]);
-    expect(MODULE_BRANCH_ACTION_V1["risk-identification.record-read"]).toEqual([
+    expect(requiredActionsForBranchV1("risk-identification.record-read")).toEqual([
       "read-project-business-facts",
     ]);
-    expect(MODULE_BRANCH_ACTION_V1["review-audit.queue-read"]).toEqual(["read-audit-and-trace"]);
+    expect(() => requiredActionsForBranchV1("review-audit.queue-read")).toThrowError(
+      /retired branch/,
+    );
   });
 });
 
@@ -223,7 +221,7 @@ describe("C33 识别只读成功结果判别联合", () => {
         },
       ],
       agentTaskRefs: [],
-      reviewTaskRefs: [reviewTaskRef],
+      approvalSubmissionRefs: [approvalSubmissionRef],
       resultCounts: {
         plannedWorkItemCount: 2,
         completedWorkItemCount: 1,
@@ -236,7 +234,7 @@ describe("C33 识别只读成功结果判别联合", () => {
       acceptedRiskRecordRefs: [riskRecordRef],
       pendingReviewGroupRefs: [versionRef("identification-group", "group-1")],
       rejectedGroupRefs: [],
-      waitingRef: { kind: "review", reviewTaskRef },
+      waitingRef: { kind: "approval", approvalSubmissionRef },
       startedBy: "actor-1",
       startedAt: "2026-09-25T00:00:00.000Z",
     };
@@ -331,115 +329,5 @@ describe("C33 识别只读成功结果判别联合", () => {
     expect(
       RiskIdentificationReadResultV1Schema.safeParse({ kind: "waiting", waiting: {} }).success,
     ).toBe(false);
-  });
-});
-
-describe("ReviewQueueReadQueryV1Schema", () => {
-  it("接受复核类型与状态筛选", () => {
-    for (const payload of [
-      {},
-      { reviewType: "identification-group", status: "pending" },
-      { status: "superseded", cursor: "cursor-1", pageSize: 50 },
-    ]) {
-      const parsed = ReviewQueueReadQueryV1Schema.safeParse({
-        ...queryBase,
-        kind: "queue-read",
-        payload,
-      });
-      expect(parsed.success).toBe(true);
-    }
-  });
-
-  it("拒绝契约外字段、超限页大小与未知状态", () => {
-    expect(
-      ReviewQueueReadQueryV1Schema.safeParse({
-        ...queryBase,
-        kind: "queue-read",
-        payload: { status: "pending", actorId: "attacker" },
-      }).success,
-    ).toBe(false);
-    expect(
-      ReviewQueueReadQueryV1Schema.safeParse({
-        ...queryBase,
-        kind: "queue-read",
-        payload: { pageSize: 51 },
-      }).success,
-    ).toBe(false);
-    expect(
-      ReviewQueueReadQueryV1Schema.safeParse({
-        ...queryBase,
-        kind: "queue-read",
-        payload: { status: "archived" },
-      }).success,
-    ).toBe(false);
-  });
-
-  it("缺少复核读动作时失败", () => {
-    const parsed = ReviewQueueReadQueryV1Schema.safeParse({
-      ...queryBase,
-      authorization: { ...authorization, grantedActions: ["read-project-business-facts"] },
-      kind: "queue-read",
-      payload: {},
-    });
-    expect(parsed.success).toBe(false);
-  });
-});
-
-describe("ReviewQueuePageV1Schema", () => {
-  const queueItem = {
-    reviewTaskRef,
-    reviewType: "identification-group",
-    triggerReason: "confidence-below-threshold",
-    submittedAt: "2026-09-25T00:00:00.000Z",
-    status: "pending",
-    stale: false,
-  };
-
-  it("队列条目携带完整任务引用与过期标记", () => {
-    expect(
-      ReviewQueuePageV1Schema.safeParse({
-        kind: "queue-read",
-        items: [queueItem, { ...queueItem, status: "superseded", stale: true }],
-        nextCursor: "cursor-2",
-      }).success,
-    ).toBe(true);
-  });
-
-  it("strict 拒绝契约外字段与残缺任务引用", () => {
-    expect(
-      ReviewQueuePageV1Schema.safeParse({
-        kind: "queue-read",
-        items: [{ ...queueItem, decisionHint: "approve" }],
-      }).success,
-    ).toBe(false);
-    expect(
-      ReviewQueuePageV1Schema.safeParse({
-        kind: "queue-read",
-        items: [{ ...queueItem, reviewTaskRef: versionRef("review-task", "task-1") }],
-      }).success,
-    ).toBe(false);
-  });
-
-  it("结果联合携带同形失败", () => {
-    expect(
-      ReviewQueueReadResultV1Schema.safeParse({
-        kind: "succeeded",
-        result: { kind: "queue-read", items: [queueItem] },
-      }).success,
-    ).toBe(true);
-    expect(
-      ReviewQueueReadResultV1Schema.safeParse({
-        kind: "failed",
-        error: {
-          code: "ENTITY_NOT_FOUND",
-          category: "not-found",
-          retryable: false,
-          stageCode: "queue-read",
-          occurredAt: "2026-09-25T00:00:00.000Z",
-          causalRunId: "run-1",
-          targetRef: runRef,
-        },
-      }).success,
-    ).toBe(true);
   });
 });

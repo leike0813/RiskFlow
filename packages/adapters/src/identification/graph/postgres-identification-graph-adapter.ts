@@ -59,7 +59,7 @@ import {
   IdentificationPlanCommandV1Schema,
   WaitingRefV1Schema,
   ProjectRuleExecutionBasisV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
 } from "@riskflow/contracts/ports";
 import type {
   IdentificationGraphStateV1,
@@ -106,7 +106,7 @@ const GRAPH_BRANCHES_V1 = [
 
 const branchForActions = (actions: readonly ActionV1[]): ModuleBranchV1 | undefined =>
   GRAPH_BRANCHES_V1.find((branch) => {
-    const declared = MODULE_BRANCH_ACTION_V1[branch];
+    const declared = requiredActionsForBranchV1(branch);
     return (
       declared.length === actions.length && declared.every((action) => actions.includes(action))
     );
@@ -512,7 +512,7 @@ class IdentificationGraphPersistence {
     if (input.authorization.actorId !== input.actorId) return undefined;
     const branch = branchForActions(input.authorization.grantedActions);
     if (branch === undefined) return undefined;
-    const actions = [...MODULE_BRANCH_ACTION_V1[branch]];
+    const actions = [...requiredActionsForBranchV1(branch)];
     let authorization = input.authorization;
     let invocationId = input.invocationId;
     if (this.#issueReadContext !== undefined) {

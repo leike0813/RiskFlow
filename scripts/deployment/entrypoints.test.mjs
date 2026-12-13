@@ -347,7 +347,7 @@ describe("评估评分等待恢复", () => {
     expect(onTaskSettled).not.toHaveBeenCalled();
   });
 
-  it("评分复核共用 identification-recovery，并只把评分任务转交恢复", async () => {
+  it.each([false, true])("评分决定按原等待恢复，改理由重提 %s", async (amended) => {
     const projectId = "project-scoring-route";
     const childRef = {
       kind: "workflow-run",
@@ -357,18 +357,17 @@ describe("评估评分等待恢复", () => {
       kind: "workflow-run",
       reference: { entityId: "run-scoring-parent", versionId: "v1" },
     };
-    const reviewTaskRef = {
-      kind: "review-task",
+    const approvalSubmissionRef = {
+      kind: "approval-submission",
       reference: { entityId: "review-scoring", versionId: "v1" },
-      reviewType: "assessment-scoring",
+      approvalPoint: "scoring-acceptance",
       targetRef: {
         kind: "content-artifact",
         reference: { entityId: "candidate", versionId: "v1" },
       },
-      waitingRunRef: childRef,
     };
-    const reviewDecisionRef = {
-      kind: "review-decision",
+    const approvalDecisionRef = {
+      kind: "approval-decision",
       reference: { entityId: "decision-scoring", versionId: "v1" },
     };
     const eventSource = {
@@ -378,7 +377,7 @@ describe("评估评分等待恢复", () => {
         authorizationContextRef: { reference: { entityId: "event-source", versionId: "v1" } },
       },
       invocationId: "event-source",
-      branch: "review-audit.decide-review",
+      branch: "risk-assessment.accept-scoring",
     };
     const requesterSource = {
       context: {
@@ -388,7 +387,7 @@ describe("评估评分等待恢复", () => {
         authorizationContextRef: { reference: { entityId: "requester-source", versionId: "v1" } },
       },
       invocationId: "requester-source",
-      branch: "workflow.start",
+      branch: "workflow.start-run",
     };
     const runEvent = vi.fn(async (_event, operation) =>
       operation({ source: eventSource, independent: false }),
@@ -402,19 +401,19 @@ describe("评估评分等待恢复", () => {
     const identification = {
       worker: {
         handlers: {
-          "review.review-resolved.v1": vi.fn(async (event) => ({
-            resultRef: event.payload.reviewDecisionRef,
+          "approval.decided.v1": vi.fn(async (event) => ({
+            resultRef: event.payload.approvalDecisionRef,
             replayed: false,
           })),
         },
       },
     };
-    const review = {
-      readAssessmentScoringDecision: vi.fn(async () => ({
+    const approval = {
+      readDecisionForSubmission: vi.fn(async () => ({
         status: "decided",
-        reviewDecisionRef,
-        requestedBy: "requester",
-        requestedAuthorizationContextRef: requesterSource.context.authorizationContextRef,
+        approvalDecisionRef,
+        decidedByActorId: "reviewer",
+        authorizationContextRef: eventSource.context.authorizationContextRef,
       })),
     };
     const consume = vi.fn(async (_name, _event, handler) => ({
@@ -429,7 +428,7 @@ describe("评估评分等待恢复", () => {
           state: {
             status: "waiting",
             runVersionId: "parent-scoring-state",
-            lastWaitingRef: { kind: "review", reviewTaskRef },
+            lastWaitingRef: { kind: "approval", approvalSubmissionRef },
           },
         };
       return undefined;
@@ -459,27 +458,42 @@ describe("评估评分等待恢复", () => {
         readEventParentRun: vi.fn(),
         verifyEventConsumption: vi.fn(),
       },
-      review,
+      approval,
       consumer: { consume },
     };
     const registry = createDeploymentOutboxDispatchV1(host);
     expect(() => registry.assertReady()).not.toThrow();
-    expect(
-      registry.boundConsumers().filter((type) => type === "review.review-resolved.v1"),
-    ).toEqual(["review.review-resolved.v1"]);
+    expect(registry.boundConsumers().filter((type) => type === "approval.decided.v1")).toEqual([
+      "approval.decided.v1",
+    ]);
 
+    const decidedSubmission = amended
+      ? {
+          ...approvalSubmissionRef,
+          reference: { entityId: "amended", versionId: "2" },
+          originalSubmission: approvalSubmissionRef.reference,
+        }
+      : approvalSubmissionRef;
     const scoringEvent = {
       eventId: "event-scoring",
-      eventType: "review.review-resolved.v1",
+      eventType: "approval.decided.v1",
       projectId,
-      payload: { reviewTaskRef, reviewDecisionRef },
+      payload: {
+        approvalSubmissionRef: decidedSubmission,
+        approvalDecisionRef,
+        resumeRunRef: childRef,
+      },
     };
     expect(await registry.dispatch(scoringEvent)).toMatchObject({
-      eventType: "review.review-resolved.v1",
+      eventType: "approval.decided.v1",
       consumerName: "identification-recovery",
       status: "acknowledged",
     });
-    expect(review.readAssessmentScoringDecision).toHaveBeenCalledOnce();
+    expect(approval.readDecisionForSubmission).toHaveBeenCalledWith(
+      projectId,
+      decidedSubmission,
+      childRef,
+    );
     expect(resumeRun).toHaveBeenCalledOnce();
     expect(run).toHaveBeenCalledWith(
       expect.objectContaining({ causalRunRef: parentRef }),
@@ -488,34 +502,41 @@ describe("评估评分等待恢复", () => {
     expect(resumeRun).toHaveBeenCalledWith(
       expect.objectContaining({
         projectId,
-        actorId: "requester",
+        actorId: "reviewer",
         payload: expect.objectContaining({
           workflowRunRef: parentRef,
           expectedStateVersion: "parent-scoring-state",
-          resumeCause: { kind: "review-resolved", reviewDecisionRef },
+          resumeCause: { kind: "review-resolved", approvalSubmissionRef, approvalDecisionRef },
         }),
       }),
     );
     expect(authorizeCurrent.mock.calls.map(([request]) => request.branch)).toContain(
-      "review-audit.read",
+      "workflow.resume-run",
     );
 
     const ordinaryReviewEvent = {
       ...scoringEvent,
       eventId: "event-ordinary-review",
       payload: {
-        reviewDecisionRef,
-        reviewTaskRef: { ...reviewTaskRef, reviewType: "knowledge-revision" },
+        approvalDecisionRef,
+        approvalSubmissionRef: {
+          ...approvalSubmissionRef,
+          approvalPoint: "identification-acceptance",
+          targetRef: {
+            kind: "identification-group",
+            reference: { entityId: "group", versionId: "v1" },
+          },
+        },
       },
     };
     expect(await registry.dispatch(ordinaryReviewEvent)).toMatchObject({
       consumerName: "identification-recovery",
       status: "acknowledged",
     });
-    expect(identification.worker.handlers["review.review-resolved.v1"]).toHaveBeenCalledWith(
+    expect(identification.worker.handlers["approval.decided.v1"]).toHaveBeenCalledWith(
       ordinaryReviewEvent,
     );
-    expect(review.readAssessmentScoringDecision).toHaveBeenCalledOnce();
+    expect(approval.readDecisionForSubmission).toHaveBeenCalledOnce();
     expect(resumeRun).toHaveBeenCalledOnce();
   });
 });
@@ -527,66 +548,31 @@ import { z } from "../../packages/core/dist/model/index.js";
 const REPO_ROOT = resolve(fileURLToPath(import.meta.url), "..", "..", "..");
 
 describe("评分冲突复核的当前授权接线", () => {
-  it("创建与决定读取按各自分支和调用身份受权，失败不形成链接", async () => {
+  it("历史冲突决定只按当前追溯权限读取", async () => {
     const authorization = { actorId: "actor", projectId: "project" };
     const authorizeDownstream = vi.fn(async () => authorization);
-    const task = { kind: "review-task", reference: { entityId: "review", versionId: "1" } };
     const review = {
-      requestReview: vi.fn(async () => ({ kind: "succeeded", result: { reviewTaskRef: task } })),
       readRuleConflictDecision: vi.fn(async () => ({
         kind: "decided",
         decision: "approve-publication",
       })),
     };
-    const policy = { conflictPriorityPolicyRef: { entityId: "priority", versionId: "1" } };
-    const seam = createDeploymentScoringConflictReviewV1({ authorizeDownstream, review, policy });
+    const seam = createDeploymentScoringConflictReviewV1({ authorizeDownstream, review });
     const input = {
       projectId: "project",
       authorization,
-      commandId: "create",
-      idempotencyKey: "create",
-      issuedAt: "2030-01-01T00:00:00Z",
-      relation: { relationId: "relation" },
-    };
-    expect(await seam.ensureConflictReviewTask(input)).toEqual({
-      kind: "succeeded",
-      reviewTaskRef: task,
-      reviewAttemptId: "create",
-    });
-    expect(review.requestReview).toHaveBeenCalledWith(
-      expect.objectContaining({
-        authorization,
-        commandId: "create",
-        payload: expect.objectContaining({
-          reviewType: "rule-conflict",
-          targetRef: {
-            kind: "rule-conflict",
-            reference: { entityId: "rule-relation:relation", versionId: "1" },
-          },
-          reviewPolicyRef: policy.conflictPriorityPolicyRef,
-        }),
-      }),
-    );
-    await seam.readRuleConflictDecision({
-      projectId: "project",
-      authorization,
       invocationId: "read",
-      requestedAt: input.issuedAt,
+      requestedAt: "2030-01-01T00:00:00Z",
       relationRef: { kind: "rule-conflict" },
-      reviewTaskRef: task,
-    });
-    expect(
-      authorizeDownstream.mock.calls.map(([request]) => [request.branch, request.invocationId]),
-    ).toEqual([
-      ["review-audit.request-review", "create"],
-      ["review-audit.trace", "read"],
-    ]);
-    const failed = { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
-    review.requestReview.mockResolvedValueOnce(failed);
-    expect(await seam.ensureConflictReviewTask(input)).toEqual(failed);
+      reviewTaskRef: { kind: "review-task", reference: { entityId: "review", versionId: "1" } },
+    };
+    await seam.readRuleConflictDecision(input);
+    expect(authorizeDownstream).toHaveBeenCalledWith(
+      expect.objectContaining({ branch: "review-audit.trace", invocationId: "read" }),
+    );
     authorizeDownstream.mockResolvedValueOnce({ ...authorization, actorId: "other" });
-    await expect(seam.ensureConflictReviewTask(input)).rejects.toThrow(TypeError);
-    expect(review.requestReview).toHaveBeenCalledTimes(2);
+    await expect(seam.readRuleConflictDecision(input)).rejects.toThrow(TypeError);
+    expect(review.readRuleConflictDecision).toHaveBeenCalledOnce();
   });
 });
 
@@ -782,7 +768,7 @@ describe("生产检查点运行归属", () => {
       authorizationContextRef: authorization.authorizationContextRef,
       status: "running",
       stage: kind === "riskFlow" ? "assessment" : kind === "identification" ? "I0" : "A0",
-      ...(kind === "riskFlow" ? {} : { agentTaskRefs: [], reviewTaskRefs: [] }),
+      ...(kind === "riskFlow" ? {} : { agentTaskRefs: [], approvalSubmissionRefs: [] }),
       ...(kind === "identification"
         ? {
             triggerType: "manual",
@@ -3560,24 +3546,16 @@ describe("部署基础输入装配", () => {
       const shellContext = async (id) =>
         host.app.inject({
           method: "POST",
-          url: "/api/v1/projects/first-project/queries/engineering-data.context-read",
+          url: "/api/v1/projects/first-project/engineering-workspace/queries",
           headers,
-          payload: {
-            schemaVersion: "1",
-            queryId: id,
-            requestedAt: now,
-            requestedSpatialScopeRefs: [],
-            requestedSourceVersionRefs: [],
-            payload: {},
-          },
+          payload: { queryId: id, requestedAt: now, payload: { kind: "context" } },
         });
       const initialContext = await shellContext("initial-project-shell-context");
       expect(initialContext.statusCode).toBe(200);
       expect(initialContext.json()).toMatchObject({
-        result: { kind: "context-read", contextStatus: "preparing", spatialScopes: [] },
+        result: { kind: "context", project: null, spatialScopes: [] },
       });
       expect(initialContext.json().result.missingApplicabilityDimensions).toHaveLength(3);
-      expect(initialContext.json().result.currentProjectRevisionRef).toBeUndefined();
       const projectPayload = {
         kind: "project",
         expectedVersion: "none",
@@ -3621,7 +3599,9 @@ describe("部署基础输入装配", () => {
       });
       const shellReadback = await shellContext("project-shell-after-revision");
       expect(shellReadback.json()).toMatchObject({
-        result: { currentProjectRevisionRef: updated.json().result.revision.projectRevisionRef },
+        result: {
+          project: { projectRevisionRef: updated.json().result.revision.projectRevisionRef },
+        },
       });
       const scopes = await host.app.inject({
         method: "POST",
@@ -3965,7 +3945,7 @@ describe("部署基础输入装配", () => {
       expect(segments.json().kind).toBe("succeeded");
       const segmentBody = await host.app.inject({
         method: "POST",
-        url: "/api/v1/projects/first-project/queries/engineering-data.read-result",
+        url: "/api/v1/projects/first-project/queries/projection.result-read",
         headers,
         payload: {
           schemaVersion: "1",
@@ -4644,6 +4624,13 @@ describe("部署基础输入装配", () => {
       });
       expect(oldBody.statusCode, oldBody.body).toBe(200);
       expect(oldBody.json().result.parseResultRef).toEqual(firstParse.parseResultRef);
+      const maintain = async (id, action, cookie = headers.cookie) =>
+        host.app.inject({
+          method: "POST",
+          url: "/api/v1/projects/first-project/material-maintenance",
+          headers: { ...headers, cookie },
+          payload: { schemaVersion: "1", commandId: id, idempotencyKey: id, issuedAt: now, action },
+        });
       const placementCommand = {
         kind: "revise-placement",
         materialId: batchMaterial.materialId,
@@ -4652,27 +4639,21 @@ describe("部署基础输入装配", () => {
         status: "removed",
         reason: "合成HTTP范围修订",
       };
-      const moved = await importCommand("http-placement-remove", placementCommand);
-      expect(moved).toMatchObject({
-        kind: "material-revision",
-        resultRef: { kind: "material-placement" },
-      });
-      expect((await importCommand("http-placement-remove", placementCommand)).resultRef).toEqual(
-        moved.resultRef,
-      );
-      const placementDenied = await host.app.inject({
-        method: "POST",
-        url: "/api/v1/projects/first-project/source-imports/commands",
-        headers: { ...headers, cookie: adminCookie },
-        payload: {
-          schemaVersion: "1",
-          commandId: "http-placement-denied",
-          idempotencyKey: "http-placement-denied",
-          issuedAt: now,
-          payload: placementCommand,
+      const moved = await maintain("http-placement-remove", placementCommand);
+      expect(moved.statusCode, moved.body).toBe(200);
+      expect(moved.json().resultRef).toEqual({
+        kind: "material-item",
+        reference: {
+          entityId: batchMaterial.materialId,
+          versionId: String(placementCommand.expectedRevision + 1),
         },
       });
-      expect(placementDenied.statusCode).toBe(404);
+      expect((await maintain("http-placement-remove", placementCommand)).json().resultRef).toEqual(
+        moved.json().resultRef,
+      );
+      expect(
+        (await maintain("http-placement-denied", placementCommand, adminCookie)).statusCode,
+      ).toBe(404);
       const correctionCommand = {
         kind: "record-parse-correction",
         materialId: batchMaterial.materialId,
@@ -4681,16 +4662,19 @@ describe("部署基础输入装配", () => {
         correctedParseResultRef: secondParse.parseResultRef,
         reason: "合成HTTP解析纠错",
       };
-      const corrected = await importCommand("http-parse-correction", correctionCommand);
-      expect(corrected).toMatchObject({
-        kind: "material-revision",
+      const corrected = await maintain("http-parse-correction", correctionCommand);
+      expect(corrected.statusCode, corrected.body).toBe(200);
+      expect(corrected.json()).toMatchObject({
         resultRef: {
-          kind: "material-parse-correction",
-          reference: { entityId: "http-parse-correction", versionId: "1" },
+          kind: "material-item",
+          reference: {
+            entityId: batchMaterial.materialId,
+            versionId: String(correctionCommand.expectedRevision + 1),
+          },
         },
       });
-      expect((await importCommand("http-parse-correction", correctionCommand)).resultRef).toEqual(
-        corrected.resultRef,
+      expect((await maintain("http-parse-correction", correctionCommand)).json().resultRef).toEqual(
+        corrected.json().resultRef,
       );
       const { down: revertPlainText } =
         await import("../../packages/adapters/src/postgres/migrations/engineering-data/enable-source-processing-actions/000062_plain_text_conversion.ts");
@@ -4786,10 +4770,6 @@ describe("部署基础输入装配", () => {
         {
           rootBranch: "knowledge-modeling.submit-revision",
           downstreamBranches: ["engineering-data.evidence-access"],
-        },
-        {
-          rootBranch: "knowledge-modeling.request-review",
-          downstreamBranches: ["review-audit.request-review"],
         },
         {
           rootBranch: "knowledge-modeling.publish-approved-release",
@@ -4934,27 +4914,12 @@ describe("部署基础输入装配", () => {
         kind: "failed",
         error: { code: "BUSINESS_BLOCKED" },
       });
-      const requested = await govern("preparation-review", "knowledge-modeling.request-review", {
-        revisionRef,
-        reviewPolicyRef: ref("preparation-review-policy"),
-      });
-      expect(requested.statusCode, requested.body).toBe(200);
-      expect(requested.json(), requested.body).toMatchObject({ kind: "succeeded" });
-      const reviewTaskRef = requested.json().result.reviewTaskRef;
-      const decided = await govern("preparation-decide", "review-audit.decide-review", {
-        reviewTaskRef,
-        targetRef: reviewTaskRef.targetRef,
-        decision: { reviewType: "knowledge-revision", kind: "approve-publication" },
-        reasonCode: "synthetic-reviewed",
-      });
-      expect(decided.statusCode, decided.body).toBe(200);
-      expect(decided.json(), decided.body).toMatchObject({ kind: "succeeded" });
       const published = await govern(
         "preparation-publish",
         "knowledge-modeling.publish-approved-release",
         {
           revisionRef,
-          reviewDecisionRef: decided.json().result.reviewDecisionRef,
+          reason: "合成样本，待甲方复核",
           effectiveFrom: new Date().toISOString(),
         },
       );
@@ -5009,6 +4974,13 @@ describe("部署基础输入装配", () => {
           commandId: "preparation-cleaning-freeze",
           idempotencyKey: "preparation-cleaning-freeze",
           issuedAt: new Date().toISOString(),
+          unit: {
+            businessSpatialScopeRef: preparationBody.spatialScopeRefs[0],
+            engineeringProcessRef: {
+              kind: "engineering-process",
+              reference: ref("synthetic-process"),
+            },
+          },
           requestedSpatialScopeRefs: preparationBody.spatialScopeRefs,
           requestedSourceVersionRefs: [monitorSource],
           payload: preparationBody,
@@ -5228,8 +5200,7 @@ describe("部署基础输入装配", () => {
         },
       };
       const blockedPlan = await host.app.inject(request);
-      expect(blockedPlan.statusCode).toBe(422);
-      expect(blockedPlan.json()).toMatchObject({ code: "BUSINESS_BLOCKED" });
+      expect(blockedPlan.statusCode).toBe(404);
       const graph = host.identification.compositions.graph;
       const graphAuthority = createDeploymentIdentificationAuthorizationV1({
         access: host.foundation.access,
@@ -5482,7 +5453,7 @@ describe("部署基础输入装配", () => {
           })
         ).kind,
       ).toBe("content-artifact");
-      expect((await host.app.inject(request)).statusCode).toBe(401);
+      expect((await host.app.inject(request)).statusCode).toBe(404);
       const versions = await host.ports.systemOperationsRead.read({
         schemaVersion: "1",
         queryId: "models",
@@ -5647,7 +5618,7 @@ describe("部署基础输入装配", () => {
     const { configFile, manifestFile, config } = await foundationFixture();
     const input = await loadDeploymentFoundationInputV1({ configFile, manifestFile, role: "api" });
     expect(input.role).toBe("api");
-    expect(input.finalMigrationVersion).toBe("000076");
+    expect(input.finalMigrationVersion).toBe("000078");
     // api 职责 = 应用库 + checkpointer + 模型凭据 + 鉴权；worker/迁移/运维密码不进入本机。
     expect(Object.keys(input.secrets).sort()).toEqual([
       "auth-hmac-key",

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
   ModuleErrorV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   type AgentTaskRefV1,
   type AuthorizationContextV2,
 } from "@riskflow/contracts/ports";
@@ -743,7 +743,7 @@ export const makeServiceHarness = (overrides: ServiceHarnessOverrides = {}) => {
     },
     authorization: {
       async issueReadContext(input) {
-        return authorization({ grantedActions: [...MODULE_BRANCH_ACTION_V1[input.branch]] });
+        return authorization({ grantedActions: [...requiredActionsForBranchV1(input.branch)] });
       },
       async verifyCurrent() {
         return await (overrides.verifyCurrent?.() ?? Promise.resolve(authorization()));

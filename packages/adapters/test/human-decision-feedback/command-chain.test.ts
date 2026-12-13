@@ -288,26 +288,72 @@ describe("C41 人工决定与反馈命令链", () => {
       ).code,
     ).toBe("BUSINESS_BLOCKED");
 
-    // 陈旧版本：确认期间目标版本失效（精确版本已不存在）。
+    // 陈旧候选版本：审批提交冻结旧候选；C41 不得按实体 ID 回退到其他版本。
+    const staleTargetCommand = await state.adoptCommand({
+      commandId: `${prefix}-stale-version`,
+      decision: "adopted",
+      recommendationRef: prepared.recommendationRef,
+      preActionMonitoringSnapshotRef: prepared.preActionMonitoringSnapshotRef,
+      spatialScopeRef: scope,
+    });
+    const staleCandidateRef = {
+      ...staleTargetCommand.payload.targetRef,
+      reference: {
+        ...staleTargetCommand.payload.targetRef.reference,
+        versionId: "c41-chain-absent-candidate-version",
+      },
+    };
+    const staleCandidateFailure = failureOf(
+      await state.record({
+        ...staleTargetCommand,
+        payload: {
+          ...staleTargetCommand.payload,
+          targetRef: staleCandidateRef,
+          decision: {
+            ...staleTargetCommand.payload.decision,
+            revisedCandidateRef: staleCandidateRef,
+          },
+        },
+      }),
+    );
+    expect(staleCandidateFailure.code).toBe("UNSUPPORTED_CONTRACT");
+
+    // 批准决定必须与实际目标候选相同；不同引用在 C07 写决定前拒绝。
+    const mismatchedDecisionCommand = await state.adoptCommand({
+      commandId: `${prefix}-candidate-mismatch`,
+      decision: "adopted",
+      recommendationRef: prepared.recommendationRef,
+      preActionMonitoringSnapshotRef: prepared.preActionMonitoringSnapshotRef,
+      spatialScopeRef: scope,
+    });
+    const approvalDecisionsBeforeMismatch = await state.db
+      .selectFrom("business.approval_decisions")
+      .selectAll()
+      .execute();
+    const mismatchedCandidateRef = {
+      ...mismatchedDecisionCommand.payload.targetRef,
+      reference: {
+        ...mismatchedDecisionCommand.payload.targetRef.reference,
+        versionId: "c41-chain-revised-candidate-mismatch",
+      },
+    };
     expect(
       failureOf(
-        await state.record(
-          await state.adoptCommand({
-            commandId: `${prefix}-stale-version`,
-            decision: "adopted",
-            recommendationRef: {
-              kind: "response-recommendation",
-              reference: {
-                entityId: prepared.recommendationRef.reference.entityId,
-                versionId: "c41-chain-absent-version",
-              },
+        await state.record({
+          ...mismatchedDecisionCommand,
+          payload: {
+            ...mismatchedDecisionCommand.payload,
+            decision: {
+              ...mismatchedDecisionCommand.payload.decision,
+              revisedCandidateRef: mismatchedCandidateRef,
             },
-            preActionMonitoringSnapshotRef: prepared.preActionMonitoringSnapshotRef,
-            spatialScopeRef: scope,
-          }),
-        ),
+          },
+        }),
       ).code,
     ).toBe("BUSINESS_BLOCKED");
+    expect(
+      await state.db.selectFrom("business.approval_decisions").selectAll().execute(),
+    ).toHaveLength(approvalDecisionsBeforeMismatch.length);
 
     // 冒充操作者：命令自称主体与当前授权主体不符，服务端不可枚举地拒绝。
     const forged = await state.adoptCommand({

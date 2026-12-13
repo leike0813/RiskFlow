@@ -307,8 +307,8 @@ const recordColumnsFor = (
   identification_run_ref: jsonValue(row.identificationRunRef),
   merge_plan_ref: jsonValue(row.mergePlanRef),
   route_decision_ref: row.routeDecisionRef === undefined ? null : jsonValue(row.routeDecisionRef),
-  review_decision_ref:
-    row.reviewDecisionRef === undefined ? null : jsonValue(row.reviewDecisionRef),
+  approval_decision_ref:
+    row.approvalDecisionRef === undefined ? null : jsonValue(row.approvalDecisionRef),
   group_id: row.groupId,
   group_version_id: row.groupVersionId,
   group_ref: jsonValue(row.groupRef),

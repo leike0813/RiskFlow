@@ -320,7 +320,7 @@ describe("正式入口运行", () => {
   it("异步命令不能被配置成已完成", async () => {
     const { fetchImpl, seen } = stubFetch({
       routes: {
-        "/api/v1/projects/project-1/commands/workflow.start-run": succeeded({
+        "/api/v1/projects/project-1/commands/risk-assessment.initial": succeeded({
           kind: "start-run",
           workflowRunRef: reference("workflow-run", "run-1"),
         }),
@@ -332,17 +332,21 @@ describe("正式入口运行", () => {
         {
           stepId: "start-run",
           type: "http",
-          operationId: operationIdFor("command", "workflow.start-run"),
+          operationId: operationIdFor("command", "risk-assessment.initial"),
+          unit: {
+            businessSpatialScopeRef: reference("spatial-scope", "scope-1"),
+            engineeringProcessRef: reference("engineering-process", "process-1"),
+          },
           payload: {
-            graphVersion: { $binding: "graphVersion" },
-            retryPolicyRef: { $binding: "retryPolicyRef" },
-            entryMode: "identify-and-assess",
+            preparationSnapshotRef: reference("assessment-preparation-snapshot", "preparation-1"),
+            changedInputRefs: [reference("source-version", "source-1")],
+            reason: "applicability-metadata",
           },
           captures: { workflowRunRef: ["result", "workflowRunRef"] },
           completion: "completed",
         },
       ],
-      { graphVersion: "graph-1", retryPolicyRef: reference("policy", "retry-1") },
+      {},
     );
     const result = await runPack({ packDir: PACK_DIR, configPath, outputDir: output, fetchImpl });
     expect(result.status).toBe("BLOCKED");
@@ -375,7 +379,7 @@ describe("正式入口运行", () => {
             };
       const { fetchImpl } = stubFetch({
         routes: {
-          "/api/v1/projects/project-1/commands/workflow.start-run": {
+          "/api/v1/projects/project-1/commands/risk-assessment.initial": {
             status: kind === "succeeded" ? 200 : 202,
             body,
           },
@@ -385,14 +389,15 @@ describe("正式入口运行", () => {
         {
           stepId: "start-run",
           type: "http",
-          operationId: operationIdFor("command", "workflow.start-run"),
+          operationId: operationIdFor("command", "risk-assessment.initial"),
+          unit: {
+            businessSpatialScopeRef: reference("spatial-scope", "scope-1"),
+            engineeringProcessRef: reference("engineering-process", "process-1"),
+          },
           payload: {
-            graphVersion: versionReference("graph"),
-            retryPolicyRef: versionReference("retry"),
-            entryMode: "identify-and-assess",
-            projectRevisionRef: reference("project-revision", "project-1"),
-            spatialScopeRefs: [reference("spatial-scope", "scope-1")],
-            sourceVersionRefs: [sourceVersionRef],
+            preparationSnapshotRef: reference("assessment-preparation-snapshot", "preparation-1"),
+            changedInputRefs: [reference("source-version", "source-1")],
+            reason: "applicability-metadata",
           },
           captures: {
             workflowRunRef: ["result", "workflowRunRef"],

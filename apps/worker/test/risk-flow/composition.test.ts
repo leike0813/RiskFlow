@@ -145,7 +145,7 @@ const authorizationFor = (action: ActionV1): AuthorizationContextV2 =>
     invocation: { kind: "human" },
   });
 
-/** 分支 → 动作（`MODULE_BRANCH_ACTION_V1` 的逆映射）：复验替身按请求分支回填动作。 */
+/** 分支 → 动作（`BRANCH_REQUIRED_ACTIONS_V1` 的逆映射）：复验替身按请求分支回填动作。 */
 const ACTIONS_BY_BRANCH: Readonly<Record<string, readonly ActionV1[]>> = {
   "workflow.start-run": ["start-assessment"],
   "workflow.resume-run": ["manage-assistant-task"],

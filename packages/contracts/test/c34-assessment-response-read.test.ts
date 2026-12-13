@@ -393,6 +393,7 @@ describe("CH-7 处置任务关闭与精确定位契约", () => {
         kind: "recommendation-read",
         actorId: "actor-1",
         recommendation: recommendationBody,
+        recommendationCandidateRef: ref("recommendation-candidate"),
         responseRecommendationRef: {
           kind: "response-recommendation",
           reference: { entityId: "recommendation-1", versionId: "1" },
@@ -428,6 +429,7 @@ describe("CH-7 处置任务关闭与精确定位契约", () => {
         kind: "recommendation-read",
         actorId: "actor-1",
         recommendation: recommendationBody,
+        recommendationCandidateRef: ref("recommendation-candidate"),
         responseRecommendationRef: {
           kind: "response-recommendation",
           reference: { entityId: "recommendation-1", versionId: "1" },

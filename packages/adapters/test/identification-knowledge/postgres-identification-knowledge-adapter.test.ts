@@ -8,8 +8,6 @@ import {
   KnowledgeRetrievalQueryV1Schema,
   KnowledgeRetrievalResultV1Schema,
   ModuleErrorV1Schema,
-  ReviewDecisionCommandV1Schema,
-  type AuthorizationContextV2,
   type KnowledgeDefinitionTypeV1,
   type KnowledgeGovernanceReadResultV1,
   type KnowledgeGovernanceResultV1,
@@ -19,8 +17,6 @@ import {
   type KnowledgeRetrievalResultV1,
   type KnowledgeRevisionRefV1,
   type ModuleErrorV1,
-  type ReviewDecisionRefV1,
-  type ReviewTaskRefV1,
   type SourceVersionRefV1,
 } from "@riskflow/contracts/ports";
 import type {
@@ -105,13 +101,6 @@ const evidenceTransient = (requestId: string): ModuleErrorV1 =>
       reference: { entityId: "agent-task-read-failure", versionId: "v1" },
     },
   });
-
-const reviewTaskOf = (result: KnowledgeGovernanceResultV1, label: string): ReviewTaskRefV1 => {
-  if (result.kind !== "succeeded" || result.result.kind !== "review-task") {
-    throw new Error(`${label} did not produce a review task: ${JSON.stringify(result)}`);
-  }
-  return result.result.reviewTaskRef;
-};
 
 describe.sequential("PostgreSQL identification-knowledge adapter", () => {
   let fixture: IdentificationKnowledgeFixtureV1;
@@ -551,79 +540,11 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
       : submitted;
   };
 
-  const decideReview = async (
-    reviewTaskRef: ReviewTaskRefV1,
-    authorization: AuthorizationContextV2,
-    commandId: string,
-    projectId: string,
-  ) =>
-    await fixture.reviewAudit.decideReview(
-      ReviewDecisionCommandV1Schema.parse({
-        kind: "decide-review",
-        commandId,
-        idempotencyKey: `${commandId}-key`,
-        projectId,
-        actorId: authorization.actorId,
-        issuedAt: tick(),
-        authorization,
-        payload: {
-          reviewTaskRef,
-          targetRef: reviewTaskRef.targetRef,
-          decision: { reviewType: "knowledge-revision", kind: "approve-publication" },
-          reasonCode: "reviewed",
-        },
-      }),
-    );
-
-  const requestAndApprove = async (
-    adapter: PostgresIdentificationKnowledgeAdapter,
-    revisionRef: KnowledgeRevisionRefV1,
-    projectId: string = fixture.world.projectId,
-  ) => {
-    const requestCommandId = nextId("c17-request");
-    const requestAuthorization = await fixture.authorizationFor(
-      requestCommandId,
-      "knowledge-modeling.request-review",
-      projectId,
-    );
-    const requested = await adapter.govern(
-      KnowledgeGovernanceCommandV1Schema.parse({
-        kind: "request-review",
-        commandId: requestCommandId,
-        idempotencyKey: requestCommandId,
-        projectId,
-        actorId: requestAuthorization.actorId,
-        issuedAt: tick(),
-        authorization: requestAuthorization,
-        payload: {
-          revisionRef,
-          reviewPolicyRef: { entityId: "c17-review-policy", versionId: "1" },
-        },
-      }),
-    );
-    const taskRef = reviewTaskOf(requested, "request-review");
-    const decideCommandId = nextId("c17-decide");
-    const decideAuthorization = await fixture.authorizationFor(
-      decideCommandId,
-      "review-audit.decide-review",
-      projectId,
-    );
-    const decision = await decideReview(taskRef, decideAuthorization, decideCommandId, projectId);
-    if (decision.kind !== "succeeded") {
-      throw new Error(`review decision failed: ${JSON.stringify(decision)}`);
-    }
-    return decision.result.reviewDecisionRef;
-  };
-
   const publishRevision = async (
     adapter: PostgresIdentificationKnowledgeAdapter,
     revisionRef: KnowledgeRevisionRefV1,
     projectId: string = fixture.world.projectId,
-  ): Promise<{
-    readonly releaseRef: KnowledgeReleaseRefV1;
-    readonly reviewDecisionRef: ReviewDecisionRefV1;
-  }> => {
-    const reviewDecisionRef = await requestAndApprove(adapter, revisionRef, projectId);
+  ): Promise<{ readonly releaseRef: KnowledgeReleaseRefV1 }> => {
     const publishCommandId = nextId("c17-publish");
     const publishAuthorization = await fixture.authorizationFor(
       publishCommandId,
@@ -641,12 +562,12 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
         authorization: publishAuthorization,
         payload: {
           revisionRef,
-          reviewDecisionRef,
           effectiveFrom: tick(),
+          reason: "synthetic identification knowledge confirmation",
         },
       }),
     )) as KnowledgeGovernanceResultV1;
-    return { releaseRef: releaseOf(published, "publish"), reviewDecisionRef };
+    return { releaseRef: releaseOf(published, "publish") };
   };
 
   /** 提交并发布一个新包，返回其精确发布引用。 */
@@ -1092,17 +1013,14 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
             kind: "knowledge-revision",
             reference: { entityId: "unknown-revision", versionId: "1" },
           },
-          reviewDecisionRef: {
-            kind: "review-decision",
-            reference: { entityId: "unknown-decision", versionId: "1" },
-          },
           effectiveFrom: IDENTIFICATION_KNOWLEDGE_TEST_TIMESTAMP,
+          reason: "unknown revision probe",
         },
       }),
     );
     expect(missing).toMatchObject({
       kind: "failed",
-      error: { code: "BUSINESS_BLOCKED" },
+      error: { code: "ENTITY_NOT_FOUND" },
     });
     if (missing.kind !== "failed")
       throw new Error("unknown revision publication unexpectedly passed");
@@ -1232,8 +1150,8 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
           authorization: rollbackAuthorization,
           payload: {
             historicalReleaseRef: compositeRelease,
-            reviewDecisionRef: compositePublished.reviewDecisionRef,
             reasonCode: "restore-composite",
+            reason: "restore confirmed composite release",
           },
         }),
       ),
@@ -1258,7 +1176,6 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
         await submitPackage(adapter, "process-model", processModelPackage(fixture.builderInput())),
         `process-model for ${fault}`,
       );
-      const reviewDecisionRef = await requestAndApprove(adapter, revisionRef, world.projectId);
       const publishCommandId = nextId(`c17-publish-${fault}`);
       const publishAuthorization = await fixture.authorizationFor(
         publishCommandId,
@@ -1276,8 +1193,8 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
           authorization: publishAuthorization,
           payload: {
             revisionRef,
-            reviewDecisionRef,
             effectiveFrom: tick(),
+            reason: `synthetic fault ${fault}`,
           },
         }),
       );
@@ -1951,11 +1868,6 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
       "retrieval-evidence-base after deactivation",
     );
     // 提交阶段的成员解析只要求绑定存在，因此修订已成立；发布阶段再复验双时间有效性。
-    const reviewDecisionRef = await requestAndApprove(
-      adapter,
-      supersededRevision,
-      fixture.world.projectId,
-    );
     const failedPublishCommandId = nextId("c17-publish-inactive-member");
     const failedPublishAuthorization = await fixture.authorizationFor(
       failedPublishCommandId,
@@ -1973,8 +1885,8 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
         authorization: failedPublishAuthorization,
         payload: {
           revisionRef: supersededRevision,
-          reviewDecisionRef,
           effectiveFrom: tick(),
+          reason: "synthetic inactive-member probe",
         },
       }),
     );
@@ -2312,7 +2224,7 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
   }, 300_000);
 
   it.each([false, true])(
-    "settles a cancelled authoring task with published baseline=%s into a failure-only revision and one review",
+    "settles a cancelled authoring task with published baseline=%s into a failure-only revision without a review",
     async (published) => {
       const reads: AgentTaskFailureEvidenceReadRequestV1[] = [];
       const readerHolder: { reader?: AgentTaskFailureEvidenceReaderV1 } = {};
@@ -2442,9 +2354,9 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
       );
       expect(rows.rows[0]).toMatchObject({
         binding_kind: "failure-review-only",
-        stage: "review-linked",
+        stage: "failure-revision-bound",
       });
-      expect(rows.rows[0]?.review_task_ref).not.toBeNull();
+      expect(rows.rows[0]?.review_task_ref).toBeNull();
       // 失败修订永不通过发布门：按失败绑定的精确 revision 重新发布也被拒。
       const failureBinding = await fixture.cleaning.postgres.adminPool.query<{
         revision_id: string;
@@ -2480,11 +2392,8 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
                 versionId: failureRevision.revision_version_id,
               },
             },
-            reviewDecisionRef: {
-              kind: "review-decision",
-              reference: { entityId: "failure-decision-unknown", versionId: "1" },
-            },
             effectiveFrom: "2030-01-02T00:01:00.000Z",
+            reason: "failure-only revision must remain unpublished",
           },
         }),
       );
@@ -2499,7 +2408,7 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
         settled: 0,
         failures: [],
       });
-      // D-09 幂等：重放不创建第二个失败修订，也不重复挂复核任务。
+      // D-09 幂等：重放不创建第二个失败修订。
       const replayRows = await fixture.cleaning.postgres.adminPool.query<{
         bindings: string;
         reviews: string;
@@ -2508,26 +2417,22 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
          (SELECT count(*)::text FROM business.identification_knowledge_revision_bindings
            WHERE project_id = $1 AND binding_kind = 'failure-review-only') AS bindings,
          (SELECT count(*)::text FROM business.identification_knowledge_authoring_attempts
-           WHERE project_id = $1 AND stage = 'review-linked' AND review_task_ref IS NOT NULL) AS reviews`,
+           WHERE project_id = $1 AND review_task_ref IS NOT NULL) AS reviews`,
         [isolated.projectId],
       );
-      expect(replayRows.rows[0]).toEqual({ bindings: "1", reviews: "1" });
+      expect(replayRows.rows[0]).toEqual({ bindings: "1", reviews: "0" });
       const stageFacts = await fixture.cleaning.postgres.adminPool.query<{
         receipts: string;
         audits: string;
       }>(
         `SELECT
          (SELECT count(*)::text FROM business.command_receipts
-           WHERE project_id = $1 AND completed_at IS NOT NULL AND command_id IN ($2, $3)) AS receipts,
+           WHERE project_id = $1 AND completed_at IS NOT NULL AND command_id = $2) AS receipts,
          (SELECT count(*)::text FROM audit.entries
-           WHERE project_id = $1 AND command_id IN ($2, $3)) AS audits`,
-        [
-          isolated.projectId,
-          `${prepared.agentTaskRef.reference.entityId}:record-failure-attempt`,
-          `${prepared.agentTaskRef.reference.entityId}:link-failure-review`,
-        ],
+           WHERE project_id = $1 AND command_id = $2) AS audits`,
+        [isolated.projectId, `${prepared.agentTaskRef.reference.entityId}:record-failure-attempt`],
       );
-      expect(stageFacts.rows[0]).toEqual({ receipts: "2", audits: "2" });
+      expect(stageFacts.rows[0]).toEqual({ receipts: "1", audits: "1" });
     },
     300_000,
   );
@@ -2681,9 +2586,9 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
       },
       {
         project_id: healthy.projectId,
-        stage: "review-linked",
+        stage: "failure-revision-bound",
         bindings: "1",
-        reviews: "1",
+        reviews: "0",
         diagnostics: "1",
       },
     ]);
@@ -2728,7 +2633,7 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
     expect(state.rows[0]).toEqual({ stage: "task-started", diagnostics: "0", bindings: "0" });
   }, 300_000);
 
-  it("completes only the missing failure review stage on replay", async () => {
+  it("replays the failure-revision stage without creating a review", async () => {
     const isolated = await fixture.createPreparationWorld("settlement-recovery");
     const reads: AgentTaskFailureEvidenceReadRequestV1[] = [];
     const readerHolder: { reader?: AgentTaskFailureEvidenceReaderV1 } = {};
@@ -2739,12 +2644,9 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
         return await readerHolder.reader.readTerminalFailure(request);
       },
     };
-    // 只拒绝本工程自己的复核授权：失败修订绑定必须保留，复核留到下一次重放补做。
+    // 失败修订绑定是终态事实；重放只补未完成的 attempt CAS，不创建复核。
     const { adapter, agentTaskAdapter } = fixture.createIdentificationKnowledgeAdapter({
       failureEvidenceReader: spyingReader,
-      authorizeDenial: (input) =>
-        input.branch === "knowledge-modeling.request-review" &&
-        input.projectId === isolated.projectId,
     });
     readerHolder.reader = agentTaskAdapter;
     const { prepared } = await prepareAuthoring(adapter, "settlement-recovery", isolated);
@@ -2789,10 +2691,8 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
     const evidenceReads = () =>
       reads.filter((request) => request.taskRef.reference.entityId === taskEntityId).length;
     const interrupted = await adapter.settleAuthoringFailures();
-    // 授权失败作为可验原因记录，停在最后已成立阶段：诊断与失败修订绑定已耐久，复核未创建。
-    expect(interrupted.failures).toMatchObject([
-      { taskRef: prepared.agentTaskRef, error: { code: "AUTHORIZATION_DENIED" } },
-    ]);
+    expect(interrupted.failures).toEqual([]);
+    expect(interrupted.settled).toBeGreaterThanOrEqual(1);
     expect(await countState()).toEqual({
       revisions: "1",
       bindings: "1",
@@ -2831,8 +2731,8 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
     expect(await countState()).toEqual({
       revisions: "1",
       bindings: "1",
-      reviews: "1",
-      stage: "review-linked",
+      reviews: "0",
+      stage: "failure-revision-bound",
     });
   }, 300_000);
 
@@ -2904,7 +2804,12 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
     );
     expect(state.rows).toEqual([
       { project_id: failing.projectId, stage: "task-started", bindings: "0", reviews: "0" },
-      { project_id: healthy.projectId, stage: "review-linked", bindings: "1", reviews: "1" },
+      {
+        project_id: healthy.projectId,
+        stage: "failure-revision-bound",
+        bindings: "1",
+        reviews: "0",
+      },
     ]);
   }, 300_000);
 

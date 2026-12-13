@@ -7,6 +7,7 @@ import {
 } from "@riskflow/contracts/ports";
 import { DomainEventV1Schema } from "@riskflow/contracts/events";
 import {
+  EvaluationUnitRefV1Schema,
   IdentifierSchema,
   IsoDateTimeSchema,
   VersionReferenceSchema,
@@ -30,6 +31,11 @@ export const AtomicCommandV1Schema = z.strictObject({
   issuedAt: IsoDateTimeSchema.optional(),
   runId: IdentifierSchema.optional(),
   threadId: IdentifierSchema.optional(),
+  /**
+   * 命令信封上的业务范围单元：与授权范围分开表达，只用于按单元落位登记与读面过滤。
+   * 幂等摘要仍只覆盖 `payload`，单元不改变既有幂等键语义。
+   */
+  unit: EvaluationUnitRefV1Schema.optional(),
 });
 export type AtomicCommandV1 = z.infer<typeof AtomicCommandV1Schema>;
 

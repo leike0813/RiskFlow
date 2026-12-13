@@ -41,6 +41,7 @@ import type { VersionReference } from "@riskflow/contracts/common";
 import {
   AuthorizationContextV2Schema,
   ModuleErrorV1Schema,
+  RecommendationCandidateRefV1Schema,
   StartWorkflowRunCommandV1Schema,
   WarningResponseRecordCommandV1Schema,
   type AuthorizationContextV2,
@@ -81,6 +82,7 @@ import {
   createPostgresWorkflowAdapter,
   type PostgresWorkflowAdapterV1,
 } from "../../src/workflow/postgres-workflow-adapter.js";
+import { PostgresApprovalAdapter } from "../../src/review-audit/index.js";
 import {
   C28_EXECUTION_TIME,
   C28_FEEDBACK_TIME,
@@ -112,7 +114,7 @@ const ENTRY_ROUTE_KIND = "entry-accepted" as const;
 
 export type AdoptRecommendationCommandV1 = Extract<
   WarningResponseRecordCommandV1,
-  { readonly kind: "adopt-recommendation" }
+  { readonly kind: "adopt-recommendation" | "return-recommendation" }
 >;
 export type RecordExecutionCommandV1 = Extract<
   WarningResponseRecordCommandV1,
@@ -862,11 +864,18 @@ export const startHumanDecisionFeedbackFixture =
           }),
       });
 
+    const approval = new PostgresApprovalAdapter({
+      db,
+      transactionUnit,
+      now: () => new Date(C41_FIXTURE_TIME),
+    });
     const adapter = createPostgresHumanDecisionFeedbackAdapter({
       db,
       transactionUnit,
       access,
       authorizeDownstream,
+      approval,
+      recommendationForCandidate: state.recommendation.adapter,
       workflow,
       bindingProof: workflowAdapter.bindingProof,
       assessmentProof: state.recommendation.c26.c25.engine,
@@ -931,8 +940,42 @@ export const startHumanDecisionFeedbackFixture =
       async adoptCommand(input) {
         const issuedAt = input.issuedAt ?? C41_FIXTURE_TIME;
         const spatialScopeRef = input.spatialScopeRef ?? rootSpatialScopeRef;
+        const recommendation = await db
+          .selectFrom("business.response_recommendations")
+          .select(["candidate_id", "candidate_version_id"])
+          .where("project_id", "=", projectId)
+          .where("recommendation_id", "=", input.recommendationRef.reference.entityId)
+          .where("version_id", "=", input.recommendationRef.reference.versionId)
+          .executeTakeFirst();
+        if (recommendation === undefined) throw new Error("C41 fixture recommendation missing");
+        const candidateRef = RecommendationCandidateRefV1Schema.parse({
+          kind: "recommendation-candidate",
+          reference: {
+            entityId: recommendation.candidate_id,
+            versionId: recommendation.candidate_version_id,
+          },
+        });
+        const submitAuthorization = await authorizeFor({
+          branch: "warning-response.submit-recommendation",
+          invocationId: `${input.commandId}:submit`,
+          spatialScopeRefs: [spatialScopeRef],
+          requestedAt: issuedAt,
+        });
+        const submitted = await approval.submit({
+          projectId,
+          commandId: `${input.commandId}:submit`,
+          idempotencyKey: `${input.commandId}:submit`,
+          actorId: managerId,
+          issuedAt,
+          authorizationContextRef: submitAuthorization.authorizationContextRef,
+          approvalPoint: "response-adoption",
+          targetRef: candidateRef,
+        });
+        if (submitted.kind === "failed") throw submitted.error;
+        const kind =
+          input.decision === "adopted" ? "adopt-recommendation" : "return-recommendation";
         return WarningResponseRecordCommandV1Schema.parse({
-          kind: "adopt-recommendation",
+          kind,
           commandId: input.commandId,
           idempotencyKey: input.commandId,
           projectId,
@@ -941,18 +984,26 @@ export const startHumanDecisionFeedbackFixture =
           // 公开命令授权与 C41 内部决定授权同 (commandId, branch)：请求空间必须与 C41 后续请求一致，
           // 否则 C05 幂等键命中异载荷而抛 IDEMPOTENCY_CONFLICT。
           authorization: await authorizeFor({
-            branch: "warning-response.adopt-recommendation",
+            branch:
+              input.decision === "adopted"
+                ? "warning-response.adopt-recommendation"
+                : "warning-response.return-recommendation",
             invocationId: input.commandId,
             spatialScopeRefs: [spatialScopeRef],
             requestedAt: issuedAt,
           }),
           payload: {
-            responseRecommendationRef: input.recommendationRef,
-            decision: input.decision,
-            reasonCode:
+            approvalSubmissionRef: submitted.value.submission.approvalSubmissionRef,
+            targetRef: candidateRef,
+            decision: {
+              reviewType: "response-candidate",
+              kind: input.decision === "adopted" ? "submit-revised-candidate" : "reject",
+              ...(input.decision === "adopted" ? { revisedCandidateRef: candidateRef } : {}),
+            },
+            reason:
               input.reasonCode ??
               (input.decision === "adopted" ? "field-verified" : "not-applicable"),
-            ...(input.preActionMonitoringSnapshotRef === undefined
+            ...(input.decision !== "adopted" || input.preActionMonitoringSnapshotRef === undefined
               ? {}
               : { preActionMonitoringSnapshotRef: input.preActionMonitoringSnapshotRef }),
           },

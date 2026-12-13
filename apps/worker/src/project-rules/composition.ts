@@ -234,7 +234,7 @@ export const createProjectRuleCompilationComposition = (options: {
     const historical = await options.readHistoricalApplicabilitySnapshot?.({
       projectId: command.projectId,
       requestId: historicalRequest,
-      authorization: await authorize(run, historicalRequest, "engineering-data.context-read"),
+      authorization: await authorize(run, historicalRequest, "engineering-data.source-catalog"),
       projectRevisionRef: manifest.projectRevisionRef,
       spatialScopeRef: scopes[0]!,
       snapshotRef: manifest.applicabilitySnapshotRef,

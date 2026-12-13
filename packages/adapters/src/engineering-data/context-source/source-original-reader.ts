@@ -61,6 +61,35 @@ const safeName = (name: string): string =>
     .slice(0, 180) || "document";
 const denied = () => makeArtifactError("ARTIFACT_ACCESS_DENIED", "source-original.authorization");
 
+/** 原件文件名：登记的原始文件名优先，否则按来源名补媒体类型扩展名。 */
+export const sourceOriginalFileNameV1 = (input: {
+  readonly originalFileName?: string | undefined;
+  readonly sourceName: string;
+  readonly mediaType: string;
+}): string => {
+  const extension = extensions[input.mediaType] ?? "";
+  const name = safeName(input.originalFileName ?? input.sourceName);
+  return input.originalFileName === undefined &&
+    extension !== "" &&
+    !name.toLowerCase().endsWith(extension)
+    ? name + extension
+    : name;
+};
+
+/** 原件预览类型：只按媒体类型与字符集推导，不打开正文。 */
+export const sourceOriginalPreviewKindV1 = (
+  mediaType: string,
+  charset?: string,
+): "pdf" | "image" | "text" | "download" =>
+  mediaType === "application/pdf"
+    ? "pdf"
+    : ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(mediaType)
+      ? "image"
+      : ["text/plain", "text/csv"].includes(mediaType) &&
+          (charset === undefined || ["utf-8", "utf8"].includes(charset))
+        ? "text"
+        : "download";
+
 /** 只读登记原件；完整核验后才把暂存字节交给HTTP，不提供任意工件或路径入口。 */
 export class SourceOriginalReaderV1 implements SourceOriginalReadPortV1 {
   readonly #options: SourceOriginalReaderOptionsV1;
@@ -91,7 +120,7 @@ export class SourceOriginalReaderV1 implements SourceOriginalReadPortV1 {
         authorization: q.authorization,
         sourceVersionRef: q.payload.sourceVersionRef,
       },
-      { verifyBranch: "engineering-data.source-original-read" },
+      { verifyBranch: "engineering-data.source-segments" },
     );
     if (resolved.kind !== "succeeded" || resolved.result.kind !== "source-processing-input")
       throw denied();
@@ -107,7 +136,7 @@ export class SourceOriginalReaderV1 implements SourceOriginalReadPortV1 {
       authorizationContextRef: q.authorization.authorizationContextRef,
       invocationId: q.queryId,
       projectId: q.projectId,
-      branch: "engineering-data.source-original-read",
+      branch: "engineering-data.source-segments",
       requestedSpatialScopeRefs: currentScopes,
       requestedSourceVersionRefs: [input.sourceVersionRef],
       requestedAt: q.authorization.decidedAt,
@@ -154,12 +183,11 @@ export class SourceOriginalReaderV1 implements SourceOriginalReadPortV1 {
     const charset = /;\s*charset\s*=\s*"?([^;"\s]+)/iu.exec(manifest.mediaType)?.[1]?.toLowerCase();
     const originalFileName =
       envelope.descriptor.kind === "file-upload" ? envelope.descriptor.originalFileName : undefined;
-    const extension = extensions[mediaType] ?? "";
-    const name = safeName(originalFileName ?? envelope.sourceItemName);
-    const fileName =
-      originalFileName === undefined && extension !== "" && !name.toLowerCase().endsWith(extension)
-        ? name + extension
-        : name;
+    const fileName = sourceOriginalFileNameV1({
+      ...(originalFileName === undefined ? {} : { originalFileName }),
+      sourceName: envelope.sourceItemName,
+      mediaType,
+    });
     const registration = await this.#options.source.readSourceOriginalRegistration({
       queryId: q.queryId,
       projectId: q.projectId,
@@ -178,15 +206,7 @@ export class SourceOriginalReaderV1 implements SourceOriginalReadPortV1 {
       fileName,
       mediaType,
       byteLength: manifest.content.byteLength,
-      previewKind:
-        mediaType === "application/pdf"
-          ? "pdf"
-          : ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(mediaType)
-            ? "image"
-            : ["text/plain", "text/csv"].includes(mediaType) &&
-                (charset === undefined || ["utf-8", "utf8"].includes(charset))
-              ? "text"
-              : "download",
+      previewKind: sourceOriginalPreviewKindV1(mediaType, charset),
     });
     return {
       info,
@@ -194,13 +214,6 @@ export class SourceOriginalReaderV1 implements SourceOriginalReadPortV1 {
       authorization,
       purposeCode: manifest.purposeCode,
     };
-  }
-
-  async read(query: SourceOriginalQueryV1) {
-    // 元数据也核验原件访问范围，不能只靠C11引用披露受保护工件的属性。
-    const handle = await this.open(query, AbortSignal.timeout(this.#options.policy.timeoutMs));
-    await handle.close();
-    return { kind: "succeeded" as const, result: handle.info };
   }
 
   async #initializeRoot(): Promise<void> {

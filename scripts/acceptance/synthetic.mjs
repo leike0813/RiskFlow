@@ -767,7 +767,9 @@ export const isQueryOperationV1 = (operationId) => {
 
 /** 异步命令：回执只代表提交，配置不能把它改写成完成。 */
 const ASYNC_BRANCH_PREFIXES_V1 = Object.freeze([
-  "workflow.",
+  "risk-assessment.initial",
+  "risk-assessment.reassessment",
+  "risk-assessment.historical-backfill",
   "agent-task.",
   "risk-identification.",
 ]);
@@ -1057,6 +1059,7 @@ const errorCodeOf = (body) => {
 
 const buildEnvelope = (route, request, identity, issuedAt) => ({
   schemaVersion: "1",
+  ...(request?.unit === undefined ? {} : { unit: request.unit }),
   requestedSpatialScopeRefs: request?.requestedSpatialScopeRefs ?? [],
   requestedSourceVersionRefs: request?.requestedSourceVersionRefs ?? [],
   ...(route.mode === "command"

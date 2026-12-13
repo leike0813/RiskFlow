@@ -360,6 +360,18 @@ export interface PostgresDatabase {
     created_at: TimestampColumn;
     updated_at: TimestampColumn;
   };
+  "business.evaluation_unit_placements": {
+    project_id: string;
+    fact_kind: string;
+    fact_entity_id: string;
+    fact_version_id: string;
+    business_spatial_scope_entity_id: string;
+    business_spatial_scope_version_id: string;
+    engineering_process_entity_id: string;
+    engineering_process_version_id: string;
+    command_id: string;
+    recorded_at: TimestampColumn;
+  };
   "business.command_receipts": CommandReceiptRow;
   "business.monitoring_import_jobs": {
     job_id: string;

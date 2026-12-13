@@ -47,30 +47,18 @@ import { SessionProvider, type SessionContextValue } from "../src/api/session.js
 import AgentWorkbenchPage from "../src/pages/AgentWorkbenchPage.js";
 import AgentTaskDetailPage from "../src/pages/AgentTaskDetailPage.js";
 import {
-  buildReviewDecision,
+  prepareApproval,
   CalibrationValidationList,
   CalibrationValidationPanel,
   IdentificationCandidateSection,
-  REVIEW_DECIDE_BRANCH,
-  ReviewTaskBody,
-  ReviewTaskFactsCard,
-  reviewDecisionOptions,
 } from "../src/pages/ReviewDetailPage.js";
 import { ScoringReviewForm } from "../src/pages/AssessmentScoringReview.js";
 import type {
   AssessmentScoringReviewView,
   ScoringContextView,
 } from "../src/api/assessmentScoring.js";
-import type {
-  AgentTaskDetailView,
-  AgentTaskRefView,
-  ReviewTaskDetailView,
-} from "../src/api/agentAuditOperations.js";
-import type {
-  CalibrationView,
-  GovernanceBodyView,
-  ReviewTaskRefView,
-} from "../src/api/operations.js";
+import type { AgentTaskDetailView, AgentTaskRefView } from "../src/api/agentAuditOperations.js";
+import type { CalibrationView, GovernanceBodyView } from "../src/api/operations.js";
 import type { ModelOutputResult } from "@riskflow/contracts/records";
 
 const metadata = {
@@ -995,7 +983,8 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
         onRetry={() => undefined}
       />,
     );
-    expect(review).toContain("/review/fact-review?version=v2");
+    expect(review).toContain("运行事实与依据");
+    expect(review).not.toContain("/review/fact-review?version=v2");
     expect(review).not.toContain("<textarea");
   });
 
@@ -1004,88 +993,77 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
     reference: { entityId: "candidate-set-1", versionId: "v1" },
   } as const;
 
-  const reviewTaskRef: ReviewTaskRefView = {
-    reviewTaskRef: {
-      kind: "review-task",
-      reference: { entityId: "review-1", versionId: "v1" },
-    },
-    waitingRunRef: { kind: "workflow-run", reference: { entityId: "run-1", versionId: "v1" } },
-    reviewType: "identification-group",
-    targetRef: reviewTargetRef,
-  };
-
-  const reviewDetailOf = (reviewType: string): ReviewTaskDetailView => ({
-    reviewTaskRef: {
-      kind: "review-task",
-      reference: { entityId: "review-1", versionId: "v1" },
-      reviewType,
-      targetRef: reviewTargetRef,
-      waitingRunRef: reviewTaskRef.waitingRunRef,
-    },
-    projectId: "project-1",
-    reviewType,
-    status: "pending",
-    targetRef: reviewTargetRef,
-    requestedBy: "account-1",
-    requestedAt: "2026-10-15T00:00:00.000Z",
-    actions: [{ branch: REVIEW_DECIDE_BRANCH, availability: "allowed" }],
-    revisedCandidateRefs: [
-      {
-        kind: "identification-candidate-set",
-        reference: { entityId: "candidate-1", versionId: "v2" },
+  const scoringDetail = {
+    unit: {
+      businessSpatialScopeRef: {
+        kind: "spatial-scope",
+        reference: { entityId: "business-section", versionId: "v1" },
       },
+      engineeringProcessRef: {
+        kind: "engineering-process",
+        reference: { entityId: "process", versionId: "v1" },
+      },
+    },
+    kind: "submission-detail",
+    projectId: "project-1",
+    submittedAt: "2026-01-01T12:00:00Z",
+    submittedByActorId: "operator",
+    status: "submitted",
+    approvalSubmissionRef: {
+      kind: "approval-submission",
+      reference: { entityId: "submit-1", versionId: "v1" },
+      approvalPoint: "scoring-acceptance",
+      targetRef: {
+        kind: "content-artifact",
+        reference: { entityId: "candidate-1", versionId: "v1" },
+      },
+    } as const,
+    actions: [
+      { branch: "risk-assessment.accept-scoring", availability: "allowed" },
+      { branch: "risk-assessment.return-scoring", availability: "allowed" },
     ],
-  });
+  } satisfies import("@riskflow/contracts/ports").ApprovalSubmissionDetailV1;
 
-  it.each([true, false])("知识确认只为真实绑定的运行呈现链接：%s", (hasRun) => {
-    const detail = reviewDetailOf("knowledge-revision");
-    const markup = withProviders(
-      <ReviewTaskFactsCard
-        detail={{
-          ...detail,
-          reviewTaskRef: {
-            ...detail.reviewTaskRef,
-            waitingRunRef: hasRun ? reviewTaskRef.waitingRunRef : undefined,
-          },
-        }}
-      />,
+  it("评分决定保留精确提交与目标，退回须理由，无权及终态不再决定", () => {
+    const accept = prepareApproval(scoringDetail, "approve-candidate", "");
+    const withdrawn = {
+      ...scoringDetail,
+      status: "withdrawn",
+      submissionReason: "原理由",
+      actions: [{ branch: "risk-assessment.resubmit-scoring", availability: "allowed" }],
+    } as const;
+    expect(() =>
+      prepareApproval({ ...withdrawn, actions: [...withdrawn.actions] }, "resubmit", "原理由"),
+    ).toThrow();
+    expect(
+      prepareApproval({ ...withdrawn, actions: [...withdrawn.actions] }, "resubmit", "补充记录")
+        .envelope.payload,
+    ).toEqual({
+      approvalSubmissionRef: withdrawn.approvalSubmissionRef,
+      targetRef: withdrawn.approvalSubmissionRef.targetRef,
+      reason: "补充记录",
+    });
+    expect(accept.branch).toBe("risk-assessment.accept-scoring");
+    expect(accept.envelope.unit).toEqual(scoringDetail.unit);
+    expect(accept.envelope.requestedSpatialScopeRefs).toEqual([]);
+    expect(() =>
+      prepareApproval({ ...scoringDetail, unit: undefined }, "approve-candidate", ""),
+    ).toThrow();
+    expect(accept.envelope.payload).toMatchObject({
+      approvalSubmissionRef: scoringDetail.approvalSubmissionRef,
+      targetRef: scoringDetail.approvalSubmissionRef.targetRef,
+      decision: { reviewType: "assessment-scoring", kind: "approve-candidate" },
+    });
+    expect(() => prepareApproval(scoringDetail, "return-for-revision", "  ")).toThrow();
+    expect(prepareApproval(scoringDetail, "return-for-revision", "缺依据").branch).toBe(
+      "risk-assessment.return-scoring",
     );
-    expect(markup.match(/href="[^"]*\/runs\//gu) ?? []).toHaveLength(hasRun ? 1 : 0);
-  });
-
-  const renderReviewBody = (reviewType: string): string =>
-    renderToStaticMarkup(
-      <MemoryRouter>
-        <SessionProvider value={sessionValue}>
-          <EngineeringProvider value={engineeringValue}>
-            <ReviewTaskBody
-              taskRef={reviewTaskRef}
-              detail={reviewDetailOf(reviewType)}
-              projectId="project-1"
-              onDecided={() => undefined}
-            />
-          </EngineeringProvider>
-        </SessionProvider>
-      </MemoryRouter>,
-    );
-
-  it("识别复核在同一正文里呈现上游候选与六种分支", () => {
-    const html = renderReviewBody("identification-group");
-    expect(html).toContain('data-review-candidates="true"');
-    expect(html).toContain('data-identification-candidate="candidate-1"');
-    expect(html).toContain('data-review-facts="true"');
-    expect(html).toContain('data-review-decision-records="true"');
-    const decisions = [...html.matchAll(/data-review-decision="([^"]+)"/g)].map(
-      (match) => match[1],
-    );
-    expect(decisions).toEqual([
-      "approve-unchanged",
-      "approve-revised-candidate",
-      "confirm-merge",
-      "keep-separate",
-      "reject",
-      "return-upstream",
-    ]);
+    expect(() =>
+      prepareApproval({ ...scoringDetail, actions: [] }, "approve-candidate", ""),
+    ).toThrow();
+    expect(() =>
+      prepareApproval({ ...scoringDetail, status: "approved" }, "approve-candidate", ""),
+    ).toThrow();
   });
 
   it("识别候选正文只读展示模型输出与证据定位", () => {
@@ -1102,7 +1080,7 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
     const html = renderToStaticMarkup(
       <IdentificationCandidateSection
         detail={{
-          ...reviewDetailOf("identification-group"),
+          revisedCandidateRefs: [],
           reviewCandidates: [
             {
               candidateRef: {
@@ -1128,22 +1106,13 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
 
   it("识别候选正文缺省时明确不可得", () => {
     const html = renderToStaticMarkup(
-      <IdentificationCandidateSection detail={reviewDetailOf("identification-group")} />,
+      <IdentificationCandidateSection detail={{ revisedCandidateRefs: [] }} />,
     );
     expect(html).toContain('data-review-candidate-body-state="unavailable"');
     expect(html).not.toContain("data-identification-candidate-body=");
   });
 
-  it("校准逐项校验只读，整体决定仍只有三种", () => {
-    const html = renderReviewBody("calibration-suggestion");
-    expect(html).toContain('data-review-calibration-validation="true"');
-    const decisions = [...html.matchAll(/data-review-decision="([^"]+)"/g)].map(
-      (match) => match[1],
-    );
-    expect(decisions).toEqual(["approve-draft-creation", "reject", "return-for-revision"]);
-    // 逐项校验区没有任何可写的部分接受入口。
-    expect(html).not.toContain("data-review-decision-item");
-
+  it("校准逐项校验只读", () => {
     const panelOnly = renderToStaticMarkup(
       <MemoryRouter>
         <EngineeringProvider value={engineeringValue}>
@@ -1154,76 +1123,6 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
     expect(panelOnly).toContain('data-review-calibration-validation="true"');
     expect(panelOnly).not.toContain("<button");
     expect(panelOnly).not.toContain("<input");
-  });
-
-  it.each(["assessment-scoring", "rule-facts"])(
-    "%s复核提供三种决定，修订候选使用内容工件引用",
-    (reviewType) => {
-      const options = reviewDecisionOptions(reviewType);
-      expect(options.map((option) => option.kind)).toEqual([
-        "approve-candidate",
-        "approve-revised-candidate",
-        "return-for-revision",
-      ]);
-      const revised = options.find((option) => option.kind === "approve-revised-candidate");
-      expect(revised).toBeDefined();
-      expect(
-        buildReviewDecision(reviewType, revised!, {
-          entityId: "revised-scoring-1",
-          versionId: "v2",
-        }),
-      ).toEqual({
-        reviewType,
-        kind: "approve-revised-candidate",
-        revisedCandidateRef: {
-          kind: "content-artifact",
-          reference: { entityId: "revised-scoring-1", versionId: "v2" },
-        },
-      });
-    },
-  );
-
-  it("评分复核正文承载评分候选编辑器，决定仍只有评分自身三种分支", () => {
-    const scoringTarget = {
-      kind: "content-artifact",
-      reference: { entityId: "scoring-candidate-1", versionId: "v1" },
-    } as const;
-    const html = renderToStaticMarkup(
-      <MemoryRouter>
-        <SessionProvider value={sessionValue}>
-          <EngineeringProvider value={engineeringValue}>
-            <ReviewTaskBody
-              taskRef={{
-                ...reviewTaskRef,
-                reviewType: "assessment-scoring",
-                targetRef: scoringTarget,
-              }}
-              detail={{
-                ...reviewDetailOf("assessment-scoring"),
-                targetRef: scoringTarget,
-                evidenceSnapshotRef: {
-                  kind: "content-artifact",
-                  reference: { entityId: "scoring-context-1", versionId: "v1" },
-                },
-                revisedCandidateRefs: [],
-              }}
-              projectId="project-1"
-              onDecided={() => undefined}
-            />
-          </EngineeringProvider>
-        </SessionProvider>
-      </MemoryRouter>,
-    );
-    expect(html).toContain('data-assessment-scoring-review="true"');
-    expect(html).toContain('data-review-facts="true"');
-    const decisions = [...html.matchAll(/data-review-decision="([^"]+)"/g)].map(
-      (match) => match[1],
-    );
-    expect(decisions).toEqual([
-      "approve-candidate",
-      "approve-revised-candidate",
-      "return-for-revision",
-    ]);
   });
 
   it("评分编辑器呈现原候选、证据正文与档位选择，缺证据指标不给分", () => {
@@ -1310,6 +1209,7 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
         <SessionProvider value={sessionValue}>
           <EngineeringProvider value={engineeringValue}>
             <ScoringReviewForm
+              detail={scoringDetail}
               review={review}
               availability={{ kind: "allowed" }}
               onRevised={() => undefined}
@@ -1579,7 +1479,7 @@ describe("CH-9 搜索面板与待办承载", () => {
           </SessionProvider>
         </MemoryRouter>,
       );
-    const todo = render("/overview?tab=todo&reviewType=identification-group");
+    const todo = render("/overview?tab=todo&approvalPoint=identification-acceptance");
     expect(todo).toContain('data-overview-tab="todo"');
     expect(todo).toContain('data-todo-panel="true"');
     for (const source of ["reviews", "warnings", "commands", "recommendations"])
@@ -1587,7 +1487,9 @@ describe("CH-9 搜索面板与待办承载", () => {
     expect(todo).toContain('data-review-queue-section="true"');
     expect(todo).toContain('data-review-queue-filters="true"');
     // 筛选来自地址栏：深链直接带出同一筛选。
-    expect(todo).toMatch(/data-rq-filter-value="identification-group"[^>]*aria-pressed="true"/);
+    expect(todo).toMatch(
+      /data-rq-filter-value="identification-acceptance"[^>]*aria-pressed="true"/,
+    );
 
     // 非待办页签既不发待办读取，也不呈现复核筛选区域。
     const overview = render("/overview");

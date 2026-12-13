@@ -65,7 +65,7 @@ describe("Outbox 事件闭合清单", () => {
     expect(() => registry.register("warning.warning-acknowledged.v1", "any", () => ({}))).toThrow(
       TypeError,
     );
-    expect(() => registry.register("review.review-resolved.v1", "identification-recovery")).toThrow(
+    expect(() => registry.register("approval.decided.v1", "identification-recovery")).toThrow(
       TypeError,
     );
   });
@@ -95,6 +95,7 @@ describe("Outbox 事件闭合清单", () => {
   it("未绑定消费者时保持非就绪，assertReady 失败关闭", async () => {
     const registry = new OutboxDispatchRegistryV1();
     expect(registry.missingConsumers()).toEqual([
+      "approval.decided.v1",
       "engineering.inputs-ready.v1",
       "engineering.monitoring-import-requested.v1",
       "engineering.source-import-processing-requested.v1",
@@ -106,7 +107,6 @@ describe("Outbox 事件闭合清单", () => {
       "materials.material-index-requested.v1",
       "materials.material-parse-corrected.v1",
       "materials.material-publication-changed.v1",
-      "review.review-resolved.v1",
       "warning.warning-recorded.v1",
     ]);
     expect(() => registry.assertReady()).toThrow(TypeError);
@@ -402,7 +402,7 @@ describe("进程生命周期", () => {
         dispatched.push(input.eventId);
         return { status: "acknowledged" };
       },
-      poll: async () => ({ eventId: "evt-1", eventType: "review.review-resolved.v1" }),
+      poll: async () => ({ eventId: "evt-1", eventType: "approval.decided.v1" }),
       pollMs: 5,
       drainTimeoutMs: 200,
       leaseTimeoutMs: 60_000,
@@ -447,7 +447,7 @@ describe("进程生命周期", () => {
   it("关闭超时如实报告未确认租约，交还原恢复语义", async () => {
     const worker = new WorkerLifecycleV1({
       dispatch: () => new Promise(() => undefined),
-      poll: async () => ({ eventId: "evt-stuck", eventType: "review.review-resolved.v1" }),
+      poll: async () => ({ eventId: "evt-stuck", eventType: "approval.decided.v1" }),
       pollMs: 5,
       drainTimeoutMs: 50,
       leaseTimeoutMs: 60_000,
@@ -481,7 +481,7 @@ describe("进程生命周期", () => {
     expect(stopped.unacknowledgedLeases).toBe(1);
     expect(() => worker.start()).toThrow(TypeError);
     expect((await worker.stop()).settled).toBe(false);
-    releasePoll({ eventId: "evt-late", eventType: "review.review-resolved.v1" });
+    releasePoll({ eventId: "evt-late", eventType: "approval.decided.v1" });
     await delay(10);
     expect(dispatch).not.toHaveBeenCalled();
     expect((await worker.stop()).settled).toBe(true);

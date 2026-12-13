@@ -45,14 +45,13 @@ import {
   SpatialScopeRefV1Schema,
   ModuleErrorV1Schema,
   ManualRuleCheckRefV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   type AuthorizationContextV2,
   type ContentArtifactRefV1,
   type ModuleBranchV1,
   type ProjectRuleScoringProvenanceV1,
   type KnowledgeReleaseRefV1,
   type SpatialScopeRefV1,
-  type ReviewDecisionRefV1,
 } from "@riskflow/contracts/ports";
 import {
   MaterialOriginalRefV1Schema,
@@ -1427,7 +1426,12 @@ export class PostgresProjectRuleStoreV1 {
     branch: ModuleBranchV1,
   ) {
     if (authorization.projectId !== projectId)
-      this.#fail("AUTHORIZATION_DENIED", requestId, projectId, MODULE_BRANCH_ACTION_V1[branch][0]);
+      this.#fail(
+        "AUTHORIZATION_DENIED",
+        requestId,
+        projectId,
+        requiredActionsForBranchV1(branch)[0],
+      );
     const decision = await this.options.access.verify({
       authorizationContextRef: authorization.authorizationContextRef,
       invocationId: requestId,
@@ -1442,7 +1446,12 @@ export class PostgresProjectRuleStoreV1 {
       decision.context.projectId !== projectId ||
       decision.context.actorId !== authorization.actorId
     )
-      this.#fail("AUTHORIZATION_DENIED", requestId, projectId, MODULE_BRANCH_ACTION_V1[branch][0]);
+      this.#fail(
+        "AUTHORIZATION_DENIED",
+        requestId,
+        projectId,
+        requiredActionsForBranchV1(branch)[0],
+      );
     return decision.context;
   }
 
@@ -2053,7 +2062,7 @@ export class PostgresProjectRuleStoreV1 {
       action.kind === "submit-feedback"
         ? "knowledge-modeling.project-rule-feedback"
         : "knowledge-modeling.project-rule-manifest",
-      MODULE_BRANCH_ACTION_V1["knowledge-modeling.submit-revision"][0],
+      requiredActionsForBranchV1("knowledge-modeling.submit-revision")[0],
     );
     if (action.kind === "submit-feedback") {
       if (
@@ -2246,7 +2255,7 @@ export class PostgresProjectRuleStoreV1 {
         authorization,
         command.commandId,
         purpose,
-        MODULE_BRANCH_ACTION_V1["knowledge-modeling.publish-approved-release"][0],
+        requiredActionsForBranchV1("knowledge-modeling.publish-approved-release")[0],
       );
     const draft = ProjectRuleDraftDocumentV1Schema.parse(
       await read(revision.draftArtifactRef, "knowledge-modeling.project-rule-draft"),
@@ -2354,7 +2363,7 @@ export class PostgresProjectRuleStoreV1 {
       projectId: input.projectId,
       commandId: `${command.commandId}:selection`,
       authorization,
-      requiredAction: MODULE_BRANCH_ACTION_V1["knowledge-modeling.publish-approved-release"][0],
+      requiredAction: requiredActionsForBranchV1("knowledge-modeling.publish-approved-release")[0],
       purpose: "knowledge-modeling.project-rule-selection",
       value: action,
       parents: [
@@ -2426,7 +2435,6 @@ export class PostgresProjectRuleStoreV1 {
       if (prepared.readiness.scopes.some((scope) => scopeIds.has(scope.scopeId) && !scope.ready))
         this.#fail("BUSINESS_BLOCKED", command.commandId, "selected-scope-not-ready");
       const auditEntryId = randomUUID();
-      const decisions: ReviewDecisionRefV1[] = [];
       const releases: KnowledgeReleaseRefV1[] = [];
       const events: DomainEventV1[] = [];
       const publishedCandidates = new Map<
@@ -2440,6 +2448,7 @@ export class PostgresProjectRuleStoreV1 {
       ) => {
         const requestId = `${command.commandId}:${suffix}`;
         const result = await this.options.governance!.appendConfirmedProjectRevision(context, {
+          reason: action.reason,
           outerCommand,
           submitCommand: {
             kind: "submit-revision",
@@ -2478,13 +2487,8 @@ export class PostgresProjectRuleStoreV1 {
             requestId,
             "knowledge-modeling.publish-approved-release",
           ),
-          requestAuthorization: await input.authorize(requestId, "review-audit.request-review"),
-          decisionAuthorization: await input.authorize(requestId, "review-audit.decide-review"),
-          workflowRunRef: revision.workflowRunRef,
-          validationRef: revision.validationRef,
           auditEntryId,
         });
-        decisions.push(result.reviewDecisionRef);
         releases.push(result.releaseRef);
         events.push(...result.events);
         return result.releaseRef;
@@ -2527,7 +2531,9 @@ export class PostgresProjectRuleStoreV1 {
         projectId: input.projectId,
         commandId: `${command.commandId}:formal`,
         authorization,
-        requiredAction: MODULE_BRANCH_ACTION_V1["knowledge-modeling.publish-approved-release"][0],
+        requiredAction: requiredActionsForBranchV1(
+          "knowledge-modeling.publish-approved-release",
+        )[0],
         purpose: "knowledge-modeling.project-rule-set",
         value: document,
         parents: [selectionArtifactRef, revision.draftArtifactRef, ...action.selectedArtifactRefs],
@@ -2673,7 +2679,7 @@ export class PostgresProjectRuleStoreV1 {
           revision_id: action.draftRef.entityId,
           revision_version_id: action.draftRef.versionId,
           selection_artifact_ref: selectionArtifactRef,
-          decision_refs: sql<JsonValue>`${JSON.stringify(decisions)}::jsonb`,
+          decision_refs: sql<JsonValue>`'[]'::jsonb`,
           release_refs: sql<JsonValue>`${JSON.stringify(releases)}::jsonb`,
           audit_entry_id: auditEntryId,
         })
@@ -2844,7 +2850,7 @@ export class PostgresProjectRuleStoreV1 {
         authorization,
         input.commandId,
         "knowledge-modeling.project-rule-input-snapshot",
-        MODULE_BRANCH_ACTION_V1["knowledge-modeling.submit-revision"][0],
+        requiredActionsForBranchV1("knowledge-modeling.submit-revision")[0],
       ),
     );
     if (
@@ -2862,21 +2868,21 @@ export class PostgresProjectRuleStoreV1 {
         authorization,
         input.commandId,
         "knowledge-modeling.project-rule-draft",
-        MODULE_BRANCH_ACTION_V1["knowledge-modeling.submit-revision"][0],
+        requiredActionsForBranchV1("knowledge-modeling.submit-revision")[0],
       ),
       this.#readArtifact(
         revision.clauseInventoryArtifactRef,
         authorization,
         input.commandId,
         "knowledge-modeling.project-rule-clause-inventory",
-        MODULE_BRANCH_ACTION_V1["knowledge-modeling.submit-revision"][0],
+        requiredActionsForBranchV1("knowledge-modeling.submit-revision")[0],
       ),
       this.#readArtifact(
         revision.validationRef,
         authorization,
         input.commandId,
         "knowledge-modeling.project-rule-validation",
-        MODULE_BRANCH_ACTION_V1["knowledge-modeling.submit-revision"][0],
+        requiredActionsForBranchV1("knowledge-modeling.submit-revision")[0],
       ),
     ]);
     const draft = ProjectRuleDraftDocumentV1Schema.parse(draftBody);
@@ -2909,7 +2915,7 @@ export class PostgresProjectRuleStoreV1 {
             authorization,
             input.commandId,
             "knowledge-modeling.structured-scoring-rule",
-            MODULE_BRANCH_ACTION_V1["knowledge-modeling.submit-revision"][0],
+            requiredActionsForBranchV1("knowledge-modeling.submit-revision")[0],
           ),
         );
         scoringBodies.set(artifactKey, scoring);

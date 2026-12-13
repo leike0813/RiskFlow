@@ -106,10 +106,6 @@ export interface SourceImportServiceOptionsV1 {
       policyRef: VersionReference;
     }) => Promise<MaterialParseResultV1>;
   };
-  readonly materialCatalog?: Pick<
-    import("@riskflow/core/materials").MaterialCatalogServiceV1,
-    "execute"
-  >;
   readonly db: Kysely<PostgresDatabase>;
   readonly transactionUnit: TransactionUnitV1;
   readonly access: PostgresLocalIdentityAccess;
@@ -1106,41 +1102,6 @@ export class SourceImportServiceV1 implements SourceImportsPortV1 {
       }),
       projectId: request.projectId,
     };
-    if (
-      command.payload.kind === "revise-placement" ||
-      command.payload.kind === "record-parse-correction"
-    ) {
-      if (!this.options.materialCatalog) throw new TypeError("MATERIAL_CATALOG_UNAVAILABLE");
-      const receipt = await this.options.materialCatalog.execute({
-        principal: { sessionToken: request.sessionToken },
-        ownerScope: { kind: "project", projectId: request.projectId },
-        command: {
-          schemaVersion: command.schemaVersion,
-          commandId: command.commandId,
-          idempotencyKey: command.idempotencyKey,
-          issuedAt: command.issuedAt,
-          action: command.payload,
-        },
-      });
-      if (receipt.resultRef.kind !== "material-item")
-        throw new TypeError("MATERIAL_REVISION_REFERENCE_MISMATCH");
-      return SourceImportResultV1Schema.parse({
-        kind: "succeeded",
-        result: {
-          kind: "material-revision",
-          resultRef: {
-            kind:
-              command.payload.kind === "revise-placement"
-                ? "material-placement"
-                : "material-parse-correction",
-            reference:
-              command.payload.kind === "revise-placement"
-                ? receipt.resultRef.reference
-                : { entityId: command.commandId, versionId: "1" },
-          },
-        },
-      });
-    }
     if (command.payload.kind === "revise-source") {
       const sourceVersionRef = await this.options.revise({
         ...command,

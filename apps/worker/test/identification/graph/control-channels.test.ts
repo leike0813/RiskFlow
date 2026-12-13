@@ -77,7 +77,7 @@ const legalIdentificationState = (threadId: string): IdentificationGraphStateV1 
     stage: "I0",
     agentTaskRefs: [],
     acceptedRiskRecordRefs: [],
-    reviewTaskRefs: [],
+    approvalSubmissionRefs: [],
     rejectedGroupRefs: [],
     failedWorkItemRefs: [],
   });
@@ -98,7 +98,7 @@ const graphChannels = Annotation.Root({
   candidateSetRef: Annotation<IdentificationGraphStateV1["candidateSetRef"]>(),
   agentTaskRefs: Annotation<IdentificationGraphStateV1["agentTaskRefs"]>(),
   acceptedRiskRecordRefs: Annotation<IdentificationGraphStateV1["acceptedRiskRecordRefs"]>(),
-  reviewTaskRefs: Annotation<IdentificationGraphStateV1["reviewTaskRefs"]>(),
+  approvalSubmissionRefs: Annotation<IdentificationGraphStateV1["approvalSubmissionRefs"]>(),
   rejectedGroupRefs: Annotation<IdentificationGraphStateV1["rejectedGroupRefs"]>(),
   failedWorkItemRefs: Annotation<IdentificationGraphStateV1["failedWorkItemRefs"]>(),
   resultRef: Annotation<IdentificationGraphStateV1["resultRef"]>(),

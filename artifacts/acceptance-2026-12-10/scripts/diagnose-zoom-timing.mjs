@@ -1,3 +1,4 @@
+/* global window, document, getComputedStyle */
 /**
  * A 轮原生缩放取证差异定位（不属于产品代码）。
  *

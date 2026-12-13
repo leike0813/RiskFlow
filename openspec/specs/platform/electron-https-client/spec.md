@@ -69,7 +69,7 @@
 
 ### Requirement: 桌面验收独立绑定同次运行与导出查询
 
-桌面验收 MUST 从同份functional配置观察的唯一正式workflow.start-run回执绑定运行，从共享URL精确绑定同次risk-overview查询，并核验下载export请求的sourceRef与该查询一致。run-view观察和risk-overview导出分别遵循既有DTO，不得要求risk-overview携带workflowRunRef或用其它查询导出回执替代。
+桌面验收 MUST 从同份functional配置观察的唯一正式发起评估命令回执（`risk-assessment.initial`／`reassessment`／`historical-backfill`，运行启动为其内部步骤）绑定运行，从共享URL精确绑定同次risk-overview查询，并核验下载export请求的sourceRef与该查询一致。run-view观察和risk-overview导出分别遵循既有DTO，不得要求risk-overview携带workflowRunRef或用其它查询导出回执替代。
 
 当活动评估运行的正式事件不足时，SSE场景 MAY 显式绑定同工程已有识别运行的事件流身份与读取快照身份、来源版本。两个身份 MUST 属于同一运行实体；当前会话 MUST 经所属读取核对精确快照及completed，随后两次订阅 MUST 保持同一精确事件流身份、2+2事件、游标不重放及零写断言。该样例不得替代同次活动任务的关窗证明；失败及分别取证的边界 MUST 保留。
 

@@ -226,12 +226,20 @@ export class PostgresMaterialPublicationReaderV1 implements MaterialPublicationL
       approval:
         origin?.kind === "preapproved-package"
           ? origin
-          : {
-              kind: "user-confirmed",
-              decisionRef: ReviewDecisionRefV1Schema.parse(
-                origin?.reviewDecisionRef ?? row.review_decision_ref,
-              ).reference,
-            },
+          : origin?.kind === "human-reviewed"
+            ? {
+                kind: "user-confirmed",
+                decisionRef: origin.reviewDecisionRef.reference,
+              }
+            : origin?.kind === "command-confirmed"
+              ? origin
+              : row.review_decision_ref !== null
+                ? {
+                    kind: "user-confirmed",
+                    decisionRef: ReviewDecisionRefV1Schema.parse(row.review_decision_ref).reference,
+                  }
+                : // 发布命令自带人工确认（design D-06）：确认人即发布命令执行者。
+                  { kind: "command-confirmed", confirmedBy: row.actor_ref },
       status: row.withdrawn ? "withdrawn" : "published",
       audit: { actorId: row.actor_ref, action: row.action, recordedAt: asIso(row.recorded_at) },
     });

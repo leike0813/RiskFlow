@@ -13,7 +13,7 @@ import {
 } from "@riskflow/core/access";
 import {
   KnowledgeRetrievalReadQueryV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   RetrievalReadHybridSuccessV1Schema,
   RetrievalReadHybridSuccessV2Schema,
   RetrievalReadRelationshipSuccessV1Schema,
@@ -29,8 +29,9 @@ const RELATIONSHIP_RESULT_ENTITY_PREFIX_V1 = "relationship-query-result:";
 /** 关系上下文正文的有界读取上限：与 C21 正式结果读取一致，超出即视为不可信来源。 */
 const RELATIONSHIP_RESULT_MAX_BYTES_V1 = 8 * 1024 * 1024;
 const RELATIONSHIP_RESULT_PURPOSE_CODE_V1 = "identification-relationship-context";
-const RETRIEVAL_READ_REQUIRED_ACTIONS_V1 =
-  MODULE_BRANCH_ACTION_V1["knowledge-modeling.retrieval-result"];
+const RETRIEVAL_READ_REQUIRED_ACTIONS_V1 = requiredActionsForBranchV1(
+  "knowledge-modeling.retrieval-result",
+);
 const RETRIEVAL_READ_STAGE_CODE_V1 = "knowledge-modeling.retrieval-result";
 
 export interface PostgresKnowledgeRetrievalReadAdapterOptionsV1 {

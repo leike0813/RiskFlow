@@ -6,6 +6,8 @@ import {
   VersionReferenceSchema,
 } from "@riskflow/contracts/common";
 import {
+  ApprovalDecisionRefV1Schema,
+  ApprovalSubmissionRefV1Schema,
   AssessmentInputSnapshotRefV1Schema,
   ContentArtifactRefV1Schema,
   ReviewDecisionRefV1Schema,
@@ -227,6 +229,9 @@ export const AcceptedAssessmentScoringSetV1Schema = z
     agentTaskRef: AgentTaskRefV1Schema,
     reviewDecisionRef: ReviewDecisionRefV1Schema.optional(),
     reviewTaskRef: ReviewTaskRefV1Schema.optional(),
+    // 审批模型（design D-05／D-24）：接受与改判后的冻结评分记录审批提交与决定，历史工件的两列为空。
+    approvalSubmissionRef: ApprovalSubmissionRefV1Schema.optional(),
+    approvalDecisionRef: ApprovalDecisionRefV1Schema.optional(),
     unscoredConservativeIndicatorIds: uniqueBy(
       IdentifierSchema,
       (id) => id,

@@ -153,9 +153,50 @@ describe("C15 PostgreSQL data cleaning store", () => {
   let tailTaskRef: { readonly reference: VersionReference } | undefined;
   let tailSnapshotRef: { readonly reference: VersionReference } | undefined;
 
+  const setVisibility = async (
+    world: CleaningWorldV1,
+    sourceVersionRef: SourceVersionRefV1,
+    visibility: "project-shared" | "restricted",
+    commandId: string,
+  ) => {
+    const policy = await fixture.postgres.adminPool.query<{
+      source_access_grant_id: string;
+      revision_no: number;
+    }>(
+      `SELECT policy.source_access_grant_id, revision.revision_no FROM business.source_access_policies AS policy
+       JOIN business.source_access_policy_revisions AS revision ON revision.revision_id = policy.current_revision_id
+       WHERE policy.project_id = $1 AND policy.source_entity_id = $2 AND policy.source_version_id = $3`,
+      [world.projectId, sourceVersionRef.reference.entityId, sourceVersionRef.reference.versionId],
+    );
+    const changed = await fixture.access.administerProject({
+      kind: "revise-source-access",
+      projectId: world.projectId,
+      commandId,
+      idempotencyKey: commandId,
+      expectedVersion: {
+        entityId: policy.rows[0]!.source_access_grant_id,
+        versionId: String(policy.rows[0]!.revision_no),
+      },
+      authorizationContextRef: (
+        await world.authorizeUploader(commandId, "engineering-data.register-source-delivery", [])
+      ).authorizationContextRef,
+      sourceVersionRef,
+      visibility,
+      allowedAccountIds: [],
+      registeredByAccountId: world.uploaderId,
+      spatialScopeRefs: [world.spatialScopeRef],
+    });
+    expect(changed.kind).toBe("source-access");
+  };
+  const shareSources = async (world: CleaningWorldV1) => {
+    for (const [index, source] of world.sourceVersionRefs().entries())
+      await setVisibility(world, source, "project-shared", `share-${world.projectId}-${index}`);
+  };
+
   beforeAll(async () => {
     fixture = await startDataCleaningFixture();
     main = await fixture.createWorld({ suffix: "main" });
+    await shareSources(main);
   }, 240_000);
 
   afterAll(async () => {
@@ -432,7 +473,7 @@ describe("C15 PostgreSQL data cleaning store", () => {
     ]);
     expect(subsetManifest?.documents).toHaveLength(4);
     expect(
-      await readManifestOfTask(main.projectId, firstTaskRef, subset.command.authorization),
+      await readManifestOfTask(main.projectId, firstTaskRef, firstFrozen.command.authorization),
     ).toEqual(firstManifest);
     expect((await projectCounts(main.projectId)).tasks).toBe("2");
     expect((await projectCounts(main.projectId)).snapshots).toBe("0");
@@ -762,7 +803,7 @@ describe("C15 PostgreSQL data cleaning store", () => {
       event_type: string;
       payload: unknown;
     }>(
-      "SELECT event_type, event_json->'payload' AS payload FROM outbox.events WHERE project_id = $1",
+      "SELECT event_type, event_json->'payload' AS payload FROM outbox.events WHERE project_id = $1 AND event_type = 'engineering.inputs-ready.v1'",
       [world.projectId],
     );
     expect(events.rows).toHaveLength(1);
@@ -1275,46 +1316,7 @@ describe("C15 PostgreSQL data cleaning store", () => {
     );
     expect(prepared.kind).toBe("succeeded");
     const [visible, restricted] = world.sourceVersionRefs();
-    const setVisibility = async (
-      sourceVersionRef: SourceVersionRefV1,
-      visibility: "project-shared" | "restricted",
-      commandId: string,
-    ) => {
-      const policy = await fixture.postgres.adminPool.query<{
-        source_access_grant_id: string;
-        revision_no: number;
-      }>(
-        `SELECT policy.source_access_grant_id, revision.revision_no FROM business.source_access_policies AS policy
-         JOIN business.source_access_policy_revisions AS revision ON revision.revision_id = policy.current_revision_id
-         WHERE policy.project_id = $1 AND policy.source_entity_id = $2 AND policy.source_version_id = $3`,
-        [
-          world.projectId,
-          sourceVersionRef.reference.entityId,
-          sourceVersionRef.reference.versionId,
-        ],
-      );
-      const changed = await fixture.access.administerProject({
-        kind: "revise-source-access",
-        projectId: world.projectId,
-        commandId,
-        idempotencyKey: commandId,
-        expectedVersion: {
-          entityId: policy.rows[0]!.source_access_grant_id,
-          versionId: String(policy.rows[0]!.revision_no),
-        },
-        authorizationContextRef: (
-          await world.authorizeUploader(commandId, "engineering-data.register-source-delivery", [])
-        ).authorizationContextRef,
-        sourceVersionRef,
-        visibility,
-        allowedAccountIds: [],
-        registeredByAccountId: world.uploaderId,
-        spatialScopeRefs: [world.spatialScopeRef],
-      });
-      expect(changed.kind).toBe("source-access");
-    };
-    for (const [index, source] of world.sourceVersionRefs().entries())
-      await setVisibility(source, "project-shared", `intersection-share-${index}`);
+    await shareSources(world);
     const authorizeReader = async (invocationId: string) =>
       (
         await fixture.access.authorizeBusinessAction({
@@ -1340,7 +1342,7 @@ describe("C15 PostgreSQL data cleaning store", () => {
     const before = await world.pipeline.store.listResultsForSubject(page);
     expect(before).toHaveLength(1);
     expect(await world.pipeline.store.listPreparationsForSubject(page)).toHaveLength(1);
-    await setVisibility(restricted!, "restricted", "intersection-restrict");
+    await setVisibility(world, restricted!, "restricted", "intersection-restrict");
     const current = await authorizeReader("intersection-after");
     const after = {
       ...page,
@@ -2291,6 +2293,7 @@ describe("C15 PostgreSQL data cleaning store", () => {
 
   it("refuses to commit a preparation snapshot when the completed task has no bound result", async () => {
     const world = await fixture.createWorld({ suffix: "result-gate", documentKinds: ["csv"] });
+    await shareSources(world);
     const frozen = await freezeIdentificationPreparation(world.pipeline.store, world, {
       commandId: "c15-result-gate-freeze",
     });
@@ -2438,7 +2441,7 @@ describe("C15 PostgreSQL data cleaning store", () => {
       event_type: string;
       payload: unknown;
     }>(
-      "SELECT event_type, event_json->'payload' AS payload FROM outbox.events WHERE project_id = $1",
+      "SELECT event_type, event_json->'payload' AS payload FROM outbox.events WHERE project_id = $1 AND event_type = 'engineering.inputs-ready.v1'",
       [world.projectId],
     );
     expect(events.rows).toHaveLength(1);
@@ -2743,6 +2746,7 @@ describe("C15 PostgreSQL data cleaning store", () => {
 
   it("uses reverified permissions to freeze readable inputs from a wider supplied context", async () => {
     const world = await fixture.createWorld({ suffix: "extra-source-grants" });
+    await shareSources(world);
     const command = await world.freezeCommand("c15-extra-source-grants");
     const extraGrant = {
       kind: "source-access-grant" as const,
@@ -2756,6 +2760,10 @@ describe("C15 PostgreSQL data cleaning store", () => {
         sourceAccessGrantRefs: [...command.authorization.sourceAccessGrantRefs, extraGrant],
       },
       payload: { ...command.payload, sourceVersionRefs: sources },
+    });
+    expect(result).toMatchObject({
+      kind: "failed",
+      error: { blockerKind: "data-cleaning-task-incomplete" },
     });
     const task = await requireTaskSnapshot(world.pipeline, taskRefOfFailure(result));
     const input = await readManifestOfTask(

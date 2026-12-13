@@ -21,13 +21,13 @@ let capture = [];
 page.on("response", async (response) => {
   const url = response.url();
   if (!url.includes("/queries/")) return;
-  let operation = null;
+  let operation;
   try {
     operation = response.request().postDataJSON()?.payload?.operation ?? null;
   } catch {
     operation = null;
   }
-  let body = null;
+  let body;
   try {
     body = await response.text();
   } catch {

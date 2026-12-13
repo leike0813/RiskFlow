@@ -39,8 +39,8 @@ import {
   readRuleFactReview,
 } from "../api/operations";
 import { availabilityFromBusiness } from "../shared/actions";
-import { useProjectPath, useEngineering } from "../api/engineering";
-import { readAgentTaskDetail, readReviewTaskDetail } from "../api/agentAuditOperations";
+import { useEngineering } from "../api/engineering";
+import { readAgentTaskDetail } from "../api/agentAuditOperations";
 import { RuleFactsReview } from "../pages/RuleFactsReview";
 import type {
   AgentReadFailureView,
@@ -70,13 +70,11 @@ function RuleFactTaskActions({
   readonly refresh: () => void;
 }) {
   const scope = useProjectConfirmationScope();
-  const path = useProjectPath();
   const { selector } = useEngineering();
   const [text, setText] = useState("");
   // 确认期间固定业务输入，避免自动刷新在成功提示关闭前卸载操作。
   const [heldDetail, setHeldDetail] = useState<AgentTaskDetailView>();
-  const [decided, setDecided] = useState(false);
-  const [reviewError, setReviewError] = useState(false);
+  const [revisionRef, setRevisionRef] = useState<ContentArtifactRefV1>();
   const succeeded = useRef(false);
   const current = heldDetail ?? detail;
   const wait = current.domainReview;
@@ -86,22 +84,6 @@ function RuleFactTaskActions({
     setHeldDetail(undefined);
     setText("");
   }, [taskKey, selector.projectId]);
-  useEffect(() => {
-    setDecided(false);
-    setReviewError(false);
-    if (!selector.projectId || !wait || "kind" in wait || current.summary.status !== "waiting")
-      return;
-    const controller = new AbortController();
-    void readReviewTaskDetail(selector.projectId, wait.reviewTaskRef, controller.signal)
-      .then((result) => {
-        if (!controller.signal.aborted)
-          setDecided(result.status === "decided" && !!result.decision);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setReviewError(true);
-      });
-    return () => controller.abort();
-  }, [current, selector.projectId]);
   const liveAvailability = detail.actions.find(
     (item) => item.branch === "agent-task.resume-task",
   )?.availability;
@@ -116,8 +98,15 @@ function RuleFactTaskActions({
       ? rawAvailability
       : "hidden";
   if (!wait) return null;
-  const partial = "kind" in wait;
-  const action = partial ? "补充并继续" : "按复核决定继续";
+  const partial = "kind" in wait && wait.kind === "input-required";
+  const revision =
+    partial || !("kind" in wait)
+      ? undefined
+      : (revisionRef ?? (wait.kind === "revision-required" ? wait.revisionRef : undefined));
+  const revise = detail.actions.find(
+    (item) => item.branch === "risk-identification.supplement",
+  )?.availability;
+  const action = partial ? "补充并继续" : "按修订继续";
   return (
     <AgentCard title="运行事实">
       {partial ? (
@@ -130,17 +119,8 @@ function RuleFactTaskActions({
             onChange={(event) => setText(event.target.value)}
           />
         </label>
-      ) : (
-        <Link
-          to={path(
-            `/review/${encodeURIComponent(wait.reviewTaskRef.reference.entityId)}?version=${encodeURIComponent(wait.reviewTaskRef.reference.versionId)}`,
-          )}
-        >
-          复核事实候选
-        </Link>
-      )}
-      {reviewError ? <p role="alert">复核状态暂不可用，请刷新任务后重试。</p> : null}
-      {(partial || decided) && current.summary.status === "waiting" ? (
+      ) : null}
+      {(partial || revision) && current.summary.status === "waiting" ? (
         <ConfirmButton<PreparedCommandV1>
           label={action}
           scope={scope}
@@ -149,9 +129,16 @@ function RuleFactTaskActions({
             { kind: "business", actions: ["manage-assistant-task"] },
           )}
           requiredPermission={{ kind: "business", actions: ["manage-assistant-task"] }}
-          intentRevision={JSON.stringify([taskRef, current.summary.taskVersion, wait, text])}
+          intentRevision={JSON.stringify([
+            taskRef,
+            current.summary.taskVersion,
+            wait,
+            revision,
+            text,
+          ])}
           createPlan={() => {
-            if (!scope || scope.kind !== "project") throw clientError("CONTRACT_INVALID");
+            if (!scope || scope.kind !== "project" || (!partial && !revision))
+              throw clientError("CONTRACT_INVALID");
             const request = prepareCommand({
               projectId: scope.projectId,
               branch: "agent-task.resume-task",
@@ -169,7 +156,7 @@ function RuleFactTaskActions({
                   : {
                       ruleFactReview: {
                         expectedTaskVersion: current.summary.taskVersion,
-                        reviewTaskRef: wait.reviewTaskRef,
+                        revisionRef: revision,
                       },
                     }),
               },
@@ -182,7 +169,7 @@ function RuleFactTaskActions({
               targets: [asContractReference(taskRef)],
               inputVersions: [
                 taskRef.reference,
-                partial ? wait.partialResultRef.reference : wait.reviewTaskRef.reference,
+                partial ? wait.partialResultRef.reference : revision!.reference,
               ],
               expectedFacts: ["agent-task-resume-requested"],
               externalEffects: [],
@@ -215,6 +202,15 @@ function RuleFactTaskActions({
       ) : null}
       <RuleFactsReview
         key={current.summary.taskVersion}
+        {...(!partial && current.summary.status === "waiting" && revise === "allowed"
+          ? {
+              availability: revise,
+              onRevised: (
+                _candidate: ContentArtifactRefV1 | undefined,
+                ref?: ContentArtifactRefV1,
+              ) => setRevisionRef(ref),
+            }
+          : {})}
         target={{ kind: "task", agentTaskRef: taskRef }}
       />
     </AgentCard>

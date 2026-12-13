@@ -32,10 +32,12 @@ import {
 import { PostgresMaterialPublicationReaderV1 } from "../../packages/adapters/dist/knowledge-governance/index.js";
 import { MaterialCatalogServiceV1 } from "../../packages/core/dist/materials/index.js";
 import { createPostgresEngineeringDataCatalogAdapter } from "../../packages/adapters/dist/engineering-data/catalog/index.js";
+import { createSeriesObservationsReader } from "../../packages/adapters/dist/engineering-data/monitoring/index.js";
 import { DomainEventV1Schema } from "../../packages/contracts/dist/events/index.js";
 import {
   AuthorizationContextSchema,
-  MODULE_BRANCH_ACTION_V1,
+  approvalWaitingRefV1,
+  requiredActionsForBranchV1,
   WorkflowRunRefV1Schema,
   CommandCausalRefV1Schema,
 } from "../../packages/contracts/dist/ports/index.js";
@@ -66,7 +68,10 @@ import {
   AgentRuntimeError,
 } from "../../packages/core/dist/agent-runtime/index.js";
 import { PostgresAgentTaskAdapter } from "../../packages/adapters/dist/agent-runtime/index.js";
-import { createPostgresReviewAuditAdapter } from "../../packages/adapters/dist/review-audit/index.js";
+import {
+  createPostgresApprovalAdapter,
+  createPostgresReviewAuditAdapter,
+} from "../../packages/adapters/dist/review-audit/index.js";
 import { createPostgresWorkflowAdapter } from "../../packages/adapters/dist/workflow/index.js";
 import {
   createDeploymentIdentificationV1,
@@ -795,11 +800,7 @@ export const createDeploymentRetrievalQualityGateV1 = ({
   });
 };
 
-export const createDeploymentScoringConflictReviewV1 = ({
-  authorizeDownstream,
-  review,
-  policy,
-}) => ({
+export const createDeploymentScoringConflictReviewV1 = ({ authorizeDownstream, review }) => ({
   async readRuleConflictDecision(input) {
     const authorization = await authorizeDownstream({
       projectId: input.projectId,
@@ -815,52 +816,6 @@ export const createDeploymentScoringConflictReviewV1 = ({
       throw new TypeError("DEPLOYMENT_SCORING_REVIEW_AUTHORIZATION_MISMATCH");
     }
     return review.readRuleConflictDecision({ ...input, authorization });
-  },
-  async ensureConflictReviewTask(input) {
-    const authorization = await authorizeDownstream({
-      projectId: input.projectId,
-      actorId: input.authorization.actorId,
-      branch: "review-audit.request-review",
-      invocationId: input.commandId,
-      requestedAt: input.issuedAt,
-    });
-    if (
-      authorization.projectId !== input.projectId ||
-      authorization.actorId !== input.authorization.actorId
-    ) {
-      throw new TypeError("DEPLOYMENT_SCORING_REVIEW_AUTHORIZATION_MISMATCH");
-    }
-    const relationRef = { entityId: `rule-relation:${input.relation.relationId}`, versionId: "1" };
-    const result = await review.requestReview({
-      kind: "request-review",
-      commandId: input.commandId,
-      idempotencyKey: input.idempotencyKey,
-      projectId: input.projectId,
-      actorId: authorization.actorId,
-      issuedAt: input.issuedAt,
-      authorization,
-      payload: {
-        reviewType: "rule-conflict",
-        targetRef: { kind: "rule-conflict", reference: relationRef },
-        validationSnapshotRef: { kind: "validation-snapshot", reference: relationRef },
-        evidenceSnapshotRef: { kind: "evidence-snapshot", reference: relationRef },
-        waitingRunRef: {
-          kind: "workflow-run",
-          reference: {
-            entityId: `rule-conflict-review:${input.relation.relationId}`,
-            versionId: "1",
-          },
-        },
-        reviewPolicyRef: policy.conflictPriorityPolicyRef,
-      },
-    });
-    return result.kind === "succeeded"
-      ? {
-          kind: "succeeded",
-          reviewTaskRef: result.result.reviewTaskRef,
-          reviewAttemptId: input.commandId,
-        }
-      : result;
   },
 });
 
@@ -903,7 +858,6 @@ export const createDeploymentScoringGovernanceV1 = ({
     const conflictReview = createDeploymentScoringConflictReviewV1({
       authorizeDownstream,
       review,
-      policy,
     });
     const adapter = createPostgresScoringRulesAdapter({
       ...common,
@@ -921,7 +875,6 @@ export const createDeploymentScoringGovernanceV1 = ({
       authorizeConfigurationRead: (request) =>
         foundation.authorizationScope.authorizeCurrent(request),
       conflictDecisions: conflictReview,
-      conflictReview,
       compilationRevisions: {
         assertScoringCandidate: (...args) =>
           compilation.useMethod("assertScoringCandidate", ...args),
@@ -1108,7 +1061,7 @@ export const createDeploymentCheckpointValidatorV1 =
 
 /** 调用者必须持有分支声明的全部动作；未知分支按未授权收口。 */
 const holdsBranchActions = (authorization, branch) => {
-  const actions = MODULE_BRANCH_ACTION_V1[branch];
+  const actions = requiredActionsForBranchV1(branch);
   return (
     actions !== undefined &&
     actions.every((action) => authorization.grantedActions.includes(action))
@@ -1294,7 +1247,7 @@ export const createDeploymentAuthorizationScopeV1 = ({
       branch: request.branch,
       actions:
         request.requiredActions ??
-        (request.branch === undefined ? [] : [...MODULE_BRANCH_ACTION_V1[request.branch]]),
+        (request.branch === undefined ? [] : [...requiredActionsForBranchV1(request.branch)]),
       invocationId: current.actionId ?? request.invocationId ?? randomUUID(),
       requestedSpatialScopeRefs:
         reuseSnapshot && spatialScopeRefs?.length === 0
@@ -1378,28 +1331,6 @@ export const createDeploymentAuthorizationScopeV1 = ({
         },
       };
     },
-    async readReviewDecisionAvailability(request) {
-      const current = scope.getStore();
-      if (
-        current?.sessionToken === undefined ||
-        current.source?.context.projectId !== request.projectId ||
-        current.source.context.actorId !== request.actorId
-      )
-        return false;
-      try {
-        const decision = await access.authorize({
-          invocationId: `${request.queryId}:decide-availability`,
-          projectId: request.projectId,
-          branch: "review-audit.decide-review",
-          invocation: { kind: "human-session", sessionToken: current.sessionToken },
-          requestedSpatialScopeRefs: current.source.context.spatialScopeRefs,
-          requestedSourceVersionRefs: current.source.sourceVersionRefs,
-        });
-        return holdsBranchActions(decision.context, "review-audit.decide-review");
-      } catch {
-        return false;
-      }
-    },
     async runTask(task, operation, execution) {
       const current = scope.getStore();
       if (current?.execution !== undefined) {
@@ -1459,12 +1390,8 @@ export const createDeploymentAuthorizationScopeV1 = ({
         (event.eventType === "assessment.recorded.v1"
           ? event.payload.assessmentRunRef
           : undefined) ??
-        (event.eventType === "review.review-resolved.v1"
-          ? event.payload.resumeRunRef
-          : undefined) ??
-        (event.eventType === "review.review-requested.v1"
-          ? event.payload.waitingRunRef
-          : undefined);
+        (event.eventType === "approval.decided.v1" ? event.payload.resumeRunRef : undefined) ??
+        (event.eventType === "approval.submitted.v1" ? event.payload.waitingRunRef : undefined);
       if (
         event.eventType === "engineering.inputs-ready.v1" &&
         event.payload.preparation.kind === "identification" &&
@@ -1524,7 +1451,7 @@ export const createDeploymentAuthorizationScopeV1 = ({
             actorId: session.accountRef.entityId,
             projectId: request.projectId,
             branch: request.branch,
-            actions: [...MODULE_BRANCH_ACTION_V1[request.branch]],
+            actions: [...requiredActionsForBranchV1(request.branch)],
             invocationId: request.invocationId,
             requestedSpatialScopeRefs: request.requestedSpatialScopeRefs,
             requestedSourceVersionRefs: request.requestedSourceVersionRefs,
@@ -2395,6 +2322,7 @@ export const createDeploymentGraphsV1 = async (input) => {
       deploymentConnectionV1(config, input.secrets, input.role),
     );
     const review = createPostgresReviewAuditAdapter({ db, transactionUnit, access });
+    const approval = createPostgresApprovalAdapter({ db, transactionUnit });
     const tasks = new PostgresAgentTaskAdapter({
       db,
       registry,
@@ -2402,7 +2330,6 @@ export const createDeploymentGraphsV1 = async (input) => {
       authorization: access,
       artifactStore,
       referenceGuard: foundation.referenceGuard,
-      ruleFactReviews: review,
       resolveWorkflowRelease: foundation.workflowGovernance?.resolveTaskRelease,
     });
     taskAuthority.bind(tasks);
@@ -2492,6 +2419,7 @@ export const createDeploymentGraphsV1 = async (input) => {
       registry,
       tasks,
       review,
+      approval,
       workflowAdapter,
       scoring,
       knowledgeReader: {
@@ -2519,6 +2447,7 @@ export const createDeploymentGraphsV1 = async (input) => {
       resolveDeploymentPolicies: policies,
       deploymentAuthorization: foundation.deploymentAuthorization,
       authorization: createDeploymentIdentificationAuthorizationV1({ access, authorizationScope }),
+      approval,
       review: { port: review, pendingReviewReader: review, decisionReader: review },
       scoringBasisResolver: scoring.basis,
       assessmentConfigurationPolicy: scoring.configuration,
@@ -2613,6 +2542,8 @@ export const createDeploymentGraphsV1 = async (input) => {
       basis: scoring.basis,
       configuration: scoring.configuration,
       review,
+      approval,
+      runStart: { startRun: (command) => workflowHost.graph("risk-flow").startRun(command) },
       workflowAdapter,
       riskInputFacts: foundation.riskInputFacts,
       identificationRead: identification.api.riskIdentificationRead,
@@ -2625,7 +2556,6 @@ export const createDeploymentGraphsV1 = async (input) => {
           routeDecisions.useMethod("readRouteDecisionRefsForRecommendations", ...args),
       },
       taskAuthorization: createDeploymentRecommendationTaskAuthorizationV1(authorizeDownstream),
-      reviewAuthorization: { authorize: authorizeDownstream },
       measureReleaseReader: scoring.measureReleaseReader,
       recommendationAgent: createDeploymentRecommendationAgentV1({
         ...commonAgent,
@@ -2669,6 +2599,7 @@ export const createDeploymentGraphsV1 = async (input) => {
         binding.projectId,
         createDeploymentHumanDecisionFeedbackV1({
           foundation,
+          approval,
           authorizeDownstream,
           routeDecisionsBinding: projectRoute,
           assessmentProof: assessment.compositions.riskAssessment,
@@ -2787,6 +2718,7 @@ export const createDeploymentGraphsV1 = async (input) => {
       registry,
       tasks,
       review,
+      approval,
       workflowAdapter,
       workflowHost,
       consumer,
@@ -2862,7 +2794,7 @@ const resumeScoringParentV1 = async (
       const waiting = latest.state.lastWaitingRef;
       if (
         cause.kind === "review-resolved"
-          ? waiting?.kind !== "review"
+          ? waiting?.kind !== "approval"
           : waiting?.kind !== "agent-task"
       )
         return;
@@ -2872,7 +2804,8 @@ const resumeScoringParentV1 = async (
             ? cause.agentTaskResultRef.agentTaskRef
             : cause.agentTaskRef;
         if (!isDeepStrictEqual(waiting.agentTaskRef, taskRef)) return;
-      } else if (!isDeepStrictEqual(waiting.reviewTaskRef.waitingRunRef, assessmentRunRef)) return;
+      } else if (!isDeepStrictEqual(waiting.approvalSubmissionRef, cause.approvalSubmissionRef))
+        return;
       const commandId = `${identity}:resume`;
       const resumeAuthorization = await foundation.authorizationScope.authorizeCurrent({
         projectId,
@@ -3059,37 +2992,34 @@ export const createDeploymentOutboxDispatchV1 = (host) => {
       return outcome.consumer;
     },
   );
-  bind("review.review-resolved.v1", "identification-recovery", async (event, source) => {
-    if (event.payload.reviewTaskRef.reviewType !== "assessment-scoring")
+  bind("approval.decided.v1", "identification-recovery", async (event) => {
+    const { approvalSubmissionRef, approvalDecisionRef, resumeRunRef } = event.payload;
+    if (approvalSubmissionRef.approvalPoint === "identification-acceptance")
       return identification.worker.handlers[event.eventType](event);
-    const taskRef = event.payload.reviewTaskRef;
-    const actorId = source.source.context.actorId;
-    const authorization = await foundation.authorizationScope.authorizeCurrent({
-      projectId: event.projectId,
-      actorId,
-      branch: "review-audit.read",
-      invocationId: `${event.eventId}:scoring-proof`,
-    });
-    const proof = await host.review.readAssessmentScoringDecision({
-      projectId: event.projectId,
-      actorId,
-      requestId: `${event.eventId}:scoring-proof`,
-      requestedAt: new Date().toISOString(),
-      authorization,
-      reviewTaskRef: taskRef,
-      candidateRef: taskRef.targetRef,
-    });
-    if (proof.status !== "decided") throw new TypeError("ASSESSMENT_SCORING_DECISION_PENDING");
-    await resumeScoringParentV1(host, {
-      projectId: event.projectId,
-      actorId: proof.requestedBy,
-      authorizationContextRef: proof.requestedAuthorizationContextRef,
-      assessmentRunRef: taskRef.waitingRunRef,
-      cause: { kind: "review-resolved", reviewDecisionRef: proof.reviewDecisionRef },
-      identity: `${event.eventId}:scoring`,
-    });
+    if (approvalSubmissionRef.approvalPoint === "scoring-acceptance") {
+      if (!resumeRunRef) throw new TypeError("ASSESSMENT_SCORING_PARENT_MISSING");
+      const proof = await host.approval.readDecisionForSubmission(
+        event.projectId,
+        approvalSubmissionRef,
+        resumeRunRef,
+      );
+      if (!proof || !isDeepStrictEqual(proof.approvalDecisionRef, approvalDecisionRef))
+        throw new TypeError("ASSESSMENT_SCORING_DECISION_PENDING");
+      await resumeScoringParentV1(host, {
+        projectId: event.projectId,
+        actorId: proof.decidedByActorId,
+        authorizationContextRef: proof.authorizationContextRef,
+        assessmentRunRef: resumeRunRef,
+        cause: {
+          kind: "review-resolved",
+          approvalSubmissionRef: approvalWaitingRefV1(approvalSubmissionRef),
+          approvalDecisionRef,
+        },
+        identity: `${event.eventId}:scoring`,
+      });
+    }
     return consumer.consume("identification-recovery", event, async () => ({
-      resultRef: proof.reviewDecisionRef,
+      resultRef: approvalDecisionRef,
     }));
   });
   bind("warning.warning-recorded.v1", "warning-notification", (event) =>
@@ -3564,7 +3494,6 @@ export const createDeploymentDocumentWorkspaceV1 = (foundation, agentOptions = {
       catalog: materialServices.catalog,
       convert: materialServices.conversion.convert,
     },
-    materialCatalog: materials,
     db: foundation.runtime.db,
     transactionUnit: foundation.transactionUnit,
     access,
@@ -3735,14 +3664,10 @@ export const createDeploymentApiV1 = async (input) => {
             db: foundation.runtime.db,
             access,
             artifactStore,
-            resolvers: {
-              resolveReadQuery: foundation.contextSource.resolveReadQuery.bind(
-                foundation.contextSource,
-              ),
-              resolveSnapshotQuery: foundation.monitoringStore.resolveSnapshotQuery.bind(
-                foundation.monitoringStore,
-              ),
-            },
+            seriesObservations: createSeriesObservationsReader({
+              access,
+              monitoring: foundation.monitoringStore,
+            }),
           }),
           engineeringWorkspace: createPostgresEngineeringWorkspaceAdapter({
             access,
@@ -3770,7 +3695,6 @@ export const createDeploymentApiV1 = async (input) => {
                   policy: config.sourceOriginal,
                 }),
               }),
-          reviewDecisionAvailability: authorizationScope.readReviewDecisionAvailability,
           db: foundation.runtime.db,
           access,
           artifactStore,
@@ -3869,6 +3793,7 @@ export const createDeploymentApiV1 = async (input) => {
         : {}),
       materialCatalog: materials.catalogReader,
       materialCommands: materials.commands,
+      projectMaterialMaintenance: materials.maintenance,
       materialAdoptions: materials.adoptions,
       materialAdoptionRead: materials.adoptions,
       materialDocuments: materials.documents,

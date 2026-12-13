@@ -48,7 +48,7 @@ import {
   type KnowledgeGovernanceReadPortV1,
   type KnowledgeReleaseRefV1,
   type ModuleBranchV1,
-  type ReviewTaskRefV1,
+  type ApprovalSubmissionRefV1,
   type RiskDashboardRiskRecordsSourceRequestV1,
   type RiskDashboardTimelineAfterV1,
   type RiskDashboardTimelineEventV1,
@@ -452,16 +452,14 @@ const agentTaskRefFor = (suffix: string): AgentTaskRefV1 => ({
   validationPolicyRef: plainRef("policy-validation"),
 });
 
-const reviewTaskRefFor = (
+const approvalSubmissionRefFor = (
   suffix: string,
   groupRef: IdentificationGroupRefV1,
-  runRef: WorkflowRunRefV1,
-): ReviewTaskRefV1 => ({
-  kind: "review-task",
+): ApprovalSubmissionRefV1 => ({
+  kind: "approval-submission",
   reference: plainRef(`review-task:c33:${suffix}`),
-  reviewType: "identification-group",
+  approvalPoint: "identification-acceptance",
   targetRef: groupRef,
-  waitingRunRef: runRef,
 });
 
 const groupRefFor = (runId: string, groupId: string): IdentificationGroupRefV1 =>
@@ -1024,13 +1022,13 @@ interface SeededRunV1 {
   readonly workItemRef: ReturnType<typeof refOf>;
   readonly workPlanRef: ReturnType<typeof refOf>;
   readonly agentTaskRef: AgentTaskRefV1;
-  readonly reviewTaskRef: ReviewTaskRefV1;
+  readonly approvalSubmissionRef: ApprovalSubmissionRefV1;
   readonly acceptedGroupRef: IdentificationGroupRefV1;
   readonly pendingGroupRef: IdentificationGroupRefV1;
   readonly rejectedGroupRef: IdentificationGroupRefV1;
   readonly recordRef: StandardizedRiskRecordRefV1;
   readonly routeDecisionRef: ReturnType<typeof refOf>;
-  readonly reviewDecisionRef: ReturnType<typeof refOf>;
+  readonly approvalDecisionRef: ReturnType<typeof refOf>;
   readonly routeSetRef: ReturnType<typeof refOf>;
   /** 本运行工作项下已登记的候选集引用（按登记顺序），测试据此核对读结果。 */
   readonly candidateSetRefs: readonly IdentificationCandidateSetRefV1[];
@@ -1071,7 +1069,7 @@ const seedCompletedRun = async (
   const acceptedGroupRef = groupRefFor(runId, "group-accepted");
   const pendingGroupRef = groupRefFor(runId, "group-pending");
   const rejectedGroupRef = groupRefFor(runId, "group-rejected");
-  const reviewTaskRef = reviewTaskRefFor(suffix, pendingGroupRef, runRef);
+  const approvalSubmissionRef = approvalSubmissionRefFor(suffix, pendingGroupRef);
   const recordRef: StandardizedRiskRecordRefV1 = refOf(
     "standardized-risk-record",
     `risk-record:${runId}:record-1`,
@@ -1082,8 +1080,8 @@ const seedCompletedRun = async (
     `route-decision:${runId}:group-accepted`,
     sha(`route-decision-${suffix}`),
   );
-  const reviewDecisionRef = refOf(
-    "review-decision",
+  const approvalDecisionRef = refOf(
+    "approval-decision",
     `review-decision:${runId}:group-pending`,
     sha(`review-decision-${suffix}`),
   );
@@ -1150,7 +1148,7 @@ const seedCompletedRun = async (
           `validated-candidate-set:${runId}:node-1`,
           sha(`validated-${suffix}`),
         ),
-        reviewTaskRefs: [reviewTaskRef],
+        reviewTaskRefs: [],
       },
     },
     {
@@ -1158,7 +1156,7 @@ const seedCompletedRun = async (
       body: {
         stage: "I7",
         acceptanceRouteSetRef: routeSetRef,
-        reviewTaskRefs: [reviewTaskRef],
+        approvalSubmissionRefs: [approvalSubmissionRef],
       },
     },
   ];
@@ -1287,7 +1285,7 @@ const seedCompletedRun = async (
           missingBasisBehavior: "block",
           roundingDecimals: 4,
         },
-        reviewTaskRef,
+        approvalSubmissionRef,
         waitingRunRef: runRef,
         validationSnapshotRef: refOf("validation-snapshot", `validation-snapshot:${runId}`),
         evidenceSnapshotRef: refOf("evidence-snapshot", `evidence-snapshot:${runId}`),
@@ -1573,7 +1571,7 @@ const seedCompletedRun = async (
       extra: {
         completedWorkItemRefs: [workItemRef],
         pendingWorkItemRefs: [],
-        lastWaitingRef: { kind: "human-review", reviewTaskRef, groupRef: pendingGroupRef },
+        lastWaitingRef: { kind: "human-review", approvalSubmissionRef, groupRef: pendingGroupRef },
         acceptedRiskRecordRefs: [recordRef],
         pendingGroupRefs: [pendingGroupRef],
         rejectedGroupRefs: [rejectedGroupRef],
@@ -1620,13 +1618,13 @@ const seedCompletedRun = async (
     workItemRef,
     workPlanRef,
     agentTaskRef,
-    reviewTaskRef,
+    approvalSubmissionRef,
     acceptedGroupRef,
     pendingGroupRef,
     rejectedGroupRef,
     recordRef,
     routeDecisionRef,
-    reviewDecisionRef,
+    approvalDecisionRef,
     routeSetRef,
     candidateSetRefs,
   };
@@ -1970,7 +1968,7 @@ describe.sequential("PostgreSQL risk identification read adapter (C33)", () => {
       { groupRef: seeded.rejectedGroupRef, status: "rejected" },
     ]);
     expect(detail.agentTaskRefs).toEqual([seeded.agentTaskRef]);
-    expect(detail.reviewTaskRefs).toEqual([seeded.reviewTaskRef]);
+    expect(detail.approvalSubmissionRefs).toEqual([seeded.approvalSubmissionRef]);
     expect(detail.resultCounts).toEqual({
       plannedWorkItemCount: 1,
       completedWorkItemCount: 1,
@@ -2041,7 +2039,7 @@ describe.sequential("PostgreSQL risk identification read adapter (C33)", () => {
     const waitingVersionId = sha("run-version-waiting");
     const waitingRunRef = refOf("workflow-run", waitingRunId, waitingVersionId);
     const pendingGroupRef = groupRefFor(waitingRunId, "group-pending");
-    const reviewTaskRef = reviewTaskRefFor("waiting", pendingGroupRef, waitingRunRef);
+    const approvalSubmissionRef = approvalSubmissionRefFor("waiting", pendingGroupRef);
     await seedBareRun(f, {
       suffix: "waiting",
       validAt: "2030-01-01T00:03:00.000Z",
@@ -2051,7 +2049,7 @@ describe.sequential("PostgreSQL risk identification read adapter (C33)", () => {
         pendingGroupRefs: [pendingGroupRef],
         lastWaitingRef: {
           kind: "human-review",
-          reviewTaskRef,
+          approvalSubmissionRef,
           groupRef: pendingGroupRef,
         },
       },
@@ -2060,8 +2058,8 @@ describe.sequential("PostgreSQL risk identification read adapter (C33)", () => {
     if (waiting.kind !== "succeeded") throw new TypeError("waiting run-read failed");
     expect(waiting.result.status).toBe("waiting");
     expect(waiting.result.stageEntries).toEqual([{ stage: "I5", status: "waiting" }]);
-    expect(waiting.result.waitingRef).toEqual({ kind: "review", reviewTaskRef });
-    expect(waiting.result.reviewTaskRefs).toEqual([reviewTaskRef]);
+    expect(waiting.result.waitingRef).toEqual({ kind: "approval", approvalSubmissionRef });
+    expect(waiting.result.approvalSubmissionRefs).toEqual([approvalSubmissionRef]);
     expect(waiting.result.mergeGroups).toEqual([
       { groupRef: pendingGroupRef, status: "pending-review" },
     ]);
@@ -2123,7 +2121,7 @@ describe.sequential("PostgreSQL risk identification read adapter (C33)", () => {
       const decisionRef =
         spec.acceptance === "automatic"
           ? { routeDecisionRef: refOf("route-decision", `route-decision:${spec.suffix}`) }
-          : { reviewDecisionRef: refOf("review-decision", `review-decision:${spec.suffix}`) };
+          : { approvalDecisionRef: refOf("approval-decision", `review-decision:${spec.suffix}`) };
       const write = StandardizedRiskRecordWriteV1Schema.parse({
         riskRecordId: recordId,
         versionId: "v1",
@@ -2483,7 +2481,7 @@ describe.sequential("PostgreSQL risk identification read adapter (C33)", () => {
     });
     expect(detail.compositeConfidence).toEqual({ value: 0.6, basis: ["model-confidence"] });
     expect(detail.acceptanceDecisionRef).toEqual(
-      refOf("review-decision", "review-decision:catalog-3"),
+      refOf("approval-decision", "review-decision:catalog-3"),
     );
     expect(detail.identificationRunRef).toEqual(
       refOf("workflow-run", `workflow-run:${PROJECT_ID}:catalog-run`, sha("catalog-run-version")),

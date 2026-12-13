@@ -209,6 +209,8 @@ describe("工程工作区成功投影", () => {
         projectId: "project-1",
         project: null,
         spatial: null,
+        spatialScopes: [],
+        missingApplicabilityDimensions: ["施工工法数据", "地层条件数据", "工程阶段数据"],
       }).success,
     ).toBe(true);
   });

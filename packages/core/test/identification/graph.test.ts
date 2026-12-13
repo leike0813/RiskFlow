@@ -19,7 +19,7 @@ import {
   type IdentificationPreparationSnapshotRefV1,
   type IdentificationWorkItemRefV1,
   type IdentificationZeroResultRefV1,
-  type ReviewTaskRefV1,
+  type ApprovalSubmissionRefV1,
   type WorkflowRunRefV1,
 } from "@riskflow/contracts/ports";
 import {
@@ -245,12 +245,11 @@ const THIRD_GROUP_REF: IdentificationGroupRefV1 = {
   kind: "identification-group",
   reference: versionRef("identification-group-c24-c", "group-digest-c"),
 };
-const REVIEW_TASK_REF: ReviewTaskRefV1 = {
-  kind: "review-task",
+const SUBMISSION_REF: ApprovalSubmissionRefV1 = {
+  kind: "approval-submission",
   reference: versionRef("identification-group-review-c24-a", "v1"),
-  reviewType: "identification-group",
+  approvalPoint: "identification-acceptance",
   targetRef: GROUP_REF,
-  waitingRunRef: RUN_REF,
 };
 const AGENT_TASK_REF: AgentTaskRefV1 = {
   kind: "agent-task",
@@ -720,7 +719,7 @@ describe("IP-11 I9 汇总：工作项与分组终态", () => {
     expect(result.runResult.skippedWorkItemRefs).toEqual([secondPlannedItem]);
     expect(result.runResult.failedWorkItemRefs).toEqual([]);
     expect(result.runResult.rejectedGroupRefs).toEqual([OTHER_GROUP_REF, THIRD_GROUP_REF]);
-    expect(result.runResult.pendingReviewTaskRefs).toEqual([]);
+    expect(result.runResult.pendingApprovalSubmissionRefs).toEqual([]);
     expect(result.runResult.skippedWorkItemRefs).toHaveLength(1);
     expect(result.runResult.rejectedGroupRefs).toHaveLength(2);
     expect(result.runResult.acceptedRiskRecordRefs).toHaveLength(1);
@@ -807,7 +806,7 @@ describe("IP-11 I9 汇总：工作项与分组终态", () => {
       acceptedRiskRecordRefs: [],
       acceptedEventRefs: [],
       rejectedGroupRefs: [],
-      pendingReviewTaskRefs: [],
+      pendingApprovalSubmissionRefs: [],
       failedWorkItemRefs: [],
       skippedWorkItemRefs: [],
       auditTrailRef: AUDIT_TRAIL_REF,
@@ -825,11 +824,15 @@ describe("IP-11 I9 汇总：工作项与分组终态", () => {
       ],
       groupOutcomes: [
         { kind: "rejected", groupRef: GROUP_REF },
-        { kind: "pending-review", groupRef: OTHER_GROUP_REF, reviewTaskRef: REVIEW_TASK_REF },
+        {
+          kind: "pending-review",
+          groupRef: OTHER_GROUP_REF,
+          approvalSubmissionRef: SUBMISSION_REF,
+        },
       ],
     });
 
-    expect(result).toEqual({ kind: "waiting", pendingReviewTaskRefs: [REVIEW_TASK_REF] });
+    expect(result).toEqual({ kind: "waiting", pendingApprovalSubmissionRefs: [SUBMISSION_REF] });
   });
 
   it.each([
@@ -869,7 +872,7 @@ describe("IP-11 I9 汇总：工作项与分组终态", () => {
         plannedWorkItemRefs,
         workItemOutcomes,
         groupOutcomes: [
-          { kind: "pending-review", groupRef: GROUP_REF, reviewTaskRef: REVIEW_TASK_REF },
+          { kind: "pending-review", groupRef: GROUP_REF, approvalSubmissionRef: SUBMISSION_REF },
         ],
       });
 
@@ -929,11 +932,14 @@ describe("IP-11 等待投影：C24 等待事实到 C02 WaitingRefV1", () => {
   it("人工复核等待直接透传精确复核任务引用", () => {
     const waiting: IdentificationGraphWaitingV1 = {
       kind: "human-review",
-      reviewTaskRef: REVIEW_TASK_REF,
+      approvalSubmissionRef: SUBMISSION_REF,
       groupRef: GROUP_REF,
     };
 
-    expect(toWaitingRef({ waiting })).toEqual({ kind: "review", reviewTaskRef: REVIEW_TASK_REF });
+    expect(toWaitingRef({ waiting })).toEqual({
+      kind: "approval",
+      approvalSubmissionRef: SUBMISSION_REF,
+    });
   });
 
   it("检索审阅等待投影为 agent-task，并与 agent-task-completed 恢复原因成对", () => {
@@ -976,7 +982,7 @@ describe("IP-11 等待投影：C24 等待事实到 C02 WaitingRefV1", () => {
   it.each([
     {
       name: "等待引用形状（review）",
-      waiting: { kind: "review", reviewTaskRef: REVIEW_TASK_REF },
+      waiting: { kind: "approval", approvalSubmissionRef: SUBMISSION_REF },
     },
     {
       name: "等待引用形状（agent-task）",

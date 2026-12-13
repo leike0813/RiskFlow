@@ -185,13 +185,10 @@ function SeriesObservationTrend({
               </dd>
               <dt>原值</dt>
               <dd>
-                {selected.sourceProvenance?.original.value ?? selected.value}{" "}
-                {selected.sourceProvenance?.original.unit ?? selected.unit}
+                {selected.value} {selected.unit}
               </dd>
               <dt>观测时间</dt>
               <dd>{selected.sampledAt}</dd>
-              <dt>来源可用时间</dt>
-              <dd>{selected.sourceMetadata?.availableAt ?? "未登记"}</dd>
             </dl>
             <Space wrap>
               {selected.evidenceReferences.map((ref, index) =>

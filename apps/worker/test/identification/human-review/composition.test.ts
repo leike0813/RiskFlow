@@ -12,10 +12,10 @@ const requiredOptions = (): IdentificationHumanReviewCompositionOptionsV1 =>
   ({
     pendingReviewReader: {},
     reviewRevision: {},
-    review: {},
+    approval: {},
   }) as unknown as IdentificationHumanReviewCompositionOptionsV1;
 
-const REQUIRED_DEPENDENCIES = ["pendingReviewReader", "reviewRevision", "review"] as const;
+const REQUIRED_DEPENDENCIES = ["pendingReviewReader", "reviewRevision", "approval"] as const;
 
 describe("C23 identification human review composition", () => {
   it.each(REQUIRED_DEPENDENCIES)("fails closed when %s is missing", (dependency) => {

@@ -1,6 +1,6 @@
 import {
   ContentArtifactRefV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   type ModuleBranchV1,
   ProcessModelReleaseRefV1Schema,
   RiskMechanismReleaseRefV1Schema,
@@ -46,9 +46,7 @@ import {
   PostgresKnowledgeGovernanceAdapter,
   createPostgresKnowledgeGovernanceReadAdapter,
 } from "../../src/knowledge-governance/index.js";
-import type { KnowledgeGovernanceReviewAuthorizationProviderV1 } from "../../src/knowledge-governance/index.js";
 import type { PostgresScoringRulesAdapter } from "../../src/scoring-rules/index.js";
-import { PostgresReviewAuditAdapter } from "../../src/review-audit/index.js";
 import {
   completeCleaningTask,
   freezeIdentificationPreparation,
@@ -300,7 +298,6 @@ export interface IdentificationKnowledgeFixtureV1 {
   readonly transactionUnit: TransactionUnitV1;
   readonly access: LocalIdentityAccessV1;
   readonly preparationReader: IdentificationPreparationKnowledgeReaderV1;
-  readonly reviewAudit: PostgresReviewAuditAdapter;
   /** C17 façade + 其绑定到同一 C08 adapter 的启动/读取接缝，用于编制与失败收口场景。 */
   createIdentificationKnowledgeAdapter(options?: {
     readonly withPolicySet?: boolean;
@@ -512,12 +509,6 @@ export const startIdentificationKnowledgeFixture =
           })
         : await readPreparationWorld(cleaning, bindings.world, bindings.preparationSnapshotRef);
     const policy = identificationKnowledgePolicy();
-    const reviewAudit = new PostgresReviewAuditAdapter({
-      db: cleaning.runtime.db,
-      transactionUnit: cleaning.transactionUnit,
-      access: cleaning.access,
-      now: () => new Date(IDENTIFICATION_KNOWLEDGE_TEST_TIMESTAMP),
-    });
     const holder: {
       governance?: PostgresKnowledgeGovernanceAdapter;
       port?: AgentTaskPortV1;
@@ -570,28 +561,12 @@ export const startIdentificationKnowledgeFixture =
       },
       authorize,
     });
-    /**
-     * D-11：C16→C07 的结构化授权 provider。C16 给出精确调用身份与分支，这里只按该身份
-     * 请求 C06；返回上下文必须携带该分支的唯一能力。
-     */
-    const reviewAuthorizationProvider: KnowledgeGovernanceReviewAuthorizationProviderV1 = {
-      authorize: async (input) =>
-        await authorizeBranch(
-          cleaning,
-          credential,
-          input.projectId,
-          input.invocationId,
-          input.branch,
-        ),
-    };
     const governance = new PostgresKnowledgeGovernanceAdapter({
       db: cleaning.runtime.db,
       transactionUnit: cleaning.transactionUnit,
       access: cleaning.access,
-      reviewAudit,
       identificationKnowledgePolicy: releasePolicy,
       now: () => new Date(IDENTIFICATION_KNOWLEDGE_TEST_TIMESTAMP),
-      reviewAuthorizationProvider,
     });
     holder.governance = governance;
     const governanceRead = createPostgresKnowledgeGovernanceReadAdapter({
@@ -626,7 +601,6 @@ export const startIdentificationKnowledgeFixture =
       transactionUnit: cleaning.transactionUnit,
       access: cleaning.access,
       preparationReader,
-      reviewAudit,
       createIdentificationKnowledgeAdapter: (options) => {
         const fault = options?.releasePolicyFault;
         /**
@@ -642,7 +616,6 @@ export const startIdentificationKnowledgeFixture =
                 db: cleaning.runtime.db,
                 transactionUnit: cleaning.transactionUnit,
                 access: cleaning.access,
-                reviewAudit,
                 identificationKnowledgePolicy: {
                   appendRelease: async (context, appendInput) => {
                     if (fault === "before-binding") {
@@ -664,7 +637,6 @@ export const startIdentificationKnowledgeFixture =
                   },
                 },
                 now: () => new Date(IDENTIFICATION_KNOWLEDGE_TEST_TIMESTAMP),
-                reviewAuthorizationProvider,
               });
         const adapterOptions: PostgresIdentificationKnowledgeAdapterOptionsV1 = {
           db: cleaning.runtime.db,
@@ -726,7 +698,7 @@ export const startIdentificationKnowledgeFixture =
                     },
                   },
                   contextRefs: [],
-                  requiredActions: [...MODULE_BRANCH_ACTION_V1[input.branch]],
+                  requiredActions: [...requiredActionsForBranchV1(input.branch)],
                   authorizationPolicyRef: ACCESS_POLICY_REF_V1,
                 }),
               );

@@ -1,7 +1,7 @@
 import { Pool } from "pg";
 import { sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { MODULE_BRANCH_ACTION_V1, type SpatialScopeRefV1 } from "@riskflow/contracts/ports";
+import type { SpatialScopeRefV1 } from "@riskflow/contracts/ports";
 
 import { ACCESS_POLICY_REF_V1, type MaterialAccessTargetV1 } from "@riskflow/core/access";
 import {
@@ -448,7 +448,7 @@ describe.sequential("local identity and project authorization", () => {
           invocation: { kind: "human-session", sessionToken: roleSessionTokens[role]! },
           invocationId: `authorize-${role}-denied`,
           projectId: "project-a",
-          branch: "review-audit.decide-review",
+          branch: "risk-identification.approve-acceptance",
           requestedSpatialScopeRefs: [],
           requestedSourceVersionRefs: [],
         }),
@@ -1043,6 +1043,16 @@ describe.sequential("local identity and project authorization", () => {
       spatialScopeRefs: [rootScopeRef!],
       status: "active",
     });
+    const materialRequest = {
+      principal: { actorId: roleAccountIds.reviewer! },
+      ownerScope: { kind: "project" as const, projectId: "project-a" },
+      materialIds: [],
+      requestedSpatialScopeRefs: [rootScopeRef!],
+      invocationId: "material-admin",
+      action: "manage-project" as const,
+    };
+    const maintenance = await access!.authorizeMaterialBusinessAction(materialRequest);
+    expect(maintenance.context.grantedActions).toEqual(["manage-project"]);
     const originalManager = await fixture!.adminPool.query<{
       membership_id: string;
       revision_no: number;
@@ -1129,6 +1139,24 @@ describe.sequential("local identity and project authorization", () => {
       spatialScopeRefs: [rootScopeRef!],
       status: "active",
     });
+    const denied = { details: { code: "AUTHORIZATION_DENIED" } };
+    await expect(
+      access!.verifyMaterialAccessDecision(maintenance, "revoked"),
+    ).rejects.toMatchObject(denied);
+    for (const actorId of [roleAccountIds.reviewer!, "account-admin"]) {
+      await expect(
+        access!.authorizeMaterialBusinessAction({
+          ...materialRequest,
+          principal: { actorId },
+        }),
+      ).rejects.toMatchObject(denied);
+    }
+    await expect(
+      access!.authorizeMaterialBusinessAction({
+        ...materialRequest,
+        action: "register-source-and-monitoring",
+      }),
+    ).resolves.toMatchObject({ context: { grantedActions: ["register-source-and-monitoring"] } });
   });
 
   it("source access, default restriction, derived intersection, and redacted projection", async () => {
@@ -2934,8 +2962,8 @@ describe.sequential("local identity and project authorization", () => {
     for (const sessionToken of identities) {
       for (const branch of [
         "projection.query",
-        "engineering-data.context-read",
-        "review-audit.decide-review",
+        "engineering-data.source-catalog",
+        "risk-identification.approve-acceptance",
       ] as const) {
         await expect(
           access!.authorize({
@@ -3425,7 +3453,7 @@ describe.sequential("local identity and project authorization", () => {
       invocation: { kind: "human-session", sessionToken: responderSession },
       invocationId: "ch2-responder-source-original",
       projectId: "project-a",
-      branch: "engineering-data.source-original-read",
+      branch: "engineering-data.source-segments",
       requestedSpatialScopeRefs: [],
       requestedSourceVersionRefs: [],
     });
@@ -3451,7 +3479,7 @@ describe.sequential("local identity and project authorization", () => {
       invocation: { kind: "human-session", sessionToken: viewerSession },
       invocationId: "ch2-viewer-source-original",
       projectId: "project-a",
-      branch: "engineering-data.source-original-read",
+      branch: "engineering-data.source-segments",
       requestedSpatialScopeRefs: [rootScopeRef!],
       requestedSourceVersionRefs: [],
     });

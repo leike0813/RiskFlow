@@ -42,13 +42,12 @@ import type {
 import type { ModelGatewayPortV1 } from "@riskflow/core/model";
 import {
   ContentArtifactRefV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   type AuthorizationContextV2,
   type CommandCausalRefV1,
   type EngineeringDataQueryV1,
   type EngineeringDataReadResultV1,
   type KnowledgeModelingPortV1,
-  type ReviewAuditPortV1,
   type SourceVersionRefV1,
   type SpatialScopeRefV1,
 } from "@riskflow/contracts/ports";
@@ -106,6 +105,7 @@ export interface PostgresIdentificationKnowledgeCompositionOptionsV1 {
   readonly db: PostgresKnowledgeGovernanceAdapterOptionsV1["db"];
   readonly transactionUnit: TransactionUnitV1;
   readonly access: LocalIdentityAccessV1;
+  readonly systemAdministration?: PostgresKnowledgeGovernanceAdapterOptionsV1["systemAdministration"];
   readonly artifactStore: ArtifactStoreV1;
   readonly artifactReferenceGuard: ArtifactReferenceGuardV1;
   readonly assessmentConfigurationPolicy?: PostgresKnowledgeGovernanceAdapterOptionsV1["assessmentConfigurationPolicy"];
@@ -120,7 +120,6 @@ export interface PostgresIdentificationKnowledgeCompositionOptionsV1 {
     ): Promise<EngineeringDataReadResolutionResultV1>;
   };
   /** C07 复核端口：C16 在其生命周期内转交人工复核。 */
-  readonly reviewAudit: ReviewAuditPortV1;
   readonly validationPolicy: IdentificationKnowledgeValidationPolicyV1;
   /**
    * D-13：调用方已组装的 C19 评估依据 resolver。组合根只把该对象窄化后注入 C17 façade，
@@ -165,6 +164,7 @@ export interface PostgresIdentificationKnowledgeCompositionV1 {
   /** 生产组合只暴露 C17 façade，不暴露裸 C16 adapter。 */
   readonly adapter: PostgresIdentificationKnowledgeAdapter;
   /** D-20：供 C18/C19 使用的 C16 精确发布解析窄口。 */
+  readonly systemKnowledgeGovernance: Pick<PostgresKnowledgeGovernanceAdapter, "governSystem">;
   readonly governedReleases: Pick<
     PostgresKnowledgeGovernanceAdapter,
     "resolveGovernedReleases" | "publishDerivedRelease"
@@ -224,7 +224,6 @@ export const createPostgresIdentificationKnowledgeComposition = (
     options.artifactReferenceGuard === undefined ||
     options.preparationRead === undefined ||
     options.engineeringData === undefined ||
-    options.reviewAudit === undefined ||
     options.validationPolicy === undefined ||
     options.assessmentBasisResolver === undefined ||
     options.agentTaskFailureEvidenceReader === undefined ||
@@ -275,7 +274,7 @@ export const createPostgresIdentificationKnowledgeComposition = (
               ? { causalCommandRef: source.causalCommandRef }
               : { causalRunRef: source.causalRunRef }),
           };
-    const requiredActions = MODULE_BRANCH_ACTION_V1[request.branch];
+    const requiredActions = requiredActionsForBranchV1(request.branch);
     const decision = await options.access.authorize(authorizationRequest);
     const context = decision.context;
     const boundTaskRef =
@@ -314,7 +313,7 @@ export const createPostgresIdentificationKnowledgeComposition = (
     db: options.db,
     transactionUnit: options.transactionUnit,
     access: options.access,
-    reviewAudit: options.reviewAudit,
+    ...(options.systemAdministration && { systemAdministration: options.systemAdministration }),
     ...(options.assessmentConfigurationPolicy === undefined
       ? {}
       : { assessmentConfigurationPolicy: options.assessmentConfigurationPolicy }),
@@ -322,17 +321,6 @@ export const createPostgresIdentificationKnowledgeComposition = (
     ...(options.scoringRulesPolicy === undefined
       ? {}
       : { scoringRulesPolicy: options.scoringRulesPolicy }),
-    // D-11：C16→C07 的评审请求与批准证明各自使用组合根按 C16 派生的精确调用身份签发的独立上下文。
-    reviewAuthorizationProvider: {
-      authorize: (input) =>
-        authorize({
-          projectId: input.projectId,
-          actorId: input.actorId,
-          invocationId: input.invocationId,
-          branch: input.branch,
-          requestedAt: input.requestedAt,
-        }),
-    },
     now,
   });
   holders.governance = governance;
@@ -436,6 +424,7 @@ export const createPostgresIdentificationKnowledgeComposition = (
   return {
     adapter,
     governedReleases,
+    systemKnowledgeGovernance: { governSystem: governance.governSystem.bind(governance) },
     agentTaskAdapter,
     registry,
     modelStep,

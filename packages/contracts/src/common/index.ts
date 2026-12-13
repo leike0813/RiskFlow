@@ -14,6 +14,37 @@ export const VersionReferenceSchema = z.strictObject({
 });
 export type VersionReference = z.infer<typeof VersionReferenceSchema>;
 
+const versionedRef = <const T extends string>(kind: T) =>
+  z.strictObject({ kind: z.literal(kind), reference: VersionReferenceSchema });
+
+export const ApprovalDecisionRefV1Schema = versionedRef("approval-decision");
+
+/**
+ * 资料段身份：段标识由来源、章节与段三段组成，公开投影与正式记录共用同一形状。
+ */
+export const SourceSegmentIdV1Schema = z
+  .string()
+  .regex(/^[A-Za-z0-9_]+-[A-Za-z0-9_]+-[A-Za-z0-9_]+$/u)
+  .brand<"SourceSegmentIdV1">();
+export type SourceSegmentIdV1 = z.infer<typeof SourceSegmentIdV1Schema>;
+
+export const SpatialScopeRefV1Schema = versionedRef("spatial-scope");
+export type SpatialScopeRefV1 = z.infer<typeof SpatialScopeRefV1Schema>;
+
+/** 工程侧工序引用：形状在本 change 定死，实体与版本语义由评估单元与绑定能力承接。 */
+export const EngineeringProcessRefV1Schema = versionedRef("engineering-process");
+export type EngineeringProcessRefV1 = z.infer<typeof EngineeringProcessRefV1Schema>;
+
+/**
+ * 评估单元引用：业务侧空间区段 + 工程侧工序。
+ * 单元表达业务范围，与授权范围 `requestedSpatialScopeRefs` 语义独立，MUST NOT 互相替代。
+ */
+export const EvaluationUnitRefV1Schema = z.strictObject({
+  businessSpatialScopeRef: SpatialScopeRefV1Schema,
+  engineeringProcessRef: EngineeringProcessRefV1Schema,
+});
+export type EvaluationUnitRefV1 = z.infer<typeof EvaluationUnitRefV1Schema>;
+
 export const EffectivePeriodSchema = z
   .strictObject({
     validFrom: IsoDateTimeSchema,
@@ -233,6 +264,7 @@ export const CommandEnvelopeSchema = z.strictObject({
   actorId: IdentifierSchema,
   issuedAt: IsoDateTimeSchema,
   payload: z.unknown(),
+  unit: EvaluationUnitRefV1Schema.optional(),
 });
 export type CommandEnvelope = z.infer<typeof CommandEnvelopeSchema>;
 

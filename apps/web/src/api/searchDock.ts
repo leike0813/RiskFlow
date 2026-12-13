@@ -6,9 +6,9 @@
  * 搜索与待办只有两条登记分支，对象链接只由精确引用构造。
  */
 import {
-  ReviewTodoReadSuccessV1Schema,
+  RiskDashboardTodoReadSuccessV1Schema,
   SearchReadSuccessV1Schema,
-  type ReviewTodoReadResultV1,
+  type RiskDashboardTodoReadSuccessV1,
   type SearchItemV1,
   type SearchObjectTypeV1,
   type SearchReadResultV1,
@@ -19,7 +19,7 @@ import { submitQuery } from "./client.js";
 /** 搜索查询分支：与 API 路由目录同名的唯一入口。 */
 export const SEARCH_QUERY_BRANCH = "projection.search";
 /** 待办查询分支：与 API 路由目录同名的唯一入口。 */
-export const REVIEW_TODO_QUERY_BRANCH = "review-todo.read";
+export const REVIEW_TODO_QUERY_BRANCH = "projection.dashboard-read";
 
 export interface SearchRequestV1 {
   readonly keyword: string;
@@ -69,11 +69,12 @@ export const readReviewTodo = async (
   projectId: string,
   request: ReviewTodoRequestV1,
   signal?: AbortSignal,
-): Promise<ReviewTodoReadResultV1> => {
+): Promise<RiskDashboardTodoReadSuccessV1> => {
   const result = await submitQuery({
     projectId,
     branch: REVIEW_TODO_QUERY_BRANCH,
     payload: {
+      kind: "todo",
       ...(request.source === undefined ? {} : { source: request.source }),
       ...(request.cursor === undefined ? {} : { cursor: request.cursor }),
       ...(request.retryCursor === undefined ? {} : { retryCursor: request.retryCursor }),
@@ -81,7 +82,7 @@ export const readReviewTodo = async (
     },
     ...(signal === undefined ? {} : { signal }),
   });
-  return { kind: "succeeded", result: ReviewTodoReadSuccessV1Schema.parse(result) };
+  return RiskDashboardTodoReadSuccessV1Schema.parse(result);
 };
 
 /**

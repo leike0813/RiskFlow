@@ -11,7 +11,7 @@ const foundation = () => ({
   readArtifactManifest: () => undefined,
   contextSource: { resolveReadQuery: () => undefined },
   monitoringStore: { resolveSnapshotQuery: () => undefined },
-  runEvents: { subscribe: () => undefined },
+  runEvents: { subscribeWithSourceAuthorization: () => undefined },
   authorizationScope: { authorizeDownstream: () => undefined },
   access: {
     verify: () => undefined,
@@ -27,16 +27,15 @@ const foundation = () => ({
 });
 
 describe("基础宿主只读端口", () => {
-  it("复用 foundation 的真实治理、投影、目录与搜索/待办端口", () => {
+  it("复用 foundation 的真实治理、投影、目录与搜索端口", () => {
     const result = createDeploymentBasicReadPortsV1(foundation());
 
     expect(Object.keys(result.ports).sort()).toEqual([
       "knowledgeGovernanceRead",
       "projection",
       "projectionResultRead",
-      "reviewQueueRead",
-      "reviewTodoRead",
       "riskDashboardRead",
+      "runEventSubscription",
       "searchRead",
     ]);
     expect(result.ports.knowledgeGovernanceRead.read).toBeTypeOf("function");
@@ -64,20 +63,6 @@ describe("基础宿主只读端口", () => {
       kind: "unavailable",
       error: { code: "BUSINESS_BLOCKED" },
     });
-
-    const todo = await ports.reviewTodoRead.read({
-      kind: "todo-read",
-      queryId: "query-todo",
-      projectId: "project",
-      actorId: "actor",
-      requestedAt: NOW,
-      payload: { source: "commands" },
-    });
-    expect(todo.kind).toBe("succeeded");
-    expect(todo.result.sources.commands).toMatchObject({
-      kind: "unavailable",
-      error: { code: "BUSINESS_BLOCKED" },
-    });
   });
 
   it("基础依赖缺失时返回明确原因而不是半装配假端口", () => {
@@ -88,7 +73,6 @@ describe("基础宿主只读端口", () => {
       projection: "WORKFLOW_PROJECTION_DEPENDENCY_MISSING",
       projectionResultRead: "WORKFLOW_PROJECTION_DEPENDENCY_MISSING",
       searchRead: "SEARCH_DEPENDENCY_MISSING",
-      reviewTodoRead: "SEARCH_DEPENDENCY_MISSING",
     });
   });
 });

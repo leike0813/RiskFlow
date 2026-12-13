@@ -23,7 +23,7 @@ import {
 import { ArtifactPutCommandV1Schema } from "@riskflow/core/artifacts";
 import { z } from "@riskflow/core/model";
 import {
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   type AgentTaskRefV1,
   type AgentTaskResultRefV1,
   type AgentTaskTypeV1,
@@ -32,6 +32,7 @@ import {
   type ReviewTodoSourceRequestV1,
 } from "@riskflow/contracts/ports";
 
+import { createIdentificationSupplementPortV1 } from "../../src/identification/candidate-finalization/approval-finalization-port.js";
 import { PostgresAgentTaskAdapter } from "../../src/agent-runtime/index.js";
 import {
   bootstrapInitialSystemAdministrator,
@@ -2154,7 +2155,7 @@ describe("postgres agent runtime adapter", () => {
                 projectId: "project-1",
                 invocationId: `command-todo-${input.id}`,
                 branch: "agent-task.start-task",
-                actions: [...MODULE_BRANCH_ACTION_V1["agent-task.start-task"]],
+                actions: [...requiredActionsForBranchV1("agent-task.start-task")],
                 requestedSpatialScopeRefs: [],
                 requestedSourceVersionRefs: [],
               })
@@ -2758,6 +2759,7 @@ describe("postgres agent runtime adapter V2 execution", () => {
     artifactId: string,
     purposeCode: string,
     artifactKind = "diagnostic",
+    evidenceReferences: unknown[] = [],
   ) => {
     const command = ArtifactPutCommandV1Schema.parse({
       schemaVersion: "1",
@@ -2773,7 +2775,7 @@ describe("postgres agent runtime adapter V2 execution", () => {
       purposeCode,
       mediaType: "application/json",
       parentArtifactRefs: [],
-      evidenceReferences: [],
+      evidenceReferences,
       additionalSpatialScopeRefs: [],
       additionalSourceAccessGrantRefs: [],
     });
@@ -2934,6 +2936,21 @@ describe("postgres agent runtime adapter V2 execution", () => {
         typed: true,
       },
     ],
+    ...(["answer-question", "attach-record", "not-clear"] as const).map(
+      (answer) =>
+        [
+          answer,
+          {
+            taskType: "rule-fact-extraction",
+            commandId: `v2-domain-${answer}`,
+            workerId: `worker-${answer}`,
+            branch: "input-required",
+            expectation: "waited",
+            typed: true,
+            answer,
+          },
+        ] as const,
+    ),
   ] as const;
 
   const attemptStatuses = (taskRef: AgentTaskRefV1) =>
@@ -3128,6 +3145,118 @@ describe("postgres agent runtime adapter V2 execution", () => {
               : { resumeEvidenceRef }),
           },
         };
+        if ("answer" in testCase) {
+          const port = createIdentificationSupplementPortV1(adapter, {
+            correctCandidate: async () => {
+              throw new Error("unexpected candidate correction");
+            },
+          });
+          const anchor = {
+            agentTaskRef: taskRef,
+            expectedTaskVersion: waited.state.taskVersion,
+            partialResultRef: partialResultRef!,
+          };
+          const evidenceReferences = [
+            {
+              locator: { sourceSegmentId: "synthetic-segment" },
+              sourceVersion: ref("synthetic-document"),
+            },
+          ];
+          const payload =
+            testCase.answer === "attach-record"
+              ? {
+                  ...anchor,
+                  kind: testCase.answer,
+                  recordArtifactRef: await putArtifact(
+                    testCase.commandId + "-record",
+                    "site-record",
+                    "content",
+                    evidenceReferences,
+                  ),
+                  evidenceReferences,
+                }
+              : testCase.answer === "answer-question"
+                ? { ...anchor, kind: testCase.answer, answer: "位于端头井北侧" }
+                : { ...anchor, kind: testCase.answer };
+          const cmd = {
+            ...resumeCommand,
+            kind: "supplement" as const,
+            authorization: {
+              ...authorization,
+              grantedActions: ["supplement-site-facts-and-corrections" as const],
+            },
+            payload,
+          };
+          expect(
+            (await port.supplement({ ...cmd, authorization: resumeCommand.authorization })).kind,
+          ).toBe("failed");
+          expect(
+            (
+              await port.supplement({
+                ...cmd,
+                commandId: cmd.commandId + "-stale",
+                idempotencyKey: cmd.idempotencyKey + "-stale",
+                payload: { ...payload, expectedTaskVersion: waited.state.taskVersion - 1 },
+              })
+            ).kind,
+          ).toBe("failed");
+          expect((await adapter.getTask(taskRef))?.state).toEqual(waited.state);
+          if (payload.kind === "attach-record") {
+            for (const [index, invalid] of [
+              {
+                ...payload,
+                recordArtifactRef: {
+                  kind: "content-artifact",
+                  reference: ref("other-project-record"),
+                },
+              },
+              {
+                ...payload,
+                evidenceReferences: [
+                  { locator: { sourceSegmentId: "outside" }, sourceVersion: ref("other-source") },
+                ],
+              },
+            ].entries()) {
+              const key = cmd.commandId + "-denied-" + index;
+              expect(
+                await port.supplement({
+                  ...cmd,
+                  commandId: key,
+                  idempotencyKey: key,
+                  payload: invalid,
+                }),
+              ).toMatchObject({ kind: "failed" });
+              expect((await adapter.getTask(taskRef))?.state).toEqual(waited.state);
+            }
+          }
+          const resumed = await port.supplement(cmd);
+          expect(resumed, JSON.stringify(resumed)).toMatchObject({
+            kind: "succeeded",
+            result: { agentTaskRef: taskRef },
+          });
+          expect(await port.supplement(cmd)).toEqual(resumed);
+          const after = await adapter.getTask(taskRef);
+          expect(after?.state.status).toBe("pending");
+          expect(after?.budgetLedger).toEqual(waited.budgetLedger);
+          expect(after?.execution?.domainReview).toHaveProperty("resumeEvidenceRef");
+          await adapter.cancelTask({
+            ...resumeCommand,
+            kind: "cancel-task",
+            authorization: cancelAuthorization,
+            commandId: cmd.commandId + "-cancel",
+            idempotencyKey: cmd.idempotencyKey + "-cancel",
+            payload: { agentTaskRef: taskRef, reasonCode: "test-cleanup" },
+          });
+          return;
+        }
+        if (!("typed" in testCase)) {
+          expect(await adapter.resumeTask(resumeCommand)).toMatchObject({
+            kind: "failed",
+            error: { code: "BUSINESS_BLOCKED" },
+          });
+          expect((await adapter.getTask(taskRef))?.state).toEqual(waited.state);
+          return;
+        }
         if ("typed" in testCase) {
           const stale = await adapter.resumeTask({
             ...resumeCommand,

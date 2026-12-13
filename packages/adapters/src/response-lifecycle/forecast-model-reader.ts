@@ -1,5 +1,5 @@
 import type { AuthorizationContextV2 } from "@riskflow/contracts/ports";
-import { MODULE_BRANCH_ACTION_V1 } from "@riskflow/contracts/ports";
+import { requiredActionsForBranchV1 } from "@riskflow/contracts/ports";
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
   ArtifactReadRequestV1Schema,
@@ -17,8 +17,9 @@ import {
 } from "@riskflow/core/response-lifecycle";
 
 /** 预测执行按 `knowledge-modeling.assessment-basis` 分支签发上下文，工件读按该分支声明的动作复验。 */
-const FORECAST_MODEL_READ_ACTION_V1 =
-  MODULE_BRANCH_ACTION_V1["knowledge-modeling.assessment-basis"][0];
+const FORECAST_MODEL_READ_ACTION_V1 = requiredActionsForBranchV1(
+  "knowledge-modeling.assessment-basis",
+)[0];
 
 /**
  * 模型工件读取端口（design D-07）。

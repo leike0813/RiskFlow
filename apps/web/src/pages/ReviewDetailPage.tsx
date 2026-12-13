@@ -1,567 +1,302 @@
 import { useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import {
+  APPROVAL_POINT_COMMAND_BRANCHES_V1,
+  APPROVAL_POINT_REVIEW_TYPE_V1,
+  approvalWaitingRefV1,
+  CalibrationChangeSummaryV1Schema,
+  isUnitScopedCommandBranchV1,
+  requiredActionsForBranchV1,
+  type ApprovalSubmissionDetailV1,
+  type ApprovalSubmissionRefV1,
+  type ModuleBranchV1,
+} from "@riskflow/contracts/ports";
 import { Card } from "../components/Card";
-import { EvidenceLink } from "../components/EvidenceLink";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { PageStateView } from "../components/PageStateView";
-import { StatusTag, type StatusTone } from "../components/StatusTag";
+import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
-import { useEngineering, usePageQuery, useProjectPath, type PageState } from "../api/engineering";
-import { clientError, type PreparedCommandV1 } from "../api/client";
-import { availabilityFromBusiness, permissionLabel } from "../shared/actions.js";
+import { usePageQuery, useProjectPath, type PageState } from "../api/engineering";
+import { clientError, prepareCommand, type PreparedCommandV1 } from "../api/client";
+import { availabilityFromBusiness } from "../shared/actions.js";
 import type { CommandConfirmationPlanV1 } from "../shared/confirmation.js";
-import { CalibrationChangeSummaryV1Schema, ReviewTaskRefV1Schema } from "@riskflow/contracts/ports";
-import { RuleFactsReview } from "./RuleFactsReview";
 import {
   asContractReference,
-  prepareReviewDecision,
   readCalibrationSuggestion,
   readIdentificationRun,
-  readKnowledgeRevision,
-  sendReviewDecision,
+  readApprovalDetail,
+  sendApproval,
   type CalibrationView,
   type IdentificationReviewCandidateView,
-  type ReviewTaskRefView as ReviewTaskRef,
-} from "../api/operations";
-import {
-  readReviewTaskDetail,
   type KindRef,
-  type ReviewTaskDetailView,
-} from "../api/agentAuditOperations";
-import { ASSESSMENT_SCORING_REVISION_BRANCH } from "../api/assessmentScoring";
+} from "../api/operations";
+import { ResponseMonitoringPicker } from "./ResponseExecutionSection";
 import { AssessmentScoringReview } from "./AssessmentScoringReview";
 import { calibrationOperationSummary } from "./ResponseCalibrationSection";
-import { ConfigurationBody } from "./IndicatorConfigurationPage";
-import { MechanismItems } from "./MechanismLibraryPage";
-import { definitionTypeLabel } from "./knowledgeShared";
-import { RuleBody } from "./RuleSetsPage";
-import { MatrixGrid } from "./RiskMatrixPage";
-import { MeasureDetail } from "./MeasureLibraryPage";
-import { ProcessModelContent } from "./ProcessModelContent";
-import "./ProcessModelPage.css";
 import "./ReviewDetailPage.css";
 
-import { REVIEW_TYPE_LABEL } from "./identificationShared";
-
-type IdentificationReviewDetailView = ReviewTaskDetailView & {
-  readonly reviewCandidates?: readonly IdentificationReviewCandidateView[];
+type IdentificationReviewDetailView = {
+  readonly revisedCandidateRefs: readonly KindRef[];
+  readonly reviewCandidates?: readonly IdentificationReviewCandidateView[] | undefined;
   readonly reviewCandidateReadState?: PageState<unknown>["kind"];
 };
 
-export const REVIEW_STATUS_LABEL: Record<string, string> = {
-  pending: "待决定",
-  decided: "已决定",
-  superseded: "已取代",
+export const approvalLabels = {
+  "identification-acceptance": "识别验收",
+  "scoring-acceptance": "指标评分",
+  "response-adoption": "处置建议",
+  "calibration-approval": "校准建议",
+};
+const statusLabels = {
+  submitted: "待决定",
+  approved: "已批准",
+  returned: "已退回",
+  superseded: "已被取代",
+  withdrawn: "已撤回",
+};
+const decisionLabels: Record<string, string> = {
+  "approve-unchanged": "按原结果通过",
+  "approve-revised-candidate": "修正并通过",
+  "confirm-merge": "确认合并",
+  "keep-separate": "保持分立",
+  reject: "拒绝",
+  "return-upstream": "退回上游",
+  "approve-candidate": "接受评分",
+  "return-for-revision": "退回修订",
+  "submit-revised-candidate": "采纳建议",
+  "approve-draft-creation": "批准生成草案",
+  withdraw: "撤回提交",
+  resubmit: "修改理由并重提",
+};
+const options = {
+  "identification-acceptance": [
+    "approve-unchanged",
+    "approve-revised-candidate",
+    "confirm-merge",
+    "keep-separate",
+    "reject",
+    "return-upstream",
+  ],
+  "scoring-acceptance": ["approve-candidate", "return-for-revision"],
+  "response-adoption": ["submit-revised-candidate", "reject", "return-upstream"],
+  "calibration-approval": ["approve-draft-creation", "reject", "return-for-revision"],
 };
 
-export const REVIEW_STATUS_TONE: Record<string, StatusTone> = {
-  pending: "review",
-  decided: "success",
-  superseded: "neutral",
+const isReturn = (kind: string) => kind === "reject" || kind.startsWith("return-");
+const branchFor = (ref: ApprovalSubmissionRefV1, kind: string) => {
+  const branches = APPROVAL_POINT_COMMAND_BRANCHES_V1[ref.approvalPoint];
+  return kind === "resubmit"
+    ? branches.resubmit
+    : kind === "withdraw"
+      ? branches.withdraw
+      : isReturn(kind)
+        ? branches.return
+        : branches.approve;
 };
 
-/** 决定写动作的分支：只读授权不等于写权，写可用性只取该分支的 actions 判定。 */
-export const REVIEW_DECIDE_BRANCH = "review-audit.decide-review";
+export const canSubmitApproval = (detail: ApprovalSubmissionDetailV1, branch: ModuleBranchV1) =>
+  (!isUnitScopedCommandBranchV1(branch) || detail.unit !== undefined) &&
+  detail.actions.some((action) => action.branch === branch && action.availability === "allowed");
 
-/** 契约要求的精确候选集版本引用：实体标识与身份版本缺一不可，UI 不代填。 */
-export interface RevisedCandidateRefInput {
-  readonly entityId: string;
-  readonly versionId: string;
-}
-
-export interface ReviewDecisionOption {
-  readonly kind: string;
-  readonly label: string;
-  /** 需要候选集精确引用的决定：识别「修正并通过」与处置「提交修正候选」。 */
-  readonly requiresCandidateRef: boolean;
-}
-
-/**
- * 契约 ReviewDecisionV1 判别联合在 UI 侧的选项表：逐复核类型只列其自身合法分支，
- * 不归并为通用「原样通过」，也不扩张契约分支。
- */
-const REVIEW_DECISION_OPTIONS: Readonly<Record<string, readonly ReviewDecisionOption[]>> = {
-  "rule-facts": [
-    { kind: "approve-candidate", label: "接受事实候选", requiresCandidateRef: false },
-    { kind: "approve-revised-candidate", label: "批准修订事实", requiresCandidateRef: true },
-    { kind: "return-for-revision", label: "退回修订", requiresCandidateRef: false },
-  ],
-  "assessment-scoring": [
-    { kind: "approve-candidate", label: "接受评分候选", requiresCandidateRef: false },
-    { kind: "approve-revised-candidate", label: "批准修订评分", requiresCandidateRef: true },
-    { kind: "return-for-revision", label: "退回补资料", requiresCandidateRef: false },
-  ],
-  "identification-group": [
-    { kind: "approve-unchanged", label: "按原样通过", requiresCandidateRef: false },
-    { kind: "approve-revised-candidate", label: "修正并通过", requiresCandidateRef: true },
-    { kind: "confirm-merge", label: "确认合并", requiresCandidateRef: false },
-    { kind: "keep-separate", label: "保持分离", requiresCandidateRef: false },
-    { kind: "reject", label: "拒绝", requiresCandidateRef: false },
-    { kind: "return-upstream", label: "退回上游", requiresCandidateRef: false },
-  ],
-  "knowledge-revision": [
-    { kind: "approve-publication", label: "批准发布", requiresCandidateRef: false },
-    { kind: "reject", label: "拒绝", requiresCandidateRef: false },
-    { kind: "return-for-revision", label: "退回修订", requiresCandidateRef: false },
-  ],
-  "rule-conflict": [
-    { kind: "approve-publication", label: "批准发布", requiresCandidateRef: false },
-    { kind: "reject", label: "拒绝", requiresCandidateRef: false },
-    { kind: "return-for-revision", label: "退回修订", requiresCandidateRef: false },
-  ],
-  "response-candidate": [
-    { kind: "submit-revised-candidate", label: "提交修正候选", requiresCandidateRef: true },
-    { kind: "return-upstream", label: "退回上游", requiresCandidateRef: false },
-    { kind: "reject", label: "拒绝", requiresCandidateRef: false },
-  ],
-  "calibration-suggestion": [
-    { kind: "approve-draft-creation", label: "批准生成草稿", requiresCandidateRef: false },
-    { kind: "reject", label: "拒绝", requiresCandidateRef: false },
-    { kind: "return-for-revision", label: "退回修订", requiresCandidateRef: false },
-  ],
-};
-
-/** 未知复核类型不猜测分支：返回空集合由页面按缺席呈现。 */
-export const reviewDecisionOptions = (reviewType: string): readonly ReviewDecisionOption[] =>
-  REVIEW_DECISION_OPTIONS[reviewType] ?? [];
-
-const reasonCodeFor = (kind: string): string =>
-  kind.startsWith("return-")
-    ? "review-return"
-    : kind === "reject"
-      ? "review-reject"
-      : "review-approve";
-
-const candidateKindFor = (reviewType: string): string => {
-  if (reviewType === "assessment-scoring" || reviewType === "rule-facts") return "content-artifact";
-  if (reviewType === "identification-group") return "identification-candidate-set";
-  if (reviewType === "response-candidate") return "recommendation-candidate";
-  throw new Error(`复核类型 ${reviewType} 没有候选集引用形态`);
-};
-
-/**
- * 统一决定构造器：按复核类型冻结输入，只接受该类型在契约联合中的合法分支；
- * 需要候选集引用的决定必须携带所属模块给出的实体标识与身份版本，UI 不自造候选。
- */
-export const buildReviewDecision = (
-  reviewType: string,
-  option: ReviewDecisionOption,
-  candidateRef?: RevisedCandidateRefInput,
-): Record<string, unknown> => {
-  const target = reviewDecisionOptions(reviewType).find((item) => item.kind === option.kind);
-  if (target === undefined) {
-    throw new Error(`复核类型 ${reviewType} 不存在决定分支 ${option.kind}`);
-  }
-  if (!target.requiresCandidateRef) return { reviewType, kind: target.kind };
+export function prepareApproval(
+  detail: ApprovalSubmissionDetailV1,
+  kind: string,
+  reason: string,
+  revision?: KindRef,
+  snapshot?: KindRef | null,
+) {
+  const { approvalSubmissionRef: ref, unit } = detail;
+  const branch = branchFor(ref, kind);
   if (
-    candidateRef === undefined ||
-    candidateRef.entityId.trim().length === 0 ||
-    candidateRef.versionId.trim().length === 0
-  ) {
-    throw new Error(`${target.label} 需要所属模块提供的候选集精确版本引用`);
-  }
-  return {
-    reviewType,
-    kind: target.kind,
-    revisedCandidateRef: {
-      kind: candidateKindFor(reviewType),
-      reference: { entityId: candidateRef.entityId, versionId: candidateRef.versionId },
+    detail.status !== (kind === "resubmit" ? "withdrawn" : "submitted") ||
+    (kind === "resubmit" && (!reason.trim() || reason.trim() === detail.submissionReason)) ||
+    !canSubmitApproval(detail, branch) ||
+    (kind !== "withdraw" && kind !== "resubmit" && !options[ref.approvalPoint].includes(kind)) ||
+    (isReturn(kind) && !reason.trim())
+  )
+    throw clientError("CONTRACT_INVALID");
+  const revisedCandidateRef =
+    kind === "submit-revised-candidate"
+      ? ref.targetRef
+      : kind === "approve-revised-candidate"
+        ? revision
+        : undefined;
+  if (
+    (kind === "submit-revised-candidate" &&
+      revisedCandidateRef?.kind !== "recommendation-candidate") ||
+    (kind === "approve-revised-candidate" &&
+      revisedCandidateRef?.kind !== "identification-candidate-set")
+  )
+    throw clientError("CONTRACT_INVALID");
+  return prepareCommand({
+    projectId: detail.projectId,
+    branch,
+    ...(unit && isUnitScopedCommandBranchV1(branch) ? { unit } : {}),
+    payload: {
+      approvalSubmissionRef: ref,
+      ...(kind === "submit-revised-candidate" && snapshot
+        ? { preActionMonitoringSnapshotRef: snapshot }
+        : {}),
+      ...(reason.trim() ? { reason: reason.trim() } : {}),
+      ...(kind === "withdraw"
+        ? {}
+        : kind === "resubmit"
+          ? { targetRef: ref.targetRef }
+          : {
+              targetRef: ref.targetRef,
+              decision: {
+                reviewType: APPROVAL_POINT_REVIEW_TYPE_V1[ref.approvalPoint],
+                kind,
+                ...(revisedCandidateRef ? { revisedCandidateRef } : {}),
+              },
+            }),
     },
-  };
-};
-
-/** 决定命令幂等键：同一任务同一决定形态重放不重复生效。 */
-const decisionCommandId = (
-  taskRef: ReviewTaskRef,
-  option: ReviewDecisionOption,
-  candidateRef?: RevisedCandidateRefInput,
-): string => {
-  const base = `decide-${taskRef.reviewTaskRef.reference.entityId}-${option.kind}`;
-  return candidateRef === undefined ? base : `${base}-${candidateRef.entityId}`;
-};
-
-/**
- * 全部复核页面共用的唯一决定请求构造：命令身份、幂等键与决定联合在此定型。
- * 陈旧版本与授权仍由服务端闭合。
- */
-export const prepareReviewTaskDecision = (request: {
-  readonly projectId: string;
-  readonly reviewTaskRef: ReviewTaskRef;
-  readonly reviewType: string;
-  readonly option: ReviewDecisionOption;
-  readonly candidateRef?: RevisedCandidateRefInput;
-}): PreparedCommandV1 =>
-  prepareReviewDecision(request.projectId, {
-    reviewTaskRef: request.reviewTaskRef,
-    decision: buildReviewDecision(request.reviewType, request.option, request.candidateRef),
-    reasonCode: reasonCodeFor(request.option.kind),
-    commandId: decisionCommandId(request.reviewTaskRef, request.option, request.candidateRef),
   });
+}
 
-/** 全部复核页面共用的唯一决定提交路径：只消费已冻结的请求。 */
-export const sendReviewTaskDecision = sendReviewDecision;
-
-export type DecisionAvailability = "allowed" | "denied" | "business-unavailable" | "hidden";
-
-/** 复核决定分支声明的四个审批动作（review-audit.decide-review）。 */
-const REVIEW_DECIDE_ACTIONS = [
-  "accept-identification-results",
-  "accept-or-revise-scoring",
-  "adopt-and-close-response",
-  "approve-calibration",
-] as const;
-const REVIEW_DECIDE_PERMISSION = {
-  kind: "business",
-  actions: REVIEW_DECIDE_ACTIONS,
-} as const;
-
-/** 动作可用性只取 decide-review 分支的读判定；缺项按无权处理，不假设可用。 */
-export const decideAvailability = (
-  detail: ReviewTaskDetailView,
-  branches: readonly string[] = [REVIEW_DECIDE_BRANCH],
-): DecisionAvailability => {
-  const action = branches
-    .map((branch) => detail.actions.find((item) => item.branch === branch))
-    .find((item) => item !== undefined);
-  const availability = action?.availability ?? "denied";
-  if (availability === "business-unavailable" || availability === "hidden") return availability;
-  if (availability === "allowed")
-    return detail.status === "pending" ? "allowed" : "business-unavailable";
-  return "denied";
+const permission = (branch: ModuleBranchV1) =>
+  ({ kind: "business", actions: requiredActionsForBranchV1(branch) }) as const;
+const actionAvailability = (detail: ApprovalSubmissionDetailV1, branch: ModuleBranchV1) => {
+  const action = detail.actions.find((item) => item.branch === branch);
+  return availabilityFromBusiness(
+    action?.availability ?? "hidden",
+    permission(branch),
+    action?.reasonCode,
+  );
 };
 
-/** 不可用原因码取服务端判定，页面不自行解释为权限或业务结论。 */
-const decideReasonCode = (detail: ReviewTaskDetailView): string | undefined =>
-  detail.actions.find((item) => item.branch === REVIEW_DECIDE_BRANCH)?.reasonCode;
+type BodyProps = { detail: ApprovalSubmissionDetailV1; onDecided: () => void };
 
-export interface ReviewDecisionOutcome {
-  readonly label: string;
-  readonly ok: boolean;
-  readonly detail: string;
-}
-
-interface DetailQueryResult {
-  readonly kind: "missing-identity" | "detail";
-  readonly taskRef?: ReviewTaskRef;
-  readonly detail?: ReviewTaskDetailView;
-}
-
-/**
- * 复核决定面板：队列、详情与识别复核三处共用同一构造器与提交路径，
- * 按钮可用性取 decide-review 分支的真实判定，任务非 pending 时只读。
- */
-export function ReviewDecisionPanel({
-  taskRef,
+export function ApprovalPanel({
   detail,
-  candidateOptions,
   onDecided,
-}: {
-  readonly taskRef: ReviewTaskRef;
-  readonly detail: ReviewTaskDetailView;
-  /** 候选集引用来自所属模块；缺身份版本的条目只能定位，不能据此构造决定。 */
-  readonly candidateOptions: readonly { readonly entityId: string; readonly versionId?: string }[];
-  readonly onDecided: (outcome: ReviewDecisionOutcome) => void;
-}) {
-  const [candidateIndex, setCandidateIndex] = useState(0);
-  const options = reviewDecisionOptions(detail.reviewType);
-  const availability = decideAvailability(detail);
+  revisions = [],
+}: BodyProps & { revisions?: readonly KindRef[] }) {
+  const navigate = useNavigate();
+  const path = useProjectPath();
+  const [reason, setReason] = useState("");
+  const [snapshot, setSnapshot] = useState<KindRef | null>(null);
+  const [index, setIndex] = useState(0);
   const scope = useProjectConfirmationScope();
-  const selected = candidateOptions[candidateIndex];
-  const candidateRef =
-    selected !== undefined && selected.versionId !== undefined && selected.versionId.length > 0
-      ? { entityId: selected.entityId, versionId: selected.versionId }
-      : undefined;
-
-  if (options.length === 0) {
-    return (
-      <div className="rv-muted">该复核类型在契约中没有可提交的决定分支，暂不支持在此决定。</div>
-    );
-  }
-
-  const plan = (option: ReviewDecisionOption): CommandConfirmationPlanV1<PreparedCommandV1> => {
-    // 请求在打开确认这一刻定型：命令身份、幂等键与决定联合此后不再重算。
-    if (scope === undefined || scope.kind !== "project") throw clientError("CONTRACT_INVALID");
-    if (option.requiresCandidateRef && candidateRef === undefined)
+  const ref = detail.approvalSubmissionRef;
+  const revision = revisions[index];
+  const withdrawn = detail.status === "withdrawn";
+  if (!withdrawn && detail.status !== "submitted") return null;
+  const actions = (withdrawn ? ["resubmit"] : [...options[ref.approvalPoint], "withdraw"]).filter(
+    (kind) =>
+      (kind !== "approve-revised-candidate" || revision) &&
+      (kind !== "submit-revised-candidate" || ref.targetRef.kind === "recommendation-candidate") &&
+      canSubmitApproval(detail, branchFor(ref, kind)),
+  );
+  if (!actions.length) return <p className="rv-muted">当前仅可查看这项提交。</p>;
+  const plan = (kind: string): CommandConfirmationPlanV1<PreparedCommandV1> => {
+    if (scope?.kind !== "project" || scope.projectId !== detail.projectId)
       throw clientError("CONTRACT_INVALID");
-    const candidateInput = option.requiresCandidateRef ? candidateRef : undefined;
-    const request = prepareReviewTaskDecision({
-      projectId: scope.projectId,
-      reviewTaskRef: taskRef,
-      reviewType: detail.reviewType,
-      option,
-      ...(candidateInput === undefined ? {} : { candidateRef: candidateInput }),
-    });
+    const request = prepareApproval(detail, kind, reason, revision, snapshot);
+    const { commandId, idempotencyKey } = request.envelope;
+    const impact = withdrawn
+      ? "保留已撤回记录，以新理由提交同一份材料"
+      : kind === "withdraw"
+        ? "该提交将退出决定队列"
+        : "决定将写入审计记录，提交后不可撤销";
     return {
-      confirmationId: `confirm-${request.envelope.commandId}`,
-      operationId: REVIEW_DECIDE_BRANCH,
+      confirmationId: "confirm-" + commandId,
+      operationId: request.branch,
       scope,
-      targets: [asContractReference(request.envelope.payload.reviewTaskRef)],
+      targets: [asContractReference({ kind: ref.kind, reference: ref.reference })],
       inputVersions: [
-        {
-          entityId: taskRef.reviewTaskRef.reference.entityId,
-          versionId: taskRef.reviewTaskRef.reference.versionId,
-        },
-        {
-          entityId: detail.targetRef.reference.entityId,
-          versionId: detail.targetRef.reference.versionId,
-        },
-        ...(candidateInput === undefined ? [] : [candidateInput]),
+        ref.reference,
+        ref.targetRef.reference,
+        ...(kind === "submit-revised-candidate" && snapshot ? [snapshot.reference] : []),
+        ...(kind === "approve-revised-candidate" && revision ? [revision.reference] : []),
       ],
-      expectedFacts: ["review-task:v1"],
-      externalEffects: [`${option.label}：决定写入审计日志且不可撤销，等待中的运行据此恢复或改道`],
+      expectedFacts: [
+        withdrawn
+          ? "approval.submitted"
+          : kind === "withdraw"
+            ? "approval.withdrawn"
+            : "approval.decided",
+      ],
+      externalEffects: [impact],
       impact: "standard",
-      summary: {
-        action: option.label,
-        target: REVIEW_TYPE_LABEL[detail.reviewType] ?? "复核任务",
-        impact: "决定写入审计且不可撤销，等待中的运行据此恢复或改道",
-      },
-      commandId: request.envelope.commandId,
-      idempotencyKey: request.envelope.idempotencyKey,
+      summary: { action: decisionLabels[kind]!, target: approvalLabels[ref.approvalPoint], impact },
+      commandId,
+      idempotencyKey,
       request,
     };
   };
-
-  const submit = async (option: ReviewDecisionOption, prepared: PreparedCommandV1) => {
-    try {
-      const submitted = await sendReviewDecision(prepared);
-      onDecided({
-        label: option.label,
-        ok: true,
-        detail: `已登记决定 ${submitted.reviewDecisionRef.reference.entityId}`,
-      });
-      return {
-        kind: "reference" as const,
-        resultRef: asContractReference(submitted.reviewDecisionRef),
-      };
-    } catch (error) {
-      const code = error instanceof Error ? error.message : "TERMINAL_FAILURE";
-      onDecided({ label: option.label, ok: false, detail: `提交失败（${code}）` });
-      throw error;
-    }
-  };
-
   return (
-    <>
-      <ul className="rv-decision-list" data-review-decisions="true">
-        {options.map((option) => {
-          const missingRef = option.requiresCandidateRef && candidateRef === undefined;
-          const effective: DecisionAvailability =
-            missingRef && availability === "allowed" ? "business-unavailable" : availability;
-          const reasonCode = decideReasonCode(detail);
-          // 无权说明所需动作；业务不可用给出服务端原因码；两者不共用同一句说明。
-          const reason =
-            effective === "denied"
-              ? `需要动作：${permissionLabel(REVIEW_DECIDE_PERMISSION)}`
-              : missingRef && availability === "allowed"
-                ? "当前修正候选缺少精确版本，暂不能用于决定"
-                : effective === "business-unavailable"
-                  ? `${detail.status === "pending" ? "服务端判定该决定分支当前不可提交" : `任务已${REVIEW_STATUS_LABEL[detail.status] ?? detail.status}，只读`}${reasonCode === undefined ? "" : `（${reasonCode}）`}`
-                  : undefined;
+    <Card title="处理提交">
+      {actions.includes("approve-revised-candidate") && (
+        <label>
+          修正候选
+          <select value={index} onChange={(event) => setIndex(Number(event.target.value))}>
+            {revisions.map((item, i) => (
+              <option key={i} value={i}>
+                候选 {i + 1} · {item.reference.versionId}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {actions.includes("submit-revised-candidate") && (
+        <ResponseMonitoringPicker label="执行前监测" value={snapshot} onChange={setSnapshot} />
+      )}
+      <label>
+        {withdrawn ? "新的提交理由" : "理由（退回或拒绝时必填）"}
+        <textarea
+          maxLength={4000}
+          value={reason}
+          onChange={(event) => setReason(event.target.value)}
+        />
+      </label>
+      <ul className="rv-decision-list">
+        {actions.map((kind) => {
+          const branch = branchFor(ref, kind);
           return (
-            <li key={option.kind} className="rv-decision-item" data-review-decision={option.kind}>
+            <li key={kind} className="rv-decision-item" data-review-decision={kind}>
               <ConfirmButton
-                label={option.label}
-                availability={availabilityFromBusiness(
-                  effective,
-                  REVIEW_DECIDE_PERMISSION,
-                  effective === "business-unavailable" ? reasonCode : undefined,
-                )}
-                requiredPermission={REVIEW_DECIDE_PERMISSION}
+                label={decisionLabels[kind]!}
                 scope={scope}
-                intentRevision={`${detail.reviewTaskRef.reference.entityId}-${detail.reviewTaskRef.reference.versionId}-${candidateRef?.entityId ?? ""}-${candidateRef?.versionId ?? ""}`}
-                createPlan={() => plan(option)}
-                submit={(frozen) => submit(option, frozen.request)}
+                requiredPermission={permission(branch)}
+                availability={
+                  (isReturn(kind) && !reason.trim()) ||
+                  (withdrawn && (!reason.trim() || reason.trim() === detail.submissionReason))
+                    ? { kind: "unavailable", reason: "context-incomplete" }
+                    : actionAvailability(detail, branch)
+                }
+                intentRevision={JSON.stringify([ref, reason, revision, snapshot])}
+                createPlan={() => plan(kind)}
+                submit={async (frozen) => ({
+                  kind: "reference",
+                  resultRef: await sendApproval(frozen.request),
+                })}
+                onSucceeded={(result) => {
+                  if (
+                    withdrawn &&
+                    result.kind === "reference" &&
+                    result.resultRef.kind === "approval-submission"
+                  ) {
+                    const { entityId, versionId } = result.resultRef.reference;
+                    navigate(
+                      path(
+                        "/review-audit/tasks/" +
+                          encodeURIComponent(entityId) +
+                          "?version=" +
+                          encodeURIComponent(versionId),
+                      ),
+                    );
+                  } else onDecided();
+                }}
               />
-              {reason === undefined ? null : <p className="rv-muted">{reason}</p>}
             </li>
           );
         })}
       </ul>
-      {candidateOptions.length > 0 && (
-        <fieldset className="rv-candidates">
-          <legend>修正候选（取自复核详情返回的候选引用）</legend>
-          {candidateOptions.map((candidate, index) => (
-            <label key={candidate.entityId} className="rv-candidate">
-              <input
-                type="radio"
-                name="revised-candidate"
-                checked={candidateIndex === index}
-                onChange={() => setCandidateIndex(index)}
-              />
-              <span>{`修正候选 ${index + 1}`}</span>
-              <span className="rv-muted">
-                {candidate.versionId === undefined
-                  ? "该候选缺少精确版本，不能据此构造决定"
-                  : "已登记精确版本"}
-              </span>
-            </label>
-          ))}
-        </fieldset>
-      )}
-      {candidateOptions.length > 0 && (
-        <TechnicalDetails
-          items={candidateOptions.flatMap((candidate, index) => [
-            { label: `修正候选 ${index + 1}`, value: candidate.entityId },
-            ...(candidate.versionId === undefined
-              ? []
-              : [
-                  {
-                    label: `修正候选 ${index + 1} 版本`,
-                    value: candidate.versionId,
-                  },
-                ]),
-          ])}
-        />
-      )}
-    </>
-  );
-}
-
-/** 复核任务详情的只读区块：身份、目标、动作可用性与已登记决定，全部来自复核详情读。 */
-export function ReviewTaskFactsCard({ detail }: { readonly detail: ReviewTaskDetailView }) {
-  const projectPath = useProjectPath();
-  const waitingRunRef = detail.reviewTaskRef.waitingRunRef;
-  const scoringReview = detail.reviewType === "assessment-scoring";
-  const waitingRunLabel = scoringReview ? "等待中的评估任务" : "等待中的识别任务";
-  return (
-    <Card
-      title="复核任务"
-      extra={
-        <StatusTag tone={REVIEW_STATUS_TONE[detail.status] ?? "neutral"}>
-          {REVIEW_STATUS_LABEL[detail.status] ?? detail.status}
-        </StatusTag>
-      }
-    >
-      <dl className="rv-field-grid" data-review-facts="true">
-        <div className="rv-field">
-          <dt>复核类型</dt>
-          <dd>{REVIEW_TYPE_LABEL[detail.reviewType] ?? detail.reviewType}</dd>
-        </div>
-        {waitingRunRef !== undefined && (
-          <div className="rv-field">
-            <dt>{waitingRunLabel}</dt>
-            <dd>
-              <Link
-                to={projectPath(
-                  `/${scoringReview ? "assessment" : "identification"}/runs/${encodeURIComponent(
-                    waitingRunRef.reference.entityId,
-                  )}?version=${encodeURIComponent(waitingRunRef.reference.versionId)}`,
-                )}
-              >
-                {`查看${waitingRunLabel}`}
-              </Link>
-            </dd>
-          </div>
-        )}
-        <div className="rv-field">
-          <dt>请求人</dt>
-          <dd>{detail.requestedBy}</dd>
-        </div>
-        <div className="rv-field">
-          <dt>请求时间</dt>
-          <dd className="mono">{detail.requestedAt}</dd>
-        </div>
-        <div className="rv-field">
-          <dt>决定时间</dt>
-          <dd className={detail.decidedAt === undefined ? "rv-muted" : "mono"}>
-            {detail.decidedAt ?? "尚未决定"}
-          </dd>
-        </div>
-        <div className="rv-field">
-          <dt>取代时间</dt>
-          <dd className={detail.supersededAt === undefined ? "rv-muted" : "mono"}>
-            {detail.supersededAt ?? "未被取代"}
-          </dd>
-        </div>
-      </dl>
-      <TechnicalDetails
-        items={[
-          {
-            label: "复核任务",
-            value: `${detail.reviewTaskRef.reference.entityId}@${detail.reviewTaskRef.reference.versionId}`,
-          },
-          {
-            label: "复核对象",
-            value: `${detail.targetRef.reference.entityId}@${detail.targetRef.reference.versionId}`,
-          },
-          { label: "对象类型", value: detail.targetRef.kind },
-          ...(waitingRunRef === undefined
-            ? []
-            : [
-                {
-                  label: waitingRunLabel,
-                  value: `${waitingRunRef.reference.entityId}@${waitingRunRef.reference.versionId}`,
-                },
-              ]),
-        ]}
-      />
     </Card>
   );
 }
 
-/** 已登记决定：原样呈现已登记决定形态，不改写为通用结论。 */
-export function ReviewDecisionRecordCard({ detail }: { readonly detail: ReviewTaskDetailView }) {
-  return (
-    <Card title="已登记决定">
-      <div data-review-decision-records="true">
-        {detail.decision === undefined ? (
-          <div className="rv-muted">该复核任务尚无决定记录。</div>
-        ) : (
-          <>
-            <dl className="rv-field-grid">
-              <div className="rv-field">
-                <dt>决定结果</dt>
-                <dd>
-                  {reviewDecisionOptions(detail.reviewType).find(
-                    (option) => option.kind === String(detail.decision?.decision.kind),
-                  )?.label ?? "已登记决定"}
-                </dd>
-              </div>
-              <div className="rv-field">
-                <dt>决定人</dt>
-                <dd>{detail.decision.actorRef}</dd>
-              </div>
-              <div className="rv-field">
-                <dt>决定时间</dt>
-                <dd>{detail.decision.decidedAt}</dd>
-              </div>
-              {detail.decision.decision.revisedCandidateRef !== undefined && (
-                <div className="rv-field">
-                  <dt>所选候选</dt>
-                  <dd>已选择精确版本的修正候选</dd>
-                </div>
-              )}
-            </dl>
-            <TechnicalDetails
-              items={[
-                {
-                  label: "决定引用",
-                  value: detail.decision.reviewDecisionRef.reference.entityId,
-                },
-                { label: "决定形态", value: String(detail.decision.decision.kind) },
-                { label: "复核类型", value: String(detail.decision.decision.reviewType) },
-                { label: "原因码", value: detail.decision.reasonCode },
-                ...(detail.decision.decision.revisedCandidateRef === undefined
-                  ? []
-                  : [
-                      {
-                        label: "所选候选",
-                        value: JSON.stringify(detail.decision.decision.revisedCandidateRef),
-                      },
-                    ]),
-              ]}
-            />
-          </>
-        )}
-      </div>
-    </Card>
-  );
-}
-
-/**
- * 识别候选／证据：只读呈现上游已生成的精确候选引用。
- * 六种分支由统一决定面板按 `identification-group` 给出；页面不生成、不编辑候选。
- */
 export function IdentificationCandidateSection({
   detail,
 }: {
@@ -768,11 +503,7 @@ export function CalibrationValidationList({
  * 按精确目标引用读取校准建议的逐项校验（原 `calibration-read`）。
  * 失败只在本区显示，整体三类决定仍然可用。
  */
-export function CalibrationValidationPanel({
-  targetRef,
-}: {
-  readonly targetRef: ReviewTaskDetailView["targetRef"];
-}) {
+export function CalibrationValidationPanel({ targetRef }: { readonly targetRef: KindRef }) {
   const { state } = usePageQuery<CalibrationView>(
     (projectId, signal) => readCalibrationSuggestion(projectId, targetRef, signal),
     [targetRef.kind, targetRef.reference.entityId, targetRef.reference.versionId],
@@ -800,396 +531,180 @@ export function CalibrationValidationPanel({
   );
 }
 
-export function ReviewTaskBody(props: Parameters<typeof ReviewTaskBodyContent>[0]) {
-  if (props.detail.reviewType === "rule-facts") return <RuleFactReviewTaskBody {...props} />;
-  if (props.detail.reviewType === "assessment-scoring") {
-    return <AssessmentScoringReviewTaskBody {...props} />;
-  }
-  return props.detail.reviewType === "identification-group" &&
-    props.detail.status === "pending" &&
-    props.detail.revisedCandidateRefs.length === 0 ? (
-    <IdentificationReviewTaskBody {...props} />
-  ) : (
-    <ReviewTaskBodyContent {...props} />
-  );
-}
-
-function RuleFactReviewTaskBody(props: Parameters<typeof ReviewTaskBodyContent>[0]) {
-  const [revised, setRevised] = useState<{ candidate: KindRef; revision: KindRef }>();
-  const [params] = useSearchParams();
-  const selected =
-    revised &&
-    revised.revision.reference.entityId === params.get("factRevision") &&
-    revised.revision.reference.versionId === params.get("factRevisionVersion");
-  const detail = { ...props.detail, revisedCandidateRefs: selected ? [revised.candidate] : [] };
-  return (
-    <>
-      <RuleFactsReview
-        target={{
-          kind: "review",
-          reviewTaskRef: ReviewTaskRefV1Schema.parse(props.detail.reviewTaskRef),
-        }}
-        availability={decideAvailability(props.detail, [REVIEW_DECIDE_BRANCH])}
-        reasonCode={decideReasonCode(props.detail)}
-        onRevised={(candidate, revision) =>
-          setRevised(candidate && revision ? { candidate, revision } : undefined)
-        }
-      />
-      <ReviewTaskBodyContent {...props} detail={detail} />
-    </>
-  );
-}
-
-/**
- * 评分复核正文：读出冻结的评分上下文与候选供逐项改判，保存后得到新的修订候选，
- * 再由统一决定面板提交 approve-revised-candidate。原候选保持不变。
- */
-function AssessmentScoringReviewTaskBody(props: Parameters<typeof ReviewTaskBodyContent>[0]) {
-  const [revised, setRevised] = useState<KindRef | undefined>(undefined);
-  const contextRef = props.detail.evidenceSnapshotRef;
-  const candidateRef = props.detail.targetRef;
-  const detail =
-    revised === undefined
-      ? props.detail
-      : { ...props.detail, revisedCandidateRefs: [revised, ...props.detail.revisedCandidateRefs] };
-  return (
-    <>
-      {contextRef !== undefined &&
-      contextRef.kind === "content-artifact" &&
-      candidateRef.kind === "content-artifact" ? (
-        <AssessmentScoringReview
-          contextRef={{
-            entityId: contextRef.reference.entityId,
-            versionId: contextRef.reference.versionId,
-          }}
-          candidateRef={{
-            entityId: candidateRef.reference.entityId,
-            versionId: candidateRef.reference.versionId,
-          }}
-          availability={availabilityFromBusiness(
-            decideAvailability(props.detail, [
-              ASSESSMENT_SCORING_REVISION_BRANCH,
-              REVIEW_DECIDE_BRANCH,
-            ]),
-            REVIEW_DECIDE_PERMISSION,
-          )}
-          onRevised={(candidate) => setRevised({ kind: "content-artifact", reference: candidate })}
-        />
-      ) : (
-        <Card title="评分候选与依据">
-          <p className="rv-muted">该复核任务未登记可定位的评分上下文，无法读取评分候选。</p>
-        </Card>
-      )}
-      <ReviewTaskBodyContent {...props} detail={detail} />
-    </>
-  );
-}
-
-function IdentificationReviewTaskBody(props: Parameters<typeof ReviewTaskBodyContent>[0]) {
-  const task = props.taskRef;
+function IdentificationBody({ detail, onDecided }: BodyProps) {
+  const { approvalSubmissionRef: ref, waitingRunRef: run } = detail;
   const { state, retry } = usePageQuery(
     async (projectId, signal) => {
-      if (task.waitingRunRef === undefined || task.reviewType !== "identification-group")
-        throw clientError("CONTRACT_INVALID");
-      const reviewGroupRef =
-        task.targetRef.kind === "identification-group"
-          ? { kind: "identification-group" as const, reference: task.targetRef.reference }
-          : undefined;
-      const run = await readIdentificationRun(
+      if (!run) throw clientError("CONTRACT_INVALID");
+      const result = await readIdentificationRun(
         projectId,
         {
-          runId: task.waitingRunRef.reference.entityId,
-          ...(reviewGroupRef === undefined ? {} : { reviewGroupRef }),
+          runId: run.reference.entityId,
+          ...(ref.targetRef.kind === "identification-group"
+            ? { reviewGroupRef: ref.targetRef }
+            : {}),
         },
         signal,
       );
+      const waiting = approvalWaitingRefV1(ref);
       if (
-        !run.reviewTaskRefs.some(
+        !result.approvalSubmissionRefs.some(
           (item) =>
-            item.reviewTaskRef.reference.entityId === task.reviewTaskRef.reference.entityId &&
-            item.reviewTaskRef.reference.versionId === task.reviewTaskRef.reference.versionId,
+            item.reference.entityId === waiting.reference.entityId &&
+            item.reference.versionId === waiting.reference.versionId,
         )
       )
         throw clientError("STALE_VERSION");
-      return {
-        revisedCandidateRefs: run.revisedCandidateRefs ?? [],
-        reviewCandidates: run.reviewCandidates,
-      };
+      return result;
     },
-    [
-      task.waitingRunRef?.reference.entityId,
-      task.reviewTaskRef.reference.entityId,
-      task.reviewTaskRef.reference.versionId,
-      task.targetRef.kind,
-      task.targetRef.reference.entityId,
-      task.targetRef.reference.versionId,
-    ],
+    [run?.reference.entityId, ref.reference.entityId, ref.reference.versionId],
   );
-  const detail: IdentificationReviewDetailView = {
-    ...props.detail,
-    ...(state.kind === "ready"
-      ? {
-          revisedCandidateRefs: state.value.revisedCandidateRefs,
-          reviewCandidates: state.value.reviewCandidates,
-        }
-      : {}),
-    reviewCandidateReadState: state.kind,
-  };
+  const data = state.kind === "ready" ? state.value : undefined;
+  const revisions = data?.revisedCandidateRefs ?? [];
   return (
     <>
-      {state.kind === "ready" ? null : (
-        <Card title="修正候选">
-          <section data-review-candidate-read={state.kind}>
-            <p className="rv-muted">
-              {state.kind === "loading"
-                ? "修正候选读取中…"
-                : state.kind === "idle"
-                  ? "请先选择工程。"
-                  : "修正候选当前不可用，原复核任务仍可查看。"}
-            </p>
-            {state.kind === "loading" || state.kind === "idle" ? null : (
-              <button type="button" onClick={retry}>
-                重试
-              </button>
-            )}
-          </section>
-        </Card>
+      <IdentificationCandidateSection
+        detail={{
+          revisedCandidateRefs: revisions,
+          reviewCandidates: data?.reviewCandidates,
+          reviewCandidateReadState: state.kind,
+        }}
+      />
+      {(state.kind === "error" || state.kind === "forbidden") && (
+        <button type="button" onClick={retry}>
+          重试读取识别依据
+        </button>
       )}
-      <ReviewTaskBodyContent {...props} detail={detail} />
+      <ApprovalPanel detail={detail} revisions={revisions} onDecided={onDecided} />
     </>
   );
 }
 
-/**
- * 统一复核正文：同一页面承载各复核类型。
- * 识别补上候选／证据与六分支，校准补上逐项只读校验，其余类型只按自身决定集合呈现。
- */
-function KnowledgeRevisionPreview({ targetRef }: { readonly targetRef: KindRef }) {
-  const { state, retry } = usePageQuery(
-    (projectId, signal) => readKnowledgeRevision(projectId, targetRef, signal),
-    [targetRef.reference.entityId, targetRef.reference.versionId],
-  );
+export function ApprovalBody({ detail, onDecided }: BodyProps) {
+  const { approvalSubmissionRef: ref, decision } = detail;
   return (
-    <PageStateView state={state} title="草案正文" onRetry={retry}>
-      {({ body, revisionRef, evidenceReferences }) => (
-        <Card
-          title={`${definitionTypeLabel(body.definitionType)} · 版本 ${revisionRef.reference.versionId}`}
-        >
-          {body.definitionType === "process-model" ? (
-            <ProcessModelContent
-              nodes={body.nodes}
-              dependencyEdges={body.dependencyEdges}
-              subjectRef={revisionRef}
-              explicit={false}
-              nodeId={null}
-            />
-          ) : body.definitionType === "risk-mechanism" ? (
-            <MechanismItems
-              mechanisms={body.mechanisms}
-              processModelRef={body.processModelReleaseRef}
-            />
-          ) : body.definitionType === "structured-scoring-rule" ||
-            body.definitionType === "applicable-rule-set" ? (
-            <RuleBody body={body} />
-          ) : body.definitionType === "standard-library" ? (
-            <ul>
-              {body.entries.map((entry) => (
-                <li key={entry.entryId}>
-                  {entry.standardIdentity} {entry.clauseRefs.join("、")} {entry.retrievalText}
-                </li>
-              ))}
-            </ul>
-          ) : body.definitionType === "case-library" ? (
-            <ul>
-              {body.entries.map((entry) => (
-                <li key={entry.entryId}>
-                  {entry.events.join("、")} · {entry.outcomes.join("、")}
-                </li>
-              ))}
-            </ul>
-          ) : body.definitionType === "risk-matrix" ? (
-            <MatrixGrid matrix={body.matrix} />
-          ) : body.definitionType === "measure-library" ? (
-            <MeasureDetail measures={body.measures} />
-          ) : (
-            <ConfigurationBody body={body} />
-          )}
-          {evidenceReferences.map((ref, index) => (
-            <EvidenceLink
-              key={index}
-              segmentId={ref.sourceSegmentId}
-              sourceVersionRef={ref.sourceVersionRef}
-            />
-          ))}
-        </Card>
-      )}
-    </PageStateView>
-  );
-}
-
-function ReviewTaskBodyContent({
-  taskRef,
-  detail,
-  projectId,
-  onDecided,
-}: {
-  readonly taskRef: ReviewTaskRef;
-  readonly detail: ReviewTaskDetailView;
-  readonly projectId: string | null;
-  readonly onDecided: (outcome: ReviewDecisionOutcome) => void;
-}) {
-  return (
-    <div className="rv-stack" data-review-body="v1" data-review-type={detail.reviewType}>
-      {detail.reviewType === "knowledge-revision" &&
-        detail.targetRef.kind === "knowledge-revision" && (
-          <KnowledgeRevisionPreview targetRef={detail.targetRef} />
+    <div
+      className="rv-stack"
+      data-review-type={APPROVAL_POINT_REVIEW_TYPE_V1[ref.approvalPoint]}
+      data-review-status={detail.status}
+    >
+      <Card title={approvalLabels[ref.approvalPoint]}>
+        <p>
+          {statusLabels[detail.status]} · {detail.submittedByActorId} · {detail.submittedAt}
+        </p>
+        <p>
+          对象 {ref.targetRef.reference.entityId} · {ref.targetRef.reference.versionId}
+        </p>
+        {detail.submissionReason && <p>提交理由 · {detail.submissionReason}</p>}
+        {decision && (
+          <p>
+            {decisionLabels[decision.decision.kind] ?? decision.decision.kind} ·{" "}
+            {decision.decidedByActorId} · {decision.decidedAt} {decision.reason}
+          </p>
         )}
-      <ReviewTaskFactsCard detail={detail} />
-
-      {detail.reviewType === "identification-group" ? (
-        <IdentificationCandidateSection detail={detail} />
-      ) : null}
-
-      {detail.reviewType === "calibration-suggestion" ? (
-        <CalibrationValidationPanel targetRef={detail.targetRef} />
-      ) : null}
-
-      <Card title="提交决定">
-        {projectId === null ? (
-          <div className="rv-muted">尚未选择工程，无法提交决定。</div>
-        ) : (
-          <ReviewDecisionPanel
-            taskRef={taskRef}
-            detail={detail}
-            candidateOptions={detail.revisedCandidateRefs.map((candidateRef) => ({
-              entityId: candidateRef.reference.entityId,
-              versionId: candidateRef.reference.versionId,
-            }))}
-            onDecided={onDecided}
-          />
-        )}
+        <TechnicalDetails
+          items={[
+            { label: "审批提交", value: ref.reference.entityId + " · " + ref.reference.versionId },
+            ...(detail.waitingRunRef
+              ? [{ label: "等待运行", value: detail.waitingRunRef.reference.entityId }]
+              : []),
+            ...(decision
+              ? [{ label: "审批决定", value: decision.approvalDecisionRef.reference.entityId }]
+              : []),
+          ]}
+        />
       </Card>
-
-      <ReviewDecisionRecordCard detail={detail} />
+      {ref.approvalPoint === "calibration-approval" && (
+        <CalibrationValidationPanel targetRef={ref.targetRef} />
+      )}
+      {ref.approvalPoint === "scoring-acceptance" && (
+        <AssessmentScoringReview
+          detail={detail}
+          availability={actionAvailability(detail, "risk-assessment.revise-scoring")}
+          onRevised={onDecided}
+        />
+      )}
+      {ref.approvalPoint === "identification-acceptance" ? (
+        <IdentificationBody detail={detail} onDecided={onDecided} />
+      ) : (
+        <ApprovalPanel detail={detail} onDecided={onDecided} />
+      )}
     </div>
   );
 }
 
-/**
- * 深链按精确身份窄读；决定所需完整任务引用只取所属详情返回值。
- */
-export const useLocatedReviewTask = (
-  taskId: string | undefined,
-  versionId: string | null,
-): {
-  readonly state: PageState<DetailQueryResult> | { readonly kind: "idle" };
-  readonly retry: () => void;
-} =>
-  usePageQuery<DetailQueryResult>(
+export default function ReviewDetailPage() {
+  const { taskId } = useParams();
+  const [search] = useSearchParams();
+  const versionId = search.get("version");
+  const projectPath = useProjectPath();
+  const { state, retry } = usePageQuery(
     async (projectId, signal) => {
-      if (taskId === undefined || versionId === null) return { kind: "missing-identity" };
-      const detail = await readReviewTaskDetail(
-        projectId,
-        { kind: "review-task", reference: { entityId: taskId, versionId } },
-        signal,
-      );
-      return {
-        kind: "detail",
-        taskRef: {
-          reviewTaskRef: { kind: "review-task", reference: detail.reviewTaskRef.reference },
-          reviewType: detail.reviewTaskRef.reviewType,
-          targetRef: detail.reviewTaskRef.targetRef,
-          ...(detail.reviewTaskRef.waitingRunRef === undefined
-            ? {}
-            : { waitingRunRef: detail.reviewTaskRef.waitingRunRef }),
-        },
-        detail,
-      };
+      if (!taskId || !versionId) throw clientError("CONTRACT_INVALID");
+      return readApprovalDetail(projectId, { entityId: taskId, versionId }, signal);
     },
     [taskId, versionId],
   );
-
-export default function ReviewDetailPage() {
-  const { selector } = useEngineering();
-  const projectPath = useProjectPath();
-  const { taskId } = useParams();
-  const [searchParams] = useSearchParams();
-  const versionId = searchParams.get("version");
-  const [outcomes, setOutcomes] = useState<readonly ReviewDecisionOutcome[]>([]);
-
-  const { state, retry } = useLocatedReviewTask(taskId, versionId);
-  // 复核类型与状态由任务自身决定，不由页签决定；未读出前两个属性一律缺席。
-  const locatedOnPage = state.kind === "ready" ? state.value.detail : undefined;
-
   return (
-    <>
-      <div
-        className="page"
-        data-review-detail="true"
-        data-review-type={locatedOnPage?.reviewType}
-        data-review-status={locatedOnPage?.status}
+    <div className="page" data-review-detail="true">
+      <header className="page-header">
+        <h1 className="page-title">审批详情</h1>
+        <Link to={projectPath("/overview?tab=todo")}>返回决定队列</Link>
+      </header>
+      <PageStateView
+        state={state}
+        title="审批详情"
+        emptyMessage="未找到提交"
+        forbiddenHint="无法读取这项提交"
+        onRetry={retry}
       >
-        <header className="page-header">
-          <div>
-            <h1 className="page-title">复核详情</h1>
-            <p className="page-subtitle">核对复核任务、决定依据与后续引用</p>
-          </div>
-        </header>
-
-        {outcomes.length > 0 && (
-          <Card title="决定提交结果" style={{ marginBottom: 16 }}>
-            <ul className="rv-outcomes">
-              {outcomes.map((outcome, index) => (
-                <li key={index} className={outcome.ok ? "rv-ok" : "rv-fail"}>
-                  {outcome.label}：{outcome.detail}
-                </li>
-              ))}
-            </ul>
-          </Card>
-        )}
-
-        <PageStateView
-          state={state}
-          title="复核详情"
-          emptyMessage="未找到该复核任务"
-          forbiddenHint="复核任务不存在，或当前角色不具备复核详情读取权限"
-          onRetry={retry}
-        >
-          {(result) => {
-            if (result.kind === "missing-identity") {
-              return (
-                <Card title="复核详情">
-                  <div className="rv-muted">无法定位这条复核任务，请返回复核队列重新选择。</div>
-                  <Link className="rv-back" to={projectPath("/review")}>
-                    返回复核队列
-                  </Link>
-                </Card>
-              );
-            }
-            if (result.taskRef === undefined || result.detail === undefined) {
-              return (
-                <Card title="复核详情">
-                  <div className="rv-muted">复核任务不可用，请返回复核队列选择任务。</div>
-                  <Link className="rv-back" to={projectPath("/review")}>
-                    返回复核队列
-                  </Link>
-                </Card>
-              );
-            }
-            return (
-              <ReviewTaskBody
-                taskRef={result.taskRef}
-                detail={result.detail}
-                projectId={selector.projectId}
-                onDecided={(outcome) => {
-                  setOutcomes((prev) => [outcome, ...prev]);
-                  retry();
-                }}
+        {(detail) =>
+          detail.kind === "historical-review" ? (
+            <Card title="历史复核记录">
+              <p>
+                {detail.requestedBy} · {detail.requestedAt} ·{" "}
+                {detail.status === "decided"
+                  ? "已决定"
+                  : detail.status === "superseded"
+                    ? "已被取代"
+                    : "未决定"}
+              </p>
+              <p>
+                {detail.reviewTaskRef.targetRef.reference.entityId} ·{" "}
+                {detail.reviewTaskRef.targetRef.reference.versionId}
+              </p>
+              {detail.decision && (
+                <p>
+                  {decisionLabels[detail.decision.decision.kind] ?? detail.decision.decision.kind} ·{" "}
+                  {detail.decision.actorRef} · {detail.decision.decidedAt} ·{" "}
+                  {detail.decision.reasonCode}
+                </p>
+              )}
+              <TechnicalDetails
+                items={[
+                  {
+                    label: "复核策略",
+                    value:
+                      detail.reviewPolicyRef.entityId + " · " + detail.reviewPolicyRef.versionId,
+                  },
+                  { label: "证据快照", value: JSON.stringify(detail.evidenceSnapshotRef) },
+                  { label: "校验快照", value: JSON.stringify(detail.validationSnapshotRef) },
+                ]}
               />
-            );
-          }}
-        </PageStateView>
-      </div>
-    </>
+            </Card>
+          ) : (
+            <ApprovalBody
+              key={JSON.stringify([
+                detail.projectId,
+                detail.approvalSubmissionRef.reference,
+                detail.status,
+              ])}
+              detail={detail}
+              onDecided={retry}
+            />
+          )
+        }
+      </PageStateView>
+    </div>
   );
 }

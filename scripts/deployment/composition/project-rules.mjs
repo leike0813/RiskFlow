@@ -144,7 +144,6 @@ export const createDeploymentRuleFactExtractionV1 = ({
   foundation,
   policies,
   registry,
-  review,
   sources,
   now = () => new Date().toISOString(),
 }) => {
@@ -160,19 +159,8 @@ export const createDeploymentRuleFactExtractionV1 = ({
   const composition = createRuleFactExtractionCompositionV1({
     policy,
     artifacts: foundation.artifactStore,
-    reviews: review,
     sources,
     now,
-    authorizeReview: (task, branch, requestId) =>
-      foundation.authorizationScope.authorizeDownstream({
-        projectId: task.envelope.projectId,
-        actorId: task.envelope.actorId,
-        invocationId: requestId,
-        branch,
-        requestedAt: now(),
-        requestedSpatialScopeRefs: task.envelope.frozenAuthorization.spatialScopeRefs,
-        requestedSourceVersionRefs: [],
-      }),
   });
   registry.register(composition.definition);
   return { ready: true, policy, ...composition, sources };
@@ -1297,7 +1285,6 @@ export const createDeploymentProjectRulesV1 = ({
   policies,
   registry,
   tasks,
-  review,
   workflowAdapter,
   scoring,
   materials: suppliedMaterials,
@@ -1327,8 +1314,6 @@ export const createDeploymentProjectRulesV1 = ({
     db,
     transactionUnit,
     access,
-    reviewAudit: review,
-    projectRuleReview: review,
     scoringRulesPolicy: scoring.policy,
     now,
   });
@@ -1517,7 +1502,7 @@ export const createDeploymentProjectRulesV1 = ({
         projectId,
         actorId,
         issuedAt: command.issuedAt,
-        authorization: await current(applicabilityRequest, "engineering-data.context-read", [
+        authorization: await current(applicabilityRequest, "engineering-data.source-catalog", [
           spatialScopeRef,
         ]),
         projectRevisionRef: project.projectRevisionRef,
@@ -1987,7 +1972,7 @@ export const createDeploymentProjectRulesV1 = ({
                         requestId: historyRequest,
                         authorization: await current(
                           historyRequest,
-                          "engineering-data.context-read",
+                          "engineering-data.source-catalog",
                           scopes,
                         ),
                         projectRevisionRef: preparation.manifest.projectRevisionRef,

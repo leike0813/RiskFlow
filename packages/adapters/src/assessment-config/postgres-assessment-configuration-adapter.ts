@@ -47,7 +47,7 @@ import { DomainEventV1Schema, type DomainEventV1 } from "@riskflow/contracts/eve
 import {
   ContractReferenceV1Schema,
   ContentArtifactRefV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   ModuleErrorV1Schema,
   type AuthorizationContextV2,
   type ContractReferenceV1,
@@ -217,7 +217,7 @@ const moduleError = (
         code: value.code,
         category: "authorization",
         retryable: false,
-        requiredActions: [...MODULE_BRANCH_ACTION_V1[value.branch]],
+        requiredActions: [...requiredActionsForBranchV1(value.branch)],
         authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
       });
     case "ENTITY_NOT_FOUND":

@@ -15,6 +15,7 @@ import {
   type ContentArtifactRefV1,
   type KnowledgeReleaseRefV1,
   type KnowledgeRevisionRefV1,
+  type RuleConflictRefV1,
   type ModuleErrorV1,
   type ProjectRevisionRefV1,
   type WaitingRefV1,
@@ -116,6 +117,7 @@ export interface PublishOrRollbackScoringRuleV1 {
   /** C16 revision 行上精确的比较基线；C19 用它核对检测快照的基线。 */
   readonly baseReleaseRef?: KnowledgeReleaseRefV1;
   readonly baseRevisionRef?: KnowledgeRevisionRefV1;
+  readonly confirmedConflictRefs?: readonly RuleConflictRefV1[];
 }
 
 export interface ScoringRuleReleaseAppendV1 {

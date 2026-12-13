@@ -1,13 +1,12 @@
+import type { ApprovalDecisionWritePortV1 } from "../../review-audit/approval.js";
 import type {
   AuthorizationContextV2,
   EvidenceSnapshotRefV1,
   IdentificationGroupRefV1,
-  ReviewAuditPortV1,
-  ReviewTaskRefV1,
+  ApprovalSubmissionRefV1,
   ValidationSnapshotRefV1,
   WorkflowRunRefV1,
 } from "@riskflow/contracts/ports";
-import type { VersionReference } from "@riskflow/contracts/common";
 
 import type { IdentificationReviewRevisionPortV1 } from "../candidate-finalization/ports.js";
 
@@ -16,12 +15,11 @@ import type { IdentificationReviewRevisionPortV1 } from "../candidate-finalizati
  * 等待运行；不返回决定正文、证据正文或数据库行，因此调用方无法据此读取目标内容。
  */
 export interface IdentificationPendingReviewTaskV1 {
-  readonly reviewTaskRef: ReviewTaskRefV1;
+  readonly approvalSubmissionRef: ApprovalSubmissionRefV1;
   /** 任务目标的精确分组引用；窄读已证明目标确实是 `identification-group`。 */
   readonly groupRef: IdentificationGroupRefV1;
   readonly validationSnapshotRef: ValidationSnapshotRefV1;
   readonly evidenceSnapshotRef: EvidenceSnapshotRefV1;
-  readonly reviewPolicyRef: VersionReference;
   readonly waitingRunRef: WorkflowRunRefV1;
 }
 
@@ -40,7 +38,7 @@ export type IdentificationPendingReviewReadV1 =
 export interface IdentificationPendingReviewReaderV1 {
   readPendingIdentificationReview(input: {
     readonly projectId: string;
-    readonly reviewTaskRef: ReviewTaskRefV1;
+    readonly approvalSubmissionRef: ApprovalSubmissionRefV1;
     readonly authorization: AuthorizationContextV2;
     readonly idempotencyKey: string;
     readonly invocationId: string;
@@ -55,6 +53,6 @@ export interface IdentificationHumanReviewServiceOptionsV1 {
   /** C22 候选修订与确定性重校验接缝。 */
   readonly reviewRevision: IdentificationReviewRevisionPortV1;
   /** C07 正式人工决定公共分支：C23 不直接调用 workflow resume，也不写决定表。 */
-  readonly review: Pick<ReviewAuditPortV1, "decideReview">;
+  readonly approval: ApprovalDecisionWritePortV1;
   readonly now?: () => Date;
 }

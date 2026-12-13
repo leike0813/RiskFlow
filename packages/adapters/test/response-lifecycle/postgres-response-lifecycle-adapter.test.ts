@@ -333,7 +333,7 @@ describe("C28 处置执行、预测、反馈与偏差 PostgreSQL 链", () => {
     expect(await state.countRows("response_adoption_decisions")).toBe(1);
   });
 
-  pgIt("拒绝建议只保存决定，不形成预测或执行", async () => {
+  pgIt("拒绝决定不进入 C28，也不形成预测或执行", async () => {
     const state = fixture!;
     const prepared = await state.prepareRecommendation({ prefix: "c28-decline" });
     const scope = await state.recommendationScope(prepared.recommendationRef);
@@ -349,7 +349,7 @@ describe("C28 处置执行、预测、反馈与偏差 PostgreSQL 链", () => {
         binding,
       }),
     );
-    expect(result.kind).toBe("succeeded");
+    expect(result.kind).toBe("failed");
     const rows = await state.recommendation.c26.c25.postgres.postgres.adminPool.query<{
       decision: string;
     }>(
@@ -357,7 +357,7 @@ describe("C28 处置执行、预测、反馈与偏差 PostgreSQL 链", () => {
          WHERE project_id = $1 AND recommendation_id = $2`,
       [state.projectId, prepared.recommendationRef.reference.entityId],
     );
-    expect(rows.rows).toEqual([{ decision: "declined" }]);
+    expect(rows.rows).toEqual([]);
     expect(await state.countRows("response_forecast_outcomes")).toBe(0);
   });
 

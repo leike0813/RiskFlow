@@ -1,20 +1,21 @@
 import { expect, it } from "vitest";
 import {
   ContentArtifactRefV1Schema,
-  DiagnosticArtifactRefV1Schema,
-  ReviewDecisionCommandV1Schema,
   ResumeAgentTaskResultV1Schema,
-  type ContentArtifactRefV1,
+  requiredActionsForBranchV1,
 } from "@riskflow/contracts/ports";
 import {
   AgentHarnessPolicyV1Schema,
   AgentTaskDefinitionRegistry,
 } from "@riskflow/core/agent-runtime";
-import { RuleRuntimeFactSetV1Schema } from "@riskflow/contracts/project-rules";
+import {
+  RuleRuntimeFactSetV1Schema,
+  type RuleRuntimeFactOperationV1,
+} from "@riskflow/contracts/project-rules";
 import type { ModelGatewayPortV1 } from "@riskflow/core/model";
 import type { LocalIdentityAccessV1 } from "@riskflow/core/access";
 import { PostgresAgentTaskAdapter } from "@riskflow/adapters/agent-runtime";
-import { PostgresReviewAuditAdapter } from "@riskflow/adapters/review-audit";
+import { createRuleFactReviewAdapterV1 } from "@riskflow/adapters/project-rules";
 import { createPostgresTransactionUnit } from "@riskflow/adapters/postgres";
 import { createPostgresArtifactReferenceGuard } from "@riskflow/adapters/artifacts";
 import { AgentRuntimeRunner } from "../../src/agent-runtime/index.js";
@@ -28,7 +29,7 @@ import {
 } from "../../../../packages/core/test/project-rules-runtime-facts.fixture.js";
 
 it.each(["approve-candidate", "return-for-revision", "partial-input"] as const)(
-  "真实C08/C04/C07执行事实提取及同任务恢复（合成输入/授权/LLM）：%s",
+  "真实C08/C04事实提取与带理由确认续办（合成输入/授权/LLM）：%s",
   async (decisionKind) => {
     const storage = await startArtifactFixture();
     try {
@@ -48,7 +49,16 @@ it.each(["approve-candidate", "return-for-revision", "partial-input"] as const)(
           ruleRef: ref("second-rule"),
         });
       const seed = taskFixture("fact-worker");
-      const authorization = seed.envelope.authorization;
+      const taskAuthorization = seed.envelope.authorization;
+      const authorization = {
+        ...taskAuthorization,
+        grantedActions: [
+          ...new Set([
+            ...taskAuthorization.grantedActions,
+            ...requiredActionsForBranchV1("risk-identification.supplement"),
+          ]),
+        ],
+      };
       const put = async (
         id: string,
         purposeCode: string,
@@ -107,8 +117,6 @@ it.each(["approve-candidate", "return-for-revision", "partial-input"] as const)(
         sourceNumbers: [3],
         explanation: "尚未找到第二项数值",
       };
-      let partialResultRef: ContentArtifactRefV1 | undefined;
-      let denyReviewRead = false;
       const access = {
         verify: async () => ({
           context: authorization,
@@ -118,18 +126,11 @@ it.each(["approve-candidate", "return-for-revision", "partial-input"] as const)(
         authorizeBusinessAction: async () => ({
           context: authorization,
           contextRef: authorization.authorizationContextRef,
-          redacted: denyReviewRead,
+          redacted: false,
         }),
       } as unknown as LocalIdentityAccessV1;
-      const reviews = new PostgresReviewAuditAdapter({
-        db: storage.runtime.db,
-        transactionUnit,
-        access,
-        now: () => new Date(currentTime),
-      });
       const composition = createRuleFactExtractionCompositionV1({
         artifacts: storage.store,
-        reviews,
         sources: async (_task, manifest) => {
           expect(manifest.inputSnapshotRef).toEqual(data.manifest.inputSnapshotRef);
           return {
@@ -166,7 +167,23 @@ it.each(["approve-candidate", "return-for-revision", "partial-input"] as const)(
         registry,
         now,
         authorization: access,
-        ruleFactReviews: reviews,
+      });
+      const factReviews = createRuleFactReviewAdapterV1({
+        db: storage.runtime.db,
+        artifacts: storage.store,
+        transactions: transactionUnit,
+        access,
+        tasks: store,
+        sources: async () => ({
+          ...data.ports,
+          readSource: async () => ({
+            kind: "semantic",
+            source,
+            evidence: [data.evidence],
+            text: "累计沉降12mm",
+          }),
+          listSources: async () => ({ sources: [source] }),
+        }),
       });
       const started = await store.startTask({
         kind: "start-task",
@@ -331,68 +348,98 @@ it.each(["approve-candidate", "return-for-revision", "partial-input"] as const)(
         now,
       });
       await runner.runOnce();
-      let waiting = await store.getTask(taskRef);
+      const waiting = await store.getTask(taskRef);
+      if (!waiting) throw new Error("actual C08 task snapshot missing");
       expect(waiting?.state).toMatchObject({ status: "waiting-user-confirmation" });
-      const review = waiting?.execution?.domainReview;
-      if (!waiting || !review || "kind" in review)
-        throw new Error("actual C08 review wait missing");
-      expect(calls).toBe(4);
       expect(waiting.budgetLedger).toMatchObject({
         schemaVersion: "2",
         startedTurns: 1,
         usedWeightedTokens: 72,
       });
+      const review = waiting?.execution?.domainReview;
+      if (!waiting || !review || !("kind" in review) || review.kind !== "revision-required")
+        throw new Error("actual C08 revision wait missing");
+      expect(calls).toBe(4);
+      const candidateRef = ContentArtifactRefV1Schema.parse(review.candidateArtifactRef);
+      const candidateHandle = await storage.store.open({
+        schemaVersion: "1",
+        requestId: `fact-worker-candidate:${decisionKind}`,
+        idempotencyKey: `fact-worker-candidate:${decisionKind}`,
+        projectId: authorization.projectId,
+        actorId: authorization.actorId,
+        requestedAt: currentTime,
+        authorization,
+        requiredAction: "manage-assistant-task",
+        artifactRef: candidateRef,
+        purposeCode: "agent-candidate",
+      });
+      const candidateChunks: Uint8Array[] = [];
+      for await (const chunk of candidateHandle.content) candidateChunks.push(chunk);
+      await candidateHandle.completed;
+      const recordedCandidate = JSON.parse(
+        new TextDecoder().decode(Buffer.concat(candidateChunks)),
+      ) as {
+        operations: readonly RuleRuntimeFactOperationV1[];
+      };
+      const firstProposal = recordedCandidate.operations.find(
+        (operation) => operation.operation === "propose-fact",
+      );
+      const replacements = recordedCandidate.operations.map((operation) => {
+        if (decisionKind === "partial-input" && operation.operation === "report-input-issue") {
+          if (!firstProposal) throw new Error("partial candidate has no source-backed proposal");
+          return {
+            ...firstProposal,
+            requirementId: operation.requirementId,
+            value: 13,
+          };
+        }
+        if (decisionKind === "return-for-revision" && operation.operation === "propose-fact")
+          return { ...operation, value: 13 };
+        return operation;
+      });
+      currentTime = "2030-01-01T00:00:01.000Z";
+      const revision = await factReviews.revise(
+        {
+          projectId: authorization.projectId,
+          actorId: authorization.actorId,
+          requestId: `fact-worker-confirm:${decisionKind}`,
+          requestedAt: currentTime,
+          authorization,
+        },
+        {
+          schemaVersion: "1",
+          commandId: `fact-worker-confirm:${decisionKind}`,
+          idempotencyKey: `fact-worker-confirm:${decisionKind}`,
+          issuedAt: currentTime,
+          candidateRef,
+          replacements,
+          reason:
+            decisionKind === "return-for-revision"
+              ? "人工核对原报告后修正沉降值为13mm"
+              : "人工核对原报告并确认当前事实候选",
+        },
+      );
       const resumeCommand = {
         kind: "resume-task" as const,
-        commandId: "fact-worker-resume",
-        idempotencyKey: "fact-worker-resume",
+        commandId: `fact-worker-resume:${decisionKind}`,
+        idempotencyKey: `fact-worker-resume:${decisionKind}`,
         projectId: authorization.projectId,
         actorId: authorization.actorId,
         authorization,
-        issuedAt: at,
+        issuedAt: currentTime,
         payload: {
           agentTaskRef: taskRef,
           resumeReason: "user-confirmed" as const,
           ruleFactReview: {
             expectedTaskVersion: waiting.state.taskVersion,
-            reviewTaskRef: review.reviewTaskRef,
+            revisionRef: revision.revisionRef,
           },
         },
       };
-      expect(await store.resumeTask(resumeCommand)).toMatchObject({
-        kind: "failed",
-        error: { code: "BUSINESS_BLOCKED" },
-      });
-      expect((await store.getTask(taskRef))?.budgetLedger).toEqual(waiting.budgetLedger);
-      const decided = await reviews.decideReview(
-        ReviewDecisionCommandV1Schema.parse({
-          kind: "decide-review",
-          commandId: "fact-worker-approve",
-          idempotencyKey: "fact-worker-approve",
-          projectId: authorization.projectId,
-          actorId: authorization.actorId,
-          authorization,
-          issuedAt: at,
-          payload: {
-            reviewTaskRef: review.reviewTaskRef,
-            targetRef: review.reviewTaskRef.targetRef,
-            decision: {
-              reviewType: "rule-facts",
-              kind: decisionKind === "partial-input" ? "approve-candidate" : decisionKind,
-            },
-            reasonCode: "human-reviewed-document",
-          },
-        }),
-      );
-      expect(decided.kind).toBe("succeeded");
-      currentTime = "2030-01-01T00:00:01.000Z";
-      denyReviewRead = true;
-      expect((await store.resumeTask(resumeCommand)).kind).toBe("failed");
-      denyReviewRead = false;
       const stale = await store.resumeTask({
         ...resumeCommand,
-        commandId: "fact-stale",
-        idempotencyKey: "fact-stale",
+        commandId: `${resumeCommand.commandId}:stale`,
+        idempotencyKey: `${resumeCommand.idempotencyKey}:stale`,
         payload: {
           ...resumeCommand.payload,
           ruleFactReview: {
@@ -402,21 +449,9 @@ it.each(["approve-candidate", "return-for-revision", "partial-input"] as const)(
         },
       });
       expect(stale).toMatchObject({ kind: "failed", error: { code: "STALE_VERSION" } });
-      const mismatch = await store.resumeTask({
-        ...resumeCommand,
-        commandId: "fact-other-review",
-        idempotencyKey: "fact-other-review",
-        payload: {
-          ...resumeCommand.payload,
-          ruleFactReview: {
-            ...resumeCommand.payload.ruleFactReview,
-            reviewTaskRef: { ...review.reviewTaskRef, reference: ref("not-this-review") },
-          },
-        },
-      });
-      expect(mismatch.kind).toBe("failed");
       await storage.postgres.adminPool.query(
-        "ALTER TABLE audit.entries ADD CONSTRAINT test_fact_review_resume_failure CHECK (action <> 'agent-task.resume-task') NOT VALID",
+        `ALTER TABLE business.command_receipts ADD CONSTRAINT test_fact_review_resume_failure
+          CHECK (command_id <> '${resumeCommand.commandId}') NOT VALID`,
       );
       try {
         expect((await store.resumeTask(resumeCommand)).kind).toBe("failed");
@@ -426,117 +461,22 @@ it.each(["approve-candidate", "return-for-revision", "partial-input"] as const)(
         expect(failed?.budgetLedger).toEqual(waiting.budgetLedger);
       } finally {
         await storage.postgres.adminPool.query(
-          "ALTER TABLE audit.entries DROP CONSTRAINT test_fact_review_resume_failure",
+          "ALTER TABLE business.command_receipts DROP CONSTRAINT test_fact_review_resume_failure",
         );
       }
       const resumed = await store.resumeTask(resumeCommand);
       expect(resumed.kind, JSON.stringify(resumed)).toBe("succeeded");
       expect(await store.resumeTask(resumeCommand)).toEqual(resumed);
-      const pending = await store.getTask(taskRef);
       expect(ResumeAgentTaskResultV1Schema.parse(resumed)).toEqual({
         kind: "succeeded",
         result: { agentTaskRef: taskRef },
       });
-      if (pending?.state.status !== "pending")
-        throw new Error(`task resume did not queue: ${JSON.stringify(resumed)}`);
       await runner.runOnce();
-      if (decisionKind === "partial-input") {
-        const partial = await store.getTask(taskRef);
-        const inputWait = partial?.execution?.domainReview;
-        if (!inputWait || !("kind" in inputWait))
-          throw new Error("actual partial input wait missing");
-        partialResultRef = inputWait.partialResultRef;
-        expect(partial?.state).toMatchObject({ status: "waiting-user-confirmation" });
-        expect(partial?.state.resultRef).toBeUndefined();
-        expect(partial?.execution?.partialResultRef).toEqual(partialResultRef);
-        expect(partial?.budgetLedger).toEqual(waiting.budgetLedger);
-        expect(calls).toBe(4);
-        const evidence = DiagnosticArtifactRefV1Schema.parse(
-          await put(
-            "fact-worker-input-supplement",
-            "agent-resume-evidence",
-            { note: "请按原报告核对第二项" },
-            "diagnostic",
-          ),
-        );
-        currentTime = "2030-01-01T00:00:02.000Z";
-        const continued = await store.resumeTask({
-          kind: "resume-task",
-          commandId: "fact-worker-input-continue",
-          idempotencyKey: "fact-worker-input-continue",
-          projectId: authorization.projectId,
-          actorId: authorization.actorId,
-          authorization,
-          issuedAt: currentTime,
-          payload: {
-            agentTaskRef: taskRef,
-            resumeEvidenceRef: evidence,
-            resumeReason: "user-confirmed",
-          },
-        });
-        expect(ResumeAgentTaskResultV1Schema.parse(continued)).toEqual({
-          kind: "succeeded",
-          result: { agentTaskRef: taskRef },
-        });
-        await runner.runOnce();
-      }
-      if (decisionKind !== "approve-candidate") {
-        waiting = await store.getTask(taskRef);
-        expect(waiting?.state.status).toBe("waiting-user-confirmation");
-        expect(waiting?.budgetLedger).toMatchObject({
-          schemaVersion: "2",
-          startedTurns: 2,
-          usedWeightedTokens: 90,
-        });
-        const nextReview = waiting?.execution?.domainReview;
-        if (!waiting || !nextReview || "kind" in nextReview)
-          throw new Error("revised candidate review missing");
-        expect(nextReview.candidateVersion).toBe(2);
-        expect(nextReview.frozenInputRef).toEqual(review.frozenInputRef);
-        expect(calls).toBe(5);
-        const secondDecision = await reviews.decideReview(
-          ReviewDecisionCommandV1Schema.parse({
-            kind: "decide-review",
-            commandId: "fact-worker-approve-revision",
-            idempotencyKey: "fact-worker-approve-revision",
-            projectId: authorization.projectId,
-            actorId: authorization.actorId,
-            authorization,
-            issuedAt: currentTime,
-            payload: {
-              reviewTaskRef: nextReview.reviewTaskRef,
-              targetRef: nextReview.reviewTaskRef.targetRef,
-              decision: { reviewType: "rule-facts", kind: "approve-candidate" },
-              reasonCode: "human-reviewed-revision",
-            },
-          }),
-        );
-        expect(secondDecision.kind).toBe("succeeded");
-        currentTime = "2030-01-01T00:00:03.000Z";
-        await store.resumeTask({
-          kind: "resume-task",
-          commandId: "fact-worker-resume-revision",
-          idempotencyKey: "fact-worker-resume-revision",
-          projectId: authorization.projectId,
-          actorId: authorization.actorId,
-          authorization,
-          issuedAt: currentTime,
-          payload: {
-            agentTaskRef: taskRef,
-            resumeReason: "user-confirmed",
-            ruleFactReview: {
-              expectedTaskVersion: waiting.state.taskVersion,
-              reviewTaskRef: nextReview.reviewTaskRef,
-            },
-          },
-        });
-        await runner.runOnce();
-      }
       const completed = await store.getTask(taskRef);
       expect(completed?.state.status).toBe("completed");
       expect((await store.resumeTask(resumeCommand)).kind).toBe("succeeded");
       expect(await store.getTask(taskRef)).toEqual(completed);
-      expect(calls).toBe(decisionKind === "approve-candidate" ? 4 : 5);
+      expect(calls).toBe(4);
       expect(completed?.budgetLedger).toEqual(waiting.budgetLedger);
       const result = completed?.state.resultRef;
       if (
@@ -567,11 +507,13 @@ it.each(["approve-candidate", "return-for-revision", "partial-input"] as const)(
       expect(facts).toMatchObject({
         agentTaskRef: taskRef,
         manifestRef,
-        ...(partialResultRef ? { previousFactSetRef: partialResultRef } : {}),
         facts: expect.arrayContaining([
           expect.objectContaining({
             value: decisionKind === "return-for-revision" ? 13 : 12,
-            source,
+            source:
+              decisionKind === "return-for-revision"
+                ? expect.objectContaining({ kind: "human-statement" })
+                : source,
             acceptance: expect.objectContaining({ kind: "human" }),
           }),
         ]),

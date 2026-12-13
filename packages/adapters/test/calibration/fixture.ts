@@ -69,20 +69,19 @@ import {
   AuthorizationContextV2Schema,
   ContentArtifactRefV1Schema,
   SpatialScopeRefV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   ModuleErrorV1Schema,
-  ReviewDecisionCommandV1Schema,
-  ReviewRequestV1Schema,
   WarningResponseRecordCommandV1Schema,
   WarningResponseRecordResultV1Schema,
+  CalibrationGovernanceCommandV1Schema,
   type AuthorizationContextV2,
+  type ApprovalDecisionRefV1,
+  type ApprovalSubmissionRefV1,
   type CalibrationSuggestionApprovalProofPortV1,
   type ContentArtifactRefV1,
   type DeviationRecordRefV1,
   type KnowledgeReleaseRefV1,
   type ProjectRuleExecutionBasisV1,
-  type ReviewDecisionRefV1,
-  type ReviewTaskRefV1,
   type SpatialScopeRefV1,
   type VersionReference,
   type WarningResponseRecordResultV1,
@@ -97,6 +96,7 @@ import {
 } from "../../src/calibration/index.js";
 import { PostgresAgentTaskAdapter } from "../../src/agent-runtime/index.js";
 import { PostgresReviewAuditAdapter } from "../../src/review-audit/index.js";
+import { PostgresApprovalAdapter } from "../../src/review-audit/index.js";
 import { PostgresArtifactRegistry } from "../../src/artifacts/postgres-artifact-registry.js";
 import { createFilesystemArtifactStore } from "../../src/artifacts/filesystem-artifact-store.js";
 import {
@@ -315,25 +315,32 @@ export interface CalibrationPostgresFixtureV1 {
   createSuggestion(
     command: CreateCalibrationSuggestionCommandV1,
   ): Promise<WarningResponseRecordResultV1>;
-  /** 用真实 C07 适配器请求并决定一个复核任务；请求方与决定方各持自己的分支能力。 */
-  decideReview(input: {
+  /** 用真实 C07 审批适配器决定校准建议的精确审批提交。 */
+  decideApproval(input: {
+    readonly suffix: string;
+    readonly projectId: string;
+    readonly approvalSubmissionRef: ApprovalSubmissionRefV1;
+    readonly kind: "approve-draft-creation" | "reject" | "return-for-revision";
+    readonly decideAuthorization?: AuthorizationContextV2;
+    readonly reason?: string;
+  }): Promise<ApprovalDecisionRefV1>;
+  administerApprovalSubmission(input: {
+    readonly suffix: string;
+    readonly projectId: string;
+    readonly approvalSubmissionRef: ApprovalSubmissionRefV1;
+    readonly operation: "withdraw" | "resubmit";
+    readonly reason: string;
+  }): Promise<ApprovalSubmissionRefV1>;
+  /** 为另一工程登记并决定审批提交：仅用于跨工程不可枚举用例。 */
+  requestAndDecideForeignReview(input: {
     readonly suffix: string;
     readonly projectId: string;
     readonly targetRef: {
       readonly kind: "calibration-suggestion";
       readonly reference: VersionReference;
     };
-    readonly reviewTaskRef?: ReviewTaskRefV1;
     readonly kind: "approve-draft-creation" | "reject" | "return-for-revision";
-    readonly requestAuthorization?: AuthorizationContextV2;
-    readonly decideAuthorization?: AuthorizationContextV2;
-  }): Promise<ReviewDecisionRefV1>;
-  /** 为另一工程请求并决定复核任务：仅用于跨工程不可枚举用例。 */
-  requestAndDecideForeignReview(input: {
-    readonly suffix: string;
-    readonly projectId: string;
-    readonly kind: "approve-draft-creation" | "reject" | "return-for-revision";
-  }): Promise<ReviewDecisionRefV1>;
+  }): Promise<ApprovalDecisionRefV1>;
   reviewOutcomeCommand(input: {
     readonly commandId: string;
     readonly projectId?: string;
@@ -342,7 +349,7 @@ export interface CalibrationPostgresFixtureV1 {
       readonly kind: "calibration-suggestion";
       readonly reference: VersionReference;
     };
-    readonly reviewDecisionRef: ReviewDecisionRefV1;
+    readonly approvalDecisionRef: ApprovalDecisionRefV1;
   }): Promise<CalibrationReviewOutcomeCommandV1>;
   recordReviewOutcome(
     command: CalibrationReviewOutcomeCommandV1,
@@ -538,7 +545,7 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
             },
             actorId: managerId,
             projectId: request.projectId,
-            grantedActions: [...MODULE_BRANCH_ACTION_V1[request.branch]],
+            grantedActions: [...requiredActionsForBranchV1(request.branch)],
             spatialScopeRefs: [...request.requestedSpatialScopeRefs],
             sourceAccessGrantRefs: [],
             authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
@@ -586,6 +593,11 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
       db: runtime.db,
       transactionUnit,
       access: accessSeam,
+      now: () => new Date(C29_FIXTURE_TIME),
+    });
+    const approval = new PostgresApprovalAdapter({
+      db: runtime.db,
+      transactionUnit,
       now: () => new Date(C29_FIXTURE_TIME),
     });
 
@@ -834,6 +846,7 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
       artifactStore,
       agentResults: agentTasks,
       reviews,
+      approval,
       governance,
       authorizeDownstream,
       now: () => new Date(C29_FIXTURE_TIME),
@@ -1132,6 +1145,16 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
         actorId: managerId,
         issuedAt: C29_FIXTURE_TIME,
         authorization: await inputAuthorization(input.commandId),
+        unit: {
+          businessSpatialScopeRef: {
+            kind: "spatial-scope",
+            reference: { entityId: "c29-scope", versionId: "1" },
+          },
+          engineeringProcessRef: {
+            kind: "engineering-process",
+            reference: { entityId: "c29-process", versionId: "1" },
+          },
+        },
         payload: {
           deviationRecordRef: input.deviationRecordRef,
           agentTaskResultRef: input.agentTaskResultRef,
@@ -1139,89 +1162,137 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
         },
       }) as CreateCalibrationSuggestionCommandV1;
 
-    /** C07 复核命令各自需要自己的分支能力：请求方与决定方分别现取真实 C06 授权。 */
-    const reviewAuthorization = (
-      input: {
-        readonly requestAuthorization?: AuthorizationContextV2;
-        readonly decideAuthorization?: AuthorizationContextV2;
-      },
-      suffix: string,
-    ): Promise<{
-      readonly request: AuthorizationContextV2;
-      readonly decide: AuthorizationContextV2;
-    }> =>
-      Promise.all([
-        input.requestAuthorization ??
-          authorizeFor("review-audit.request-review", `c29-review-request-${suffix}`),
-        input.decideAuthorization ??
-          authorizeFor("review-audit.decide-review", `c29-decide-${suffix}`),
-      ]).then(([request, decide]) => ({ request, decide }));
+    const approvalBranch = (kind: "approve-draft-creation" | "reject" | "return-for-revision") =>
+      kind === "approve-draft-creation"
+        ? ("warning-response.approve-calibration" as const)
+        : ("warning-response.return-calibration" as const);
 
-    const decideReview = async (input: {
+    const decideApproval = async (input: {
       suffix: string;
       projectId: string;
-      targetRef: { kind: "calibration-suggestion"; reference: VersionReference };
-      reviewTaskRef?: ReviewTaskRefV1;
+      approvalSubmissionRef: ApprovalSubmissionRefV1;
       kind: "approve-draft-creation" | "reject" | "return-for-revision";
-      requestAuthorization?: AuthorizationContextV2;
       decideAuthorization?: AuthorizationContextV2;
-    }): Promise<ReviewDecisionRefV1> => {
-      const authorization = await reviewAuthorization(input, input.suffix);
-      const reviewTaskRef =
-        input.reviewTaskRef ??
-        (
-          await reviews.requestReview(
-            ReviewRequestV1Schema.parse({
-              kind: "request-review",
-              commandId: `c29-review-request-${input.suffix}`,
-              idempotencyKey: `c29-review-request-${input.suffix}`,
-              projectId: input.projectId,
-              actorId: authorization.request.actorId,
-              issuedAt: C29_FIXTURE_TIME,
-              authorization: authorization.request,
-              payload: {
-                reviewType: "calibration-suggestion",
-                targetRef: input.targetRef,
-                validationSnapshotRef: {
-                  kind: "validation-snapshot",
-                  reference: ref(`c29-review-validation-${input.suffix}`),
-                },
-                evidenceSnapshotRef: {
-                  kind: "evidence-snapshot",
-                  reference: ref(`c29-review-evidence-${input.suffix}`),
-                },
-                waitingRunRef: {
-                  kind: "workflow-run",
-                  reference: ref(`c29-review-run-${input.suffix}`),
-                },
-                reviewPolicyRef: validationPolicy.policyRef,
-              },
-            }),
-          )
-        ).result.reviewTaskRef;
-      const decided = await reviews.decideReview(
-        ReviewDecisionCommandV1Schema.parse({
-          kind: "decide-review",
-          commandId: `c29-decide-${input.suffix}`,
-          idempotencyKey: `c29-decide-${input.suffix}`,
+      reason?: string;
+    }): Promise<ApprovalDecisionRefV1> => {
+      const branch = approvalBranch(input.kind);
+      const authorization =
+        input.decideAuthorization ??
+        (await authorizeFor(branch, `c29-decision-${input.suffix}`, input.projectId));
+      const decided = await calibration.decideApproval(
+        CalibrationGovernanceCommandV1Schema.parse({
+          kind:
+            input.kind === "approve-draft-creation" ? "approve-calibration" : "return-calibration",
+          commandId: `c29-decision-${input.suffix}`,
+          idempotencyKey: `c29-decision-${input.suffix}`,
           projectId: input.projectId,
-          actorId: authorization.decide.actorId,
+          actorId: authorization.actorId,
           issuedAt: C29_FIXTURE_TIME,
-          authorization: authorization.decide,
+          authorization,
           payload: {
-            reviewTaskRef,
-            targetRef: input.targetRef,
+            approvalSubmissionRef: input.approvalSubmissionRef,
+            targetRef: input.approvalSubmissionRef.targetRef,
             decision: { reviewType: "calibration-suggestion", kind: input.kind },
-            reasonCode: "reviewed",
+            ...(input.reason === undefined && input.kind === "approve-draft-creation"
+              ? {}
+              : { reason: input.reason ?? "synthetic-calibration-review" }),
           },
         }),
       );
-      if (decided.kind !== "succeeded") {
+      if (decided.kind !== "succeeded" || decided.result.kind !== "decided") {
         throw new Error(
-          `C29 fixture review decision failed: ${JSON.stringify(decided).slice(0, 300)}`,
+          `C29 fixture approval decision failed: ${JSON.stringify(decided).slice(0, 300)}`,
         );
       }
-      return decided.result.reviewDecisionRef;
+      return decided.result.approvalDecisionRef;
+    };
+
+    const administerApprovalSubmission = async (input: {
+      suffix: string;
+      projectId: string;
+      approvalSubmissionRef: ApprovalSubmissionRefV1;
+      operation: "withdraw" | "resubmit";
+      reason: string;
+    }): Promise<ApprovalSubmissionRefV1> => {
+      const commandId = `c29-${input.operation}-${input.suffix}`;
+      const branch = `warning-response.${input.operation}-calibration`;
+      const authorization = await authorizeFor(branch, commandId, input.projectId);
+      const command = CalibrationGovernanceCommandV1Schema.parse({
+        kind: input.operation === "withdraw" ? "withdraw-calibration" : "resubmit-calibration",
+        commandId,
+        idempotencyKey: commandId,
+        projectId: input.projectId,
+        actorId: authorization.actorId,
+        issuedAt: C29_FIXTURE_TIME,
+        authorization,
+        payload: {
+          approvalSubmissionRef: input.approvalSubmissionRef,
+          ...(input.operation === "resubmit"
+            ? { targetRef: input.approvalSubmissionRef.targetRef }
+            : {}),
+          reason: input.reason,
+        },
+      });
+      const result = await calibration.decideApproval(command);
+      if (result.kind !== "succeeded") {
+        throw new Error(`C29 fixture approval ${input.operation} failed`);
+      }
+      if (input.operation === "withdraw") {
+        if (result.result.kind !== "withdrawn") {
+          throw new Error("C29 fixture approval withdrawal returned an unexpected result");
+        }
+        return result.result.approvalSubmissionRef;
+      }
+      if (result.result.kind !== "resubmitted") {
+        throw new Error("C29 fixture approval resubmission returned an unexpected result");
+      }
+      return result.result.approvalSubmissionRef;
+    };
+
+    const requestAndDecideForeignReview = async (input: {
+      suffix: string;
+      projectId: string;
+      targetRef: { kind: "calibration-suggestion"; reference: VersionReference };
+      kind: "approve-draft-creation" | "reject" | "return-for-revision";
+    }): Promise<ApprovalDecisionRefV1> => {
+      const branch = approvalBranch(input.kind);
+      const commandId = `c29-foreign-${input.suffix}`;
+      const verified = await accessSeam.verify({
+        authorizationContextRef: ref(`c29-foreign-auth-${input.suffix}`),
+        invocationId: commandId,
+        projectId: input.projectId,
+        branch,
+        requestedSpatialScopeRefs: [],
+        requestedSourceVersionRefs: [],
+        requestedAt: C29_FIXTURE_TIME,
+      });
+      const submitted = await approval.submit({
+        projectId: input.projectId,
+        commandId: `${commandId}:submit`,
+        idempotencyKey: `${commandId}:submit`,
+        actorId: managerId,
+        issuedAt: C29_FIXTURE_TIME,
+        authorizationContextRef: verified.context.authorizationContextRef,
+        approvalPoint: "calibration-approval",
+        targetRef: input.targetRef,
+      });
+      if (submitted.kind === "failed") throw submitted.error;
+      const decided = await approval.decide({
+        projectId: input.projectId,
+        commandId,
+        idempotencyKey: commandId,
+        actorId: managerId,
+        issuedAt: C29_FIXTURE_TIME,
+        authorizationContextRef: verified.context.authorizationContextRef,
+        approvalSubmissionRef: submitted.value.submission.approvalSubmissionRef,
+        targetRef: input.targetRef,
+        decision: { reviewType: "calibration-suggestion", kind: input.kind },
+        ...(input.kind === "approve-draft-creation"
+          ? {}
+          : { reason: "synthetic-foreign-calibration-review" }),
+      });
+      if (decided.kind === "failed") throw decided.error;
+      return decided.value.decision.approvalDecisionRef;
     };
 
     const reviewOutcomeCommand = async (input: {
@@ -1229,7 +1300,7 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
       projectId?: string;
       outcome: "reject" | "return-for-revision" | "approve-draft-creation";
       suggestionRef: { kind: "calibration-suggestion"; reference: VersionReference };
-      reviewDecisionRef: ReviewDecisionRefV1;
+      approvalDecisionRef: ApprovalDecisionRefV1;
     }): Promise<CalibrationReviewOutcomeCommandV1> =>
       CalibrationReviewOutcomeCommandV1Schema.parse({
         commandId: input.commandId,
@@ -1241,7 +1312,7 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
         payload: {
           schemaVersion: "1",
           calibrationSuggestionRef: CalibrationSuggestionRefV1Schema.parse(input.suggestionRef),
-          reviewDecisionRef: input.reviewDecisionRef,
+          approvalDecisionRef: input.approvalDecisionRef,
           outcome: input.outcome,
         },
       });
@@ -1335,48 +1406,9 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
         calibration
           .createSuggestion(command)
           .then((result) => WarningResponseRecordResultV1Schema.parse(result)),
-      decideReview,
-      requestAndDecideForeignReview: (input) => {
-        // 另一工程未登记 C06 事实：接缝按请求分支签发等价单动作上下文。
-        const foreignAuthorization = (actions: readonly ActionV1[], role: string) =>
-          AuthorizationContextV2Schema.parse({
-            schemaVersion: "2",
-            authorizationContextRef: {
-              kind: "authorization-context",
-              reference: ref(`c29-foreign-${role}-${input.suffix}`),
-            },
-            actorId: managerId,
-            projectId: input.projectId,
-            grantedActions: [...actions],
-            spatialScopeRefs: [],
-            sourceAccessGrantRefs: [],
-            authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
-            decidedAt: C29_FIXTURE_TIME,
-            invocation: { kind: "human" },
-          });
-        return decideReview({
-          suffix: input.suffix,
-          projectId: input.projectId,
-          targetRef: {
-            kind: "calibration-suggestion",
-            reference: ref(`c29-foreign-suggestion-${input.suffix}`),
-          },
-          kind: input.kind,
-          requestAuthorization: foreignAuthorization(
-            ["submit-rule-and-knowledge-revision"],
-            "request",
-          ),
-          decideAuthorization: foreignAuthorization(
-            [
-              "accept-identification-results",
-              "accept-or-revise-scoring",
-              "adopt-and-close-response",
-              "approve-calibration",
-            ],
-            "decide",
-          ),
-        });
-      },
+      decideApproval,
+      administerApprovalSubmission,
+      requestAndDecideForeignReview,
       reviewOutcomeCommand,
       recordReviewOutcome: (command) => calibration.recordReviewOutcome(command),
       createGovernanceDraft: (command) => calibration.createGovernanceDraft(command),

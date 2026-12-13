@@ -3,7 +3,7 @@ import type { Kysely } from "kysely";
 import type { JsonValue } from "@riskflow/core/persistence";
 import { grantsBranchActions } from "@riskflow/core/access";
 import {
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   ModuleErrorV1Schema,
   RiskRecordTraceReadRequestV1Schema,
   RiskRecordTraceReadResultV1Schema,
@@ -43,8 +43,8 @@ const MAX_MECHANISM_ENTRIES_V1 = 64;
  * `projection.dashboard-read`、`projection.search` 与 `projection.query` 声明同一动作，
  * 因此这些读入口同样准入；按分支名白名单判定会把它们误判为越界。
  */
-const TRACE_READ_ACTIONS_V1 = MODULE_BRANCH_ACTION_V1["projection.query"];
-const TRACE_EXPORT_ACTIONS_V1 = MODULE_BRANCH_ACTION_V1["projection.export"];
+const TRACE_READ_ACTIONS_V1 = requiredActionsForBranchV1("projection.query");
+const TRACE_EXPORT_ACTIONS_V1 = requiredActionsForBranchV1("projection.export");
 
 /** 动作集合完全一致：判权只按动作，分支标识只作过渡期的持久化与复验绑定。 */
 const sameActionsV1 = (left: readonly ActionV1[], right: readonly ActionV1[]): boolean =>
@@ -216,7 +216,7 @@ export class PostgresRiskRecordTraceReader implements RiskRecordTraceReadPortV1 
         actorId: input.authorization.actorId,
         projectId: input.authorization.projectId,
         branch: input.branch,
-        actions: [...MODULE_BRANCH_ACTION_V1[input.branch]],
+        actions: [...requiredActionsForBranchV1(input.branch)],
         invocationId: input.invocationId,
         requestedSpatialScopeRefs: input.spatialScopeRefs,
         requestedSourceVersionRefs: input.sourceVersionRefs,
@@ -229,7 +229,8 @@ export class PostgresRiskRecordTraceReader implements RiskRecordTraceReadPortV1 
         !decision.redacted &&
         decision.context.actorId === input.authorization.actorId &&
         decision.context.projectId === input.authorization.projectId &&
-        decision.context.grantedActions.length === MODULE_BRANCH_ACTION_V1[input.branch].length &&
+        decision.context.grantedActions.length ===
+          requiredActionsForBranchV1(input.branch).length &&
         grantsBranchActions(decision.context.grantedActions, input.branch)
       );
     } catch {
@@ -352,7 +353,7 @@ export class PostgresRiskRecordTraceReader implements RiskRecordTraceReadPortV1 
     readonly requestedAt: string;
   }): Promise<AuthorizationContextV2 | undefined> {
     if (input.authorization.projectId !== input.projectId) return undefined;
-    const entryActions = MODULE_BRANCH_ACTION_V1[input.branch];
+    const entryActions = requiredActionsForBranchV1(input.branch);
     if (
       !sameActionsV1(entryActions, TRACE_READ_ACTIONS_V1) &&
       !sameActionsV1(entryActions, TRACE_EXPORT_ACTIONS_V1)
@@ -374,7 +375,7 @@ export class PostgresRiskRecordTraceReader implements RiskRecordTraceReadPortV1 
       if (
         verified.projectId !== input.projectId ||
         verified.actorId !== input.authorization.actorId ||
-        verified.grantedActions.length !== MODULE_BRANCH_ACTION_V1[input.branch].length ||
+        verified.grantedActions.length !== requiredActionsForBranchV1(input.branch).length ||
         !grantsBranchActions(verified.grantedActions, input.branch)
       ) {
         return undefined;

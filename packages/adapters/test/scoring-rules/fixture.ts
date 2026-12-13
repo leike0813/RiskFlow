@@ -13,15 +13,12 @@ import { vi } from "vitest";
 
 import {
   KnowledgeGovernanceCommandV1Schema,
-  MODULE_BRANCH_ACTION_V1,
-  ReviewTaskRefV1Schema,
+  requiredActionsForBranchV1,
   StartAgentTaskCommandV1Schema,
   type AuthorizationContextV2,
   type ContentArtifactRefV1,
   type KnowledgeGovernanceCommandV1,
   type ModuleBranchV1,
-  type ReviewDecisionRefV1,
-  type ReviewTaskRefV1,
   type StartAgentTaskResultV1,
 } from "@riskflow/contracts/ports";
 import { makeAssessmentConfigurationFixtureSet } from "../../../core/test/assessment-config/fixture.js";
@@ -48,12 +45,10 @@ import type { TransactionUnitV1 } from "@riskflow/core/persistence";
 import {
   PostgresScoringRulesAdapter,
   type PostgresScoringRulesAdapterOptionsV1,
-  type ScoringRulesConflictReviewLinkerV1,
 } from "../../src/scoring-rules/index.js";
 import { makePersistenceError } from "../../src/postgres/pool.js";
 import { PostgresAssessmentConfigurationAdapter } from "../../src/assessment-config/index.js";
 import { PostgresKnowledgeGovernanceAdapter } from "../../src/knowledge-governance/index.js";
-import type { KnowledgeGovernanceReviewAuthorizationProviderV1 } from "../../src/knowledge-governance/index.js";
 import { PostgresReviewAuditAdapter } from "../../src/review-audit/index.js";
 import { PostgresAgentTaskAdapter } from "../../src/agent-runtime/index.js";
 import {
@@ -158,7 +153,7 @@ const stubContext = (
   actorId,
   projectId,
   grantedActions: (Array.isArray(branch) ? branch : [branch]).flatMap((value) => [
-    ...MODULE_BRANCH_ACTION_V1[value],
+    ...requiredActionsForBranchV1(value),
   ]),
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
@@ -205,14 +200,6 @@ export interface ScoringRulesPostgresFixtureV1 {
     readonly projectId: string;
     readonly revisionRef: KnowledgeRevisionRefV1;
   }): Promise<KnowledgeReleaseRefV1>;
-  /** 让下一次 C07 冲突任务创建失败一次（补链补偿用例）。 */
-  failNextConflictReview(): void;
-  /** 以 link 绑定的精确 C07 `rule-conflict` task 提交人工决定。 */
-  decideConflictReview(input: {
-    readonly projectId: string;
-    readonly relationId: string;
-    readonly kind?: "approve-publication" | "reject" | "return-for-revision";
-  }): Promise<ReviewDecisionRefV1>;
   /** 通过 C16 治理提交并人工批准一份 C18 配置文档（十一类集合的逐类调用）。 */
   publishConfigurationSet(input: {
     readonly projectId: string;
@@ -268,7 +255,7 @@ export const startScoringRulesFixture = async (): Promise<ScoringRulesPostgresFi
             contextRefs: [],
             code: "AUTHORIZATION_DENIED",
             retryable: false,
-            requiredActions: [...MODULE_BRANCH_ACTION_V1[request.branch]],
+            requiredActions: [...requiredActionsForBranchV1(request.branch)],
             authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
           });
         }
@@ -301,8 +288,6 @@ export const startScoringRulesFixture = async (): Promise<ScoringRulesPostgresFi
   const projectionRef: { current?: AssessmentPreparationProjectionV1 } = {};
   /** 按工程绑定当前 C06 会话：同一夹具串联多个工程时互不串用授权。 */
   const activeWorlds = new Map<string, DataCleaningWorldLikeV1>();
-  let failNextConflictReviewFlag = false;
-
   const preparationSnapshot: AssessmentPreparationSnapshotReaderV1 = {
     readAssessmentPreparationSnapshot: async () => {
       const projection = projectionRef.current;
@@ -310,78 +295,6 @@ export const startScoringRulesFixture = async (): Promise<ScoringRulesPostgresFi
         throw new Error("no assessment preparation projection was configured");
       }
       return { kind: "succeeded", projection };
-    },
-  };
-
-  const conflictReview: ScoringRulesConflictReviewLinkerV1 = {
-    ensureConflictReviewTask: async (input) => {
-      if (failNextConflictReviewFlag) {
-        failNextConflictReviewFlag = false;
-        return {
-          kind: "failed",
-          error: {
-            code: "TRANSIENT_FAILURE",
-            category: "technical",
-            retryable: true,
-            stageCode: "c19.conflict-review",
-            occurredAt: SCORING_RULES_TEST_ISSUED_AT,
-            causalRunId: input.commandId,
-            attempt: 1,
-            retryPolicyRef: { entityId: "c19-retry-policy", versionId: "1" },
-            diagnosticRef: {
-              kind: "diagnostic-artifact",
-              reference: { entityId: "c19-conflict-review-failure", versionId: "1" },
-            },
-          },
-        } as never;
-      }
-      const governance = governanceRef.current;
-      if (governance === undefined) throw new Error("governance adapter is not assembled");
-      const relationRef = {
-        kind: "rule-conflict" as const,
-        reference: { entityId: `rule-relation:${input.relation.relationId}`, versionId: "1" },
-      };
-      const requested = await reviewAudit.requestReview({
-        kind: "request-review",
-        commandId: input.commandId,
-        idempotencyKey: input.idempotencyKey,
-        projectId: input.projectId,
-        actorId: input.authorization.actorId,
-        issuedAt: input.issuedAt,
-        authorization: stubContext(
-          input.projectId,
-          input.authorization.actorId,
-          ["review-audit.request-review", "review-audit.trace", "review-audit.decide-review"],
-          {
-            kind: "authorization-context",
-            reference: { entityId: `${input.commandId}:review`, versionId: "1" },
-          },
-          input.issuedAt,
-        ),
-        payload: {
-          reviewType: "rule-conflict",
-          targetRef: relationRef,
-          waitingRunRef: {
-            kind: "workflow-run",
-            reference: { entityId: `${input.commandId}:run`, versionId: "1" },
-          },
-          validationSnapshotRef: {
-            kind: "validation-snapshot",
-            reference: { entityId: `${input.relation.relationId}:validation`, versionId: "1" },
-          },
-          evidenceSnapshotRef: {
-            kind: "evidence-snapshot",
-            reference: { entityId: `${input.relation.relationId}:evidence`, versionId: "1" },
-          },
-          reviewPolicyRef: { entityId: "review-policy", versionId: "1" },
-        },
-      } as never);
-      if (requested.kind !== "succeeded") return { kind: "failed", error: requested.error };
-      return {
-        kind: "succeeded",
-        reviewTaskRef: requested.result.reviewTaskRef,
-        reviewAttemptId: input.commandId,
-      };
     },
   };
 
@@ -587,7 +500,6 @@ export const startScoringRulesFixture = async (): Promise<ScoringRulesPostgresFi
         return { kind: "succeeded", revisionRef: submitted.result.knowledgeRevisionRef };
       },
     },
-    conflictReview,
     conflictDecisions: {
       readRuleConflictDecision: (input) => reviewAudit.readRuleConflictDecision(input),
     },
@@ -638,26 +550,12 @@ export const startScoringRulesFixture = async (): Promise<ScoringRulesPostgresFi
   });
   configurationRef.current = configuration;
 
-  const reviewAuthorizationProvider: KnowledgeGovernanceReviewAuthorizationProviderV1 = {
-    authorize: async (input) =>
-      stubContext(
-        input.projectId,
-        input.actorId,
-        input.branch,
-        {
-          kind: "authorization-context",
-          reference: { entityId: `${input.projectId}:review-authorization`, versionId: "1" },
-        },
-        SCORING_RULES_TEST_ISSUED_AT,
-      ),
-  };
   const governance = new PostgresKnowledgeGovernanceAdapter({
     db,
     transactionUnit,
     access,
     reviewAudit,
     now,
-    reviewAuthorizationProvider,
     assessmentConfigurationPolicy:
       configuration as unknown as AssessmentConfigurationGovernancePolicyV1,
     scoringRulesPolicy: scoringRules,
@@ -694,53 +592,6 @@ export const startScoringRulesFixture = async (): Promise<ScoringRulesPostgresFi
     },
     async approveAndPublishRevision(input) {
       const revisionRef = input.revisionRef;
-      const requested = await governance.govern(
-        KnowledgeGovernanceCommandV1Schema.parse({
-          kind: "request-review",
-          commandId: `${revisionRef.reference.entityId}:review`,
-          idempotencyKey: `${revisionRef.reference.entityId}:review`,
-          projectId: input.projectId,
-          actorId: "manager-1",
-          issuedAt: SCORING_RULES_TEST_ISSUED_AT,
-          authorization: fixture.authorize({
-            projectId: input.projectId,
-            actorId: "manager-1",
-            branch: "knowledge-modeling.request-review",
-            entityId: `${revisionRef.reference.entityId}:review`,
-          }),
-          payload: { revisionRef, reviewPolicyRef: { entityId: "review-policy", versionId: "1" } },
-        }),
-      );
-      if (requested.kind !== "succeeded" || requested.result.kind !== "review-task") {
-        throw new Error(`review request failed: ${JSON.stringify(requested)}`);
-      }
-      const decided = await reviewAudit.decideReview({
-        kind: "decide-review",
-        commandId: `${revisionRef.reference.entityId}:decision`,
-        idempotencyKey: `${revisionRef.reference.entityId}:decision`,
-        projectId: input.projectId,
-        actorId: "manager-1",
-        issuedAt: SCORING_RULES_TEST_ISSUED_AT,
-        authorization: stubContext(
-          input.projectId,
-          "manager-1",
-          ["review-audit.request-review", "review-audit.trace", "review-audit.decide-review"],
-          {
-            kind: "authorization-context",
-            reference: { entityId: `${revisionRef.reference.entityId}:decide`, versionId: "1" },
-          },
-          SCORING_RULES_TEST_ISSUED_AT,
-        ),
-        payload: {
-          reviewTaskRef: requested.result.reviewTaskRef,
-          targetRef: requested.result.reviewTaskRef.targetRef,
-          decision: { reviewType: "knowledge-revision", kind: "approve-publication" },
-          reasonCode: "client-reviewed",
-        },
-      } as never);
-      if (decided.kind !== "succeeded") {
-        throw new Error(`review decision failed: ${JSON.stringify(decided)}`);
-      }
       const published = await governance.govern(
         KnowledgeGovernanceCommandV1Schema.parse({
           kind: "publish-approved-release",
@@ -757,8 +608,8 @@ export const startScoringRulesFixture = async (): Promise<ScoringRulesPostgresFi
           }),
           payload: {
             revisionRef,
-            reviewDecisionRef: decided.result.reviewDecisionRef,
             effectiveFrom: SCORING_RULES_TEST_PUBLISH_AT,
+            reason: "synthetic-fixture-publication-confirmation",
           },
         }),
       );
@@ -766,47 +617,6 @@ export const startScoringRulesFixture = async (): Promise<ScoringRulesPostgresFi
         throw new Error(`publish failed: ${JSON.stringify(published)}`);
       }
       return published.result.knowledgeReleaseRef;
-    },
-    failNextConflictReview() {
-      failNextConflictReviewFlag = true;
-    },
-    async decideConflictReview(input) {
-      const link = await cleaning.postgres.adminPool.query<{ review_task_ref: unknown }>(
-        `SELECT review_task_ref FROM business.rule_conflict_review_links
-          WHERE project_id = $1 AND relation_id = $2 ORDER BY attempt DESC LIMIT 1`,
-        [input.projectId, input.relationId],
-      );
-      const linkRow = link.rows[0];
-      if (linkRow === undefined) throw new Error("no conflict review link was persisted");
-      const reviewTaskRef = ReviewTaskRefV1Schema.parse(linkRow.review_task_ref);
-      const decided = await reviewAudit.decideReview({
-        kind: "decide-review",
-        commandId: `${reviewTaskRef.reference.entityId}:decision:${input.kind ?? "approve-publication"}`,
-        idempotencyKey: `${reviewTaskRef.reference.entityId}:decision:${input.kind ?? "approve-publication"}`,
-        projectId: input.projectId,
-        actorId: "manager-1",
-        issuedAt: SCORING_RULES_TEST_ISSUED_AT,
-        authorization: stubContext(
-          input.projectId,
-          "manager-1",
-          ["review-audit.request-review", "review-audit.trace", "review-audit.decide-review"],
-          {
-            kind: "authorization-context",
-            reference: { entityId: `${reviewTaskRef.reference.entityId}:decide`, versionId: "1" },
-          },
-          SCORING_RULES_TEST_ISSUED_AT,
-        ),
-        payload: {
-          reviewTaskRef,
-          targetRef: reviewTaskRef.targetRef,
-          decision: { reviewType: "rule-conflict", kind: input.kind ?? "approve-publication" },
-          reasonCode: "client-reviewed",
-        },
-      } as never);
-      if (decided.kind !== "succeeded") {
-        throw new Error(`conflict review decision failed: ${JSON.stringify(decided)}`);
-      }
-      return decided.result.reviewDecisionRef;
     },
     async publishConfigurationSet(input) {
       for (const definitionType of Object.keys(input.documents).sort()) {
@@ -848,56 +658,6 @@ export const startScoringRulesFixture = async (): Promise<ScoringRulesPostgresFi
           throw new Error(`C18 submit failed for ${definitionType}: ${JSON.stringify(submitted)}`);
         }
         const revisionRef = submitted.result.knowledgeRevisionRef;
-        const requested = await governance.govern(
-          KnowledgeGovernanceCommandV1Schema.parse({
-            kind: "request-review",
-            commandId: `${revisionRef.reference.entityId}:review`,
-            idempotencyKey: `${revisionRef.reference.entityId}:review`,
-            projectId: input.projectId,
-            actorId: "manager-1",
-            issuedAt: SCORING_RULES_TEST_ISSUED_AT,
-            authorization: fixture.authorize({
-              projectId: input.projectId,
-              actorId: "manager-1",
-              branch: "knowledge-modeling.request-review",
-              entityId: `${revisionRef.reference.entityId}:review`,
-            }),
-            payload: {
-              revisionRef,
-              reviewPolicyRef: { entityId: "review-policy", versionId: "1" },
-            },
-          }),
-        );
-        if (requested.kind !== "succeeded" || requested.result.kind !== "review-task") {
-          throw new Error(`C18 request-review failed for ${definitionType}`);
-        }
-        const decided = await reviewAudit.decideReview({
-          kind: "decide-review",
-          commandId: `${revisionRef.reference.entityId}:decision`,
-          idempotencyKey: `${revisionRef.reference.entityId}:decision`,
-          projectId: input.projectId,
-          actorId: "manager-1",
-          issuedAt: SCORING_RULES_TEST_ISSUED_AT,
-          authorization: stubContext(
-            input.projectId,
-            "manager-1",
-            "review-audit.decide-review",
-            {
-              kind: "authorization-context",
-              reference: { entityId: `${revisionRef.reference.entityId}:decide`, versionId: "1" },
-            },
-            SCORING_RULES_TEST_ISSUED_AT,
-          ),
-          payload: {
-            reviewTaskRef: requested.result.reviewTaskRef,
-            targetRef: requested.result.reviewTaskRef.targetRef,
-            decision: { reviewType: "knowledge-revision", kind: "approve-publication" },
-            reasonCode: "client-reviewed",
-          },
-        } as never);
-        if (decided.kind !== "succeeded") {
-          throw new Error(`C18 decision failed for ${definitionType}: ${JSON.stringify(decided)}`);
-        }
         const published = await governance.govern(
           KnowledgeGovernanceCommandV1Schema.parse({
             kind: "publish-approved-release",
@@ -914,8 +674,8 @@ export const startScoringRulesFixture = async (): Promise<ScoringRulesPostgresFi
             }),
             payload: {
               revisionRef,
-              reviewDecisionRef: decided.result.reviewDecisionRef,
               effectiveFrom: SCORING_RULES_TEST_PUBLISH_AT,
+              reason: "synthetic-fixture-publication-confirmation",
             },
           }),
         );

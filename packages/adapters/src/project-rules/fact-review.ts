@@ -12,7 +12,7 @@ import {
 } from "@riskflow/contracts/project-rules";
 import {
   ContentArtifactRefV1Schema,
-  MODULE_BRANCH_ACTION_V1,
+  requiredActionsForBranchV1,
   type ContentArtifactRefV1,
 } from "@riskflow/contracts/ports";
 import {
@@ -24,15 +24,11 @@ import {
   type RuleFactReviewSourcesV1,
 } from "@riskflow/core/project-rules";
 import type { ArtifactRefV1, ArtifactStoreV1 } from "@riskflow/core/artifacts";
-import type {
-  TransactionUnitV1,
-  TransactionContextV1,
-  JsonObject,
-} from "@riskflow/core/persistence";
-import type { AgentTaskStoreV1 } from "@riskflow/core/agent-runtime";
-import type { ReviewAuditReadPortV1 } from "@riskflow/core/review-audit";
+import type { TransactionUnitV1, JsonObject } from "@riskflow/core/persistence";
+import type { AgentTaskSnapshotV1, AgentTaskStoreV1 } from "@riskflow/core/agent-runtime";
 import { grantsBranchActions, type LocalIdentityAccessV1 } from "@riskflow/core/access";
 import type { PostgresDatabase } from "../postgres/types.js";
+import type { PostgresReviewAuditAdapter } from "../review-audit/postgres-review-audit-adapter.js";
 
 const PURPOSE = "knowledge-modeling.rule-fact-revision";
 export const createRuleFactReviewAdapterV1 = (options: {
@@ -40,17 +36,14 @@ export const createRuleFactReviewAdapterV1 = (options: {
   artifacts: ArtifactStoreV1;
   transactions: TransactionUnitV1;
   access: LocalIdentityAccessV1;
-  reviews: ReviewAuditReadPortV1;
-  tasks: Pick<AgentTaskStoreV1, "getTask">;
-  authorizeReviewRead(context: RuleFactReviewContextV1): Promise<RuleFactReviewContextV1>;
-  assertPendingReview(
-    transaction: TransactionContextV1,
-    input: {
+  tasks: Pick<AgentTaskStoreV1, "getTask"> & {
+    findRuleFactTaskByCandidate(input: {
       projectId: string;
-      reviewTaskRef: import("@riskflow/contracts/ports").ReviewTaskRefV1;
       candidateRef: ContentArtifactRefV1;
-    },
-  ): Promise<boolean>;
+    }): Promise<AgentTaskSnapshotV1 | undefined>;
+  };
+  /** 仅历史复核任务读取；新修订不写复核表。 */
+  historicalReviews?: Pick<PostgresReviewAuditAdapter, "readRuleFactDecision">;
   sources(
     context: RuleFactReviewContextV1,
     manifest: RuleRuntimeFactManifestV1,
@@ -58,7 +51,7 @@ export const createRuleFactReviewAdapterV1 = (options: {
 }) => {
   const verify = async (
     context: RuleFactReviewContextV1,
-    branch: "review-audit.read" | "review-audit.decide-review" | "agent-task.read",
+    branch: "agent-task.read" | "risk-identification.supplement",
   ) => {
     if (
       context.projectId !== context.authorization.projectId ||
@@ -137,73 +130,34 @@ export const createRuleFactReviewAdapterV1 = (options: {
     );
     return { revision, candidate, validation: validation.result };
   };
-  const load = async (
+  const loadTask = async (
     context: RuleFactReviewContextV1,
-    target: RuleFactReviewTargetV1,
+    task: AgentTaskSnapshotV1,
   ): Promise<RuleFactReviewBundleV1> => {
-    let manifestRef: ContentArtifactRefV1;
+    const manifestRef = ContentArtifactRefV1Schema.parse(task.envelope.frozenInputRef);
     let candidateRef: ContentArtifactRefV1 | undefined;
     let validationRef: ContentArtifactRefV1 | undefined;
-    let reviewTaskRef: RuleFactReviewBundleV1["reviewTaskRef"];
-    let reviewStatus: RuleFactReviewBundleV1["reviewStatus"];
+    let revisionRef: ContentArtifactRefV1 | undefined;
     let partialResultRef: ContentArtifactRefV1 | undefined;
     let resultRef: ContentArtifactRefV1 | undefined;
-    if (target.kind === "review") {
-      const reader = grantsBranchActions(context.authorization.grantedActions, "review-audit.read")
-        ? context
-        : await options.authorizeReviewRead(context);
-      await verify(reader, "review-audit.read");
-      const result = await options.reviews.read({
-        kind: "task-detail",
-        queryId: reader.requestId,
-        projectId: reader.projectId,
-        actorId: reader.actorId,
-        requestedAt: reader.requestedAt,
-        authorization: reader.authorization,
-        payload: { reviewTaskRef: target.reviewTaskRef },
-      });
-      requireRuleFactReview(
-        result.kind === "succeeded" && result.result.kind === "task-detail",
-        "RULE_FACT_REVIEW_UNAVAILABLE",
-      );
-      const detail = result.result;
-      requireRuleFactReview(
-        detail.reviewType === "rule-facts" &&
-          isDeepStrictEqual(detail.reviewTaskRef, target.reviewTaskRef),
-        "RULE_FACT_REVIEW_BINDING_MISMATCH",
-      );
-      reviewTaskRef = detail.reviewTaskRef;
-      reviewStatus = detail.status;
-      manifestRef = ContentArtifactRefV1Schema.parse(detail.evidenceSnapshotRef);
-      candidateRef = ContentArtifactRefV1Schema.parse(detail.targetRef);
-      validationRef = ContentArtifactRefV1Schema.parse(detail.validationSnapshotRef);
-    } else {
-      await verify(context, "agent-task.read");
-      const task = await options.tasks.getTask(target.agentTaskRef);
-      requireRuleFactReview(
-        task &&
-          task.envelope.projectId === context.projectId &&
-          task.envelope.taskType === "rule-fact-extraction" &&
-          isDeepStrictEqual(task.envelope.agentTaskRef, target.agentTaskRef),
-        "RULE_FACT_TASK_BINDING_MISMATCH",
-      );
-      manifestRef = ContentArtifactRefV1Schema.parse(task.envelope.frozenInputRef);
-      const wait = task.execution?.domainReview;
-      if (wait) {
-        candidateRef = ContentArtifactRefV1Schema.parse(wait.candidateArtifactRef);
-        validationRef = ContentArtifactRefV1Schema.parse(wait.validationArtifactRef);
-        if ("kind" in wait) partialResultRef = wait.partialResultRef;
-        else reviewTaskRef = wait.reviewTaskRef;
+    const wait = task.execution?.domainReview;
+    if (wait) {
+      candidateRef = ContentArtifactRefV1Schema.parse(wait.candidateArtifactRef);
+      validationRef = ContentArtifactRefV1Schema.parse(wait.validationArtifactRef);
+      if ("kind" in wait) {
+        if (wait.kind === "input-required") partialResultRef = wait.partialResultRef;
+        if (wait.kind === "revision-required" && wait.revisionRef)
+          revisionRef = ContentArtifactRefV1Schema.parse(wait.revisionRef);
       }
-      partialResultRef ??= task.execution?.partialResultRef;
-      const completed = task.state.resultRef;
-      if (
-        completed?.status === "completed" &&
-        completed.agentTaskRef.taskType === "rule-fact-extraction" &&
-        "incrementRef" in completed
-      )
-        resultRef = ContentArtifactRefV1Schema.parse(completed.incrementRef);
     }
+    partialResultRef ??= task.execution?.partialResultRef;
+    const completed = task.state.resultRef;
+    if (
+      completed?.status === "completed" &&
+      completed.agentTaskRef.taskType === "rule-fact-extraction" &&
+      "incrementRef" in completed
+    )
+      resultRef = ContentArtifactRefV1Schema.parse(completed.incrementRef);
     const manifest = RuleRuntimeFactManifestV1Schema.parse(
       await read(context, manifestRef, "knowledge-modeling.rule-fact-manifest"),
     );
@@ -218,8 +172,7 @@ export const createRuleFactReviewAdapterV1 = (options: {
       requireRuleFactReview(
         isDeepStrictEqual(factSet.manifestRef, manifestRef) &&
           factSet.projectId === context.projectId &&
-          target.kind === "task" &&
-          isDeepStrictEqual(factSet.agentTaskRef, target.agentTaskRef),
+          isDeepStrictEqual(factSet.agentTaskRef, task.envelope.agentTaskRef),
         "RULE_FACT_SET_BINDING_MISMATCH",
       );
       candidateRef ??= factSet.candidateRef;
@@ -249,19 +202,58 @@ export const createRuleFactReviewAdapterV1 = (options: {
       ...(candidateRef ? { candidateRef } : {}),
       ...(validation ? { validation: validation.result } : {}),
       ...(validationRef ? { validationRef } : {}),
-      ...(reviewTaskRef ? { reviewTaskRef } : {}),
-      ...(reviewStatus ? { reviewStatus } : {}),
       ...(factSet ? { factSet } : {}),
       ...(partialResultRef ? { partialResultRef } : {}),
       ...(resultRef ? { resultRef } : {}),
+      ...(revisionRef ? { revisionRef } : {}),
+      agentTaskRef: task.envelope.agentTaskRef,
     };
+  };
+  const load = async (
+    context: RuleFactReviewContextV1,
+    target: RuleFactReviewTargetV1,
+  ): Promise<RuleFactReviewBundleV1> => {
+    await verify(context, "agent-task.read");
+    const task = await options.tasks.getTask(target.agentTaskRef);
+    requireRuleFactReview(
+      task &&
+        task.envelope.projectId === context.projectId &&
+        task.envelope.taskType === "rule-fact-extraction" &&
+        isDeepStrictEqual(task.envelope.agentTaskRef, target.agentTaskRef),
+      "RULE_FACT_TASK_BINDING_MISMATCH",
+    );
+    return loadTask(context, task);
+  };
+  const loadCandidate = async (
+    context: RuleFactReviewContextV1,
+    candidateRef: ContentArtifactRefV1,
+  ): Promise<RuleFactReviewBundleV1> => {
+    await verify(context, "risk-identification.supplement");
+    const task = await options.tasks.findRuleFactTaskByCandidate({
+      projectId: context.projectId,
+      candidateRef,
+    });
+    requireRuleFactReview(
+      task &&
+        task.envelope.projectId === context.projectId &&
+        task.envelope.taskType === "rule-fact-extraction",
+      "RULE_FACT_TASK_BINDING_MISMATCH",
+    );
+    const bundle = await loadTask(context, task);
+    requireRuleFactReview(
+      isDeepStrictEqual(bundle.candidateRef, candidateRef),
+      "RULE_FACT_CANDIDATE_BINDING_MISMATCH",
+    );
+    return bundle;
   };
   return createRuleFactReviewServiceV1({
     load,
+    loadCandidate,
     loadRevision,
     sources: options.sources,
     async save(context, command, prepare) {
-      await verify(context, "review-audit.decide-review");
+      await verify(context, "risk-identification.supplement");
+      const requiredAction = requiredActionsForBranchV1("risk-identification.supplement")[0];
       // C04预写在C03之外，C03只登记实际修订引用和审计；重投不再执行prepare。
       let prepared: Awaited<ReturnType<typeof prepare>> | undefined;
       const put = async (
@@ -282,7 +274,7 @@ export const createRuleFactReviewAdapterV1 = (options: {
             actorId: context.actorId,
             issuedAt: command.issuedAt,
             authorization: context.authorization,
-            requiredAction: MODULE_BRANCH_ACTION_V1["review-audit.decide-review"][0],
+            requiredAction,
             artifactKind: "content",
             purposeCode,
             mediaType: "application/json",
@@ -327,7 +319,6 @@ export const createRuleFactReviewAdapterV1 = (options: {
           {
             schemaVersion: "1",
             projectId: context.projectId,
-            reviewTaskRef: command.reviewTaskRef,
             originalCandidateRef: bundle.candidateRef,
             revisedCandidateRef,
             validationRef,
@@ -345,20 +336,20 @@ export const createRuleFactReviewAdapterV1 = (options: {
           commandKind: "rule-facts.revise",
           commandId: command.commandId,
           idempotencyKey: command.idempotencyKey,
-          payload: command as unknown as JsonObject,
+          payload: {
+            schemaVersion: command.schemaVersion,
+            commandId: command.commandId,
+            idempotencyKey: command.idempotencyKey,
+            issuedAt: command.issuedAt,
+            candidateRef: command.candidateRef,
+            replacements: command.replacements,
+            reason: command.reason,
+          } as unknown as JsonObject,
           actorRef: context.actorId,
           authorizationContextRef: context.authorization.authorizationContextRef,
           issuedAt: command.issuedAt,
         },
-        async (transaction) => {
-          if (
-            !(await options.assertPendingReview(transaction, {
-              projectId: context.projectId,
-              reviewTaskRef: command.reviewTaskRef,
-              candidateRef: command.candidateRef,
-            }))
-          )
-            throw new RuleFactReviewError("STALE_VERSION", "RULE_FACT_REVIEW_NOT_PENDING");
+        async () => {
           requireRuleFactReview(prepared && revisionRef, "RULE_FACT_REVISION_NOT_PREPARED");
           return {
             resultRef: revisionRef,
@@ -366,7 +357,7 @@ export const createRuleFactReviewAdapterV1 = (options: {
               auditEntryId: `audit:${randomUUID()}`,
               projectId: context.projectId,
               action: "rule-facts.revise",
-              targetRef: command.reviewTaskRef,
+              targetRef: command.candidateRef,
               actorRef: context.actorId,
               authorizationContextRef: context.authorization.authorizationContextRef,
               occurredAt: command.issuedAt,

@@ -23,9 +23,11 @@ import type {
 
 import { bootstrapInitialSystemAdministrator } from "../../src/auth/index.js";
 import {
+  createEngineeringResultReader,
   PostgresEngineeringDataCatalogAdapter,
   type PostgresEngineeringDataCatalogAdapterOptionsV1,
 } from "../../src/engineering-data/catalog/index.js";
+import { createSeriesObservationsReader } from "../../src/engineering-data/monitoring/index.js";
 import {
   startEngineeringContextSourceFixture,
   type EngineeringContextSourcePostgresFixture,
@@ -73,11 +75,6 @@ describe("C32 正式清洗目录读取", () => {
       db: fixture.runtime.db,
       access: fixture.access,
       artifactStore,
-      resolvers: {
-        resolveReadQuery: (query, options) => fixture.registry.resolveReadQuery(query, options),
-        resolveSnapshotQuery: (query, options) =>
-          fixture.monitoringStore.resolveSnapshotQuery(query, options),
-      },
     });
     return adapter.read({
       kind: "source-catalog",
@@ -182,11 +179,6 @@ describe("C32 正式清洗目录读取", () => {
       db: fixture.runtime.db,
       access: fixture.access,
       artifactStore: fixture.artifactStore,
-      resolvers: {
-        resolveReadQuery: (query, options) => fixture.registry.resolveReadQuery(query, options),
-        resolveSnapshotQuery: (query, options) =>
-          fixture.monitoringStore.resolveSnapshotQuery(query, options),
-      },
     });
     expect(
       await adapter.read({
@@ -229,11 +221,6 @@ describe("C32 正式清洗目录读取", () => {
       db: fixture.runtime.db,
       access: fixture.access,
       artifactStore: fixture.artifactStore,
-      resolvers: {
-        resolveReadQuery: (query, options) => fixture.registry.resolveReadQuery(query, options),
-        resolveSnapshotQuery: (query, options) =>
-          fixture.monitoringStore.resolveSnapshotQuery(query, options),
-      },
     });
     const authorization = await dashboardWorld.authorizeBranch(
       "c32-cleaning-dashboard-source",
@@ -756,11 +743,10 @@ describe("C32 PostgreSQL engineering data catalog adapter", () => {
       db: fixture.runtime.db,
       access: fixture.access,
       artifactStore: fixture.artifactStore,
-      resolvers: {
-        resolveReadQuery: (query, options) => fixture.registry.resolveReadQuery(query, options),
-        resolveSnapshotQuery: (query, options) =>
-          fixture.monitoringStore.resolveSnapshotQuery(query, options),
-      },
+      seriesObservations: createSeriesObservationsReader({
+        access: fixture.access,
+        monitoring: fixture.monitoringStore,
+      }),
     };
     catalog = new PostgresEngineeringDataCatalogAdapter(options);
 
@@ -803,28 +789,36 @@ describe("C32 PostgreSQL engineering data catalog adapter", () => {
     await fixture?.close();
   }, 60_000);
 
-  it("context-read 返回工程上下文、适用性维度与空间区段", async () => {
+  it("series-observations 经监测目录分支返回跨批次实际观测", async () => {
     const result = await catalog.read({
-      queryId: "c32-context-read",
+      queryId: "c32-series-observations",
       projectId,
       actorId: managerId,
       requestedAt: now,
-      authorization: await authorization("c32-context-read", "engineering-data.context-read"),
-      kind: "context-read",
-      payload: {},
+      authorization: await authorization(
+        "c32-series-observations",
+        "engineering-data.monitoring-catalog",
+        [sourceVersionRef],
+      ),
+      kind: "series-observations",
+      payload: {
+        monitoringSeriesRef: {
+          kind: "monitoring-series",
+          reference: { entityId: "c32-series", versionId: "1" },
+        },
+      },
     });
     expect(result.kind).toBe("succeeded");
-    if (result.kind !== "succeeded" || result.result.kind !== "context-read") return;
-    expect(result.result.contextStatus).toBe("preparing");
-    expect(result.result.applicabilityMetadata).toEqual({
-      constructionMethod: "variable-diameter-shield",
-      stratumCondition: "soft-soil",
-      engineeringStage: "expansion-preparation",
-    });
-    expect(result.result.missingApplicabilityDimensions).toEqual([]);
-    expect(result.result.currentProjectRevisionRef).toEqual(projectRevisionRef);
-    expect(result.result.spatialScopes).toHaveLength(1);
-    expect(result.result.spatialScopes[0]).toMatchObject({ name: "C32 区段" });
+    if (result.kind !== "succeeded" || result.result.kind !== "series-observations") return;
+    expect(result.result.items.map((item) => item.sourceSampleKey)).toEqual([
+      "s-6",
+      "s-7",
+      "s-8",
+      "s-9",
+      "s-10",
+    ]);
+    expect(result.result.items[0]?.canonicalUnit).toBe("mm");
+    expect(result.result.nextBefore).toBeUndefined();
   });
 
   it("source-catalog 列出已登记资料并带解析与段集事实", async () => {
@@ -899,92 +893,109 @@ describe("C32 PostgreSQL engineering data catalog adapter", () => {
     );
   });
 
-  it("read-result 回读 source-segments 与 monitoring-snapshot 登记结果", async () => {
-    const segmentResult = await catalog.read({
-      queryId: "c32-read-segments",
+  it("projection.result-read 回读 source-segments 与 monitoring-snapshot 登记结果", async () => {
+    const reader = createEngineeringResultReader({
+      access: fixture.access,
+      resolvers: {
+        resolveReadQuery: (query, options) => fixture.registry.resolveReadQuery(query, options),
+        resolveSnapshotQuery: (query, options) =>
+          fixture.monitoringStore.resolveSnapshotQuery(query, options),
+      },
+      now: () => new Date(now),
+    });
+    const segmentResult = await reader.readPage({
       projectId,
-      actorId: managerId,
+      queryResultRef: segmentQueryResultRef,
       requestedAt: now,
-      authorization: await authorization("c32-read-segments", "engineering-data.read-result", [
+      queryId: "c32-read-segments",
+      limit: 50,
+      authorization: await authorization("c32-read-segments", "projection.result-read", [
         sourceVersionRef,
       ]),
-      kind: "read-result",
-      payload: { queryResultRef: segmentQueryResultRef },
     });
-    expect(segmentResult.kind).toBe("succeeded");
-    if (
-      segmentResult.kind !== "succeeded" ||
-      segmentResult.result.kind !== "read-result" ||
-      segmentResult.result.result.kind !== "source-segments"
-    )
-      return;
-    expect(segmentResult.result.result.segmentSet.segments).toHaveLength(1);
-    expect(segmentResult.result.result.segmentSet.segments[0]).toMatchObject({
+    expect(segmentResult.kind).toBe("page");
+    if (segmentResult.kind !== "page" || segmentResult.queryType !== "source-segments") return;
+    const segmentItem = segmentResult.items[0];
+    if (segmentItem?.kind !== "source-segments") return;
+    expect(segmentItem.segmentSet.segments).toHaveLength(1);
+    expect(segmentItem.segmentSet.segments[0]).toMatchObject({
       chapterId: "chapter_1",
       segmentId: "segment_1",
       kind: "chapter",
       spatialScopeRefs: [spatialScopeRef],
     });
 
-    const monitoringResult = await catalog.read({
-      queryId: "c32-read-monitoring",
+    const monitoringResult = await reader.readPage({
       projectId,
-      actorId: managerId,
+      queryResultRef: monitoringQueryResultRef,
       requestedAt: now,
-      authorization: await authorization("c32-read-monitoring", "engineering-data.read-result", [
+      queryId: "c32-read-monitoring",
+      limit: 50,
+      authorization: await authorization("c32-read-monitoring", "projection.result-read", [
         sourceVersionRef,
       ]),
-      kind: "read-result",
-      payload: { queryResultRef: monitoringQueryResultRef },
     });
-    expect(monitoringResult.kind).toBe("succeeded");
-    if (
-      monitoringResult.kind !== "succeeded" ||
-      monitoringResult.result.kind !== "read-result" ||
-      monitoringResult.result.result.kind !== "monitoring-snapshot"
-    )
+    expect(monitoringResult.kind).toBe("page");
+    if (monitoringResult.kind !== "page" || monitoringResult.queryType !== "monitoring-snapshot") {
       return;
-    const snapshot = monitoringResult.result.result.snapshot;
-    expect(snapshot.monitoringSnapshotRef).toEqual(monitoringSnapshotRef);
-    expect(snapshot.alignedPoints.length).toBeGreaterThan(0);
-    expect(snapshot.features.shortTermSlope.status).toBe("available");
+    }
+    const monitoringItem = monitoringResult.items[0];
+    if (monitoringItem?.kind !== "monitoring-snapshot") return;
+    expect(monitoringItem.snapshot.monitoringSnapshotRef).toEqual(monitoringSnapshotRef);
+    expect(monitoringItem.snapshot.alignedPoints.length).toBeGreaterThan(0);
+    expect(monitoringItem.snapshot.features.shortTermSlope.status).toBe("available");
   });
 
-  it("无权、伪造引用与错误类型前缀同形失败", async () => {
+  it("无权、伪造引用与错工程一律同形失败，不披露目标存在性", async () => {
+    const reader = createEngineeringResultReader({
+      access: fixture.access,
+      resolvers: {
+        resolveReadQuery: (query, options) => fixture.registry.resolveReadQuery(query, options),
+        resolveSnapshotQuery: (query, options) =>
+          fixture.monitoringStore.resolveSnapshotQuery(query, options),
+      },
+      now: () => new Date(now),
+    });
     const wrongProject = await catalog.read({
       queryId: "c32-denied-project",
       projectId,
       actorId: managerId,
       requestedAt: now,
       authorization: {
-        ...(await authorization("c32-denied-project", "engineering-data.context-read")),
+        ...(await authorization("c32-denied-project", "engineering-data.source-catalog")),
         projectId: "project-other",
       },
-      kind: "context-read",
-      payload: {},
+      kind: "source-catalog",
+      payload: { pageSize: 10 },
     });
-    expect(wrongProject.kind).toBe("failed");
-    if (wrongProject.kind === "failed") {
-      expect(wrongProject.error.code).toBe("AUTHORIZATION_DENIED");
-    }
-    const bogus = await catalog.read({
-      queryId: "c32-denied-ref",
+    expect(wrongProject).toMatchObject({ kind: "failed", error: { code: "AUTHORIZATION_DENIED" } });
+
+    const bogus = await reader.readPage({
       projectId,
-      actorId: managerId,
-      requestedAt: now,
-      authorization: await authorization("c32-denied-ref", "engineering-data.read-result"),
-      kind: "read-result",
-      payload: {
-        queryResultRef: {
-          kind: "query-result",
-          reference: { entityId: "fabricated-ref", versionId: "1" },
-        },
+      queryResultRef: {
+        kind: "query-result",
+        reference: { entityId: "fabricated-ref", versionId: "1" },
       },
+      requestedAt: now,
+      queryId: "c32-denied-ref",
+      limit: 50,
+      authorization: await authorization("c32-denied-ref", "projection.result-read", [
+        sourceVersionRef,
+      ]),
     });
-    expect(bogus.kind).toBe("failed");
-    if (bogus.kind === "failed") {
-      expect(bogus.error.code).toBe("AUTHORIZATION_DENIED");
-    }
+    expect(bogus).toMatchObject({ kind: "failed", error: { code: "ENTITY_NOT_FOUND" } });
+
+    const crossProject = await reader.readPage({
+      projectId: "project-other",
+      queryResultRef: segmentQueryResultRef,
+      requestedAt: now,
+      queryId: "c32-denied-cross-project",
+      limit: 50,
+      authorization: await authorization("c32-denied-cross-project", "projection.result-read", [
+        sourceVersionRef,
+      ]),
+    });
+    expect(crossProject).toMatchObject({ kind: "failed", error: { code: "ENTITY_NOT_FOUND" } });
   });
 
   it("source-catalog 只转出登记 descriptor 已持有的交付方式与连接定义引用，不带连接秘密", async () => {

@@ -7,8 +7,11 @@ import {
   EvaluationUnitRefV1Schema,
 } from "../src/common/index.js";
 import {
+  SpatialProcessPlanV1Schema,
+  UnitBindingRevisionV1Schema,
   UnitPreflightCommandV1Schema,
   StartUnitCommandV1Schema,
+  ReassignRiskRecordCommandV1Schema,
   UnitMaintenanceCommandV1Schema,
   AssessmentStartCommandV1Schema,
   AssessmentScoringCommandV1Schema,
@@ -40,6 +43,33 @@ const unit = {
   businessSpatialScopeRef,
   engineeringProcessRef: ref("engineering-process", "process-excavation"),
 };
+it("同一工序在空间计划中只占一个位置，绑定修订必须保留来源与理由", () => {
+  const planned = {
+    processRef: unit.engineeringProcessRef,
+    missingMaterials: ["盾构始发专项方案"],
+  };
+  expect(SpatialProcessPlanV1Schema.safeParse([planned]).success).toBe(true);
+  expect(SpatialProcessPlanV1Schema.safeParse([planned, planned]).success).toBe(false);
+  const binding = {
+    kind: "bind-segment",
+    bindingRef: ref("unit-binding", "binding"),
+    versionNumber: 2,
+    projectId: "p",
+    actorId: "manager",
+    recordedAt: ISSUED_AT,
+    auditEntryId: "audit",
+    reason: "调整归属",
+    status: "inactive",
+    sourceVersionRef: ref("source-version", "source"),
+    sourceSegmentId: "src-ch-1",
+    unit,
+  };
+  expect(UnitBindingRevisionV1Schema.safeParse(binding).success).toBe(true);
+  expect(UnitBindingRevisionV1Schema.safeParse({ ...binding, reason: " " }).success).toBe(false);
+  expect(UnitBindingRevisionV1Schema.safeParse({ ...binding, unit: undefined }).success).toBe(
+    false,
+  );
+});
 
 /** 审批提交引用：审批点限定审批对象类型，对象版本随引用冻结。 */
 const approvalSubmissionRef = (approvalPoint: string, targetRef: unknown) => ({
@@ -133,6 +163,12 @@ const UNIT_SCOPED_COMMANDS: readonly UnitScopedCommand[] = [
     schema: StartUnitCommandV1Schema,
     kind: "start-unit",
     payload: { projectRevisionRef: ref("project-revision", "project") },
+  },
+  {
+    branch: "risk-identification.reassign-record",
+    schema: ReassignRiskRecordCommandV1Schema,
+    kind: "reassign-record",
+    payload: { riskRecordRef: ref("standardized-risk-record", "pending"), reason: "核实现场依据" },
   },
   {
     branch: "engineering-data.bind-segment",

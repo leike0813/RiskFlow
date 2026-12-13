@@ -5,6 +5,7 @@ import type { AuthorizationContextV2 } from "@riskflow/contracts/ports";
 import type { RecommendationTodoCandidatesInputV1 } from "../../src/recommendation/index.js";
 import { MeasureCandidateSetV1Schema, failRecommendation } from "@riskflow/core/recommendation";
 import * as recommendationMigration from "../../src/postgres/migrations/warning-response/deliver-response-recommendation/000045_response_recommendation.js";
+import { readUnitPlacement, registerUnitPlacement } from "../../src/evaluation-units/unit-placement.js";
 import { createPostgresRuntime } from "../../src/postgres/pool.js";
 import {
   C27_MEASURE_CATEGORY,
@@ -600,6 +601,60 @@ describe("C27 处置建议 PostgreSQL 链", () => {
       await state.countAuditForCommand("warning-response.create-candidate", "c27-bind-command"),
     ).toBe(1);
     expect(await state.countReceiptsForCommand("c27-bind-command")).toBe(1);
+  });
+
+  pgIt("建议候选继承已登记任务单元并拒绝冲突单元", async () => {
+    const state = fixture!;
+    const { opened, queryResultRef, agent } = await freezeAndBind({
+      prefix: "c27-unit-placement",
+      assessments: 1,
+    });
+    const unit = state.evaluationUnitRef;
+    await state.db.transaction().execute((transaction) =>
+      registerUnitPlacement(transaction, {
+        projectId: state.projectId,
+        fact: {
+          factKind: opened.taskRef.kind,
+          entityId: opened.taskRef.reference.entityId,
+          versionId: opened.taskRef.reference.versionId,
+        },
+        unit,
+        commandId: "c27-unit-placement-source",
+      }),
+    );
+    const conflictingUnit = {
+      ...unit,
+      engineeringProcessRef: {
+        ...unit.engineeringProcessRef,
+        reference: { ...unit.engineeringProcessRef.reference, entityId: "other-process" },
+      },
+    };
+    const conflict = await state.createCandidate({
+      commandId: "c27-unit-placement-conflict",
+      unit: conflictingUnit,
+      warningResponseTaskRef: opened.taskRef,
+      measureCandidateQueryResultRef: queryResultRef,
+      agentTaskResultRef: agent.agentResultRef!,
+      responseGenerationPolicyRef: state.generationPolicyRef,
+    });
+    expect(conflict.kind).toBe("failed");
+
+    const inherited = await state.createCandidate({
+      commandId: "c27-unit-placement-inherit",
+      warningResponseTaskRef: opened.taskRef,
+      measureCandidateQueryResultRef: queryResultRef,
+      agentTaskResultRef: agent.agentResultRef!,
+      responseGenerationPolicyRef: state.generationPolicyRef,
+    });
+    expect(inherited.kind).toBe("succeeded");
+    if (inherited.kind !== "succeeded" || inherited.result.kind !== "candidate") return;
+    expect(
+      await readUnitPlacement(state.db, state.projectId, {
+        factKind: inherited.result.recommendationCandidateRef.kind,
+        entityId: inherited.result.recommendationCandidateRef.reference.entityId,
+        versionId: inherited.result.recommendationCandidateRef.reference.versionId,
+      }),
+    ).toEqual(unit);
   });
 
   pgIt("真实 submit-recommendation 固定候选理由与单元，重复提交返回同一待审提交", async () => {

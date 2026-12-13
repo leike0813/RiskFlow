@@ -10,6 +10,7 @@ import {
 import {
   ModuleErrorV1Schema,
   type EngineeringSpatialScopeNodeV1,
+  type UnitBindingRevisionV1,
   type ModuleBranchV1,
   type ModuleErrorV1,
   type MonitoringBatchCatalogItemV1,
@@ -92,6 +93,22 @@ export interface WorkspaceContextSourceReaderV1 {
     readonly limit: number;
     readonly after?: EngineeringRevisionReadPositionV1;
   }): Promise<readonly ProjectBusinessRevisionV1[]>;
+  listProcessKinds(
+    after: string | undefined,
+    limit: number,
+  ): Promise<Extract<EngineeringWorkspaceReadSuccessV1, { kind: "process-kinds" }>["items"]>;
+  listUnitBindings(
+    projectId: string,
+    query: Extract<EngineeringWorkspaceReadRequestV1["payload"], { kind: "unit-bindings" }>,
+    visible: WorkspaceVisibilityV1,
+    limit: number,
+  ): Promise<UnitBindingRevisionV1[]>;
+  listActiveSpatialScopes(input: {
+    readonly projectId: string;
+    readonly projectRevisionRef: ProjectRevisionRefV1;
+    readonly visibility: WorkspaceVisibilityV1;
+    readonly limit: number;
+  }): Promise<EngineeringSpatialScopeNodeV1[]>;
   listSpatialRevisions(input: {
     readonly projectId: string;
     readonly projectRevisionRef: ProjectRevisionRefV1;
@@ -291,6 +308,7 @@ const pageSizeOf = (pageSize: number | undefined): number =>
 /** 读取分支：复用既有只读分支资格，不给读角色增授任何写权。 */
 const branchFor = (payload: {
   readonly kind: string;
+  readonly source?: { readonly kind: string };
   readonly subject?: WorkspaceSubjectV1;
 }): ModuleBranchV1 => {
   // 工程上下文与修订目录归入工程数据目录读面的存活分支（IP-05 R5，D-21 不得签发已退场分支）。
@@ -298,7 +316,11 @@ const branchFor = (payload: {
   if (payload.kind === "project-revisions" || payload.kind === "spatial-revisions") {
     return "engineering-data.source-catalog";
   }
-  if (payload.kind === "resolve-monitoring" || payload.kind === "monitoring-snapshots") {
+  if (
+    payload.source?.kind === "monitoring-series" ||
+    payload.kind === "resolve-monitoring" ||
+    payload.kind === "monitoring-snapshots"
+  ) {
     return "engineering-data.monitoring-catalog";
   }
   if (payload.kind === "conversion-failure") return "engineering-data.source-catalog";
@@ -311,8 +333,6 @@ const branchFor = (payload: {
 
 /** 上下文读面空间区段树的上限，与契约的 256 一致。 */
 const SPATIAL_SCOPE_NODE_MAX_V1 = 256;
-/** 修订目录单次读取上限：50 条正式页加一条探测。 */
-const REVISION_READ_PAGE_SIZE_V1 = 51;
 
 const positionSchema = z.strictObject({
   recordedAt: IsoDateTimeSchema,
@@ -548,6 +568,35 @@ export class PostgresEngineeringWorkspaceAdapter implements EngineeringWorkspace
         invocation: { kind: "human-session", sessionToken: valid.sessionToken },
       });
       switch (valid.payload.kind) {
+        case "process-kinds": {
+          const size = pageSizeOf(valid.payload.pageSize);
+          const rows = await this.#contextSource.listProcessKinds(
+            valid.payload.afterSubjectKey,
+            size + 1,
+          );
+          return succeeded({
+            kind: "process-kinds",
+            items: rows.slice(0, size),
+            ...(rows.length > size ? { nextSubjectKey: rows[size - 1]!.subjectKey } : {}),
+          });
+        }
+        case "unit-bindings": {
+          const size = pageSizeOf(valid.payload.pageSize);
+          const visible = await this.#access.workspaceVisibility(decision.context, branch);
+          const rows = await this.#contextSource.listUnitBindings(
+            valid.projectId,
+            valid.payload,
+            visible,
+            size + 1,
+          );
+          return succeeded({
+            kind: "unit-bindings",
+            items: rows.slice(0, size),
+            ...(rows.length > size
+              ? { nextBindingId: rows[size - 1]!.bindingRef.reference.entityId }
+              : {}),
+          });
+        }
         case "context":
           return await this.#readContext(valid, decision);
         case "ingestion":
@@ -660,47 +709,12 @@ export class PostgresEngineeringWorkspaceAdapter implements EngineeringWorkspace
       decision.context,
       "engineering-data.source-catalog",
     );
-    const nodes: EngineeringSpatialScopeNodeV1[] = [];
-    const seenScopeIds = new Set<string>();
-    let after: EngineeringRevisionReadPositionV1 | undefined;
-    while (seenScopeIds.size < SPATIAL_SCOPE_NODE_MAX_V1) {
-      const rows = await this.#contextSource.listSpatialRevisions({
-        projectId: request.projectId,
-        projectRevisionRef,
-        visibility,
-        limit: REVISION_READ_PAGE_SIZE_V1,
-        ...(after === undefined ? {} : { after }),
-      });
-      for (const row of rows) {
-        const scopeId = row.spatialScopeRef.reference.entityId;
-        if (seenScopeIds.has(scopeId)) continue;
-        seenScopeIds.add(scopeId);
-        const current = await this.#contextSource.readCurrentSpatialRevision(
-          request.projectId,
-          scopeId,
-        );
-        if (current === undefined || current.status !== "active") continue;
-        nodes.push({
-          spatialScopeRef: current.spatialScopeRef,
-          ...(current.parentScopeRef === undefined
-            ? {}
-            : { parentSpatialScopeRef: current.parentScopeRef }),
-          name: current.name,
-          ...(current.worksiteLocation === ""
-            ? {}
-            : { worksiteLocation: current.worksiteLocation }),
-        });
-        if (seenScopeIds.size >= SPATIAL_SCOPE_NODE_MAX_V1) break;
-      }
-      const last = rows.at(-1);
-      if (rows.length < REVISION_READ_PAGE_SIZE_V1 || last === undefined) break;
-      after = {
-        recordedAt: last.systemTime.recordedAt,
-        entityId: last.spatialScopeRef.reference.entityId,
-        versionId: last.spatialScopeRef.reference.versionId,
-      };
-    }
-    return nodes;
+    return this.#contextSource.listActiveSpatialScopes({
+      projectId: request.projectId,
+      projectRevisionRef,
+      visibility,
+      limit: SPATIAL_SCOPE_NODE_MAX_V1,
+    });
   }
 
   /**

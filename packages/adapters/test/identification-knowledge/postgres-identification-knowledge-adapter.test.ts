@@ -238,6 +238,113 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
       ]),
     });
     expect(await readSiteEvidence([])).toEqual({ kind: "succeeded", evidence: [] });
+
+    const allowedSegmentId = evidence[0]!.locator.sourceSegmentId;
+    const excludedSegmentId =
+      world.segmentIds.find((segmentId) => segmentId !== allowedSegmentId) ??
+      "segment-outside-unit";
+    const unitReader = new PostgresIdentificationPreparationKnowledgeReader({
+      narrowRead: {
+        preparationRead: {
+          readExactPreparation: async (input) => {
+            const result = await fixture.cleaning.store.readExactPreparation(input);
+            if (result.kind !== "ok") return result;
+            return {
+              ...result,
+              snapshot: {
+                ...result.snapshot,
+                unitSelection: {
+                  unit: {
+                    businessSpatialScopeRef: result.snapshot.spatialScopeRefs[0]!,
+                    engineeringProcessRef: {
+                      kind: "engineering-process",
+                      reference: { entityId: "unit-process", versionId: "1" },
+                    },
+                  },
+                  readableSegmentIds: result.snapshot.sourceVersionRefs.map(() => [
+                    allowedSegmentId,
+                  ]),
+                  unboundSegmentCount: 1,
+                  unboundSegmentIds: [allowedSegmentId],
+                  engineeringProcessName: "始发",
+                },
+              },
+            };
+          },
+        } as typeof fixture.cleaning.store,
+        engineeringData: fixture.cleaning.registry,
+      },
+      authorize: async (input) =>
+        fixture.authorizationFor(input.invocationId, input.branch, input.projectId),
+      artifactStore: fixture.cleaning.artifactStore,
+    });
+    const unitSlice = await unitReader.readSegmentSlice({
+      projectId: world.projectId,
+      preparationSnapshotRef: world.snapshotRef,
+      sourceSegmentSetRef: world.sourceSegmentSetRef,
+      segmentIds: [allowedSegmentId],
+      limit: 1,
+      actorId,
+      requestedAt,
+      requestId: nextId("unit-readable-segment"),
+    });
+    expect(unitSlice.kind).toBe("succeeded");
+    expect(
+      await unitReader.readSegmentSlice({
+        projectId: world.projectId,
+        preparationSnapshotRef: world.snapshotRef,
+        sourceSegmentSetRef: world.sourceSegmentSetRef,
+        segmentIds: [excludedSegmentId],
+        limit: 1,
+        actorId,
+        requestedAt,
+        requestId: nextId("unit-excluded-segment"),
+      }),
+    ).toMatchObject({ kind: "failed", error: { code: "AUTHORIZATION_DENIED" } });
+    expect(
+      await unitReader.checkEvidence({
+        projectId: world.projectId,
+        preparationSnapshotRef: world.snapshotRef,
+        evidenceReferences: [
+          evidence[0]!,
+          {
+            locator: { sourceSegmentId: excludedSegmentId },
+            sourceVersion: evidence[0]!.sourceVersion,
+          } as never,
+        ],
+        purposeCode: "identification-knowledge-package",
+        actorId,
+        requestedAt,
+        requestId: nextId("unit-evidence"),
+      }),
+    ).toMatchObject({
+      kind: "succeeded",
+      items: [
+        { disposition: "eligible" },
+        { disposition: "rejected", reasonCode: "segment-not-readable" },
+      ],
+    });
+    const unitSiteEvidence = await unitReader.readSiteEvidence({
+      projectId: world.projectId,
+      preparationSnapshotRef: world.snapshotRef,
+      actorId,
+      requestedAt,
+      requestId: nextId("unit-site-evidence"),
+      workItem,
+    });
+    expect(unitSiteEvidence).toMatchObject({
+      kind: "succeeded",
+      engineeringProcessName: "始发",
+      evidence: [expect.objectContaining({ evidence: evidence[0], unbound: true })],
+    });
+    if (unitSiteEvidence.kind === "succeeded") {
+      expect(
+        unitSiteEvidence.evidence.every(
+          (item) => item.evidence.locator.sourceSegmentId === allowedSegmentId,
+        ),
+      ).toBe(true);
+    }
+
     for (const [targetBytes, accepted] of [
       [5 * 1024 * 1024, true],
       [STRUCTURED_DOCUMENT_JSON_LD_MAX_BYTES_V1, false],

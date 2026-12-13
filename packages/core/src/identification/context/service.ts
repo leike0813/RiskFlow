@@ -3436,6 +3436,9 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
         stateParameters: relationshipPayload.currentNode.stateParameters,
         monitoringIndicators: relationshipPayload.currentNode.monitoringIndicators,
         evidence: relationshipPayload.currentNode.evidence,
+        ...(snapshot.schemaVersion === "2" && snapshot.unit
+          ? { unit: snapshot.unit, engineeringProcessName: site?.engineeringProcessName }
+          : {}),
         ...(site?.evidence.length ? { siteEvidence: site.evidence } : {}),
       },
       forceDependencies: [...forceDependencies],

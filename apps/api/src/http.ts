@@ -105,6 +105,10 @@ import {
   type SourceOriginalReadPortV1,
   EngineeringFreezeCommandV1Schema,
   EngineeringFreezeResultV1Schema,
+  ReassignRiskRecordCommandV1Schema,
+  ReassignRiskRecordResultV1Schema,
+  type ReassignRiskRecordCommandV1,
+  type ReassignRiskRecordResultV1,
   UnitPreflightCommandV1Schema,
   UnitPreflightResultV1Schema,
   StartUnitCommandV1Schema,
@@ -595,6 +599,9 @@ export interface ApiPortsV1 {
   readonly knowledgeModeling?: KnowledgeModelingPortV1;
   /** C19 组装窄端口：独立注入位，未注入时对应命令分支不激活。 */
   readonly applicableRuleSetAssembly?: ApplicableRuleSetAssemblyPortV1;
+  readonly reassignRecord?: (
+    command: ReassignRiskRecordCommandV1,
+  ) => Promise<ReassignRiskRecordResultV1>;
   readonly unitPreflight?: (command: UnitPreflightCommandV1) => Promise<UnitPreflightResultV1>;
   readonly startUnit?: (
     command: StartUnitCommandV1,
@@ -1060,6 +1067,15 @@ export const HTTP_ROUTE_CATALOG_V1: readonly HttpRouteEntryV1[] = Object.freeze(
     (ports, request) =>
       ports.startUnit?.(request as StartUnitCommandV1) ?? missingPort("startUnit"),
     [["risk-identification.start-unit", "start-unit"]],
+  ),
+  ...commandRoutes(
+    ReassignRiskRecordCommandV1Schema,
+    ReassignRiskRecordResultV1Schema,
+    "reassignRecord",
+    (ports, request) =>
+      ports.reassignRecord?.(request as ReassignRiskRecordCommandV1) ??
+      missingPort("reassignRecord"),
+    [["risk-identification.reassign-record", "reassign-record"]],
   ),
   ...commandRoutes(
     UnitMaintenanceCommandV1Schema,

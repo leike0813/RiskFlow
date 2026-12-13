@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import {
+  EvaluationUnitRefV1Schema,
   EvidenceReferenceSchema,
   PersistedEvidenceReferenceSchema,
   IdentifierSchema,
@@ -538,6 +539,7 @@ export const MAX_MODEL_CONTEXT_SITE_SEGMENTS_V2 = 24;
 export const MAX_MODEL_CONTEXT_SITE_TEXT_LENGTH_V2 = 1200;
 
 const ModelContextSiteEvidenceV2Schema = z.strictObject({
+  unbound: z.literal(true).optional(),
   evidence: EvidenceReferenceSchema,
   text: z.string().min(1).max(MAX_MODEL_CONTEXT_SITE_TEXT_LENGTH_V2),
 });
@@ -615,6 +617,8 @@ export type ModelContextPayloadV1 = z.infer<typeof ModelContextPayloadV1Schema>;
 export const ModelContextPayloadV2Schema = ModelContextPayloadV1Schema.extend({
   schemaVersion: z.literal("2"),
   stateParameters: ModelContextStateParametersV1Schema.extend({
+    unit: EvaluationUnitRefV1Schema.optional(),
+    engineeringProcessName: z.string().min(1).max(256).optional(),
     siteEvidence: z
       .array(ModelContextSiteEvidenceV2Schema)
       .min(1)

@@ -530,8 +530,8 @@ const startSearchDockFixture = async (): Promise<SearchDockFixtureV1> => {
     };
     const seedWarningTaskScale = async (count: number): Promise<void> => {
       const template = (
-        await sqlRows<{ task_id: string }>(
-          "SELECT task_id FROM business.warning_response_tasks WHERE project_id = $1 ORDER BY created_at ASC LIMIT 1",
+        await sqlRows<{ task_id: string; aggregation_key: Record<string, unknown> }>(
+          "SELECT task_id, aggregation_key FROM business.warning_response_tasks WHERE project_id = $1 ORDER BY created_at ASC LIMIT 1",
           [projectId],
         )
       )[0];
@@ -547,6 +547,10 @@ const startSearchDockFixture = async (): Promise<SearchDockFixtureV1> => {
           task_id: taskId,
           current_version_id: "1",
           risk_input_entity_id: `${SCALE_KEYWORD}-warning-risk-${index}`,
+          aggregation_key: {
+            ...template.aggregation_key,
+            riskInputEntityId: `${SCALE_KEYWORD}-warning-risk-${index}`,
+          },
           created_at: SCALE_RECORDED_AT,
           updated_at: SCALE_RECORDED_AT,
         })),
@@ -557,6 +561,10 @@ const startSearchDockFixture = async (): Promise<SearchDockFixtureV1> => {
         overrides: taskIds.map((taskId, index) => ({
           task_id: taskId,
           version_id: "1",
+          aggregation_key: {
+            ...template.aggregation_key,
+            riskInputEntityId: `${SCALE_KEYWORD}-warning-risk-${index}`,
+          },
           occurred_at: new Date(Date.parse(SCALE_RECORDED_AT) + index).toISOString(),
           recorded_at: SCALE_RECORDED_AT,
         })),

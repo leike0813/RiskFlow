@@ -650,6 +650,9 @@ export const evaluateWorkflowEntryGate = (payload: WorkflowStartPayloadV1): Work
         payload.projectRevisionRef,
         ...spaces,
         ...payload.sourceVersionRefs,
+        ...(payload.identificationPreparationSnapshotRef
+          ? [payload.identificationPreparationSnapshotRef]
+          : []),
         ...contexts.map((context) => context.applicabilityMetadataSnapshotRef),
         ...perContext.flatMap((entry) => entry.monitoring),
         ...contexts.flatMap((context) =>

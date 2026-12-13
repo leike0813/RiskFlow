@@ -17,6 +17,7 @@
  */
 
 import { clearTimeout, setTimeout } from "node:timers";
+import { createRecordReassignment } from "../../../packages/adapters/dist/identification/candidate-finalization/index.js";
 import { createRegisteredResourceAuthorizerV1 } from "../../../packages/adapters/dist/auth/index.js";
 import { createRuleFactReviewAdapterV1 } from "../../../packages/adapters/dist/project-rules/index.js";
 import {
@@ -507,6 +508,26 @@ export const createDeploymentApiPortsV1 = (options) => {
     ...(options.sourceOriginal === undefined ? {} : { sourceOriginal: options.sourceOriginal }),
     // engineeringData 端口就是同一真实 context-source registry 的原端口。
     engineeringData: options.contextSource,
+    ...(options.isUnitRunActive && options.unitRunPolicy
+      ? {
+          unitPreflight: (command) =>
+            options.contextSource.unitPreflight(
+              command,
+              options.unitRunPolicy(command.projectId) ? options.isUnitRunActive : undefined,
+            ),
+          startUnit: (command) =>
+            options.contextSource.startUnit(
+              command,
+              options.unitRunPolicy(command.projectId),
+              options.workflow,
+              options.isUnitRunActive,
+            ),
+        }
+      : {}),
+    reassignRecord: createRecordReassignment(options),
+    ...(options.contextSource.unitMaintenance
+      ? { unitMaintenance: (command) => options.contextSource.unitMaintenance(command) }
+      : {}),
     engineeringDataCatalog,
     systemKnowledgeGovernance: options.systemKnowledgeGovernance,
     knowledgeModeling: {

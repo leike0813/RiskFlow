@@ -16,6 +16,11 @@ import {
   type PostgresRuntime,
 } from "./pool.js";
 import { PostgresTransactionUnit } from "./transaction-unit.js";
+export {
+  lockUnitRunInTransaction,
+  readLatestUnitRunInTransaction,
+  registerUnitIdentificationRunInTransaction,
+} from "./transaction-unit.js";
 
 export type {
   PostgresConnectionConfig,

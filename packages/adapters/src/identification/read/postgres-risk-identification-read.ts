@@ -27,7 +27,11 @@ import {
 } from "@riskflow/core/identification/graph";
 import type { IdentificationGraphWorkPlanBodyV1 } from "@riskflow/core/identification/graph";
 import type { JsonValue } from "@riskflow/core/persistence";
-import { placedOutsideUnitPredicate } from "../../evaluation-units/unit-placement.js";
+import {
+  placedOutsideUnitPredicate,
+  riskVersionKey,
+  supersededRiskVersions,
+} from "../../evaluation-units/unit-placement.js";
 import {
   requiredActionsForBranchV1,
   ReviewDecisionRefV1Schema,
@@ -97,6 +101,25 @@ import { DeploymentAuthorizationError } from "../../auth/deployment-authorizatio
 import type { PostgresLocalIdentityAccess } from "../../auth/postgres-local-identity-access.js";
 
 const GRAPH_TABLE = "business.identification_graph_results";
+// C24 的运行状态随阶段换版本。单元启动登记的是 C30 父批次，按冻结输入回查。
+const belongsToRunUnit = (
+  projectId: string,
+  runId: string,
+  unit: EvaluationUnitRefV1 | undefined,
+) =>
+  unit === undefined
+    ? sql<boolean>`true`
+    : sql<boolean>`NOT EXISTS (
+    SELECT 1 FROM business.identification_graph_results g
+    WHERE g.project_id=${projectId} AND g.run_id=${runId} AND g.result_kind='input-snapshot'
+      AND NOT ${placedOutsideUnitPredicate({
+        projectId,
+        factKind: "unit-identification-run",
+        unit,
+        factEntityId: sql<string>`g.parent_run_ref->'reference'->>'entityId'`,
+        factVersionId: sql<string>`g.parent_run_ref->'reference'->>'versionId'`,
+      })}
+  )`;
 const FINALIZATION_TABLE = "business.identification_finalization_results";
 const RECORDS_TABLE = "business.standardized_risk_records";
 const STAGE_CODE_V1 = "risk-identification.read";
@@ -661,6 +684,30 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     };
   }
 
+  async #canManageProject(query: RiskIdentificationReadQueryV1): Promise<boolean> {
+    try {
+      const actions = requiredActionsForBranchV1("risk-identification.reassign-record");
+      const decision = await this.#authorization.authorizeBusinessAction({
+        projectId: query.projectId,
+        actorId: query.actorId,
+        actions: [...actions],
+        branch: "risk-identification.reassign-record",
+        invocationId: query.queryId,
+        requestedSpatialScopeRefs: [],
+        requestedSourceVersionRefs: [],
+      });
+      return (
+        !decision.redacted &&
+        decision.context.projectId === query.projectId &&
+        decision.context.actorId === query.actorId &&
+        actions.every((action) => decision.context.grantedActions.includes(action))
+      );
+    } catch (error) {
+      if (isDeniedError(error)) return false;
+      throw error;
+    }
+  }
+
   #denied(causalRunId: string, branch: ModuleBranchV1): ModuleErrorV1 {
     return readError({
       code: "AUTHORIZATION_DENIED",
@@ -830,6 +877,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     const row = await this.#db
       .selectFrom(latest)
       .selectAll()
+      .where(belongsToRunUnit(projectId, runId, unit))
       .where(
         placedOutsideUnitPredicate({
           projectId,
@@ -857,6 +905,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       .where("result_kind", "=", "run-state")
       .where("run_id", "=", runId)
       .where("run_version_id", "=", runVersionId)
+      .where(belongsToRunUnit(projectId, runId, unit))
       .where(
         placedOutsideUnitPredicate({
           projectId,
@@ -1365,6 +1414,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       const processNodeName = nodeNames?.get(item.nodeId);
       return {
         workItemRef: item.workItemRef,
+        ...(workPlan?.inputSnapshot.unit ? { unit: workPlan.inputSnapshot.unit } : {}),
         processNodeId: item.nodeId,
         ...(processNodeName === undefined ? {} : { processNodeName }),
         status: workItemStatus.get(refKey(item.workItemRef.reference)) ?? "pending",
@@ -1623,8 +1673,20 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       return failed(this.#blocked("run-read-reference-overflow", query.queryId));
     }
 
+    const process = workPlan?.processWorkItem;
     return succeeded({
       kind: "run-read",
+      ...(process && workPlan?.inputSnapshot.unit
+        ? {
+            processWorkItem: {
+              unit: workPlan.inputSnapshot.unit,
+              workItemRef: process.workItemRef,
+              engineeringProcessName: process.engineeringProcessName,
+              bindingStatus: process.bindingStatus,
+              unboundSegmentCount: process.unboundSegmentCount,
+            },
+          }
+        : {}),
       runRef: {
         kind: "workflow-run",
         reference: { entityId: runId, versionId: stateRow.runVersionId },
@@ -1637,9 +1699,13 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       agentTaskRefs: [...agentTaskRefs.values()],
       approvalSubmissionRefs: [...approvalSubmissionRefs.values()],
       resultCounts: {
-        plannedWorkItemCount: workItems.length,
-        completedWorkItemCount: runState.completedWorkItemRefs.length,
-        failedWorkItemCount: runState.failedWorkItemRefs.length,
+        plannedWorkItemCount: process ? 1 : workItems.length,
+        completedWorkItemCount: process
+          ? Number(runState.completedWorkItemRefs.length === workItems.length)
+          : runState.completedWorkItemRefs.length,
+        failedWorkItemCount: process
+          ? Number(runState.failedWorkItemRefs.length > 0)
+          : runState.failedWorkItemRefs.length,
         zeroResultCount: runState.zeroResults.length,
         acceptedCount: runState.acceptedRiskRecordRefs.length,
         pendingReviewCount: runState.pendingGroupRefs.length,
@@ -1662,9 +1728,26 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
    * 目录与仪表盘共享的 accepted 候选片段（design D-04）：同工程、正文为对象、三项登记列
    * 非空且已成立自动或人工验收。只表达登记列事实，不解析正文。
    */
-  #candidateRecordPredicate(projectId: string): RawBuilder<SqlBool> {
+  #candidateRecordPredicate(
+    projectId: string,
+    classification: "assigned" | "pending" = "assigned",
+  ): RawBuilder<SqlBool> {
+    const classificationPredicate =
+      classification === "pending"
+        ? sql<SqlBool>`payload #>> '{placement,classification}' = 'pending'
+          AND NOT EXISTS (
+            SELECT 1 FROM business.standardized_risk_records AS reassigned
+            WHERE reassigned.project_id = ${projectId}
+              AND reassigned.risk_record_id = business.standardized_risk_records.risk_record_id
+              AND reassigned.payload #> '{placement,reassignedFrom}' = jsonb_build_object(
+                'entityId', business.standardized_risk_records.risk_record_id,
+                'versionId', business.standardized_risk_records.version_id
+              )
+          )`
+        : sql<SqlBool>`payload #>> '{placement,classification}' IS DISTINCT FROM 'pending'`;
     return sql<SqlBool>`project_id = ${projectId}
       AND jsonb_typeof(payload) = 'object'
+      AND ${classificationPredicate}
       AND spatial_scope_refs IS NOT NULL
       AND source_version_refs IS NOT NULL
       AND evidence_references IS NOT NULL
@@ -1714,6 +1797,10 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       riskRecordRef: riskRecordRef.data,
       processNodeId: envelope.data.record.processNodeId,
       riskEventSummary: envelope.data.record.riskEvent,
+      ...(envelope.data.placement === undefined ? {} : { placement: envelope.data.placement }),
+      ...(envelope.data.placement?.engineeringProcessName === undefined
+        ? {}
+        : { engineeringProcessName: envelope.data.placement.engineeringProcessName }),
       compositeConfidence: envelope.data.compositeConfidence,
       acceptanceKind,
       spatialScopeRefs,
@@ -1732,6 +1819,10 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     const pageSize = query.payload.pageSize ?? 50;
     const visible = this.#recordVisibility(query, verified);
     const runFilter = query.payload.identificationRunRef;
+    const pendingClassification = query.payload.pendingClassification === true;
+    if (pendingClassification && !(await this.#canManageProject(query))) {
+      return failed(this.#denied(query.queryId, branch));
+    }
 
     // 业务过滤下推为数据库谓词，当前资源权限在有界页逐项判断：验收路线、
     // 运行引用与工序节点都在 SQL 侧求值，不再「读全量可见行再在内存截断」。工序节点与
@@ -1742,7 +1833,12 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
         .selectFrom(RECORDS_TABLE)
         .selectAll()
         // 目录与仪表盘共用同一 accepted 候选；验收方式再按请求收窄。
-        .where(this.#candidateRecordPredicate(query.projectId))
+        .where(
+          this.#candidateRecordPredicate(
+            query.projectId,
+            pendingClassification ? "pending" : "assigned",
+          ),
+        )
         .where(
           placedOutsideUnitPredicate({
             projectId: query.projectId,
@@ -1816,13 +1912,29 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       });
     }
     const processNodeNames = await this.#catalogProcessNodeNames(query, verified, nameNeeds);
+    const superseded = await supersededRiskVersions(
+      this.#db,
+      query.projectId,
+      visibleItems.map(({ item }) => item.riskRecordRef.reference),
+    );
     const items: RiskRecordCatalogItemV1[] = visibleItems.map(({ row, item }) => {
       const snapshotRef = IdentificationInputSnapshotRefV1Schema.safeParse(row.input_snapshot_ref);
       const runRef = WorkflowRunRefV1Schema.safeParse(row.identification_run_ref);
-      if (!snapshotRef.success || !runRef.success) return item;
+      const envelope = StandardizedRiskRecordEnvelopeSchema.safeParse(row.payload);
+      if (!snapshotRef.success || !runRef.success || !envelope.success) return item;
       const key = `${runRef.data.reference.entityId}\u0000${refKey(snapshotRef.data.reference)}\u0000${item.processNodeId}`;
       const processNodeName = processNodeNames.get(key);
-      return processNodeName === undefined ? item : { ...item, processNodeName };
+      const placement = envelope.data.placement;
+      return {
+        ...item,
+        ...(placement?.engineeringProcessName === undefined
+          ? {}
+          : { engineeringProcessName: placement.engineeringProcessName }),
+        ...(superseded.has(riskVersionKey(item.riskRecordRef.reference))
+          ? { basisSuperseded: true }
+          : {}),
+        ...(processNodeName === undefined ? {} : { processNodeName }),
+      };
     });
     const next = rows.length > pageSize ? encodeCursor(cursor + pageSize) : undefined;
     return succeeded({
@@ -1895,19 +2007,22 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     const branch = READ_BRANCH_V1["record-read"];
     const denied = () => failed(this.#denied(query.queryId, branch));
     const payload = query.payload;
-    // 两种互斥身份（design D-03）：精确引用按登记版本命中；裸身份按 (project_id,risk_record_id)
-    // 主键取该记录唯一登记版本，不扫目录、不引入"最新风险"概念。
+    // 精确引用按登记版本读取；裸身份按 (project_id,risk_record_id) 取最新版本，不扫目录。
     const requestedRef = "riskRecordRef" in payload ? payload.riskRecordRef : undefined;
     const recordId =
       "riskRecordId" in payload ? payload.riskRecordId : payload.riskRecordRef.reference.entityId;
 
     let row: StandardizedRiskRecordDbRow | undefined;
     try {
-      row = await this.#db
+      let recordQuery = this.#db
         .selectFrom(RECORDS_TABLE)
         .selectAll()
         .where("project_id", "=", query.projectId)
-        .where("risk_record_id", "=", recordId)
+        .where("risk_record_id", "=", recordId);
+      if (requestedRef !== undefined) {
+        recordQuery = recordQuery.where("version_id", "=", requestedRef.reference.versionId);
+      }
+      row = await recordQuery
         .where(
           placedOutsideUnitPredicate({
             projectId: query.projectId,
@@ -1917,6 +2032,8 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
             unit: query.unit,
           }),
         )
+        .orderBy("created_at", "desc")
+        .orderBy("version_id", "desc")
         .executeTakeFirst();
     } catch (error) {
       throw mapPostgresError(error, `${STAGE_CODE_V1}.record-read`);
@@ -1925,8 +2042,13 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     if (row === undefined) {
       return denied();
     }
-    if (requestedRef !== undefined && row.version_id !== requestedRef.reference.versionId) {
+    const rowEnvelope = StandardizedRiskRecordEnvelopeSchema.safeParse(row.payload);
+    if (!rowEnvelope.success || rowEnvelope.data.riskRecordId !== row.risk_record_id)
       return denied();
+    if (rowEnvelope.data.placement?.classification === "pending") {
+      if (requestedRef === undefined || !(await this.#canManageProject(query))) {
+        return denied();
+      }
     }
     const item = this.#catalogItem(row);
     if (item === undefined || !(await this.#recordVisibility(query, verified)(item)))
@@ -1964,10 +2086,21 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
         ? undefined
         : await this.#processNodeNamesOfPlan(query, mechanism.plan);
     const processNodeName = nodeNames?.get(envelope.data.record.processNodeId);
+    const placement = envelope.data.placement;
+    const superseded = await supersededRiskVersions(this.#db, query.projectId, [
+      riskRecordRef.data.reference,
+    ]);
 
     return succeeded({
       kind: "record-read",
       ...(processNodeName === undefined ? {} : { processNodeName }),
+      ...(placement === undefined ? {} : { placement }),
+      ...(placement?.engineeringProcessName === undefined
+        ? {}
+        : { engineeringProcessName: placement.engineeringProcessName }),
+      ...(superseded.has(riskVersionKey(riskRecordRef.data.reference))
+        ? { basisSuperseded: true }
+        : {}),
       riskRecordRef: riskRecordRef.data,
       record: envelope.data.record,
       riskMechanismEntryIds: [...riskMechanismEntryIds],

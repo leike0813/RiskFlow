@@ -617,6 +617,7 @@ interface GovernanceCatalogRowV1 {
   readonly definition_id: string;
   readonly definition_version_id: string;
   readonly definition_type: string;
+  readonly subject_key: string;
   readonly revision_id: string | null;
   readonly revision_version_id: string | null;
   readonly release_id: string | null;
@@ -634,6 +635,7 @@ const governanceCatalogStateSql = (projectId: string, definitionType: string) =>
     d.definition_id,
     d.version_id AS definition_version_id,
     d.definition_type,
+    d.subject_key,
     lr.revision_id,
     lr.revision_version_id,
     ar.release_id,
@@ -916,6 +918,7 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
         reference: { entityId: row.definition_id, versionId: row.definition_version_id },
       },
       definitionType: row.definition_type as KnowledgeDefinitionTypeV1,
+      ...(row.subject_key ? { subjectKey: row.subject_key } : {}),
       lifecycleStatus: row.lifecycle_status as KnowledgeGovernanceLifecycleFilterV1,
       ...(row.revision_id === null || row.revision_version_id === null
         ? {}

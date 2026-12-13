@@ -3400,4 +3400,117 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
       error: { code: "AUTHORIZATION_DENIED", category: "authorization" },
     });
   }, 240_000);
+
+  it("预警与处置任务在同一写链按评估准备冻结单元落位", async () => {
+    const state = fixture!;
+    const unit = {
+      businessSpatialScopeRef: state.c25.businessSpatialScopeRef,
+      engineeringProcessRef: {
+        kind: "engineering-process" as const,
+        reference: { entityId: "process-warning-unit", versionId: "1" },
+      },
+    };
+    const riskInput = await state.c25.registerExternalRiskEvent("warning-unit-placement");
+    const assessment = await state.assess({
+      suffix: "unit-placement",
+      unit,
+      riskInput,
+    });
+    const opened = await state.adapter.open(
+      await state.openCommand({
+        commandId: "c26-open-unit-placement",
+        assessmentRecordRef: assessment.assessmentRecordRef,
+      }),
+    );
+    expect(opened, JSON.stringify(opened)).toMatchObject({ kind: "succeeded" });
+    if (opened.kind !== "succeeded") return;
+
+    const taskRef = opened.result.warningResponseTaskRefs[0]!;
+    const placements = await state.db
+      .selectFrom("business.evaluation_unit_placements")
+      .select([
+        "fact_kind",
+        "fact_entity_id",
+        "fact_version_id",
+        "engineering_process_entity_id",
+        "business_spatial_scope_entity_id",
+      ])
+      .where("project_id", "=", state.projectId)
+      .where("command_id", "=", "c26-open-unit-placement")
+      .execute();
+    expect(placements.filter((row) => row.fact_kind === "warning-record")).toHaveLength(
+      assessment.triggerTypes.length,
+    );
+    expect(placements.filter((row) => row.fact_kind === "warning-response-task")).toMatchObject([
+      {
+        fact_entity_id: taskRef.reference.entityId,
+        fact_version_id: taskRef.reference.versionId,
+        engineering_process_entity_id: "process-warning-unit",
+        business_spatial_scope_entity_id: state.c25.businessSpatialScopeRef.reference.entityId,
+      },
+    ]);
+
+    const warningCatalog = await state.adapter.read(
+      await readQuery(state, {
+        queryId: "c26-read-unit-warning-catalog",
+        payload: { operation: "warning-catalog", riskInput },
+      }),
+    );
+    if (warningCatalog.kind !== "succeeded") {
+      throw new Error(JSON.stringify(warningCatalog));
+    }
+    if (warningCatalog.kind !== "succeeded" || warningCatalog.result.kind !== "warning-catalog")
+      return;
+    expect(warningCatalog.result.items.filter((item) => item.unit !== undefined)).toHaveLength(
+      assessment.triggerTypes.length,
+    );
+    expect(warningCatalog.result.items.find((item) => item.unit)?.unit).toEqual(unit);
+
+    for (const payload of [
+      { operation: "warning-read", warningRecordRef: opened.result.warningRecordRefs[0]! },
+      { operation: "task-read", warningResponseTaskRef: taskRef },
+    ]) {
+      const query = await readQuery(state, { queryId: `c26-unit-${payload.operation}`, payload });
+      expect(await state.adapter.read(query)).toMatchObject({
+        kind: "succeeded",
+        result: { unit },
+      });
+    }
+
+    const taskCatalog = await state.adapter.read(
+      await readQuery(state, {
+        queryId: "c26-read-unit-task-catalog",
+        payload: { operation: "task-catalog", riskInput },
+      }),
+    );
+    expect(taskCatalog.kind).toBe("succeeded");
+    if (taskCatalog.kind !== "succeeded" || taskCatalog.result.kind !== "task-catalog") return;
+    expect(
+      taskCatalog.result.items.find(
+        (item) => item.taskRef.reference.entityId === taskRef.reference.entityId,
+      )?.unit,
+    ).toEqual(unit);
+
+    const closed = await state.adapter.closeTask(
+      await state.closeTaskCommand({
+        commandId: "c26-close-unit-placement",
+        warningResponseTaskRef: taskRef,
+      }),
+    );
+    expect(closed.kind).toBe("succeeded");
+    if (closed.kind !== "succeeded" || closed.result.kind !== "task-closure") return;
+    const closedCatalog = await state.adapter.read(
+      await readQuery(state, {
+        queryId: "c26-read-closed-unit-task-catalog",
+        payload: { operation: "task-catalog", riskInput },
+      }),
+    );
+    expect(closedCatalog.kind).toBe("succeeded");
+    if (closedCatalog.kind !== "succeeded" || closedCatalog.result.kind !== "task-catalog") return;
+    expect(
+      closedCatalog.result.items.find(
+        (item) => item.taskRef.reference.entityId === taskRef.reference.entityId,
+      ),
+    ).toMatchObject({ status: "closed", unit });
+  }, 300_000);
 });

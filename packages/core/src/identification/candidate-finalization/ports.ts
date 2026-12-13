@@ -65,6 +65,7 @@ export interface IdentificationWorkPlanWorkItemV1 {
  * 以及本运行应当收集的已校验候选集合。C22 不提供生产回退实现，缺失时组合根拒绝构造。
  */
 export interface IdentificationWorkPlanExactV1 {
+  readonly processWorkItem?: import("../graph/schema.js").IdentificationGraphWorkPlanBodyV1["processWorkItem"];
   readonly workPlanRef: IdentificationWorkPlanRefV1;
   readonly inputSnapshotRef: IdentificationInputSnapshotRefV1;
   readonly inputSnapshot: PersistedIdentificationInputSnapshot;

@@ -441,6 +441,59 @@ describe("IP-10 输入快照：同一版本组合与确定性身份", () => {
 });
 
 describe("IP-10 工作计划：覆盖、稳定排序与缺项阻断", () => {
+  it("工程工序只形成一个工作项，绑定筛选节点，未绑定和退役时仍可检索", () => {
+    const build = (processId: string, nodeIds: string[]) => {
+      const unit = {
+        businessSpatialScopeRef: preparationSnapshot().spatialScopeRefs[0]!,
+        engineeringProcessRef: {
+          kind: "engineering-process" as const,
+          reference: versionRef(processId),
+        },
+      };
+      const snapshot = resolveIdentificationInputSnapshot({ ...validResolveInput(), unit });
+      const inputSnapshotRef = identificationInputSnapshotRefFor({
+        unit,
+        projectId: PROJECT,
+        preparationSnapshotRef: PREPARATION_SNAPSHOT_REF,
+        policySetRef: snapshot.identificationPolicySetRef,
+        processModelReleaseRef: PROCESS_MODEL_RELEASE,
+        retrievalEvidenceBaseReleaseRef: RETRIEVAL_EVIDENCE_BASE_RELEASE,
+      });
+      const result = buildIdentificationWorkPlan({
+        ...planInput({}),
+        inputSnapshotRef,
+        inputSnapshot: snapshot,
+        workPlanRef: identificationWorkPlanRefFor({ projectId: PROJECT, inputSnapshotRef }),
+        preparationSnapshot: preparationSnapshot({
+          spatialScopeRefs: [unit.businessSpatialScopeRef],
+          unitSelection: {
+            unit,
+            unboundSegmentCount: 1,
+            readableSegmentIds: [["s1"], ["s2"]],
+            processBindings: nodeIds.map((nodeId) => ({
+              nodeId,
+              processModelReleaseRef: snapshot.processModelReleaseRef,
+            })),
+          },
+        }),
+      });
+      if (result.kind !== "ready") throw new Error(result.reasonCode);
+      return result.body;
+    };
+    const first = build("launch", [NODE_APPLICABLE_A]);
+    expect(first.processWorkItem).toMatchObject({ bindingStatus: "bound", unboundSegmentCount: 1 });
+    expect(first.workItems.map((node) => node.nodeId)).toEqual([NODE_APPLICABLE_A]);
+    const second = build("tunnel", [NODE_APPLICABLE_A]);
+    expect(first.processWorkItem?.workItemRef).not.toEqual(second.processWorkItem?.workItemRef);
+    expect(first.workPlanRef).not.toEqual(second.workPlanRef);
+    const all = build("launch", []);
+    expect(all.processWorkItem?.bindingStatus).toBe("unbound");
+    expect(all.workItems).toHaveLength(2);
+    const retired = build("launch", ["retired"]);
+    expect(retired.processWorkItem?.bindingStatus).toBe("pending-review");
+    expect(retired.workItems).toHaveLength(2);
+  });
+
   it("覆盖全部适用工序并按 nodeId 升序，排除项单独成列", () => {
     const result = buildIdentificationWorkPlan(planInput({}));
 

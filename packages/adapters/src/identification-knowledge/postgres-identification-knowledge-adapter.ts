@@ -137,6 +137,7 @@ import {
 } from "../knowledge-governance/index.js";
 import type { PostgresScoringRulesAdapter } from "../scoring-rules/index.js";
 import { IDENTIFICATION_KNOWLEDGE_CANDIDATE_PURPOSE_V1 } from "./purposes.js";
+import { authorizedScopes } from "../auth/authorized-scopes.js";
 
 const SCHEMA_VERSION = "1";
 export const IDENTIFICATION_KNOWLEDGE_VALIDATION_PURPOSE_V1 = "identification-knowledge-validation";
@@ -605,6 +606,29 @@ const retainedSegmentsFor = (
     (input) => input.sourceVersionRef && versionedEquals(input.sourceVersionRef, sourceVersionRef),
   )?.retainedSegmentIds ?? [];
 
+const readableSegmentsFor = (
+  snapshot: Extract<IdentificationPreparationExactReadV1, { kind: "ok" }>["snapshot"],
+  sourceVersionRef: SourceVersionRefV1,
+): readonly string[] => {
+  const memberIndex = snapshot.sourceVersionRefs.findIndex((ref) =>
+    versionedEquals(ref, sourceVersionRef),
+  );
+  const selection = snapshot.unitSelection;
+  if (selection === undefined) return [];
+  return memberIndex < 0 ? [] : (selection.readableSegmentIds[memberIndex] ?? []);
+};
+
+const retainedReadableSegmentsFor = (
+  result: DataCleaningResultV1,
+  snapshot: Extract<IdentificationPreparationExactReadV1, { kind: "ok" }>["snapshot"],
+  sourceVersionRef: SourceVersionRefV1,
+): readonly string[] => {
+  const retained = retainedSegmentsFor(result, sourceVersionRef);
+  if (snapshot.unitSelection === undefined) return retained;
+  const readable = new Set(readableSegmentsFor(snapshot, sourceVersionRef));
+  return retained.filter((segmentId) => readable.has(segmentId));
+};
+
 /**
  * D-38：逐组证据的读取身份。C15 精确准备读取与 C11 证据访问都按 requestId 幂等，同一校验
  * 内不同证据组必须各自持有可重放的派生身份，否则第二组会被当作同键改载荷而整组被拒。
@@ -716,6 +740,26 @@ export class PostgresIdentificationPreparationKnowledgeReader implements Identif
     this.#artifactStore = options.artifactStore;
   }
 
+  async #authorizeSpatialScopes(
+    input: Omit<IdentificationKnowledgeAuthorizationRequestV1, "requestedSpatialScopeRefs"> & {
+      readonly requestedSpatialScopeRefs: readonly SpatialScopeRefV1[];
+    },
+  ): Promise<AuthorizationContextV2> {
+    const { requestedSpatialScopeRefs, ...request } = input;
+    const base = await this.#authorize(request);
+    const spatialScopeRefs = authorizedScopes(base.spatialScopeRefs, requestedSpatialScopeRefs);
+    if (spatialScopeRefs === undefined) {
+      throw new IdentificationKnowledgeModuleError(
+        moduleError({
+          code: "AUTHORIZATION_DENIED",
+          branch: input.branch,
+          causalRunId: input.invocationId,
+        }),
+      );
+    }
+    return this.#authorize({ ...request, requestedSpatialScopeRefs: spatialScopeRefs });
+  }
+
   async checkStandardRetrievalText(
     input: Parameters<IdentificationPreparationKnowledgeReaderV1["checkStandardRetrievalText"]>[0],
   ): Promise<boolean> {
@@ -738,7 +782,7 @@ export class PostgresIdentificationPreparationKnowledgeReader implements Identif
       ) {
         return false;
       }
-      const authorization = await this.#authorize({
+      const authorization = await this.#authorizeSpatialScopes({
         ...(input.taskRef === undefined ? {} : { taskRef: input.taskRef }),
         projectId: input.projectId,
         actorId: input.actorId,
@@ -825,9 +869,11 @@ export class PostgresIdentificationPreparationKnowledgeReader implements Identif
         member === undefined ||
         segmentSet === undefined ||
         !versionedEquals(segmentSet, member.sourceSegmentSetRef) ||
-        !retainedSegmentsFor(preparation.result, member.sourceVersionRef).includes(
-          evidence.locator.sourceSegmentId,
-        )
+        !retainedReadableSegmentsFor(
+          preparation.result,
+          preparation.snapshot,
+          member.sourceVersionRef,
+        ).includes(evidence.locator.sourceSegmentId)
       )
         return unavailable();
       const key = `${member.sourceVersionRef.reference.entityId}:${member.sourceVersionRef.reference.versionId}`;
@@ -886,7 +932,7 @@ export class PostgresIdentificationPreparationKnowledgeReader implements Identif
           !workItem.sourceSegmentSetRefs?.some((ref) => versionedEquals(ref, segmentSet))
         )
           return [];
-        return retainedSegmentsFor(preparation.result, source)
+        return retainedReadableSegmentsFor(preparation.result, preparation.snapshot, source)
           .slice(0, 8)
           .map((sourceSegmentId) => ({
             locator: { sourceSegmentId },
@@ -894,10 +940,15 @@ export class PostgresIdentificationPreparationKnowledgeReader implements Identif
           }));
       })
       .slice(0, MAX_MODEL_CONTEXT_SITE_SEGMENTS_V2);
-    if (references.length === 0) return { kind: "succeeded", evidence: [] };
+    const selection = preparation.snapshot.unitSelection;
+    const unbound = new Set<string>(selection?.unboundSegmentIds);
+    const process = selection?.engineeringProcessName
+      ? { engineeringProcessName: selection.engineeringProcessName }
+      : {};
+    if (references.length === 0) return { kind: "succeeded", ...process, evidence: [] };
 
     try {
-      const authorization = await this.#authorize({
+      const authorization = await this.#authorizeSpatialScopes({
         projectId: input.projectId,
         actorId: input.actorId,
         invocationId: input.requestId,
@@ -913,12 +964,23 @@ export class PostgresIdentificationPreparationKnowledgeReader implements Identif
       );
       return {
         kind: "succeeded",
+        ...process,
         evidence: references.flatMap((evidence, index) => {
           const text = blocksBySegment[index]!.map((block) => block.text)
             .join("\n")
             .trim()
             .slice(0, MAX_MODEL_CONTEXT_SITE_TEXT_LENGTH_V2);
-          return text ? [{ evidence, text }] : [];
+          return text
+            ? [
+                {
+                  evidence,
+                  text,
+                  ...(unbound.has(evidence.locator.sourceSegmentId)
+                    ? { unbound: true as const }
+                    : {}),
+                },
+              ]
+            : [];
         }),
       };
     } catch (error) {
@@ -1009,7 +1071,11 @@ export class PostgresIdentificationPreparationKnowledgeReader implements Identif
       };
     }
     const retained = new Set(
-      retainedSegmentsFor(preparation.result, preparation.snapshot.sourceVersionRefs[memberIndex]!),
+      retainedReadableSegmentsFor(
+        preparation.result,
+        preparation.snapshot,
+        preparation.snapshot.sourceVersionRefs[memberIndex]!,
+      ),
     );
     if (!input.segmentIds.every((segmentId) => retained.has(segmentId))) {
       return {
@@ -1021,7 +1087,7 @@ export class PostgresIdentificationPreparationKnowledgeReader implements Identif
         }),
       };
     }
-    const authorization = await this.#authorize({
+    const authorization = await this.#authorizeSpatialScopes({
       ...(input.taskRef === undefined ? {} : { taskRef: input.taskRef }),
       projectId: input.projectId,
       actorId: input.actorId,
@@ -1141,7 +1207,7 @@ export class PostgresIdentificationPreparationKnowledgeReader implements Identif
       requestedAt: input.requestedAt,
     });
     if (preparation.kind === "error") return { kind: "failed", error: preparation.error };
-    const authorization = await this.#authorize({
+    const authorization = await this.#authorizeSpatialScopes({
       ...(input.taskRef === undefined ? {} : { taskRef: input.taskRef }),
       projectId: input.projectId,
       actorId: input.actorId,
@@ -1151,6 +1217,13 @@ export class PostgresIdentificationPreparationKnowledgeReader implements Identif
       requestedSpatialScopeRefs: [...preparation.snapshot.spatialScopeRefs],
       requestedSourceVersionRefs: [...preparation.snapshot.sourceVersionRefs],
     });
+    const isInUnit = (reference: EvidenceReference): boolean =>
+      preparation.snapshot.unitSelection === undefined ||
+      readableSegmentsFor(preparation.snapshot, {
+        kind: "source-version",
+        reference: reference.sourceVersion,
+      }).includes(reference.locator.sourceSegmentId);
+    const unitEvidence = input.evidenceReferences.filter(isInUnit);
     const read = await this.#narrowRead.engineeringData.read({
       kind: "evidence-access",
       queryId: input.requestId,
@@ -1159,10 +1232,14 @@ export class PostgresIdentificationPreparationKnowledgeReader implements Identif
       requestedAt: input.requestedAt,
       authorization,
       payload: {
-        evidenceReferences: [...input.evidenceReferences],
+        evidenceReferences: unitEvidence,
         purposeCode: input.purposeCode,
       },
     });
+    const evidenceKey = (
+      sourceVersion: { readonly entityId: string; readonly versionId: string },
+      segmentId: string,
+    ): string => JSON.stringify([sourceVersion.entityId, sourceVersion.versionId, segmentId]);
     const readable = new Set<string>();
     if (read.kind === "succeeded") {
       const resolved = await this.#narrowRead.engineeringData.resolveReadQuery({
@@ -1175,7 +1252,7 @@ export class PostgresIdentificationPreparationKnowledgeReader implements Identif
       });
       if (resolved.kind === "succeeded" && resolved.result.kind === "evidence-access") {
         for (const item of resolved.result.items) {
-          readable.add(item.segment.sourceSegmentId);
+          readable.add(evidenceKey(item.sourceVersionRef.reference, item.segment.sourceSegmentId));
         }
       }
     }
@@ -1189,17 +1266,23 @@ export class PostgresIdentificationPreparationKnowledgeReader implements Identif
               disposition: "rejected" as const,
               reasonCode: "segment-excluded-by-cleaning",
             }
-          : readable.has(reference.locator.sourceSegmentId)
+          : !isInUnit(reference)
             ? {
-                evidenceReference: reference,
-                disposition: "eligible" as const,
-                reasonCode: "eligible",
-              }
-            : {
                 evidenceReference: reference,
                 disposition: "rejected" as const,
                 reasonCode: "segment-not-readable",
-              },
+              }
+            : readable.has(evidenceKey(reference.sourceVersion, reference.locator.sourceSegmentId))
+              ? {
+                  evidenceReference: reference,
+                  disposition: "eligible" as const,
+                  reasonCode: "eligible",
+                }
+              : {
+                  evidenceReference: reference,
+                  disposition: "rejected" as const,
+                  reasonCode: "segment-not-readable",
+                },
       ),
     };
   }
@@ -2474,10 +2557,12 @@ export class PostgresIdentificationKnowledgeAdapter {
               definitionType: "retrieval-evidence-base",
               candidateArtifactRef,
               evidenceReferences: preparation.snapshot.sourceVersionRefs.flatMap((source) =>
-                retainedSegmentsFor(preparation.result, source).map((sourceSegmentId) => ({
-                  locator: { sourceSegmentId },
-                  sourceVersion: source.reference,
-                })),
+                retainedReadableSegmentsFor(preparation.result, preparation.snapshot, source).map(
+                  (sourceSegmentId) => ({
+                    locator: { sourceSegmentId },
+                    sourceVersion: source.reference,
+                  }),
+                ),
               ),
             },
           },
@@ -2595,6 +2680,9 @@ export class PostgresIdentificationKnowledgeAdapter {
         kind: "succeeded",
         result: {
           kind: "identification-basis",
+          ...(preparation.snapshot.unitSelection === undefined
+            ? {}
+            : { unit: preparation.snapshot.unitSelection.unit }),
           processModelReleaseRef: ProcessModelReleaseRefV1Schema.parse({
             kind: "process-model-release",
             reference: processModel.releaseRef.reference,
@@ -2681,7 +2769,13 @@ export class PostgresIdentificationKnowledgeAdapter {
           {
             sourceVersionRef,
             sourceSegmentSetRef,
-            retainedSegmentIds: [...retainedSegmentsFor(preparation.result, sourceVersionRef)],
+            retainedSegmentIds: [
+              ...retainedReadableSegmentsFor(
+                preparation.result,
+                preparation.snapshot,
+                sourceVersionRef,
+              ),
+            ],
             excludedSegmentIds: [
               ...new Set(
                 preparation.result.inputs

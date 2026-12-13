@@ -71,7 +71,11 @@ export type IdentificationSiteEvidenceReaderV2 = (input: {
   readonly preparationSnapshotRef: IdentificationPreparationSnapshotRefV1;
   readonly workItem: IdentificationContextWorkItemV1;
 }) => Promise<
-  | { readonly kind: "succeeded"; readonly evidence: readonly ModelContextSiteEvidenceV2[] }
+  | {
+      readonly kind: "succeeded";
+      readonly engineeringProcessName?: string;
+      readonly evidence: readonly ModelContextSiteEvidenceV2[];
+    }
   | { readonly kind: "failed"; readonly error: ModuleErrorV1 }
 >;
 

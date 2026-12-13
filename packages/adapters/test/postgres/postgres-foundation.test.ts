@@ -98,6 +98,7 @@ import * as materialQueryBoundsMigration from "../../src/postgres/migrations/kno
 import * as workflowGovernanceMigration from "../../src/postgres/migrations/platform/standardize-and-govern-workflows/000075_workflow_governance.js";
 import * as approvalMigration from "../../src/postgres/migrations/review-audit/reshape-command-and-read-surfaces/000077_approval_submissions_and_decisions.js";
 import * as placementMigration from "../../src/postgres/migrations/platform/reshape-command-and-read-surfaces/000078_evaluation_unit_placements.js";
+import * as processMigration from "../../src/postgres/migrations/engineering-data/establish-evaluation-units-and-bindings/000079_engineering_processes_and_bindings.js";
 import * as membershipSingleRoleMigration from "../../src/postgres/migrations/platform/unify-authorization-on-actions/000076_membership_single_role.js";
 
 import * as fixtureMigration from "./fixtures/migrations/platform/deliver-postgresql-outbox-and-checkpoint-foundation/900001_fixture_fact.js";
@@ -745,6 +746,13 @@ const testMigrationManifest = [
         "reshape-command-and-read-surfaces",
         "evaluation_unit_placements",
         placementMigration,
+      ],
+      [
+        79,
+        "engineering-data",
+        "establish-evaluation-units-and-bindings",
+        "engineering_processes_and_bindings",
+        processMigration,
       ],
     ] as const
   ).map(([sequence, domain, change, name, module]) => ({

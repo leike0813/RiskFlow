@@ -123,6 +123,7 @@ import type { PostgresLocalIdentityAccess } from "../auth/postgres-local-identit
 import { mapPostgresError } from "../postgres/pool.js";
 import { getPostgresTransaction } from "../postgres/transaction-unit.js";
 import type { PostgresDatabase } from "../postgres/types.js";
+import { inheritUnit, registerUnitPlacement } from "../evaluation-units/unit-placement.js";
 import type { EffectForecastExecutorResolverV1 } from "./forecast-executors.js";
 
 type JsonColumn = JsonValue;
@@ -2119,7 +2120,11 @@ export class PostgresResponseLifecycleAdapter
     });
     const contentDigest = sha256CanonicalJson(outcome);
     const recordedAt = this.#nowIso();
-    const atomic = this.#atomicCommand(valid, FORECAST_COMMAND_KIND_V1, valid);
+    const inheritedCommand = await inheritUnit(this.#db, valid, {
+      kind: "response-recommendation",
+      reference: valid.payload.forecastInputSnapshot.responseRecommendationRef.reference,
+    });
+    const atomic = this.#atomicCommand(inheritedCommand, FORECAST_COMMAND_KIND_V1, valid);
     await this.#executeWithRetry(atomic, async (transactionContext): Promise<AtomicCommitV1> => {
       const transaction = asTransaction(transactionContext);
       const auditEntryId = `audit-${valid.commandId}:response-forecast`;
@@ -2323,7 +2328,11 @@ export class PostgresResponseLifecycleAdapter
       });
       const contentDigest = sha256CanonicalJson(record);
       const recordedAt = this.#nowIso();
-      const atomic = this.#atomicCommand(valid, EXECUTION_COMMAND_KIND_V1, valid);
+      const inheritedCommand =
+        adoptedSource === undefined
+          ? valid
+          : await inheritUnit(this.#db, valid, adoptedSource.responseRecommendationRef);
+      const atomic = this.#atomicCommand(inheritedCommand, EXECUTION_COMMAND_KIND_V1, valid);
       await this.#executeWithRetry(atomic, async (transactionContext): Promise<AtomicCommitV1> => {
         const transaction = asTransaction(transactionContext);
         const auditEntryId = `audit-${valid.commandId}:response-execution`;
@@ -2558,7 +2567,13 @@ export class PostgresResponseLifecycleAdapter
         recordedBy: verified.actorId,
       });
       const contentDigest = sha256CanonicalJson(record);
-      const atomic = this.#atomicCommand(publicCommand, FEEDBACK_COMMAND_KIND_V1, valid);
+      const inheritedCommand = await inheritUnit(
+        this.#db,
+        publicCommand,
+        payload.executionRecordRef,
+        valid.actualAssessmentRecordRef,
+      );
+      const atomic = this.#atomicCommand(inheritedCommand, FEEDBACK_COMMAND_KIND_V1, valid);
       const event = DomainEventV1Schema.parse({
         schemaVersion: "1",
         eventId: `warning-feedback-recorded-${feedbackRef.reference.entityId}-${feedbackRef.reference.versionId}`,
@@ -2953,7 +2968,8 @@ export class PostgresResponseLifecycleAdapter
       });
       const contentDigest = sha256CanonicalJson(fact);
       const recordedAt = this.#nowIso();
-      const atomic = this.#atomicCommand(valid, DEVIATION_COMMAND_KIND_V1, valid);
+      const inheritedCommand = await inheritUnit(this.#db, valid, payload.feedbackRef);
+      const atomic = this.#atomicCommand(inheritedCommand, DEVIATION_COMMAND_KIND_V1, valid);
       await this.#executeWithRetry(atomic, async (transactionContext): Promise<AtomicCommitV1> => {
         const transaction = asTransaction(transactionContext);
         const auditEntryId = `audit-${valid.commandId}:response-deviation`;
@@ -3005,6 +3021,18 @@ export class PostgresResponseLifecycleAdapter
           } as never)
           .onConflict((conflict) => conflict.doNothing())
           .execute();
+        if (inheritedCommand.unit) {
+          await registerUnitPlacement(transaction as unknown as Transaction<PostgresDatabase>, {
+            projectId: valid.projectId,
+            fact: {
+              factKind: deviationFactRef.kind,
+              entityId: deviationFactRef.reference.entityId,
+              versionId: deviationFactRef.reference.versionId,
+            },
+            unit: inheritedCommand.unit,
+            commandId: valid.commandId,
+          });
+        }
         return {
           // C03 回执只承载公共引用：偏差事实引用是 C28 私有，公开锚点是命令的预测引用。
           resultRef: payload.effectForecastRef,
@@ -3826,6 +3854,7 @@ export class PostgresResponseLifecycleAdapter
       readonly actorId: string;
       readonly issuedAt: string;
       readonly authorization: AuthorizationContextV2;
+      readonly unit?: AtomicCommandV1["unit"];
     },
     commandKind: string,
     payload: object,
@@ -3842,6 +3871,7 @@ export class PostgresResponseLifecycleAdapter
       actorRef: command.actorId,
       authorizationContextRef: command.authorization.authorizationContextRef,
       issuedAt: command.issuedAt,
+      ...(command.unit === undefined ? {} : { unit: command.unit }),
     };
   }
 

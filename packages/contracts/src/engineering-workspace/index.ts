@@ -27,6 +27,8 @@ import {
   IdentificationPreparationSnapshotRefV1Schema,
   DiagnosticArtifactRefV1Schema,
   EngineeringSpatialScopeNodeV1Schema,
+  EngineeringProcessRefV1Schema,
+  UnitBindingRevisionV1Schema,
   MonitoringBatchCatalogItemV1Schema,
   MonitoringBatchRefV1Schema,
   MonitoringSeriesCatalogItemV1Schema,
@@ -38,6 +40,7 @@ import {
   SourceSegmentSetRefV1Schema,
   SourceVersionRefV1Schema,
   SpatialScopeRefV1Schema,
+  SpatialProcessPlanV1Schema,
   StructuredDocumentConversionRefV1Schema,
   StructuredDocumentConversionStatisticsV1Schema,
   StructuredDocumentConversionStatusV1Schema,
@@ -145,6 +148,7 @@ export const SpatialBusinessRevisionV1Schema = z.strictObject({
   effectivePeriod: EffectivePeriodV1Schema,
   systemTime: SystemTimeV1Schema,
   previousRevisionRef: SpatialScopeRefV1Schema.optional(),
+  processPlan: SpatialProcessPlanV1Schema.optional(),
   audit: AuditInfoSchema,
 });
 export type SpatialBusinessRevisionV1 = z.infer<typeof SpatialBusinessRevisionV1Schema>;
@@ -226,6 +230,21 @@ export type EngineeringWorkspaceContextReadPayloadV1 = z.infer<
 
 export const EngineeringWorkspaceReadPayloadV1Schema = z.discriminatedUnion("kind", [
   EngineeringWorkspaceContextReadPayloadV1Schema,
+  z.strictObject({
+    kind: z.literal("process-kinds"),
+    afterSubjectKey: IdentifierSchema.optional(),
+    pageSize: workspacePageSize.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("unit-bindings"),
+    source: z.union([
+      EngineeringProcessRefV1Schema,
+      SourceVersionRefV1Schema,
+      MonitoringSeriesRefV1Schema,
+    ]),
+    afterBindingId: IdentifierSchema.optional(),
+    pageSize: workspacePageSize.optional(),
+  }),
   z.strictObject({
     kind: z.literal("ingestion"),
     subject: EngineeringWorkspaceReadSubjectV1Schema,
@@ -371,6 +390,18 @@ export type EngineeringWorkspaceCleaningExclusionV1 = z.infer<
 /* -------------------------------------------------------------------------- */
 
 export const EngineeringWorkspaceReadSuccessV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("process-kinds"),
+    items: z
+      .array(z.strictObject({ subjectKey: IdentifierSchema, kindRef: VersionReferenceSchema }))
+      .max(ENGINEERING_WORKSPACE_PAGE_SIZE_MAX_V1),
+    nextSubjectKey: IdentifierSchema.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("unit-bindings"),
+    items: z.array(UnitBindingRevisionV1Schema).max(ENGINEERING_WORKSPACE_PAGE_SIZE_MAX_V1),
+    nextBindingId: IdentifierSchema.optional(),
+  }),
   z.strictObject({
     kind: z.literal("context"),
     projectId: IdentifierSchema,

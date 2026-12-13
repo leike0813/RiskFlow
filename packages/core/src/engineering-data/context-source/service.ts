@@ -7,6 +7,9 @@ import {
   createModuleResultSchemaV1,
   type ContractReferenceV1,
   type SpatialScopeRefV1,
+  type SpatialProcessPlanV1,
+  type EngineeringProcessRefV1,
+  type UnitMaintenanceCommandV1,
 } from "@riskflow/contracts/ports";
 import { IdentifierSchema, type VersionReference } from "@riskflow/contracts/common";
 import {
@@ -235,6 +238,21 @@ const projectRevisionFromCommand = (
     audit: auditFor(command, "engineering-data.revise-project-context"),
   });
 
+/** 位置为移除原条目后列表中的从零开始索引。缺项始终随工序移动。 */
+export const reviseProcessPlan = (
+  plan: SpatialProcessPlanV1,
+  processRef: EngineeringProcessRefV1,
+  change: Extract<UnitMaintenanceCommandV1, { kind: "maintain-process" }>["payload"],
+): SpatialProcessPlanV1 | undefined => {
+  const others = plan.filter(
+    (entry) => entry.processRef.reference.entityId !== processRef.reference.entityId,
+  );
+  if (change.operation === "delete") return others.length === plan.length ? undefined : others;
+  if (change.position > others.length) return undefined;
+  others.splice(change.position, 0, { processRef, missingMaterials: change.missingMaterials });
+  return others;
+};
+
 const spatialRevisionFromCommand = (
   command: Extract<EngineeringContextRevisionCommandV1, { kind: "spatial" }>,
   previous: SpatialBusinessRevisionV1 | undefined,
@@ -255,6 +273,7 @@ const spatialRevisionFromCommand = (
     ...(command.parentScopeRef === undefined ? {} : { parentScopeRef: command.parentScopeRef }),
     name: command.name,
     worksiteLocation: command.worksiteLocation,
+    ...(previous?.processPlan ? { processPlan: previous.processPlan } : {}),
     ...(command.chainage === undefined ? {} : { chainage: command.chainage }),
     applicabilityOverrides: command.applicabilityOverrides,
     status: command.status,

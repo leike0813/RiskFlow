@@ -4,6 +4,8 @@ import {
   AuditInfoSchema,
   ApprovalDecisionRefV1Schema,
   EvidenceLocatorSchema,
+  EvaluationUnitRefV1Schema,
+  ProcessModelReleaseRefV1Schema,
   ScoringRuleEvidenceLocatorV1Schema,
   EvidenceReferenceSchema,
   PersistedEvidenceReferenceSchema,
@@ -39,6 +41,7 @@ const ModelOutputResultShape = {
 export const ModelOutputResultSchema = z.strictObject({
   ...ModelOutputResultShape,
   siteEvidenceLocator: EvidenceLocatorSchema.optional(),
+  outsideUnit: z.boolean().optional(),
 });
 export type ModelOutputResult = z.infer<typeof ModelOutputResultSchema>;
 
@@ -54,7 +57,19 @@ export const CompositeConfidenceSchema = z.strictObject({
 });
 export type CompositeConfidence = z.infer<typeof CompositeConfidenceSchema>;
 
+/** 泛化节点标识仍由七字段正文持有。归位版本保留来源版本。 */
+export const RiskRecordPlacementV1Schema = z.strictObject({
+  unit: EvaluationUnitRefV1Schema,
+  processModelReleaseRef: ProcessModelReleaseRefV1Schema,
+  engineeringProcessName: z.string().trim().min(1).max(256).optional(),
+  bindingStatus: z.enum(["bound", "unbound", "pending-review"]),
+  classification: z.enum(["assigned", "pending"]),
+  reassignedFrom: VersionReferenceSchema.optional(),
+});
+export type RiskRecordPlacementV1 = z.infer<typeof RiskRecordPlacementV1Schema>;
+
 export const StandardizedRiskRecordEnvelopeSchema = z.strictObject({
+  placement: RiskRecordPlacementV1Schema.optional(),
   riskRecordId: IdentifierSchema,
   record: StandardizedRiskRecordSchema,
   riskMechanismEntryIds: z.array(IdentifierSchema).min(1),

@@ -148,6 +148,7 @@ import type {
 import { mapPostgresError } from "../postgres/pool.js";
 import { getPostgresTransaction } from "../postgres/transaction-unit.js";
 import type { PostgresDatabase } from "../postgres/types.js";
+import { inheritUnit } from "../evaluation-units/unit-placement.js";
 import type { PostgresLocalIdentityAccess } from "../auth/postgres-local-identity-access.js";
 import type { PostgresAgentTaskAdapter } from "../agent-runtime/postgres-agent-task-adapter.js";
 
@@ -1902,8 +1903,13 @@ export class PostgresRecommendationAdapter
         responseGenerationPolicyRef: valid.payload.responseGenerationPolicyRef,
         agentResult,
       });
+      const inheritedCommand = await inheritUnit(
+        this.#db,
+        valid,
+        valid.payload.warningResponseTaskRef,
+      );
       const receipt = await this.#executeWithRetry(
-        this.#atomicCommand(valid, "warning-response.create-candidate", valid.payload),
+        this.#atomicCommand(inheritedCommand, "warning-response.create-candidate", valid.payload),
         async (transactionContext): Promise<AtomicCommitV1> => {
           const transaction = asTransaction(transactionContext);
           const row = await transaction
@@ -2193,6 +2199,7 @@ export class PostgresRecommendationAdapter
         value: evidence,
       });
       const passed = recommendationValidationPassed(outcome.results);
+      const inheritedCommand = await inheritUnit(this.#db, valid, candidateRef);
       const recordTarget = passed
         ? ({
             kind: "response-recommendation",
@@ -2203,7 +2210,11 @@ export class PostgresRecommendationAdapter
           } as const)
         : undefined;
       const receipt = await this.#executeWithRetry(
-        this.#atomicCommand(valid, "warning-response.validate-and-record", valid.payload),
+        this.#atomicCommand(
+          inheritedCommand,
+          "warning-response.validate-and-record",
+          valid.payload,
+        ),
         async (transactionContext): Promise<AtomicCommitV1> =>
           this.#validateAndRecordCommit(transactionContext, {
             valid,

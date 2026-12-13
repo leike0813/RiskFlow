@@ -68,6 +68,7 @@ import type {
 } from "@riskflow/contracts/workflows";
 
 import { makePersistenceError, mapPostgresError } from "../../postgres/pool.js";
+import { readUnitPlacement, registerUnitPlacement } from "../../evaluation-units/unit-placement.js";
 import { getPostgresTransaction } from "../../postgres/transaction-unit.js";
 import type { PostgresDatabase } from "../../postgres/types.js";
 
@@ -1011,16 +1012,32 @@ class IdentificationGraphRegistrationStore implements IdentificationGraphRegistr
   }
 
   async registerRow(
-    input: {
-      readonly row: IdentificationGraphResultRowV1;
-      readonly occurredAt: string;
-    },
+    input: Parameters<IdentificationGraphRegistrationStoreV1["registerRow"]>[0],
     context?: unknown,
   ): Promise<PostgresIdentificationGraphRegistrationOutcomeV1> {
-    return this.#persistence.insertRows(
-      { rows: [input.row], occurredAt: input.occurredAt },
+    const { row, runRef } = input;
+    const outcome = await this.#persistence.insertRows(
+      { rows: [row], occurredAt: input.occurredAt },
       context,
     );
+    if (outcome.kind === "registered" && row.resultKind === "input-snapshot" && runRef) {
+      // I1 行的 runVersionId 属于阶段。任务续办引用的是识别子运行本身。
+      if (runRef.reference.entityId !== row.runId)
+        throw makePersistenceError("IDEMPOTENCY_CONFLICT", "identification-graph.run");
+      const db = getPostgresTransaction(context as TransactionContextV1);
+      const unit = await readUnitPlacement(db, row.projectId, {
+        factKind: "unit-identification-run",
+        ...row.parentRunRef.reference,
+      });
+      if (unit)
+        await registerUnitPlacement(db, {
+          projectId: row.projectId,
+          commandId: row.commandId,
+          unit,
+          fact: { factKind: runRef.kind, ...runRef.reference },
+        });
+    }
+    return outcome;
   }
 
   async readRow(input: {
@@ -1494,6 +1511,7 @@ class IdentificationGraphWorkPlanReader implements IdentificationWorkPlanReaderV
           workPlanRef: input.workPlanRef,
           inputSnapshotRef: plan.inputSnapshotRef,
           inputSnapshot: plan.inputSnapshot,
+          processWorkItem: plan.processWorkItem,
           workItems: plan.workItems.map((item) => ({
             workItemRef: item.workItemRef,
             nodeId: item.nodeId,

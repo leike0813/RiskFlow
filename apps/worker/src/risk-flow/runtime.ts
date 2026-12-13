@@ -15,7 +15,11 @@ import {
   ModuleErrorV1Schema,
   ResumeWorkflowRunCommandV1Schema,
   StartWorkflowRunCommandV1Schema,
+  WorkflowRunStatusV1_VALUES,
   type AuthorizationContextV2,
+  type WorkflowRunStatusV1,
+  type UnitPreflightCommandV1,
+  type StartUnitCommandV1,
   type CancelWorkflowRunCommandV1,
   type ContractReferenceV1,
   type DiagnosticArtifactRefV1,
@@ -239,6 +243,8 @@ export interface RiskFlowGraphRuntimeOptionsV1 {
 
 /** 父运行运行时：公共 `WorkflowPortV1` 语义 + 事件消费者复用的恢复入口。 */
 export interface RiskFlowGraphRuntimeV1 {
+  /** 预检读面：只查询该单元最近一次识别运行，运行正文不可读时按在途保守拒绝。 */
+  isUnitRunActive(command: UnitPreflightCommandV1 | StartUnitCommandV1): Promise<boolean>;
   start(command: RiskFlowStartCommandV1): Promise<RiskFlowRunOutcomeV1>;
   resume(command: RiskFlowResumeCommandV1): Promise<RiskFlowRunOutcomeV1>;
   cancel(command: RiskFlowCancelCommandV1): Promise<RiskFlowRunOutcomeV1>;
@@ -278,6 +284,15 @@ export interface RiskFlowGraphRuntimeV1 {
   /** 公共端口适配：唯一对外工作流入口（design D-02）。 */
   readonly workflowPort: WorkflowPortV1;
 }
+
+const ACTIVE_WORKFLOW_STATUSES_V1 = new Set<WorkflowRunStatusV1>(
+  WorkflowRunStatusV1_VALUES.filter(
+    (status) => status !== "completed" && status !== "terminal-failure" && status !== "cancelled",
+  ),
+);
+
+const isActiveWorkflowStatus = (status: (typeof WorkflowRunStatusV1_VALUES)[number]): boolean =>
+  ACTIVE_WORKFLOW_STATUSES_V1.has(status);
 
 /** 入口门禁的合格结果：逐空间配对、冻结引用与规范化监测序列（design D-01）。 */
 interface RiskFlowEntryReadyV1 {
@@ -827,6 +842,18 @@ export const createRiskFlowGraphRuntime = (
   options: RiskFlowGraphRuntimeOptionsV1,
 ): RiskFlowGraphRuntimeV1 => {
   const { ports } = options;
+
+  const isRegisteredUnitRunActive = async (input: {
+    readonly projectId: string;
+    readonly runId: string;
+    readonly actorId: string;
+    readonly authorization: AuthorizationContextV2;
+    readonly invocationId: string;
+    readonly requestedAt: string;
+  }): Promise<boolean> => {
+    const state = await ports.registrationStore.readLatestRunState(input);
+    return state === undefined || isActiveWorkflowStatus(state.state.status);
+  };
 
   /**
    * 只用于“先按运行身份找到已登记事实”的占位上下文：入口模式、冻结引用与线程都要由已登记行
@@ -1788,6 +1815,7 @@ export const createRiskFlowGraphRuntime = (
           commandKind: "workflow.start-run",
           commandId: command.commandId,
           idempotencyKey: command.idempotencyKey,
+          ...(command.unit === undefined ? {} : { unit: command.unit }),
           // 授权签名不进入摘要：重试按当前授权重新复验，而不是因换了授权上下文就判异载荷。
           // 载荷经 JSON 往返得到规范 JsonValue：缺席的可选字段不进入摘要。
           payload: {
@@ -1803,6 +1831,36 @@ export const createRiskFlowGraphRuntime = (
           threadId: input.threadId,
         },
         async (context) => {
+          if (command.unit !== undefined && command.payload.entryMode === "identify-and-assess") {
+            const latest = await input.ports.unitRunReader.lockAndReadLatest(context, {
+              projectId: command.projectId,
+              unit: command.unit,
+            });
+            if (
+              latest &&
+              (latest.runId !== input.runRef.reference.entityId ||
+                latest.runVersionId !== input.runRef.reference.versionId)
+            ) {
+              if (
+                await isRegisteredUnitRunActive({
+                  projectId: command.projectId,
+                  runId: latest.runId,
+                  actorId: command.actorId,
+                  invocationId: command.commandId,
+                  requestedAt: input.occurredAt,
+                  authorization: command.authorization,
+                })
+              )
+                throw new Error("UNIT_IDENTIFICATION_RUN_ACTIVE");
+            }
+            await input.ports.unitRunReader.register(context, {
+              projectId: command.projectId,
+              unit: command.unit,
+              runId: input.runRef.reference.entityId,
+              runVersionId: input.runRef.reference.versionId,
+              commandId: command.commandId,
+            });
+          }
           await options.freezeWorkflow?.(
             command.projectId,
             input.runRef.reference.entityId,
@@ -1827,6 +1885,7 @@ export const createRiskFlowGraphRuntime = (
             events: [],
           };
         },
+        { isolationLevel: "read committed" },
       );
       return receipt.resultRef.kind === "workflow-run" &&
         receipt.resultRef.reference.entityId === input.runRef.reference.entityId &&
@@ -2365,7 +2424,27 @@ export const createRiskFlowGraphRuntime = (
     cancelRun: cancelRunPort,
   };
 
+  const isUnitRunActive = async (
+    command: UnitPreflightCommandV1 | StartUnitCommandV1,
+  ): Promise<boolean> => {
+    if (command.unit === undefined) return false;
+    const latest = await ports.unitRunReader.readLatest({
+      projectId: command.projectId,
+      unit: command.unit,
+    });
+    if (!latest) return false;
+    return await isRegisteredUnitRunActive({
+      projectId: command.projectId,
+      runId: latest.runId,
+      actorId: command.actorId,
+      invocationId: command.commandId,
+      requestedAt: command.issuedAt,
+      authorization: command.authorization,
+    });
+  };
+
   return {
+    isUnitRunActive,
     start,
     resume,
     cancel,

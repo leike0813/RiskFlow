@@ -241,7 +241,9 @@ export const planWarningOpening = (input: PlanWarningOpeningInputV1): WarningOpe
       projectId: context.projectId,
       riskInputKind: context.riskInputRef.kind,
       riskInputEntityId: context.riskInputRef.reference.entityId,
-      spatialScopeEntityId: context.spatialScopeRef.reference.entityId,
+      ...(context.unit === undefined
+        ? { spatialScopeEntityId: context.spatialScopeRef.reference.entityId }
+        : { unit: context.unit }),
     },
     warnings,
     notificationIntents,

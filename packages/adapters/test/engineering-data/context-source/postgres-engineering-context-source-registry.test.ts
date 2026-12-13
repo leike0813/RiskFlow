@@ -1,3 +1,13 @@
+import {
+  supersededRiskVersions,
+  riskVersionKey,
+} from "../../../src/evaluation-units/unit-placement.js";
+import { createRecordReassignment } from "../../../src/identification/candidate-finalization/reassign-record.js";
+import { PostgresKnowledgeGovernanceAdapter } from "../../../src/knowledge-governance/postgres-knowledge-governance-adapter.js";
+import {
+  UnitMaintenanceCommandV1Schema,
+  type SystemKnowledgeGovernanceCommandV1,
+} from "@riskflow/contracts/ports";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -2224,6 +2234,462 @@ describe("C11 PostgreSQL context/source registry", () => {
     const retry = await fixture.registry.reviseContext(command);
     expect(retry).toMatchObject({ kind: "succeeded", result: { kind: "spatial-revision" } });
   });
+
+  it("系统发布工序种类，工程管理员维护工序并逐版绑定、撤销资料段", async () => {
+    const state = requireE2eState();
+    const issuedAt = "2026-01-02T00:00:00.000Z";
+    const governance = new PostgresKnowledgeGovernanceAdapter({
+      db: fixture.runtime.db,
+      transactionUnit: fixture.transactionUnit,
+      access: fixture.access,
+      systemAdministration: {
+        authorizeSystemKnowledgeGovernance: async () => ({
+          actorId: "admin",
+          authorizationContextRef: state.adminContextRef,
+        }),
+      },
+    });
+    const govern = (commandId: string, action: SystemKnowledgeGovernanceCommandV1["action"]) =>
+      governance.governSystem({
+        sessionToken: "admin",
+        command: {
+          schemaVersion: "1",
+          scope: "system",
+          commandId,
+          idempotencyKey: commandId,
+          issuedAt,
+          action,
+        },
+      });
+    const submitted = await govern("kind-submit", {
+      kind: "submit-revision",
+      definitionType: "engineering-process-kind",
+      subjectKey: "shield-start",
+      candidateArtifactRef: state.metadataArtifactRef,
+      evidenceReferences: [
+        {
+          locator: { sourceSegmentId: state.segmentIds[0]! },
+          sourceVersion: state.sourceVersionRef.reference,
+        },
+      ],
+    });
+    expect(submitted).toMatchObject({ kind: "succeeded", result: { kind: "revision" } });
+    if (submitted.kind !== "succeeded" || submitted.result.kind !== "revision") return;
+    const published = await govern("kind-publish", {
+      kind: "publish-approved-release",
+      revisionRef: submitted.result.knowledgeRevisionRef,
+      effectiveFrom: issuedAt,
+      reason: "合成样本，待甲方复核",
+    });
+    expect(published).toMatchObject({ kind: "succeeded", result: { kind: "release" } });
+    if (published.kind !== "succeeded" || published.result.kind !== "release") return;
+    const kind = {
+      subjectKey: "shield-start",
+      kindRef: published.result.knowledgeReleaseRef.reference,
+    };
+    expect(await fixture.registry.listProcessKinds(undefined, 20)).toContainEqual(kind);
+    expect(await fixture.registry.listProcessKinds(kind.subjectKey, 20)).not.toContainEqual(kind);
+    const current = await fixture.registry.readCurrentSpatialRevision(
+      state.projectId,
+      state.businessSpatialScopeRef.reference.entityId,
+    );
+    const envelope = async (
+      commandId: string,
+      branch:
+        | "engineering-data.maintain-process"
+        | "engineering-data.bind-segment"
+        | "risk-identification.preflight-unit"
+        | "risk-identification.start-unit"
+        | "risk-identification.reassign-record",
+    ) => ({
+      commandId,
+      idempotencyKey: commandId,
+      projectId: state.projectId,
+      actorId: state.managerId,
+      issuedAt: "2030-01-01T00:00:00.000Z",
+      authorization: (
+        await fixture.access.authorize({
+          invocation: { kind: "human-session", sessionToken: state.managerSessionToken },
+          invocationId: commandId,
+          projectId: state.projectId,
+          branch,
+          requestedSpatialScopeRefs: [state.accessRootScopeRef],
+          requestedSourceVersionRefs:
+            branch === "engineering-data.bind-segment" ? [state.sourceVersionRef] : [],
+        })
+      ).context,
+    });
+    const save = UnitMaintenanceCommandV1Schema.parse({
+      ...(await envelope("unit-create", "engineering-data.maintain-process")),
+      kind: "maintain-process",
+      payload: {
+        operation: "save",
+        businessSpatialScopeRef: current!.spatialScopeRef,
+        position: 0,
+        missingMaterials: ["始发方案"],
+        reason: "新增工序",
+        definition: {
+          name: "左线盾构始发",
+          kindRef: published.result.knowledgeReleaseRef.reference,
+          ownership: "spatial",
+          status: "active",
+          effectivePeriod: { validFrom: issuedAt },
+        },
+      },
+    });
+    const saved = await fixture.registry.unitMaintenance(save);
+    expect(saved, JSON.stringify(saved)).toMatchObject({
+      kind: "succeeded",
+      result: { kind: "process" },
+    });
+    if (saved.kind !== "succeeded" || saved.result.kind !== "process") return;
+    expect(await fixture.registry.unitMaintenance(save)).toEqual(saved);
+    const { processRef, businessSpatialScopeRef } = saved.result;
+    const updated = await fixture.registry.readCurrentSpatialRevision(
+      state.projectId,
+      businessSpatialScopeRef.reference.entityId,
+    );
+    expect(updated?.processPlan).toEqual([{ processRef, missingMaterials: ["始发方案"] }]);
+    expect(current?.spatialScopeRef).not.toEqual(businessSpatialScopeRef);
+    const unit = { businessSpatialScopeRef, engineeringProcessRef: processRef };
+    const source = {
+      sourceVersionRef: state.sourceVersionRef,
+      sourceSegmentId: state.segmentIds[0]!,
+    };
+    const bind = async (id: string, payload: object) =>
+      fixture.registry.unitMaintenance(
+        UnitMaintenanceCommandV1Schema.parse({
+          ...(await envelope(id, "engineering-data.bind-segment")),
+          kind: "bind-segment",
+          unit,
+          payload: { ...source, ...payload },
+        }),
+      );
+    const created = await bind("unit-bind", { operation: "create", reason: "资料属于始发" });
+    expect(created, JSON.stringify(created)).toMatchObject({
+      kind: "succeeded",
+      result: { kind: "binding" },
+    });
+    if (created.kind !== "succeeded" || created.result.kind !== "binding") return;
+    const preflight = async (id: string, target = unit) =>
+      fixture.registry.unitPreflight(
+        {
+          ...(await envelope(id, "risk-identification.preflight-unit")),
+          kind: "preflight-unit",
+          unit: target,
+          payload: { projectRevisionRef: state.projectRevisionRef },
+        },
+        async () => false,
+      );
+    const policy = { entityId: "fixture-policy", versionId: "1" };
+    const base = {
+      schemaVersion: "1",
+      projectRevisionRef: state.projectRevisionRef,
+      spatialScopeRefs: [current!.spatialScopeRef],
+      sourceVersionRefs: [state.sourceVersionRef],
+      includedSourceSegmentSetRefs: [state.segmentSetRef],
+      excludedSegmentDecisionRefs: [],
+      dataProcessingPolicyRef: policy,
+      dataProcessingToolRef: policy,
+      dataProcessingModelRef: policy,
+      coverageDecisionRef: { kind: "route-decision", reference: policy },
+      authorizationContextRef: save.authorization.authorizationContextRef,
+      auditTrailRef: { kind: "audit-trail", reference: policy },
+      createdBy: state.managerId,
+      createdAt: save.issuedAt,
+    };
+    // 合成样本，待甲方复核。仅构造已通过清洗的索引；本用例从选段开始，清洗由 C15 集成用例验证。
+    await fixture.postgres.adminPool.query(
+      `INSERT INTO business.data_cleaning_results
+      (result_id,version_id,command_kind,project_id,command_id,idempotency_key,agent_task_ref,manifest_artifact_ref,result_artifact_ref,policy_ref,overall_availability,result_payload,audit_entry_id)
+      SELECT 'cleaned','1','engineering-data.data-cleaning-result.v1',project_id,command_id,idempotency_key,'{}','{}','{}','{}','available',$1,audit_entry_id
+      FROM audit.entries WHERE command_id=$2 LIMIT 1`,
+      [
+        {
+          inputs: [
+            {
+              sourceVersionRef: state.sourceVersionRef,
+              availability: "available",
+              retainedSegmentIds: [source.sourceSegmentId],
+            },
+          ],
+        },
+        save.commandId,
+      ],
+    );
+    await fixture.postgres.adminPool.query(
+      `INSERT INTO business.identification_preparation_snapshots
+      (snapshot_id,version_id,command_kind,project_id,command_id,idempotency_key,payload_hash,agent_task_ref,cleaning_result_artifact_ref,snapshot_ref,snapshot_payload,audit_entry_id)
+      SELECT 'whole','1','engineering-data.identification-preparation.v1',project_id,command_id,idempotency_key,repeat('0',64),'{}','{}',$1,$2,audit_entry_id
+      FROM audit.entries WHERE command_id=$3 LIMIT 1`,
+      [{ kind: "identification-preparation-snapshot", reference: policy }, base, save.commandId],
+    );
+    const partial = await preflight("unit-missing");
+    expect(partial, JSON.stringify(partial)).toMatchObject({
+      kind: "succeeded",
+      result: {
+        canStart: false,
+        missing: ["始发方案"],
+        readableSegmentCount: 1,
+        unboundSegmentCount: 0,
+      },
+    });
+    const readVisibility = await fixture.access.workspaceVisibility(
+      await state.authorize("unit-bindings-read", [], "engineering-data.source-catalog"),
+      "engineering-data.source-catalog",
+    );
+    const list = () =>
+      fixture.registry.listUnitBindings(
+        state.projectId,
+        { kind: "unit-bindings", source: state.sourceVersionRef },
+        readVisibility,
+        5,
+      );
+    const previous = created.result.bindingRef;
+    expect(await list()).toMatchObject([
+      { bindingRef: previous, status: "active", sourceSegmentId: source.sourceSegmentId, unit },
+    ]);
+    const revoke = { operation: "revoke", previous, reason: "撤销误绑" };
+    expect(await bind("unit-revoke", revoke)).toMatchObject({
+      kind: "succeeded",
+      result: { kind: "binding" },
+    });
+    expect(await bind("unit-stale", revoke)).toMatchObject({
+      kind: "failed",
+      error: { code: "STALE_VERSION" },
+    });
+    const rows = await fixture.postgres.adminPool.query(
+      "SELECT status,reason FROM business.source_segment_unit_bindings WHERE binding_id=$1 ORDER BY version_number",
+      [previous.reference.entityId],
+    );
+    expect(rows.rows).toEqual([
+      { status: "active", reason: "资料属于始发" },
+      { status: "inactive", reason: "撤销误绑" },
+    ]);
+    expect(await list()).toEqual([]);
+    const cleared = await fixture.registry.unitMaintenance(
+      UnitMaintenanceCommandV1Schema.parse({
+        ...(await envelope("unit-ready", "engineering-data.maintain-process")),
+        kind: "maintain-process",
+        payload: {
+          operation: "place",
+          businessSpatialScopeRef,
+          processRef,
+          position: 0,
+          missingMaterials: [],
+          reason: "已核实始发资料",
+        },
+      }),
+    );
+    expect(cleared).toMatchObject({ kind: "succeeded" });
+    if (cleared.kind !== "succeeded" || cleared.result.kind !== "process") return;
+    const readyUnit = { ...unit, businessSpatialScopeRef: cleared.result.businessSpatialScopeRef };
+    const ready = await preflight("unit-can-start", readyUnit);
+    expect(ready, JSON.stringify(ready)).toMatchObject({
+      kind: "succeeded",
+      result: { canStart: true, readableSegmentCount: 1, unboundSegmentCount: 1 },
+    });
+    const count = async () =>
+      (
+        await fixture.postgres.adminPool.query(
+          "SELECT count(*)::int AS n FROM business.identification_preparation_snapshots WHERE snapshot_payload ? 'unitSelection'",
+        )
+      ).rows[0].n;
+    expect(await count()).toBe(0);
+    const registry = new PostgresEngineeringContextSourceRegistry({
+      db: fixture.runtime.db,
+      transactionUnit: fixture.transactionUnit,
+      access: fixture.access,
+      artifactStore: fixture.artifactStore,
+      artifactReferenceGuard: fixture.artifactRegistry,
+      authorizeDownstream: async (request) =>
+        (
+          await fixture.access.authorize({
+            invocation: { kind: "human-session", sessionToken: state.managerSessionToken },
+            invocationId: request.invocationId,
+            projectId: state.projectId,
+            branch: request.branch,
+            requestedSpatialScopeRefs: [state.accessRootScopeRef],
+            requestedSourceVersionRefs: [state.sourceVersionRef],
+          })
+        ).context,
+    });
+    const command = {
+      ...(await envelope("unit-start", "risk-identification.start-unit")),
+      kind: "start-unit" as const,
+      unit: readyUnit,
+      payload: { projectRevisionRef: state.projectRevisionRef },
+    };
+    const starts: unknown[] = [];
+    const start = () =>
+      registry.startUnit(
+        command,
+        { graphVersion: policy, retryPolicyRef: policy },
+        {
+          startRun: async (input) => {
+            starts.push(input.payload);
+            return {
+              kind: "succeeded",
+              result: {
+                workflowRunRef: { kind: "workflow-run", reference: policy },
+                disposition: "created",
+              },
+            };
+          },
+        },
+        async () => false,
+      );
+    expect(
+      await registry.startUnit(
+        command,
+        { graphVersion: policy, retryPolicyRef: policy },
+        {
+          startRun: async () => {
+            throw new Error("active unit must not start");
+          },
+        },
+        async () => true,
+      ),
+    ).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
+    expect(await count()).toBe(0);
+    const started = await start();
+    expect(started, JSON.stringify(started)).toMatchObject({ kind: "succeeded" });
+    expect(await start()).toEqual(started);
+    expect(starts[0]).toMatchObject({
+      entryMode: "identify-and-assess",
+      sourceVersionRefs: [state.sourceVersionRef],
+      identificationPreparationSnapshotRef: { kind: "identification-preparation-snapshot" },
+    });
+    expect(starts[1]).toEqual(starts[0]);
+    expect(await count()).toBe(1);
+
+    // 合成待归类记录，单独验证只追加归位、重投和原运行来源。
+    const pendingRef = {
+      kind: "standardized-risk-record" as const,
+      reference: { entityId: "pending-01", versionId: "v1" },
+    };
+    const run = { kind: "workflow-run", reference: { entityId: "original-run", versionId: "v1" } };
+    const pending = {
+      riskRecordId: pendingRef.reference.entityId,
+      placement: {
+        unit,
+        processModelReleaseRef: { kind: "process-model-release", reference: policy },
+        bindingStatus: "unbound",
+        classification: "pending",
+      },
+      record: {
+        processNodeId: "start",
+        riskSource: "地层",
+        riskFactor: "水压",
+        riskEvent: "渗漏",
+        modelConfidence: 0.7,
+        riskElementRelations: [{ sourceElement: "水压", relation: "诱发", targetElement: "渗漏" }],
+        evidenceLocator: { sourceSegmentId: source.sourceSegmentId },
+      },
+      riskMechanismEntryIds: ["mechanism"],
+      sourceIds: [source.sourceSegmentId],
+      compositeConfidence: { value: 0.7, basis: ["model"] },
+      version: {
+        reference: pendingRef.reference,
+        effectivePeriod: { validFrom: command.issuedAt },
+        systemTime: { recordedAt: command.issuedAt },
+      },
+      audit: { actorId: state.managerId, action: "accept", recordedAt: command.issuedAt },
+    };
+    await fixture.postgres.adminPool.query(
+      `INSERT INTO business.standardized_risk_records
+      (project_id,risk_record_id,version_id,risk_record_ref,row_id,idempotency_key,request_digest,payload,input_snapshot_ref,identification_run_ref,
+      merge_plan_ref,route_decision_ref,group_id,group_version_id,group_ref,representative_candidate_refs,
+      source_segment_ids,mechanism_entry_ids,spatial_scope_refs,source_version_refs,evidence_references,authorization_scope_digest,authorization_context_ref,
+      actor_ref,command_id,created_at,audit_entry_id)
+      SELECT project_id,'pending-01','v1',$1,'pending-row','pending-sample',repeat('1',64),$2,'{"reference":{"entityId":"input-unit","versionId":"1"}}',$3,'{}','{}','group','v1','{}','[{}]',
+      $4,'["mechanism"]',$5,$6,$7,repeat('2',64),authorization_context_ref,actor_ref,command_id,recorded_at,audit_entry_id
+      FROM audit.entries WHERE command_id=$8 LIMIT 1`,
+      [
+        pendingRef,
+        pending,
+        run,
+        JSON.stringify(pending.sourceIds),
+        JSON.stringify([businessSpatialScopeRef]),
+        JSON.stringify([state.sourceVersionRef]),
+        JSON.stringify([
+          {
+            sourceVersion: state.sourceVersionRef.reference,
+            locator: pending.record.evidenceLocator,
+          },
+        ]),
+        command.commandId,
+      ],
+    );
+    const reassign = createRecordReassignment({
+      access: fixture.access,
+      db: fixture.runtime.db,
+      transactionUnit: fixture.transactionUnit,
+    });
+    const assignCommand = async (id: string) => ({
+      ...(await envelope(id, "risk-identification.reassign-record")),
+      kind: "reassign-record" as const,
+      unit: readyUnit,
+      payload: { riskRecordRef: pendingRef, reason: "已核实现场范围" },
+    });
+    const request = await assignCommand("assign-pending");
+    const result = await reassign(request);
+    expect(result, JSON.stringify(result)).toMatchObject({ kind: "succeeded" });
+    expect(await reassign(request)).toEqual(result);
+    expect(await reassign(await assignCommand("assign-again"))).toMatchObject({
+      kind: "failed",
+      error: { code: "STALE_VERSION" },
+    });
+    const history = await fixture.postgres.adminPool.query(
+      "SELECT payload,identification_run_ref FROM business.standardized_risk_records WHERE project_id=$1 AND risk_record_id='pending-01' ORDER BY persisted_at",
+      [state.projectId],
+    );
+    expect(history.rows).toMatchObject([
+      { payload: pending, identification_run_ref: run },
+      {
+        payload: {
+          placement: {
+            unit: readyUnit,
+            classification: "assigned",
+            reassignedFrom: pendingRef.reference,
+          },
+        },
+        identification_run_ref: run,
+      },
+    ]);
+    const refs = history.rows.map((row) => row.payload.version.reference);
+    await fixture.postgres.adminPool.query(
+      `INSERT INTO business.identification_graph_results
+      (project_id,result_kind,result_id,result_version_id,run_id,run_version_id,command_id,idempotency_key,request_digest,
+      artifact_ref,authorization_scope_digest,actor_ref,authorization_context_ref,parent_run_ref,preparation_snapshot_ref,input_snapshot_ref,valid_at,recorded_at,audit_entry_id)
+      SELECT project_id,'input-snapshot','input-unit','1','original-run','1',command_id,idempotency_key,request_digest,'{}',authorization_scope_digest,
+      actor_ref,authorization_context_ref,'{"reference":{"entityId":"batch-1","versionId":"1"}}','{}',input_snapshot_ref,created_at,created_at,audit_entry_id
+      FROM business.standardized_risk_records WHERE project_id=$1 AND risk_record_id='pending-01' AND version_id='v1'`,
+      [state.projectId],
+    );
+    const registerBatch = async (id: string) =>
+      fixture.postgres.adminPool.query(
+        `INSERT INTO business.evaluation_unit_placements
+     (project_id,fact_kind,fact_entity_id,fact_version_id,business_spatial_scope_entity_id,business_spatial_scope_version_id,engineering_process_entity_id,engineering_process_version_id,command_id)
+     VALUES($1,'unit-identification-run',$2,'1',$3,$4,$5,$6,$2)`,
+        [
+          state.projectId,
+          id,
+          unit.businessSpatialScopeRef.reference.entityId,
+          unit.businessSpatialScopeRef.reference.versionId,
+          unit.engineeringProcessRef.reference.entityId,
+          unit.engineeringProcessRef.reference.versionId,
+        ],
+      );
+    await registerBatch("batch-1");
+    expect(await supersededRiskVersions(fixture.runtime.db, state.projectId, refs)).toEqual(
+      new Set(),
+    );
+    await registerBatch("batch-2");
+    expect(await supersededRiskVersions(fixture.runtime.db, state.projectId, refs)).toEqual(
+      new Set(refs.map(riskVersionKey)),
+    );
+  }, 90000);
 
   it("reads an exact historical source version after the project revision advances", async () => {
     const state = requireE2eState();
@@ -5242,6 +5708,7 @@ describe("C11 PostgreSQL context/source registry", () => {
       // 入口授权声明的来源范围。缺省为空：既有冻结用例不要求来源证据同源；
       // C19 准备读取场景必须与读取授权声明同一来源，否则按越权关闭。
       sourceVersionRefs: readonly SourceVersionRefV1[] = [],
+      unit?: EngineeringFreezeCommandV1["unit"],
     ) => {
       const state = requireWorld();
       const authorization = await authorizeBranch(
@@ -5256,6 +5723,7 @@ describe("C11 PostgreSQL context/source registry", () => {
         actorId: state.managerId,
         issuedAt: now,
         authorization,
+        ...(unit === undefined ? {} : { unit }),
         kind: "assessment-preparation" as const,
         payload: {
           riskInput: StandardizedRiskRecordRefV1Schema.parse({
@@ -5334,6 +5802,7 @@ describe("C11 PostgreSQL context/source registry", () => {
         preparationSnapshotRef,
       });
       expect(read).toMatchObject({ kind: "succeeded" });
+      if (read.kind === "succeeded") expect(read.preparation.unit).toBeUndefined();
 
       // 调用方无需重复声明已保存的来源。
       const undeclaredAuthorization = await authorizeBranch(
@@ -5365,6 +5834,29 @@ describe("C11 PostgreSQL context/source registry", () => {
         "SELECT count(*)::text AS count FROM outbox.events WHERE event_type = 'engineering.inputs-ready.v1' AND aggregate_ref ->> 'reference' LIKE '%assessment-preparation%'",
       );
       expect(Number(events.rows[0]?.count ?? "0")).toBeGreaterThanOrEqual(1);
+    }, 120_000);
+
+    it("冻结前复验当前单元，失效工序不产生准备事实", async () => {
+      const state = requireWorld();
+      const before = await fixture.postgres.adminPool.query<{ count: string }>(
+        "SELECT count(*)::text AS count FROM business.assessment_preparation_snapshots WHERE project_id = $1",
+        [project],
+      );
+      const result = await openRegistry().freeze(
+        await freezeCommand("stale-unit", false, [], {
+          businessSpatialScopeRef: state.businessSpatialScopeRef,
+          engineeringProcessRef: {
+            kind: "engineering-process",
+            reference: { entityId: "missing-current-process", versionId: "1" },
+          },
+        }),
+      );
+      expect(result).toMatchObject({ kind: "failed", error: { code: "STALE_VERSION" } });
+      const after = await fixture.postgres.adminPool.query<{ count: string }>(
+        "SELECT count(*)::text AS count FROM business.assessment_preparation_snapshots WHERE project_id = $1",
+        [project],
+      );
+      expect(after.rows[0]?.count).toBe(before.rows[0]?.count);
     }, 120_000);
 
     it("下游签发接缝返回额外来源或空间时拒绝冻结且零准备事实", async () => {

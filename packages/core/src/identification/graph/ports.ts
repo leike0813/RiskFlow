@@ -142,6 +142,7 @@ export interface IdentificationGraphRegistrationStoreV1 {
   ): Promise<void>;
   registerRow(
     input: {
+      readonly runRef?: WorkflowRunRefV1;
       readonly row: IdentificationGraphResultRowV1;
       readonly occurredAt: string;
     },

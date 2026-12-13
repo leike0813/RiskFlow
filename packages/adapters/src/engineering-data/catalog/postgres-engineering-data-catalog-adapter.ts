@@ -4,7 +4,7 @@ import { z } from "zod";
 import { sql, type Kysely, type SqlBool } from "kysely";
 
 import type { EvaluationUnitRefV1 } from "@riskflow/contracts/common";
-import { placedOutsideUnitPredicate } from "../../evaluation-units/unit-placement.js";
+import { monitoringSeriesUnitPredicate } from "../monitoring/monitoring-series-unit-predicate.js";
 
 import {
   EngineeringDataCatalogQueryV1Schema,
@@ -930,11 +930,9 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
       )
       .where("s.project_id", "=", projectId)
       .where(
-        placedOutsideUnitPredicate({
+        monitoringSeriesUnitPredicate({
           projectId,
-          factKind: "monitoring-series",
-          factEntityId: sql<string>`r.monitoring_series_ref -> 'reference' ->> 'entityId'`,
-          factVersionId: sql<string>`r.monitoring_series_ref -> 'reference' ->> 'versionId'`,
+          monitoringSeriesRef: sql`r.monitoring_series_ref`,
           unit,
         }),
       );
@@ -1405,11 +1403,9 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
       .where("project_id", "=", query.projectId)
       .where(sql<boolean>`monitoring_series_ref = ${JSON.stringify(seriesRef)}::jsonb`)
       .where(
-        placedOutsideUnitPredicate({
+        monitoringSeriesUnitPredicate({
           projectId: query.projectId,
-          factKind: "monitoring-series",
-          factEntityId: sql<string>`monitoring_series_ref -> 'reference' ->> 'entityId'`,
-          factVersionId: sql<string>`monitoring_series_ref -> 'reference' ->> 'versionId'`,
+          monitoringSeriesRef: sql`monitoring_series_ref`,
           unit: query.unit,
         }),
       )

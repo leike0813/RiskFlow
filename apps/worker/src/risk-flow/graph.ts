@@ -22,7 +22,7 @@ import {
   type LangGraphRunnableConfig,
 } from "@langchain/langgraph";
 
-import type { VersionReference } from "@riskflow/contracts/common";
+import type { EvaluationUnitRefV1, VersionReference } from "@riskflow/contracts/common";
 import {
   ContentArtifactRefV1Schema,
   type AuthorizationContextV2,
@@ -145,6 +145,26 @@ export interface RiskFlowRetryPolicyReaderV1 {
 /** 图节点可用的全部注入端口；任一必需项缺失即拒绝构造（组合根负责补齐）。 */
 export interface RiskFlowGraphPortsV1 {
   readonly transactionUnit: TransactionUnitV1;
+  readonly unitRunReader: {
+    readLatest(input: {
+      readonly projectId: string;
+      readonly unit: EvaluationUnitRefV1;
+    }): Promise<{ readonly runId: string; readonly runVersionId: string } | undefined>;
+    lockAndReadLatest(
+      context: TransactionContextV1,
+      input: { readonly projectId: string; readonly unit: EvaluationUnitRefV1 },
+    ): Promise<{ readonly runId: string; readonly runVersionId: string } | undefined>;
+    register(
+      context: TransactionContextV1,
+      input: {
+        readonly projectId: string;
+        readonly unit: EvaluationUnitRefV1;
+        readonly runId: string;
+        readonly runVersionId: string;
+        readonly commandId: string;
+      },
+    ): Promise<void>;
+  };
   readonly registrationStore: WorkflowGraphRegistrationStoreV1;
   readonly bodies: WorkflowGraphBodyPortV1;
   /** C24 识别子图运行面：父运行身份与 C11 准备快照由本图给出（design D-02）。 */
@@ -1991,7 +2011,10 @@ const entrySnapshotsFor = (
   readonly frozenRefs: readonly ContractReferenceV1[];
 }[] =>
   run.pairing.map((pairing) => {
-    const frozenRefs = pairingFrozenRefsV1({ frozenRefs: run.frozenRefs, pairing });
+    const frozenRefs = [
+      ...pairingFrozenRefsV1({ frozenRefs: run.frozenRefs, pairing }),
+      ...refsOfKind(run.frozenRefs, "identification-preparation-snapshot"),
+    ];
     return {
       entryIdentity: workflowEntryIdentityFor({
         entryMode: run.entryMode,

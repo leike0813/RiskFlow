@@ -57,6 +57,10 @@ import {
 import { runPostgresMigrations } from "../../../src/postgres/migrations/run.js";
 import * as identificationGraphMigration from "../../../src/postgres/migrations/risk-identification/deliver-identification-graph/000043_identification_graph.js";
 import { createPostgresRuntime, type PostgresRuntime } from "../../../src/postgres/pool.js";
+import {
+  readUnitPlacement,
+  registerUnitPlacement,
+} from "../../../src/evaluation-units/unit-placement.js";
 import { PostgresTransactionUnit } from "../../../src/postgres/transaction-unit.js";
 import { artifactPolicy } from "../../artifacts/fixture.js";
 import { startPostgresFixture, type PostgresTestFixture } from "../../postgres/fixture.js";
@@ -755,10 +759,16 @@ const registerThroughTransaction = async (
   };
   let outcome: PostgresIdentificationGraphRegistrationOutcomeV1 | undefined;
   const receipt = await fixture.transactionUnit.execute(command, async (context) => {
-    outcome = await fixture.adapter.registerResults(
-      { rows: normalized, occurredAt: TIMESTAMP },
-      context,
-    );
+    outcome =
+      normalized.length === 1 && head.resultKind === "input-snapshot"
+        ? await fixture.adapter.registrationStore.registerRow(
+            { row: normalized[0]!, occurredAt: TIMESTAMP, runRef: RUN_REF },
+            context,
+          )
+        : await fixture.adapter.registerResults(
+            { rows: normalized, occurredAt: TIMESTAMP },
+            context,
+          );
     return registrationCommit(command, head);
   });
   return { receipt, outcome };
@@ -1307,6 +1317,32 @@ describe("PostgreSQL identification graph persistence", () => {
       });
     }
   }, 120_000);
+
+  it("按精确父批次继承工序，补充事实使用子运行引用而非 I1 阶段版本", async () => {
+    const db = fixture!.runtime.db;
+    const unit = {
+      businessSpatialScopeRef: refOf("spatial-scope", "scope-c24"),
+      engineeringProcessRef: refOf("engineering-process", "process-c24"),
+    };
+    await registerUnitPlacement(db, {
+      projectId: PROJECT_ID,
+      commandId: "start-parent",
+      unit,
+      fact: { factKind: "unit-identification-run", ...PARENT_RUN_REF.reference },
+    });
+    const row = resultRowFor("input-snapshot", "unit", { runVersionId: sha("I1") });
+    await registerThroughTransaction(fixture!, [row], "first");
+    expect(
+      await readUnitPlacement(db, PROJECT_ID, { factKind: RUN_REF.kind, ...RUN_REF.reference }),
+    ).toEqual(unit);
+    expect(
+      await readUnitPlacement(db, PROJECT_ID, {
+        factKind: RUN_REF.kind,
+        entityId: RUN_ID,
+        versionId: row.runVersionId,
+      }),
+    ).toBeUndefined();
+  });
 
   it("registers all eight result kinds with exact identity and keeps bodies out of the table", async () => {
     const kinds: readonly IdentificationGraphResultKindV1[] = [

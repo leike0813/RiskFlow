@@ -22,7 +22,7 @@ import {
   type WarningResponseTaskRefV1,
 } from "@riskflow/contracts/ports";
 import { DomainEventV1Schema, type DomainEventV1 } from "@riskflow/contracts/events";
-import type { VersionReference } from "@riskflow/contracts/common";
+import type { EvaluationUnitRefV1, VersionReference } from "@riskflow/contracts/common";
 
 import {
   createPostgresIdempotentConsumer,
@@ -73,7 +73,11 @@ export interface WarningLifecyclePostgresFixtureV1 {
   readonly aggregationPolicyRef: VersionReference;
   readonly notificationPolicyRef: VersionReference;
   /** 真实 C25 assessment → 持久化记录：经 C25 正式 adapter 冻结准备、prepare 与 evaluate。 */
-  assess(input: { readonly suffix: string }): Promise<AssessmentWithTriggersV1>;
+  assess(input: {
+    readonly suffix: string;
+    readonly unit?: EvaluationUnitRefV1;
+    readonly riskInput?: unknown;
+  }): Promise<AssessmentWithTriggersV1>;
   openCommand(input: {
     readonly commandId: string;
     readonly idempotencyKey?: string;
@@ -450,13 +454,32 @@ export const startWarningLifecycleFixture = async (
     return parsed.success ? parsed.data : undefined;
   };
 
-  const assess = async (input: { readonly suffix: string }): Promise<AssessmentWithTriggersV1> => {
+  const assess = async (input: {
+    readonly suffix: string;
+    readonly unit?: EvaluationUnitRefV1;
+    readonly riskInput?: unknown;
+  }): Promise<AssessmentWithTriggersV1> => {
     const preparation = await c25.freezePreparation({
       suffix: input.suffix,
       entryMode: "assess",
       triggerReasonCode: "manual-assessment",
       monitoringSnapshotRefs: c25.monitoringSnapshotRefs,
+      ...(input.riskInput === undefined ? {} : { riskInput: input.riskInput }),
     });
+    if (input.unit !== undefined) {
+      // The fixture uses a schema-valid process reference without creating C04 process governance facts.
+      await adminPool.query(
+        `UPDATE business.assessment_preparation_snapshots
+            SET snapshot_payload = jsonb_set(snapshot_payload, '{unit}', $3::jsonb, true)
+          WHERE project_id = $1 AND snapshot_id = $2 AND version_id = $4`,
+        [
+          projectId,
+          preparation.reference.entityId,
+          JSON.stringify(input.unit),
+          preparation.reference.versionId,
+        ],
+      );
+    }
     const prepared = await c25.engine.prepare(
       (await c25.prepareCommand({
         commandId: `c26-prepare-${input.suffix}`,

@@ -94,6 +94,7 @@ import {
   type IdentificationRuleFactRuntimeV1,
   type IdentificationGraphPolicySetV1,
   type IdentificationGraphResumeCauseV1,
+  type IdentificationGraphRegistrationStoreV1,
   type IdentificationGraphResultRowV1,
   type IdentificationGraphRunStateV1,
   type IdentificationGraphWaitingV1,
@@ -255,53 +256,7 @@ export interface IdentificationGraphAcceptanceRouteReaderV1 {
   }): Promise<readonly AcceptanceRouteV1[] | undefined>;
 }
 
-/** C24 登记端口（与 core 冻结接口同形，见 `@riskflow/core/identification/graph`）。 */
-export interface IdentificationGraphRegistrationStorePortV1 {
-  assertCurrentRunVersion(
-    input: {
-      readonly projectId: string;
-      readonly runId: string;
-      readonly expectedRunVersionId: string | undefined;
-    },
-    context: unknown,
-  ): Promise<void>;
-  registerRow(
-    input: { readonly row: IdentificationGraphResultRowV1; readonly occurredAt: string },
-    context?: unknown,
-  ): Promise<
-    | { readonly kind: "registered"; readonly replayed: boolean }
-    | { readonly kind: "idempotency-conflict"; readonly priorCommandId: string }
-  >;
-  readRow(input: {
-    readonly projectId: string;
-    readonly actorId: string;
-    readonly authorization: AuthorizationContextV2;
-    readonly requestedAt: string;
-    readonly resultKind: IdentificationGraphResultRowV1["resultKind"];
-    readonly resultId: string;
-    readonly resultVersionId: string;
-  }): Promise<IdentificationGraphResultRowV1 | undefined>;
-  listRunRows(input: {
-    readonly projectId: string;
-    readonly runId: string;
-    readonly actorId: string;
-    readonly authorization: AuthorizationContextV2;
-    readonly requestedAt: string;
-  }): Promise<readonly IdentificationGraphResultRowV1[]>;
-  readLatestRunState(input: {
-    readonly projectId: string;
-    readonly runId: string;
-    readonly actorId: string;
-    readonly authorization: AuthorizationContextV2;
-    readonly requestedAt: string;
-  }): Promise<
-    | {
-        readonly row: Extract<IdentificationGraphResultRowV1, { readonly resultKind: "run-state" }>;
-        readonly state: IdentificationGraphRunStateV1;
-      }
-    | undefined
-  >;
-}
+export type IdentificationGraphRegistrationStorePortV1 = IdentificationGraphRegistrationStoreV1;
 
 /** 图节点可用的全部注入端口；任一必需项缺失即拒绝构造（design D-03/D-04）。 */
 export interface IdentificationGraphPortsV1 {
@@ -796,7 +751,7 @@ const commitStage = async (
       await commit.beforeRegister?.(context);
       for (const row of rows) {
         const outcome = await ports.registrationStore.registerRow(
-          { row, occurredAt: commit.occurredAt },
+          { row, occurredAt: commit.occurredAt, runRef: run.runRef },
           context,
         );
         if (outcome.kind === "idempotency-conflict") {
@@ -1621,6 +1576,7 @@ const stageI1: StageHandlerV1 = async ({ ports, run, state }) => {
   }
   const policySet2 = IdentificationGraphPolicySetV1Schema.parse(resolvedPolicySet);
   const inputSnapshotRef = identificationInputSnapshotRefFor({
+    unit: resolved.unit,
     identificationRunRef: run.runRef,
     projectId: run.projectId,
     preparationSnapshotRef: run.preparationSnapshotRef,
@@ -1682,6 +1638,7 @@ const stageI1: StageHandlerV1 = async ({ ports, run, state }) => {
     governedContext = prepared.context;
   }
   const inputSnapshot = resolveIdentificationInputSnapshot({
+    unit: resolved.unit,
     identificationRunRef: run.runRef,
     preparationSnapshotRef: run.preparationSnapshotRef,
     policySet: policySet2,
@@ -1872,7 +1829,7 @@ const stageI2: StageHandlerV1 = async ({ ports, run, state }) => {
     recordedAt: occurredAt,
     stage: "I2",
     workPlanRef,
-    plannedWorkItemCount: plan.body.workItems.length,
+    plannedWorkItemCount: plan.body.processWorkItem ? 1 : plan.body.workItems.length,
     excludedWorkItemCount: plan.body.excludedWorkItems.length,
   });
   const workPlanArtifactId = artifactIdFor("work-plan", run.runRef.reference.entityId, "I2");

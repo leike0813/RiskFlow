@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import {
   AuditInfoSchema,
+  EvaluationUnitRefV1Schema,
   IdentifierSchema,
   IsoDateTimeSchema,
   VersionReferenceSchema,
@@ -276,6 +277,7 @@ export const WarningAssessmentContextV1Schema = z
     notificationPolicyRef: VersionReferenceSchema,
     riskInputRef: RiskInputVersionRefV1Schema,
     spatialScopeRef: SpatialScopeRefV1Schema,
+    unit: EvaluationUnitRefV1Schema.optional(),
   })
   .superRefine((context, refinement) => {
     if (
@@ -305,6 +307,19 @@ export const WarningAssessmentContextV1Schema = z
         message: "risk input reference does not match the assessment record",
       });
     }
+    if (
+      context.unit !== undefined &&
+      (context.unit.businessSpatialScopeRef.reference.entityId !==
+        context.spatialScopeRef.reference.entityId ||
+        context.unit.businessSpatialScopeRef.reference.versionId !==
+          context.spatialScopeRef.reference.versionId)
+    ) {
+      refinement.addIssue({
+        code: "custom",
+        path: ["unit"],
+        message: "assessment unit does not match the spatial scope",
+      });
+    }
   });
 export type WarningAssessmentContextV1 = z.infer<typeof WarningAssessmentContextV1Schema>;
 export const WarningAssessmentInputSchema = z
@@ -316,13 +331,24 @@ export type WarningAssessmentInput = z.infer<typeof WarningAssessmentInputSchema
 /* 处置任务、通知意图、投递与确认（D-05、D-07、D-08）                           */
 /* -------------------------------------------------------------------------- */
 
-export const WarningAggregationKeyV1Schema = z.strictObject({
+const LegacyWarningAggregationKeyV1Schema = z.strictObject({
   schemaVersion: z.literal("1"),
   projectId: IdentifierSchema,
   riskInputKind: WarningRiskInputKindV1Schema,
   riskInputEntityId: IdentifierSchema,
   spatialScopeEntityId: IdentifierSchema,
 });
+const UnitWarningAggregationKeyV1Schema = z.strictObject({
+  schemaVersion: z.literal("1"),
+  projectId: IdentifierSchema,
+  riskInputKind: WarningRiskInputKindV1Schema,
+  riskInputEntityId: IdentifierSchema,
+  unit: EvaluationUnitRefV1Schema,
+});
+export const WarningAggregationKeyV1Schema = z.union([
+  LegacyWarningAggregationKeyV1Schema,
+  UnitWarningAggregationKeyV1Schema,
+]);
 export type WarningAggregationKeyV1 = z.infer<typeof WarningAggregationKeyV1Schema>;
 
 export const WarningResponseTaskVersionV1Schema = z.strictObject({

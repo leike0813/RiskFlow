@@ -1,4 +1,4 @@
-import type { Kysely, Transaction } from "kysely";
+import { sql, type Kysely, type Transaction } from "kysely";
 
 import {
   RISK_CANDIDATE_FINALIZATION_SCHEMA_VERSION_V1,
@@ -21,6 +21,7 @@ import type {
 import type { StandardizedRiskRecordEnvelope } from "@riskflow/contracts/records";
 
 import { makePersistenceError, mapPostgresError } from "../../postgres/pool.js";
+import { registerUnitPlacement } from "../../evaluation-units/unit-placement.js";
 import { getPostgresTransaction } from "../../postgres/transaction-unit.js";
 import type { PostgresDatabase } from "../../postgres/types.js";
 
@@ -603,13 +604,28 @@ export class PostgresRiskCandidateFinalizationAdapter
             ),
           ) as never,
         )
-        .onConflict((conflict) => conflict.columns(["project_id", "risk_record_id"]).doNothing())
+        .onConflict((conflict) => conflict.doNothing())
         .returning("risk_record_id")
         .execute();
       const insertedRiskRecordIds = inserted.map((row) => row.risk_record_id);
+      const added = new Set(insertedRiskRecordIds);
+      for (const [index, row] of rows.entries()) {
+        const unit = input.records[index]?.placement?.unit;
+        if (!unit || !added.has(row.riskRecordId)) continue;
+        await registerUnitPlacement(getPostgresTransaction(context as TransactionContextV1), {
+          projectId: row.projectId,
+          commandId: row.commandId,
+          unit,
+          fact: {
+            factKind: "standardized-risk-record",
+            entityId: row.riskRecordId,
+            versionId: row.versionId,
+          },
+        });
+      }
       if (inserted.length === rows.length) return { kind: "inserted", insertedRiskRecordIds };
 
-      // 唯一键只按 `(project_id, risk_record_id)` 收口：摘要一致视为同一记录重放，否则是异载荷冲突。
+      // 初次验收只与原始版本对账，后续归位不影响重放。
       for (const row of rows) {
         const stored = await this.#selectRecordDigest(transaction, row);
         if (stored === undefined) {
@@ -663,6 +679,7 @@ export class PostgresRiskCandidateFinalizationAdapter
         .select(["risk_record_id", "version_id", "request_digest"])
         .where("project_id", "=", input.projectId)
         .where("risk_record_id", "=", input.riskRecordId)
+        .orderBy(sql`persisted_at`, "desc")
         .executeTakeFirst();
       return row === undefined
         ? undefined
@@ -714,6 +731,7 @@ export class PostgresRiskCandidateFinalizationAdapter
       .select(["request_digest"])
       .where("project_id", "=", row.projectId)
       .where("risk_record_id", "=", row.riskRecordId)
+      .where(sql<boolean>`payload->'placement'->'reassignedFrom' IS NULL`)
       .executeTakeFirst();
     return stored?.request_digest;
   }

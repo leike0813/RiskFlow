@@ -7,6 +7,7 @@ import {
   planWarningOpening,
   warningLifecycleFailureFrom,
   warningRefKey,
+  type WarningAssessmentContextV1,
 } from "../../src/warning/index.js";
 import {
   C26_FIXTURE_RECIPIENTS,
@@ -18,9 +19,13 @@ import {
   c26WarningRuntimePolicies,
 } from "./fixture.js";
 
-const planFor = (record = c26AssessmentRecord(), policies = c26WarningRuntimePolicies()) =>
+const planFor = (
+  record = c26AssessmentRecord(),
+  policies = c26WarningRuntimePolicies(),
+  unit?: WarningAssessmentContextV1["unit"],
+) =>
   planWarningOpening({
-    context: c26WarningAssessmentContext({ assessmentRecord: record }),
+    context: c26WarningAssessmentContext({ assessmentRecord: record, ...(unit ? { unit } : {}) }),
     policies,
     actorId: "actor-c26-manager",
     recordedAt: "2031-03-04T05:06:07.000Z",
@@ -134,6 +139,25 @@ describe("C26 预警规划", () => {
     const later = planFor(laterAssessment);
     expect(later.aggregationKey).toEqual(first.aggregationKey);
     expect(later.warnings[0]?.record.assessmentRecordId).toBe("assessment-record-risk-record-c26");
+  });
+
+  it("新准备按冻结单元归集，同空间不同工序使用不同键", () => {
+    const unit = (processId: string) => ({
+      businessSpatialScopeRef: {
+        kind: "spatial-scope" as const,
+        reference: { entityId: "spatial-scope-c26", versionId: "1" },
+      },
+      engineeringProcessRef: {
+        kind: "engineering-process" as const,
+        reference: { entityId: processId, versionId: "1" },
+      },
+    });
+    const first = planFor(c26AssessmentRecord(), c26WarningRuntimePolicies(), unit("process-a"));
+    const second = planFor(c26AssessmentRecord(), c26WarningRuntimePolicies(), unit("process-b"));
+
+    expect(first.aggregationKey).toMatchObject({ unit: unit("process-a") });
+    expect(second.aggregationKey).toMatchObject({ unit: unit("process-b") });
+    expect(first.aggregationKey).not.toEqual(second.aggregationKey);
   });
 
   it("每个预警与接收人只有一条意图且标识可重放", () => {

@@ -28,6 +28,7 @@ export const OUTBOX_CONSUMER_NAMES_V1 = Object.freeze({
   "knowledge.structured-scoring-rule-published.v1": "project-rule-source-impact",
   "knowledge.project-rule-set-source-invalidated.v1": NO_BACKGROUND_CONSUMER,
   "engineering.monitoring-delivery-recorded.v1": NO_BACKGROUND_CONSUMER,
+  "engineering.unit-maintained.v1": NO_BACKGROUND_CONSUMER,
   "engineering.source-import-processing-requested.v1": "source-import",
   "engineering.monitoring-import-requested.v1": "monitoring-import",
   "knowledge.identification-basis-published.v1": "projection",

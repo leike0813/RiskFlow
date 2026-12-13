@@ -349,7 +349,9 @@ describe("统一风险事实生产读取接缝", () => {
    */
   const insertIncompleteRecord = async (suffix: string, override: Record<string, unknown>) => {
     const riskRecordId = `c25-record-${suffix}`;
+    const { placement, payload, ...columnOverrides } = override;
     const envelope = {
+      ...(placement === undefined ? {} : { placement }),
       riskRecordId,
       record: {
         processNodeId: "c25-process-node",
@@ -381,7 +383,7 @@ describe("统一风险事实生产读取接缝", () => {
       row_id: `${riskRecordId}-row`,
       idempotency_key: riskRecordId,
       request_digest: "a".repeat(64),
-      payload: JSON.stringify(envelope),
+      payload: payload ?? JSON.stringify(envelope),
       input_snapshot_ref: JSON.stringify({
         kind: "identification-input-snapshot",
         reference: { entityId: `${riskRecordId}-snapshot`, versionId: "1" },
@@ -430,7 +432,7 @@ describe("统一风险事实生产读取接缝", () => {
       command_id: riskRecordId,
       audit_entry_id: `${riskRecordId}:audit`,
       created_at: T0,
-      ...override,
+      ...columnOverrides,
     };
     const keys = Object.keys(columns);
     // 审计外键是延迟约束：先补一条可引用的审计行，才能插入这条不合规登记。
@@ -482,6 +484,63 @@ describe("统一风险事实生产读取接缝", () => {
       });
     }
   }, 240_000);
+
+  it("待归类记录不得进入评估事实或部署空间读面", async () => {
+    const riskInput = await insertIncompleteRecord("pending-classification-input", {
+      placement: {
+        unit: {
+          businessSpatialScopeRef: fixture.businessSpatialScopeRef,
+          engineeringProcessRef: {
+            kind: "engineering-process",
+            reference: { entityId: "c25-engineering-process", versionId: "1" },
+          },
+        },
+        processModelReleaseRef: {
+          kind: "process-model-release",
+          reference: { entityId: "c25-process-model-release", versionId: "1" },
+        },
+        bindingStatus: "unbound",
+        classification: "pending",
+      },
+    });
+    const request = await readRequest({
+      requestId: "seam-pending-classification-input",
+      riskInput,
+      spatialScopeRefs: [fixture.businessSpatialScopeRef],
+      sourceVersionRefs: [fixture.sourceVersionRef],
+    });
+    expect(await fixture.riskInputFacts.readRiskInputFacts(request)).toMatchObject({
+      kind: "failed",
+      error: { code: "AUTHORIZATION_DENIED" },
+    });
+    const reader = createPostgresStandardizedRiskInputFactsReader({
+      db: fixture.postgres.runtime.db,
+      authorization: fixture.postgres.access,
+    });
+    expect(await reader.readDeploymentRiskScopes(request)).toBeUndefined();
+  }, 180_000);
+
+  it("业务空间版本先映射到当前授权修订，越界目标拒绝读取", async () => {
+    const request = await recordRequest("seam-business-scope-outside-current-grants");
+    const reader = createPostgresStandardizedRiskInputFactsReader({
+      db: fixture.postgres.runtime.db,
+      authorization: {
+        async verify(input) {
+          const decision = await fixture.postgres.access.verify(input);
+          return input.requestedSpatialScopeRefs.length === 0
+            ? {
+                ...decision,
+                context: { ...decision.context, spatialScopeRefs: [] },
+              }
+            : decision;
+        },
+      },
+    });
+    expect(await reader.readRiskInputFacts(request)).toMatchObject({
+      kind: "failed",
+      error: { code: "AUTHORIZATION_DENIED" },
+    });
+  }, 180_000);
 
   it.each([false, true])(
     "已登记证据版本纳入精确来源范围且尊重当前脱敏拒绝：%s",

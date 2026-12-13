@@ -1,4 +1,4 @@
-import type { Kysely } from "kysely";
+import { sql, type Kysely, type SqlBool } from "kysely";
 
 import type { JsonValue } from "@riskflow/core/persistence";
 import { grantsBranchActions } from "@riskflow/core/access";
@@ -164,7 +164,9 @@ export class PostgresRiskRecordTraceReader implements RiskRecordTraceReadPortV1 
     const visibility = new Map<string, Promise<boolean>>();
     const items: RiskRecordTraceItemV1[] = [];
     for (const riskRecordRef of valid.riskRecordRefs) {
-      const row = rows.get(riskRecordRef.reference.entityId);
+      const row = rows.get(
+        `${riskRecordRef.reference.entityId}@${riskRecordRef.reference.versionId}`,
+      );
       let visible = false;
       if (row?.version_id === riskRecordRef.reference.versionId) {
         const scopes = SpatialScopeRefV1Schema.array()
@@ -243,7 +245,6 @@ export class PostgresRiskRecordTraceReader implements RiskRecordTraceReadPortV1 
     projectId: string,
     riskRecordRefs: readonly StandardizedRiskRecordRefV1[],
   ): Promise<ReadonlyMap<string, StandardizedRiskRecordTraceDbRow>> {
-    const recordIds = [...new Set(riskRecordRefs.map((ref) => ref.reference.entityId))];
     try {
       const rows = await this.#db
         .selectFrom(RECORDS_TABLE)
@@ -259,9 +260,17 @@ export class PostgresRiskRecordTraceReader implements RiskRecordTraceReadPortV1 
           "audit_entry_id",
         ])
         .where("project_id", "=", projectId)
-        .where("risk_record_id", "in", recordIds)
+        .where(
+          sql<SqlBool>`(${sql.join(
+            riskRecordRefs.map(
+              (ref) =>
+                sql`(risk_record_id = ${ref.reference.entityId} AND version_id = ${ref.reference.versionId})`,
+            ),
+            sql` OR `,
+          )})`,
+        )
         .execute();
-      return new Map(rows.map((row) => [row.risk_record_id, row]));
+      return new Map(rows.map((row) => [`${row.risk_record_id}@${row.version_id}`, row]));
     } catch (error) {
       throw mapPostgresError(error, `${STAGE_CODE_V1}.rows`);
     }
@@ -305,6 +314,14 @@ export class PostgresRiskRecordTraceReader implements RiskRecordTraceReadPortV1 
     ) {
       return notFound();
     }
+    const envelope = StandardizedRiskRecordEnvelopeSchema.safeParse(row.payload);
+    if (
+      !envelope.success ||
+      envelope.data.riskRecordId !== row.risk_record_id ||
+      envelope.data.placement?.classification === "pending"
+    ) {
+      return notFound();
+    }
     const sourceSegmentIds = identifierListV1(row.source_segment_ids);
     const riskMechanismEntryIds = identifierListV1(row.mechanism_entry_ids);
     if (
@@ -320,8 +337,6 @@ export class PostgresRiskRecordTraceReader implements RiskRecordTraceReadPortV1 
     }
 
     // 工序与证据定位是正文内允许披露的两个最小引用，其余正文（风险源/因子/事件/关系/置信度）不返回。
-    const envelope = StandardizedRiskRecordEnvelopeSchema.safeParse(row.payload);
-    if (!envelope.success || envelope.data.riskRecordId !== row.risk_record_id) return notFound();
     const evidenceSourceSegmentId = envelope.data.record.evidenceLocator.sourceSegmentId;
     return {
       kind: "found",

@@ -2,6 +2,8 @@ import { z, type ZodType } from "zod";
 
 import {
   CommandEnvelopeSchema,
+  ProcessModelReleaseRefV1Schema,
+  type ProcessModelReleaseRefV1,
   EvidenceLocatorSchema,
   EvidenceReferenceSchema,
   PersistedEvidenceReferenceSchema,
@@ -30,6 +32,7 @@ import {
   ApplicabilityConditionsSchema,
   ApplicabilityMetadataSchema,
   CompositeConfidenceSchema,
+  RiskRecordPlacementV1Schema,
   DeviationRecordSchema,
   GradeIntervalSchema,
   IndicatorResultSchema,
@@ -152,8 +155,7 @@ export type KnowledgeReleaseRefV1 = z.infer<typeof KnowledgeReleaseRefV1Schema>;
 export const KnowledgePreparationTaskRefV1Schema = versionedRef("knowledge-preparation-task");
 export type KnowledgePreparationTaskRefV1 = z.infer<typeof KnowledgePreparationTaskRefV1Schema>;
 
-export const ProcessModelReleaseRefV1Schema = versionedRef("process-model-release");
-export type ProcessModelReleaseRefV1 = z.infer<typeof ProcessModelReleaseRefV1Schema>;
+export { ProcessModelReleaseRefV1Schema, type ProcessModelReleaseRefV1 };
 
 export const RiskMechanismReleaseRefV1Schema = versionedRef("risk-mechanism-release");
 export type RiskMechanismReleaseRefV1 = z.infer<typeof RiskMechanismReleaseRefV1Schema>;
@@ -1185,6 +1187,7 @@ export const MODULE_BRANCH_V1_VALUES = [
   // 当前对外命令与查询分支
   "risk-identification.preflight-unit",
   "risk-identification.start-unit",
+  "risk-identification.reassign-record",
   "engineering-data.maintain-process",
   "engineering-data.bind-process",
   "engineering-data.bind-segment",
@@ -1305,6 +1308,7 @@ export const ModuleBranchV1Schema = z.enum(MODULE_BRANCH_V1_VALUES);
 export const BRANCH_REQUIRED_ACTIONS_V1 = {
   "risk-identification.preflight-unit": IDENTIFICATION_UNIT_REQUIRED_ACTIONS,
   "risk-identification.start-unit": IDENTIFICATION_UNIT_REQUIRED_ACTIONS,
+  "risk-identification.reassign-record": UNIT_MAINTENANCE_REQUIRED_ACTIONS,
   "engineering-data.maintain-process": UNIT_MAINTENANCE_REQUIRED_ACTIONS,
   "engineering-data.bind-process": UNIT_MAINTENANCE_REQUIRED_ACTIONS,
   "engineering-data.bind-segment": UNIT_MAINTENANCE_REQUIRED_ACTIONS,
@@ -1455,6 +1459,7 @@ export const requiredActionsForBranchV1 = (
 export const UNIT_SCOPED_COMMAND_BRANCHES_V1 = [
   "risk-identification.preflight-unit",
   "risk-identification.start-unit",
+  "risk-identification.reassign-record",
   "engineering-data.bind-segment",
   "engineering-data.bind-monitoring-series",
   "engineering-data.identification-preparation",
@@ -2056,10 +2061,24 @@ export const UnitPreflightResultV1Schema = moduleResultSchema(UnitPreflightV1Sch
 export type UnitPreflightResultV1 = z.infer<typeof UnitPreflightResultV1Schema>;
 
 /** 工序可以先于单元创建。调整已有空间顺序或资料缺项时复用原工序版本。 */
+const missingMaterials = z.array(z.string().trim().min(1).max(512)).max(256);
+export const SpatialProcessPlanV1Schema = z
+  .array(
+    z.strictObject({
+      processRef: EngineeringProcessRefV1Schema,
+      missingMaterials,
+    }),
+  )
+  .max(256)
+  .refine(
+    (entries) =>
+      new Set(entries.map((entry) => entry.processRef.reference.entityId)).size === entries.length,
+  );
+export type SpatialProcessPlanV1 = z.infer<typeof SpatialProcessPlanV1Schema>;
 const processPlacement = {
   businessSpatialScopeRef: SpatialScopeRefV1Schema,
   position: z.number().int().nonnegative(),
-  missingMaterials: z.array(z.string().trim().min(1).max(512)).max(256),
+  missingMaterials,
   reason: commandReasonV1,
 };
 export const EngineeringProcessDefinitionV1Schema = z.strictObject({
@@ -2069,6 +2088,20 @@ export const EngineeringProcessDefinitionV1Schema = z.strictObject({
   status: z.enum(["active", "inactive"]),
   effectivePeriod: EffectivePeriodSchema,
 });
+const maintenanceHistory = {
+  projectId: IdentifierSchema,
+  actorId: IdentifierSchema,
+  reason: commandReasonV1,
+  recordedAt: IsoDateTimeSchema,
+  auditEntryId: IdentifierSchema,
+};
+export const EngineeringProcessRevisionV1Schema = EngineeringProcessDefinitionV1Schema.extend({
+  ...maintenanceHistory,
+  processRef: EngineeringProcessRefV1Schema,
+  spatialScopeRef: SpatialScopeRefV1Schema.optional(),
+}).refine((value) => (value.ownership === "spatial") === (value.spatialScopeRef !== undefined));
+export type EngineeringProcessRevisionV1 = z.infer<typeof EngineeringProcessRevisionV1Schema>;
+
 export const MaintainProcessPayloadV1Schema = z.discriminatedUnion("operation", [
   z.strictObject({
     ...processPlacement,
@@ -2098,6 +2131,51 @@ const bindingPayload = <T extends z.ZodRawShape>(source: T) =>
       reason: commandReasonV1,
     }),
   ]);
+const processBindingSource = {
+  processRef: EngineeringProcessRefV1Schema,
+  processModelReleaseRef: ProcessModelReleaseRefV1Schema,
+  nodeId: IdentifierSchema,
+};
+const segmentBindingSource = {
+  sourceVersionRef: SourceVersionRefV1Schema,
+  sourceSegmentId: SourceSegmentIdV1Schema,
+};
+const seriesBindingSource = { monitoringSeriesRef: MonitoringSeriesRefV1Schema };
+const bindingRevision = {
+  ...maintenanceHistory,
+  bindingRef: UnitBindingRefV1Schema,
+  versionNumber: z.number().int().positive(),
+  status: z.enum(["active", "inactive", "pending-review"]),
+};
+export const UnitBindingRevisionV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("bind-process"), ...bindingRevision, ...processBindingSource }),
+  z.strictObject({
+    kind: z.literal("bind-segment"),
+    ...bindingRevision,
+    ...segmentBindingSource,
+    unit: EvaluationUnitRefV1Schema,
+  }),
+  z.strictObject({
+    kind: z.literal("bind-monitoring-series"),
+    ...bindingRevision,
+    ...seriesBindingSource,
+    unit: EvaluationUnitRefV1Schema,
+  }),
+]);
+export type UnitBindingRevisionV1 = z.infer<typeof UnitBindingRevisionV1Schema>;
+export const ReassignRiskRecordCommandV1Schema = commandSchema(
+  "reassign-record",
+  z.strictObject({
+    riskRecordRef: StandardizedRiskRecordRefV1Schema,
+    reason: commandReasonV1,
+  }),
+  UNIT_MAINTENANCE_REQUIRED_ACTIONS,
+);
+export type ReassignRiskRecordCommandV1 = z.infer<typeof ReassignRiskRecordCommandV1Schema>;
+export const ReassignRiskRecordResultV1Schema = moduleResultSchema(
+  z.strictObject({ riskRecordRef: StandardizedRiskRecordRefV1Schema }),
+);
+export type ReassignRiskRecordResultV1 = z.infer<typeof ReassignRiskRecordResultV1Schema>;
 export const UnitMaintenanceCommandV1Schema = z.discriminatedUnion("kind", [
   commandSchema(
     "maintain-process",
@@ -2106,26 +2184,17 @@ export const UnitMaintenanceCommandV1Schema = z.discriminatedUnion("kind", [
   ),
   commandSchema(
     "bind-process",
-    bindingPayload({
-      processRef: EngineeringProcessRefV1Schema,
-      processModelReleaseRef: ProcessModelReleaseRefV1Schema,
-      nodeId: IdentifierSchema,
-    }),
+    bindingPayload(processBindingSource),
     UNIT_MAINTENANCE_REQUIRED_ACTIONS,
   ),
   commandSchema(
     "bind-segment",
-    bindingPayload({
-      sourceVersionRef: SourceVersionRefV1Schema,
-      sourceSegmentId: SourceSegmentIdV1Schema,
-    }),
+    bindingPayload(segmentBindingSource),
     UNIT_MAINTENANCE_REQUIRED_ACTIONS,
   ),
   commandSchema(
     "bind-monitoring-series",
-    bindingPayload({
-      monitoringSeriesRef: MonitoringSeriesRefV1Schema,
-    }),
+    bindingPayload(seriesBindingSource),
     UNIT_MAINTENANCE_REQUIRED_ACTIONS,
   ),
 ]);
@@ -2476,6 +2545,7 @@ export interface StructuredDocumentConversionPortV1 {
 const KnowledgeDefinitionTypeValues = [
   "material-publication",
   "project-rule-set",
+  "engineering-process-kind",
   "process-model",
   "risk-mechanism",
   "standard-library",
@@ -2787,6 +2857,7 @@ export type IdentificationFinalizationCommandV1 = z.infer<
 export const IdentificationCandidateRevisionFieldsV1Schema = ModelOutputResultSchema.omit({
   modelConfidence: true,
   siteEvidenceLocator: true,
+  outsideUnit: true,
 })
   .partial()
   .superRefine((fields, context) => {
@@ -3388,6 +3459,7 @@ const StartWorkflowPayloadV1Schema = z.discriminatedUnion("entryMode", [
     ...workflowStartControlShape,
     entryMode: z.literal("identify-and-assess"),
     executionBatchId: IdentifierSchema.optional(),
+    identificationPreparationSnapshotRef: IdentificationPreparationSnapshotRefV1Schema.optional(),
     projectRevisionRef: ProjectRevisionRefV1Schema,
     spatialScopeRefs: z.array(SpatialScopeRefV1Schema).min(1),
     sourceVersionRefs: z.array(SourceVersionRefV1Schema).min(1),
@@ -4135,6 +4207,7 @@ export type KnowledgeGovernanceResultForCommandV1<T extends KnowledgeGovernanceC
 export const KnowledgeResolutionSuccessV1Schema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("identification-basis"),
+    unit: EvaluationUnitRefV1Schema.optional(),
     processModelReleaseRef: ProcessModelReleaseRefV1Schema,
     riskMechanismReleaseRef: RiskMechanismReleaseRefV1Schema,
     retrievalEvidenceBaseReleaseRef: RetrievalEvidenceBaseReleaseRefV1Schema,
@@ -4891,6 +4964,15 @@ export const EngineeringSpatialScopeNodeV1Schema = z.strictObject({
   parentSpatialScopeRef: SpatialScopeRefV1Schema.optional(),
   name: c32ReadText,
   worksiteLocation: c32ReadText.optional(),
+  processes: z
+    .array(
+      EngineeringProcessDefinitionV1Schema.extend({
+        processRef: EngineeringProcessRefV1Schema,
+        missingMaterials,
+      }),
+    )
+    .max(256)
+    .optional(),
 });
 export type EngineeringSpatialScopeNodeV1 = z.infer<typeof EngineeringSpatialScopeNodeV1Schema>;
 
@@ -5332,6 +5414,7 @@ export type KnowledgeRevisionLifecycleStatusV1 = z.infer<
 >;
 
 export const KnowledgeGovernanceListItemV1Schema = z.strictObject({
+  subjectKey: IdentifierSchema.optional(),
   definitionRef: KnowledgeDefinitionRefV1Schema,
   definitionType: KnowledgeDefinitionTypeV1Schema,
   lifecycleStatus: KnowledgeGovernanceLifecycleFilterV1Schema,
@@ -6220,6 +6303,7 @@ export type RiskIdentificationRunStageEntryV1 = z.infer<
 
 export const RiskIdentificationWorkItemCoverageV1Schema = z.strictObject({
   processNodeName: c32ReadText.optional(),
+  unit: EvaluationUnitRefV1Schema.optional(),
   workItemRef: IdentificationWorkItemRefV1Schema,
   processNodeId: IdentifierSchema,
   status: WorkflowRunStatusV1Schema,
@@ -6250,6 +6334,15 @@ const RiskIdentificationRunReadHeaderV1Schema = RiskIdentificationRunListItemV1S
 
 /** 运行详情摘要：引用有界集合 + 结果计数，可由精确运行版本重放。 */
 export const RiskIdentificationRunReadSuccessV1Schema = z.strictObject({
+  processWorkItem: z
+    .strictObject({
+      workItemRef: IdentificationWorkItemRefV1Schema,
+      unit: EvaluationUnitRefV1Schema,
+      engineeringProcessName: RiskRecordPlacementV1Schema.shape.engineeringProcessName,
+      bindingStatus: RiskRecordPlacementV1Schema.shape.bindingStatus,
+      unboundSegmentCount: c32NonNegativeInt,
+    })
+    .optional(),
   kind: z.literal("run-read"),
   runRef: WorkflowRunRefV1Schema,
   stage: IdentificationRunStageV1Schema,
@@ -6302,6 +6395,9 @@ export const RiskRecordCatalogItemV1Schema = z.strictObject({
   processNodeId: IdentifierSchema,
   riskEventSummary: c32ReadText,
   processNodeName: c32ReadText.optional(),
+  placement: RiskRecordPlacementV1Schema.optional(),
+  engineeringProcessName: c32ReadText.optional(),
+  basisSuperseded: z.boolean().optional(),
   compositeConfidence: CompositeConfidenceSchema,
   acceptanceKind: IdentificationAcceptanceKindV1Schema,
   supersededBy: StandardizedRiskRecordRefV1Schema.optional(),
@@ -6325,6 +6421,9 @@ export type RiskRecordCatalogPageV1 = z.infer<typeof RiskRecordCatalogPageV1Sche
 /** 记录详情：C01 七字段正文原样只读（含 evidenceLocator 与 modelConfidence），不改写识别事实。 */
 export const RiskRecordReadSuccessV1Schema = z.strictObject({
   processNodeName: c32ReadText.optional(),
+  placement: RiskRecordPlacementV1Schema.optional(),
+  engineeringProcessName: c32ReadText.optional(),
+  basisSuperseded: z.boolean().optional(),
   kind: z.literal("record-read"),
   riskRecordRef: StandardizedRiskRecordRefV1Schema,
   record: StandardizedRiskRecordSchema,
@@ -6401,6 +6500,7 @@ export const RiskIdentificationReadQueryV1Schema = z.discriminatedUnion("kind", 
       pageSize: c32ReadPageSize.optional(),
       recordRefs: z.array(StandardizedRiskRecordRefV1Schema).min(1).max(50).optional(),
       processNodeId: IdentifierSchema.optional(),
+      pendingClassification: z.boolean().optional(),
       acceptanceKind: IdentificationAcceptanceKindV1Schema.optional(),
       identificationRunRef: WorkflowRunRefV1Schema.optional(),
     }),
@@ -6801,6 +6901,8 @@ export type AssessmentMatrixPlotV1 = z.infer<typeof AssessmentMatrixPlotV1Schema
 
 /** 目录条目只含摘要与冻结落点，正文由 record-read 解释。 */
 export const AssessmentRecordCatalogItemV1Schema = z.strictObject({
+  basisSuperseded: z.boolean().optional(),
+  unit: EvaluationUnitRefV1Schema.optional(),
   assessmentRecordRef: RiskAssessmentRecordRefV1Schema,
   riskInput: RiskInputVersionRefV1Schema,
   riskEventSummary: c32ReadText.optional(),
@@ -6816,6 +6918,8 @@ export type AssessmentRecordCatalogItemV1 = z.infer<typeof AssessmentRecordCatal
 
 /** 重评历史条目：原因与变化引用取 C30 保存的入口事实，不返回虚构变化摘要。 */
 export const ReassessmentHistoryItemV1Schema = z.strictObject({
+  basisSuperseded: z.boolean().optional(),
+  unit: EvaluationUnitRefV1Schema.optional(),
   assessmentRecordRef: RiskAssessmentRecordRefV1Schema,
   riskInput: RiskInputVersionRefV1Schema,
   entryMode: WorkflowEntryModeV1Schema,
@@ -6902,6 +7006,8 @@ export const AssessmentConfigurationRefsV1Schema = z.strictObject({
 export type AssessmentConfigurationRefsV1 = z.infer<typeof AssessmentConfigurationRefsV1Schema>;
 
 export const AssessmentRecordViewV1Schema = z.strictObject({
+  basisSuperseded: z.boolean().optional(),
+  unit: EvaluationUnitRefV1Schema.optional(),
   actorId: IdentifierSchema,
   record: RiskAssessmentRecordSchema,
   assessmentRecordRef: RiskAssessmentRecordRefV1Schema,
@@ -7175,6 +7281,8 @@ export const WarningAcknowledgementViewV1Schema = z.strictObject({
 export type WarningAcknowledgementViewV1 = z.infer<typeof WarningAcknowledgementViewV1Schema>;
 
 export const WarningCatalogItemV1Schema = z.strictObject({
+  basisSuperseded: z.boolean().optional(),
+  unit: EvaluationUnitRefV1Schema.optional(),
   riskEventSummary: c32ReadText.optional(),
   riskLevelOrdinal: z.number().int().positive().max(32).optional(),
   warningRecordRef: WarningRecordRefV1Schema,
@@ -7188,6 +7296,8 @@ export const WarningCatalogItemV1Schema = z.strictObject({
 export type WarningCatalogItemV1 = z.infer<typeof WarningCatalogItemV1Schema>;
 
 export const WarningTaskCatalogItemV1Schema = z.strictObject({
+  basisSuperseded: z.boolean().optional(),
+  unit: EvaluationUnitRefV1Schema.optional(),
   taskRef: WarningResponseTaskRefV1Schema,
   status: WarningResponseTaskStatusV1Schema,
   riskInput: RiskInputVersionRefV1Schema,
@@ -7562,6 +7672,7 @@ const WarningResponseReadCatalogSuccessV1Schema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("warning-read"),
+    unit: EvaluationUnitRefV1Schema.optional(),
     actorId: IdentifierSchema,
     warningRecord: WarningRecordSchema,
     warningRecordRef: WarningRecordRefV1Schema,
@@ -7577,6 +7688,7 @@ const WarningResponseReadCatalogSuccessV1Schema = z.discriminatedUnion("kind", [
 const WarningResponseReadTaskSuccessV1Schema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("task-read"),
+    unit: EvaluationUnitRefV1Schema.optional(),
     actorId: IdentifierSchema,
     taskRef: WarningResponseTaskRefV1Schema,
     status: WarningResponseTaskStatusV1Schema,

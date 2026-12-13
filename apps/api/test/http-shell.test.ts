@@ -2290,6 +2290,7 @@ describe("C09 HTTP shell", () => {
     const branches = [
       "risk-identification.preflight-unit",
       "risk-identification.start-unit",
+      "risk-identification.reassign-record",
       "engineering-data.maintain-process",
       "engineering-data.bind-process",
       "engineering-data.bind-segment",
@@ -2356,7 +2357,9 @@ describe("C09 HTTP shell", () => {
           expect(response.statusCode).toBe(404);
         }
         expect(requiredActionsForBranchV1(branch)).toEqual([
-          branch.startsWith("engineering-data.") ? "manage-project" : "start-identification",
+          branch.startsWith("engineering-data.") || branch === "risk-identification.reassign-record"
+            ? "manage-project"
+            : "start-identification",
         ]);
       }
       expect(calls).toHaveLength(1);

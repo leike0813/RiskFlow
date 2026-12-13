@@ -2530,10 +2530,23 @@ describe("module interface contracts", () => {
       createdBy: "actor-1",
       createdAt: now,
     };
+    const selectedUnit = {
+      businessSpatialScopeRef: spatialScopeRef,
+      engineeringProcessRef: version("engineering-process"),
+    };
     const segmentSetRefs = [
       version("source-segment-set", "source-segment-set-1"),
       version("source-segment-set", "source-segment-set-2"),
     ];
+    const withSelection = (readableSegmentIds: string[][]) =>
+      IdentificationPreparationSnapshotV1Schema.safeParse({
+        ...preparationSnapshotBase,
+        includedSourceSegmentSetRefs: segmentSetRefs,
+        unitSelection: { unit: selectedUnit, readableSegmentIds, unboundSegmentCount: 1 },
+      }).success;
+    expect(withSelection([["a_b-c-1"], ["doc-b-2"]])).toBe(true);
+    expect(withSelection([["doc-b-2"]])).toBe(false);
+    expect(withSelection([["a_b-c-1"], []])).toBe(false);
     expect(
       IdentificationPreparationSnapshotV1Schema.safeParse({
         ...preparationSnapshotBase,
@@ -2600,6 +2613,19 @@ describe("module interface contracts", () => {
       createdBy: "actor-1",
       createdAt: now,
     };
+    expect(
+      AssessmentPreparationSnapshotV1Schema.safeParse({
+        ...assessmentPreparationSnapshotBase,
+        unit: selectedUnit,
+      }).success,
+    ).toBe(true);
+    expect(
+      AssessmentPreparationSnapshotV1Schema.safeParse({
+        ...assessmentPreparationSnapshotBase,
+        unit: selectedUnit,
+        spatialScopeRef: version("spatial-scope", "other"),
+      }).success,
+    ).toBe(false);
     expect(
       AssessmentPreparationSnapshotV1Schema.safeParse(assessmentPreparationSnapshotBase).success,
     ).toBe(true);

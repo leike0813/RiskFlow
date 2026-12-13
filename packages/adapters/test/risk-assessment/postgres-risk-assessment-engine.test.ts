@@ -1,3 +1,4 @@
+import { registerUnitPlacement } from "../../src/evaluation-units/unit-placement.js";
 import { writeFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -629,9 +630,21 @@ describe("C25 PostgreSQL risk assessment engine", () => {
           reference: { entityId: "process", versionId: "1" },
         },
       } as const;
+      // 合成样本，待甲方复核。初评未指定单元时，沿识别记录的冻结版本继承。
+      const riskInput = {
+        ...C25_FIXTURE_RISK_RECORD_REF,
+        reference: { entityId: "start-" + kind, versionId: "v1" },
+      };
+      await registerUnitPlacement(fixture.postgres.runtime.db, {
+        projectId: fixture.projectId,
+        unit,
+        fact: { factKind: riskInput.kind, ...riskInput.reference },
+        commandId: "accept-" + kind,
+      });
       const preparation = await fixture.freezePreparation({
         suffix: "start-" + kind,
-        unit,
+        riskInput,
+        ...(kind === "initial" ? {} : { unit }),
         entryMode,
         triggerReasonCode: kind,
         withCausalRun: false,
@@ -640,7 +653,7 @@ describe("C25 PostgreSQL risk assessment engine", () => {
       });
       const command = AssessmentStartCommandV1Schema.parse({
         ...(await fixture.prepareCommand({ kind, commandId: "start-" + kind, preparation })),
-        unit,
+        ...(kind === "initial" ? {} : { unit }),
         payload: {
           preparationSnapshotRef: preparation,
           changedInputRefs: [preparation],

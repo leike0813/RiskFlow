@@ -14,7 +14,8 @@
  * 从冻结输入确定性派生；墙钟、调用方正文与“最新版”都不参与。本文件不读数据库、不注入时钟、
  * 不复制领域算法。
  */
-import type { VersionReference } from "@riskflow/contracts/common";
+import { isDeepStrictEqual } from "node:util";
+import type { EvaluationUnitRefV1, VersionReference } from "@riskflow/contracts/common";
 import {
   WaitingRefV1Schema,
   type AuditTrailRefV1,
@@ -116,6 +117,7 @@ export type IdentificationGraphGroupOutcomeV1 =
  * 只摘要参与冻结的引用，不含策略正文、当前时间或调用方正文。
  */
 export const identificationInputSnapshotRefFor = (input: {
+  readonly unit?: EvaluationUnitRefV1 | undefined;
   readonly identificationRunRef?: WorkflowRunRefV1 | undefined;
   readonly projectId: string;
   readonly preparationSnapshotRef: IdentificationPreparationSnapshotRefV1;
@@ -129,6 +131,7 @@ export const identificationInputSnapshotRefFor = (input: {
     versionId: sha256CanonicalJson({
       projectId: input.projectId,
       preparationSnapshotRef: input.preparationSnapshotRef,
+      ...(input.unit ? { unit: input.unit } : {}),
       ...(input.identificationRunRef === undefined
         ? {}
         : { identificationRunRef: input.identificationRunRef }),
@@ -154,22 +157,35 @@ export const identificationWorkPlanRefFor = (input: {
   },
 });
 
-/** 工作项身份：一个计划内一个工序节点一个身份，版本随计划版本（及其输入快照版本）变化。 */
-export const identificationWorkItemRefFor = (input: {
-  readonly projectId: string;
-  readonly workPlanRef: IdentificationWorkPlanRefV1;
-  readonly nodeId: string;
-}): IdentificationWorkItemRefV1 => ({
-  kind: "identification-work-item",
-  reference: {
-    entityId: `identification-work-item:${input.projectId}:${input.workPlanRef.reference.entityId}:${input.nodeId}`,
-    versionId: sha256CanonicalJson({
-      projectId: input.projectId,
-      workPlanRef: input.workPlanRef,
-      nodeId: input.nodeId,
-    }),
-  },
-});
+/** 工程工作项按工序派生。节点检索和历史工作项沿用原节点身份。 */
+export const identificationWorkItemRefFor = (
+  input: {
+    readonly projectId: string;
+    readonly workPlanRef: IdentificationWorkPlanRefV1;
+  } & (
+    | { readonly engineeringProcessRef: EvaluationUnitRefV1["engineeringProcessRef"] }
+    | { readonly nodeId: string }
+  ),
+): IdentificationWorkItemRefV1 =>
+  "engineeringProcessRef" in input
+    ? {
+        kind: "identification-work-item",
+        reference: {
+          entityId: `identification-work-item:${input.projectId}:${input.workPlanRef.reference.entityId}:process:${input.engineeringProcessRef.reference.entityId}`,
+          versionId: sha256CanonicalJson(input),
+        },
+      }
+    : {
+        kind: "identification-work-item",
+        reference: {
+          entityId: `identification-work-item:${input.projectId}:${input.workPlanRef.reference.entityId}:${input.nodeId}`,
+          versionId: sha256CanonicalJson({
+            projectId: input.projectId,
+            workPlanRef: input.workPlanRef,
+            nodeId: input.nodeId,
+          }),
+        },
+      };
 
 /**
  * I1 冻结单一输入快照（design D-03，spec「合格准备形成单一输入和工作计划」）：只把传入的准备
@@ -178,6 +194,7 @@ export const identificationWorkItemRefFor = (input: {
  * 因此调用方拿不到半套输入快照。是否就绪（未生效、已停用、错工程）由 I1 上游解析与等待判定。
  */
 export const resolveIdentificationInputSnapshot = (input: {
+  readonly unit?: EvaluationUnitRefV1 | undefined;
   readonly identificationRunRef?: WorkflowRunRefV1 | undefined;
   readonly preparationSnapshotRef: IdentificationPreparationSnapshotRefV1;
   readonly policySet: IdentificationGraphPolicySetV1;
@@ -199,6 +216,7 @@ export const resolveIdentificationInputSnapshot = (input: {
   ).parse({
     schemaVersion: input.governedContext ? "2" : IDENTIFICATION_GRAPH_SCHEMA_VERSION_V1,
     ...input.governedContext,
+    ...(input.unit ? { unit: input.unit } : {}),
     ...(input.identificationRunRef === undefined
       ? {}
       : { identificationRunRef: input.identificationRunRef }),
@@ -251,6 +269,7 @@ export const buildIdentificationWorkPlan = (input: {
   const invalid = { kind: "invalid", reasonCode: WORK_PLAN_INVALID_REASON_CODE } as const;
 
   const expectedInputSnapshotRef = identificationInputSnapshotRefFor({
+    unit: input.inputSnapshot.unit,
     identificationRunRef: input.inputSnapshot.identificationRunRef,
     projectId: input.projectId,
     preparationSnapshotRef: input.inputSnapshot.preparationSnapshotRef,
@@ -277,6 +296,49 @@ export const buildIdentificationWorkPlan = (input: {
     return invalid;
   }
 
+  const selection = input.preparationSnapshot.unitSelection;
+  const unit = input.inputSnapshot.unit;
+  if (!!unit !== !!selection || (unit && selection && !isDeepStrictEqual(unit, selection.unit)))
+    return invalid;
+  const bindings = selection?.processBindings ?? [];
+  const eligible = new Set(
+    input.applicableProcessNodes.filter((node) => node.applicable).map((node) => node.nodeId),
+  );
+  const boundNodes = new Set(
+    bindings
+      .filter(
+        (binding) =>
+          isDeepStrictEqual(
+            binding.processModelReleaseRef,
+            input.inputSnapshot.processModelReleaseRef,
+          ) && eligible.has(binding.nodeId),
+      )
+      .map((binding) => binding.nodeId),
+  );
+  const processWorkItem =
+    unit && selection
+      ? {
+          workItemRef: identificationWorkItemRefFor({
+            projectId: input.projectId,
+            workPlanRef: input.workPlanRef,
+            engineeringProcessRef: unit.engineeringProcessRef,
+          }),
+          bindingStatus: !bindings.length
+            ? "unbound"
+            : bindings.some(
+                  (b) =>
+                    !isDeepStrictEqual(
+                      b.processModelReleaseRef,
+                      input.inputSnapshot.processModelReleaseRef,
+                    ) || !eligible.has(b.nodeId),
+                )
+              ? "pending-review"
+              : "bound",
+          engineeringProcessName: selection.engineeringProcessName,
+          unboundSegmentCount: selection.unboundSegmentCount,
+          unboundSegmentIds: selection.unboundSegmentIds ?? [],
+        }
+      : undefined;
   const workItems: IdentificationGraphWorkItemV1[] = [];
   const excludedWorkItems: IdentificationGraphExcludedWorkItemV1[] = [];
   const seenNodeIds = new Set<string>();
@@ -294,7 +356,7 @@ export const buildIdentificationWorkPlan = (input: {
     }
     seenNodeIds.add(nodeId);
 
-    if (!fact.applicable) {
+    if (!fact.applicable || (boundNodes.size && !boundNodes.has(nodeId))) {
       excludedWorkItems.push(
         IdentificationGraphExcludedWorkItemV1Schema.parse({
           nodeId,
@@ -338,6 +400,7 @@ export const buildIdentificationWorkPlan = (input: {
       workPlanRef: input.workPlanRef,
       inputSnapshotRef: input.inputSnapshotRef,
       inputSnapshot: input.inputSnapshot,
+      ...(processWorkItem ? { processWorkItem } : {}),
       workItems,
       excludedWorkItems,
     }),

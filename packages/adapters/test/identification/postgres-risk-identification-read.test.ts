@@ -144,6 +144,7 @@ interface ReadAccessControllerV1 {
   widenScope(): void;
   denySource(sourceId: string): void;
   denyVisibleSources(): void;
+  denyProjectManagement(): void;
   hideResource(contextId: string): void;
   restore(): void;
   issue(input: {
@@ -164,6 +165,7 @@ const createReadAccess = (): ReadAccessControllerV1 => {
   const deniedSources = new Set<string>();
   const hiddenResources = new Set<string>();
   let visibleSourcesDenied = false;
+  let projectManagementDenied = false;
   const historical = AuthorizationContextV2Schema.parse({
     schemaVersion: "2",
     authorizationContextRef: refOf("authorization-context", "authorization-c33"),
@@ -204,6 +206,9 @@ const createReadAccess = (): ReadAccessControllerV1 => {
     denyVisibleSources: () => {
       visibleSourcesDenied = true;
     },
+    denyProjectManagement: () => {
+      projectManagementDenied = true;
+    },
     hideResource: (contextId) => {
       hiddenResources.add(contextId);
     },
@@ -214,6 +219,7 @@ const createReadAccess = (): ReadAccessControllerV1 => {
       deniedSources.clear();
       hiddenResources.clear();
       visibleSourcesDenied = false;
+      projectManagementDenied = false;
     },
     issue: (input) => {
       const projectId = input.projectId ?? PROJECT_ID;
@@ -277,6 +283,9 @@ const createReadAccess = (): ReadAccessControllerV1 => {
         };
       },
       authorizeBusinessAction: async (request) => {
+        if (projectManagementDenied && request.actions.includes("manage-project")) {
+          denied("authorize.project-management");
+        }
         if (
           revoked ||
           scopeNarrowed ||
@@ -1636,6 +1645,7 @@ interface DashboardRecordSpecV1 {
   readonly spatialScope?: string;
   readonly sourceVersion?: string;
   readonly evidenceSourceVersion?: string;
+  readonly pendingClassification?: boolean;
 }
 
 /** 仪表盘夹具：一次命令成批登记同一 occurredAt 的风险记录版本（与生产 insertRecords 同路径）。 */
@@ -1704,6 +1714,20 @@ const seedDashboardRecords = async (
   const records = specs.map((spec) => {
     const recordId = `risk-record:${PROJECT_ID}:${spec.suffix}`;
     return StandardizedRiskRecordEnvelopeSchema.parse({
+      ...(spec.pendingClassification === true
+        ? {
+            placement: {
+              unit: {
+                businessSpatialScopeRef: refOf("spatial-scope", spec.spatialScope ?? "scope-c33"),
+                engineeringProcessRef: refOf("engineering-process", "process-c33"),
+              },
+              processModelReleaseRef: refOf("process-model-release", "process-model-release-c33"),
+              bindingStatus: "unbound",
+              classification: "pending",
+              engineeringProcessName: "合成工序名称",
+            },
+          }
+        : {}),
       riskRecordId: recordId,
       record: {
         processNodeId: spec.processNodeId ?? "node-dashboard",
@@ -2501,6 +2525,73 @@ describe.sequential("PostgreSQL risk identification read adapter (C33)", () => {
         riskMechanismContext: { kind: "unavailable", error: DENIED_SHAPE },
       },
     });
+  });
+
+  it("待归类记录只进入显式管理员目录与精确详情", async () => {
+    const f = requireFixture();
+    const recordId = `risk-record:${PROJECT_ID}:pending-classification`;
+    const recordRef = refOf("standardized-risk-record", recordId, "v1");
+    try {
+      await seedDashboardRecords(
+        f,
+        "2033-01-15T00:00:00.000001Z",
+        [{ suffix: "pending-classification", pendingClassification: true }],
+        "pending-classification",
+      );
+
+      expect(
+        await f.reader.read(
+          readQuery(f, "record-catalog", { recordRefs: [recordRef], pageSize: 1 }),
+        ),
+      ).toMatchObject({ kind: "succeeded", result: { items: [] } });
+      const pending = await f.reader.read(
+        readQuery(f, "record-catalog", {
+          recordRefs: [recordRef],
+          pendingClassification: true,
+          pageSize: 1,
+        }),
+      );
+      expect(pending).toMatchObject({
+        kind: "succeeded",
+        result: {
+          items: [
+            {
+              riskRecordRef: recordRef,
+              placement: { classification: "pending" },
+              engineeringProcessName: "合成工序名称",
+            },
+          ],
+        },
+      });
+      expect(
+        await f.reader.read(readQuery(f, "record-read", { riskRecordId: recordId })),
+      ).toMatchObject({ kind: "failed", error: DENIED_SHAPE });
+      expect(
+        await f.reader.read(readQuery(f, "record-read", { riskRecordRef: recordRef })),
+      ).toMatchObject({
+        kind: "succeeded",
+        result: {
+          kind: "record-read",
+          riskRecordRef: recordRef,
+          placement: { classification: "pending" },
+          engineeringProcessName: "合成工序名称",
+        },
+      });
+      f.access.denyProjectManagement();
+      expect(
+        await f.reader.read(
+          readQuery(f, "record-catalog", { pendingClassification: true, pageSize: 1 }),
+        ),
+      ).toMatchObject({ kind: "failed", error: DENIED_SHAPE });
+      expect(
+        await f.reader.read(readQuery(f, "record-read", { riskRecordRef: recordRef })),
+      ).toMatchObject({ kind: "failed", error: DENIED_SHAPE });
+    } finally {
+      await f.postgres.adminPool.query(
+        "DELETE FROM business.standardized_risk_records WHERE project_id = $1 AND risk_record_id = $2",
+        [PROJECT_ID, recordId],
+      );
+    }
   });
 
   it("记录机理上下文只读冻结输入，工件拒权或技术故障不抹正文", async () => {

@@ -45,6 +45,7 @@ describe("Outbox 事件闭合清单", () => {
       "knowledge.project-rule-set-published.v1",
       "knowledge.project-rule-set-source-invalidated.v1",
       "engineering.monitoring-delivery-recorded.v1",
+      "engineering.unit-maintained.v1",
     ]) {
       const plan = deliveryPlanV1(eventType);
       expect(plan.consumerName).toBe(NO_BACKGROUND_CONSUMER);

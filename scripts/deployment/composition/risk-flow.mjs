@@ -448,7 +448,11 @@ export const createDeploymentRiskFlowV1 = (options) => {
 
   return {
     compositions,
-    api: { workflow },
+    api: {
+      workflow,
+      isUnitRunActive: (command) =>
+        compositionFor(command.projectId).runtime.isUnitRunActive(command),
+    },
     eventRuntime,
     adapter: new Map([...compositions].map(([projectId, value]) => [projectId, value.adapter])),
     readers: new Map(

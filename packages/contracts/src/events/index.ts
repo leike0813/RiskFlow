@@ -247,6 +247,18 @@ export const DomainEventV1Schema = z.discriminatedUnion("eventType", [
       jobId: IdentifierSchema,
     }),
   ),
+  eventSchema(
+    "engineering.unit-maintained.v1",
+    z.strictObject({
+      operation: z.enum(["save", "place", "delete", "create", "adjust", "revoke"]),
+      subject: z.enum([
+        "maintain-process",
+        "bind-process",
+        "bind-segment",
+        "bind-monitoring-series",
+      ]),
+    }),
+  ),
   eventSchema("engineering.inputs-ready.v1", InputsReadyPayloadV1Schema),
   eventSchema(
     "identification.risk-record-accepted.v1",

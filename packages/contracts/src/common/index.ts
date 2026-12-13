@@ -17,6 +17,9 @@ export type VersionReference = z.infer<typeof VersionReferenceSchema>;
 const versionedRef = <const T extends string>(kind: T) =>
   z.strictObject({ kind: z.literal(kind), reference: VersionReferenceSchema });
 
+export const ProcessModelReleaseRefV1Schema = versionedRef("process-model-release");
+export type ProcessModelReleaseRefV1 = z.infer<typeof ProcessModelReleaseRefV1Schema>;
+
 export const ApprovalDecisionRefV1Schema = versionedRef("approval-decision");
 
 /**

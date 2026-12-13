@@ -5,6 +5,7 @@ import {
   KnowledgeReleaseRefV1Schema,
   type KnowledgeRevisionRefV1,
   type KnowledgeReleaseRefV1,
+  type KnowledgeDefinitionTypeV1,
 } from "@riskflow/contracts/ports";
 import { sha256CanonicalJson } from "../../src/persistence/index.js";
 import {
@@ -173,6 +174,15 @@ describe("knowledge-governance core", () => {
     };
     expect(definitionIdentityEquals(shared, { ...shared })).toBe(true);
     expect(definitionIdentityEquals(shared, { ...shared, subjectKey: "material-b" })).toBe(false);
+    const processKind = {
+      projectId,
+      definitionType: "engineering-process-kind" as KnowledgeDefinitionTypeV1,
+      subjectKey: "tunnel-boring",
+    };
+    expect(definitionIdentityEquals(processKind, { ...processKind })).toBe(true);
+    expect(
+      definitionIdentityEquals(processKind, { ...processKind, subjectKey: "station-excavation" }),
+    ).toBe(false);
     const legacy = { projectId, definitionType: "process-model" as const };
     expect(definitionIdentityEquals(legacy, { ...legacy, subjectKey: "" })).toBe(true);
     const revision = revisionFor();

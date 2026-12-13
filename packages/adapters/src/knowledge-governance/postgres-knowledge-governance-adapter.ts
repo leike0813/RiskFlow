@@ -340,7 +340,8 @@ const knowledgeBranch = (kind: KnowledgeGovernanceCommandV1["kind"]): ModuleBran
 const isSystemScopedDefinitionTypeV1 = (definitionType: KnowledgeDefinitionTypeV1): boolean =>
   isIdentificationKnowledgeDefinitionTypeV1(definitionType) ||
   isAssessmentConfigurationDefinitionTypeV1(definitionType) ||
-  definitionType === "structured-scoring-rule";
+  definitionType === "structured-scoring-rule" ||
+  definitionType === "engineering-process-kind";
 
 /**
  * 系统范围的授权上下文：主体与授权引用来自系统管理接缝，工程固定为系统命名空间，
@@ -1690,6 +1691,19 @@ export class PostgresKnowledgeGovernanceAdapter {
     authorized?: AuthorizationContextV2,
   ): Promise<ReturnType<typeof KnowledgeGovernanceResultV1Schema.parse>> {
     try {
+      if (
+        command.payload.definitionType === "engineering-process-kind" &&
+        authorized === undefined
+      ) {
+        return {
+          kind: "failed",
+          error: moduleError({
+            code: "AUTHORIZATION_DENIED",
+            branch: knowledgeBranch(command.kind),
+            causalRunId: command.commandId,
+          }),
+        };
+      }
       const verifiedAuthorization =
         authorized ??
         (await this.#verifyAuthorization(
@@ -1709,7 +1723,7 @@ export class PostgresKnowledgeGovernanceAdapter {
         async (tx, atomic, context) => {
           const subjectKey = command.payload.subjectKey ?? "";
           if (
-            !["material-publication", "project-rule-set"].includes(
+            !["material-publication", "project-rule-set", "engineering-process-kind"].includes(
               command.payload.definitionType,
             ) &&
             subjectKey !== ""
@@ -1722,10 +1736,18 @@ export class PostgresKnowledgeGovernanceAdapter {
                 reference: { entityId: command.commandId, versionId: "1" },
               }),
             });
-          if (command.payload.definitionType === "material-publication" && subjectKey === "")
+          if (
+            ["material-publication", "engineering-process-kind"].includes(
+              command.payload.definitionType,
+            ) &&
+            subjectKey === ""
+          )
             throw new KnowledgeLifecycleError({
               code: "BUSINESS_BLOCKED",
-              reasonCode: "missing-material-subject",
+              reasonCode:
+                command.payload.definitionType === "material-publication"
+                  ? "missing-material-subject"
+                  : "missing-process-kind-subject",
               targetRef: targetForRevision({
                 kind: "knowledge-revision",
                 reference: { entityId: command.commandId, versionId: "1" },
@@ -1973,6 +1995,13 @@ export class PostgresKnowledgeGovernanceAdapter {
             );
           }
           const revision = revisionCandidate as NonNullable<typeof revisionCandidate>;
+          if (revision.definitionType === "engineering-process-kind" && authorized === undefined) {
+            throwLifecycle(
+              "AUTHORIZATION_DENIED",
+              "system-governance-required",
+              targetForRevision(revision.revisionRef),
+            );
+          }
           await this.#lock(tx, `${command.projectId}:${revision.definitionType}`);
           const definitionRow = await tx
             .selectFrom("business.knowledge_definitions")

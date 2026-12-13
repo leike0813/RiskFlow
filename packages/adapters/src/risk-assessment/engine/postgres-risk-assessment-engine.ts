@@ -62,6 +62,8 @@ import type { PostgresLocalIdentityAccess } from "../../auth/postgres-local-iden
 import {
   placedOutsideUnitPredicate,
   readUnitPlacement,
+  supersededRiskVersions,
+  riskVersionKey,
 } from "../../evaluation-units/unit-placement.js";
 import type { EvaluationUnitRefV1 } from "@riskflow/contracts/common";
 import type { ApplicabilityMetadataSnapshotV1 } from "@riskflow/core/engineering-data/context-source";
@@ -2498,8 +2500,8 @@ export class PostgresRiskAssessmentEngine
         this.#preparationBinding(valid.commandId, valid.authorization, preparation),
       );
       this.#assertEntryBranch(valid, preparation, valid.commandId);
-      await this.#unitForInput(valid, valid.payload.preparationSnapshotRef);
-      return await this.#startAssessmentRun(valid, preparation);
+      const unit = await this.#unitForInput(valid, valid.payload.preparationSnapshotRef);
+      return await this.#startAssessmentRun(unit ? { ...valid, unit } : valid, preparation);
     } catch (error) {
       return { kind: "failed", error: failureToModuleError(error, valid.commandId) };
     }
@@ -4546,7 +4548,7 @@ export class PostgresRiskAssessmentEngine
     const resultRef = "summary" in assessment ? assessment.decisionRef : assessment.recordRef;
     const receipt = await this.#transactionUnit.execute(
       this.#atomicCommand(
-        command,
+        { ...command, unit: await this.#unitForInput(command, input.inputSnapshotRef) },
         "summary" in assessment ? "risk-assessment.partial.v1" : "risk-assessment.record.v1",
         {
           valueSetRef: assessment.valueSet.indicatorActualValueSetRef,
@@ -5837,6 +5839,17 @@ export class PostgresRiskAssessmentEngine
         : [],
     );
     if (refs.length > 0) {
+      const obsolete = await supersededRiskVersions(
+        this.#db,
+        command.projectId,
+        refs.map((r) => r.reference),
+      );
+      for (const item of items)
+        if (
+          item.riskInput.kind === "standardized-risk-record" &&
+          obsolete.has(riskVersionKey(item.riskInput.reference))
+        )
+          item.basisSuperseded = true;
       const invocationId = `${command.queryId}:record-names`;
       try {
         const authorization = await this.#authorizeFor({
@@ -6201,6 +6214,7 @@ export class PostgresRiskAssessmentEngine
         kind: "risk-assessment-record",
         reference: { entityId: row.record_id, versionId: row.version_id },
       },
+      unit: AssessmentPreparationSnapshotV1Schema.parse(preparation.snapshot_payload).unit,
       riskInput: this.#riskInputOf(preparation, causalRunId),
       entryMode: preparation.entry_mode as WorkflowEntryModeV1,
       ...(previous === undefined ? {} : { previousAssessmentRecordRef: previous }),
@@ -6320,10 +6334,17 @@ export class PostgresRiskAssessmentEngine
     const metadata = entry.entries.find(
       (item) => versionKey(item.assessmentRecordRef.reference) === versionKey(ref.reference),
     );
+    const frozen = AssessmentPreparationSnapshotV1Schema.parse(preparation.snapshot_payload);
+    const obsolete =
+      frozen.riskInput.kind === "standardized-risk-record" &&
+      (await supersededRiskVersions(this.#db, command.projectId, [frozen.riskInput.reference]))
+        .size > 0;
     const view: AssessmentRecordViewV1 & { readonly kind: "record-read" } = {
       kind: "record-read",
       actorId: command.actorId,
       record: record.data,
+      unit: frozen.unit,
+      ...(obsolete ? { basisSuperseded: true } : {}),
       assessmentRecordRef: ref,
       preparationSnapshotRef: inputSnapshot.preparationRef,
       inputSnapshotRef: inputSnapshot.inputSnapshotRef,
@@ -6601,6 +6622,14 @@ export class PostgresRiskAssessmentEngine
       entries.entries.map((item) => [versionKey(item.assessmentRecordRef.reference), item]),
     );
     const items: ReassessmentHistoryItemV1[] = [];
+    const obsolete =
+      page.rows.length > 0 &&
+      command.payload.riskInput.kind === "standardized-risk-record" &&
+      (
+        await supersededRiskVersions(this.#db, command.projectId, [
+          command.payload.riskInput.reference,
+        ])
+      ).size > 0;
     for (const row of page.rows) {
       const preparation = preparations.get(this.#inputSnapshotKeyOf(row));
       if (preparation === undefined) {
@@ -6627,6 +6656,7 @@ export class PostgresRiskAssessmentEngine
       );
       items.push({
         ...this.#catalogItemOf(row, preparation, context.decision, command.queryId),
+        ...(obsolete ? { basisSuperseded: true } : {}),
         ...(metadata?.reason === undefined ? {} : { reason: metadata.reason }),
         changedInputRefs: metadata?.changedInputRefs ?? [],
       });

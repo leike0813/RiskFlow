@@ -5,6 +5,7 @@ import { sql, type Kysely, type Selectable, type Transaction } from "kysely";
 
 import {
   placedOutsideUnitPredicate,
+  registerUnitPlacement,
   readUnitPlacement,
 } from "../evaluation-units/unit-placement.js";
 
@@ -124,9 +125,16 @@ import {
   WarningRecordSchema,
   type ResponseRecommendation,
 } from "@riskflow/contracts/records";
-import { type VersionReference } from "@riskflow/contracts/common";
+import {
+  EvaluationUnitRefV1Schema,
+  type EvaluationUnitRefV1,
+  type VersionReference,
+} from "@riskflow/contracts/common";
 import type { AssessmentDownstreamAuthorizerV1 } from "@riskflow/core/risk-assessment/engine";
-import { AssessmentInputSnapshotSchema } from "@riskflow/contracts/workflows";
+import {
+  AssessmentInputSnapshotSchema,
+  AssessmentPreparationSnapshotV1Schema,
+} from "@riskflow/contracts/workflows";
 import {
   WARNING_TRIGGER_TYPE_VALUES,
   WarningTriggerTypeSchema,
@@ -280,6 +288,7 @@ type WarningAssessmentPreparationSnapshotRow =
   RiskAssessmentDatabase["business.assessment_preparation_snapshots"] & {
     risk_input_ref: JsonColumn;
     spatial_scope_ref: JsonColumn;
+    snapshot_payload: JsonColumn;
   };
 
 type WarningDatabase = RiskAssessmentDatabase & {
@@ -315,6 +324,10 @@ type C26WarningCatalogRow = {
   readonly trigger_type: string;
   readonly risk_level_id: string;
   readonly occurred_at: Date;
+  readonly unit_spatial_entity_id: string | null;
+  readonly unit_spatial_version_id: string | null;
+  readonly unit_process_entity_id: string | null;
+  readonly unit_process_version_id: string | null;
 };
 
 type C26TaskCatalogRow = {
@@ -323,6 +336,41 @@ type C26TaskCatalogRow = {
   readonly status: "open" | "closed";
   readonly spatial_scope_ref: JsonColumn;
   readonly occurred_at: Date;
+  readonly unit_spatial_entity_id: string | null;
+  readonly unit_spatial_version_id: string | null;
+  readonly unit_process_entity_id: string | null;
+  readonly unit_process_version_id: string | null;
+};
+
+const unitFromCatalogPlacement = (row: {
+  readonly unit_spatial_entity_id: string | null;
+  readonly unit_spatial_version_id: string | null;
+  readonly unit_process_entity_id: string | null;
+  readonly unit_process_version_id: string | null;
+}): EvaluationUnitRefV1 | undefined => {
+  if (
+    row.unit_spatial_entity_id === null &&
+    row.unit_spatial_version_id === null &&
+    row.unit_process_entity_id === null &&
+    row.unit_process_version_id === null
+  )
+    return undefined;
+  return EvaluationUnitRefV1Schema.parse({
+    businessSpatialScopeRef: {
+      kind: "spatial-scope",
+      reference: {
+        entityId: row.unit_spatial_entity_id,
+        versionId: row.unit_spatial_version_id,
+      },
+    },
+    engineeringProcessRef: {
+      kind: "engineering-process",
+      reference: {
+        entityId: row.unit_process_entity_id,
+        versionId: row.unit_process_version_id,
+      },
+    },
+  });
 };
 
 /**
@@ -899,6 +947,7 @@ export class PostgresWarningAssessmentContextReader implements WarningAssessment
         "input.snapshot_payload as input_snapshot_payload",
         "preparation.risk_input_ref as risk_input_ref",
         "preparation.spatial_scope_ref as spatial_scope_ref",
+        "preparation.snapshot_payload as preparation_snapshot_payload",
       ] as const)
       .where("record.project_id", "=", input.authorization.projectId)
       .where("record.record_id", "=", targetRef.reference.entityId)
@@ -918,14 +967,19 @@ export class PostgresWarningAssessmentContextReader implements WarningAssessment
 
     const record = RiskAssessmentRecordSchema.safeParse(row.record_payload);
     const inputSnapshot = AssessmentInputSnapshotSchema.safeParse(row.input_snapshot_payload);
+    const preparation = AssessmentPreparationSnapshotV1Schema.safeParse(
+      row.preparation_snapshot_payload,
+    );
     const riskInputRef = RiskInputVersionRefV1Schema.safeParse(row.risk_input_ref);
     const spatialScopeRef = SpatialScopeRefV1Schema.safeParse(row.spatial_scope_ref);
     if (
       !record.success ||
       !inputSnapshot.success ||
+      !preparation.success ||
       !riskInputRef.success ||
       !spatialScopeRef.success ||
       record.data.assessmentRecordId !== row.record_id ||
+      !isDeepStrictEqual(preparation.data.spatialScopeRef, spatialScopeRef.data) ||
       inputSnapshot.data.preparationSnapshotRef.reference.entityId !==
         row.preparation_snapshot_id ||
       inputSnapshot.data.preparationSnapshotRef.reference.versionId !==
@@ -952,6 +1006,7 @@ export class PostgresWarningAssessmentContextReader implements WarningAssessment
       },
       riskInputRef: riskInputRef.data,
       spatialScopeRef: spatialScopeRef.data,
+      ...(preparation.data.unit === undefined ? {} : { unit: preparation.data.unit }),
     });
     if (!context.success) failWarningLifecycle("assessment-contract-drift", targetRef);
     return context.data;
@@ -1547,6 +1602,31 @@ export class PostgresWarningLifecycleAdapter
             auditEntryId,
             recordedAt,
           );
+          if (context.unit !== undefined) {
+            const placementTransaction = getPostgresTransaction(transactionContext);
+            for (const warning of createdWarnings) {
+              await registerUnitPlacement(placementTransaction, {
+                projectId: valid.projectId,
+                fact: {
+                  factKind: warning.warningRef.kind,
+                  entityId: warning.warningRef.reference.entityId,
+                  versionId: warning.warningRef.reference.versionId,
+                },
+                unit: context.unit,
+                commandId: valid.commandId,
+              });
+            }
+            await registerUnitPlacement(placementTransaction, {
+              projectId: valid.projectId,
+              fact: {
+                factKind: taskRef.kind,
+                entityId: taskRef.reference.entityId,
+                versionId: taskRef.reference.versionId,
+              },
+              unit: context.unit,
+              commandId: valid.commandId,
+            });
+          }
           const intentRefsByWarning = new Map<string, NotificationIntentRefV1[]>();
           for (const canonical of createdWarnings) {
             const key = warningRefPairKey(canonical.warningRef);
@@ -1697,6 +1777,10 @@ export class PostgresWarningLifecycleAdapter
     readonly taskRef: WarningResponseTaskRefV1;
   }> {
     const aggregationKey = plan.aggregationKey;
+    const spatialScopeEntityId =
+      "unit" in aggregationKey
+        ? aggregationKey.unit.businessSpatialScopeRef.reference.entityId
+        : aggregationKey.spatialScopeEntityId;
     const insertedTask = await transaction
       .insertInto("business.warning_response_tasks")
       .values({
@@ -1705,7 +1789,7 @@ export class PostgresWarningLifecycleAdapter
         schema_version: "1",
         risk_input_kind: aggregationKey.riskInputKind,
         risk_input_entity_id: aggregationKey.riskInputEntityId,
-        spatial_scope_entity_id: aggregationKey.spatialScopeEntityId,
+        spatial_scope_entity_id: spatialScopeEntityId,
         aggregation_key: jsonValue(aggregationKey),
         status: "open",
         current_version_id: "1",
@@ -1719,9 +1803,7 @@ export class PostgresWarningLifecycleAdapter
       .selectFrom("business.warning_response_tasks")
       .selectAll()
       .where("project_id", "=", aggregationKey.projectId)
-      .where("risk_input_kind", "=", aggregationKey.riskInputKind)
-      .where("risk_input_entity_id", "=", aggregationKey.riskInputEntityId)
-      .where("spatial_scope_entity_id", "=", aggregationKey.spatialScopeEntityId)
+      .where("aggregation_key", "=", jsonValue(aggregationKey))
       .where("status", "=", "open")
       .forUpdate()
       .executeTakeFirst();
@@ -2155,6 +2237,19 @@ export class PostgresWarningLifecycleAdapter
               recorded_at: recordedAt,
             } as never)
             .execute();
+          const aggregationKey = WarningAggregationKeyV1Schema.parse(target.aggregationKey);
+          if ("unit" in aggregationKey) {
+            await registerUnitPlacement(getPostgresTransaction(transactionContext), {
+              projectId: valid.projectId,
+              fact: {
+                factKind: closedTaskRef.kind,
+                entityId: closedTaskRef.reference.entityId,
+                versionId: closedTaskRef.reference.versionId,
+              },
+              unit: aggregationKey.unit,
+              commandId: valid.commandId,
+            });
+          }
           await transaction
             .updateTable("business.warning_response_tasks")
             .set({ current_version_id: closedVersionId, status: "closed", updated_at: recordedAt })
@@ -2637,12 +2732,18 @@ export class PostgresWarningLifecycleAdapter
       return false;
     const scope = SpatialScopeRefV1Schema.safeParse(row.spatial_scope_ref);
     const key = WarningAggregationKeyV1Schema.safeParse(row.aggregation_key);
+    const keySpatialScopeMatches =
+      key.success &&
+      scope.success &&
+      ("unit" in key.data
+        ? isDeepStrictEqual(key.data.unit.businessSpatialScopeRef, scope.data)
+        : key.data.spatialScopeEntityId === scope.data.reference.entityId);
     if (!(
       key.success &&
       key.data.projectId === input.projectId &&
       key.data.riskInputKind === row.risk_input_kind &&
       key.data.riskInputEntityId === row.risk_input_entity_id &&
-      key.data.spatialScopeEntityId === row.spatial_scope_entity_id &&
+      keySpatialScopeMatches &&
       scope.success &&
       scope.data.reference.entityId === row.spatial_scope_entity_id &&
       decision.context.spatialScopeRefs.some((allowed) => isDeepStrictEqual(allowed, scope.data))
@@ -3495,8 +3596,17 @@ export class PostgresWarningLifecycleAdapter
                w.assessment_record_version_id,
                w.trigger_type,
                w.risk_level_id,
-               w.occurred_at
+               w.occurred_at,
+               p.business_spatial_scope_entity_id AS unit_spatial_entity_id,
+               p.business_spatial_scope_version_id AS unit_spatial_version_id,
+               p.engineering_process_entity_id AS unit_process_entity_id,
+               p.engineering_process_version_id AS unit_process_version_id
           FROM business.warning_records w
+          LEFT JOIN business.evaluation_unit_placements p
+            ON p.project_id = w.project_id
+           AND p.fact_kind = 'warning-record'
+           AND p.fact_entity_id = w.warning_record_id
+           AND p.fact_version_id = w.version_id
          WHERE w.project_id = ${command.projectId}
            AND w.spatial_scope_entity_id = ANY(${scopeIds})
            AND ${placedOutsideUnitPredicate({
@@ -3540,7 +3650,9 @@ export class PostgresWarningLifecycleAdapter
           this.#readBlocked(command, "warning-task-link-missing"),
         );
       }
+      const unit = unitFromCatalogPlacement(row);
       return {
+        ...(unit === undefined ? {} : { unit }),
         warningRecordRef: {
           kind: "warning-record",
           reference: { entityId: row.warning_record_id, versionId: row.version_id },
@@ -3602,6 +3714,7 @@ export class PostgresWarningLifecycleAdapter
               ...(summary.riskEventSummary === undefined
                 ? {}
                 : { riskEventSummary: summary.riskEventSummary }),
+              ...(summary.basisSuperseded ? { basisSuperseded: true } : {}),
               riskLevelOrdinal: summary.matrixPlot.riskLevelOrdinal,
             };
           }
@@ -3660,10 +3773,19 @@ export class PostgresWarningLifecycleAdapter
                t.current_version_id,
                t.status,
                v.spatial_scope_ref,
-               v.occurred_at
+               v.occurred_at,
+               p.business_spatial_scope_entity_id AS unit_spatial_entity_id,
+               p.business_spatial_scope_version_id AS unit_spatial_version_id,
+               p.engineering_process_entity_id AS unit_process_entity_id,
+               p.engineering_process_version_id AS unit_process_version_id
           FROM business.warning_response_tasks t
           JOIN business.warning_response_task_versions v
             ON v.project_id = t.project_id AND v.task_id = t.task_id AND v.version_id = t.current_version_id
+          LEFT JOIN business.evaluation_unit_placements p
+            ON p.project_id = t.project_id
+           AND p.fact_kind = 'warning-response-task'
+           AND p.fact_entity_id = t.task_id
+           AND p.fact_version_id = t.current_version_id
          WHERE t.project_id = ${command.projectId}
            AND t.spatial_scope_entity_id = ANY(${scopeIds})
            AND ${placedOutsideUnitPredicate({
@@ -3713,7 +3835,9 @@ export class PostgresWarningLifecycleAdapter
           this.#readBlocked(command, "task-current-version-unreadable"),
         );
       }
+      const unit = unitFromCatalogPlacement(row);
       return {
+        ...(unit === undefined ? {} : { unit }),
         taskRef: {
           kind: "warning-response-task",
           reference: { entityId: row.task_id, versionId: row.current_version_id },
@@ -3730,7 +3854,10 @@ export class PostgresWarningLifecycleAdapter
         ? [{ kind: "standardized-risk-record" as const, reference: item.riskInput.reference }]
         : [],
     );
-    let riskNames = new Map<string, string>();
+    let riskNames = new Map<
+      string,
+      { riskEventSummary: string; basisSuperseded?: boolean | undefined }
+    >();
     if (refs.length > 0 && this.#recordCatalog !== undefined) {
       const invocationId = `${command.queryId}:risk-names`;
       try {
@@ -3756,10 +3883,7 @@ export class PostgresWarningLifecycleAdapter
         if (read.kind === "failed" && read.error.code !== "AUTHORIZATION_DENIED") throw read.error;
         if (read.kind === "succeeded" && read.result.kind === "record-catalog")
           riskNames = new Map(
-            read.result.items.map((item) => [
-              JSON.stringify(item.riskRecordRef.reference),
-              item.riskEventSummary,
-            ]),
+            read.result.items.map((item) => [JSON.stringify(item.riskRecordRef.reference), item]),
           );
       } catch (error) {
         const denied =
@@ -3777,14 +3901,15 @@ export class PostgresWarningLifecycleAdapter
     const scopeNames = new Map(scopes.map((item) => [JSON.stringify(item.reference), item.name]));
     for (let index = 0; index < items.length; index += 1) {
       const item = items[index]!;
-      const riskEventSummary =
+      const risk =
         item.riskInput.kind === "standardized-risk-record"
           ? riskNames.get(JSON.stringify(item.riskInput.reference))
           : undefined;
       const spatialScopeName = scopeNames.get(JSON.stringify(item.spatialScopeRef.reference));
       items[index] = {
         ...item,
-        ...(riskEventSummary === undefined ? {} : { riskEventSummary }),
+        ...(risk === undefined ? {} : { riskEventSummary: risk.riskEventSummary }),
+        ...(risk?.basisSuperseded ? { basisSuperseded: true } : {}),
         ...(spatialScopeName === undefined ? {} : { spatialScopeName }),
       };
     }
@@ -3877,10 +4002,16 @@ export class PostgresWarningLifecycleAdapter
     });
   }
 
-  /**
-   * `warning-read`（design D-05）：预警正文、确认与通知披露全部取自有登记事实。
-   * 触发阈值解释不在这里——页面独立调 C25 精确记录读，C26 不跨域反查。
-   */
+  #placement(
+    projectId: string,
+    ref: { kind: string; reference: { entityId: string; versionId: string } },
+  ) {
+    return readUnitPlacement(this.#db as unknown as Kysely<PostgresDatabase>, projectId, {
+      factKind: ref.kind,
+      ...ref.reference,
+    });
+  }
+
   /**
    * `task-read`（design D-06）：只返回任务正式元数据、关闭事实与动作可用性。
    *
@@ -3898,10 +4029,12 @@ export class PostgresWarningLifecycleAdapter
         this.#readBlocked(command, "warning-response-task-not-found"),
       );
     }
+    const unit = await this.#placement(command.projectId, command.payload.warningResponseTaskRef);
     return WarningResponseReadResultV1Schema.parse({
       kind: "succeeded",
       result: {
         kind: "task-read",
+        ...(unit && { unit }),
         actorId: command.actorId,
         taskRef: command.payload.warningResponseTaskRef,
         status: task.status,
@@ -4869,10 +5002,12 @@ export class PostgresWarningLifecycleAdapter
             }
           : action,
     );
+    const unit = await this.#placement(command.projectId, command.payload.warningRecordRef);
     return WarningResponseReadResultV1Schema.parse({
       kind: "succeeded",
       result: {
         kind: "warning-read",
+        ...(unit && { unit }),
         actorId: command.actorId,
         warningRecord: record.data,
         warningRecordRef: {
@@ -4927,17 +5062,10 @@ export class PostgresWarningLifecycleAdapter
       throw new WarningResponseReadFailure(this.#readBlocked(command, "warning-record-not-found"));
     }
     const { recommendationCandidateRef, responseRecommendationRef, taskRef } = view.view;
-    const placement = (
-      ref: typeof recommendationCandidateRef | typeof responseRecommendationRef | typeof taskRef,
-    ) =>
-      readUnitPlacement(this.#db as unknown as Kysely<PostgresDatabase>, command.projectId, {
-        factKind: ref.kind,
-        ...ref.reference,
-      });
     const unit =
-      (await placement(recommendationCandidateRef)) ??
-      (await placement(responseRecommendationRef)) ??
-      (await placement(taskRef));
+      (await this.#placement(command.projectId, recommendationCandidateRef)) ??
+      (await this.#placement(command.projectId, responseRecommendationRef)) ??
+      (await this.#placement(command.projectId, taskRef));
     // 附加来源独立成败（design D-06）：C41 故障保持原类别，不转成「尚未决定」，
     // 也不因故障抹去已取得的建议正文；附加调用抛异常同样只收口该区域。
     const decisionResult = await this.#readDecisionAttachment(

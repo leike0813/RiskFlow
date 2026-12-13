@@ -134,6 +134,7 @@ import { mapPostgresError } from "../postgres/pool.js";
 import { getPostgresTransaction } from "../postgres/transaction-unit.js";
 import type { PostgresLocalIdentityAccess } from "../auth/postgres-local-identity-access.js";
 import type { PostgresDatabase } from "../postgres/types.js";
+import { inheritUnit, registerUnitPlacement } from "../evaluation-units/unit-placement.js";
 
 type JsonColumn = ColumnType<JsonValue, JsonValue, JsonValue>;
 type SqlFragment = ReturnType<typeof sql>;
@@ -660,9 +661,10 @@ export class PostgresCalibrationAdapter
         actorId: verified.actorId,
         recordedAt,
       });
+      const inheritedCommand = await inheritUnit(this.#db, valid, snapshot.deviationFactRef);
       let createdApprovalSubmissionRef = creation.approvalSubmissionRef;
       await this.#executeWithRetry(
-        atomicCommand(valid, CALIBRATION_COMMAND_KIND_V1, valid.payload),
+        atomicCommand(inheritedCommand, CALIBRATION_COMMAND_KIND_V1, valid.payload),
         async (context): Promise<AtomicCommitV1> => {
           const transaction = asCalibrationTransaction(context);
           let approvalSubmissionRef = createdApprovalSubmissionRef;
@@ -753,7 +755,7 @@ export class PostgresCalibrationAdapter
           if (creation.reservation === undefined) {
             await this.#insertDeviationRecordVersion({
               transaction,
-              command: valid,
+              command: inheritedCommand,
               record,
               deviationFactRef: snapshot.deviationFactRef.reference,
               suggestionRef: suggestionRef.reference,
@@ -1123,8 +1125,13 @@ export class PostgresCalibrationAdapter
       command.commandId,
       this.#governanceEntryBranch(command),
     );
+    const inheritedCommand = await inheritUnit(
+      this.#db,
+      command,
+      command.payload.calibrationSuggestionRef,
+    );
     await this.#executeWithRetry(
-      atomicCommand(command, REVIEW_OUTCOME_COMMAND_KIND_V1, command.payload),
+      atomicCommand(inheritedCommand, REVIEW_OUTCOME_COMMAND_KIND_V1, command.payload),
       async (context): Promise<AtomicCommitV1> => {
         const transaction = asCalibrationTransaction(context);
         if (command.payload.outcome === "return-for-revision") {
@@ -1177,7 +1184,7 @@ export class PostgresCalibrationAdapter
           // 拒绝只追加被拒绝记录版本：三张 C29 表只允许 INSERT/SELECT，建议事实不可原地改写。
           await this.#insertDeviationRecordVersion({
             transaction,
-            command,
+            command: inheritedCommand,
             record,
             deviationFactRef: {
               entityId: row.deviation_fact_id,
@@ -1375,8 +1382,13 @@ export class PostgresCalibrationAdapter
       nextVersionNumber,
       recordedAt,
     );
+    const inheritedCommand = await inheritUnit(
+      this.#db,
+      command,
+      command.payload.calibrationSuggestionRef,
+    );
     await this.#executeWithRetry(
-      atomicCommand(command, GOVERNANCE_DRAFT_COMMAND_KIND_V1, command.payload),
+      atomicCommand(inheritedCommand, GOVERNANCE_DRAFT_COMMAND_KIND_V1, command.payload),
       async (context): Promise<AtomicCommitV1> => {
         const transaction = asCalibrationTransaction(context);
         await transaction
@@ -1430,7 +1442,7 @@ export class PostgresCalibrationAdapter
         }
         await this.#insertDeviationRecordVersion({
           transaction,
-          command,
+          command: inheritedCommand,
           record,
           deviationFactRef: {
             entityId: row.deviation_fact_id,
@@ -1846,6 +1858,7 @@ export class PostgresCalibrationAdapter
   async #insertDeviationRecordVersion(input: {
     readonly transaction: CalibrationTransaction;
     readonly command: {
+      readonly unit?: AtomicCommandV1["unit"];
       readonly commandId: string;
       readonly idempotencyKey: string;
       readonly projectId: string;
@@ -1917,6 +1930,18 @@ export class PostgresCalibrationAdapter
       failCalibration("calibration-idempotency-conflict", {
         kind: "deviation-record",
         reference: input.record.version.reference,
+      });
+    }
+    if (input.command.unit) {
+      await registerUnitPlacement(input.transaction as unknown as Transaction<PostgresDatabase>, {
+        projectId: input.command.projectId,
+        fact: {
+          factKind: "deviation-record",
+          entityId: input.record.version.reference.entityId,
+          versionId: input.record.version.reference.versionId,
+        },
+        unit: input.command.unit,
+        commandId: input.command.commandId,
       });
     }
   }

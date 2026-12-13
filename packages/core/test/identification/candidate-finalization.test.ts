@@ -1640,12 +1640,20 @@ describe("C22 严格 Schema 与身份", () => {
       },
     };
     const site = evidence("retained-site-observation");
+    const unit = {
+      businessSpatialScopeRef: spatialScopeRef,
+      engineeringProcessRef: {
+        kind: "engineering-process" as const,
+        reference: versionRef("engineering-process"),
+      },
+    };
     const context = ModelContextPayloadV2Schema.parse({
       ...modelContext(),
       schemaVersion: "2",
       stateParameters: {
         ...modelContext().stateParameters,
-        siteEvidence: [{ evidence: site, text: "现场排水浑浊，集水样有细颗粒。" }],
+        unit,
+        siteEvidence: [{ evidence: site, unbound: true, text: "现场排水浑浊，集水样有细颗粒。" }],
       },
       requiredRules: [],
       projectRuleSnapshot: {
@@ -1735,12 +1743,22 @@ describe("C22 严格 Schema 与身份", () => {
     }
     expect(uniqueEvidenceReferences([publicEvidence, publicEvidence, laterParse])).toHaveLength(2);
     expect(riskRecordSourceVersionsFor([], [publicEvidence, laterParse])).toEqual([]);
-    for (const available of [false, true]) {
+    for (const [available, outsideUnit] of [
+      [false, false],
+      [true, false],
+      [true, true],
+    ] as const) {
       const harness = makeHarness({
+        workPlanSnapshotOverrides: { unit },
         forcedReviewPolicyOverrides: { autoAcceptanceThreshold: 0.1 },
         modelOutcome: {
           ...zeroModelOutcome(),
-          outputs: [candidateOutput({ siteEvidenceLocator: site.locator })],
+          outputs: [
+            candidateOutput({
+              siteEvidenceLocator: site.locator,
+              ...(outsideUnit ? { outsideUnit } : {}),
+            }),
+          ],
         },
       });
       harness.options.policyProvider.resolveConfidence = async () =>
@@ -1790,6 +1808,12 @@ describe("C22 严格 Schema 与身份", () => {
               ...plan,
               read: {
                 ...plan.read,
+                processWorkItem: {
+                  workItemRef,
+                  bindingStatus: "unbound" as const,
+                  unboundSegmentIds: [site.locator.sourceSegmentId],
+                  unboundSegmentCount: 1,
+                },
                 validatedCandidateSetRefs: [validated.result.validatedCandidateSetRef],
               },
             };
@@ -1844,16 +1868,24 @@ describe("C22 严格 Schema 与身份", () => {
         ).routes[0];
         if (route?.routeKind !== "automatic") throw new Error("automatic fixture route required");
         const inserts = vi.spyOn(harness.options.recordStore, "insertRecords");
-        const accepted = await harness.service.finalize(
-          acceptCommand({
-            payload: {
-              acceptanceRouteSetRef: routed.result.acceptanceRouteSetRef,
-              acceptedGroupRefs: [route.groupRef],
-              decisionRefs: [route.routeDecisionRef],
-            },
-          }),
-        );
-        expect(accepted).toMatchObject({ kind: "succeeded", result: { kind: "accepted" } });
+        const ready = acceptCommand({
+          payload: {
+            acceptanceRouteSetRef: routed.result.acceptanceRouteSetRef,
+            acceptedGroupRefs: [route.groupRef],
+            decisionRefs: [route.routeDecisionRef],
+          },
+        });
+        expect(blockedKindOf(await harness.service.finalize(ready))).toBe("unit-mismatch");
+        expect(inserts).not.toHaveBeenCalled();
+        const accepted = await harness.service.finalize({ ...ready, unit });
+        expect(accepted, JSON.stringify(accepted)).toMatchObject({
+          kind: "succeeded",
+          result: { kind: outsideUnit ? "skipped" : "accepted" },
+        });
+        expect(inserts.mock.calls[0]?.[0].records[0]?.placement).toMatchObject({
+          unit,
+          classification: outsideUnit ? "pending" : "assigned",
+        });
         expect(inserts.mock.calls[0]?.[0].rows[0]).toMatchObject({
           evidenceReferences: expect.arrayContaining([site, evidence(SEGMENT_MECHANISM)]),
           sourceSegmentIds: expect.arrayContaining([

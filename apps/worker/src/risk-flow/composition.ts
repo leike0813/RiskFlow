@@ -17,6 +17,13 @@ import {
 } from "@riskflow/adapters/workflow";
 
 import type { BaseCheckpointSaver } from "@langchain/langgraph";
+import type { PostgresRuntime } from "@riskflow/adapters/postgres";
+import { readLatestUnitRun } from "@riskflow/adapters";
+import {
+  lockUnitRunInTransaction,
+  readLatestUnitRunInTransaction,
+  registerUnitIdentificationRunInTransaction,
+} from "@riskflow/adapters/postgres";
 
 import {
   createRiskFlowGraph,
@@ -32,7 +39,7 @@ import {
 
 export interface RiskFlowGraphCompositionOptionsV1 {
   /** 传 `runtime.db` 即可（`Kysely<PostgresDatabase & WorkflowGraphDatabaseV1>`）。 */
-  readonly db: unknown;
+  readonly db: PostgresRuntime["db"];
   /** C03 事务单元：登记行与业务事实同事务提交。 */
   readonly transactionUnit: TransactionUnitV1;
   /** C04 工件存储：正文只入 C04。 */
@@ -107,6 +114,14 @@ export const createRiskFlowGraphComposition = (
 
   const ports: RiskFlowGraphPortsV1 = {
     transactionUnit: options.transactionUnit,
+    unitRunReader: {
+      readLatest: (input) => readLatestUnitRun(options.db, input),
+      lockAndReadLatest: async (context, input) => {
+        await lockUnitRunInTransaction(context, input);
+        return await readLatestUnitRunInTransaction(context, input);
+      },
+      register: (context, input) => registerUnitIdentificationRunInTransaction(context, input),
+    },
     registrationStore: adapter.registrationStore,
     bodies: adapter.bodies,
     identificationRuntime: options.identificationRuntime,

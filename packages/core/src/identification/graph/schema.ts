@@ -112,6 +112,16 @@ export const IdentificationGraphWorkPlanBodyV1Schema = z.strictObject({
   workPlanRef: IdentificationWorkPlanRefV1Schema,
   inputSnapshotRef: IdentificationInputSnapshotRefV1Schema,
   inputSnapshot: PersistedIdentificationInputSnapshotSchema,
+  processWorkItem: z
+    .strictObject({
+      workItemRef: IdentificationWorkItemRefV1Schema,
+      bindingStatus: z.enum(["bound", "unbound", "pending-review"]),
+      unboundSegmentCount: z.number().int().nonnegative(),
+      engineeringProcessName: z.string().trim().min(1).max(256).optional(),
+      unboundSegmentIds: z.array(IdentifierSchema),
+    })
+    .optional(),
+  // 内部按泛化工序节点分别检索、校验和续办。
   workItems: z.array(IdentificationGraphWorkItemV1Schema).min(1),
   excludedWorkItems: z.array(IdentificationGraphExcludedWorkItemV1Schema),
 });

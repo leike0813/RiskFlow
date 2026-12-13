@@ -1,6 +1,7 @@
 import { sql, type Kysely, type Transaction } from "kysely";
 
 import type { AuthorizationContextRefV1, WorkflowRunRefV1 } from "@riskflow/contracts/ports";
+import type { EvaluationUnitRefV1 } from "@riskflow/contracts/common";
 
 import {
   AtomicCommitV1Schema,
@@ -15,7 +16,10 @@ import {
 } from "@riskflow/core/persistence";
 import {
   EvaluationUnitPlacementConflictError,
+  lockEvaluationUnitRun,
+  readLatestUnitRun,
   registerCommandUnitPlacement,
+  registerUnitPlacement,
 } from "../evaluation-units/unit-placement.js";
 import { makePersistenceError, mapPostgresError } from "./pool.js";
 import type { PostgresDatabase } from "./types.js";
@@ -39,6 +43,40 @@ export const getPostgresTransaction = (
     throw makePersistenceError("TRANSACTION_FAILED", "transaction.context");
   return transaction;
 };
+
+/** 识别单元运行窄读在 start-run 事务内复用当前事务连接。 */
+export const readLatestUnitRunInTransaction = (
+  context: TransactionContextV1,
+  input: { readonly projectId: string; readonly unit: EvaluationUnitRefV1 },
+) => readLatestUnitRun(getPostgresTransaction(context), input);
+
+/** 同单元启动锁与共享读面统一走当前命令事务。 */
+export const lockUnitRunInTransaction = (
+  context: TransactionContextV1,
+  input: { readonly projectId: string; readonly unit: EvaluationUnitRefV1 },
+) => lockEvaluationUnitRun(getPostgresTransaction(context), input);
+
+/** 识别入口使用独立 fact_kind，避免把评估及其它 workflow-run 误当作识别批次。 */
+export const registerUnitIdentificationRunInTransaction = (
+  context: TransactionContextV1,
+  input: {
+    readonly projectId: string;
+    readonly unit: EvaluationUnitRefV1;
+    readonly runId: string;
+    readonly runVersionId: string;
+    readonly commandId: string;
+  },
+) =>
+  registerUnitPlacement(getPostgresTransaction(context), {
+    projectId: input.projectId,
+    unit: input.unit,
+    commandId: input.commandId,
+    fact: {
+      factKind: "unit-identification-run",
+      entityId: input.runId,
+      versionId: input.runVersionId,
+    },
+  });
 
 /** @internal Used by the consumer adapter while it owns the transaction scope. */
 export const bindPostgresTransaction = (

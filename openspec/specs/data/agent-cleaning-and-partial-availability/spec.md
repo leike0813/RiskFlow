@@ -67,7 +67,7 @@
 
 ### Requirement: Agent 增量只能排除既有引用
 
-系统 MUST 将清洗候选表示为任务类型化增量，且每项操作只能按精确资料段标识或监测样本版本引用提出排除，并携带策略允许的原因码和现有证据引用。增量不得包含正文替换、通用 JSON Patch、整对象覆盖、数值、单位、时间戳、公式缓存值、坐标、置信度、C14 特征或已发布事实的新值。原始转换工件、资料段集合、监测批次、样本和快照始终不变。（RI-S21～RI-S23；RA-S1）
+系统 MUST 将清洗候选表示为任务类型化增量，且每项操作只能按精确资料段标识或监测样本版本引用提出排除，并携带策略允许的原因码和现有证据引用。增量不得包含正文替换、通用 JSON Patch、整对象覆盖、数值、单位、时间戳、公式缓存值、坐标、置信度、C14 特征或已发布事实的新值。绑定与范围归属 MUST NOT 经清洗增量表达，清洗结果 MUST NOT 产生绑定事实或绑定候选。三类绑定只由项目管理员手工维护。原始转换工件、资料段集合、监测批次、样本和快照始终不变。（RI-S21～RI-S23；RA-S1）
 
 #### Scenario: 合法引用级排除进入确定性校验
 
@@ -121,7 +121,7 @@
 
 ### Requirement: 清洗结果经确定性收口自动生效并完整留痕
 
-系统 MUST 在候选通过确定性校验后形成不可变清洗结果工件，并以工程数据模块的正式清洗事实记录任务、冻结输入、策略、模型、提示、工具、预算、候选、逐项校验、保留/排除范围、可用性、证据、权限和审计引用。清洗结果不需要人工发布或确认；只有 C08 任务达到 `completed` 且其正式结果引用与清洗事实一致时，结果才可被识别准备消费。系统不得保存或展示模型内部思维链。（RI-S14、RI-S21～RI-S23）
+系统 MUST 在候选通过确定性校验后形成不可变清洗结果工件，并以工程数据模块的正式清洗事实记录任务、冻结输入、策略、模型、提示、工具、预算、候选、逐项校验、保留/排除范围、可用性、证据、权限和审计引用。清洗结果不需要人工发布或确认，该自动生效 MUST NOT 产生绑定或范围归属效力；只有 C08 任务达到 `completed` 且其正式结果引用与清洗事实一致时，结果才可被识别准备消费。系统不得保存或展示模型内部思维链。（RI-S14、RI-S21～RI-S23）
 
 #### Scenario: 合格候选自动形成正式清洗结果
 
@@ -159,7 +159,7 @@
 
 ### Requirement: 识别准备只冻结已收口的可用输入
 
-系统 MUST 实现既有 `identification-preparation` 冻结语义，消费前置契约演进后的复数 `includedSourceSegmentSetRefs[]`：每个 `sourceVersionRef` 按相同顺序对应一个精确资料段集合，排除决定 MUST 指向集合内资料段。`coverageDecisionRef` 与每个 `excludedSegmentDecisionRefs[]` 成员 MUST 是 strict `RouteDecisionRefV1`，其精确版本身份绑定对应确定性决定内容与正式清洗结果来源，不得以 `ContentArtifactRefV1` 冒充。至少一份文档为 `available` 或 `partial` 且整体策略门通过时，系统 MUST 保存可由公共 `IdentificationPreparationSnapshotV1` Schema 完整解析的不可变快照；不可用文档全部段显式排除，部分可用文档只排除已接受范围。（RI-S1、RI-S2、RI-S13、RI-S21～RI-S23）
+系统 MUST 实现 `identification-preparation` 冻结语义，消费复数 `includedSourceSegmentSetRefs[]`：每个 `sourceVersionRef` 按相同顺序对应一个精确资料段集合；本单元无可读段落的资料版本不进入本次准备，排除决定 MUST 指向集合内资料段。`coverageDecisionRef` 与每个 `excludedSegmentDecisionRefs[]` 成员 MUST 是 strict `RouteDecisionRefV1`，其精确版本身份绑定对应确定性决定内容与正式清洗结果来源，不得以 `ContentArtifactRefV1` 冒充。至少一份文档为 `available` 或 `partial` 且整体策略门通过时，系统 MUST 保存可由公共 `IdentificationPreparationSnapshotV1` Schema 完整解析的不可变快照；不可用文档全部段显式排除，部分可用文档只排除已接受范围。（RI-S1、RI-S2、RI-S13、RI-S21～RI-S23）
 
 #### Scenario: 监测结果可用性决定覆盖决定中的监测快照引用
 
@@ -169,7 +169,7 @@
 
 #### Scenario: 多资料部分可用准备成功
 
-- **WHEN** 四份资料的清洗任务完成，其中至少一份为部分可用，所有资料版本与资料段集合一一对应且整体覆盖达到策略门槛
+- **WHEN** 四份资料的清洗任务完成，其中至少一份为部分可用，纳入准备的资料版本与资料段集合一一对应且整体覆盖达到策略门槛
 - **THEN** 系统返回一个可由公共 strict Schema 解析的识别准备快照，保留全部资料版本/集合引用、精确 `route-decision` 排除决定、`route-decision` 整体覆盖决定和清洗版本引用
 - **AND** 下游可以仅从未排除资料段继续，同时重放每项排除和质量结论
 

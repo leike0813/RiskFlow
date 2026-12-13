@@ -1,4 +1,28 @@
+import { readUnitPlacement } from "../../evaluation-units/unit-placement.js";
+import { UnitBindingRevisionV1Schema } from "@riskflow/contracts/ports";
+import type { EngineeringWorkspaceReadRequestV1 } from "@riskflow/core/engineering-data/context-source";
+import { authorizedScopes } from "../../auth/authorized-scopes.js";
+import { inspectUnit } from "./unit-preparation.js";
+import type { PostgresLocalIdentityAccess } from "../../auth/postgres-local-identity-access.js";
+import {
+  UnitPreflightCommandV1Schema,
+  StartUnitCommandV1Schema,
+  StartWorkflowRunCommandV1Schema,
+  type UnitPreflightCommandV1,
+  type UnitPreflightResultV1,
+  type StartUnitCommandV1,
+  type StartWorkflowRunResultV1,
+  type WorkflowPortV1,
+} from "@riskflow/contracts/ports";
+import { IdentificationPreparationSnapshotV1Schema } from "@riskflow/contracts/workflows";
 import { TextDecoder, isDeepStrictEqual } from "node:util";
+import {
+  maintainProcess,
+  maintainBinding,
+  listProcessKinds,
+  assertCurrentUnit,
+} from "./unit-maintenance.js";
+import { ref, moduleError, preserveDomainError } from "./errors.js";
 import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import { PostgresMaterialStoreV1 } from "../../materials/postgres-material-store.js";
 import {
@@ -57,6 +81,7 @@ import {
   buildProjectBusinessRevision,
   buildSourceSegmentSet,
   buildSpatialBusinessRevision,
+  reviseProcessPlan,
   CONTEXT_SOURCE_MAX_SEGMENT_BATCH,
   ContextSourceResultV1Schema,
   ApplicabilityMetadataSnapshotV1Schema,
@@ -104,6 +129,11 @@ import {
 } from "@riskflow/core/engineering-data/context-source";
 import {
   AuthorizationContextV2Schema,
+  UnitMaintenanceCommandV1Schema,
+  EngineeringSpatialScopeNodeV1Schema,
+  type UnitMaintenanceCommandV1,
+  type UnitMaintenanceResultV1,
+  type SpatialProcessPlanV1,
   ContentArtifactRefV1Schema,
   EngineeringDataCommandV1Schema,
   EngineeringDataQueryV1Schema,
@@ -196,6 +226,7 @@ import {
 import type { PostgresDatabase } from "../../postgres/types.js";
 import type { PostgresMonitoringStoreV1 } from "../monitoring/postgres-monitoring-store.js";
 import type { PostgresDataCleaningStore } from "../cleaning/postgres-data-cleaning-store.js";
+import { monitoringSeriesUnitPredicate } from "../monitoring/monitoring-series-unit-predicate.js";
 
 type JsonColumn = ColumnType<JsonValue, JsonValue, JsonValue>;
 type TimestampColumn = ColumnType<Date, Date | string | undefined, Date | string>;
@@ -231,6 +262,7 @@ interface SpatialRevisionRow {
   project_id: string;
   revision_no: number;
   spatial_scope_ref: JsonColumn;
+  process_plan: JsonColumn | null;
   project_revision_ref: JsonColumn;
   parent_scope_ref: JsonColumn | null;
   name: string;
@@ -513,11 +545,6 @@ const sameEntity = (
 const versionIdFromReference = (value: ContractReferenceV1): string =>
   "reference" in value ? value.reference.versionId : String(value.eventVersion);
 
-const ref = <T extends string>(kind: T, entityId: string, versionId: string) => ({
-  kind,
-  reference: { entityId, versionId },
-});
-
 const sourceIdFor = (command: EngineeringDataCommandV1): string =>
   `s_${sha256CanonicalJson({ projectId: command.projectId, commandId: command.commandId }).slice(0, 32)}`;
 const deliveryIdFor = (command: EngineeringDataCommandV1): string =>
@@ -568,97 +595,6 @@ const sourceAccessGrantRef = (value: {
 
 const auditEntryIdFor = (commandId: string, suffix = "") => `audit-${commandId}${suffix}`;
 
-const moduleError = (
-  code: ContextSourceError["code"],
-  causalRunId: string,
-  extras: Partial<Extract<ContextSourceError, { code: typeof code }>> = {},
-): ContextSourceError => {
-  const common = {
-    stageCode: "engineering-data.context-source",
-    occurredAt: new Date().toISOString(),
-    causalRunId,
-  };
-  if (code === "AUTHORIZATION_DENIED") {
-    return {
-      ...common,
-      code,
-      category: "authorization",
-      retryable: false,
-      requiredActions: ["register-source-and-monitoring"],
-      authorizationPolicyRef: ACCESS_POLICY_REF_V1,
-      ...extras,
-    } as ContextSourceError;
-  }
-  if (code === "ENTITY_NOT_FOUND" || code === "STALE_VERSION") {
-    return {
-      ...common,
-      code,
-      category: code === "ENTITY_NOT_FOUND" ? "not-found" : "concurrency",
-      retryable: false,
-      targetRef: ref("project-revision", "unknown", "unknown"),
-      ...extras,
-    } as ContextSourceError;
-  }
-  if (code === "IDEMPOTENCY_CONFLICT") {
-    return {
-      ...common,
-      code,
-      category: "idempotency",
-      retryable: false,
-      idempotencyKey: "unknown",
-      priorCommandId: "unknown",
-      ...extras,
-    } as ContextSourceError;
-  }
-  if (code === "BUSINESS_BLOCKED") {
-    return {
-      ...common,
-      code,
-      category: "business-blocked",
-      retryable: false,
-      blockerKind: "project-revision",
-      blockerRef: ref("project-revision", "unknown", "unknown"),
-      ...extras,
-    } as ContextSourceError;
-  }
-  if (code === "UNSUPPORTED_CONTRACT") {
-    return {
-      ...common,
-      code,
-      category: "technical",
-      retryable: false,
-      schemaVersion: "1",
-      ...extras,
-    } as ContextSourceError;
-  }
-  if (code === "TRANSIENT_FAILURE") {
-    return {
-      ...common,
-      code,
-      category: "technical",
-      retryable: true,
-      attempt: 1,
-      retryPolicyRef: { entityId: "engineering-data-retry-policy", versionId: "1" },
-      diagnosticRef: {
-        kind: "diagnostic-artifact",
-        reference: { entityId: "engineering-data-failure", versionId: "1" },
-      },
-      ...extras,
-    } as ContextSourceError;
-  }
-  return {
-    ...common,
-    code,
-    category: "technical",
-    retryable: false,
-    diagnosticRef: {
-      kind: "diagnostic-artifact",
-      reference: { entityId: "engineering-data-failure", versionId: "1" },
-    },
-    ...extras,
-  } as ContextSourceError;
-};
-
 const readAuthorizationDenied = (causalRunId: string): ContextSourceError =>
   moduleError("AUTHORIZATION_DENIED", causalRunId, {
     requiredActions: ["read-project-business-facts"],
@@ -697,6 +633,7 @@ const toProjectRevision = (row: Selectable<ProjectRevisionRow>): ProjectBusiness
 const toSpatialRevision = (row: Selectable<SpatialRevisionRow>): SpatialBusinessRevisionV1 =>
   SpatialBusinessRevisionV1Schema.parse({
     spatialScopeRef: row.spatial_scope_ref,
+    ...(row.process_plan == null ? {} : { processPlan: row.process_plan }),
     projectRevisionRef: row.project_revision_ref,
     ...(row.parent_scope_ref === null ? {} : { parentScopeRef: row.parent_scope_ref }),
     name: row.name,
@@ -950,12 +887,6 @@ interface EvidenceAccessReadTarget {
   readonly spatialScopeRefs: SpatialScopeRefV1[];
 }
 
-const preserveDomainError = (error: ContextSourceError): PostgresPersistenceError => {
-  const wrapped = makePersistenceError("TRANSACTION_FAILED", "context-source.domain");
-  Object.defineProperty(wrapped, "contextSourceError", { value: error });
-  return wrapped;
-};
-
 const LISTING_CAUSAL_RUN_ID = "engineering-data.deployment-project-listing";
 
 const listingContractFailure = (): PostgresPersistenceError =>
@@ -1115,7 +1046,8 @@ const commit = (
 export interface PostgresEngineeringContextSourceRegistryOptions {
   readonly db: Kysely<PostgresDatabase>;
   readonly transactionUnit: TransactionUnitV1;
-  readonly access: LocalIdentityAccessV1;
+  readonly access: LocalIdentityAccessV1 &
+    Partial<Pick<PostgresLocalIdentityAccess, "workspaceVisibility">>;
   readonly artifactStore?: ArtifactStoreV1;
   readonly artifactReferenceGuard?: ArtifactReferenceGuardV1;
   readonly artifacts?: {
@@ -1146,7 +1078,8 @@ export class PostgresEngineeringContextSourceRegistry
 {
   readonly #db: Kysely<ContextSourceDatabase>;
   readonly #transactionUnit: TransactionUnitV1;
-  readonly #access: LocalIdentityAccessV1;
+  readonly #access: LocalIdentityAccessV1 &
+    Partial<Pick<PostgresLocalIdentityAccess, "workspaceVisibility">>;
   readonly #artifactStore: ArtifactStoreV1;
   readonly #artifactGuard: ArtifactReferenceGuardV1;
   readonly #monitoringStore: PostgresMonitoringStoreV1 | undefined;
@@ -1349,6 +1282,99 @@ export class PostgresEngineeringContextSourceRegistry
     return rows.map(toProjectRevision);
   }
 
+  listProcessKinds(after: string | undefined, limit: number) {
+    return listProcessKinds(this.#db, after, limit);
+  }
+
+  async listUnitBindings(
+    projectId: string,
+    query: Extract<EngineeringWorkspaceReadRequestV1["payload"], { kind: "unit-bindings" }>,
+    visible: WorkspaceVisibilityV1,
+    limit: number,
+  ) {
+    const { source, afterBindingId } = query;
+    const process = source.kind === "engineering-process";
+    const segment = source.kind === "source-version";
+    const table = sql.table(
+      process
+        ? "business.engineering_process_bindings"
+        : segment
+          ? "business.source_segment_unit_bindings"
+          : "business.monitoring_series_unit_bindings",
+    );
+    const fromSource = process
+      ? sql`b.process_ref`
+      : segment
+        ? sql`b.source_version_ref`
+        : sql`b.monitoring_series_ref`;
+    const fields = process
+      ? sql`b.process_ref AS "processRef",b.process_model_release_ref AS "processModelReleaseRef",b.node_id AS "nodeId"`
+      : segment
+        ? sql`b.source_version_ref AS "sourceVersionRef",b.source_segment_id AS "sourceSegmentId",b.unit`
+        : sql`b.monitoring_series_ref AS "monitoringSeriesRef",b.unit`;
+    const scopeCheck = process
+      ? sql`EXISTS(SELECT 1 FROM business.engineering_process_revisions r WHERE r.project_id=b.project_id
+      AND r.process_id=b.process_ref->'reference'->>'entityId' AND r.revision_id=b.process_ref->'reference'->>'versionId'
+      AND (r.spatial_scope_ref IS NULL OR ${visible(sql`'[]'::jsonb`, sql`jsonb_build_array(r.spatial_scope_ref)`)}))`
+      : segment
+        ? sql`EXISTS(SELECT 1 FROM business.source_segments s WHERE s.project_id=b.project_id
+        AND s.source_segment_id=b.source_segment_id AND s.source_version_id=b.source_version_ref->'reference'->>'entityId'
+        AND ${visible(sql`jsonb_build_array(b.source_version_ref)`, sql`s.spatial_scope_refs || jsonb_build_array(b.unit->'businessSpatialScopeRef')`)})`
+        : sql`EXISTS(SELECT 1 FROM business.monitoring_series_revisions m WHERE m.project_id=b.project_id AND m.monitoring_series_ref=b.monitoring_series_ref
+        AND ${visible(sql`'[]'::jsonb`, sql`jsonb_build_array(m.spatial_scope_ref,b.unit->'businessSpatialScopeRef')`)})`;
+    const result = await sql<{
+      recordedAt: Date;
+    }>`SELECT b.project_id AS "projectId", b.actor_ref AS "actorId", b.reason, b.recorded_at AS "recordedAt",
+      b.audit_entry_id AS "auditEntryId", b.version_number AS "versionNumber", b.status,
+      jsonb_build_object('kind','unit-binding','reference',jsonb_build_object('entityId',b.binding_id,'versionId',b.version_id)) AS "bindingRef",${fields}
+      FROM ${table} b WHERE b.project_id=${projectId} AND ${fromSource}=${JSON.stringify(source)}::jsonb AND b.status<>'inactive'
+        AND NOT EXISTS(SELECT 1 FROM ${table} n WHERE n.project_id=b.project_id AND n.binding_id=b.binding_id AND n.version_number>b.version_number)
+        AND ${scopeCheck} AND b.binding_id > ${afterBindingId ?? ""} ORDER BY b.binding_id LIMIT ${limit}`.execute(
+      this.#db,
+    );
+    return result.rows.map((row) =>
+      UnitBindingRevisionV1Schema.parse({
+        ...row,
+        kind: process ? "bind-process" : segment ? "bind-segment" : "bind-monitoring-series",
+        recordedAt: row.recordedAt.toISOString(),
+      }),
+    );
+  }
+
+  /** 先裁剪可见区段，再按空间修订中的顺序投影工序，避免逐区段查历史。 */
+  async listActiveSpatialScopes(input: {
+    readonly projectId: string;
+    readonly projectRevisionRef: ProjectRevisionRefV1;
+    readonly visibility: WorkspaceVisibilityV1;
+    readonly limit: number;
+  }) {
+    const rows = await sql<unknown>`
+      SELECT r.spatial_scope_ref AS "spatialScopeRef",r.parent_scope_ref AS "parentSpatialScopeRef",r.name,
+        r.worksite_location AS "worksiteLocation",
+        (SELECT jsonb_agg(entry.item || jsonb_build_object('name',v.name,'kindRef',v.process_kind_ref,
+            'ownership',CASE WHEN v.spatial_scope_ref IS NULL THEN 'project' ELSE 'spatial' END,
+            'status',v.status,'effectivePeriod',v.effective_period) ORDER BY entry.position)
+         FROM jsonb_array_elements(r.process_plan) WITH ORDINALITY AS entry(item,position)
+         JOIN business.engineering_process_revisions v ON v.project_id=r.project_id
+          AND v.revision_id=entry.item->'processRef'->'reference'->>'versionId'
+          AND v.process_id=entry.item->'processRef'->'reference'->>'entityId') AS processes
+      FROM business.engineering_spatial_segments s
+      JOIN business.engineering_spatial_segment_revisions r ON r.revision_id=s.current_revision_id
+      WHERE s.project_id=${input.projectId} AND r.status='active'
+        AND EXISTS(SELECT 1 FROM business.engineering_spatial_segment_revisions h
+          WHERE h.project_id=s.project_id AND h.scope_id=s.scope_id AND h.project_revision_ref=${JSON.stringify(input.projectRevisionRef)}::jsonb)
+        AND ${input.visibility(sql`'[]'::jsonb`, sql`jsonb_build_array(r.spatial_scope_ref)`)}
+      ORDER BY r.recorded_at DESC, r.revision_id COLLATE "C" DESC LIMIT ${input.limit}
+    `.execute(this.#db);
+    return rows.rows.map((row) =>
+      EngineeringSpatialScopeNodeV1Schema.parse(
+        Object.fromEntries(
+          Object.entries(row as Record<string, unknown>).filter(([, v]) => v !== null && v !== ""),
+        ),
+      ),
+    );
+  }
+
   /**
    * 精确工程修订下的空间业务修订目录（design D-10）。
    *
@@ -1451,6 +1477,341 @@ export class PostgresEngineeringContextSourceRegistry
       segmentCount: Number(count?.count ?? 0),
       recordedAt: asIso(row.recorded_at),
     };
+  }
+
+  async #unitAccess<C extends UnitPreflightCommandV1 | StartUnitCommandV1>(command: C) {
+    const branch = `risk-identification.${command.kind}` as const;
+    if (!command.unit || !this.#access.workspaceVisibility)
+      throw preserveDomainError(moduleError("UNSUPPORTED_CONTRACT", command.commandId));
+    const decision = await this.#verifyRead(
+      { ...command, queryId: command.commandId },
+      branch,
+      [command.unit.businessSpatialScopeRef],
+      [],
+    );
+    if (decision.redacted)
+      throw preserveDomainError(
+        moduleError("AUTHORIZATION_DENIED", command.commandId, {
+          requiredActions: ["start-identification"],
+        }),
+      );
+    const visible = await this.#access.workspaceVisibility(decision.context, branch);
+    return {
+      request: { ...command, unit: command.unit, authorization: decision.context },
+      visible,
+    };
+  }
+
+  async unitPreflight(
+    input: UnitPreflightCommandV1,
+    runActive?: (command: UnitPreflightCommandV1) => Promise<boolean>,
+  ): Promise<UnitPreflightResultV1> {
+    const parsed = UnitPreflightCommandV1Schema.safeParse(input);
+    if (!parsed.success)
+      return { kind: "failed", error: moduleError("UNSUPPORTED_CONTRACT", "preflight-unit") };
+    try {
+      const { request, visible } = await this.#unitAccess(parsed.data);
+      const { preflight } = await inspectUnit(this.#db, request, visible);
+      if (!runActive || (await runActive(request))) {
+        preflight.canStart = false;
+        preflight.missing = [
+          runActive ? "本单元已有在途运行" : "工程尚未配置识别运行策略",
+          ...preflight.missing,
+        ].slice(0, 256);
+      }
+      return { kind: "succeeded", result: preflight };
+    } catch (error) {
+      return {
+        kind: "failed",
+        error: this.#mapError(
+          error,
+          parsed.data.commandId,
+          "risk-identification.preflight-unit",
+          ["start-identification"],
+          true,
+        ),
+      };
+    }
+  }
+
+  async startUnit(
+    input: StartUnitCommandV1,
+    policy: { graphVersion: VersionReference; retryPolicyRef: VersionReference } | undefined,
+    workflow: Pick<WorkflowPortV1, "startRun">,
+    runActive: (command: StartUnitCommandV1) => Promise<boolean>,
+  ): Promise<StartWorkflowRunResultV1> {
+    const parsed = StartUnitCommandV1Schema.safeParse(input);
+    if (!parsed.success)
+      return { kind: "failed", error: moduleError("UNSUPPORTED_CONTRACT", "start-unit") };
+    const branch = "risk-identification.start-unit";
+    try {
+      const { request, visible } = await this.#unitAccess(parsed.data);
+      const { commandId, idempotencyKey, projectId, actorId, issuedAt, unit, payload } = request;
+      if (!policy || !this.#authorizeDownstream)
+        return {
+          kind: "failed",
+          error: moduleError("BUSINESS_BLOCKED", commandId, {
+            blockerKind: "entry-run-policy-unavailable",
+          }),
+        };
+      const receipt = await this.#transactionUnit.execute(
+        atomicCommand(request, branch, { ...payload, unit }),
+        async (context) => {
+          const db = asTransaction(context);
+          const { selection } = await inspectUnit(db, request, visible);
+          if (!selection || (await runActive(request)))
+            throw preserveDomainError(
+              moduleError("BUSINESS_BLOCKED", commandId, {
+                blockerKind: selection ? "unit-run-active" : "unit-materials-missing",
+                blockerRef: unit.engineeringProcessRef,
+              }),
+            );
+          const { snapshot } = selection;
+          const verified = await this.#verifyRead(
+            { ...request, queryId: commandId },
+            branch,
+            snapshot.spatialScopeRefs,
+            snapshot.sourceVersionRefs,
+          );
+          if (verified.redacted)
+            throw preserveDomainError(
+              moduleError("AUTHORIZATION_DENIED", commandId, {
+                requiredActions: [...requiredActionsForBranchV1(branch)],
+              }),
+            );
+          await this.#createSnapshotInTransaction(context, {
+            commandId,
+            idempotencyKey,
+            projectId,
+            actorId,
+            issuedAt,
+            authorization: request.authorization,
+            projectRevisionRef: payload.projectRevisionRef,
+            spatialScopeRef: unit.businessSpatialScopeRef,
+            formedAt: issuedAt,
+          });
+          const digest = sha256CanonicalJson({ commandId, projectId, unit });
+          const target = ref(
+            "identification-preparation-snapshot",
+            `unit-preparation-${digest.slice(0, 40)}`,
+            "1",
+          );
+          const auditId = auditEntryIdFor(commandId);
+          await sql`INSERT INTO business.identification_preparation_snapshots
+           (snapshot_id,version_id,schema_version,command_kind,project_id,command_id,idempotency_key,payload_hash,agent_task_ref,cleaning_result_artifact_ref,snapshot_ref,snapshot_payload,audit_entry_id)
+           SELECT ${target.reference.entityId},'1','1',command_kind,project_id,${commandId},${idempotencyKey},${digest},agent_task_ref,cleaning_result_artifact_ref,${JSON.stringify(target)}::jsonb,${JSON.stringify(snapshot)}::jsonb,${auditId}
+           FROM business.identification_preparation_snapshots WHERE project_id=${projectId} AND snapshot_id=${selection.id} AND version_id=${selection.version}`.execute(
+            db,
+          );
+          return commit(request, branch, target, target.reference, issuedAt, auditId);
+        },
+      );
+      const row = (
+        await sql<{ snapshot_payload: unknown; snapshot_ref: unknown }>`
+        SELECT p.snapshot_payload,a.snapshot_ref FROM business.identification_preparation_snapshots p
+        JOIN business.applicability_metadata_snapshots a ON a.project_id=p.project_id AND a.audit_entry_id=p.audit_entry_id
+        WHERE p.project_id=${projectId} AND p.audit_entry_id=${receipt.auditEntryId}`.execute(
+          this.#db,
+        )
+      ).rows[0];
+      if (!row) throw preserveDomainError(moduleError("TERMINAL_FAILURE", commandId));
+      const snapshot = IdentificationPreparationSnapshotV1Schema.parse(row.snapshot_payload);
+      const authorization = await this.#authorizeDownstream({
+        branch: "workflow.start-run",
+        projectId,
+        actorId,
+        invocationId: `${commandId}:start-run`,
+        requestedAt: issuedAt,
+        requestedSpatialScopeRefs: request.authorization.spatialScopeRefs,
+        requestedSourceVersionRefs: snapshot.sourceVersionRefs,
+      });
+      return await workflow.startRun(
+        StartWorkflowRunCommandV1Schema.parse({
+          kind: "start-run",
+          commandId: `${commandId}:start-run`,
+          idempotencyKey: `${idempotencyKey}:start-run`,
+          projectId,
+          actorId,
+          issuedAt,
+          authorization,
+          unit,
+          payload: {
+            ...policy,
+            entryMode: "identify-and-assess",
+            executionBatchId: commandId,
+            projectRevisionRef: payload.projectRevisionRef,
+            spatialScopeRefs: snapshot.spatialScopeRefs,
+            sourceVersionRefs: snapshot.sourceVersionRefs,
+            identificationPreparationSnapshotRef: receipt.resultRef,
+            assessmentContexts: [
+              {
+                spatialScopeRef: unit.businessSpatialScopeRef,
+                applicabilityMetadataSnapshotRef: row.snapshot_ref,
+                ...(snapshot.monitoringSnapshotRef
+                  ? { monitoringSnapshotRefs: [snapshot.monitoringSnapshotRef] }
+                  : {}),
+              },
+            ],
+          },
+        }),
+      );
+    } catch (error) {
+      return {
+        kind: "failed",
+        error: this.#mapError(error, parsed.data.commandId, branch, ["start-identification"], true),
+      };
+    }
+  }
+
+  async unitMaintenance(input: UnitMaintenanceCommandV1): Promise<UnitMaintenanceResultV1> {
+    const parsed = UnitMaintenanceCommandV1Schema.safeParse(input);
+    if (!parsed.success)
+      return { kind: "failed", error: moduleError("UNSUPPORTED_CONTRACT", "unit-maintenance") };
+    const request = parsed.data;
+    const branch: ModuleBranchV1 = `engineering-data.${request.kind}`;
+    const { commandId, projectId, unit } = request;
+    try {
+      const bindsUnit =
+        request.kind === "bind-segment" || request.kind === "bind-monitoring-series";
+      if (bindsUnit !== !!unit)
+        return { kind: "failed", error: moduleError("UNSUPPORTED_CONTRACT", commandId) };
+      const decision = await this.#verify(
+        request,
+        request.authorization.spatialScopeRefs,
+        request.kind === "bind-segment" ? [request.payload.sourceVersionRef] : [],
+        branch,
+      );
+      const command = { ...request, authorization: decision.context };
+      const space =
+        command.kind === "maintain-process"
+          ? command.payload.businessSpatialScopeRef
+          : unit?.businessSpatialScopeRef;
+      if (
+        decision.redacted ||
+        (space && !decision.context.spatialScopeRefs.some((scope) => sameEntity(scope, space)))
+      )
+        return {
+          kind: "failed",
+          error: moduleError("AUTHORIZATION_DENIED", commandId, {
+            requiredActions: ["manage-project"],
+          }),
+        };
+      // 多对多关系自身记录单元，不给关系或来源登记单值落位。
+      const { unit: targetUnit, ...envelope } = command;
+      const atomic = atomicCommand(envelope, branch, {
+        ...command.payload,
+        ...(targetUnit ? { unit: targetUnit } : {}),
+      });
+      const receipt = await this.#transactionUnit.execute(atomic, async (context) => {
+        const auditId = auditEntryIdFor(commandId);
+        const target =
+          command.kind === "maintain-process"
+            ? await this.#maintainProcess(context, command, auditId)
+            : await maintainBinding(context, command, auditId);
+        return {
+          ...commit(command, branch, target, target.reference, command.issuedAt, auditId),
+          events: [
+            {
+              schemaVersion: "1",
+              eventVersion: 1,
+              eventId: `unit-maintained:${commandId}`,
+              eventType: "engineering.unit-maintained.v1",
+              projectId,
+              aggregateRef: target,
+              occurredAt: command.issuedAt,
+              recordedAt: command.issuedAt,
+              causationId: commandId,
+              correlationId: commandId,
+              producerCommandId: commandId,
+              idempotencyKey: command.idempotencyKey,
+              authorizationContextRef: command.authorization.authorizationContextRef,
+              auditTrailRef: ref("audit-trail", auditId, target.reference.versionId),
+              payload: { subject: command.kind, operation: command.payload.operation },
+            },
+          ],
+        };
+      });
+      if (receipt.resultRef.kind === "unit-binding")
+        return { kind: "succeeded", result: { kind: "binding", bindingRef: receipt.resultRef } };
+      if (receipt.resultRef.kind !== "engineering-process")
+        throw new Error("unexpected unit maintenance receipt");
+      const row = await this.#db
+        .selectFrom("business.engineering_spatial_segment_revisions")
+        .select("spatial_scope_ref")
+        .where("project_id", "=", projectId)
+        .where("audit_entry_id", "=", receipt.auditEntryId)
+        .executeTakeFirstOrThrow();
+      return {
+        kind: "succeeded",
+        result: {
+          kind: "process",
+          processRef: receipt.resultRef,
+          businessSpatialScopeRef: SpatialScopeRefV1Schema.parse(row.spatial_scope_ref),
+        },
+      };
+    } catch (error) {
+      return {
+        kind: "failed",
+        error: this.#mapError(error, commandId, branch, ["manage-project"], true),
+      };
+    }
+  }
+
+  async #maintainProcess(
+    context: TransactionContextV1,
+    command: Extract<UnitMaintenanceCommandV1, { kind: "maintain-process" }>,
+    auditId: string,
+  ) {
+    const space = command.payload.businessSpatialScopeRef;
+    const db = asTransaction(context);
+    await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`riskflow.c11.project.${command.projectId}`},0))`.execute(
+      db,
+    );
+    const row = await db
+      .selectFrom("business.engineering_spatial_segment_revisions")
+      .selectAll()
+      .where("project_id", "=", command.projectId)
+      .where(
+        "revision_id",
+        "=",
+        spatialRevisionStorageId(space.reference.entityId, space.reference.versionId),
+      )
+      .executeTakeFirst();
+    if (!row)
+      throw preserveDomainError(
+        moduleError("STALE_VERSION", command.commandId, { targetRef: space }),
+      );
+    const current = toSpatialRevision(row);
+    const processRef = await maintainProcess(context, command, auditId);
+    const plan = reviseProcessPlan(current.processPlan ?? [], processRef, command.payload);
+    if (!plan)
+      throw preserveDomainError(
+        moduleError("STALE_VERSION", command.commandId, { targetRef: space }),
+      );
+    await this.#reviseSpatialInTransaction(
+      context,
+      {
+        kind: "spatial",
+        commandId: command.commandId,
+        idempotencyKey: command.idempotencyKey,
+        projectId: command.projectId,
+        issuedAt: command.issuedAt,
+        actorId: command.actorId,
+        authorization: command.authorization,
+        expectedVersion: space.reference,
+        spatialScopeRef: space,
+        projectRevisionRef: current.projectRevisionRef,
+        parentScopeRef: current.parentScopeRef,
+        name: current.name,
+        worksiteLocation: current.worksiteLocation,
+        chainage: current.chainage,
+        applicabilityOverrides: current.applicabilityOverrides,
+        status: current.status,
+        effectivePeriod: current.effectivePeriod,
+      },
+      plan,
+    );
+    return processRef;
   }
 
   async reviseContext(
@@ -3032,26 +3393,22 @@ export class PostgresEngineeringContextSourceRegistry
         }),
       );
     }
-    const requestedSpatialScopeRefs = new Map<string, SpatialScopeRefV1>();
-    for (const resolved of resolvedSpatialScopeRefs) {
-      const authorized = query.authorization.spatialScopeRefs.find(
-        (scope) => scope.reference.entityId === resolved.reference.entityId,
+    const requestedSpatialScopeRefs = authorizedScopes(
+      query.authorization.spatialScopeRefs,
+      resolvedSpatialScopeRefs,
+    );
+    if (!requestedSpatialScopeRefs)
+      throw preserveDomainError(
+        moduleError("AUTHORIZATION_DENIED", query.queryId, {
+          requiredActions: [...requiredActionsForBranchV1(branch)],
+        }),
       );
-      if (authorized === undefined) {
-        throw preserveDomainError(
-          moduleError("AUTHORIZATION_DENIED", query.queryId, {
-            requiredActions: [...requiredActionsForBranchV1(branch)],
-          }),
-        );
-      }
-      requestedSpatialScopeRefs.set(refKey(authorized), authorized);
-    }
     const decision = await this.#access.verify({
       authorizationContextRef: query.authorization.authorizationContextRef,
       invocationId: query.queryId,
       projectId: query.projectId,
       branch,
-      requestedSpatialScopeRefs: [...requestedSpatialScopeRefs.values()],
+      requestedSpatialScopeRefs,
       requestedSourceVersionRefs: [...requestedSourceVersionRefs],
       requestedAt: query.authorization.decidedAt,
     });
@@ -3204,6 +3561,7 @@ export class PostgresEngineeringContextSourceRegistry
   async #reviseSpatialInTransaction(
     context: TransactionContextV1,
     command: Extract<EngineeringContextRevisionCommandV1, { kind: "spatial" }>,
+    processPlan?: SpatialProcessPlanV1,
   ): Promise<AtomicCommitV1> {
     const transaction = asTransaction(context);
     await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`riskflow.c11.project.${command.projectId}`}, 0))`.execute(
@@ -3329,6 +3687,7 @@ export class PostgresEngineeringContextSourceRegistry
     }
     const previousRevision = previous === undefined ? undefined : toSpatialRevision(previous);
     const revision = buildSpatialBusinessRevision(command, previousRevision);
+    if (processPlan) revision.processPlan = processPlan;
     const revisionId = spatialRevisionStorageId(
       command.spatialScopeRef.reference.entityId,
       revision.spatialScopeRef.reference.versionId,
@@ -3353,6 +3712,7 @@ export class PostgresEngineeringContextSourceRegistry
         project_id: command.projectId,
         revision_no: previous === undefined ? 1 : previous.revision_no + 1,
         spatial_scope_ref: jsonValue(revision.spatialScopeRef),
+        process_plan: revision.processPlan ? jsonValue(revision.processPlan) : null,
         project_revision_ref: jsonValue(revision.projectRevisionRef),
         parent_scope_ref:
           revision.parentScopeRef === undefined ? null : jsonValue(revision.parentScopeRef),
@@ -4096,6 +4456,15 @@ export class PostgresEngineeringContextSourceRegistry
       ) {
         return { kind: "failed", error: moduleError("AUTHORIZATION_DENIED", command.commandId) };
       }
+      if (
+        command.unit !== undefined &&
+        !sameVersion(
+          command.unit.businessSpatialScopeRef.reference,
+          command.payload.spatialScopeRef.reference,
+        )
+      ) {
+        return { kind: "failed", error: moduleError("AUTHORIZATION_DENIED", command.commandId) };
+      }
       const decision = await this.#verify(
         command,
         command.authorization.spatialScopeRefs,
@@ -4201,7 +4570,9 @@ export class PostgresEngineeringContextSourceRegistry
         projectId: command.projectId,
         actorId: verified.actorId,
         requestedAt: command.issuedAt,
-        requestedSpatialScopeRefs: [command.payload.spatialScopeRef],
+        requestedSpatialScopeRefs: decision.context.spatialScopeRefs.filter((scope) =>
+          sameEntity(scope, command.payload.spatialScopeRef),
+        ),
         requestedSourceVersionRefs: authorizedSourceVersionRefs,
       });
       // 下游签发接缝不得扩大本次已获准的来源或空间：任何额外来源或空间都按授权失败收口。
@@ -4252,6 +4623,28 @@ export class PostgresEngineeringContextSourceRegistry
         return { kind: "failed", error: moduleError("AUTHORIZATION_DENIED", command.commandId) };
       }
 
+      const registeredUnit = await readUnitPlacement(
+        this.#db as unknown as Kysely<PostgresDatabase>,
+        command.projectId,
+        {
+          factKind: facts.riskInput.kind,
+          ...facts.riskInput.reference,
+        },
+      );
+      if (
+        registeredUnit &&
+        (!sameVersion(
+          registeredUnit.businessSpatialScopeRef.reference,
+          command.payload.spatialScopeRef.reference,
+        ) ||
+          (command.unit && !isDeepStrictEqual(registeredUnit, command.unit)))
+      ) {
+        return {
+          kind: "failed",
+          error: moduleError("STALE_VERSION", command.commandId, { targetRef: facts.riskInput }),
+        };
+      }
+      const unit = registeredUnit ?? command.unit;
       const sourceFieldFacts = command.payload.sourceFieldFacts;
       const riskEvidence = new Set(
         facts.evidenceReferences.map((item) => sha256CanonicalJson(item)),
@@ -4312,12 +4705,15 @@ export class PostgresEngineeringContextSourceRegistry
         monitoringRefs === undefined
           ? []
           : [...monitoringRefs].sort((left, right) => (refKey(left) < refKey(right) ? -1 : 1));
+      const selectedSeries: MonitoringSnapshotV1["monitoringSeriesRef"][] = [];
       for (const monitoringRef of orderedMonitoringRefs) {
-        await this.#verifyMonitoringRef(
-          command,
-          verified.actorId,
-          monitoringRef,
-          sourceVersionRefs,
+        selectedSeries.push(
+          await this.#verifyMonitoringRef(
+            command,
+            verified.actorId,
+            monitoringRef,
+            sourceVersionRefs,
+          ),
         );
       }
 
@@ -4327,6 +4723,7 @@ export class PostgresEngineeringContextSourceRegistry
         schemaVersion: "1",
         projectRevisionRef: command.payload.projectRevisionRef,
         spatialScopeRef: command.payload.spatialScopeRef,
+        ...(unit ? { unit } : {}),
         riskInput: command.payload.riskInput,
         applicabilityMetadataSnapshotRef: command.payload.applicabilityMetadataSnapshotRef,
         ...(monitoringRefs === undefined ? {} : { monitoringSnapshotRefs: orderedMonitoringRefs }),
@@ -4355,6 +4752,7 @@ export class PostgresEngineeringContextSourceRegistry
         idempotencyKey: command.idempotencyKey,
         projectRevisionRef: snapshot.projectRevisionRef,
         spatialScopeRef: snapshot.spatialScopeRef,
+        ...(snapshot.unit === undefined ? {} : { unit: snapshot.unit }),
         riskInput: snapshot.riskInput,
         applicabilityMetadataSnapshotRef: snapshot.applicabilityMetadataSnapshotRef,
         sourceEvidenceReferences: snapshot.sourceEvidenceReferences,
@@ -4378,16 +4776,32 @@ export class PostgresEngineeringContextSourceRegistry
       );
 
       await this.#transactionUnit.execute(
-        atomicCommand(verified, "engineering-data.assessment-preparation.v1", {
-          snapshotRef,
-          entryMode: snapshot.entryMode,
-          triggerReasonCode: snapshot.triggerReasonCode,
-          riskInput: snapshot.riskInput,
-          monitoringSnapshotRefs: snapshot.monitoringSnapshotRefs,
-          identityDigest: digest,
-        }),
+        atomicCommand(
+          { ...verified, ...(unit ? { unit } : {}) },
+          "engineering-data.assessment-preparation.v1",
+          {
+            snapshotRef,
+            entryMode: snapshot.entryMode,
+            triggerReasonCode: snapshot.triggerReasonCode,
+            riskInput: snapshot.riskInput,
+            monitoringSnapshotRefs: snapshot.monitoringSnapshotRefs,
+            identityDigest: digest,
+          },
+        ),
         async (transactionContext): Promise<AtomicCommitV1> => {
           const transaction = asTransaction(transactionContext);
+          if (unit) {
+            if (!registeredUnit)
+              await assertCurrentUnit(transaction, command.projectId, unit, command.commandId);
+            if (selectedSeries.length) {
+              const outside =
+                await sql`SELECT 1 FROM jsonb_array_elements(${JSON.stringify(selectedSeries)}::jsonb) AS series(reference)
+                WHERE NOT ${monitoringSeriesUnitPredicate({ projectId: command.projectId, monitoringSeriesRef: sql`series.reference`, unit })}
+                LIMIT 1`.execute(transaction);
+              if (outside.rows.length)
+                throw preserveDomainError(moduleError("AUTHORIZATION_DENIED", command.commandId));
+            }
+          }
           await transaction
             .insertInto("business.assessment_preparation_snapshots")
             .values({
@@ -5121,7 +5535,7 @@ export class PostgresEngineeringContextSourceRegistry
     actorId: string,
     monitoringRef: Extract<ContractReferenceV1, { kind: "monitoring-snapshot" }>,
     sourceVersionRefs: readonly SourceVersionRefV1[],
-  ): Promise<void> {
+  ): Promise<MonitoringSnapshotV1["monitoringSeriesRef"]> {
     const monitoringStore = this.#monitoringStore;
     if (monitoringStore === undefined) {
       throw preserveDomainError(
@@ -5221,6 +5635,7 @@ export class PostgresEngineeringContextSourceRegistry
     ) {
       throw preserveDomainError(moduleError("AUTHORIZATION_DENIED", command.commandId));
     }
+    return snapshot.monitoringSeriesRef;
   }
 
   #mapError(

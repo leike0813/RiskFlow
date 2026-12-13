@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { ArtifactPutCommandV1Schema, type ArtifactStoreV1 } from "@riskflow/core/artifacts";
+import type { EvaluationUnitRefV1 } from "@riskflow/contracts/common";
 import type {
   ApplicabilityMetadataSnapshotRefV1,
   AuthorizationContextV2,
@@ -891,6 +892,135 @@ describe("C32 PostgreSQL engineering data catalog adapter", () => {
     expect(["available", "partial", "unavailable"]).toContain(
       detail.result.snapshots[0]?.availability,
     );
+  });
+
+  it("监测目录与看板按当前多对多单元绑定筛选，撤销后不回退", async () => {
+    const seriesRef = {
+      kind: "monitoring-series",
+      reference: { entityId: "c32-series", versionId: "1" },
+    };
+    const unitFor = (processId: string): EvaluationUnitRefV1 => ({
+      businessSpatialScopeRef: spatialScopeRef,
+      engineeringProcessRef: {
+        kind: "engineering-process",
+        reference: { entityId: processId, versionId: "1" },
+      },
+    });
+    const unitA = unitFor("c32-monitor-unit-a");
+    const unitB = unitFor("c32-monitor-unit-b");
+    const unitC = unitFor("c32-monitor-unit-c");
+    const ids = ["c32-monitor-unit-binding-a", "c32-monitor-unit-binding-b"];
+    const auditIds = ids.map((id) => `${id}-audit`);
+    const readDashboard = async (unit?: EvaluationUnitRefV1) =>
+      catalog.readMonitoringDashboard({
+        queryId: `c32-monitor-unit-dashboard-${unit?.engineeringProcessRef.reference.entityId ?? "all"}`,
+        projectId,
+        actorId: managerId,
+        requestedAt: now,
+        authorization: await authorization(
+          `c32-monitor-unit-dashboard-${unit?.engineeringProcessRef.reference.entityId ?? "all"}`,
+          "engineering-data.monitoring-catalog",
+        ),
+        spatialScopeRef,
+        ...(unit === undefined ? {} : { unit }),
+      });
+    const addAudit = async (id: string, command: string) =>
+      fixture.postgres.adminPool.query(
+        `INSERT INTO audit.entries (audit_entry_id, project_id, action, target_ref, actor_ref, authorization_context_ref, version_ref, occurred_at, recorded_at, command_id, idempotency_key)
+         VALUES ($1, $2, 'fixture.monitoring-unit-binding', $3, $4, $5, $6, NOW(), NOW(), $7, $7)`,
+        [
+          id,
+          projectId,
+          seriesRef,
+          managerId,
+          { kind: "authorization-context", reference: { entityId: "fixture", versionId: "1" } },
+          { entityId: command, versionId: "1" },
+          command,
+        ],
+      );
+    try {
+      const allDashboard = await readDashboard();
+      if (allDashboard.kind !== "ready") throw new TypeError("monitoring dashboard read failed");
+      for (let index = 0; index < ids.length; index += 1) {
+        await addAudit(auditIds[index]!, ids[index]!);
+        await fixture.postgres.adminPool.query(
+          `INSERT INTO business.monitoring_series_unit_bindings
+           (project_id, binding_id, version_number, version_id, status, actor_ref, reason, audit_entry_id, monitoring_series_ref, unit)
+           VALUES ($1, $2, 1, $3, 'active', $4, 'fixture', $5, $6, $7)`,
+          [
+            projectId,
+            ids[index],
+            `${ids[index]}-v1`,
+            managerId,
+            auditIds[index],
+            seriesRef,
+            index === 0 ? unitA : unitB,
+          ],
+        );
+      }
+      const readList = async (unit: EvaluationUnitRefV1) =>
+        catalog.read({
+          queryId: `c32-monitor-unit-${unit.engineeringProcessRef.reference.entityId}`,
+          projectId,
+          actorId: managerId,
+          requestedAt: now,
+          authorization: await authorization(
+            `c32-monitor-unit-${unit.engineeringProcessRef.reference.entityId}`,
+            "engineering-data.monitoring-catalog",
+          ),
+          kind: "monitoring-catalog",
+          unit,
+          payload: { pageSize: 50 },
+        });
+      const getSeriesIds = async (unit: EvaluationUnitRefV1) => {
+        const result = await readList(unit);
+        if (result.kind !== "succeeded" || result.result.kind !== "monitoring-series-list") {
+          throw new TypeError("monitoring unit catalog read failed");
+        }
+        return result.result.items.map((item) => item.monitoringSeriesRef.reference.entityId);
+      };
+      expect(await getSeriesIds(unitA)).toContain("c32-series");
+      expect(await getSeriesIds(unitB)).toContain("c32-series");
+      expect(await getSeriesIds(unitC)).not.toContain("c32-series");
+      expect(await readDashboard(unitC)).toMatchObject({
+        kind: "ready",
+        data: { seriesCount: allDashboard.data.seriesCount - 1 },
+      });
+
+      for (let index = 0; index < ids.length; index += 1) {
+        const auditId = `${auditIds[index]}-inactive`;
+        const versionId = `${ids[index]}-v2`;
+        await addAudit(auditId, versionId);
+        await fixture.postgres.adminPool.query(
+          `INSERT INTO business.monitoring_series_unit_bindings
+           (project_id, binding_id, version_number, version_id, status, actor_ref, reason, audit_entry_id, monitoring_series_ref, unit)
+           VALUES ($1, $2, 2, $3, 'inactive', $4, 'fixture', $5, $6, $7)`,
+          [
+            projectId,
+            ids[index],
+            versionId,
+            managerId,
+            auditId,
+            seriesRef,
+            index === 0 ? unitA : unitB,
+          ],
+        );
+      }
+      expect(await getSeriesIds(unitC)).toContain("c32-series");
+      expect(await readDashboard(unitC)).toMatchObject({
+        kind: "ready",
+        data: { seriesCount: allDashboard.data.seriesCount },
+      });
+    } finally {
+      await fixture.postgres.adminPool.query(
+        "DELETE FROM business.monitoring_series_unit_bindings WHERE project_id = $1 AND binding_id = ANY($2)",
+        [projectId, ids],
+      );
+      await fixture.postgres.adminPool.query(
+        "DELETE FROM audit.entries WHERE audit_entry_id = ANY($1)",
+        [[...auditIds, ...auditIds.map((id) => `${id}-inactive`)]],
+      );
+    }
   });
 
   it("projection.result-read 回读 source-segments 与 monitoring-snapshot 登记结果", async () => {

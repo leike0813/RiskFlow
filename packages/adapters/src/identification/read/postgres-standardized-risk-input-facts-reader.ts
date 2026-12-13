@@ -41,6 +41,7 @@ import { StandardizedRiskRecordEnvelopeSchema } from "@riskflow/contracts/record
 
 import { mapPostgresError } from "../../postgres/pool.js";
 import type { PostgresDatabase } from "../../postgres/types.js";
+import { authorizedScopes } from "../../auth/authorized-scopes.js";
 
 /**
  * 标准化风险记录由识别验收域拥有（C22 写、C24 读）。评估只需要该记录已经成立的事实，
@@ -156,13 +157,15 @@ export const createPostgresStandardizedRiskInputFactsReader = (
    * 第一阶段只复验当前身份与工程，不携带目标范围；C06 收窄后的上下文必须仍覆盖原调用身份，
    * 否则不进入精确行查找，从而不通过存在性差异泄露记录。
    */
-  const verifyIdentity = async (request: RiskInputFactsReadRequestV1): Promise<boolean> => {
+  const verifyIdentity = async (
+    request: RiskInputFactsReadRequestV1,
+  ): Promise<SpatialScopeRefV1[] | undefined> => {
     if (
       request.authorization.projectId === undefined ||
       request.authorization.actorId === undefined ||
       !grantsBranchActions(request.authorization.grantedActions, READ_BRANCH_V1)
     ) {
-      return false;
+      return undefined;
     }
     const decision = await options.authorization.verify({
       authorizationContextRef: request.authorization.authorizationContextRef,
@@ -173,32 +176,51 @@ export const createPostgresStandardizedRiskInputFactsReader = (
       requestedSourceVersionRefs: [],
       requestedAt: request.requestedAt,
     });
-    return !decision.redacted && decision.context.actorId === request.authorization.actorId;
+    if (
+      decision.redacted ||
+      decision.context.actorId !== request.authorization.actorId ||
+      decision.context.projectId !== request.authorization.projectId ||
+      !grantsBranchActions(decision.context.grantedActions, READ_BRANCH_V1)
+    ) {
+      return undefined;
+    }
+    return [...decision.context.spatialScopeRefs];
   };
 
   /** 第二阶段按记录已登记的精确空间与来源范围复验；任何未覆盖项按授权失败关闭。 */
   const verifyScope = async (input: {
     readonly request: RiskInputFactsReadRequestV1;
+    readonly currentSpatialScopeRefs: readonly SpatialScopeRefV1[];
     readonly spatialScopeRefs: readonly SpatialScopeRefV1[];
     readonly sourceVersionRefs: readonly SourceVersionRefV1[];
   }): Promise<boolean> => {
+    const authorizedSpatialScopeRefs = authorizedScopes(
+      input.currentSpatialScopeRefs,
+      input.spatialScopeRefs,
+    );
+    if (authorizedSpatialScopeRefs === undefined) return false;
     const decision = await options.authorization.verify({
       authorizationContextRef: input.request.authorization.authorizationContextRef,
       invocationId: input.request.requestId,
       projectId: input.request.authorization.projectId,
       branch: READ_BRANCH_V1 as ModuleBranchV1,
-      requestedSpatialScopeRefs: [...input.spatialScopeRefs],
+      requestedSpatialScopeRefs: authorizedSpatialScopeRefs,
       requestedSourceVersionRefs: [...input.sourceVersionRefs],
       requestedAt: input.request.requestedAt,
     });
-    return !decision.redacted && decision.context.actorId === input.request.authorization.actorId;
+    return (
+      !decision.redacted &&
+      decision.context.actorId === input.request.authorization.actorId &&
+      decision.context.projectId === input.request.authorization.projectId &&
+      grantsBranchActions(decision.context.grantedActions, READ_BRANCH_V1)
+    );
   };
 
   /**
    * C06 拒绝或失效一律收敛为授权失败关闭，不落成存储错误：授权边界不是基础设施故障，
    * 也不允许把「已失效」与「读不到」混成同一种可重试信号。
    */
-  const verifyCurrent = async (verify: () => Promise<boolean>): Promise<boolean | undefined> => {
+  const verifyCurrent = async <T>(verify: () => Promise<T>): Promise<T | undefined> => {
     try {
       return await verify();
     } catch (error) {
@@ -244,8 +266,8 @@ export const createPostgresStandardizedRiskInputFactsReader = (
         };
       }
 
-      const identityVerified = await verifyCurrent(() => verifyIdentity(request));
-      if (identityVerified !== true) {
+      const currentSpatialScopeRefs = await verifyCurrent(() => verifyIdentity(request));
+      if (currentSpatialScopeRefs === undefined) {
         return { kind: "failed", error: denied(causalRunId, occurredAt) };
       }
 
@@ -259,6 +281,7 @@ export const createPostgresStandardizedRiskInputFactsReader = (
           .selectAll()
           .where("project_id", "=", projectId)
           .where("risk_record_id", "=", recordRef.entityId)
+          .where("version_id", "=", recordRef.versionId)
           .executeTakeFirst();
       } catch (error) {
         throw mapPostgresError(error, `${STAGE_CODE_V1}.risk-input-facts`);
@@ -266,7 +289,7 @@ export const createPostgresStandardizedRiskInputFactsReader = (
 
       // 不存在、错版本、登记引用不符、验收事实缺席与缺历史作用域统一按授权失败收口，
       // 不披露记录存在性。
-      if (row === undefined || row.version_id !== recordRef.versionId) {
+      if (row === undefined) {
         return { kind: "failed", error: denied(causalRunId, occurredAt) };
       }
       const storedRef = StandardizedRiskRecordRefV1Schema.safeParse(row.risk_record_ref);
@@ -278,7 +301,11 @@ export const createPostgresStandardizedRiskInputFactsReader = (
         return { kind: "failed", error: denied(causalRunId, occurredAt) };
       }
       const envelope = StandardizedRiskRecordEnvelopeSchema.safeParse(row.payload);
-      if (!envelope.success || envelope.data.riskRecordId !== row.risk_record_id) {
+      if (
+        !envelope.success ||
+        envelope.data.riskRecordId !== row.risk_record_id ||
+        envelope.data.placement?.classification === "pending"
+      ) {
         return { kind: "failed", error: denied(causalRunId, occurredAt) };
       }
       const accepted =
@@ -322,7 +349,12 @@ export const createPostgresStandardizedRiskInputFactsReader = (
       }
 
       const scopeVerified = await verifyCurrent(() =>
-        verifyScope({ request, spatialScopeRefs, sourceVersionRefs: provenanceSources.data }),
+        verifyScope({
+          request,
+          currentSpatialScopeRefs,
+          spatialScopeRefs,
+          sourceVersionRefs: provenanceSources.data,
+        }),
       );
       if (scopeVerified !== true) {
         return { kind: "failed", error: denied(causalRunId, occurredAt) };

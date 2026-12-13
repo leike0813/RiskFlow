@@ -27,7 +27,6 @@ import {
   type IdentificationInputSnapshotRefV1,
   type IdentificationWorkItemRefV1,
   type ModelContextArtifactSetRefV1,
-  type DomainEventRefV1,
   type ModuleErrorV1,
   type ModuleBranchV1,
   type ApprovalSubmissionRefV1,
@@ -604,7 +603,10 @@ const resolveSiteEvidence = (
   const matches = context.stateParameters.siteEvidence?.filter(
     ({ evidence }) => evidence.locator.sourceSegmentId === segmentId,
   );
-  return matches?.length === 1 ? matches[0]?.evidence : undefined;
+  if (matches?.length !== 1) return undefined;
+  if (output.outsideUnit && (!context.stateParameters.unit || !matches[0]?.unbound))
+    return undefined;
+  return matches[0]?.evidence;
 };
 
 export interface CandidateEvaluationV1 {
@@ -728,7 +730,8 @@ export const evaluateCandidate = (input: {
       checkId: CANDIDATE_VALIDATION_CHECK_IDS_V1.evidenceReachability,
       passed:
         matched.length > 0 &&
-        (output.siteEvidenceLocator === undefined || siteEvidence !== undefined),
+        ((output.siteEvidenceLocator === undefined && !output.outsideUnit) ||
+          siteEvidence !== undefined),
       okReasonCode: accepted,
       failReasonCode: CANDIDATE_VALIDATION_REASON_CODES_V1.evidenceNotFrozen,
       evidenceRefs: [
@@ -820,6 +823,7 @@ export const assertRepairableReasonCodes = (policy: RiskCandidateValidationPolic
 // ----------------------------------------------------- RI-S61 三信号合并（纯函数）
 
 export interface MergeCandidateInputV1 {
+  readonly outsideUnit?: boolean;
   readonly candidateRef: VersionReference;
   readonly candidateId: string;
   readonly candidateVersion: number;
@@ -964,6 +968,8 @@ export const buildMergeGroups = (input: {
   const mergeable = (members: readonly MergeMemberViewV1[]): boolean => {
     if (members.length > policy.maxGroupMembers) return false;
     if (members.length < 2) return true;
+    if (members.some((m) => !!m.candidate.outsideUnit !== !!members[0]?.candidate.outsideUnit))
+      return false;
     const evidence = mergeEvidenceOf(members, policy);
     return evidence.processNode.satisfied && evidence.aggregate.satisfied;
   };
@@ -3588,6 +3594,7 @@ export class RiskCandidateFinalizationService {
           workItemRef: candidate.workItemRef,
           nodeId: candidate.nodeId,
           riskEvent: candidate.output.riskEvent,
+          ...(candidate.output.outsideUnit ? { outsideUnit: true } : {}),
           modelConfidence: candidate.output.modelConfidence,
           sourceSegmentIds: [
             ...new Set(candidateEvidence.map((evidence) => evidence.sourceSegmentId)),
@@ -4726,6 +4733,31 @@ export class RiskCandidateFinalizationService {
         }),
       );
     }
+    const { inputSnapshot, processWorkItem } = workPlanRead.read;
+    const { unit } = inputSnapshot;
+    if (
+      (unit && !processWorkItem) ||
+      (command.unit &&
+        unit &&
+        (!sameRef(
+          command.unit.businessSpatialScopeRef.reference,
+          unit.businessSpatialScopeRef.reference,
+        ) ||
+          !sameRef(
+            command.unit.engineeringProcessRef.reference,
+            unit.engineeringProcessRef.reference,
+          )))
+    ) {
+      throw new RiskCandidateFinalizationError(
+        blocked({
+          causalRunId: command.commandId,
+          occurredAt,
+          blockerKind: "unit-mismatch",
+          blockerRef: routeSet.workPlanRef,
+        }),
+      );
+    }
+    const unbound = new Set(processWorkItem?.unboundSegmentIds);
     const workItemByKey = new Map(
       workPlanRead.read.workItems.map((item) => [referenceKey(item.workItemRef.reference), item]),
     );
@@ -5005,9 +5037,38 @@ export class RiskCandidateFinalizationService {
       });
       const riskRecordId = `identification-risk-record:${command.projectId}:${route.groupRef.reference.entityId}`;
       const recordOutput = { ...candidatePayload.output };
+      const pending = !!recordOutput.outsideUnit;
+      if (
+        pending &&
+        (!unit ||
+          !recordOutput.siteEvidenceLocator ||
+          !unbound.has(recordOutput.siteEvidenceLocator.sourceSegmentId))
+      ) {
+        throw new RiskCandidateFinalizationError(
+          blocked({
+            causalRunId: command.commandId,
+            occurredAt,
+            blockerKind: "unit-evidence-mismatch",
+            blockerRef: route.groupRef,
+          }),
+        );
+      }
+      if (pending) skippedGroupRefs.push(route.groupRef);
       delete recordOutput.siteEvidenceLocator;
+      delete recordOutput.outsideUnit;
       const envelope: StandardizedRiskRecordEnvelope = StandardizedRiskRecordEnvelopeSchema.parse({
         riskRecordId,
+        ...(unit && processWorkItem
+          ? {
+              placement: {
+                unit,
+                engineeringProcessName: processWorkItem.engineeringProcessName,
+                processModelReleaseRef: inputSnapshot.processModelReleaseRef,
+                bindingStatus: processWorkItem.bindingStatus,
+                classification: pending ? "pending" : "assigned",
+              },
+            }
+          : {}),
         record: { processNodeId: candidatePayload.nodeId, ...recordOutput },
         riskMechanismEntryIds: [
           ...new Set(group.members.flatMap((member) => member.mechanismEntryIds)),
@@ -5138,6 +5199,25 @@ export class RiskCandidateFinalizationService {
         );
       checkedContexts.add(key);
     }
+    const assigned = records.filter((record) => record.placement?.classification !== "pending");
+    const outcome = (): Extract<
+      IdentificationFinalizationSuccessV1,
+      { kind: "accepted" | "skipped" }
+    > => {
+      if (!assigned.length) return { kind: "skipped", skippedGroupRefs };
+      return {
+        kind: "accepted",
+        standardizedRiskRecordRefs: assigned.map((record) => ({
+          kind: "standardized-risk-record",
+          reference: record.version.reference,
+        })),
+        assessmentEventRefs: assigned.map((record) => ({
+          kind: "domain-event",
+          eventId: `identification-risk-record-accepted:${record.riskRecordId}:${record.version.reference.versionId}`,
+          eventVersion: 1,
+        })),
+      };
+    };
     const closingScopeDigest = authorizationScopeDigest(closing);
     const closingRecordWrites = recordWrites.map((row) => ({
       ...row,
@@ -5159,7 +5239,7 @@ export class RiskCandidateFinalizationService {
       actorRef: command.actorId,
       authorizationContextRef: closing.authorizationContextRef,
       issuedAt: command.issuedAt,
-      ...(command.unit === undefined ? {} : { unit: command.unit }),
+      ...(unit ? { unit } : {}),
     });
     let abort:
       | { readonly kind: "replayed" }
@@ -5184,7 +5264,7 @@ export class RiskCandidateFinalizationService {
             throw new FinalizationTransactionAbort();
           }
           const insertedIds = new Set(insertion.insertedRiskRecordIds);
-          const insertedRecords = records.filter((record) => insertedIds.has(record.riskRecordId));
+          const insertedRecords = assigned.filter((record) => insertedIds.has(record.riskRecordId));
           insertedRecordCount = insertedRecords.length;
           const recordedAt = this.#now().toISOString();
           const events: DomainEventV1[] = insertedRecords.map((record) =>
@@ -5250,20 +5330,7 @@ export class RiskCandidateFinalizationService {
       eventCount = receipt.eventRefs.length;
     } catch (error: unknown) {
       if (abort !== undefined) {
-        if (abort?.kind === "replayed") {
-          return {
-            kind: "accepted",
-            standardizedRiskRecordRefs: records.map((record) => ({
-              kind: "standardized-risk-record" as const,
-              reference: record.version.reference,
-            })),
-            assessmentEventRefs: records.map((record) => ({
-              kind: "domain-event" as const,
-              eventId: `identification-risk-record-accepted:${record.riskRecordId}:${record.version.reference.versionId}`,
-              eventVersion: 1 as const,
-            })) satisfies DomainEventRefV1[],
-          };
-        }
+        if (abort?.kind === "replayed") return outcome();
         if (abort?.kind === "conflict") {
           throw new RiskCandidateFinalizationError(
             blocked({
@@ -5286,18 +5353,7 @@ export class RiskCandidateFinalizationService {
         }),
       );
     }
-    return {
-      kind: "accepted",
-      standardizedRiskRecordRefs: records.map((record) => ({
-        kind: "standardized-risk-record",
-        reference: record.version.reference,
-      })),
-      assessmentEventRefs: records.map((record) => ({
-        kind: "domain-event",
-        eventId: `identification-risk-record-accepted:${record.riskRecordId}:${record.version.reference.versionId}`,
-        eventVersion: 1,
-      })),
-    };
+    return outcome();
   }
 
   // ------------------------------------------- C23 人工修订窄端口（D-03/D-04/D-08）

@@ -1,6 +1,18 @@
-import { sql, type Expression, type Kysely, type Transaction } from "kysely";
+import { isDeepStrictEqual } from "node:util";
 
-import { EvaluationUnitRefV1Schema, type EvaluationUnitRefV1 } from "@riskflow/contracts/common";
+import {
+  sql,
+  type Expression,
+  type Kysely,
+  type QueryExecutorProvider,
+  type Transaction,
+} from "kysely";
+
+import {
+  EvaluationUnitRefV1Schema,
+  type EvaluationUnitRefV1,
+  type VersionReference,
+} from "@riskflow/contracts/common";
 import type { AtomicCommandV1, AtomicCommitV1 } from "@riskflow/core/persistence";
 
 import type { PostgresDatabase } from "../postgres/types.js";
@@ -13,6 +25,79 @@ import type { PostgresDatabase } from "../postgres/types.js";
  */
 
 export type UnitPlacementDatabase = Kysely<PostgresDatabase> | Transaction<PostgresDatabase>;
+
+/** 查询指定单元最近一次识别运行；仅读取该单元登记的最新一条，不扫描运行历史。 */
+export const readLatestUnitRun = async (
+  db: QueryExecutorProvider,
+  input: { readonly projectId: string; readonly unit: EvaluationUnitRefV1 },
+): Promise<{ readonly runId: string; readonly runVersionId: string } | undefined> => {
+  const unit = EvaluationUnitRefV1Schema.parse(input.unit);
+  const result = await sql<{ fact_entity_id: string; fact_version_id: string }>`
+    SELECT fact_entity_id, fact_version_id
+    FROM business.evaluation_unit_placements
+    WHERE project_id = ${input.projectId}
+      AND fact_kind = 'unit-identification-run'
+      AND business_spatial_scope_entity_id = ${unit.businessSpatialScopeRef.reference.entityId}
+      AND business_spatial_scope_version_id = ${unit.businessSpatialScopeRef.reference.versionId}
+      AND engineering_process_entity_id = ${unit.engineeringProcessRef.reference.entityId}
+      AND engineering_process_version_id = ${unit.engineeringProcessRef.reference.versionId}
+    ORDER BY recorded_at DESC, fact_entity_id DESC
+    LIMIT 1
+  `.execute(db);
+  const row = result.rows[0];
+  return row && { runId: row.fact_entity_id, runVersionId: row.fact_version_id };
+};
+
+export const riskVersionKey = (ref: VersionReference): string =>
+  JSON.stringify([ref.entityId, ref.versionId]);
+
+/** 从原输入快照定位父批次。归位只换记录版本，仍沿原批次判断作废。 */
+export const supersededRiskVersions = async (
+  db: QueryExecutorProvider,
+  projectId: string,
+  refs: readonly VersionReference[],
+): Promise<ReadonlySet<string>> => {
+  if (!refs.length) return new Set();
+  const result = await sql<VersionReference>`
+    SELECT r.risk_record_id AS "entityId", r.version_id AS "versionId"
+    FROM business.standardized_risk_records r
+    JOIN business.identification_graph_results g
+      ON g.project_id=r.project_id AND g.result_kind='input-snapshot'
+      AND g.result_id=r.input_snapshot_ref->'reference'->>'entityId'
+      AND g.result_version_id=r.input_snapshot_ref->'reference'->>'versionId'
+    JOIN business.evaluation_unit_placements p
+      ON p.project_id=r.project_id AND p.fact_kind='unit-identification-run'
+      AND p.fact_entity_id=g.parent_run_ref->'reference'->>'entityId'
+      AND p.fact_version_id=g.parent_run_ref->'reference'->>'versionId'
+    WHERE r.project_id=${projectId}
+      AND (r.risk_record_id,r.version_id) IN (${sql.join(refs.map((ref) => sql`(${ref.entityId},${ref.versionId})`))})
+      AND EXISTS (
+        SELECT 1 FROM business.evaluation_unit_placements n
+        WHERE n.project_id=p.project_id AND n.fact_kind=p.fact_kind
+          AND n.business_spatial_scope_entity_id=p.business_spatial_scope_entity_id
+          AND n.business_spatial_scope_version_id=p.business_spatial_scope_version_id
+          AND n.engineering_process_entity_id=p.engineering_process_entity_id
+          AND n.engineering_process_version_id=p.engineering_process_version_id
+          AND (n.recorded_at,n.fact_entity_id) > (p.recorded_at,p.fact_entity_id)
+      )
+  `.execute(db);
+  return new Set(result.rows.map(riskVersionKey));
+};
+
+/** 同一事务内串行化同一单元的首次启动；不同单元使用不同锁键。 */
+export const lockEvaluationUnitRun = async (
+  db: QueryExecutorProvider,
+  input: { readonly projectId: string; readonly unit: EvaluationUnitRefV1 },
+): Promise<void> => {
+  const unit = EvaluationUnitRefV1Schema.parse(input.unit);
+  await sql`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([
+    input.projectId,
+    unit.businessSpatialScopeRef.reference.entityId,
+    unit.businessSpatialScopeRef.reference.versionId,
+    unit.engineeringProcessRef.reference.entityId,
+    unit.engineeringProcessRef.reference.versionId,
+  ])}, 0))`.execute(db);
+};
 
 /** 落位事实的身份：提交结果引用的种类与实体、版本——与命令命名无关，读面按引用种类过滤。 */
 export interface UnitPlacementFactV1 {
@@ -82,6 +167,36 @@ export const readUnitPlacement = async (
   return row && unitFromRow(row);
 };
 
+/** 依据未登记时沿用已有单元。多个依据必须归属同一单元。 */
+export const inheritUnit = async <
+  T extends { readonly projectId: string; readonly unit?: AtomicCommandV1["unit"] },
+>(
+  db: QueryExecutorProvider,
+  command: T,
+  ...sources: readonly { readonly kind: string; readonly reference: VersionReference }[]
+): Promise<T> => {
+  let unit = command.unit;
+  for (const { kind, reference } of sources) {
+    const fact = { factKind: kind, entityId: reference.entityId, versionId: reference.versionId };
+    const registeredUnit = await readUnitPlacement(
+      db as UnitPlacementDatabase,
+      command.projectId,
+      fact,
+    );
+    if (!registeredUnit) continue;
+    if (unit && !isDeepStrictEqual(unit, registeredUnit)) {
+      throw new EvaluationUnitPlacementConflictError({
+        projectId: command.projectId,
+        fact,
+        registeredUnit,
+        requestedUnit: unit,
+      });
+    }
+    unit = registeredUnit;
+  }
+  return unit === command.unit ? command : { ...command, unit };
+};
+
 /** 首次落位即登记；已登记且一致时幂等返回，不一致抛冲突错误。 */
 export const registerUnitPlacement = async (
   db: UnitPlacementDatabase,
@@ -114,17 +229,7 @@ export const registerUnitPlacement = async (
 
   const registeredUnit = await readUnitPlacement(db, input.projectId, input.fact);
   if (!registeredUnit) throw new Error("EVALUATION_UNIT_PLACEMENT_MISSING");
-  if (
-    registeredUnit.businessSpatialScopeRef.reference.entityId ===
-      unit.businessSpatialScopeRef.reference.entityId &&
-    registeredUnit.businessSpatialScopeRef.reference.versionId ===
-      unit.businessSpatialScopeRef.reference.versionId &&
-    registeredUnit.engineeringProcessRef.reference.entityId ===
-      unit.engineeringProcessRef.reference.entityId &&
-    registeredUnit.engineeringProcessRef.reference.versionId ===
-      unit.engineeringProcessRef.reference.versionId
-  )
-    return;
+  if (isDeepStrictEqual(registeredUnit, unit)) return;
   throw new EvaluationUnitPlacementConflictError({
     projectId: input.projectId,
     fact: input.fact,

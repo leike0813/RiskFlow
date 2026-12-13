@@ -1,3 +1,4 @@
+import { authorizedScopes } from "../../auth/authorized-scopes.js";
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely, type Transaction, type RawBuilder } from "kysely";
 
@@ -1454,7 +1455,7 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
       boundResultDenied(input.requestId);
     }
     // 授权复验先于目标定位：撤销或范围不符时不产生任何可观察的存在性差异。
-    await this.#access.verify({
+    const granted = await this.#access.verify({
       authorizationContextRef: input.authorization.authorizationContextRef,
       invocationId: input.requestId,
       projectId: input.projectId,
@@ -1490,12 +1491,14 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
     const agentTaskRef = taskRefParsed.data;
     const preparationResultRef = resultRefParsed.data;
     // 以快照自身的精确空间/资料范围复验当前授权，拒绝请求范围大于当前授权的读取。
+    const scopes = authorizedScopes(granted.context.spatialScopeRefs, snapshot.spatialScopeRefs);
+    if (!scopes) boundResultDenied(input.requestId);
     const exact = await this.#access.verify({
       authorizationContextRef: input.authorization.authorizationContextRef,
       invocationId: input.requestId,
       projectId: input.projectId,
       branch: EVIDENCE_ACCESS_BRANCH,
-      requestedSpatialScopeRefs: [...snapshot.spatialScopeRefs],
+      requestedSpatialScopeRefs: scopes,
       requestedSourceVersionRefs: [...snapshot.sourceVersionRefs],
       requestedAt: input.requestedAt,
     });

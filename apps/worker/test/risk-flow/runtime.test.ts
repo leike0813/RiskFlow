@@ -70,8 +70,12 @@ import {
 } from "@riskflow/core/workflow";
 
 import { createArtifactStore } from "@riskflow/adapters/artifacts";
+import { readLatestUnitRun } from "@riskflow/adapters";
 import {
   createPostgresTransactionUnit,
+  lockUnitRunInTransaction,
+  readLatestUnitRunInTransaction,
+  registerUnitIdentificationRunInTransaction,
   runPostgresMigrations,
   setupPostgresCheckpointer,
   type PostgresCheckpointer,
@@ -737,6 +741,14 @@ const startHarness = async (
     };
     const ports: RiskFlowGraphPortsV1 = {
       transactionUnit,
+      unitRunReader: {
+        readLatest: (input) => readLatestUnitRun(runtime.db, input),
+        lockAndReadLatest: async (context, input) => {
+          await lockUnitRunInTransaction(context, input);
+          return await readLatestUnitRunInTransaction(context, input);
+        },
+        register: (context, input) => registerUnitIdentificationRunInTransaction(context, input),
+      },
       registrationStore: adapter.registrationStore,
       bodies: adapter.bodies,
       identificationRuntime: identification.runtime,
@@ -2582,6 +2594,56 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
     const secondRow = (await rowsOf(second.workflowRunRef)).find((r) => r.threadId !== undefined);
     expect(secondRow?.threadId).not.toBe(firstRow?.threadId);
     expect(await rowsOf(first.workflowRunRef)).toEqual(rowsBefore);
+  }, 120_000);
+
+  it("同单元在途识别拒绝新批次，命令重放与其它单元启动独立", async () => {
+    const processRef = {
+      kind: "engineering-process" as const,
+      reference: { entityId: "process-unit-run-lock", versionId: "v1" },
+    };
+    const unitA = { businessSpatialScopeRef: SPACE_A, engineeringProcessRef: processRef };
+    const unitB = { businessSpatialScopeRef: SPACE_B, engineeringProcessRef: processRef };
+    const command: StartWorkflowRunCommandV1 = {
+      kind: "start-run",
+      commandId: "unit-run-lock-a",
+      idempotencyKey: "unit-run-lock-a",
+      projectId: PROJECT_ID,
+      actorId: ACTOR_ID,
+      issuedAt: TIMESTAMP,
+      authorization: authorizationFor("start-assessment", [SPACE_A, SPACE_B]),
+      unit: unitA,
+      payload: {
+        entryMode: "identify-and-assess",
+        executionBatchId: "unit-batch-a",
+        graphVersion: GRAPH_VERSION,
+        retryPolicyRef: RETRY_POLICY_REF,
+        projectRevisionRef: PROJECT_REVISION_REF,
+        spatialScopeRefs: [SPACE_A, SPACE_B],
+        sourceVersionRefs: [SOURCE_VERSION_REF],
+        assessmentContexts: [
+          { spatialScopeRef: SPACE_A, applicabilityMetadataSnapshotRef: APPLICABILITY_A },
+          { spatialScopeRef: SPACE_B, applicabilityMetadataSnapshotRef: APPLICABILITY_B },
+        ],
+      },
+    };
+    const first = await harness.riskFlowRuntime.workflowPort.startRun(command);
+    expect(first.kind).toBe("waiting");
+    expect(await harness.riskFlowRuntime.workflowPort.startRun(command)).toEqual(first);
+    const blocked = await harness.riskFlowRuntime.workflowPort.startRun({
+      ...command,
+      commandId: "unit-run-lock-a-next",
+      idempotencyKey: "unit-run-lock-a-next",
+      payload: { ...command.payload, executionBatchId: "unit-batch-a-next" },
+    });
+    expect(blocked.kind).toBe("failed");
+    const otherUnit = await harness.riskFlowRuntime.workflowPort.startRun({
+      ...command,
+      commandId: "unit-run-lock-b",
+      idempotencyKey: "unit-run-lock-b",
+      unit: unitB,
+      payload: { ...command.payload, executionBatchId: "unit-batch-b" },
+    });
+    expect(otherUnit.kind).toBe("waiting");
   }, 120_000);
 
   it("D57 公共技术恢复将原retryable识别子运行交给C24.resume", async () => {

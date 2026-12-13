@@ -9,6 +9,8 @@ import {
 } from "../project-rules/index.js";
 
 import {
+  EvaluationUnitRefV1Schema,
+  SourceSegmentIdV1Schema,
   EvidenceReferenceSchema,
   IdentifierSchema,
   IsoDateTimeSchema,
@@ -142,12 +144,42 @@ export type ProjectRuleCompilationInputSnapshot = z.infer<
   typeof ProjectRuleCompilationInputSnapshotSchema
 >;
 
+/** 与来源版本和段集合按同一索引对齐，避免复制整份来源引用。 */
+const unitSelection = z.strictObject({
+  unit: EvaluationUnitRefV1Schema,
+  processBindings: z
+    .array(
+      z.strictObject({
+        processModelReleaseRef: ProcessModelReleaseRefV1Schema,
+        nodeId: IdentifierSchema,
+      }),
+    )
+    .optional(),
+  readableSegmentIds: z
+    .array(
+      z
+        .array(SourceSegmentIdV1Schema)
+        .min(1)
+        .refine((ids) => new Set(ids).size === ids.length),
+    )
+    .min(1),
+  unboundSegmentCount: z.number().int().nonnegative(),
+  engineeringProcessName: z.string().trim().min(1).max(256).optional(),
+  unboundSegmentIds: z.array(SourceSegmentIdV1Schema).optional(),
+});
+const sameSpatialRevision = (
+  a: z.infer<typeof SpatialScopeRefV1Schema>,
+  b: z.infer<typeof SpatialScopeRefV1Schema>,
+) =>
+  a.reference.entityId === b.reference.entityId && a.reference.versionId === b.reference.versionId;
+
 export const IdentificationPreparationSnapshotV1Schema = z
   .strictObject({
     schemaVersion: z.literal("1"),
     projectRevisionRef: ProjectRevisionRefV1Schema,
     spatialScopeRefs: z.array(SpatialScopeRefV1Schema).min(1),
     sourceVersionRefs: z.array(SourceVersionRefV1Schema).min(1),
+    unitSelection: unitSelection.optional(),
     includedSourceSegmentSetRefs: z.array(SourceSegmentSetRefV1Schema).min(1),
     excludedSegmentDecisionRefs: z.array(RouteDecisionRefV1Schema),
     monitoringSnapshotRef: MonitoringSnapshotRefV1Schema.optional(),
@@ -161,6 +193,28 @@ export const IdentificationPreparationSnapshotV1Schema = z
     createdAt: IsoDateTimeSchema,
   })
   .superRefine((snapshot, context) => {
+    const selected = snapshot.unitSelection;
+    const readable = new Set(selected?.readableSegmentIds.flat());
+    if (
+      selected &&
+      (snapshot.spatialScopeRefs.length !== 1 ||
+        !sameSpatialRevision(
+          snapshot.spatialScopeRefs[0]!,
+          selected.unit.businessSpatialScopeRef,
+        ) ||
+        selected.readableSegmentIds.length !== snapshot.sourceVersionRefs.length ||
+        (selected.unboundSegmentIds !== undefined &&
+          (selected.unboundSegmentIds.length !== selected.unboundSegmentCount ||
+            selected.unboundSegmentIds.some((id) => !readable.has(id)))) ||
+        selected.unboundSegmentCount >
+          selected.readableSegmentIds.reduce((count, ids) => count + ids.length, 0))
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["unitSelection"],
+        message: "单元、空间和可读段落清单不一致",
+      });
+    }
     if (snapshot.includedSourceSegmentSetRefs.length !== snapshot.sourceVersionRefs.length) {
       context.addIssue({
         code: "custom",
@@ -176,6 +230,7 @@ export type IdentificationPreparationSnapshotV1 = z.infer<
 export const IdentificationInputSnapshotV1Schema = z.strictObject({
   schemaVersion: z.literal("1"),
   identificationRunRef: WorkflowRunRefV1Schema.optional(),
+  unit: EvaluationUnitRefV1Schema.optional(),
   preparationSnapshotRef: IdentificationPreparationSnapshotRefV1Schema,
   processModelReleaseRef: ProcessModelReleaseRefV1Schema,
   riskMechanismReleaseRef: RiskMechanismReleaseRefV1Schema,
@@ -210,24 +265,31 @@ export type PersistedIdentificationInputSnapshot = z.infer<
   typeof PersistedIdentificationInputSnapshotSchema
 >;
 
-export const AssessmentPreparationSnapshotV1Schema = z.strictObject({
-  schemaVersion: z.literal("1"),
-  projectRevisionRef: ProjectRevisionRefV1Schema,
-  spatialScopeRef: SpatialScopeRefV1Schema,
-  riskInput: RiskInputVersionRefV1Schema,
-  applicabilityMetadataSnapshotRef: ApplicabilityMetadataSnapshotRefV1Schema,
-  monitoringSnapshotRefs: z.array(MonitoringSnapshotRefV1Schema).min(1).optional(),
-  sourceEvidenceReferences: z.array(EvidenceReferenceSchema).min(1),
-  sourceFieldFacts: AssessmentSourceFieldFactsV1Schema.optional(),
-  entryMode: WorkflowEntryModeV1Schema,
-  triggerReasonCode: IdentifierSchema,
-  previousAssessmentRecordRef: RiskAssessmentRecordRefV1Schema.optional(),
-  causalRunRef: WorkflowRunRefV1Schema.optional(),
-  authorizationContextRef: AuthorizationContextRefV1Schema,
-  auditTrailRef: AuditTrailRefV1Schema,
-  createdBy: IdentifierSchema,
-  createdAt: IsoDateTimeSchema,
-});
+export const AssessmentPreparationSnapshotV1Schema = z
+  .strictObject({
+    schemaVersion: z.literal("1"),
+    projectRevisionRef: ProjectRevisionRefV1Schema,
+    spatialScopeRef: SpatialScopeRefV1Schema,
+    unit: EvaluationUnitRefV1Schema.optional(),
+    riskInput: RiskInputVersionRefV1Schema,
+    applicabilityMetadataSnapshotRef: ApplicabilityMetadataSnapshotRefV1Schema,
+    monitoringSnapshotRefs: z.array(MonitoringSnapshotRefV1Schema).min(1).optional(),
+    sourceEvidenceReferences: z.array(EvidenceReferenceSchema).min(1),
+    sourceFieldFacts: AssessmentSourceFieldFactsV1Schema.optional(),
+    entryMode: WorkflowEntryModeV1Schema,
+    triggerReasonCode: IdentifierSchema,
+    previousAssessmentRecordRef: RiskAssessmentRecordRefV1Schema.optional(),
+    causalRunRef: WorkflowRunRefV1Schema.optional(),
+    authorizationContextRef: AuthorizationContextRefV1Schema,
+    auditTrailRef: AuditTrailRefV1Schema,
+    createdBy: IdentifierSchema,
+    createdAt: IsoDateTimeSchema,
+  })
+  .refine(
+    (value) =>
+      !value.unit || sameSpatialRevision(value.spatialScopeRef, value.unit.businessSpatialScopeRef),
+    { path: ["unit"] },
+  );
 export type AssessmentPreparationSnapshotV1 = z.infer<typeof AssessmentPreparationSnapshotV1Schema>;
 
 export const AssessmentInputSnapshotV1Schema = z.strictObject({

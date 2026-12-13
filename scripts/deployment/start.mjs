@@ -3716,6 +3716,28 @@ export const createDeploymentApiV1 = async (input) => {
             authorize: authorizationScope.authorizeDownstream,
           }),
           workflow: host.workflowHost.graph("risk-flow"),
+          isUnitRunActive: async (command) =>
+            host.riskFlow.api.isUnitRunActive({
+              ...command,
+              authorization: await authorizationScope.authorizeDownstream({
+                projectId: command.projectId,
+                actorId: command.actorId,
+                branch: "workflow.start-run",
+                invocationId: command.commandId,
+                requestedAt: command.issuedAt,
+                requestedSpatialScopeRefs: command.authorization.spatialScopeRefs,
+                requestedSourceVersionRefs: [],
+              }),
+            }),
+          unitRunPolicy: (projectId) => {
+            const binding = config.projectBindings.find((item) => item.projectId === projectId);
+            return (
+              binding && {
+                graphVersion: binding.graphVersions.riskFlow,
+                retryPolicyRef: binding.policyRefs.retry,
+              }
+            );
+          },
           humanDecisionFeedback: host.humanDecisionFeedback,
           reviewAudit: host.review,
           ruleFactSources: (context, manifest) => {

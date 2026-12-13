@@ -204,11 +204,15 @@ it("only claims task types registered by the current host before queue paginatio
     expect(other.kind).toBe("succeeded");
     expect(wanted.kind).toBe("succeeded");
     if (other.kind !== "succeeded" || wanted.kind !== "succeeded") return;
-    const claim = await cleaningOnly.claim({
+    const request = {
       workerId: "source-host",
       leaseDurationMs: 30_000,
       now: "2030-01-01T00:00:01.000Z",
-    });
+    };
+    const claims = await Promise.all([cleaningOnly.claim(request), cleaningOnly.claim(request)]);
+    const acquired = claims.filter(Boolean);
+    expect(acquired).toHaveLength(1);
+    const [claim] = acquired;
     expect(claim?.task.envelope.agentTaskRef).toEqual(wanted.result.agentTaskRef);
     expect((await shared.getTask(other.result.agentTaskRef))?.state.status).toBe("pending");
     expect(
@@ -218,6 +222,75 @@ it("only claims task types registered by the current host before queue paginatio
         now: "2030-01-01T00:00:02.000Z",
       }),
     ).toBeUndefined();
+  } finally {
+    await fixture.close();
+  }
+}, 120_000);
+
+it("does not claim a pending task after cancellation", async () => {
+  const fixture = await startArtifactFixture();
+  const adapter = new PostgresAgentTaskAdapter({
+    db: fixture.runtime.db,
+    registry: definition,
+    transactionUnit: fixture.transactionUnit,
+    artifactStore: fixture.store,
+    referenceGuard: fixture.registry,
+  });
+  try {
+    const started = await adapter.startTask({
+      ...startCommand,
+      commandId: "pending-cancel-start",
+      idempotencyKey: "pending-cancel-start",
+    });
+    expect(started.kind).toBe("succeeded");
+    if (started.kind !== "succeeded") return;
+    const taskRef = started.result.agentTaskRef;
+    const cancelled = await adapter.cancelTask({
+      kind: "cancel-task",
+      commandId: "pending-cancel",
+      idempotencyKey: "pending-cancel",
+      projectId: authorization.projectId,
+      actorId: authorization.actorId,
+      issuedAt: "2030-01-01T00:00:01.000Z",
+      authorization: cancelAuthorization,
+      payload: { agentTaskRef: taskRef, reasonCode: "user-request" },
+    });
+
+    expect(cancelled.kind).toBe("succeeded");
+    expect((await adapter.getTask(taskRef))?.state).toMatchObject({
+      status: "cancelled",
+      cancelRequested: true,
+      cancelReasonCode: "user-request",
+    });
+    expect(
+      await adapter.claim({
+        workerId: "pending-cancel-worker",
+        leaseDurationMs: 30_000,
+        now: "2030-01-01T00:00:02.000Z",
+      }),
+    ).toBeUndefined();
+    expect(
+      await fixture.runtime.db
+        .selectFrom("business.agent_task_attempts")
+        .selectAll()
+        .where("agent_task_id", "=", taskRef.reference.entityId)
+        .execute(),
+    ).toEqual([]);
+    expect(
+      await fixture.runtime.db
+        .selectFrom("business.agent_task_actions")
+        .selectAll()
+        .where("agent_task_id", "=", taskRef.reference.entityId)
+        .execute(),
+    ).toEqual([]);
+    const receipts = await fixture.postgres.adminPool.query(
+      `SELECT command_kind, audit_entry_id
+         FROM business.command_receipts
+        WHERE command_id = 'pending-cancel'`,
+    );
+    expect(receipts.rows).toMatchObject([
+      { command_kind: "agent-task.cancel-task", audit_entry_id: expect.any(String) },
+    ]);
   } finally {
     await fixture.close();
   }

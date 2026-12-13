@@ -947,7 +947,7 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
     };
     const factDetail: AgentTaskDetailView = {
       ...agentDetail,
-      summary: { ...agentDetail.summary, agentTaskRef: factTask },
+      summary: { ...agentDetail.summary, status: "waiting", agentTaskRef: factTask },
       domainReview: { ...candidate, kind: "input-required", partialResultRef: artifact },
       actions: [{ branch: "agent-task.resume-task", availability: "allowed" }],
     };

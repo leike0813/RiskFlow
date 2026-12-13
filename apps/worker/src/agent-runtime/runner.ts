@@ -429,22 +429,51 @@ export class AgentRuntimeRunner {
   }
   async runOnce(signal: AbortSignal = new AbortController().signal): Promise<number> {
     let processed = 0;
-    for (let index = 0; index < this.#options.maxConcurrentTasks && !signal.aborted; index += 1) {
-      const claim = await this.#options.store.claim({
-        workerId: this.#options.workerId,
-        leaseDurationMs: this.#options.leaseDurationMs,
-        now: this.#now(),
-      });
-      if (claim === undefined) break;
-      processed += 1;
-      // 作用域构造失败时直接上抛：租约未确认，等原过期恢复，不在本处伪造终态。
-      if (this.#options.runTask === undefined) await this.#runClaim(claim, signal);
-      else
-        await this.#options.runTask(claim.task, () => this.#runClaim(claim, signal), {
-          workerId: claim.workerId,
-          leaseToken: claim.leaseToken,
-        });
+    let firstFailure: unknown;
+    let failed = false;
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+    const runSlot = async () => {
+      try {
+        while (!controller.signal.aborted) {
+          const claim = await this.#options.store.claim({
+            workerId: this.#options.workerId,
+            leaseDurationMs: this.#options.leaseDurationMs,
+            now: this.#now(),
+          });
+          if (claim === undefined) return;
+          if (controller.signal.aborted) {
+            await this.#options.store.releaseLease({
+              taskRef: claim.task.envelope.agentTaskRef,
+              workerId: claim.workerId,
+              leaseToken: claim.leaseToken,
+            });
+            return;
+          }
+          processed += 1;
+          // 作用域构造失败时直接上抛：租约未确认，等原过期恢复，不在本处伪造终态。
+          if (this.#options.runTask === undefined) await this.#runClaim(claim, controller.signal);
+          else
+            await this.#options.runTask(
+              claim.task,
+              () => this.#runClaim(claim, controller.signal),
+              { workerId: claim.workerId, leaseToken: claim.leaseToken },
+            );
+        }
+      } catch (error) {
+        if (!failed) firstFailure = error;
+        failed = true;
+        controller.abort();
+      }
+    };
+    try {
+      await Promise.all(Array.from({ length: this.#options.maxConcurrentTasks }, () => runSlot()));
+    } finally {
+      signal.removeEventListener("abort", abort);
     }
+    if (failed) throw firstFailure;
     return processed;
   }
 

@@ -673,6 +673,53 @@ describe("正式资料与监测交付HTTP", () => {
 });
 
 describe("运行事实HTTP接线", () => {
+  it.each([
+    { kind: "answer-question", answer: "有现场记录", resultKind: "question-answered" },
+    { kind: "not-clear", resultKind: "declared-not-clear" },
+  ] as const)("识别待答 $kind 沿原任务、版本与单元提交", async ({ resultKind, ...reply }) => {
+    const { taskFixture } =
+      await import("../../../packages/core/test/project-rules-runtime-facts.fixture.js");
+    const { agentTaskRef, frozenInputRef } = taskFixture("http-supplement").envelope;
+    const payload = {
+      ...reply,
+      agentTaskRef,
+      partialResultRef: frozenInputRef,
+      expectedTaskVersion: 3,
+    };
+    const app = buildApi({
+      access: accessStub(() => {}),
+      publicOrigin: ORIGIN,
+      ports: {
+        identificationSupplement: {
+          async supplement(command) {
+            expect(command).toMatchObject({
+              actorId: "actor",
+              projectId: "project",
+              unit,
+              payload,
+            });
+            return { kind: "succeeded", result: { kind: resultKind, agentTaskRef } };
+          },
+        },
+      },
+    });
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/project/commands/risk-identification.supplement",
+        headers: { ...jsonHeaders, cookie: `${HTTP_COOKIE_NAME_V1}=opaque-token` },
+        payload: humanDecisionBody("supplement", payload),
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({
+        kind: "succeeded",
+        result: { kind: resultKind, agentTaskRef },
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
   it("复核续办沿原命令只传精确引用和任务版本，主体来自会话", async () => {
     const { taskFixture } =
       await import("../../../packages/core/test/project-rules-runtime-facts.fixture.js");

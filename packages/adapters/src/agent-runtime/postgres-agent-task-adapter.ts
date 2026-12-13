@@ -266,6 +266,12 @@ interface AgentCommandConfirmationRow {
 interface AgentRuntimeDatabase extends PostgresDatabase {
   "business.agent_task_transcript": { agent_task_id: string; sequence: number; entry: JsonColumn };
   "business.agent_tasks": AgentTaskRow;
+  "business.identification_graph_results": {
+    project_id: string;
+    result_kind: string;
+    result_id: string;
+    run_id: string;
+  };
   "business.agent_task_attempts": AgentTaskAttemptRow;
   "business.agent_task_actions": AgentTaskActionRow;
   "business.agent_task_candidates": AgentTaskCandidateRow;
@@ -1191,14 +1197,26 @@ export class PostgresAgentTaskAdapter
       row.execution === null
         ? undefined
         : AgentExecutionStateV1Schema.parse(row.execution).domainReview;
-    if (
-      domainReview &&
-      internalStatus === "waiting-user-confirmation" &&
-      this.#authorization?.authorizeBusinessAction
-    ) {
-      const branches: ModuleBranchV1[] = ["agent-task.resume-task"];
-      if ("kind" in domainReview && domainReview.kind === "revision-required")
-        branches.push("risk-identification.supplement");
+    if (this.#authorization?.authorizeBusinessAction) {
+      const branches: ModuleBranchV1[] = [];
+      if (!actions.some((action) => action.branch === "agent-task.cancel-task"))
+        branches.push("agent-task.cancel-task");
+      if (domainReview && internalStatus === "waiting-user-confirmation") {
+        branches.push("agent-task.resume-task");
+        if ("kind" in domainReview && domainReview.kind === "revision-required")
+          branches.push("risk-identification.supplement");
+        if ("kind" in domainReview && domainReview.kind === "input-required") {
+          const runRef = summary.parentRunRef;
+          const inputSnapshot = await this.#db
+            .selectFrom("business.identification_graph_results")
+            .select("result_id")
+            .where("project_id", "=", query.projectId)
+            .where("run_id", "=", runRef.reference.entityId)
+            .where("result_kind", "=", "input-snapshot")
+            .executeTakeFirst();
+          if (inputSnapshot !== undefined) branches.push("risk-identification.supplement");
+        }
+      }
       for (const branch of branches) {
         let availability: ReadActionV1["availability"] = "denied";
         try {
@@ -1284,11 +1302,13 @@ export class PostgresAgentTaskAdapter
    */
   #uiActionAvailability(status: AgentInternalStatusV1): ReadActionV1[] {
     const active = status === "pending" || status === "running" || status === "retryable-failure";
+    const cancellable =
+      status !== "completed" && status !== "terminal-failure" && status !== "cancelled";
     const blocked: { branch: ModuleBranchV1; reasonCode: string }[] = [];
-    if (!active) {
+    if (!active)
       blocked.push({ branch: "agent-task.resume-task", reasonCode: "TASK_NOT_RESUMABLE" });
+    if (!cancellable)
       blocked.push({ branch: "agent-task.cancel-task", reasonCode: "TASK_NOT_CANCELLABLE" });
-    }
     if (status !== "waiting-user-confirmation")
       blocked.push({
         branch: "agent-task.confirm-command",
@@ -3584,7 +3604,7 @@ export class PostgresAgentTaskAdapter
           issuedAt: now,
         });
         let claimed: AgentTaskClaimV1 | undefined;
-        const receipt = await this.#transactionUnit.execute(command, async (context) => {
+        await this.#transactionUnit.execute(command, async (context) => {
           const transaction = asTransaction(context);
           const currentRow = await transaction
             .selectFrom("business.agent_tasks")
@@ -3700,26 +3720,7 @@ export class PostgresAgentTaskAdapter
             now,
           });
         });
-        if (claimed === undefined && receipt.replayed) {
-          const replayedTask = await this.getTask(candidate.envelope.agentTaskRef);
-          const replayedAttempt = await this.#db
-            .selectFrom("business.agent_task_attempts")
-            .selectAll()
-            .where("agent_task_id", "=", row.agent_task_id)
-            .where("worker_id", "=", workerId)
-            .where("status", "=", "active")
-            .where("lease_until", ">", nowDate)
-            .orderBy("attempt_number", "desc")
-            .executeTakeFirst();
-          if (replayedTask !== undefined && replayedAttempt !== undefined)
-            claimed = {
-              task: replayedTask,
-              attemptNumber: replayedAttempt.attempt_number,
-              workerId,
-              leaseToken: replayedAttempt.lease_token,
-              leaseUntil: asIso(replayedAttempt.lease_until),
-            };
-        }
+        // 同一 Worker 的并发槽可能在同一毫秒重放领取命令。租约仅交给创建它的调用方。
         if (claimed !== undefined) return claimed;
       }
       return undefined;

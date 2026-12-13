@@ -297,6 +297,119 @@ const makeStore = (overrides: Record<string, unknown> = {}) => {
 };
 
 describe("agent runtime worker", () => {
+  it("keeps claims pending at capacity and claims the same queued work after a slot frees", async () => {
+    const makeClaim = (id: string): AgentTaskClaimV1 => {
+      const taskRef = {
+        ...claim.task.envelope.agentTaskRef,
+        reference: { ...claim.task.envelope.agentTaskRef.reference, entityId: id },
+      };
+      return {
+        ...claim,
+        leaseToken: `lease-${id}`,
+        task: {
+          ...claim.task,
+          envelope: { ...claim.task.envelope, agentTaskRef: taskRef },
+        },
+      };
+    };
+    const queued = [makeClaim("task-1"), makeClaim("task-2"), makeClaim("task-3")];
+    const started: string[] = [];
+    const releases = new Map<string, () => void>();
+    let active = 0;
+    let maximumActive = 0;
+    const store = makeStore({
+      async claim() {
+        return queued.shift();
+      },
+    });
+    const runner = new AgentRuntimeRunner({
+      store,
+      registry: new AgentTaskDefinitionRegistry([definition()]),
+      workerId: "worker-1",
+      leaseDurationMs: 30_000,
+      maxConcurrentTasks: 2,
+      runTask: async (current) => {
+        const id = current.envelope.agentTaskRef.reference.entityId;
+        active += 1;
+        maximumActive = Math.max(maximumActive, active);
+        started.push(id);
+        await new Promise<void>((resolve) => releases.set(id, resolve));
+        active -= 1;
+      },
+    });
+
+    const running = runner.runOnce();
+    await vi.waitFor(() => expect(started).toHaveLength(2));
+    expect(queued.map((entry) => entry.task.envelope.agentTaskRef)).toEqual([
+      makeClaim("task-3").task.envelope.agentTaskRef,
+    ]);
+    expect(maximumActive).toBe(2);
+    releases.get("task-1")?.();
+    await vi.waitFor(() => expect(started).toContain("task-3"));
+    expect(started).toEqual(expect.arrayContaining(["task-1", "task-2", "task-3"]));
+    expect(maximumActive).toBe(2);
+    releases.get("task-2")?.();
+    releases.get("task-3")?.();
+    expect(await running).toBe(3);
+  });
+
+  it("waits for sibling slots to settle before propagating a slot failure", async () => {
+    let rejectFailure!: (error: Error) => void;
+    let releaseSibling!: () => void;
+    let settledSibling = false;
+    let claimCount = 0;
+    const store = makeStore({
+      async claim() {
+        claimCount += 1;
+        if (claimCount > 2) return undefined;
+        const taskRef = {
+          ...claim.task.envelope.agentTaskRef,
+          reference: {
+            ...claim.task.envelope.agentTaskRef.reference,
+            entityId: `task-${claimCount}`,
+          },
+        };
+        return {
+          ...claim,
+          task: { ...claim.task, envelope: { ...claim.task.envelope, agentTaskRef: taskRef } },
+        };
+      },
+    });
+    const runner = new AgentRuntimeRunner({
+      store,
+      registry: new AgentTaskDefinitionRegistry([definition()]),
+      workerId: "worker-1",
+      leaseDurationMs: 30_000,
+      maxConcurrentTasks: 2,
+      runTask: async (current) => {
+        if (current.envelope.agentTaskRef.reference.entityId === "task-1")
+          await new Promise<void>((_resolve, reject) => {
+            rejectFailure = reject;
+          });
+        await new Promise<void>((resolve) => {
+          releaseSibling = () => {
+            settledSibling = true;
+            resolve();
+          };
+        });
+      },
+    });
+
+    const running = runner.runOnce();
+    await vi.waitFor(() => expect(rejectFailure).toBeTypeOf("function"));
+    rejectFailure(new Error("slot failed"));
+    await vi.waitFor(() => expect(releaseSibling).toBeTypeOf("function"));
+    let completed = false;
+    void running.catch(() => {
+      completed = true;
+    });
+    await Promise.resolve();
+    expect(completed).toBe(false);
+    releaseSibling();
+    await expect(running).rejects.toThrow("slot failed");
+    expect(settledSibling).toBe(true);
+  });
+
   it.each([
     "progress",
     "long-progress",
@@ -511,7 +624,7 @@ describe("agent runtime worker", () => {
       },
     };
     const store = makeStore({
-      claim: async () => ({ ...claim, task: current }),
+      claim: vi.fn().mockImplementationOnce(async () => ({ ...claim, task: current })),
       saveExecution: async (input) => {
         let ledger = AgentBudgetLedgerV2Schema.parse(current.budgetLedger);
         if (input.execution.turnNumber > ledger.startedTurns)
@@ -677,6 +790,7 @@ describe("agent runtime worker", () => {
       if (release) releases.set("2", "new workflow instructions");
       const resume = async () => {
         current = { ...current, state: { ...current.state, status: "running" } };
+        vi.mocked(store.claim).mockImplementationOnce(async () => ({ ...claim, task: current }));
         await runner.runOnce();
       };
       await resume();
@@ -821,7 +935,7 @@ describe("agent runtime worker", () => {
         current.state = { ...current.state, latestCandidateVersion: value.candidateVersion };
       });
       const store = makeStore({
-        claim: async () => ({ ...claim, task: current }),
+        claim: vi.fn().mockImplementationOnce(async () => ({ ...claim, task: current })),
         findAction: async (_ref, id) => actions.get(id),
         recordCandidate,
         failTask,
@@ -947,6 +1061,7 @@ describe("agent runtime worker", () => {
           promptTemplateRef: { entityId: "other", versionId: "1" },
         };
       const invalid = scenario.startsWith("wrong-");
+      vi.mocked(store.claim).mockImplementationOnce(async () => ({ ...claim, task: current }));
       await runner.runOnce();
       if (invalid) {
         expect(gateway.completeStructured).toHaveBeenCalledTimes(1);
@@ -1858,7 +1973,9 @@ describe("agent runtime worker", () => {
         used: { ...task.budgetLedger.used, outputTokens: 1 },
       },
     };
-    const store = makeStore({ claim: async () => ({ ...claim, task: remainingBudgetTask }) });
+    const store = makeStore({
+      claim: vi.fn().mockResolvedValueOnce({ ...claim, task: remainingBudgetTask }),
+    });
     const runner = new AgentRuntimeRunner({
       store,
       registry: new AgentTaskDefinitionRegistry([definition(executeStep)]),
@@ -1946,9 +2063,7 @@ describe("agent runtime worker", () => {
       | { readonly error: { readonly code: string }; readonly activeWallClockMs?: number }
       | undefined;
     const store = makeStore({
-      async claim() {
-        return timeoutClaim;
-      },
+      claim: vi.fn().mockResolvedValueOnce(timeoutClaim),
       async reserveAction(input: {
         actionId: string;
         reservationId: string;

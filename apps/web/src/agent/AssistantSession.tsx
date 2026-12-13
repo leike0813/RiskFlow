@@ -1,13 +1,4 @@
-/**
- * S06 D-06～D-11：助手会话视图。
- *
- * 停靠、工作台与任务详情渲染这一个会话视图：会话头、消息流、确认卡、工作结果常显，
- * 工具行动、逐项校验与用量明细进入默认折叠的可展开区。折叠不掩盖失败与预算耗尽——
- * 失败原因与耗尽事实留在首屏，折叠段读取失败时沿既有 `required` 语义自动展开。
- *
- * 事实来源只有既有 Agent 任务目录与详情读面：不新增读面、不复制第二套会话正文，
- * 不展示原模型响应或思维链，不承诺模型排队次序。
- */
+/** 三视图共享任务状态、预算和必要回应，刷新由 AgentTaskProvider 统一调度。 */
 import { useContext, type ReactElement } from "react";
 import { UNSAFE_LocationContext, useNavigate } from "react-router-dom";
 
@@ -35,10 +26,13 @@ import type {
   AgentTaskRefView,
   KindRef,
 } from "../api/agentAuditOperations";
+import { useAgentTask } from "./AgentTaskProvider";
 import { AgentTaskContent } from "./AgentTaskContent";
 import {
   AGENT_TASK_TYPE_LABELS,
-  AGENT_TASK_STATUS_LABELS,
+  AGENT_ACTION_STATUS_LABELS,
+  agentTaskCancelPlanV1,
+  agentTaskCancelSubmitV1,
   AGENT_TRIGGER_MODE_LABELS,
   AgentBudgetV2Summary,
   AgentCard,
@@ -74,20 +68,12 @@ export type AssistantSessionStateV1 =
   | { readonly kind: "empty" }
   | { readonly kind: "ready" };
 
-export interface AssistantSessionMessageV1 {
-  readonly role: "user" | "agent";
-  /** 已登记安全事实的结构化字段；不承载原模型响应或思维链。 */
-  readonly fields: readonly { readonly label: string; readonly value: string }[];
-}
-
 /** 提案决定：确认或拒绝，都只提交该提案自身的确认动作。 */
 export type AssistantProposalDecisionV1 = "confirmed" | "rejected";
 
 export interface AssistantSessionPropsV1 {
   /** 当前会话的精确任务引用。 */
   readonly taskRef: AgentTaskRefView | undefined;
-  /** 消息流：用户指令与 Agent 消息。 */
-  readonly messages: readonly AssistantSessionMessageV1[];
   /** 当前待确认提案；空数组表示没有待确认提案。 */
   readonly proposals: readonly AgentProposalSummaryView[];
   /** 提案决定提交成功后的回调：三视图据此刷新同一份共享任务事实。 */
@@ -106,32 +92,6 @@ export interface AssistantSessionPropsV1 {
   /** 读取失败后的重试入口。 */
   readonly onRetry?: (() => void) | undefined;
 }
-
-/**
- * 消息流：用户指令＝发起方式与冻结输入引用的业务摘要，
- * Agent 消息＝任务状态与最近更新等已登记安全事实。
- */
-export const assistantSessionMessagesV1 = (
-  detail: AgentTaskDetailView,
-): readonly AssistantSessionMessageV1[] => [
-  {
-    role: "user",
-    fields: [
-      {
-        label: "发起方式",
-        value: label(AGENT_TRIGGER_MODE_LABELS, detail.summary.agentTaskRef.triggerMode),
-      },
-      { label: "冻结输入", value: kindRefValue(detail.summary.frozenInputRef) },
-    ],
-  },
-  {
-    role: "agent",
-    fields: [
-      { label: "任务状态", value: label(AGENT_TASK_STATUS_LABELS, detail.summary.status) },
-      { label: "最近更新", value: timeLabel(detail.summary.updatedAt) },
-    ],
-  },
-];
 
 /**
  * 预算事实：只按原策略上限与原台账比较得出是否已达上限，
@@ -169,7 +129,7 @@ export const assistantBudgetStateV1 = (
 
 /**
  * 三视图共用的会话属性：同一份任务事实组装一次，三处渲染同一个会话视图，
- * 不各写一套消息流、提案与结果。
+ * 共享提案与结果。
  */
 export const assistantSessionPropsV1 = (input: {
   readonly detail: AgentTaskDetailView | undefined;
@@ -188,7 +148,6 @@ export const assistantSessionPropsV1 = (input: {
   const currentProposal = detail?.currentProposal;
   return {
     taskRef: detail?.summary.agentTaskRef,
-    messages: detail === undefined ? [] : assistantSessionMessagesV1(detail),
     proposals: currentProposal === undefined ? [] : [currentProposal],
     onConfirmProposal: input.onConfirmProposal,
     state:
@@ -360,18 +319,19 @@ const currentLocation = (): SessionOriginLocationV1 => {
 };
 
 export function AssistantSession(props: AssistantSessionPropsV1): ReactElement {
-  const {
-    taskRef,
-    messages,
-    proposals,
-    onConfirmProposal,
-    state,
-    detail,
-    detailHref,
-    origin,
-    onRetry,
-  } = props;
+  const { taskRef, proposals, onConfirmProposal, state, detail, detailHref, origin, onRetry } =
+    props;
   const navigate = useNavigate();
+  const scope = useProjectConfirmationScope();
+  const { refreshNow, actionPage } = useAgentTask();
+  const latestAction = actionPage.items.reduce<(typeof actionPage.items)[number] | undefined>(
+    (latest, item) => (!latest || latest.sequence < item.sequence ? item : latest),
+    undefined,
+  );
+  const cancellable =
+    detail?.actions.some(
+      (item) => item.branch === "agent-task.cancel-task" && item.availability === "allowed",
+    ) && !["completed", "failed", "cancelled"].includes(detail.summary.status);
   const location = currentLocation();
   const budget = assistantBudgetStateV1(detail?.budget);
   const canReturn = sessionOriginReturnVisibleV1(origin, location);
@@ -384,8 +344,8 @@ export function AssistantSession(props: AssistantSessionPropsV1): ReactElement {
         data-assistant-session="true"
         data-assistant-session-state="empty"
       >
-        <AgentCard title="会话">
-          <AgentEmpty>尚未选择任务：选择一条任务记录后查看会话。</AgentEmpty>
+        <AgentCard title="任务进度">
+          <AgentEmpty>选择任务查看进度。</AgentEmpty>
         </AgentCard>
       </div>
     );
@@ -398,7 +358,7 @@ export function AssistantSession(props: AssistantSessionPropsV1): ReactElement {
       data-assistant-session-state={state.kind}
     >
       <AgentCard
-        title="会话"
+        title="任务进度"
         extra={
           detail === undefined ? undefined : (
             <span className="ag-muted">
@@ -407,7 +367,7 @@ export function AssistantSession(props: AssistantSessionPropsV1): ReactElement {
           )
         }
       >
-        <section data-assistant-header="true" aria-label="会话头">
+        <section data-assistant-header="true" aria-label="任务进度">
           {detail === undefined ? (
             <AgentEmpty>
               {state.kind === "failed" ? "暂时无法读取任务详情，请稍后重试。" : "正在读取任务详情…"}
@@ -421,15 +381,27 @@ export function AssistantSession(props: AssistantSessionPropsV1): ReactElement {
                 <AgentField label="状态">
                   <TaskStatusChip status={detail.summary.status} />
                 </AgentField>
+                <AgentField label="最近更新">{timeLabel(detail.summary.updatedAt)}</AgentField>
+                <AgentField label="发起方式">
+                  {label(AGENT_TRIGGER_MODE_LABELS, detail.summary.agentTaskRef.triggerMode)}
+                </AgentField>
+                <AgentField label="发起账号">{detail.summary.initiatorActorId}</AgentField>
+                <AgentField label="冻结输入">
+                  {versionValue(detail.summary.frozenInputRef.reference)}
+                </AgentField>
+                {latestAction && (
+                  <AgentField label="最近读取的步骤">
+                    {latestAction.sequence} ·{" "}
+                    {label(AGENT_ACTION_STATUS_LABELS, latestAction.status)}
+                  </AgentField>
+                )}
                 <AgentField label="创建时间">{timeLabel(detail.summary.createdAt)}</AgentField>
               </AgentFields>
               <TechnicalDetails
                 items={[
                   { label: "任务", value: versionValue(detail.summary.agentTaskRef.reference) },
                   { label: "状态版本", value: String(detail.summary.taskVersion) },
-                  { label: "发起账号", value: detail.summary.initiatorActorId },
                   { label: "上游任务", value: kindRefValue(detail.summary.parentRunRef) },
-                  { label: "冻结输入", value: kindRefValue(detail.summary.frozenInputRef) },
                   {
                     label: "模型部署",
                     value: versionValue(detail.summary.agentTaskRef.modelDeploymentRef),
@@ -464,13 +436,30 @@ export function AssistantSession(props: AssistantSessionPropsV1): ReactElement {
             <AgentBudgetV2Summary budget={detail.budget} />
             {budget.exhausted ? (
               <p role="status" data-assistant-budget-state="exhausted">
-                预算已达上限，任务按原策略结束；页面不提供放宽、扩容或换模型的入口。
+                任务预算已用尽。
               </p>
             ) : null}
           </section>
         )}
       </AgentCard>
 
+      {detail && cancellable && (
+        <ConfirmButton<PreparedCommandV1>
+          label="取消任务"
+          availability={{ kind: "allowed" }}
+          requiredPermission={{ kind: "business", actions: ["manage-assistant-task"] }}
+          scope={scope}
+          intentRevision={JSON.stringify([
+            detail.summary.agentTaskRef.reference,
+            detail.summary.taskVersion,
+          ])}
+          createPlan={() =>
+            agentTaskCancelPlanV1(scope, detail.summary.agentTaskRef, detail.summary.taskVersion)
+          }
+          submit={agentTaskCancelSubmitV1}
+          onSucceeded={refreshNow}
+        />
+      )}
       {canReturn && origin !== undefined ? (
         <div className="ag-btn-row">
           <button
@@ -483,33 +472,6 @@ export function AssistantSession(props: AssistantSessionPropsV1): ReactElement {
           </button>
         </div>
       ) : null}
-
-      <AgentCard title="消息">
-        <section data-assistant-messages="true" aria-label="会话消息">
-          {messages.length === 0 ? (
-            <AgentEmpty>当前会话还没有已登记的消息。</AgentEmpty>
-          ) : (
-            messages.map((message, index) => (
-              <article
-                key={`${message.role}:${index}`}
-                className="ag-field"
-                data-assistant-message={message.role}
-              >
-                <dt>{message.role === "user" ? "用户指令" : "助手消息"}</dt>
-                <dd>
-                  <AgentFields>
-                    {message.fields.map((field) => (
-                      <AgentField key={field.label} label={field.label}>
-                        {field.value}
-                      </AgentField>
-                    ))}
-                  </AgentFields>
-                </dd>
-              </article>
-            ))
-          )}
-        </section>
-      </AgentCard>
 
       {proposals.map((proposal) =>
         detail === undefined ? null : (

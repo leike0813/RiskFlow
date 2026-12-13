@@ -16,7 +16,6 @@ import {
   assistantBudgetStateV1,
   assistantProposalPlanV1,
   assistantProposalSubmitV1,
-  assistantSessionMessagesV1,
   assistantSessionPropsV1,
 } from "../src/agent/AssistantSession.js";
 import {
@@ -26,6 +25,8 @@ import {
   sessionOriginTargetV1,
   type SessionOriginV1,
 } from "../src/agent/sessionOrigin.js";
+import { agentTaskCancelPlanV1, agentTaskCancelSubmitV1 } from "../src/agent/agentShared.js";
+import { prepareFactResponse, submitFactResponse } from "../src/agent/AgentTaskContent.js";
 import { createConfirmationController } from "../src/shared/confirmation.js";
 import type { CommandConfirmationPlanV1 } from "../src/shared/confirmation.js";
 import type { PreparedCommandV1 } from "../src/api/client.js";
@@ -195,7 +196,7 @@ const renderSession = (
 afterEach(() => vi.restoreAllMocks());
 
 describe("助手会话默认呈现", () => {
-  it("首屏给出指令、消息与结果，工具行动、逐项校验与用量明细默认折叠", () => {
+  it("首屏给出任务状态与结果，处理明细默认折叠", () => {
     const html = renderSession(
       assistantSessionPropsV1({
         detail,
@@ -206,8 +207,8 @@ describe("助手会话默认呈现", () => {
     );
     // 会话视图只有一个会话正文。
     expect(html.match(/data-assistant-session="true"/g) ?? []).toHaveLength(1);
-    // 消息流：用户指令与助手消息各一条。
-    expect(hookValues(html, "data-assistant-message")).toEqual(["user", "agent"]);
+    expect(hookValues(html, "data-assistant-message")).toEqual([]);
+    expect(html).toContain("input-1");
     // 工作结果留在首屏。
     expect(html).toContain('data-agent-segment="result"');
     // 三个折叠区各自可展开。
@@ -224,12 +225,141 @@ describe("助手会话默认呈现", () => {
     expect(html).not.toContain("chain-of-thought");
   });
 
-  it("消息流只由已登记事实组装：发起方式、冻结输入、任务状态与最近更新", () => {
-    const messages = assistantSessionMessagesV1(detail);
-    expect(messages.map((message) => message.role)).toEqual(["user", "agent"]);
-    expect(messages[0]?.fields.map((field) => field.label)).toEqual(["发起方式", "冻结输入"]);
-    expect(messages[1]?.fields.map((field) => field.label)).toEqual(["任务状态", "最近更新"]);
-    expect(messages[0]?.fields[1]?.value).toContain("input-1");
+  it.each(["pending", "running", "waiting", "completed", "cancelled", "failed"])(
+    "任务状态 %s 只读展示，按真实动作提供取消",
+    (status) => {
+      const fetch = vi.spyOn(globalThis, "fetch");
+      const html = renderSession(
+        assistantSessionPropsV1({
+          detail: {
+            summary: { ...detail.summary, status },
+            budget,
+            actions: [{ branch: "agent-task.cancel-task", availability: "allowed" }],
+          },
+          failure: undefined,
+          origin: undefined,
+          onConfirmProposal: () => undefined,
+        }),
+      );
+      if (status === "pending") expect(html).toContain("排队");
+      expect(html.includes("取消任务")).toBe(["pending", "waiting", "running"].includes(status));
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("取消沿确认计划发送同一任务，保留状态版本和幂等键", async () => {
+    const plan = agentTaskCancelPlanV1(
+      {
+        kind: "project",
+        projectId: "project-1",
+        contextRevision: 1,
+        sessionRef: metadata.sessionRef,
+      },
+      agentTaskRef,
+      3,
+    );
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(
+        async () =>
+          new Response(JSON.stringify({ kind: "succeeded", result: { agentTaskRef } }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+      );
+    expect(plan.inputVersions).toContainEqual({
+      entityId: agentTaskRef.reference.entityId,
+      versionId: "3",
+    });
+    expect(plan.request.branch).toBe("agent-task.cancel-task");
+    expect(fetch).not.toHaveBeenCalled();
+    await agentTaskCancelSubmitV1(plan);
+    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toMatchObject({
+      idempotencyKey: plan.idempotencyKey,
+      payload: { agentTaskRef, reasonCode: "user-request" },
+    });
+  });
+
+  it("识别待答与普通缺项区分，修订只取原任务的精确凭据", async () => {
+    const ref = {
+      kind: "content-artifact" as const,
+      reference: { entityId: "source", versionId: "v1" },
+    };
+    const task = {
+      ...agentTaskRef,
+      taskType: "rule-fact-extraction",
+      triggerMode: "embedded",
+    } as const;
+    const domain = {
+      candidateArtifactRef: ref,
+      validationArtifactRef: ref,
+      candidateVersion: 1,
+      frozenInputRef: ref,
+    };
+    const current: AgentTaskDetailView = {
+      summary: { ...detail.summary, agentTaskRef: task },
+      budget,
+      domainReview: { ...domain, kind: "input-required", partialResultRef: ref },
+      actions: [{ branch: "agent-task.resume-task", availability: "allowed" }],
+    };
+    expect(
+      prepareFactResponse("project-1", current, undefined, "补充", false).envelope.payload,
+    ).toMatchObject({ ruleFactInput: { expectedTaskVersion: 3, partialResultRef: ref } });
+    expect(
+      prepareFactResponse(
+        "project-1",
+        { ...current, domainReview: { ...domain, kind: "revision-required", revisionRef: ref } },
+        undefined,
+        "",
+        false,
+      ).envelope.payload,
+    ).toMatchObject({ ruleFactReview: { expectedTaskVersion: 3, revisionRef: ref } });
+    const question: AgentTaskDetailView = {
+      ...current,
+      actions: [{ branch: "risk-identification.supplement", availability: "allowed" }],
+    };
+    const unit = {
+      businessSpatialScopeRef: { kind: "spatial-scope" as const, reference: ref.reference },
+      engineeringProcessRef: { kind: "engineering-process" as const, reference: ref.reference },
+    };
+    expect(() => prepareFactResponse("project-1", question, undefined, "答复", false)).toThrow();
+    for (const notClear of [true, false]) {
+      const prepared = prepareFactResponse("project-1", question, unit, "答复", notClear);
+      expect(prepared.branch).toBe("risk-identification.supplement");
+      expect(prepared.envelope).toMatchObject({
+        unit,
+        payload: {
+          agentTaskRef: task,
+          expectedTaskVersion: 3,
+          partialResultRef: ref,
+          ...(notClear ? { kind: "not-clear" } : { kind: "answer-question", answer: "答复" }),
+        },
+      });
+      if (notClear) expect(prepared.envelope.payload).not.toHaveProperty("answer");
+      const reply = (target: typeof task, unknown = notClear) =>
+        new Response(
+          JSON.stringify({
+            kind: "succeeded",
+            result: {
+              kind: unknown ? "declared-not-clear" : "question-answered",
+              agentTaskRef: target,
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          reply({ ...task, reference: { ...task.reference, versionId: "other" } }),
+        )
+        .mockResolvedValueOnce(reply(task, !notClear))
+        .mockResolvedValueOnce(reply(task));
+      await expect(submitFactResponse(prepared)).rejects.toThrow();
+      await expect(submitFactResponse(prepared)).rejects.toThrow();
+      await expect(submitFactResponse(prepared)).resolves.toMatchObject({
+        kind: "reference",
+        resultRef: { reference: task.reference },
+      });
+    }
   });
 
   it("折叠不掩盖失败与预算耗尽：失败原因与耗尽事实在折叠状态下仍可见", () => {

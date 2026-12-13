@@ -10,6 +10,12 @@
  * - 事实缺席时呈现诚实空态并说明原因，不用原型内容填充。
  */
 import type { ReactNode } from "react";
+import { AgentTaskRefV1Schema, AgentTaskCancelSuccessV1Schema } from "@riskflow/contracts/ports";
+import type {
+  CommandConfirmationPlanV1,
+  CommandConfirmationResultV1,
+} from "../shared/confirmation.js";
+import type { PreparedCommandV1 } from "../api/client";
 
 import { Card } from "../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
@@ -46,9 +52,9 @@ export const AGENT_TRIGGER_MODE_LABELS: Readonly<Record<string, string>> = {
 };
 
 export const AGENT_TASK_STATUS_LABELS: Readonly<Record<string, string>> = {
-  pending: "待执行",
+  pending: "排队中",
   running: "执行中",
-  waiting: "等待人工确认",
+  waiting: "等待回应",
   completed: "已完成",
   failed: "已失败",
   cancelled: "已取消",
@@ -479,6 +485,65 @@ export const agentTaskDetailPath = (taskRef: AgentTaskRefView): string =>
   `/agent/tasks/${encodeURIComponent(taskRef.reference.entityId)}?taskVersion=${encodeURIComponent(
     taskRef.reference.versionId,
   )}`;
+
+export function agentTaskCancelPlanV1(
+  scope: CommandConfirmationScopeV1 | undefined,
+  taskRef: AgentTaskRefView,
+  taskVersion: number,
+): CommandConfirmationPlanV1<PreparedCommandV1> {
+  if (scope?.kind !== "project") throw clientError("CONTRACT_INVALID");
+  const task = AgentTaskRefV1Schema.parse(taskRef);
+  const request = prepareCommand({
+    projectId: scope.projectId,
+    branch: "agent-task.cancel-task",
+    payload: { agentTaskRef: task, reasonCode: "user-request" },
+  });
+  return {
+    confirmationId: `confirm-${request.envelope.commandId}`,
+    operationId: request.branch,
+    scope,
+    targets: [asContractReference(task)],
+    inputVersions: [
+      task.reference,
+      { entityId: task.reference.entityId, versionId: String(taskVersion) },
+    ],
+    expectedFacts: ["agent-task-cancelled"],
+    externalEffects: [],
+    impact: "standard",
+    summary: {
+      action: "取消任务",
+      target: AGENT_TASK_TYPE_LABELS[task.taskType] ?? "任务",
+      impact: "停止后续处理，保留已经提交的结果和记录。",
+    },
+    commandId: request.envelope.commandId,
+    idempotencyKey: request.envelope.idempotencyKey,
+    request,
+  };
+}
+
+export async function agentTaskCancelSubmitV1(
+  plan: CommandConfirmationPlanV1<PreparedCommandV1>,
+): Promise<CommandConfirmationResultV1> {
+  const { agentTaskRef } = AgentTaskCancelSuccessV1Schema.parse(
+    unwrapQueryResult(await sendPreparedCommand(plan.request)),
+  );
+  return sameTaskResult(plan.request, agentTaskRef);
+}
+
+export function sameTaskResult(
+  request: PreparedCommandV1,
+  agentTaskRef: ReturnType<typeof AgentTaskRefV1Schema.parse>,
+) {
+  const expected = AgentTaskRefV1Schema.parse(request.envelope.payload.agentTaskRef);
+  if (
+    agentTaskRef.reference.entityId !== expected.reference.entityId ||
+    agentTaskRef.reference.versionId !== expected.reference.versionId ||
+    agentTaskRef.taskType !== expected.taskType ||
+    agentTaskRef.triggerMode !== expected.triggerMode
+  )
+    throw clientError("CONTRACT_INVALID");
+  return { kind: "reference" as const, resultRef: asContractReference(agentTaskRef) };
+}
 
 // ------------------------------------------------------------------ 启动上下文
 

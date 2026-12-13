@@ -11,7 +11,9 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import {
   AgentTaskRefV1Schema,
-  ResumeAgentTaskResultV1Schema,
+  AgentTaskResumeSuccessV1Schema,
+  IdentificationSupplementSuccessV1Schema,
+  type EvaluationUnitRefV1,
   ResumeWorkflowRunResultV1Schema,
   WorkflowRunRefV1Schema,
   type AgentTaskRefV1,
@@ -39,7 +41,7 @@ import {
   readRuleFactReview,
 } from "../api/operations";
 import { availabilityFromBusiness } from "../shared/actions";
-import { useEngineering } from "../api/engineering";
+import { useCurrentUnit, useEngineering } from "../api/engineering";
 import { readAgentTaskDetail } from "../api/agentAuditOperations";
 import { RuleFactsReview } from "../pages/RuleFactsReview";
 import type {
@@ -57,10 +59,92 @@ import {
   AgentEmpty,
   AgentField,
   AgentFields,
+  sameTaskResult,
 } from "./agentShared";
 
 const label = (labels: Readonly<Record<string, string>>, value: string): string =>
   labels[value] ?? value;
+
+export function prepareFactResponse(
+  projectId: string,
+  detail: AgentTaskDetailView,
+  unit: EvaluationUnitRefV1 | undefined,
+  text: string,
+  notClear: boolean,
+  revision?: ContentArtifactRefV1,
+) {
+  const wait = detail.domainReview;
+  const agentTaskRef = AgentTaskRefV1Schema.parse(detail.summary.agentTaskRef);
+  if (
+    !wait ||
+    !("kind" in wait) ||
+    detail.summary.status !== "waiting" ||
+    agentTaskRef.taskType !== "rule-fact-extraction"
+  )
+    throw clientError("CONTRACT_INVALID");
+  const expectedTaskVersion = detail.summary.taskVersion;
+  const identify =
+    wait.kind === "input-required" &&
+    detail.actions.some((a) => a.branch === "risk-identification.supplement");
+  const branch = identify ? "risk-identification.supplement" : "agent-task.resume-task";
+  if (!detail.actions.some((a) => a.branch === branch && a.availability === "allowed"))
+    throw clientError("AUTHORIZATION_DENIED");
+  if (wait.kind === "revision-required") {
+    const revisionRef = revision ?? wait.revisionRef;
+    if (!revisionRef) throw clientError("CONTRACT_INVALID");
+    return prepareCommand({
+      projectId,
+      branch,
+      payload: {
+        agentTaskRef,
+        resumeReason: "user-confirmed",
+        ruleFactReview: { expectedTaskVersion, revisionRef },
+      },
+    });
+  }
+  const { partialResultRef } = wait;
+  if ((!notClear && !text.trim()) || (notClear && !identify)) throw clientError("CONTRACT_INVALID");
+  if (!identify)
+    return prepareCommand({
+      projectId,
+      branch,
+      payload: {
+        agentTaskRef,
+        resumeReason: "user-confirmed",
+        ruleFactInput: { expectedTaskVersion, partialResultRef, text },
+      },
+    });
+  if (!unit) throw clientError("CONTRACT_INVALID");
+  return prepareCommand({
+    projectId,
+    branch,
+    unit,
+    payload: {
+      agentTaskRef,
+      expectedTaskVersion,
+      partialResultRef,
+      ...(notClear ? { kind: "not-clear" } : { kind: "answer-question", answer: text.trim() }),
+    },
+  });
+}
+
+export async function submitFactResponse(request: PreparedCommandV1) {
+  const result = unwrapQueryResult(await sendPreparedCommand(request));
+  if (request.branch === "risk-identification.supplement") {
+    const reply = IdentificationSupplementSuccessV1Schema.parse(result);
+    if (
+      reply.kind !==
+      (request.envelope.payload.kind === "not-clear" ? "declared-not-clear" : "question-answered")
+    )
+      throw clientError("CONTRACT_INVALID");
+    return sameTaskResult(request, reply.agentTaskRef);
+  }
+  const reply = AgentTaskResumeSuccessV1Schema.parse(result);
+  return sameTaskResult(
+    request,
+    "agentTaskRef" in reply ? reply.agentTaskRef : reply.agentTaskResultRef.agentTaskRef,
+  );
+}
 
 function RuleFactTaskActions({
   detail,
@@ -72,6 +156,8 @@ function RuleFactTaskActions({
   const scope = useProjectConfirmationScope();
   const { selector } = useEngineering();
   const [text, setText] = useState("");
+  const unit = useCurrentUnit();
+  const [notClear, setNotClear] = useState(false);
   // 确认期间固定业务输入，避免自动刷新在成功提示关闭前卸载操作。
   const [heldDetail, setHeldDetail] = useState<AgentTaskDetailView>();
   const [revisionRef, setRevisionRef] = useState<ContentArtifactRefV1>();
@@ -79,88 +165,98 @@ function RuleFactTaskActions({
   const current = heldDetail ?? detail;
   const wait = current.domainReview;
   const taskRef = AgentTaskRefV1Schema.parse(current.summary.agentTaskRef);
-  const taskKey = JSON.stringify(detail.summary.agentTaskRef.reference);
+  const taskKey = JSON.stringify([
+    detail.summary.agentTaskRef.reference,
+    detail.domainReview && "partialResultRef" in detail.domainReview
+      ? detail.domainReview.partialResultRef
+      : undefined,
+  ]);
   useEffect(() => {
     setHeldDetail(undefined);
+    setRevisionRef(undefined);
+    setNotClear(false);
     setText("");
   }, [taskKey, selector.projectId]);
-  const liveAvailability = detail.actions.find(
-    (item) => item.branch === "agent-task.resume-task",
-  )?.availability;
-  const rawAvailability =
-    liveAvailability === "denied" || liveAvailability === "hidden"
-      ? liveAvailability
-      : current.actions.find((item) => item.branch === "agent-task.resume-task")?.availability;
-  const availability =
-    rawAvailability === "allowed" ||
-    rawAvailability === "denied" ||
-    rawAvailability === "business-unavailable"
-      ? rawAvailability
-      : "hidden";
   if (!wait) return null;
   const partial = "kind" in wait && wait.kind === "input-required";
   const revision =
-    partial || !("kind" in wait)
-      ? undefined
-      : (revisionRef ?? (wait.kind === "revision-required" ? wait.revisionRef : undefined));
+    "kind" in wait && wait.kind === "revision-required"
+      ? (revisionRef ?? wait.revisionRef)
+      : undefined;
   const revise = detail.actions.find(
-    (item) => item.branch === "risk-identification.supplement",
+    (a) => a.branch === "risk-identification.supplement",
   )?.availability;
-  const action = partial ? "补充并继续" : "按修订继续";
+  const identify = partial && revise !== undefined;
+  const permission = identify
+    ? ({ kind: "business", actions: ["supplement-site-facts-and-corrections"] } as const)
+    : ({ kind: "business", actions: ["manage-assistant-task"] } as const);
+  const allowed =
+    (identify
+      ? revise
+      : detail.actions.find((a) => a.branch === "agent-task.resume-task")?.availability) ===
+    "allowed";
+  const action = !partial ? "按修订继续" : identify && notClear ? "提交暂不清楚" : "补充并继续";
   return (
     <AgentCard title="运行事实">
-      {partial ? (
-        <label>
-          补充说明
-          <textarea
-            aria-label="补充事实输入"
-            value={text}
-            maxLength={32000}
-            onChange={(event) => setText(event.target.value)}
-          />
-        </label>
+      {identify && !unit && <AgentEmpty>请先选择该任务的评估单元和工序。</AgentEmpty>}
+      {partial && allowed && (!identify || unit) && current.summary.status === "waiting" ? (
+        <>
+          {identify && (
+            <label>
+              <input
+                type="checkbox"
+                checked={notClear}
+                onChange={(event) => setNotClear(event.target.checked)}
+              />
+              暂不清楚
+            </label>
+          )}
+          {(!identify || !notClear) && (
+            <label>
+              补充说明
+              <textarea
+                aria-label="补充事实输入"
+                value={text}
+                maxLength={32000}
+                onChange={(event) => setText(event.target.value)}
+              />
+            </label>
+          )}
+        </>
       ) : null}
-      {(partial || revision) && current.summary.status === "waiting" ? (
+      {allowed &&
+      (!identify || unit) &&
+      (partial || revision) &&
+      current.summary.status === "waiting" ? (
         <ConfirmButton<PreparedCommandV1>
           label={action}
           scope={scope}
           availability={availabilityFromBusiness(
-            partial && !text.trim() ? "business-unavailable" : availability,
-            { kind: "business", actions: ["manage-assistant-task"] },
+            partial && !(identify && notClear) && !text.trim() ? "business-unavailable" : "allowed",
+            permission,
           )}
-          requiredPermission={{ kind: "business", actions: ["manage-assistant-task"] }}
+          requiredPermission={permission}
           intentRevision={JSON.stringify([
             taskRef,
             current.summary.taskVersion,
             wait,
             revision,
+            unit,
+            notClear,
+            detail.summary.taskVersion,
             text,
           ])}
           createPlan={() => {
             if (!scope || scope.kind !== "project" || (!partial && !revision))
               throw clientError("CONTRACT_INVALID");
-            const request = prepareCommand({
-              projectId: scope.projectId,
-              branch: "agent-task.resume-task",
-              payload: {
-                agentTaskRef: taskRef,
-                resumeReason: "user-confirmed",
-                ...(partial
-                  ? {
-                      ruleFactInput: {
-                        expectedTaskVersion: current.summary.taskVersion,
-                        partialResultRef: wait.partialResultRef,
-                        text,
-                      },
-                    }
-                  : {
-                      ruleFactReview: {
-                        expectedTaskVersion: current.summary.taskVersion,
-                        revisionRef: revision,
-                      },
-                    }),
-              },
-            });
+            const request = prepareFactResponse(
+              scope.projectId,
+              current,
+              unit,
+              text,
+              notClear,
+              revision,
+            );
             setHeldDetail(current);
             return {
               confirmationId: `confirm-${request.envelope.commandId}`,
@@ -180,13 +276,7 @@ function RuleFactTaskActions({
               request,
             };
           }}
-          submit={async (plan) => ({
-            kind: "command-result",
-            result: ResumeAgentTaskResultV1Schema.parse({
-              kind: "succeeded",
-              result: unwrapQueryResult(await sendPreparedCommand(plan.request)),
-            }),
-          })}
+          submit={(plan) => submitFactResponse(plan.request)}
           onSucceeded={() => {
             succeeded.current = true;
           }}
@@ -195,6 +285,8 @@ function RuleFactTaskActions({
             if (succeeded.current) {
               succeeded.current = false;
               setText("");
+              setNotClear(false);
+              setRevisionRef(undefined);
               refresh();
             }
           }}
@@ -202,7 +294,10 @@ function RuleFactTaskActions({
       ) : null}
       <RuleFactsReview
         key={current.summary.taskVersion}
-        {...(!partial && current.summary.status === "waiting" && revise === "allowed"
+        {...("kind" in wait &&
+        !partial &&
+        current.summary.status === "waiting" &&
+        revise === "allowed"
           ? {
               availability: revise,
               onRevised: (
@@ -740,9 +835,6 @@ export function AgentTaskContent({
               </Link>
             </div>
           )}
-          <p className="ag-note">
-            失败详情与模型输出留在受保护工件里；此处只呈现结构化失败说明与可核对引用。
-          </p>
         </section>
       </AgentCard>
       <ViewDisclosure title="处理步骤" required={actionPage.failure !== undefined} collapsible>

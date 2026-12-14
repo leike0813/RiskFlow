@@ -1047,7 +1047,7 @@ export interface PostgresEngineeringContextSourceRegistryOptions {
   readonly db: Kysely<PostgresDatabase>;
   readonly transactionUnit: TransactionUnitV1;
   readonly access: LocalIdentityAccessV1 &
-    Partial<Pick<PostgresLocalIdentityAccess, "workspaceVisibility">>;
+    Partial<Pick<PostgresLocalIdentityAccess, "workspaceVisibility" | "workspaceSpatialScopeRefs">>;
   readonly artifactStore?: ArtifactStoreV1;
   readonly artifactReferenceGuard?: ArtifactReferenceGuardV1;
   readonly artifacts?: {
@@ -1078,8 +1078,7 @@ export class PostgresEngineeringContextSourceRegistry
 {
   readonly #db: Kysely<ContextSourceDatabase>;
   readonly #transactionUnit: TransactionUnitV1;
-  readonly #access: LocalIdentityAccessV1 &
-    Partial<Pick<PostgresLocalIdentityAccess, "workspaceVisibility">>;
+  readonly #access: PostgresEngineeringContextSourceRegistryOptions["access"];
   readonly #artifactStore: ArtifactStoreV1;
   readonly #artifactGuard: ArtifactReferenceGuardV1;
   readonly #monitoringStore: PostgresMonitoringStoreV1 | undefined;
@@ -3406,10 +3405,14 @@ export class PostgresEngineeringContextSourceRegistry
         }),
       );
     }
-    const requestedSpatialScopeRefs = authorizedScopes(
+    let requestedSpatialScopeRefs = authorizedScopes(
       query.authorization.spatialScopeRefs,
       resolvedSpatialScopeRefs,
     );
+    if (!requestedSpatialScopeRefs && this.#access.workspaceSpatialScopeRefs) {
+      const covered = await this.#access.workspaceSpatialScopeRefs(query.authorization, branch);
+      requestedSpatialScopeRefs = authorizedScopes(covered, resolvedSpatialScopeRefs);
+    }
     if (!requestedSpatialScopeRefs)
       throw preserveDomainError(
         moduleError("AUTHORIZATION_DENIED", query.queryId, {
@@ -3425,8 +3428,10 @@ export class PostgresEngineeringContextSourceRegistry
       requestedSourceVersionRefs: [...requestedSourceVersionRefs],
       requestedAt: query.authorization.decidedAt,
     });
-    // 操作者身份只取自 C06 当前验证结果；查询声明主体必须与之一致。
-    if (decision.context.actorId !== query.actorId) {
+    if (
+      decision.context.actorId !== query.actorId ||
+      (requestedSourceVersionRefs.length > 0 && decision.redacted)
+    ) {
       throw preserveDomainError(
         moduleError("AUTHORIZATION_DENIED", query.queryId, {
           requiredActions: [...requiredActionsForBranchV1(branch)],

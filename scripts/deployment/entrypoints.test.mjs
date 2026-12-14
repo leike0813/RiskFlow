@@ -3928,36 +3928,40 @@ describe("部署基础输入装配", () => {
       expect(ingestion.json().result.items.map((item) => item.stage)).toEqual(
         expect.arrayContaining(["conversion", "segments"]),
       );
-      const segments = await host.app.inject({
-        method: "POST",
-        url: "/api/v1/projects/first-project/queries/engineering-data.source-segments",
-        headers,
-        payload: {
-          schemaVersion: "1",
-          queryId: "first-parsed-segments",
-          requestedAt: now,
-          requestedSpatialScopeRefs: [],
-          requestedSourceVersionRefs: [sourceRef],
-          payload: { sourceSegmentSetRef: parsed.json().result.sourceSegmentSetRef },
-        },
-      });
-      expect(segments.statusCode).toBe(200);
-      expect(segments.json().kind).toBe("succeeded");
-      const segmentBody = await host.app.inject({
-        method: "POST",
-        url: "/api/v1/projects/first-project/queries/projection.result-read",
-        headers,
-        payload: {
-          schemaVersion: "1",
-          queryId: "first-parsed-segment-body",
-          requestedAt: now,
-          requestedSpatialScopeRefs: [],
-          requestedSourceVersionRefs: [sourceRef],
-          payload: { queryResultRef: segments.json().result.queryResultRef },
-        },
-      });
-      expect(segmentBody.statusCode).toBe(200);
-      expect(segmentBody.json().kind).toBe("succeeded");
+      const checkSegments = async (id, version, sourceSegmentSetRef) => {
+        const segments = await host.app.inject({
+          method: "POST",
+          url: "/api/v1/projects/first-project/queries/engineering-data.source-segments",
+          headers,
+          payload: {
+            schemaVersion: "1",
+            queryId: `${id}-segments`,
+            requestedAt: now,
+            requestedSpatialScopeRefs: [],
+            requestedSourceVersionRefs: [version],
+            payload: { sourceSegmentSetRef },
+          },
+        });
+        expect(segments.statusCode, segments.body).toBe(200);
+        expect(segments.json().kind).toBe("succeeded");
+        const segmentBody = await host.app.inject({
+          method: "POST",
+          url: "/api/v1/projects/first-project/queries/projection.result-read",
+          headers,
+          payload: {
+            schemaVersion: "1",
+            queryId: `${id}-segment-body`,
+            requestedAt: now,
+            requestedSpatialScopeRefs: [],
+            requestedSourceVersionRefs: [],
+            payload: { queryResultRef: segments.json().result.queryResultRef },
+          },
+        });
+        expect(segmentBody.statusCode, segmentBody.body).toBe(200);
+        expect(segmentBody.json().kind).toBe("succeeded");
+        expect(segmentBody.json().result.items[0].segmentSet.sourceVersionRef).toEqual(version);
+      };
+      await checkSegments("first-parsed", sourceRef, parsed.json().result.sourceSegmentSetRef);
       const importCommand = async (id, payload, cookie = headers.cookie) => {
         const response = await host.app.inject({
           method: "POST",
@@ -4219,6 +4223,11 @@ describe("部署基础输入装配", () => {
       }
       const monitorSource = jobStates.rows.find((row) => row.payload.fileName.endsWith(".csv"))
         .payload.sourceVersionRef;
+      const monitorSegments = await postgres.adminPool.query(
+        "SELECT source_segment_set_ref FROM business.source_segment_sets WHERE project_id=$1 AND source_id=$2",
+        ["first-project", monitorSource.reference.entityId],
+      );
+      await checkSegments("child", monitorSource, monitorSegments.rows[0].source_segment_set_ref);
       const monitorTable = await documentQuery("monitor-table", {
         kind: "content",
         sourceVersionRef: monitorSource,

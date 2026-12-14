@@ -161,6 +161,24 @@ export function ScopeBindings({
         : null,
     [sourceChoice],
   );
+  const segmentOptions =
+    segments.state.kind === "ready"
+      ? segments.state.value?.segments.map((segment, index) => ({
+          id: segment.sourceSegmentId,
+          label: [
+            `第 ${index + 1} 段`,
+            segment.pageNumber && `第 ${segment.pageNumber} 页`,
+            segment.kind === "table"
+              ? "表格"
+              : segment.headingPath.length === 1 && segment.headingPath[0] === "document"
+                ? "正文"
+                : segment.headingPath.join(" / "),
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        }))
+      : null;
+  const chosenSegment = segmentOptions?.find((option) => option.id === segmentChoice);
   const processBindings = useWorkspaceDirectory(
     (id, signal, cursor) =>
       chosenProcess
@@ -531,7 +549,8 @@ export function ScopeBindings({
                 .filter((item) => item.sourceSegmentSetRef)
                 .map((item) => (
                   <option key={refKey(item.sourceVersionRef)} value={refKey(item.sourceVersionRef)}>
-                    {item.sourceName ?? item.sourceId} · {refKey(item.sourceVersionRef)}
+                    {item.sourceName ?? "未命名资料"} · 第{" "}
+                    {item.sourceVersionRef.reference.versionId} 版
                   </option>
                 ))}
             </select>
@@ -544,18 +563,35 @@ export function ScopeBindings({
                 setSegmentChoice(event.target.value);
                 setSourceBindingChoice("");
               }}
-              disabled={!chosenSource}
+              disabled={!segmentOptions?.length}
             >
-              <option value="">选择资料段</option>
-              {segments.state.kind === "ready"
-                ? segments.state.value?.segments.map((segment) => (
-                    <option key={segment.sourceSegmentId} value={segment.sourceSegmentId}>
-                      {segment.chapterId} · {segment.segmentId} · {segment.sourceSegmentId}
-                    </option>
-                  ))
-                : null}
+              <option value="">
+                {chosenSource && segments.state.kind === "loading"
+                  ? "正在读取资料段…"
+                  : chosenSource && !segmentOptions?.length
+                    ? "暂无可选资料段"
+                    : "选择资料段"}
+              </option>
+              {segmentOptions?.map((segment) => (
+                <option key={segment.id} value={segment.id}>
+                  {segment.label}
+                </option>
+              ))}
             </select>
           </label>
+          {chosenSource &&
+          (segments.state.kind === "forbidden" ||
+            segments.state.kind === "error" ||
+            segments.state.kind === "unavailable") ? (
+            <div role="status">
+              {segments.state.kind === "forbidden"
+                ? "无法访问资料段，请在「成员与授权」中检查资料访问授权。"
+                : "资料段读取失败。"}
+              <button type="button" className="psv-retry" onClick={segments.retry}>
+                重试
+              </button>
+            </div>
+          ) : null}
           <label className="pjwf-field">
             监测序列
             <select
@@ -798,7 +834,7 @@ export function ScopeBindings({
           {writable &&
           processPlanEntry &&
           chosenProcess &&
-          segmentChoice &&
+          chosenSegment &&
           confirmationScope &&
           sourceBindings.nextCursor === undefined &&
           (sourceBindings.state.kind === "ready" || sourceBindings.state.kind === "empty") ? (
@@ -813,18 +849,30 @@ export function ScopeBindings({
               scope={confirmationScope}
               intentRevision={`${sourceBindingChoice}|${sourceChoice}|${segmentChoice}|${processChoice}|${commonReason}`}
               createPlan={() => {
-                return bindingPlan(
-                  "bind-segment",
-                  {
-                    operation: existingSourceBinding ? "adjust" : "create",
-                    ...(existingSourceBinding
-                      ? { previous: existingSourceBinding.bindingRef }
-                      : {}),
-                    sourceVersionRef: chosenSource.sourceVersionRef,
-                    sourceSegmentId: segmentChoice,
+                return {
+                  ...bindingPlan(
+                    "bind-segment",
+                    {
+                      operation: existingSourceBinding ? "adjust" : "create",
+                      ...(existingSourceBinding
+                        ? { previous: existingSourceBinding.bindingRef }
+                        : {}),
+                      sourceVersionRef: chosenSource.sourceVersionRef,
+                      sourceSegmentId: chosenSegment.id,
+                    },
+                    exactUnit(chosenProcess.processRef),
+                  ),
+                  summary: {
+                    action: existingSourceBinding ? "调整资料段绑定" : "新建资料段绑定",
+                    target: [chosenSource.sourceName, chosenSegment.label]
+                      .filter(Boolean)
+                      .join(" · "),
+                    impact: [facts.context.spatial?.name, chosenProcess.name]
+                      .filter(Boolean)
+                      .join(" · "),
                   },
-                  exactUnit(chosenProcess.processRef),
-                );
+                  externalEffects: [commonReason],
+                };
               }}
               submit={submit}
               onSucceeded={() => sourceBindings.retry()}

@@ -1941,8 +1941,9 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
   async readSeriesDefinition(
     projectId: string,
     monitoringSeriesRef: MonitoringSeriesRefV1,
+    visibility?: WorkspaceVisibilityV1,
   ): Promise<MonitoringSeriesRevisionV1 | undefined> {
-    return this.#readSeriesRevision(projectId, monitoringSeriesRef);
+    return this.#readSeriesRevisionFromDb(this.#db, projectId, monitoringSeriesRef, visibility);
   }
 
   /** 服务端工作区读取序列的不可变策略版本。 */
@@ -3537,15 +3538,18 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
     db: Kysely<MonitoringDatabase>,
     projectId: string,
     seriesRef: MonitoringSeriesRefV1 | ContractReferenceV1,
+    visibility?: WorkspaceVisibilityV1,
   ): Promise<MonitoringSeriesRevisionV1 | undefined> {
     if (seriesRef.kind !== "monitoring-series") return undefined;
-    const row = await db
+    let query = db
       .selectFrom("business.monitoring_series_revisions")
       .selectAll()
       .where("project_id", "=", projectId)
       .where("series_id", "=", seriesRef.reference.entityId)
-      .where("version_id", "=", seriesRef.reference.versionId)
-      .executeTakeFirst();
+      .where("version_id", "=", seriesRef.reference.versionId);
+    if (visibility)
+      query = query.where(visibility(sql`'[]'::jsonb`, sql`jsonb_build_array(spatial_scope_ref)`));
+    const row = await query.executeTakeFirst();
     if (row === undefined) return undefined;
     return MonitoringSeriesRevisionV1Schema.parse({
       monitoringSeriesRef: row.monitoring_series_ref,

@@ -1,7 +1,7 @@
 import { TextDecoder } from "node:util";
 import { z } from "zod";
 
-import { sql, type Kysely, type SqlBool } from "kysely";
+import { sql, type Expression, type Kysely, type SqlBool } from "kysely";
 
 import type { EvaluationUnitRefV1 } from "@riskflow/contracts/common";
 import { monitoringSeriesUnitPredicate } from "../monitoring/monitoring-series-unit-predicate.js";
@@ -66,36 +66,6 @@ import type { PostgresLocalIdentityAccess } from "../../auth/postgres-local-iden
 import type { MonitoringSeriesObservationsReaderV1 } from "../monitoring/series-observations-reader.js";
 
 type TimestampColumn = Date | string;
-
-interface ProjectIdentityRow {
-  project_id: string;
-  current_revision_id: string;
-}
-
-interface ProjectRevisionRow {
-  revision_id: string;
-  project_id: string;
-  project_revision_ref: unknown;
-  lifecycle: string;
-  applicability_metadata: unknown;
-}
-
-interface SpatialRevisionRow {
-  revision_id: string;
-  scope_id: string;
-  project_id: string;
-  spatial_scope_ref: unknown;
-  parent_scope_ref: unknown;
-  name: string;
-  worksite_location: string;
-  status: string;
-}
-
-interface SpatialIdentityRow {
-  scope_id: string;
-  project_id: string;
-  current_revision_id: string;
-}
 
 interface SourceVersionRow {
   spatial_scope_refs: unknown;
@@ -194,10 +164,6 @@ interface MonitoringSnapshotRow {
 }
 
 type CatalogDatabase = PostgresDatabase & {
-  "business.engineering_projects": ProjectIdentityRow;
-  "business.engineering_project_revisions": ProjectRevisionRow;
-  "business.engineering_spatial_segments": SpatialIdentityRow;
-  "business.engineering_spatial_segment_revisions": SpatialRevisionRow;
   "business.source_versions": SourceVersionRow;
   "business.source_deliveries": SourceDeliveryRow;
   "business.source_items": SourceItemRow;
@@ -828,8 +794,8 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
     const valid = parsed.data;
     try {
       const decision = await this.#verifyDashboard(valid, "engineering-data.monitoring-catalog");
-      const covered = await this.#coveredScopeEntityIds(valid.projectId, decision);
-      const counts = await this.#visibleMonitoringSeries(valid.projectId, covered, valid.unit)
+      const filter = await this.#monitoringFilter(decision, valid.unit);
+      const counts = await this.#visibleMonitoringSeries(valid.projectId, filter)
         .select([
           sql<string>`count(*)`.as("series_count"),
           sql<string>`count(*) FILTER (WHERE EXISTS (
@@ -915,12 +881,22 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
         );
   }
 
-  #visibleMonitoringSeries(
-    projectId: string,
-    covered: ReadonlySet<string> | null,
-    unit?: EvaluationUnitRefV1 | undefined,
-  ) {
-    const query = this.#db
+  async #monitoringFilter(decision: AuthorizationDecisionV1, unit?: EvaluationUnitRefV1) {
+    const visible = await this.#access.workspaceVisibility(
+      decision.context,
+      CATALOG_BRANCH["monitoring-catalog"],
+    );
+    const scope = visible(sql`'[]'::jsonb`, sql`jsonb_build_array(r.spatial_scope_ref)`);
+    const binding = monitoringSeriesUnitPredicate({
+      projectId: decision.context.projectId,
+      monitoringSeriesRef: sql`r.monitoring_series_ref`,
+      unit,
+    });
+    return sql<SqlBool>`(${scope}) AND (${binding})`;
+  }
+
+  #visibleMonitoringSeries(projectId: string, filter: Expression<SqlBool>) {
+    return this.#db
       .selectFrom("business.monitoring_series as s")
       .innerJoin("business.monitoring_series_revisions as r", (join) =>
         join
@@ -929,50 +905,7 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
           .onRef("r.revision_id", "=", "s.current_revision_id"),
       )
       .where("s.project_id", "=", projectId)
-      .where(
-        monitoringSeriesUnitPredicate({
-          projectId,
-          monitoringSeriesRef: sql`r.monitoring_series_ref`,
-          unit,
-        }),
-      );
-    return covered === null
-      ? query
-      : query.where(
-          sql<SqlBool>`(
-          r.spatial_scope_ref -> 'reference' ->> 'entityId' IS NULL
-          OR r.spatial_scope_ref -> 'reference' ->> 'entityId' = ANY(${[...covered]})
-        )`,
-        );
-  }
-
-  /** 授权空间范围的后代闭包；空授权范围表示工程级不受限（与 C09 查询语义一致）。 */
-  async #coveredScopeEntityIds(
-    projectId: string,
-    decision: AuthorizationDecisionV1,
-  ): Promise<ReadonlySet<string> | null> {
-    const granted = decision.context.spatialScopeRefs.map((scope) => scope.reference.entityId);
-    if (granted.length === 0) return null;
-    const rows = await this.#db
-      .selectFrom("business.engineering_spatial_segment_revisions")
-      .select(["scope_id", "parent_scope_ref"])
-      .where("project_id", "=", projectId)
-      .execute();
-    const parentByScope = new Map<string, string>();
-    for (const row of rows) {
-      const parent = asVersionedRef(row.parent_scope_ref);
-      if (parent !== undefined) parentByScope.set(row.scope_id, parent.reference.entityId);
-    }
-    const covered = new Set<string>();
-    const queue = [...granted];
-    for (let current = queue.shift(); current !== undefined; current = queue.shift()) {
-      if (covered.has(current)) continue;
-      covered.add(current);
-      for (const [scopeId, parentId] of parentByScope) {
-        if (parentId === current && !covered.has(scopeId)) queue.push(scopeId);
-      }
-    }
-    return covered;
+      .where(filter);
   }
 
   async #readSourceCatalog(
@@ -1307,57 +1240,33 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
     query: Extract<EngineeringDataCatalogQueryV1, { kind: "monitoring-catalog" }>,
     decision: AuthorizationDecisionV1,
   ): Promise<EngineeringDataCatalogResultV1> {
-    const covered = await this.#coveredScopeEntityIds(query.projectId, decision);
+    const filter = await this.#monitoringFilter(decision, query.unit);
     if (query.payload.monitoringSeriesRef !== undefined) {
-      return this.#readMonitoringSeriesDetail(query, decision, covered);
+      return this.#readMonitoringSeriesDetail(query, filter);
     }
     const pageSize = query.payload.pageSize ?? 50;
     const cursor = decodeCursor(query.payload.cursor);
-    if (cursor === "invalid") {
-      return failed(readDenied(query.queryId, query.kind));
-    }
-    const seriesRows = await this.#visibleMonitoringSeries(query.projectId, covered, query.unit)
-      .selectAll("s")
+    if (cursor === "invalid") return failed(readDenied(query.queryId, query.kind));
+    const start = cursor ?? 0;
+    const visible = this.#visibleMonitoringSeries(query.projectId, filter);
+    const count = await visible.select(sql<string>`count(*)`.as("total")).executeTakeFirstOrThrow();
+    const totalCount = Number(count.total);
+    const rows = await visible
+      .selectAll("r")
+      .select([
+        sql<string>`(SELECT count(*) FROM business.monitoring_batches b
+          WHERE b.project_id = s.project_id AND b.series_id = s.series_id)`.as("batch_count"),
+        sql<unknown>`(SELECT snapshot.monitoring_snapshot_ref FROM business.monitoring_snapshots snapshot
+          WHERE snapshot.project_id = s.project_id AND snapshot.series_id = s.series_id
+          ORDER BY snapshot.recorded_at DESC, snapshot.snapshot_id LIMIT 1)`.as("latest_snapshot"),
+      ])
       .orderBy("s.series_id", "asc")
+      .offset(start)
+      .limit(pageSize)
       .execute();
-    const revisionRows = await this.#db
-      .selectFrom("business.monitoring_series_revisions")
-      .selectAll()
-      .where("project_id", "=", query.projectId)
-      .execute();
-    const revisionById = new Map(revisionRows.map((row) => [row.revision_id, row] as const));
-    const batchCounts = await this.#db
-      .selectFrom("business.monitoring_batches")
-      .select(["series_id"])
-      .where("project_id", "=", query.projectId)
-      .execute();
-    const countBySeries = new Map<string, number>();
-    for (const row of batchCounts) {
-      countBySeries.set(row.series_id, (countBySeries.get(row.series_id) ?? 0) + 1);
-    }
-    const snapshotRows = await this.#db
-      .selectFrom("business.monitoring_snapshots")
-      .select(["snapshot_id", "project_id", "series_id", "monitoring_snapshot_ref", "recorded_at"])
-      .where("project_id", "=", query.projectId)
-      .orderBy("recorded_at", "desc")
-      .execute();
-    const latestSnapshotBySeries = new Map<string, unknown>();
-    for (const row of snapshotRows) {
-      if (!latestSnapshotBySeries.has(row.series_id)) {
-        latestSnapshotBySeries.set(row.series_id, row.monitoring_snapshot_ref);
-      }
-    }
-    const items: MonitoringSeriesCatalogItemV1[] = [];
-    for (const series of seriesRows) {
-      if (series.current_revision_id === null) continue;
-      const revision = revisionById.get(series.current_revision_id);
-      if (revision === undefined) continue;
-      const scopeRef = asVersionedRef(revision.spatial_scope_ref);
-      if (scopeRef !== undefined && covered !== null && !covered.has(scopeRef.reference.entityId)) {
-        continue;
-      }
-      const latestSnapshotRef = asVersionedRef(latestSnapshotBySeries.get(series.series_id));
-      items.push({
+    const items = rows.map((revision): MonitoringSeriesCatalogItemV1 => {
+      const latest = asVersionedRef(revision.latest_snapshot);
+      return {
         monitoringSeriesRef:
           revision.monitoring_series_ref as MonitoringSeriesCatalogItemV1["monitoringSeriesRef"],
         monitoringIndicator:
@@ -1366,55 +1275,36 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
         canonicalUnit: revision.canonical_unit,
         spatialScopeRef:
           revision.spatial_scope_ref as MonitoringSeriesCatalogItemV1["spatialScopeRef"],
-        batchCount: countBySeries.get(series.series_id) ?? 0,
-        ...(latestSnapshotRef === undefined
+        batchCount: Number(revision.batch_count),
+        ...(latest === undefined
           ? {}
-          : {
-              latestSnapshotRef: {
-                kind: "monitoring-snapshot",
-                reference: latestSnapshotRef.reference,
-              },
-            }),
-      });
-    }
-    const start = cursor ?? 0;
-    const page = items.slice(start, start + pageSize);
-    const next = start + pageSize < items.length ? encodeCursor(start + pageSize) : undefined;
+          : { latestSnapshotRef: { kind: "monitoring-snapshot", reference: latest.reference } }),
+      };
+    });
     return succeeded({
       kind: "monitoring-series-list",
-      items: page,
-      totalCount: items.length,
-      ...(next === undefined ? {} : { nextCursor: next }),
+      items,
+      totalCount,
+      ...(start + pageSize < totalCount ? { nextCursor: encodeCursor(start + pageSize) } : {}),
     });
   }
 
   async #readMonitoringSeriesDetail(
     query: Extract<EngineeringDataCatalogQueryV1, { kind: "monitoring-catalog" }>,
-    decision: AuthorizationDecisionV1,
-    covered: ReadonlySet<string> | null,
+    filter: Expression<SqlBool>,
   ): Promise<EngineeringDataCatalogResultV1> {
     const seriesRef = query.payload.monitoringSeriesRef!;
     const offset = decodeCursor(query.payload.cursor);
     if (offset === "invalid") return failed(readDenied(query.queryId, query.kind));
     const pageSize = query.payload.pageSize ?? 50;
     const revision = await this.#db
-      .selectFrom("business.monitoring_series_revisions")
-      .selectAll()
-      .where("project_id", "=", query.projectId)
-      .where(sql<boolean>`monitoring_series_ref = ${JSON.stringify(seriesRef)}::jsonb`)
-      .where(
-        monitoringSeriesUnitPredicate({
-          projectId: query.projectId,
-          monitoringSeriesRef: sql`monitoring_series_ref`,
-          unit: query.unit,
-        }),
-      )
+      .selectFrom("business.monitoring_series_revisions as r")
+      .selectAll("r")
+      .where("r.project_id", "=", query.projectId)
+      .where(sql<boolean>`r.monitoring_series_ref = ${JSON.stringify(seriesRef)}::jsonb`)
+      .where(filter)
       .executeTakeFirst();
     if (revision === undefined) return failed(readDenied(query.queryId, query.kind));
-    const scopeRef = asVersionedRef(revision.spatial_scope_ref);
-    if (scopeRef !== undefined && covered !== null && !covered.has(scopeRef.reference.entityId)) {
-      return failed(readDenied(query.queryId, query.kind));
-    }
     const batchRows = await this.#db
       .selectFrom("business.monitoring_batches")
       .selectAll()

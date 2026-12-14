@@ -4392,6 +4392,35 @@ describe("部署基础输入装配", () => {
       });
       expect(samples.json().result.items[0].canonicalValue).toBeCloseTo(0.8);
       const monitorSeries = monitoringInput.groups[0].monitoringSeriesRef;
+      const readMonitoring = async (queryId, payload) => {
+        const response = await host.app.inject({
+          method: "POST",
+          url: "/api/v1/projects/first-project/queries/engineering-data.monitoring-catalog",
+          headers,
+          payload: {
+            schemaVersion: "1",
+            queryId,
+            requestedAt: now,
+            requestedSpatialScopeRefs: [],
+            requestedSourceVersionRefs: [],
+            payload,
+          },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        return response.json().result;
+      };
+      expect(await readMonitoring("monitor-catalog", { pageSize: 1 })).toMatchObject({
+        totalCount: 1,
+        items: [{ monitoringSeriesRef: monitorSeries, batchCount: 1, spatialScopeRef: childRef }],
+      });
+      expect(
+        await readMonitoring("monitor-detail", { monitoringSeriesRef: monitorSeries }),
+      ).toMatchObject({ batches: [{ sampleCount: 3 }] });
+      const observations = await readMonitoring("monitor-observations", {
+        kind: "series-observations",
+        monitoringSeriesRef: monitorSeries,
+      });
+      expect(observations.items).toHaveLength(3);
       const policyRef = { entityId: "http-monitor-policy", versionId: "1" };
       const policy = await monitorRequest("monitor-policy", {
         kind: "register-policy",

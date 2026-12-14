@@ -72,13 +72,6 @@ export const createSeriesObservationsReader = (
     const denied = (): never => {
       throw new Error("series observations authorization denied");
     };
-    const series = await options.monitoring.readSeriesDefinition(
-      request.projectId,
-      request.monitoringSeriesRef,
-    );
-    if (!series) {
-      throw new Error("series observations authorization denied");
-    }
     if (
       request.projectId !== request.authorization.projectId ||
       request.actorId !== request.authorization.actorId ||
@@ -86,11 +79,16 @@ export const createSeriesObservationsReader = (
     ) {
       denied();
     }
-    // 业务空间修订与 C06 授权只共享空间身份：按身份把已解析目标投影回调用方自己的引用。
-    const requestedSpatialScopeRefs = request.authorization.spatialScopeRefs.filter(
-      (scope) => scope.reference.entityId === series.spatialScopeRef.reference.entityId,
+    const visibility = await options.access.workspaceVisibility(
+      request.authorization,
+      SERIES_OBSERVATIONS_BRANCH,
     );
-    if (requestedSpatialScopeRefs.length === 0) denied();
+    const series = await options.monitoring.readSeriesDefinition(
+      request.projectId,
+      request.monitoringSeriesRef,
+      visibility,
+    );
+    if (!series) return denied();
     const requestedSourceVersionRefs: SourceVersionRefV1[] = (
       series.measurementTransform?.evidenceReferences ?? []
     ).map((evidence) => ({ kind: "source-version", reference: evidence.sourceVersion }));
@@ -99,7 +97,7 @@ export const createSeriesObservationsReader = (
       invocationId: request.queryId,
       projectId: request.projectId,
       branch: SERIES_OBSERVATIONS_BRANCH,
-      requestedSpatialScopeRefs,
+      requestedSpatialScopeRefs: [series.spatialScopeRef],
       requestedSourceVersionRefs,
       requestedAt: request.authorization.decidedAt,
     });
@@ -108,10 +106,7 @@ export const createSeriesObservationsReader = (
       projectId: request.projectId,
       monitoringSeriesRef: request.monitoringSeriesRef,
       ...(request.before === undefined ? {} : { before: request.before }),
-      visibility: await options.access.workspaceVisibility(
-        decision.context,
-        SERIES_OBSERVATIONS_BRANCH,
-      ),
+      visibility,
     });
     const page = rows.slice(0, OBSERVATIONS_PAGE_SIZE_V1);
     const nextBefore =

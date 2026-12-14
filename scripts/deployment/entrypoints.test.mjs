@@ -4045,7 +4045,7 @@ describe("部署基础输入装配", () => {
         draft.items.map((item) => item.parseStatus),
         JSON.stringify(draft.items),
       ).toEqual(["succeeded", "succeeded"]);
-      // 同一批整工程草稿，分别登记到子区段和根区段。
+      // 整工程草稿登记到子区段，监测样本继承原件和序列两层范围。
       const childId = "draft-child-scope";
       const childCreated = await host.app.inject({
         method: "POST",
@@ -4086,7 +4086,7 @@ describe("部署基础输入装配", () => {
       const childRef = childSpatial.json().result.revision.spatialScopeRef;
       const metadata = {
         projectRevisionRef: uploadRequest.payload.projectRevisionRef,
-        spatialScopeRef: uploadRequest.payload.spatialScopeRef,
+        spatialScopeRef: childRef,
         occurredAt: now,
         documentType: "合成导入",
       };
@@ -4097,11 +4097,7 @@ describe("部署基础输入装配", () => {
           expectedRevision: draft.revision,
           items: batchFiles.map((file) => ({
             itemId: file.itemId,
-            metadata: {
-              ...metadata,
-              name: file.fileName,
-              ...(file.itemId === "draft-md" ? { spatialScopeRef: childRef } : {}),
-            },
+            metadata: { ...metadata, name: file.fileName },
           })),
         })
       ).batch;

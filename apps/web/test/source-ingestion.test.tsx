@@ -329,6 +329,13 @@ describe("监测导入的整理结果接入", () => {
       sampledAt: "2026-11-07T00:00:00.000Z",
       unit: "mm",
     });
+    const incomplete = buildMonitoringPreparedImportRequest(
+      { workspaceId: "ingestion-1", revision: 4 },
+      { groups: [group], projectRevisionRef, spatialScopeRef },
+    );
+    expect(incomplete.kind).toBe("invalid");
+    expect(incomplete.errors.join(" ")).toContain(group.pointId);
+    expect(incomplete.errors.join(" ")).not.toMatch(/groups\.0|monitoringSeriesRef/);
     const built = buildMonitoringPreparedImportRequest(
       { workspaceId: "ingestion-1", revision: 4 },
       {
@@ -594,7 +601,8 @@ describe("监测标准交付入口", () => {
 
     const markup = renderToStaticMarkup(<MonitoringDeliveryReceiptView receipt={receipt} />);
     expect(markup).toContain("部分序列失败");
-    expect(markup).toContain("BUSINESS_BLOCKED");
+    expect(markup).not.toContain("BUSINESS_BLOCKED");
+    expect(markup).toContain("测点设置");
     expect(markup).toContain("batch-1@1");
     expect(markup).toContain("来源：手工录入");
     expect(markup).not.toContain("交付已登记</span>");

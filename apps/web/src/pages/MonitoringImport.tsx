@@ -42,6 +42,7 @@ import { MONITORING_INDICATOR_VALUES } from "@riskflow/contracts/vocabulary";
 import { C09_CLIENT_V1 } from "../api/http";
 import { C09HttpError } from "../api/client";
 import { C09RouteUnavailableError } from "../api/openapi";
+import { safeErrorFields } from "../shared/page-shells/PageFrame";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import { readEngineeringWorkspaceContext } from "../api/engineeringWorkspace";
 import { readSourceDocument } from "../api/documentWorkspace";
@@ -196,22 +197,36 @@ const textIsValid = (value: string): boolean => {
   return length > 0 && length <= 500;
 };
 
-/** 契约校验失败时给出真实约束；传输失败沿既有安全错误码呈现。 */
-const deliveryContractIssue = (error: unknown): string => {
-  if (error instanceof C09HttpError) return `交付预览未通过（${error.error.code}）。`;
-  if (typeof error === "object" && error !== null && "issues" in error) {
-    const issues = (error as { readonly issues?: readonly { readonly message?: string }[] }).issues;
-    const message = issues?.[0]?.message;
-    if (message !== undefined) return message;
-  }
-  return "交付预览无效，请检查输入后重试。";
+const monitoringFailure = (error: unknown, fallback: string): string => {
+  if (error instanceof C09HttpError) return safeErrorFields(error.error);
+  if (error instanceof C09RouteUnavailableError) return "监测服务暂不可用，请联系管理员。";
+  return fallback;
 };
 
-/** 交付提交失败按真实安全码呈现；入口缺失与撤权都不伪装成成功。 */
-const deliveryFailureMessage = (error: unknown): string => {
-  if (error instanceof C09HttpError) return `交付未登记（${error.error.code}）。`;
-  if (error instanceof C09RouteUnavailableError) return `交付入口未就绪（${error.code}）。`;
-  return "交付未登记，请稍后重试。";
+const sequenceFailure = (code?: string): string => {
+  switch (code) {
+    case "DUPLICATE_GROUP":
+      return "测点或序列重复，请核对设置。";
+    case "DUPLICATE_BASELINE":
+      return "基准重复，请核对整理方案。";
+    case "UNMAPPED_POINT":
+      return "请补充测点设置。";
+    case "EMPTY_GROUP":
+      return "没有可导入的观测。";
+    case "DUPLICATE_SAMPLE":
+      return "样本编号或采样时间重复。";
+    case "INVALID_SAMPLE":
+      return "请核对观测值、单位和时间。";
+    case "AUTHORIZATION_DENIED":
+      return "请联系项目管理员核对区段和资料权限。";
+    case "STALE_VERSION":
+    case "IDEMPOTENCY_CONFLICT":
+      return "请刷新并核对当前序列版本。";
+    case "BUSINESS_BLOCKED":
+      return "请核对监测来源和测点设置。";
+    default:
+      return "观测未登记，请重试。若仍失败，请联系管理员。";
+  }
 };
 
 /** 逐序列回执含失败时不能显示成整批成功。 */
@@ -379,7 +394,7 @@ export const buildMonitoringImportRequest = (
   if (!parsed.success)
     return {
       kind: "invalid",
-      errors: parsed.error.issues.map((issue) => issue.path.join(".") + ": " + issue.message),
+      errors: ["请核对表头、来源列和测点设置。"],
     };
   return { kind: "valid", request: parsed.data, errors: [] };
 };
@@ -484,11 +499,22 @@ export const buildMonitoringPreparedImportRequest = (
     groups: setups,
     excludedPointIds,
   });
-  if (!parsed.success)
+  if (!parsed.success) {
+    const points = new Set<string>();
+    for (const { path } of parsed.error.issues) {
+      const index = path[1];
+      if (path[0] === "groups" && typeof index === "number")
+        points.add(setups[index]?.pointId || String(index + 1));
+    }
     return {
       kind: "invalid",
-      errors: parsed.error.issues.map((issue) => issue.path.join(".") + ": " + issue.message),
+      errors: [
+        points.size
+          ? `还有 ${points.size} 个测点需要完善设置。请点击${[...points].slice(0, 3).join("、")}${points.size > 3 ? " 等测点" : ""}旁的“编辑设置”。`
+          : "请核对整理结果、区段和测点设置。",
+      ],
     };
+  }
   return { kind: "valid", request: parsed.data, errors: [] };
 };
 
@@ -673,7 +699,7 @@ export function MonitoringDeliveryReceiptView({
                   item.status === "succeeded" ? (
                     <Tag color="success">成功</Tag>
                   ) : (
-                    <Tag color="error">{item.errorCode ?? "失败"}</Tag>
+                    <Tag color="error">{sequenceFailure(item.errorCode)}</Tag>
                   ),
               },
               {
@@ -1059,7 +1085,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
       });
     } catch (error) {
       setDeliveryPreview(undefined);
-      setDeliveryPreviewError("交付预览无效：" + deliveryContractIssue(error));
+      setDeliveryPreviewError(monitoringFailure(error, "请核对观测值、单位和时间。"));
     }
   };
 
@@ -1094,8 +1120,8 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
       setDeliverySubmitError(undefined);
       return { kind: "command-result", result: { kind: "monitoring-delivery" } };
     } catch (error) {
-      // 安全错误码由确认对话框按原样呈现；这里只补入口缺失等对话框无法表达的原因。
-      if (!(error instanceof C09HttpError)) setDeliverySubmitError(deliveryFailureMessage(error));
+      if (!(error instanceof C09HttpError))
+        setDeliverySubmitError(monitoringFailure(error, "交付未登记，请稍后重试。"));
       throw error;
     }
   };
@@ -1110,13 +1136,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
       );
       setDeliveryReceipt(receipt);
     } catch (error) {
-      setDeliverySubmitError(
-        error instanceof C09HttpError
-          ? `回执读取失败（${error.error.code}）。`
-          : error instanceof C09RouteUnavailableError
-            ? `交付查询入口未就绪（${error.code}）。`
-            : "回执读取失败，请稍后重试。",
-      );
+      setDeliverySubmitError(monitoringFailure(error, "回执读取失败，请稍后重试。"));
     }
   };
 
@@ -1190,11 +1210,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
       if (sequence !== previewSequence.current) return;
       setPreparedPreview(undefined);
       setPreparedPreviewKey(undefined);
-      setPreparedPreviewError(
-        error instanceof C09HttpError
-          ? `测点设置核验未通过（${error.error.code}）。`
-          : "测点设置核验未通过，请稍后重试。",
-      );
+      setPreparedPreviewError(monitoringFailure(error, "测点设置核验未通过，请稍后重试。"));
     } finally {
       if (sequence === previewSequence.current) setPreparedPreviewBusy(false);
     }
@@ -1294,7 +1310,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
       }
     } catch (error) {
       if (error instanceof C09HttpError) {
-        setAnalysisError(`启动响应异常（${error.error.code}），请重新读取本次整理结果。`);
+        setAnalysisError(safeErrorFields(error.error));
       } else {
         setAnalysisError("智能整理任务未能启动，请稍后重试；工作区地址已保留。");
       }
@@ -1394,6 +1410,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
       title: "操作",
       key: "action",
       width: 150,
+      fixed: "right",
       render: (_value, group) => {
         const index = groups.indexOf(group);
         return (
@@ -1410,8 +1427,11 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
     },
   ];
 
+  const jobLabel = (job: MonitoringImportJobV1) =>
+    (job.items[0]?.pointId ?? "监测导入") +
+    (job.items.length > 1 ? ` 等 ${job.items.length} 个测点` : "");
   const jobColumns: TableColumnsType<MonitoringImportJobV1> = [
-    { title: "导入任务", dataIndex: "jobId", key: "jobId" },
+    { title: "导入任务", key: "jobId", render: (_value, job) => jobLabel(job) },
     {
       title: "进度",
       key: "progress",
@@ -1477,7 +1497,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
         ) : item.errorCode === undefined ? (
           "处理中"
         ) : (
-          <span>失败原因：{item.errorCode}</span>
+          <span>{sequenceFailure(item.errorCode)}</span>
         ),
     },
   ];
@@ -1865,9 +1885,6 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
             <MonitoringDeliveryReceiptView receipt={deliveryReceipt} />
             <div className="mjimp-toolbar">
               <Button onClick={() => void reloadDeliveryReceipt()}>重新读取回执</Button>
-              <span className="mjimp-note">
-                回执按交付标识重新读取；当前读资格不足时按真实错误码呈现。
-              </span>
             </div>
           </div>
         )}
@@ -2223,8 +2240,8 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
                     <ul className="mjimp-error-list">
                       {preparedPreview.issues.map((issue) => (
                         <li key={issue.row + ":" + issue.code + ":" + (issue.pointId ?? "")}>
-                          {issue.code}
-                          {issue.pointId === undefined ? "" : " · " + issue.pointId}
+                          {issue.pointId ?? (issue.row > 0 ? `第 ${issue.row} 行` : "测点设置")} ·{" "}
+                          {sequenceFailure(issue.code)}
                         </li>
                       ))}
                     </ul>
@@ -2308,7 +2325,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
                 job === null ? null : (
                   <>
                     <div className="mjimp-preview-summary">
-                      <strong>任务 {job.jobId}</strong>
+                      <strong>{jobLabel(job)}</strong>
                       <span>更新于 {job.updatedAt}</span>
                       {failedSelectedItems.length > 0 && (
                         <ConfirmButton

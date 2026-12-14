@@ -742,6 +742,7 @@ type MonitoringSampleArtifactEnvelope =
   | MonitoringSampleArtifactEnvelopeV4;
 
 interface SampleArtifactReadV1 {
+  readonly authorization: AuthorizationContextV2;
   readonly envelope: MonitoringSampleArtifactEnvelope;
   readonly samples: readonly NormalizedMonitoringSampleV1[];
   readonly fingerprint: string;
@@ -2451,7 +2452,7 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
         projectId: command.projectId,
         purposeCode: "engineering-data.register-monitoring-batch",
         requiredAction: "register-source-and-monitoring",
-        authorization: command.authorization,
+        authorization: artifact.authorization,
       }),
     );
     const sources =
@@ -3513,7 +3514,16 @@ export class PostgresMonitoringStoreV1 implements MonitoringSeriesReaderV1 {
         ),
       })),
     });
-    return { envelope: validEnvelope, samples, fingerprint };
+    // 样本可能继承整工程原件的范围。额外授权只用于事务内的文件引用检查。
+    const scopes = handle.manifest.access.spatialScopeRefs;
+    const authorization = scopes.every((scope) =>
+      command.authorization.spatialScopeRefs.some((ref) =>
+        sameVersion(ref.reference, scope.reference),
+      ),
+    )
+      ? command.authorization
+      : (await this.#verify(command, "register-source-and-monitoring", scopes, [])).context;
+    return { envelope: validEnvelope, samples, fingerprint, authorization };
   }
 
   async #readSeriesRevision(

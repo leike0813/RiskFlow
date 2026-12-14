@@ -266,7 +266,14 @@ const AppRoot = (): ReactNode => {
   useEffect(() => {
     const requireSession = () => {
       authGuard.cancel();
-      setSession({ kind: "anonymous" });
+      setSession((current) =>
+        current.kind === "anonymous"
+          ? current
+          : {
+              kind: "anonymous",
+              expired: current.kind === "authenticated" || current.kind === "restricted",
+            },
+      );
     };
     window.addEventListener(SESSION_REQUIRED_EVENT, requireSession);
     return () => window.removeEventListener(SESSION_REQUIRED_EVENT, requireSession);

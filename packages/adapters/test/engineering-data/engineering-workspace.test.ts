@@ -14,12 +14,13 @@ const managerPassword = "workspace-manager-password";
 
 describe("C11/C12 工程工作区窄读适配器", () => {
   let fixture: EngineeringContextSourcePostgresFixture;
+  let clock = now;
   let managerSessionToken = "";
   let workspace: ReturnType<typeof createPostgresEngineeringWorkspaceAdapter>;
   let basicWorkspace: ReturnType<typeof createPostgresEngineeringWorkspaceAdapter>;
 
   beforeAll(async () => {
-    fixture = await startEngineeringContextSourceFixture({ now: () => new Date(now) });
+    fixture = await startEngineeringContextSourceFixture({ now: () => new Date(clock) });
     const admin = await bootstrapInitialSystemAdministrator({
       connection: fixture.postgres.migrator,
       loginName: "workspace-admin",
@@ -475,5 +476,36 @@ describe("C11/C12 工程工作区窄读适配器", () => {
         cursor: firstPage.result.nextCursor,
       }),
     ).toMatchObject({ kind: "failed", error: { code: "AUTHORIZATION_DENIED" } });
+  });
+
+  it("登录过期的工程读写保留认证失败，供 HTTP 提示重新登录", async () => {
+    clock = "2030-01-01T01:00:00.000Z";
+    try {
+      const expired = { details: { code: "SESSION_EXPIRED" } };
+      await expect(
+        basicWorkspace.revise({
+          commandId: "workspace-expired",
+          idempotencyKey: "workspace-expired",
+          issuedAt: clock,
+          sessionToken: managerSessionToken,
+          projectId,
+          payload: {
+            kind: "project",
+            expectedVersion: "none",
+            name: "未登记工程",
+            lifecycle: "preparing",
+            applicabilityMetadata: {
+              constructionMethod: "method-1",
+              stratumCondition: "stratum-1",
+              engineeringStage: "stage-1",
+            },
+            effectivePeriod: { validFrom: now },
+          },
+        }),
+      ).rejects.toMatchObject(expired);
+      await expect(readContext({})).rejects.toMatchObject(expired);
+    } finally {
+      clock = now;
+    }
   });
 });

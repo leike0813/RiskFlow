@@ -273,12 +273,18 @@ const workspaceError = (
   });
 };
 
-/** 访问域失败按安全口径收敛：不泄露目标是否存在，也不折算成技术故障。 */
+/** 登录失效交给 HTTP 统一处理，只有已认证的拒权才需要隐匿目标。 */
 const fromAccessError = (error: unknown, causalRunId: string): ModuleErrorV1 => {
   if (error instanceof WorkspaceTargetDeniedError) {
     return workspaceError("AUTHORIZATION_DENIED", causalRunId);
   }
   if (error instanceof AccessServiceError) {
+    if (
+      error.details.code === "SESSION_EXPIRED" ||
+      error.details.code === "SESSION_REVOKED" ||
+      error.details.code === "AUTHENTICATION_REJECTED"
+    )
+      throw error;
     if (error.details.code === "ACCESS_TRANSIENT_FAILURE") {
       return workspaceError("TRANSIENT_FAILURE", causalRunId);
     }

@@ -5,7 +5,7 @@ import { sessionReturnTarget, useSession } from "../api/session";
 import "./LoginPage.css";
 
 export default function LoginPage() {
-  const { login } = useSession();
+  const { login, state } = useSession();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [loginName, setLoginName] = useState("");
@@ -49,6 +49,9 @@ export default function LoginPage() {
         <h1 className="login-title">登录</h1>
         <div className="login-brand">RiskFlow</div>
         <div className="login-subtitle">变径盾构站隧一体化建造风险智能识别与评估系统</div>
+        {state.kind === "anonymous" && state.expired && !error && (
+          <div role="status">登录已失效，请重新登录。返回原页面后，请核对内容再提交。</div>
+        )}
         <label className="login-field">
           <span>登录名</span>
           <input

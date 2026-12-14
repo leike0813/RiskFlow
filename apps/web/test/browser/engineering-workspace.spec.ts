@@ -32,6 +32,7 @@ const governanceGroupExpectedPaths = (groupId) =>
 let server;
 /** 当前工程、评估单元与本次工序；`pageMigration` 夹具给出真实单元引用。 */
 let unitQuery;
+let sessionOffsetMs = 0;
 
 const unitKey = ({ reference }) => reference.entityId + "@" + reference.versionId;
 
@@ -44,7 +45,10 @@ const publicMaterialsPath = pages.F8.path + "/materials";
 const adoptionPath = pages.F6.path + pages.F6.children[2].suffix;
 
 test.beforeAll(async () => {
-  server = await startBusinessBrowserServer({ pageMigration: true });
+  server = await startBusinessBrowserServer({
+    pageMigration: true,
+    accessNow: () => new Date(Date.now() + sessionOffsetMs),
+  });
   unitQuery = new URLSearchParams({
     project: server.projectId,
     scopeRef: unitKey(server.unit.businessSpatialScopeRef),
@@ -291,6 +295,39 @@ test("工程全局看板按当前范围分别取数并呈现知识与资料监�
   await expect(inputDetails.getByRole("heading", { name: "资料接入", exact: true })).toBeVisible();
   await expect(inputDetails.getByRole("heading", { name: "监测接入", exact: true })).toBeVisible();
   await expect(content.getByText("历史运行", { exact: true }).first()).toBeVisible();
+});
+
+test("工程上下文确认时登录过期，重新登录回到原工程且不重发", async ({ page }) => {
+  const path = withProject(pages.F6.path + pages.F6.children[0].suffix);
+  await login(page, server.operatorLogin, path);
+  const name = page.getByLabel("工程名称", { exact: true });
+  await expect(name).not.toHaveValue("");
+  const original = await name.inputValue();
+  await name.fill("过期时未提交的修订");
+  await page.getByRole("button", { name: "确认追加工程业务修订" }).click();
+  const confirm = dialog(page).getByRole("button", { name: "确认提交" });
+  await expect(confirm).toBeVisible();
+  let submissions = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/engineering-workspace/commands")) submissions++;
+  });
+  const response = page.waitForResponse("**/engineering-workspace/commands");
+  sessionOffsetMs = 60 * 60 * 1000;
+  try {
+    await confirm.click();
+    expect((await response).status()).toBe(401);
+  } finally {
+    sessionOffsetMs = 0;
+  }
+  await expect(loginGate(page)).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: /重新登录/ })).toBeVisible();
+  await loginGate(page).fill(server.operatorLogin);
+  await page.getByLabel("密码").fill(server.accountPassword);
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await expect(page).toHaveURL(server.origin + path);
+  await expect(name).toHaveValue(original);
+  await expect(dialog(page)).toHaveCount(0);
+  expect(submissions).toBe(1);
 });
 
 test("工程上下文可取消、按当前输入确认追加并保留真实版本", async ({ page }) => {

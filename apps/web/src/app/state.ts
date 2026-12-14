@@ -11,7 +11,7 @@ import type { SafeHttpErrorV1 } from "../api/errors.js";
 
 export type SessionStateV1 =
   | Readonly<{ kind: "checking" }>
-  | Readonly<{ kind: "anonymous" }>
+  | Readonly<{ kind: "anonymous"; expired?: boolean }>
   | Readonly<{ kind: "restricted"; metadata: SessionMetadataViewV1 }>
   | Readonly<{ kind: "authenticated"; metadata: SessionMetadataViewV1 }>
   | Readonly<{ kind: "failed"; error: SafeHttpErrorV1 }>;

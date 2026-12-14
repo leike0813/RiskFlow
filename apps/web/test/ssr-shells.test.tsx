@@ -342,6 +342,7 @@ describe("C10 Web shell SSR 结构", () => {
       />,
     );
     expect(secret).not.toContain("database password");
+    expect(secret).not.toContain("safe-id");
     // 页面级失败不保留任何旧区域。
     expect(secret).not.toContain("ready-body");
   });
@@ -488,6 +489,25 @@ describe("C10 Web shell SSR 结构", () => {
     expect(html).toContain('type="checkbox"');
     expect(html).toContain("fact-ref");
     expect(html).not.toContain("raw-model-output");
+  });
+
+  it("提交失败提供中文处理提示，不暴露请求和诊断字段", () => {
+    const error = makeSafeHttpError({
+      code: "NOT_FOUND",
+      requestId: "private-request-id",
+      references: [
+        { kind: "diagnostic-artifact", reference: { entityId: "private", versionId: "1" } },
+      ],
+    });
+    const html = renderToStaticMarkup(
+      <CommandConfirmationDialog
+        state={{ kind: "terminal-failure", error }}
+        requiredPermission={{ kind: "business", actions: ["read-project-business-facts"] }}
+        onCancel={() => undefined}
+      />,
+    );
+    expect(html).not.toMatch(/NOT_FOUND|private-request-id|diagnostic-artifact|不可重试/);
+    expect(html).toMatch(/请.*(确认|检查|联系)/);
   });
 
   it("停靠区只承载待办与助手内容，旧上下文证据槽不再出现", () => {

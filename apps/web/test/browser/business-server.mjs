@@ -595,6 +595,7 @@ export function unitParams(server) {
  * 环境不可用时抛错，调用方必须让验收失败而不是跳过。
  */
 export const startBusinessBrowserServer = async ({
+  accessNow = () => new Date(),
   riskLevelOnly = false,
   dashboardAcceptance = false,
   // 只在需要 >50 行分页证据的页面用例里播种，默认启动不承担 51×2 条登记成本。
@@ -690,6 +691,7 @@ export const startBusinessBrowserServer = async ({
     });
     const access = createPostgresLocalIdentityAccess({
       ...roleConfig("riskflow_app_login"),
+      now: accessNow,
       hmacKey: HMAC_KEY,
       keyVersion: KEY_VERSION,
       projectNameReader: (projectIds) => registry.readProjectNames(projectIds),

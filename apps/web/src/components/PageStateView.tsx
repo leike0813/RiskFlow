@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Card } from "./Card";
-import { TechnicalDetails } from "./TechnicalDetails";
+import { safeErrorFields } from "../shared/page-shells/PageFrame";
 import type { PageState } from "../api/engineering";
 import "./PageStateView.css";
 
@@ -53,13 +53,7 @@ export function PageStateView<T>({
         )}
         {state.kind === "error" && (
           <>
-            <span>内容加载失败，请重试。</span>
-            <TechnicalDetails
-              items={[
-                { label: "错误码", value: state.error.code },
-                { label: "请求号", value: state.error.requestId },
-              ]}
-            />
+            <span>{safeErrorFields(state.error)}</span>
             {onRetry !== undefined && (
               <button type="button" className="psv-retry" onClick={onRetry}>
                 重试

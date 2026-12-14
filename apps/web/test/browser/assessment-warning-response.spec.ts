@@ -913,12 +913,12 @@ test("响应丢失后重试逐字节复用首次冻结的完整信封，服务�
     })
     .toBeTruthy();
 
-  // 失败态如实呈现安全错误字段：网络层失败闭合为可重试的 TRANSIENT_FAILURE，不是原始响应。
+  // 用户看到处理办法，重试仍交给原冻结请求。
   const dialog = confirmationDialog(page);
-  const failure = dialog.locator("[data-confirmation-state='error']");
-  await expect(failure).toContainText("TRANSIENT_FAILURE");
-  await expect(failure).toContainText("可重试");
-  await expect(failure.locator("code")).toHaveText("TRANSIENT_FAILURE");
+  const failure = dialog.getByRole("alert");
+  await expect(failure).toContainText("重试");
+  await expect(failure).not.toContainText("TRANSIENT_FAILURE");
+  await expect(dialog.getByRole("button", { name: "重试" })).toBeEnabled();
   const failureColor = await failure.evaluate((element) => getComputedStyle(element).color);
   const expectedColor = await page.evaluate(() => {
     const probe = document.createElement("span");
@@ -2277,9 +2277,7 @@ test("启动向导响应丢失后按原身份原载荷重试，取得同一运�
   await dialog.getByRole("button", { name: "确认提交" }).click();
   // 首次应答被掐断：对话框留在原处等重试，且只给「重试」——重试复用同一冻结计划。
   await expect(dialog).toBeVisible();
-  await expect(dialog.locator("[data-confirmation-state='error']")).toContainText(
-    "TRANSIENT_FAILURE",
-  );
+  await expect(dialog.getByRole("alert")).toBeVisible();
   await expect(dialog.getByRole("button", { name: "确认提交" })).toHaveCount(0);
   await dialog.getByRole("button", { name: "重试" }).click();
   await expect.poll(() => envelopes.length, { timeout: 60_000 }).toBe(2);

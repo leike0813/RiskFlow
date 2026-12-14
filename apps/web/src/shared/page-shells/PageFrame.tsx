@@ -49,16 +49,33 @@ export type PageFramePropsV1<T> = Readonly<{
   className?: string;
 }>;
 
-export const safeErrorFields = (error: SafeHttpErrorV1): ReactNode => (
-  <span className="safe-error-fields">
-    <code>{error.code}</code>
-    <span>{error.retryable ? "可重试" : "不可重试"}</span>
-    <span>{error.requestId}</span>
-    {error.references.length > 0 ? (
-      <span>{error.references.map((reference) => reference.kind).join(", ")}</span>
-    ) : null}
-  </span>
-);
+export const safeErrorFields = (error: SafeHttpErrorV1): string => {
+  switch (error.code) {
+    case "AUTHENTICATION_REQUIRED":
+      return "登录已失效，请重新登录。";
+    case "PASSWORD_CHANGE_REQUIRED":
+      return "请先修改密码，再继续操作。";
+    case "NOT_FOUND":
+      return "无法访问该内容，请确认访问范围或联系管理员。";
+    case "STALE_VERSION":
+    case "IDEMPOTENCY_CONFLICT":
+      return "当前操作已失效，请刷新页面，核对最新内容后再操作。";
+    case "CONTRACT_INVALID":
+      return "提交内容有误，请检查填写的内容。";
+    case "REQUEST_TOO_LARGE":
+      return "提交内容过大，请减小文件或分批提交。";
+    case "UNSUPPORTED_MEDIA_TYPE":
+      return "格式不受支持，请检查文件类型。";
+    case "BUSINESS_BLOCKED":
+      return "当前条件不允许此操作，请核对业务状态或联系项目管理员。";
+    case "UNSUPPORTED_CONTRACT":
+      return "此功能暂不可用，请联系系统管理员。";
+    default:
+      return error.retryable
+        ? "服务暂时无法响应，请稍后重试。"
+        : "无法确认操作结果，请刷新页面核对。如仍有问题，请联系管理员。";
+  }
+};
 
 const reasonCodes = (reasons: readonly SafeReasonV1[]): ReactNode => (
   <ul>

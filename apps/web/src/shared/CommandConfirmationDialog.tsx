@@ -2,7 +2,6 @@ import { useEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject }
 
 import type { ContractReferenceV1 } from "@riskflow/contracts/ports";
 
-import type { SafeHttpErrorV1 } from "../api/errors.js";
 import { shouldCloseOnEscape, focusElement } from "./focus.js";
 import { type WebActionAvailabilityV1, type WebActionPermissionV1 } from "./actions.js";
 import type { CommandConfirmationPlanV1, ConfirmationStateV1 } from "./confirmation.js";
@@ -27,10 +26,6 @@ const referenceLabel = (reference: ContractReferenceV1): string => {
     return `${reference.kind}:${reference.reference.entityId}@${reference.reference.versionId}`;
   return `${reference.kind}:${reference.eventId}`;
 };
-
-const SafeError = ({ error }: { error: SafeHttpErrorV1 }): ReactNode => (
-  <p data-confirmation-state="error">{safeErrorFields(error)}</p>
-);
 
 export const CommandConfirmationDialog = <TRequest,>({
   state,
@@ -63,6 +58,7 @@ export const CommandConfirmationDialog = <TRequest,>({
       ? state.plan
       : undefined;
   const submitting = state.kind === "submitting";
+  const failed = state.kind === "terminal-failure" || state.kind === "retryable-failure";
   const canConfirm =
     plan !== undefined &&
     !submitting &&
@@ -106,8 +102,14 @@ export const CommandConfirmationDialog = <TRequest,>({
         else onCancel();
       }}
     >
-      <h2 id="confirmation-title">{plan?.summary?.action ?? "确认操作"}</h2>
-      {plan === undefined ? null : (
+      <h2 id="confirmation-title">
+        {failed ? "提交未完成" : (plan?.summary?.action ?? "确认操作")}
+      </h2>
+      {failed ? (
+        <p role="alert" data-confirmation-state="error">
+          {safeErrorFields(state.error)}
+        </p>
+      ) : plan === undefined ? null : (
         <div className="confirmation-summary">
           {plan.summary === undefined ? null : (
             <p>
@@ -192,8 +194,6 @@ export const CommandConfirmationDialog = <TRequest,>({
           ) : null}
         </div>
       )}
-      {state.kind === "retryable-failure" ? <SafeError error={state.error} /> : null}
-      {state.kind === "terminal-failure" ? <SafeError error={state.error} /> : null}
       <div className="dialog-actions">
         <button
           ref={cancelRef}
@@ -202,7 +202,7 @@ export const CommandConfirmationDialog = <TRequest,>({
           onClick={onCancel}
           disabled={submitting}
         >
-          取消
+          {failed ? "关闭" : "取消"}
         </button>
         {state.kind === "retryable-failure" && plan !== undefined ? (
           <button

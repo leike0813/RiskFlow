@@ -233,19 +233,15 @@ describe("C10 Web shell SSR 结构", () => {
 
   it("separates missing context, forbidden capability and unavailable route states", () => {
     const noProject = renderToStaticMarkup(
-      <App
-        pathname="/overview"
-        session={{ kind: "authenticated", metadata }}
-        actions={availableActions}
-      />,
+      <App pathname="/overview" session={{ kind: "authenticated", metadata }} />,
     );
     expect(noProject).toContain('data-page-state="empty"');
+    expect(noProject).toContain('aria-label="开始使用"');
     expect(noProject).not.toContain('href="/ops/access"');
     const administratorStart = renderToStaticMarkup(
       <App
         pathname="/overview"
         session={{ kind: "authenticated", metadata }}
-        actions={availableActions}
         systemAdministrator
       />,
     );

@@ -77,13 +77,39 @@ function SourceCard<T>({
         </>
       ) : (
         <div className="ov-source-failed" data-source-state="failed" role="alert">
-          <p>该来源当前不可用（{summary.error.code}）。</p>
-          <button type="button" className="ar-chip" onClick={retry}>
-            重试
-          </button>
+          <SourceFailure error={summary.error} retry={retry} />
         </div>
       )}
     </Card>
+  );
+}
+
+const sourceFailureText = (error: ModuleErrorV1) =>
+  error.code === "BUSINESS_BLOCKED" && error.blockerKind === "dashboard-source-not-injected"
+    ? "服务尚未启用"
+    : error.code === "AUTHORIZATION_DENIED"
+      ? "无权查看"
+      : "暂时无法加载";
+
+function SourceFailure({
+  error,
+  retry,
+  label,
+}: {
+  error: ModuleErrorV1;
+  retry: () => void;
+  label?: string;
+}) {
+  return (
+    <p>
+      {label}
+      {sourceFailureText(error)}
+      {error.retryable && (
+        <button type="button" className="ar-chip" onClick={retry}>
+          重试
+        </button>
+      )}
+    </p>
   );
 }
 
@@ -231,7 +257,7 @@ export function CurrentScopeSection({
       <li>
         <span>工程</span>
         <span className="mono" data-fact="当前工程">
-          {engineering?.projectName ?? context.projectId ?? "未选择工程"}
+          {engineering?.projectName ?? (context.projectId ? "工程名称未登记" : "未选择工程")}
         </span>
       </li>
       {context.spatialScopeRef === null ? null : (
@@ -260,7 +286,7 @@ export function CurrentScopeSection({
                 ? `${dashboardScopeText(source.scope)} · ${source.asOf
                     .slice(0, 19)
                     .replace("T", " ")}`
-                : `不可用（${source.error.code}）`}
+                : sourceFailureText(source.error)}
             </span>
           </li>
         );
@@ -319,10 +345,11 @@ export function RecentConclusionsSection({
     <div className="ov-conclusions">
       {timeline.sources.assessments.kind === "failed" ? (
         <div className="ov-source-failed" data-conclusion-state="failed" role="alert">
-          <p>评估结论当前不可用（{timeline.sources.assessments.error.code}）。</p>
-          <button type="button" className="ar-chip" onClick={onRetry}>
-            重试
-          </button>
+          <SourceFailure
+            label="评估结论"
+            error={timeline.sources.assessments.error}
+            retry={onRetry}
+          />
         </div>
       ) : assessment === undefined ? (
         <p className="ov-note" data-conclusion-state="empty">
@@ -361,10 +388,7 @@ export function RecentConclusionsSection({
       )}
       {timeline.sources.warnings.kind === "failed" ? (
         <div className="ov-source-failed" data-conclusion-state="failed" role="alert">
-          <p>预警结论当前不可用（{timeline.sources.warnings.error.code}）。</p>
-          <button type="button" className="ar-chip" onClick={onRetry}>
-            重试
-          </button>
+          <SourceFailure label="预警结论" error={timeline.sources.warnings.error} retry={onRetry} />
         </div>
       ) : warning === undefined ? (
         <p className="ov-note" data-conclusion-state="empty">
@@ -650,7 +674,7 @@ export default function RiskOverviewPage() {
                   <li key={source}>
                     <span>{TIMELINE_SOURCE_LABEL[source]}</span>
                     <span data-timeline-source-state={status.kind}>
-                      {status.kind === "ready" ? "已就绪" : `不可用（${status.error.code}）`}
+                      {status.kind === "ready" ? "已就绪" : sourceFailureText(status.error)}
                     </span>
                   </li>
                 );
@@ -658,10 +682,14 @@ export default function RiskOverviewPage() {
             </ul>
             {timeline.retryCursor !== undefined ? (
               <p className="ov-note">
-                本页来源不完整，重试将从本页起点重新读取。
-                <button type="button" className="ar-chip" onClick={retryPage}>
-                  重试本页
-                </button>
+                本页仅显示已加载的变化。
+                {Object.values(timeline.sources).some(
+                  (s) => s.kind === "failed" && s.error.retryable,
+                ) && (
+                  <button type="button" className="ar-chip" onClick={retryPage}>
+                    重试本页
+                  </button>
+                )}
               </p>
             ) : (
               (() => {
@@ -985,27 +1013,17 @@ export default function RiskOverviewPage() {
               </div>
               {mode === "simple" ? (
                 <div aria-label="来源状态">
-                  {Object.entries(value.summaries)
-                    .filter(([, source]) => source.kind === "failed")
-                    .map(([name, source]) => (
-                      <p role="alert" key={name}>
-                        {(
-                          {
-                            riskRecords: "风险记录",
-                            assessments: "评估",
-                            reviews: "复核",
-                            warnings: "预警",
-                            documents: "资料",
-                            monitoring: "监测",
-                          } as Record<string, string>
-                        )[name] ?? "部分数据"}
-                        暂时不可用
-                        {source.kind === "failed" ? `（${source.error.code}）` : ""}
-                        <button type="button" onClick={dashboard.retry}>
-                          重试
-                        </button>
-                      </p>
-                    ))}
+                  {DASHBOARD_SOURCE_KEYS_V1.map((key) => {
+                    const source = value.summaries[key];
+                    return source.kind === "failed" && source.error.retryable ? (
+                      <SourceFailure
+                        key={key}
+                        label={DASHBOARD_SOURCE_LABELS_V1[key]}
+                        error={source.error}
+                        retry={dashboard.retry}
+                      />
+                    ) : null;
+                  })}
                 </div>
               ) : null}
               <PageRegions regions={regionsFor(value)} value={null} />

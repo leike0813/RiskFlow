@@ -6345,6 +6345,7 @@ export const startBusinessBrowserServer = async ({
     // CH-9：搜索与待办的来源与仪表盘同一批真实适配器；
     // 搜索按对象类型读，待办按来源读，两者的读权各自按所属分支判定。
     let todoReviewFailure = false;
+    let basicTodos = false;
     const searchTodoSources = {
       searchSources: {
         riskRecords: identificationRead,
@@ -6360,10 +6361,15 @@ export const startBusinessBrowserServer = async ({
             return reviewAuditRead.readTodo(request);
           },
         },
-        warnings: warningLifecycle,
-        commands: cleaning.agentTaskAdapter,
-        // 建议待办由处置域读面组合：C27 候选页经 C26 接缝折算为待办来源结果。
-        recommendations: warningLifecycle,
+        get warnings() {
+          return basicTodos ? undefined : warningLifecycle;
+        },
+        get commands() {
+          return basicTodos ? undefined : cleaning.agentTaskAdapter;
+        },
+        get recommendations() {
+          return basicTodos ? undefined : warningLifecycle;
+        },
       },
       reviewAssociations: { runs: identificationRead, tasks: cleaning.agentTaskAdapter },
       authorizeBusinessAction: (input) => access.authorizeBusinessAction(input),
@@ -7892,6 +7898,9 @@ export const startBusinessBrowserServer = async ({
        */
       setTodoReviewFailure(failed) {
         todoReviewFailure = failed;
+      },
+      setBasicTodos(enabled) {
+        basicTodos = enabled;
       },
       setDashboardSourceFailure(source, denied = false) {
         dashboardSourceFailure.source = source;

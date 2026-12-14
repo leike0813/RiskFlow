@@ -268,6 +268,35 @@ const seedOffPageScopes = async (page, count) => {
   return ids;
 };
 
+test("基础模式待办合并未接入提示，临时故障只重试该项", async ({ page }) => {
+  server.setBasicTodos(true);
+  server.setTodoReviewFailure(true);
+  try {
+    await login(
+      page,
+      server.operatorLogin,
+      withProject(pages.F6.path + pages.F6.children[0].suffix),
+    );
+    const panel = page.locator("aside [data-todo-panel]");
+    const review = panel.locator('[data-todo-source="reviews"]');
+    const note = panel.getByRole("status").filter({ hasText: "系统管理员" });
+    await expect(note).toBeVisible();
+    for (const label of ["未确认预警", "待确认命令", "待决定建议"])
+      await expect(note).toContainText(label);
+    await expect(panel).not.toContainText(/UNSUPPORTED_CONTRACT|TRANSIENT_FAILURE/);
+    const retry = panel.getByRole("button", { name: "重试" });
+    await expect(retry).toHaveCount(1);
+    server.setTodoReviewFailure(false);
+    await retry.click();
+    await expect(review).toHaveAttribute("data-todo-state", "ready");
+    await expect(retry).toHaveCount(0);
+    await expect(note).toBeVisible();
+  } finally {
+    server.setBasicTodos(false);
+    server.setTodoReviewFailure(false);
+  }
+});
+
 test("工程全局看板按当前范围分别取数并呈现知识与资料监测入口", async ({ page }) => {
   await login(page, server.operatorLogin, withUnit(pages.S1.path));
   const content = page.locator("main .page");

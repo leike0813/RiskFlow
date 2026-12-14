@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 
 import type { SafeHttpErrorV1 } from "../../api/errors.js";
+import { safeErrorFields } from "../../shared/page-shells/PageFrame.js";
 import { dockTabIndexForKey } from "../../shared/focus.js";
 
 export type DockPanelV1 = "closed" | "todo" | "agent";
@@ -168,10 +169,12 @@ export const RightDock = ({
           </h2>
           {actionFailure === undefined ? null : (
             <p data-dock-state="action-failed">
-              入口动作读取失败（{actionFailure.error.code}）
-              <button type="button" onClick={actionFailure.retry}>
-                重试
-              </button>
+              {safeErrorFields(actionFailure.error)}
+              {actionFailure.error.retryable && (
+                <button type="button" onClick={actionFailure.retry}>
+                  重试
+                </button>
+              )}
             </p>
           )}
           <div className="dock-toolbar">

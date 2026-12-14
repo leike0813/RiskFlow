@@ -267,13 +267,34 @@ const routeContentFor = (input: {
   const { route } = input.resolution;
   if (pageForRoute(route.routeId) === pages.F8 && input.systemAdministrator !== true)
     return <UnavailableRoute title={route.title} code="permission-required" />;
+  if (route.contextRequirement !== "none" && input.context.projectId === null)
+    return (
+      <>
+        <PageFrame
+          title={route.title}
+          regions={gateRegion}
+          state={{ kind: "empty" }}
+          emptyMessage="尚未选择工程"
+        />
+        <section className="app-start-guide" aria-label="开始使用">
+          {input.systemAdministrator === true ? (
+            <>
+              <p>先创建工程负责人账号并开通工程，再由工程负责人登记工程信息和空间区段。</p>
+              <a href="/ops/access">创建账号与开通工程</a>
+            </>
+          ) : (
+            <p>请在顶部“当前范围”中选择工程。若没有可选工程，请联系系统管理员将你加入工程。</p>
+          )}
+        </section>
+      </>
+    );
   if (route.requiredViewActions !== null) {
     if (input.actions === undefined)
       return (
         <PageFrame
           title={route.title}
           regions={gateRegion}
-          state={{ kind: "unavailable", reasons: [{ code: "permission-checking" }] }}
+          state={{ kind: "loading", previous: null }}
         />
       );
     const granted = input.actions;
@@ -286,24 +307,6 @@ const routeContentFor = (input: {
         />
       );
   }
-  if (route.contextRequirement !== "none" && input.context.projectId === null)
-    return (
-      <>
-        <PageFrame title={route.title} regions={gateRegion} state={{ kind: "empty" }} />
-        <section className="app-start-guide" aria-label="开始使用">
-          {input.systemAdministrator === true ? (
-            <>
-              <p>先创建工程负责人账号并开通工程，再由工程负责人登记工程信息和空间区段。</p>
-              <a href="/ops/access">创建账号与开通工程</a>
-            </>
-          ) : (
-            <p>
-              请展开顶部“工程上下文”选择已加入的工程，再从工程页面登记或查看工程信息。没有可选工程时，请联系管理员开通并加入工程。
-            </p>
-          )}
-        </section>
-      </>
-    );
   if (
     route.contextRequirement === "process" &&
     (!input.context.spatialScopeRef || !input.context.engineeringProcessRef)

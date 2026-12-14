@@ -1,4 +1,3 @@
-import { reviewAuditPath } from "../../api/searchDock.js";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
@@ -11,7 +10,7 @@ import type {
 import { projectPathWithSelector } from "../../api/context.js";
 import { useEngineeringOptional } from "../../api/engineering.js";
 import { C09HttpError } from "../../api/http.js";
-import { readReviewTodo, type ReviewTodoRequestV1 } from "../../api/searchDock.js";
+import { readReviewTodo, reviewAuditPath, type ReviewTodoRequestV1 } from "../../api/searchDock.js";
 import { TechnicalDetails } from "../../components/TechnicalDetails";
 
 import {
@@ -129,32 +128,11 @@ const todoRiskMainline = (
 };
 
 type TodoSourceStateV1 =
-  | Readonly<{ kind: "idle" }>
+  | ReviewTodoSourceStatusV1
   | Readonly<{ kind: "loading" }>
-  | Readonly<{ kind: "ready"; status: ReviewTodoSourceStatusV1 }>
-  | Readonly<{ kind: "forbidden" }>
-  | Readonly<{ kind: "unavailable"; code: string }>
-  | Readonly<{ kind: "error"; code: string }>;
+  | Readonly<{ kind: "error"; retryable: boolean }>;
 
-/** 无权与不存在收口为 forbidden；技术故障保留安全码并区分模块失败与传输失败。 */
-const stateOfError = (error: unknown): TodoSourceStateV1 => {
-  if (error instanceof C09HttpError) {
-    const code = error.error.code;
-    if (code === "NOT_FOUND" || code === "AUTHENTICATION_REQUIRED") return { kind: "forbidden" };
-    return { kind: "error", code };
-  }
-  return { kind: "error", code: "TERMINAL_FAILURE" };
-};
-
-const TodoSourceBlock = ({
-  source,
-  projectId,
-  projectPath,
-}: {
-  readonly source: ReviewTodoSourceV1;
-  readonly projectId: string | null;
-  readonly projectPath: (path: string) => string;
-}): ReactNode => {
+const useTodoSource = (projectId: string, source: ReviewTodoSourceV1) => {
   const [paging, setPaging] = useState<{ cursor?: string; retryCursor?: string }>({});
   // 首次渲染即处于读取中：块只在已选工程时挂载，先报「尚未选择工程」是在说假话。
   const [state, setState] = useState<TodoSourceStateV1>({ kind: "loading" });
@@ -166,10 +144,6 @@ const TodoSourceBlock = ({
   const retryCursor = paging.retryCursor;
 
   useEffect(() => {
-    if (projectId === null) {
-      setState({ kind: "idle" });
-      return;
-    }
     const controller = new AbortController();
     let current = true;
     setState({ kind: "loading" });
@@ -183,18 +157,19 @@ const TodoSourceBlock = ({
         if (!current) return;
         // 指定来源的读取只返回该键；缺键说明服务端没有按请求返回，按不可用收口。
         const status = result.sources[source];
-        setState(
-          status === undefined
-            ? { kind: "unavailable", code: "CONTRACT_INVALID" }
-            : { kind: "ready", status },
-        );
-        if (status !== undefined && status.kind === "ready") {
+        setState(status ?? { kind: "error", retryable: false });
+        if (status?.kind === "ready") {
           setLoaded((previous) => [...previous.slice(0, pageStartRef.current), ...status.items]);
         }
       },
       (error: unknown) => {
         if (!current) return;
-        setState(stateOfError(error));
+        const failure = error instanceof C09HttpError ? error.error : undefined;
+        setState(
+          failure?.code === "NOT_FOUND" || failure?.code === "AUTHENTICATION_REQUIRED"
+            ? { kind: "forbidden" }
+            : { kind: "error", retryable: failure?.retryable ?? false },
+        );
       },
     );
     return () => {
@@ -203,38 +178,44 @@ const TodoSourceBlock = ({
     };
   }, [projectId, source, cursor, retryCursor, tick]);
 
+  const retry = () => {
+    if (state.kind === "unavailable" && state.retryCursor !== undefined)
+      setPaging({ retryCursor: state.retryCursor });
+    setTick((value) => value + 1);
+  };
+  const more = (next: string) => {
+    pageStartRef.current = loaded.length;
+    setPaging({ cursor: next });
+  };
+  return { state, loaded, retry, more };
+};
+
+const TodoSourceBlock = ({
+  source,
+  data,
+  projectPath,
+}: {
+  source: ReviewTodoSourceV1;
+  data: ReturnType<typeof useTodoSource>;
+  projectPath: (path: string) => string;
+}): ReactNode => {
+  const { state: status, loaded } = data;
   const body = (): ReactNode => {
-    if (state.kind === "loading") return <p>加载中…</p>;
-    if (state.kind === "forbidden") return <p>当前角色不具备该来源的读取权限，因此不列事项。</p>;
-    if (state.kind === "error" || state.kind === "unavailable")
-      return (
+    if (status.kind === "loading") return <p>加载中…</p>;
+    if (status.kind === "forbidden") return <p>无权查看此类待办。</p>;
+    if (status.kind === "error" || status.kind === "unavailable") {
+      const retryable = status.kind === "error" ? status.retryable : status.error.retryable;
+      return retryable ? (
         <p>
-          <span>该来源当前不可用（{state.code}）。</span>
-          <button type="button" onClick={() => setTick((value) => value + 1)}>
+          加载失败，请稍后再试。
+          <button type="button" className="ar-chip" onClick={data.retry}>
             重试
           </button>
         </p>
+      ) : (
+        <p>加载失败，请联系系统管理员。</p>
       );
-    if (state.kind === "idle") return <p>尚未选择工程。</p>;
-    const status = state.status;
-    if (status.kind === "forbidden") return <p>当前角色不具备该来源的读取权限，因此不列事项。</p>;
-    if (status.kind === "unavailable")
-      return (
-        <p>
-          <span>该来源当前不可用（{status.error.code}）。</span>
-          <button
-            type="button"
-            onClick={() => {
-              // 失败后从同一位置重读，不悄悄跳到下一页。
-              const retryAt = status.retryCursor;
-              if (retryAt !== undefined) setPaging({ retryCursor: retryAt });
-              setTick((value) => value + 1);
-            }}
-          >
-            重试
-          </button>
-        </p>
-      );
+    }
     const nextPage = status.nextCursor;
     const todoCounts = todoSourceCountsV1(status.items, loaded);
     return (
@@ -315,10 +296,7 @@ const TodoSourceBlock = ({
             type="button"
             className="todo-more"
             data-todo-continue="true"
-            onClick={() => {
-              pageStartRef.current = loaded.length;
-              setPaging({ cursor: nextPage });
-            }}
+            onClick={() => data.more(nextPage)}
           >
             继续
           </button>
@@ -327,15 +305,11 @@ const TodoSourceBlock = ({
     );
   };
 
-  // 来源状态是这一块对外的事实：读成功但该来源无权时也必须如实报「无权」，
-  // 不能让上层把「读到了但看不到」误认成「读到了且有事项」。
-  const sourceState =
-    state.kind === "ready" ? state.status.kind : state.kind === "loading" ? "loading" : state.kind;
   return (
     <section
       className="todo-source"
       data-todo-source={source}
-      data-todo-state={sourceState}
+      data-todo-state={status.kind}
       aria-label={TODO_SOURCE_LABEL_V1[source]}
     >
       <h4 className="todo-source-title">{TODO_SOURCE_LABEL_V1[source]}</h4>
@@ -361,21 +335,51 @@ export const TodoPanel = (): ReactNode => {
         <p>尚未选择工程，待办暂不读取。</p>
       </div>
     );
+  return <ProjectTodos key={projectId} projectId={projectId} projectPath={projectPath} />;
+};
+
+const ProjectTodos = ({
+  projectId,
+  projectPath,
+}: {
+  projectId: string;
+  projectPath: (path: string) => string;
+}) => {
+  const sources = {
+    reviews: useTodoSource(projectId, "reviews"),
+    warnings: useTodoSource(projectId, "warnings"),
+    commands: useTodoSource(projectId, "commands"),
+    recommendations: useTodoSource(projectId, "recommendations"),
+  };
+  const unavailable = TODO_GROUPS_V1.flatMap((group) => [...group.sources]).filter((source) => {
+    const { state } = sources[source];
+    return state.kind === "unavailable" && state.error.code === "UNSUPPORTED_CONTRACT";
+  });
   return (
     <div className="todo-panel" data-todo-panel="true">
-      {TODO_GROUPS_V1.map((group) => (
-        <div className="todo-group" key={group.key} data-todo-group={group.key}>
-          <h3 className="todo-group-title">{group.label}</h3>
-          {group.sources.map((source) => (
-            <TodoSourceBlock
-              key={`${projectId}:${source}`}
-              source={source}
-              projectId={projectId}
-              projectPath={projectPath}
-            />
-          ))}
-        </div>
-      ))}
+      {TODO_GROUPS_V1.map((group) => {
+        const visible = group.sources.filter((source) => !unavailable.includes(source));
+        if (!visible.length) return null;
+        return (
+          <div className="todo-group" key={group.key} data-todo-group={group.key}>
+            <h3 className="todo-group-title">{group.label}</h3>
+            {visible.map((source) => (
+              <TodoSourceBlock
+                key={source}
+                source={source}
+                data={sources[source]}
+                projectPath={projectPath}
+              />
+            ))}
+          </div>
+        );
+      })}
+      {unavailable.length > 0 && (
+        <p className="todo-empty" role="status">
+          {unavailable.map((source) => TODO_SOURCE_LABEL_V1[source]).join("、")}
+          暂不可用。如需使用，请联系系统管理员检查服务配置。
+        </p>
+      )}
     </div>
   );
 };

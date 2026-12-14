@@ -135,6 +135,7 @@ describe("工程准备绑定契约", () => {
   it("首道工序登记复用 maintain-process save 且引用真实 kindRef", () => {
     const prepared = prepareUnitProcessMaintenance({
       projectId: "project-1",
+      accessScope: scope,
       payload: {
         operation: "save",
         businessSpatialScopeRef: scope,

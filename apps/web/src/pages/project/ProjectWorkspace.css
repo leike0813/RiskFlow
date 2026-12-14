@@ -77,6 +77,7 @@
 }
 
 .pjwf-field input,
+.pjwf-field textarea,
 .pjwf-field select {
   min-height: 32px;
   padding: 4px 8px;

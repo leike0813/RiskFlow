@@ -572,6 +572,28 @@ test("空间业务修订连续追加两次，C06 授权版本与 C11 业务版�
   expect(secondRead.spatialScopeRef).toEqual(second.spatialScopeRef);
   expect(secondRead.name).toBe(secondLabel);
 
+  // 工序种类未选时也能保存，授权版本和本次区段版本各自生效。
+  const processName = "合成注浆工序";
+  await page.getByLabel("工序名称", { exact: true }).fill(processName);
+  await page.getByLabel("登记理由", { exact: true }).fill("合成样本，待甲方复核");
+  await page.getByLabel("尚缺资料（可选）", { exact: true }).fill("注浆专项方案");
+  await page.getByRole("button", { name: "新增工序", exact: true }).click();
+  const created = await submitCommand(page, "commands/engineering-data.maintain-process", () =>
+    dialog(page).getByRole("button", { name: "确认提交", exact: true }).click(),
+  );
+  expect(created.kind).toBe("process");
+  await expectConfirmationClosed(page);
+  const updated = await readSpatialRevision(page, scopeId);
+  expect(updated.spatialScopeRef).toEqual(created.businessSpatialScopeRef);
+  expect(updated.processPlan).toContainEqual({
+    processRef: created.processRef,
+    missingMaterials: ["注浆专项方案"],
+  });
+  await page.getByRole("combobox", { name: "工程工序" }).selectOption({ label: processName });
+  await expect(page.getByRole("textbox", { name: "尚缺资料", exact: true })).toHaveValue(
+    "注浆专项方案",
+  );
+
   // 两次业务修订都成功，C06 授权目录里的精确版本与状态保持原样。
   const catalogAfter = (await readAllScopes(page)).find(
     (item) => item.scopeRef.entityId === scopeId,

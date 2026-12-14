@@ -501,6 +501,10 @@ function SpatialRevision({
     ],
   );
   const current = spatialRead.state.kind === "ready" ? spatialRead.state.value.spatial : null;
+  const accessRef =
+    scopes.state.kind === "ready"
+      ? scopes.state.value.find((item) => item.scopeRef.entityId === scopeId)?.scopeRef
+      : undefined;
 
   const [name, setName] = useState("");
   const [worksiteLocation, setWorksiteLocation] = useState("");
@@ -901,6 +905,7 @@ function SpatialRevision({
         <ScopeBindings
           key={`${current.spatialScopeRef.reference.entityId}@${current.spatialScopeRef.reference.versionId}`}
           spatialScopeRef={current.spatialScopeRef}
+          accessScope={accessRef && { kind: "spatial-scope", reference: accessRef }}
           onAppended={() => {
             spatialRead.retry();
             onAppended();

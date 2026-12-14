@@ -3,7 +3,7 @@ import {
   type EngineeringWorkspaceReadPayloadV1,
   type EngineeringWorkspaceReadSuccessV1,
 } from "@riskflow/contracts/engineering-workspace";
-import type { EvaluationUnitRefV1 } from "@riskflow/contracts/common";
+import type { EvaluationUnitRefV1, SpatialScopeRefV1 } from "@riskflow/contracts/common";
 import {
   UnitMaintenanceResultV1Schema,
   type UnitBindingRevisionV1,
@@ -92,6 +92,7 @@ export const readEngineeringProcessKinds = async (
 
 export const prepareUnitBinding = (input: {
   readonly projectId: string;
+  readonly accessScope?: SpatialScopeRefV1;
   readonly kind: BindingKind;
   readonly payload: Record<string, unknown>;
   readonly unit?: EvaluationUnitRefV1;
@@ -99,6 +100,7 @@ export const prepareUnitBinding = (input: {
   prepareCommand({
     projectId: input.projectId,
     branch: `engineering-data.${input.kind}`,
+    spatialScopeRefs: input.accessScope ? [input.accessScope] : [],
     payload: input.payload,
     ...(input.unit === undefined ? {} : { unit: input.unit }),
     ...(input.kind === "bind-segment"
@@ -109,11 +111,13 @@ export const prepareUnitBinding = (input: {
 
 export const prepareUnitProcessMaintenance = (input: {
   readonly projectId: string;
+  readonly accessScope: SpatialScopeRefV1;
   readonly payload: Record<string, unknown>;
 }): PreparedCommandV1 =>
   prepareCommand({
     projectId: input.projectId,
     branch: "engineering-data.maintain-process",
+    spatialScopeRefs: [input.accessScope],
     payload: input.payload,
     commandId: nextCommandId(input.projectId, "maintain-process"),
   });

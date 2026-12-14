@@ -3641,6 +3641,7 @@ export const createDeploymentApiV1 = async (input) => {
           ...createDeploymentBasicReadPortsV1(foundation).ports,
           sourceProcessing,
           engineeringDataRead: { read: (query) => foundation.contextSource.read(query) },
+          unitMaintenance: (command) => foundation.contextSource.unitMaintenance(command),
           sourceFileUpload: new SourceFileUploadServiceV1({
             access,
             source: foundation.contextSource,

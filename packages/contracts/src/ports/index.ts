@@ -2083,7 +2083,7 @@ const processPlacement = {
 };
 export const EngineeringProcessDefinitionV1Schema = z.strictObject({
   name: z.string().trim().min(1).max(256),
-  kindRef: VersionReferenceSchema,
+  kindRef: VersionReferenceSchema.optional(),
   ownership: z.enum(["project", "spatial"]),
   status: z.enum(["active", "inactive"]),
   effectivePeriod: EffectivePeriodSchema,

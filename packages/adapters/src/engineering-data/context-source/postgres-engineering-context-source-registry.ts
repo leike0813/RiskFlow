@@ -1351,7 +1351,9 @@ export class PostgresEngineeringContextSourceRegistry
     const rows = await sql<unknown>`
       SELECT r.spatial_scope_ref AS "spatialScopeRef",r.parent_scope_ref AS "parentSpatialScopeRef",r.name,
         r.worksite_location AS "worksiteLocation",
-        (SELECT jsonb_agg(entry.item || jsonb_build_object('name',v.name,'kindRef',v.process_kind_ref,
+        (SELECT jsonb_agg(entry.item ||
+            CASE WHEN v.process_kind_ref = '{}'::jsonb THEN '{}'::jsonb ELSE jsonb_build_object('kindRef',v.process_kind_ref) END ||
+            jsonb_build_object('name',v.name,
             'ownership',CASE WHEN v.spatial_scope_ref IS NULL THEN 'project' ELSE 'spatial' END,
             'status',v.status,'effectivePeriod',v.effective_period) ORDER BY entry.position)
          FROM jsonb_array_elements(r.process_plan) WITH ORDINALITY AS entry(item,position)

@@ -35,6 +35,11 @@ import type {
 import { WorkspacePageMore, useWorkspaceDirectory } from "../project/ProjectMembershipForm";
 
 const refKey = (ref: KindRefView): string => `${ref.reference.entityId}@${ref.reference.versionId}`;
+const materialLines = (value: string) =>
+  value
+    .split("\n")
+    .map((item) => item.trim())
+    .filter(Boolean);
 
 const readPublishedProcessModel = async (
   projectId: string,
@@ -49,10 +54,12 @@ const readPublishedProcessModel = async (
 };
 export function ScopeBindings({
   spatialScopeRef,
+  accessScope,
   readOnly = false,
   onAppended,
 }: {
   readonly spatialScopeRef: SpatialScopeRefV1;
+  readonly accessScope: SpatialScopeRefV1 | undefined;
   readonly readOnly?: boolean;
   readonly onAppended: () => void;
 }) {
@@ -65,6 +72,7 @@ export function ScopeBindings({
   );
   const writable =
     !readOnly &&
+    accessScope !== undefined &&
     access.state.kind === "ready" &&
     access.state.value.actions.includes("manage-project");
   const base = usePageQuery(
@@ -125,6 +133,9 @@ export function ScopeBindings({
   const [processPosition, setProcessPosition] = useState("0");
   const [newProcessName, setNewProcessName] = useState("");
   const [newProcessKind, setNewProcessKind] = useState("");
+  const [ownership, setOwnership] = useState("project");
+  const [newMissing, setNewMissing] = useState("");
+  const [newReason, setNewReason] = useState("");
   const [missingMaterials, setMissingMaterials] = useState("");
   const chosenProcess = processCandidates.find((item) => refKey(item.processRef) === processChoice);
   const processPlanEntry = processOptions.find((item) => refKey(item.processRef) === processChoice);
@@ -237,6 +248,7 @@ export function ScopeBindings({
     if (!writable || projectId === "" || commonReason === "") throw new Error("unavailable");
     return prepareUnitBinding({
       projectId,
+      accessScope,
       kind,
       payload: { ...payload, reason: commonReason },
       ...(unit === undefined ? {} : { unit }),
@@ -260,19 +272,17 @@ export function ScopeBindings({
   const processPositionValid =
     Number.isSafeInteger(processPositionValue) && processPositionValue >= 0;
   const saveProcessPlan = () => {
-    if (!chosenProcess || !confirmationScope || !processPositionValid)
+    if (!chosenProcess || !confirmationScope || !processPositionValid || !accessScope)
       throw new Error("unavailable");
     const request = prepareUnitProcessMaintenance({
       projectId,
+      accessScope,
       payload: {
         operation: "place",
         businessSpatialScopeRef: spatialScopeRef,
         processRef: chosenProcess.processRef,
         position: processPositionValue,
-        missingMaterials: missingMaterials
-          .split("\n")
-          .map((item) => item.trim())
-          .filter(Boolean),
+        missingMaterials: materialLines(missingMaterials),
         reason: commonReason,
       },
     });
@@ -290,21 +300,24 @@ export function ScopeBindings({
       request,
     };
   };
+  const canCreate =
+    newProcessName.trim() && newReason.trim() && (!newProcessKind || chosenNewProcessKind);
   const createNewProcessPlan = () => {
-    if (!chosenNewProcessKind || !confirmationScope || !newProcessName.trim() || !commonReason)
-      throw new Error("unavailable");
+    if (!canCreate || !confirmationScope || !accessScope) throw new Error("unavailable");
+    const missing = materialLines(newMissing);
     const request = prepareUnitProcessMaintenance({
       projectId,
+      accessScope,
       payload: {
         operation: "save",
         businessSpatialScopeRef: spatialScopeRef,
         position: processOptions.length,
-        missingMaterials: [],
-        reason: commonReason,
+        missingMaterials: missing,
+        reason: newReason.trim(),
         definition: {
-          kindRef: chosenNewProcessKind.kindRef,
+          ...(chosenNewProcessKind && { kindRef: chosenNewProcessKind.kindRef }),
           name: newProcessName.trim(),
-          ownership: "spatial",
+          ownership,
           status: "active",
           effectivePeriod: { validFrom: new Date().toISOString() },
         },
@@ -315,9 +328,24 @@ export function ScopeBindings({
       operationId: "engineering-data.maintain-process" as const,
       scope: confirmationScope,
       targets: [],
-      inputVersions: [spatialScopeRef.reference, chosenNewProcessKind.kindRef],
-      expectedFacts: [],
-      externalEffects: [],
+      inputVersions: [
+        spatialScopeRef.reference,
+        ...(chosenNewProcessKind ? [chosenNewProcessKind.kindRef] : []),
+      ],
+      summary: {
+        action: "新增工序",
+        target: [newProcessName.trim(), facts?.context.spatial?.name].filter(Boolean).join(" · "),
+        ...(facts?.context.project && { project: facts.context.project.name }),
+        impact: [
+          ownership === "project" ? "工程通用" : "仅本区段",
+          chosenNewProcessKind?.subjectKey,
+          missing.length ? "尚缺资料：" + missing.join("、") : "",
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      },
+      expectedFacts: [newReason.trim()],
+      externalEffects: ["将工序加入当前区段，生成新的区段版本。"],
       impact: "standard" as const,
       commandId: request.envelope.commandId,
       idempotencyKey: request.envelope.idempotencyKey,
@@ -362,177 +390,204 @@ export function ScopeBindings({
 
   return (
     <Card title="工程绑定">
-      <p className="pjwf-note">
-        绑定范围：{facts.context.spatial?.name ?? "所选空间"}（{refKey(spatialScopeRef)}
-        ）。仅使用当前工程已登记对象及发布版本。
-      </p>
-      {!writable ? <p className="pjwf-note">当前账号只读；项目管理员可维护绑定。</p> : null}
-      <div className="pjwf-form-grid">
-        <label>
-          工程工序
-          <select
-            value={processChoice}
-            onChange={(event) => {
-              const nextChoice = event.target.value;
-              const index = processOptions.findIndex(
-                (item) => refKey(item.processRef) === nextChoice,
-              );
-              const entry = processOptions[index];
-              setProcessChoice(nextChoice);
-              setProcessBindingChoice("");
-              setProcessPosition(String(index < 0 ? 0 : index));
-              setMissingMaterials(entry?.missingMaterials.join("\n") ?? "");
-            }}
-          >
-            <option value="">选择已登记工序</option>
-            {processCandidates.map((item) => (
-              <option key={refKey(item.processRef)} value={refKey(item.processRef)}>
-                {item.name} · {refKey(item.processRef)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          已发布泛化工序
-          <select value={nodeChoice} onChange={(event) => setNodeChoice(event.target.value)}>
-            <option value="">选择发布节点</option>
-            {modelNodes.map((node) => (
-              <option key={node.nodeId} value={node.nodeId}>
-                {node.processKind} · {node.nodeId}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          工程资料
-          <select
-            value={sourceChoice}
-            onChange={(event) => {
-              setSourceChoice(event.target.value);
-              setSourceBindingChoice("");
-              setSegmentChoice("");
-            }}
-          >
-            <option value="">选择资料版本</option>
-            {sourceItems
-              .filter((item) => item.sourceSegmentSetRef)
-              .map((item) => (
-                <option key={refKey(item.sourceVersionRef)} value={refKey(item.sourceVersionRef)}>
-                  {item.sourceName ?? item.sourceId} · {refKey(item.sourceVersionRef)}
-                </option>
-              ))}
-          </select>
-        </label>
-        <label>
-          资料段
-          <select
-            value={segmentChoice}
-            onChange={(event) => {
-              setSegmentChoice(event.target.value);
-              setSourceBindingChoice("");
-            }}
-            disabled={!chosenSource}
-          >
-            <option value="">选择资料段</option>
-            {segments.state.kind === "ready"
-              ? segments.state.value?.segments.map((segment) => (
-                  <option key={segment.sourceSegmentId} value={segment.sourceSegmentId}>
-                    {segment.chapterId} · {segment.segmentId} · {segment.sourceSegmentId}
-                  </option>
-                ))
-              : null}
-          </select>
-        </label>
-        <label>
-          监测序列
-          <select
-            value={seriesChoice}
-            onChange={(event) => {
-              setSeriesChoice(event.target.value);
-              setSeriesBindingChoice("");
-            }}
-          >
-            <option value="">选择监测序列</option>
-            {seriesItems.map((item) => (
-              <option
-                key={refKey(item.monitoringSeriesRef)}
-                value={refKey(item.monitoringSeriesRef)}
-              >
-                {item.monitoringObject} · {item.monitoringIndicator} ·{" "}
-                {refKey(item.monitoringSeriesRef)}
-              </option>
-            ))}
-          </select>
-        </label>
-        {writable ? (
-          <label>
-            维护理由
-            <input
-              value={reason}
-              maxLength={4000}
-              onChange={(event) => setReason(event.target.value)}
-            />
-          </label>
-        ) : null}
-      </div>
       {writable ? (
         <section>
           <h3>新增工序</h3>
-          <label>
-            工序种类
-            <select
-              value={newProcessKind}
-              onChange={(event) => setNewProcessKind(event.target.value)}
-            >
-              <option value="">选择已发布工序种类</option>
-              {processKinds.state.kind === "ready"
-                ? processKinds.state.value.map((item) => (
+          <div className="pjwf-form">
+            <label className="pjwf-field">
+              工序名称
+              <input
+                value={newProcessName}
+                required
+                maxLength={256}
+                onChange={(event) => setNewProcessName(event.target.value)}
+              />
+            </label>
+            <label className="pjwf-field">
+              适用范围
+              <select value={ownership} onChange={(event) => setOwnership(event.target.value)}>
+                <option value="project">工程通用</option>
+                <option value="spatial">仅本区段</option>
+              </select>
+            </label>
+            {processKinds.state.kind === "ready" ? (
+              <label className="pjwf-field">
+                工序种类（可选）
+                <select
+                  value={newProcessKind}
+                  onChange={(event) => setNewProcessKind(event.target.value)}
+                >
+                  <option value="">不分类</option>
+                  {processKinds.state.value.map((item) => (
                     <option
-                      key={`${item.kindRef.entityId}@${item.kindRef.versionId}`}
+                      key={item.subjectKey}
                       value={`${item.kindRef.entityId}@${item.kindRef.versionId}`}
                     >
                       {item.subjectKey}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+            <WorkspacePageMore
+              nextCursor={processKinds.nextCursor}
+              loading={processKinds.loadingMore}
+              error={processKinds.moreError}
+              label="加载更多工序种类"
+              onLoad={processKinds.loadMore}
+            />
+            <label className="pjwf-field">
+              登记理由
+              <input
+                value={newReason}
+                required
+                maxLength={4000}
+                onChange={(event) => setNewReason(event.target.value)}
+              />
+            </label>
+            <label className="pjwf-field">
+              尚缺资料（可选）
+              <textarea
+                rows={1}
+                placeholder="每行填写一项"
+                value={newMissing}
+                onChange={(event) => setNewMissing(event.target.value)}
+              />
+            </label>
+            {confirmationScope ? (
+              <ConfirmButton
+                label="新增工序"
+                availability={
+                  canCreate
+                    ? { kind: "allowed" }
+                    : { kind: "unavailable", reason: "context-incomplete" }
+                }
+                requiredPermission={{ kind: "business", actions: ["manage-project"] }}
+                scope={confirmationScope}
+                intentRevision={JSON.stringify([
+                  newProcessKind,
+                  newProcessName,
+                  ownership,
+                  newReason,
+                  newMissing,
+                ])}
+                createPlan={createNewProcessPlan}
+                submit={submitProcessPlan}
+              />
+            ) : null}
+          </div>
+        </section>
+      ) : null}
+      {!writable ? <p className="pjwf-note">当前区段只读。</p> : null}
+      {processCandidates.length > 0 ? (
+        <div className="pjwf-form">
+          <label className="pjwf-field">
+            工程工序
+            <select
+              value={processChoice}
+              onChange={(event) => {
+                const nextChoice = event.target.value;
+                const index = processOptions.findIndex(
+                  (item) => refKey(item.processRef) === nextChoice,
+                );
+                const entry = processOptions[index];
+                setProcessChoice(nextChoice);
+                setProcessBindingChoice("");
+                setProcessPosition(String(index < 0 ? 0 : index));
+                setMissingMaterials(entry?.missingMaterials.join("\n") ?? "");
+              }}
+            >
+              <option value="">选择已登记工序</option>
+              {processCandidates.map((item) => (
+                <option key={refKey(item.processRef)} value={refKey(item.processRef)}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="pjwf-field">
+            已发布泛化工序
+            <select value={nodeChoice} onChange={(event) => setNodeChoice(event.target.value)}>
+              <option value="">选择发布节点</option>
+              {modelNodes.map((node) => (
+                <option key={node.nodeId} value={node.nodeId}>
+                  {node.processKind} · {node.nodeId}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="pjwf-field">
+            工程资料
+            <select
+              value={sourceChoice}
+              onChange={(event) => {
+                setSourceChoice(event.target.value);
+                setSourceBindingChoice("");
+                setSegmentChoice("");
+              }}
+            >
+              <option value="">选择资料版本</option>
+              {sourceItems
+                .filter((item) => item.sourceSegmentSetRef)
+                .map((item) => (
+                  <option key={refKey(item.sourceVersionRef)} value={refKey(item.sourceVersionRef)}>
+                    {item.sourceName ?? item.sourceId} · {refKey(item.sourceVersionRef)}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label className="pjwf-field">
+            资料段
+            <select
+              value={segmentChoice}
+              onChange={(event) => {
+                setSegmentChoice(event.target.value);
+                setSourceBindingChoice("");
+              }}
+              disabled={!chosenSource}
+            >
+              <option value="">选择资料段</option>
+              {segments.state.kind === "ready"
+                ? segments.state.value?.segments.map((segment) => (
+                    <option key={segment.sourceSegmentId} value={segment.sourceSegmentId}>
+                      {segment.chapterId} · {segment.segmentId} · {segment.sourceSegmentId}
                     </option>
                   ))
                 : null}
             </select>
           </label>
-          <label>
-            工序名称
-            <input
-              value={newProcessName}
-              maxLength={256}
-              onChange={(event) => setNewProcessName(event.target.value)}
-            />
+          <label className="pjwf-field">
+            监测序列
+            <select
+              value={seriesChoice}
+              onChange={(event) => {
+                setSeriesChoice(event.target.value);
+                setSeriesBindingChoice("");
+              }}
+            >
+              <option value="">选择监测序列</option>
+              {seriesItems.map((item) => (
+                <option
+                  key={refKey(item.monitoringSeriesRef)}
+                  value={refKey(item.monitoringSeriesRef)}
+                >
+                  {item.monitoringObject} · {item.monitoringIndicator} ·{" "}
+                  {refKey(item.monitoringSeriesRef)}
+                </option>
+              ))}
+            </select>
           </label>
-          <WorkspacePageMore
-            nextCursor={processKinds.nextCursor}
-            loading={processKinds.loadingMore}
-            error={processKinds.moreError}
-            label="加载更多工序种类"
-            onLoad={processKinds.loadMore}
-          />
-          {confirmationScope ? (
-            <ConfirmButton
-              label="新增工序"
-              availability={
-                newProcessName.trim() && chosenNewProcessKind && commonReason
-                  ? { kind: "allowed" }
-                  : { kind: "unavailable", reason: "context-incomplete" }
-              }
-              requiredPermission={{ kind: "business", actions: ["manage-project"] }}
-              scope={confirmationScope}
-              intentRevision={`${newProcessKind}|${newProcessName}|${commonReason}`}
-              createPlan={createNewProcessPlan}
-              submit={submitProcessPlan}
-            />
+          {writable ? (
+            <label className="pjwf-field">
+              维护理由
+              <input
+                value={reason}
+                maxLength={4000}
+                onChange={(event) => setReason(event.target.value)}
+              />
+            </label>
           ) : null}
-          {processKinds.state.kind === "ready" &&
-          processKinds.state.value.length === 0 &&
-          processKinds.nextCursor === undefined ? (
-            <p className="pjwf-note">当前没有可选的已发布工序种类。</p>
-          ) : null}
-        </section>
+        </div>
       ) : null}
       {writable && chosenProcess ? (
         <section>

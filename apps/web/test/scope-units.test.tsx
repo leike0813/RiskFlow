@@ -386,6 +386,7 @@ describe("工程人工绑定命令", () => {
     const ref = spatialScopeRef("scope-1", "2");
     const prepared = prepareUnitProcessMaintenance({
       projectId: "project-1",
+      accessScope: spatialScopeRef("scope-1", "grant-1"),
       payload: {
         operation: "place",
         businessSpatialScopeRef: ref,
@@ -401,7 +402,9 @@ describe("工程人工绑定命令", () => {
 
     expect(prepared.branch).toBe("engineering-data.maintain-process");
     expect(prepared.envelope.payload.businessSpatialScopeRef).toEqual(ref);
-    expect(prepared.envelope.requestedSpatialScopeRefs).toEqual([]);
+    expect(prepared.envelope.requestedSpatialScopeRefs).toEqual([
+      spatialScopeRef("scope-1", "grant-1"),
+    ]);
   });
 
   it("冻结精确单元范围并通过既有工程命令接缝", () => {

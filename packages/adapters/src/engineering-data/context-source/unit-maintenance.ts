@@ -147,20 +147,17 @@ export async function maintainProcess(
   }
   const definition = payload.definition;
   if (row && !row.spatial_scope_ref && definition.ownership === "spatial") denied(command);
-  const kind = await sql`SELECT 1 ${publishedProcessKinds()}
-    AND r.release_id=${definition.kindRef.entityId} AND r.version_id=${definition.kindRef.versionId}`.execute(
-    db,
-  );
-  if (!kind.rows.length)
-    throw preserveDomainError(
-      moduleError("STALE_VERSION", command.commandId, {
-        targetRef: ref(
-          "knowledge-release",
-          definition.kindRef.entityId,
-          definition.kindRef.versionId,
-        ),
-      }),
-    );
+  if (definition.kindRef) {
+    const { entityId, versionId } = definition.kindRef;
+    const kind = await sql`SELECT 1 ${publishedProcessKinds()}
+      AND r.release_id=${entityId} AND r.version_id=${versionId}`.execute(db);
+    if (!kind.rows.length)
+      throw preserveDomainError(
+        moduleError("STALE_VERSION", command.commandId, {
+          targetRef: ref("knowledge-release", entityId, versionId),
+        }),
+      );
+  }
   const id = previous?.reference.entityId ?? randomUUID();
   const version = randomUUID();
   if (!row) {
@@ -170,7 +167,7 @@ export async function maintainProcess(
   await sql`INSERT INTO business.engineering_process_revisions
     (revision_id,process_id,project_id,revision_no,spatial_scope_ref,name,process_kind_ref,status,effective_period,actor_ref,reason,audit_entry_id)
     VALUES (${version},${id},${projectId},${(row?.revision_no ?? 0) + 1},${definition.ownership === "spatial" ? JSON.stringify(space) : null}::jsonb,
-      ${definition.name},${JSON.stringify(definition.kindRef)}::jsonb,${definition.status},${JSON.stringify(definition.effectivePeriod)}::jsonb,
+      ${definition.name},${JSON.stringify(definition.kindRef ?? {})}::jsonb,${definition.status},${JSON.stringify(definition.effectivePeriod)}::jsonb,
       ${command.actorId},${payload.reason},${auditId})`.execute(db);
   if (row)
     await sql`UPDATE business.engineering_processes SET current_revision_id=${version} WHERE process_id=${id} AND project_id=${projectId}`.execute(

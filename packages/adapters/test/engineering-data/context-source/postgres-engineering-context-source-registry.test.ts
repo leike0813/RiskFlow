@@ -2337,6 +2337,19 @@ describe("C11 PostgreSQL context/source registry", () => {
         },
       },
     });
+    if (save.kind !== "maintain-process" || save.payload.operation !== "save") throw new Error();
+    const invalidKind = await fixture.registry.unitMaintenance({
+      ...save,
+      ...(await envelope("unit-invalid-kind", "engineering-data.maintain-process")),
+      payload: {
+        ...save.payload,
+        definition: {
+          ...save.payload.definition,
+          kindRef: { entityId: "missing", versionId: "1" },
+        },
+      },
+    });
+    expect(invalidKind).toMatchObject({ kind: "failed", error: { code: "STALE_VERSION" } });
     const saved = await fixture.registry.unitMaintenance(save);
     expect(saved, JSON.stringify(saved)).toMatchObject({
       kind: "succeeded",

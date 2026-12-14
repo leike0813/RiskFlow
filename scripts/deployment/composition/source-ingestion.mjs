@@ -65,7 +65,15 @@ export const createDeploymentSourceIngestionV1 = ({
     converter: foundation.documentConverter,
     readManifest: foundation.readArtifactManifest,
     policy: policyFor,
-    startTask: async ({ workspaceId, projectId, ownerId, inputRef, sources, issuedAt }) => {
+    startTask: async ({
+      workspaceId,
+      projectId,
+      ownerId,
+      authorization,
+      inputRef,
+      sources,
+      issuedAt,
+    }) => {
       const policy = policyFor(projectId);
       if (!policy) throw new TypeError("SOURCE_INGESTION_CONFIGURATION_MISSING");
       const commandId = `source-ingestion-start-${identity(projectId, workspaceId)}`;
@@ -75,7 +83,7 @@ export const createDeploymentSourceIngestionV1 = ({
         actorId: ownerId,
         actions: ["manage-assistant-task"],
         branch: "agent-task.start-task",
-        requestedSpatialScopeRefs: [],
+        requestedSpatialScopeRefs: authorization.spatialScopeRefs,
         requestedSourceVersionRefs: sources.flatMap((s) =>
           s.reference.kind === "registered-source" ? [s.reference.sourceVersionRef] : [],
         ),

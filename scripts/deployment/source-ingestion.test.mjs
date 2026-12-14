@@ -6,7 +6,7 @@
  * 自动分析冻结输入并注册第 7 类任务且 start DTO 不多字段；真实统一 Runner 在隔离
  * 网络网关与隔离 HTTP 响应下完成有界读取与方案收口。
  *
- * 模型响应来自隔离 HTTP fixture，只证明接线与确定性收口，不代表真实模型验收。
+ * 默认使用隔离 HTTP fixture。显式启用真实调用时，以独立测试部署记录模型版本。
  */
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,7 +15,7 @@ import { fileURLToPath, URL } from "node:url";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import deploymentConfig from "../../deployment/config.example.json" with { type: "json" };
+import deploymentExample from "../../deployment/config.example.json" with { type: "json" };
 import sourceIngestionPolicyExample from "../../deployment/source-ingestion-policy.example.json" with { type: "json" };
 import agentHarnessPolicyExample from "../../deployment/agent-harness-policy.example.json" with { type: "json" };
 import { createAgentRuntimeRunner } from "../../apps/worker/dist/agent-runtime/index.js";
@@ -55,6 +55,15 @@ const ref = (entityId, versionId = "v1") => ({ entityId, versionId });
 const now = () => new Date().toISOString();
 /** 真实 V2 业务证据需显式开启；默认只跑隔离网关，不调用外部模型。 */
 const live = process.env.RISKFLOW_SOURCE_INGESTION_LIVE === "1";
+const deploymentConfig = structuredClone(deploymentExample);
+if (live) {
+  const modelId = "DeepSeek-Flash";
+  Object.assign(deploymentConfig.models[0].config, {
+    modelId,
+    modelVersionRef: ref(modelId, "observed-2026-12-14"),
+    deploymentRef: ref("deepseek-flash-acceptance", "20261214-v1"),
+  });
+}
 const liveReportPath =
   process.env.RISKFLOW_SOURCE_INGESTION_LIVE_REPORT ??
   fileURLToPath(
@@ -845,6 +854,7 @@ describe("source-ingestion 生产组合", () => {
           {
             schemaVersion: "1",
             scenario: "source-ingestion-v2-live",
+            modelVersionRef: config.models[0].config.modelVersionRef,
             recordedAt: now(),
             status: task.state.status,
             taskRef: task.envelope.agentTaskRef,

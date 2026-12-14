@@ -386,6 +386,14 @@ describe("C15 PostgreSQL data cleaning store", () => {
     ])
       delete raw[key];
     const pipeline = fixture.createPipeline({ policy: DataCleaningPolicyV2Schema.parse(raw) });
+    const restricted = await freezeIdentificationPreparation(pipeline.store, world, {
+      commandId: "c15-typed-policy-restricted",
+    });
+    expect(restricted.result).toMatchObject({
+      kind: "failed",
+      error: { code: "AUTHORIZATION_DENIED" },
+    });
+    await shareSources(world);
     const prepared = await freezeIdentificationPreparation(pipeline.store, world, {
       commandId: "c15-typed-policy",
     });
@@ -555,6 +563,7 @@ describe("C15 PostgreSQL data cleaning store", () => {
     "blocks without side effects for $name",
     async (testCase) => {
       const world = await fixture.createWorld(testCase.world);
+      await shareSources(world);
       const pipeline =
         testCase.policy === undefined
           ? world.pipeline
@@ -585,6 +594,7 @@ describe("C15 PostgreSQL data cleaning store", () => {
 
   it("blocks without side effects when two allowed conversions share one source version", async () => {
     const world = await fixture.createWorld({ suffix: "reject-ambiguous", documentKinds: ["csv"] });
+    await shareSources(world);
     await fixture.duplicateConversionRow(
       world.projectId,
       world.documents[0]!.conversionRef.reference.entityId,

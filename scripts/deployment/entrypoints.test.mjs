@@ -5144,7 +5144,7 @@ describe("部署基础输入装配", () => {
       );
       const preparationBody = {
         projectRevisionRef: updated.json().result.revision.projectRevisionRef,
-        spatialScopeRefs: [uploadRequest.payload.spatialScopeRef],
+        spatialScopeRefs: [unit.businessSpatialScopeRef],
         sourceVersionRefs: [monitorSource],
         dataProcessingPolicyRef: policyRefs.cleaning,
       };
@@ -5157,14 +5157,10 @@ describe("部署基础输入装配", () => {
           commandId: "preparation-cleaning-freeze",
           idempotencyKey: "preparation-cleaning-freeze",
           issuedAt: new Date().toISOString(),
-          unit: {
-            businessSpatialScopeRef: preparationBody.spatialScopeRefs[0],
-            engineeringProcessRef: {
-              kind: "engineering-process",
-              reference: ref("synthetic-process"),
-            },
-          },
-          requestedSpatialScopeRefs: preparationBody.spatialScopeRefs,
+          unit,
+          requestedSpatialScopeRefs: [
+            { kind: "spatial-scope", reference: childCreated.json().result.resultRef },
+          ],
           requestedSourceVersionRefs: [monitorSource],
           payload: preparationBody,
         },

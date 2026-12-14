@@ -58,6 +58,7 @@ import {
   type LocalIdentityAccessV1,
 } from "@riskflow/core/access";
 import type {
+  ArtifactPutResultV1,
   ArtifactReadHandleV1,
   ArtifactReferenceGuardV1,
   ArtifactRefV1,
@@ -665,13 +666,15 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
         idempotencyKey: command.idempotencyKey,
         manifest,
       });
-      const manifestArtifactRef = await this.#putContent(context, {
+      const saved = await this.#put(context, {
+        artifactKind: "content",
         artifactId: `data-cleaning-manifest-${digest.slice(0, 40)}`,
         purposeCode: MANIFEST_PURPOSE,
         value: manifest,
-        parentArtifactRefs: [],
+        parentArtifactRefs: manifest.documents.map((document) => document.jsonLdArtifactRef),
       });
-      const started = await this.#startCleaningTask(context, digest, manifest, manifestArtifactRef);
+      const manifestArtifactRef = ContentArtifactRefV1Schema.parse(saved.artifactRef);
+      const started = await this.#startCleaningTask(context, digest, manifest, saved);
       if (started.kind === "error") return failed(started.error);
       return await this.#finalizePreparation(
         context,
@@ -703,7 +706,7 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
         tasks,
       );
       return await this.#finalizePreparation(
-        command,
+        { ...command, authorization: prepared.authorization },
         command,
         prepared.digest,
         prepared.manifest,
@@ -808,7 +811,12 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
     const sourceRefs = indexedResult.inputs.flatMap((input) =>
       input.sourceVersionRef === undefined ? [] : [input.sourceVersionRef],
     );
-    await this.#verify(context, branch, indexedResult.spatialScopeRefs, sourceRefs);
+    const authorization = await this.#verify(
+      context,
+      branch,
+      task.envelope.frozenAuthorization.spatialScopeRefs,
+      sourceRefs,
+    );
     const manifestArtifactRef = ContentArtifactRefV1Schema.parse(row.manifest_artifact_ref);
     if (canonicalJson(manifestArtifactRef) !== canonicalJson(task.envelope.frozenInputRef))
       boundResultDenied(context.commandId);
@@ -816,7 +824,7 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
       await this.#readJson(
         taskRef,
         manifestArtifactRef,
-        context.authorization,
+        authorization,
         MANIFEST_PURPOSE,
         MAX_MANIFEST_BYTES,
         `${context.commandId}:completion-manifest`,
@@ -841,7 +849,7 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
       manifest,
     });
     const bound = await this.#readBoundResult(
-      context,
+      { ...context, authorization },
       taskRef,
       `${context.commandId}:completion-result`,
     );
@@ -868,6 +876,7 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
       boundResultDenied(context.commandId);
     return {
       task,
+      authorization,
       manifest,
       manifestArtifactRef,
       digest,
@@ -1920,8 +1929,7 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
       requestedSourceVersionRefs: [...sourceVersionRefs] as never,
       requestedAt: context.authorization.decidedAt,
     });
-    if (branch === "engineering-data.complete-identification-preparation" && verified.redacted)
-      boundResultDenied(context.commandId);
+    if (verified.redacted) boundResultDenied(context.commandId);
     return verified.context;
   }
 
@@ -2060,7 +2068,7 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
     context: CleaningCommandContext,
     digest: string,
     manifest: CleaningPreparationManifestV1,
-    manifestArtifactRef: ContentArtifactRefV1,
+    saved: ArtifactPutResultV1,
   ): Promise<
     | { readonly kind: "ok"; readonly taskRef: AgentTaskRefV1 }
     | { readonly kind: "error"; readonly error: Record<string, unknown> }
@@ -2082,7 +2090,7 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
               kind: "workflow-run",
               reference: { entityId: `data-cleaning-run-${digest.slice(0, 40)}`, versionId: "1" },
             },
-            frozenInputRef: manifestArtifactRef,
+            frozenInputRef: saved.artifactRef,
             modelDeploymentRef: agent.modelDeploymentRef,
             promptTemplateRef: agent.promptTemplateRef,
             toolPolicyRef: agent.toolPolicyRef,
@@ -2091,9 +2099,8 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
             validationPolicyRef: agent.validationPolicyRef,
           },
         },
-        // 清单按命令顺序由逐项成功的转换解析而来，其空间范围与资料版本就是命令的精确范围；
-        // 组合根用同一批 refs 调用 C06 的 `agent-task.start-task` exact branch。
-        requestedSpatialScopeRefs: manifest.spatialScopeRefs,
+        // 转换可能继承原件的上级空间。任务按工件要求申请访问，业务范围仍取清单正文。
+        requestedSpatialScopeRefs: saved.manifest.access.spatialScopeRefs,
         requestedSourceVersionRefs: manifest.documents.map((document) => document.sourceVersionRef),
       }),
     );
@@ -2539,19 +2546,18 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
     spec: Omit<ArtifactSpec, "artifactKind">,
   ): Promise<ContentArtifactRefV1> {
     const result = await this.#put(context, { ...spec, artifactKind: "content" });
-    return ContentArtifactRefV1Schema.parse(result);
+    return ContentArtifactRefV1Schema.parse(result.artifactRef);
   }
 
   async #putDiagnostic(
     context: CleaningCommandContext,
     spec: Omit<ArtifactSpec, "artifactKind">,
   ): Promise<ArtifactRefV1> {
-    return ArtifactRefV1Schema.parse(
-      await this.#put(context, { ...spec, artifactKind: "diagnostic" }),
-    );
+    const result = await this.#put(context, { ...spec, artifactKind: "diagnostic" });
+    return ArtifactRefV1Schema.parse(result.artifactRef);
   }
 
-  async #put(context: CleaningCommandContext, spec: ArtifactSpec): Promise<ArtifactRefV1> {
+  async #put(context: CleaningCommandContext, spec: ArtifactSpec): Promise<ArtifactPutResultV1> {
     const bytes = new TextEncoder().encode(canonicalJson(spec.value));
     // C04 要求父工件引用按 (kind/entityId/versionId) 规范排序且不重复。
     const parentArtifactRefs = [...spec.parentArtifactRefs]
@@ -2560,7 +2566,7 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
         (ref, index, all) =>
           index === 0 || artifactSortKey(ref) !== artifactSortKey(all[index - 1]!),
       );
-    const result = await this.#artifactStore.put(
+    return this.#artifactStore.put(
       ArtifactPutCommandV1Schema.parse({
         schemaVersion: SCHEMA_VERSION,
         commandId: `${spec.artifactId}:put`,
@@ -2576,12 +2582,12 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
         mediaType: "application/json",
         parentArtifactRefs,
         evidenceReferences: [],
-        additionalSpatialScopeRefs: [],
+        additionalSpatialScopeRefs:
+          spec.purposeCode === MANIFEST_PURPOSE ? context.authorization.spatialScopeRefs : [],
         additionalSourceAccessGrantRefs: [],
       }),
       one(bytes),
     );
-    return result.artifactRef;
   }
 
   async #readJson(

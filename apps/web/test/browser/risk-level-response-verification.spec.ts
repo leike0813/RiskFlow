@@ -82,17 +82,10 @@ const openWithLogin = async (page, path) => {
   expect(settled(currentPath())).toBe(true);
 };
 
-const closeConfirmationDialog = async (page) => {
-  const dialog = page.getByRole("dialog");
-  await expect(async () => {
-    if (!(await dialog.isVisible().catch(() => false))) return;
-    const cancel = dialog.getByRole("button", { name: /^(关闭|取消)$/ });
-    if (!(await cancel.isEnabled({ timeout: 1_000 }).catch(() => false))) return;
-    await cancel.click({ timeout: 2_000 });
-    await expect(dialog).toHaveCount(0);
-  }).toPass({ timeout: 30_000 });
-  await expect(dialog).toHaveCount(0);
-};
+const expectConfirmationClosed = (page) =>
+  expect(page.locator('dialog[aria-labelledby="confirmation-title"]')).toHaveCount(0, {
+    timeout: 30_000,
+  });
 
 const localDateTimeNow = (page) =>
   page.evaluate(() => {
@@ -258,7 +251,7 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
   const execution = await executionResponse;
   expect(execution.status, JSON.stringify(execution.body)).toBe(200);
   const executionRef = execution.body.result.executionRecordRef;
-  await closeConfirmationDialog(page);
+  await expectConfirmationClosed(page);
   // 登记成功写回规范地址：执行记录按 recordId/recordVersion 精确选定，version 是任务版本。
   await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBe("execution");
   await expect
@@ -404,7 +397,7 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
   const { status: draftStatus, body: draftBody } = await draftResponse;
   expect(draftStatus, JSON.stringify(draftBody)).toBe(200);
   expect(draftBody.result.knowledgeRevisionRef).toBeTruthy();
-  await closeConfirmationDialog(page);
+  await expectConfirmationClosed(page);
   await revealReference(page, draftBody.result.knowledgeRevisionRef.reference.entityId);
   const reread = await call("warning-response.read", {
     operation: "calibration-read",

@@ -76,11 +76,6 @@ dialog [data-confirmation-state="error"] {
   color: var(--error);
 }
 
-dialog [data-confirmation-state="succeeded"] {
-  margin: 0 var(--space-5) var(--space-3);
-  color: var(--success);
-}
-
 .dialog-actions {
   display: flex;
   flex-wrap: wrap;

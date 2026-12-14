@@ -128,23 +128,8 @@ const scoringTaskPath = (task: { reference: { entityId: string; versionId: strin
 
 const confirmationDialog = (page) => page.locator('dialog[aria-labelledby="confirmation-title"]');
 
-/**
- * 收口成功态对话框：原生 dialog 在成功后仍留在页面上（只呈现「命令已提交」），
- * 若调用方随成功刷新而卸载了触发组件，对话框随之消失。两条路都收口到「对话框不再存在」。
- */
-const closeConfirmationDialog = async (page) => {
-  const dialog = confirmationDialog(page);
-  // 提交成功后对话框有两种归宿：触发组件随上下文修订刷新而卸载，或仍以成功态停留。
-  // 两种都收口到「对话框不再存在」——还在就按取消，仍在提交中就等它落定。
-  await expect(async () => {
-    if (!(await dialog.isVisible().catch(() => false))) return;
-    const cancel = dialog.getByRole("button", { name: /^(关闭|取消)$/ });
-    if (!(await cancel.isEnabled().catch(() => false))) return;
-    await cancel.click({ timeout: 2_000 });
-    await expect(dialog).toHaveCount(0);
-  }).toPass({ timeout: 30_000 });
-  await expect(dialog).toHaveCount(0);
-};
+const expectConfirmationClosed = (page) =>
+  expect(confirmationDialog(page)).toHaveCount(0, { timeout: 30_000 });
 
 const openTechnicalDetails = async (root, text) => {
   const details = root.locator("details.technical-details").filter({ hasText: text }).first();
@@ -771,7 +756,7 @@ test("评分复核呈现候选与证据，改分生成新工件后可批准修�
   ]);
   const revised = reviseResult.result.candidateRef.reference;
   expect(revised.entityId).not.toBe(fixture.candidateRef.reference.entityId);
-  await closeConfirmationDialog(page);
+  await expectConfirmationClosed(page);
   await expect(page.locator('[data-scoring-revision-saved="true"]')).toContainText(
     `已生成修订候选 ${revised.entityId}@${revised.versionId}`,
   );
@@ -802,7 +787,7 @@ test("评分复核呈现候选与证据，改分生成新工件后可批准修�
       reference: revised,
     },
   });
-  await closeConfirmationDialog(page);
+  await expectConfirmationClosed(page);
   await expect(detail).toHaveAttribute("data-review-status", "approved");
 });
 
@@ -833,7 +818,7 @@ test("评分复核缺少资料时呈现证据提示并可退回补资料", async
     reviewType: "assessment-scoring",
     kind: "return-for-revision",
   });
-  await closeConfirmationDialog(page);
+  await expectConfirmationClosed(page);
   await expect(page.locator('[data-review-detail="true"]')).toHaveAttribute(
     "data-review-status",
     "returned",
@@ -886,7 +871,7 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
     "approval.decided",
   );
   await approveDialog.getByRole("button", { name: "确认提交" }).click();
-  await closeConfirmationDialog(page);
+  await expectConfirmationClosed(page);
   await expect(approvalDetail).toHaveAttribute("data-review-status", "approved");
   await page.unroute("**/commands/risk-identification.approve-acceptance");
   expect(approveRequestBody.length).toBeGreaterThan(0);
@@ -923,7 +908,7 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
   await expect(rejectDialog).toBeVisible();
   await expect(rejectDialog.getByLabel("我已确认高影响操作")).toHaveCount(0);
   await rejectDialog.getByRole("button", { name: "确认提交" }).click();
-  await closeConfirmationDialog(page);
+  await expectConfirmationClosed(page);
   await expect(approvalDetail).toHaveAttribute("data-review-status", "returned");
 
   // 批量通过：勾选两个可决定任务，逐项原样通过。
@@ -956,7 +941,7 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
   await expect(batchDialog.getByRole("button", { name: "重试", exact: true })).toBeVisible();
   expect(batchAttempts).toHaveLength(2);
   await batchDialog.getByRole("button", { name: "重试", exact: true }).click();
-  await closeConfirmationDialog(page);
+  await expectConfirmationClosed(page);
   expect(batchAttempts).toHaveLength(3);
   expect(batchAttempts[2]).toBe(batchAttempts[1]);
   await page.unroute(branchPath);

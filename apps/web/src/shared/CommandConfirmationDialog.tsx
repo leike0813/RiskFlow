@@ -43,7 +43,7 @@ export const CommandConfirmationDialog = <TRequest,>({
 }: CommandConfirmationDialogPropsV1<TRequest>): ReactNode => {
   const cancelRef = useRef<HTMLButtonElement | null>(null);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const open = state.kind !== "closed";
+  const open = state.kind !== "closed" && state.kind !== "succeeded";
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!open) {
@@ -194,7 +194,6 @@ export const CommandConfirmationDialog = <TRequest,>({
       )}
       {state.kind === "retryable-failure" ? <SafeError error={state.error} /> : null}
       {state.kind === "terminal-failure" ? <SafeError error={state.error} /> : null}
-      {state.kind === "succeeded" ? <p data-confirmation-state="succeeded">命令已提交</p> : null}
       <div className="dialog-actions">
         <button
           ref={cancelRef}
@@ -203,7 +202,7 @@ export const CommandConfirmationDialog = <TRequest,>({
           onClick={onCancel}
           disabled={submitting}
         >
-          {state.kind === "succeeded" ? "关闭" : "取消"}
+          取消
         </button>
         {state.kind === "retryable-failure" && plan !== undefined ? (
           <button

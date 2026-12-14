@@ -90,14 +90,8 @@ const dialog = (page) => page.getByRole("dialog");
 /** 原生确认层与 Ant Drawer 同为 dialog role；按确认标题的唯一关联定位。 */
 const confirmationDialog = (page) => page.locator('dialog[aria-labelledby="confirmation-title"]');
 
-/** 成功对话框由用户关闭；关闭动作才触发宿主刷新、关 Drawer 与版本跳转。 */
-const closeConfirmation = async (page) => {
-  await expect(
-    confirmationDialog(page).locator('[data-confirmation-state="succeeded"]'),
-  ).toBeVisible();
-  await confirmationDialog(page).getByRole("button", { name: "关闭", exact: true }).click();
-  await expect(confirmationDialog(page)).toHaveCount(0);
-};
+const expectConfirmationClosed = (page) =>
+  expect(confirmationDialog(page)).toHaveCount(0, { timeout: 30_000 });
 
 /** 以页面现有 Cookie 直接调用正式 HTTP 接缝：只用于真实合成范围/数据准备与读回核对。 */
 const postJson = async (page, path, body) =>
@@ -236,7 +230,7 @@ const submitImportBatch = async (page, suffix, expectedCount, confirm) => {
     expect(body.kind, JSON.stringify(body)).toBe("succeeded");
     results.push(body.result);
   }
-  await closeConfirmation(page);
+  await expectConfirmationClosed(page);
   return results;
 };
 
@@ -398,9 +392,7 @@ test("工程上下文按历史 URL 精确读取且只读，单元精确修订落
       dialog(page).getByRole("button", { name: "确认提交", exact: true }).click(),
     );
     expect(appended.kind).toBe("spatial-revision");
-    if (await dialog(page).isVisible()) {
-      await dialog(page).getByRole("button", { name: "关闭", exact: true }).click();
-    }
+    await expectConfirmationClosed(page);
     await page.goto(`${server.origin}${withUnit(pages.F6.path)}`);
     await expect(page.locator('[data-page="scope-units"]')).toBeVisible();
   }
@@ -476,10 +468,7 @@ test("空间业务修订连续追加两次，C06 授权版本与 C11 业务版�
       dialog(page).getByRole("button", { name: "确认提交", exact: true }).click(),
     );
     expect(result.kind).toBe("spatial-revision");
-    // 空间页刷新时 ConfirmButton 仍挂载，成功框可能保留；已按正式响应确认成功后关闭以继续输入。
-    if (await dialog(page).isVisible()) {
-      await dialog(page).getByRole("button", { name: "关闭", exact: true }).click();
-    }
+    await expectConfirmationClosed(page);
     return result.revision;
   };
 
@@ -871,7 +860,7 @@ test("资料工作区取消导入零写、批量草稿自动解析并保留原�
       await page.getByRole("button", { name: "保存信息", exact: true }).click();
       await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
     });
-    await closeConfirmation(page);
+    await expectConfirmationClosed(page);
     expect(saved.kind).toBe("batch");
     const savedItem = saved.batch.items.find((item) => item.fileName === fileName);
     expect(savedItem?.metadata.name).toBe(fileName);
@@ -959,7 +948,7 @@ test("资料工作区取消导入零写、批量草稿自动解析并保留原�
     await page.getByRole("button", { name: "保存修订", exact: true }).click();
     await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
   });
-  await closeConfirmation(page);
+  await expectConfirmationClosed(page);
   expect(revised.kind).toBe("revision");
   await expect(page.getByRole("heading", { name: revisedName, level: 2 })).toBeVisible({
     timeout: 30_000,
@@ -1005,13 +994,13 @@ test("资料工作区取消导入零写、批量草稿自动解析并保留原�
     kind: "material-revision",
     resultRef: { kind: "material-placement" },
   });
-  await closeConfirmation(page);
+  await expectConfirmationClosed(page);
   await page.getByRole("button", { name: "处理与清洗", exact: true }).click();
   await submitCommand(page, "source-processing/commands", async () => {
     await page.getByRole("button", { name: "重新解析", exact: true }).click();
     await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
   });
-  await closeConfirmation(page);
+  await expectConfirmationClosed(page);
   await page.getByRole("dialog").locator(".ant-drawer-close").click();
   await page.getByRole("button", { name: "登记解析纠错", exact: true }).click();
   const correctionDrawer = page.getByRole("dialog");
@@ -1038,7 +1027,7 @@ test("资料工作区取消导入零写、批量草稿自动解析并保留原�
     kind: "material-revision",
     resultRef: { kind: "material-parse-correction" },
   });
-  await closeConfirmation(page);
+  await expectConfirmationClosed(page);
   page.off("request", captureWrite);
 });
 
@@ -1120,7 +1109,7 @@ test("手工与标准接口监测交付沿真实序列确认，取消零写且�
     const body = await settled.json();
     expect(settled.status(), JSON.stringify(body)).toBe(200);
     expect(body.sequences).toEqual([expect.objectContaining({ status: "succeeded" })]);
-    await closeConfirmation(page);
+    await expectConfirmationClosed(page);
     return { body, command: settled.request().postDataJSON() };
   };
   const manual = await submitDelivery();
@@ -1258,7 +1247,7 @@ test("监测导入经资料智能整理核对、固定分类与单位换算登�
       await page.getByRole("button", { name: "保存信息", exact: true }).click();
       await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
     });
-    await closeConfirmation(page);
+    await expectConfirmationClosed(page);
     expect(saved.kind).toBe("batch");
     expect(
       saved.batch.items.find((item) => item.fileName === fileName)?.metadata.documentType,
@@ -1380,7 +1369,7 @@ test("监测导入经资料智能整理核对、固定分类与单位换算登�
   const confirmed = await submitCommand(page, "source-ingestion/commands", () =>
     reviewDialog.getByRole("button", { name: "确认提交", exact: true }).click(),
   );
-  await closeConfirmation(page);
+  await expectConfirmationClosed(page);
   expect(confirmed.kind).toBe("workspace");
   expect(confirmed.workspace.status).toBe("confirmed");
   expect(confirmed.workspace.preparedArtifactRef).toBeTruthy();
@@ -1424,7 +1413,7 @@ test("监测导入经资料智能整理核对、固定分类与单位换算登�
   const committed = await submitCommand(page, "monitoring-workspace/commands", () =>
     importDialog.getByRole("button", { name: "确认提交", exact: true }).click(),
   );
-  await closeConfirmation(page);
+  await expectConfirmationClosed(page);
   expect(committed.kind).toBe("job");
   let completedJob;
   await expect
@@ -1488,7 +1477,7 @@ test("监测导入经资料智能整理核对、固定分类与单位换算登�
     await policy.getByRole("button", { name: "确认登记计算策略", exact: true }).click();
     await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
   });
-  await closeConfirmation(page);
+  await expectConfirmationClosed(page);
   await policy.getByRole("button", { name: "关闭", exact: true }).click();
   await expect(policy).not.toBeVisible();
   await page.getByLabel("监测截止时间", { exact: true }).fill("2026-01-02T00:00");
@@ -1497,7 +1486,7 @@ test("监测导入经资料智能整理核对、固定分类与单位换算登�
     await confirmationDialog(page).getByRole("checkbox", { name: "我已确认高影响操作" }).check();
     await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
   });
-  await closeConfirmation(page);
+  await expectConfirmationClosed(page);
   expect(frozen.kind).toBe("snapshot");
   await expect(page).toHaveURL(/snapshot=/u);
 
@@ -1599,7 +1588,7 @@ test("PDF原件不依赖解析服务即可预览缩放，损坏文件保留下�
     const response = await staged;
     expect(response.status()).toBe(200);
     const item = (await response.json()).batch.items.find((item) => item.fileName === name);
-    await closeConfirmation(page);
+    await expectConfirmationClosed(page);
     const ref = item.originalRef.reference;
     await page.goto(
       `${server.origin}${publicMaterialsPath}?category=reference&view=original&original=${encodeURIComponent(ref.entityId)}&version=${encodeURIComponent(ref.versionId)}`,
@@ -1679,7 +1668,7 @@ test("公共资料无工程导入可取消，规范发布后可采用、撤回�
   const item = body.batch.items.find((entry) => entry.fileName === fileName);
   expect(item.originalRef.kind).toBe("material-original");
   expect(item.sourceVersionRef).toBeUndefined();
-  await closeConfirmation(page);
+  await expectConfirmationClosed(page);
   await expect(page.getByRole("tab", { name: "导入记录", exact: true })).toHaveAttribute(
     "aria-selected",
     "true",
@@ -1723,6 +1712,7 @@ test("公共资料无工程导入可取消，规范发布后可采用、撤回�
   await page.reload();
   await expect(page.getByText(content, { exact: true }).first()).toBeVisible();
   await page.getByRole("button", { name: "资料信息", exact: true }).click();
+  await page.getByLabel("发布理由").fill("合成样本，待甲方复核。验证规范发布与采用。");
   await page.getByRole("button", { name: "确认发布", exact: true }).click();
   const publicationResponse = page.waitForResponse(
     (response) =>
@@ -1732,7 +1722,7 @@ test("公共资料无工程导入可取消，规范发布后可采用、撤回�
   await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
   const published = await publicationResponse;
   expect(published.status(), JSON.stringify(await published.json())).toBe(200);
-  await closeConfirmation(page);
+  await expectConfirmationClosed(page);
 
   await page.context().clearCookies();
   // 公共资料维护在系统管理页；工程采用是工程准备页的独立承载。
@@ -1769,7 +1759,7 @@ test("公共资料无工程导入可取消，规范发布后可采用、撤回�
   await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
   const adoptedResponse = await adopt;
   expect(adoptedResponse.status(), JSON.stringify(await adoptedResponse.json())).toBe(200);
-  await closeConfirmation(page);
+  await expectConfirmationClosed(page);
   const adoptionId = adoptionWrites[0].postDataJSON().action.adoptionId;
   await page.getByRole("button", { name: "工程已采用", exact: true }).click();
   const adopted = page.getByRole("list", { name: "工程已采用资料", exact: true });
@@ -1788,7 +1778,7 @@ test("公共资料无工程导入可取消，规范发布后可采用、撤回�
   await page.getByRole("button", { name: "撤回采用", exact: true }).click();
   await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
   expect((await withdraw).status()).toBe(200);
-  await closeConfirmation(page);
+  await expectConfirmationClosed(page);
   await expect(page.getByRole("textbox", { name: "采用修订号", exact: true })).toHaveValue("2");
   const readAdoption = async (revision) => {
     const response = await page.request.get(
@@ -1834,7 +1824,7 @@ test("公共资料按指定账号发布，取消保留范围且未列入账号�
   const item = (await stagedResponse.json()).batch.items.find(
     (entry) => entry.fileName === fileName,
   );
-  await closeConfirmation(page);
+  await expectConfirmationClosed(page);
   const base = `/api/v1/material-library/materials/${encodeURIComponent(item.originalRef.reference.entityId)}/originals/${encodeURIComponent(item.originalRef.reference.versionId)}`;
   await expect
     .poll(
@@ -1848,6 +1838,7 @@ test("公共资料按指定账号发布，取消保留范围且未列入账号�
     `${server.origin}${publicMaterialsPath}?category=reference&original=${encodeURIComponent(item.originalRef.reference.entityId)}&version=${encodeURIComponent(item.originalRef.reference.versionId)}`,
   );
   await page.getByRole("button", { name: "资料信息", exact: true }).click();
+  await page.getByLabel("发布理由").fill("合成样本，待甲方复核。验证指定账号可见范围。");
   await page.getByRole("combobox", { name: "资料可见范围", exact: true }).click();
   await page.locator(".ant-select-dropdown:visible").getByText("指定账号", { exact: true }).click();
   const publish = page.getByRole("button", { name: "确认发布", exact: true });
@@ -1881,7 +1872,7 @@ test("公共资料按指定账号发布，取消保留范围且未列入账号�
     kind: "specified",
     accountIds: [server.operatorAccountId],
   });
-  await closeConfirmation(page);
+  await expectConfirmationClosed(page);
   page.off("request", capture);
   expect(writes).toBe(1);
   await page.context().clearCookies();
@@ -1951,14 +1942,14 @@ test("工程规则编制读取精确来源、覆盖与差异，停靠区意见�
   expect((await read()).body.session.revision).toBe(initial.session.revision);
   await chat.getByRole("button", { name: "保存意见", exact: true }).click();
   await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
-  await closeConfirmation(page);
+  await expectConfirmationClosed(page);
   const feedback = (await read()).body;
   expect(feedback.session.sessionId).toBe(sessionId);
   expect(feedback.session.revision).toBeGreaterThan(initial.session.revision);
   await chat.getByLabel("编制意见").fill("合成续编：补充现场记录要求");
   await chat.getByRole("button", { name: "按意见编制", exact: true }).click();
   await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
-  await closeConfirmation(page);
+  await expectConfirmationClosed(page);
   await expect
     .poll(async () => (await read()).body?.latestRevision?.reference, { timeout: 60000 })
     .not.toEqual(initial.latestRevision.reference);
@@ -2048,7 +2039,7 @@ test("运行事实批量修订以必填理由提交并按修订续办原任务�
   await expect(page.getByLabel("现场条件的值")).toHaveValue("人工核对现场条件，合成样本待甲方复核");
   await page.getByRole("button", { name: "确认修订（2项）", exact: true }).click();
   await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
-  await closeConfirmation(page);
+  await expectConfirmationClosed(page);
   page.off("request", capture);
   expect(writes).toBe(1);
   await expect.poll(() => new URL(page.url()).searchParams.get("factRevision")).toBeTruthy();
@@ -2066,7 +2057,7 @@ test("运行事实批量修订以必填理由提交并按修订续办原任务�
     await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
   });
   expect(resumed.agentTaskRef).toEqual(taskRef);
-  await closeConfirmation(page);
+  await expectConfirmationClosed(page);
   await expect
     .poll(async () => (await server.readRuleFactTask(taskRef)).state.status, { timeout: 60000 })
     .toBe("completed");
@@ -2107,7 +2098,7 @@ for (const scenario of ["return", "partial"] as const) {
           .getByRole("button", { name: "确认提交", exact: true })
           .click();
       });
-      await closeConfirmation(page);
+      await expectConfirmationClosed(page);
       await expect
         .poll(async () => (await read()).state.latestCandidateVersion, { timeout: 60000 })
         .toBe(2);
@@ -2122,13 +2113,13 @@ for (const scenario of ["return", "partial"] as const) {
     await page.getByLabel("修订原因", { exact: true }).fill("按冻结报告核对现场条件");
     await page.getByRole("button", { name: "确认修订（1项）", exact: true }).click();
     await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
-    await closeConfirmation(page);
+    await expectConfirmationClosed(page);
     await expect.poll(() => new URL(page.url()).searchParams.get("factRevision")).toBeTruthy();
     await page.getByRole("button", { name: "按修订继续", exact: true }).click();
     await submitCommand(page, "commands/agent-task.resume-task", async () => {
       await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
     });
-    await closeConfirmation(page);
+    await expectConfirmationClosed(page);
     await expect
       .poll(async () => (await read()).state.status, { timeout: 60000 })
       .toBe("completed");

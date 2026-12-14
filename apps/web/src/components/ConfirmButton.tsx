@@ -1,3 +1,4 @@
+import { App } from "antd";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { UNSAFE_LocationContext } from "react-router-dom";
 
@@ -56,6 +57,7 @@ export function ConfirmButton<TRequest>({
   onSucceeded,
   onClosed,
 }: ConfirmButtonPropsV1<TRequest>) {
+  const { message } = App.useApp();
   const [controller] = useState(() => createConfirmationController<TRequest>());
   const [state, setState] = useState<ConfirmationStateV1<TRequest>>(() => controller.getState());
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -102,10 +104,14 @@ export function ConfirmButton<TRequest>({
 
   // 首次提交与重试共用同一条成功出口：业务事实只关心成功与否，不关心第几次送达。
   const finishSubmit = (ok: boolean): void => {
-    sync();
-    if (!ok) return;
     const next = controller.getState();
-    if (next.kind === "succeeded") onSucceeded?.(next.result);
+    if (ok && next.kind === "succeeded") {
+      // 部分页面在成功回调中登记关闭后要执行的刷新或跳转。
+      onSucceeded?.(next.result);
+      controller.cancel();
+      void message.success({ content: <span role="status">提交成功</span>, duration: 2 });
+    }
+    sync();
   };
 
   const confirm = async (): Promise<void> => {

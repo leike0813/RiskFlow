@@ -185,18 +185,8 @@ const localDateTimeNow = (page) =>
 /** 审批详情本身也是对话框，命令完成后仍应保持打开。 */
 const confirmationDialog = (page) => page.locator('dialog[aria-labelledby="confirmation-title"]');
 
-/**
- * 收口成功态对话框：提交成功后原生 dialog 仍留在页面上（只呈现「命令已提交」），
- * 若调用方随成功刷新或导航而卸载了触发组件，对话框随之消失。两条路都收口到「对话框不存在」。
- */
-const closeConfirmationDialog = async (page) => {
-  const dialog = confirmationDialog(page);
-  await expect(async () => {
-    if (!(await dialog.isVisible())) return;
-    await dialog.getByRole("button", { name: "关闭", exact: true }).click({ timeout: 2_000 });
-  }).toPass({ timeout: 30_000 });
-  await expect(dialog).toHaveCount(0);
-};
+const expectConfirmationClosed = (page) =>
+  expect(confirmationDialog(page)).toHaveCount(0, { timeout: 30_000 });
 
 test("资料来源由用户声明，修改范围重新读取，切换工程清除来源", async ({ page }) => {
   await login(page, server.operatorLogin, withProject("/assessment?tab=records", {}, false));
@@ -1249,7 +1239,7 @@ test("业务准备等待显示缺项，继续提交原准备引用并刷新状�
     `${server.paginatedRunRef.reference.entityId}@${stateVersion}`,
   );
   await dialog.getByRole("button", { name: "确认提交" }).click();
-  await closeConfirmationDialog(page);
+  await expectConfirmationClosed(page);
   // 刷新只在 onSucceeded 里发生：等待终局被判成终态失败时不会重读，
   // 因此重读发生即证明恢复运行的 waiting 终局走了成功分支。
   await expect.poll(() => reads).toBeGreaterThan(before);
@@ -1664,7 +1654,7 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
   expect(adopted.status, `采纳应成立，实际 ${JSON.stringify(adopted.body)}`).toBe(200);
   expect(adopted.body.result.kind, JSON.stringify(adopted.body)).toBe("adoption");
   await expect(page.locator("[data-review-status=approved]")).toBeVisible();
-  await closeConfirmationDialog(page);
+  await expectConfirmationClosed(page);
 
   // ---- 5. 采纳已真实跑通预测运行：回读任务关系拿到真实 effectForecastRef ----
   const forecastRead = await postBranch(
@@ -1709,7 +1699,7 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
   const execution = { status: executionHttp.status(), body: await executionHttp.json() };
   expect(execution.status, JSON.stringify(execution.body)).toBe(200);
   const executionRef = execution.body.result.executionRecordRef;
-  await closeConfirmationDialog(page);
+  await expectConfirmationClosed(page);
   await expect
     .poll(() => new URL(page.url()).searchParams.get("recordVersion"))
     .toBe(executionRef.reference.versionId);
@@ -1848,7 +1838,7 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
   const draftBody = await draftHttp.json();
   expect(draftHttp.status(), JSON.stringify(draftBody)).toBe(200);
   expect(draftBody.result.knowledgeRevisionRef).toBeTruthy();
-  await closeConfirmationDialog(page);
+  await expectConfirmationClosed(page);
   const knowledgeDetails = await openTechnicalDetails(
     page.locator("main"),
     draftBody.result.knowledgeRevisionRef.reference.entityId,
@@ -3304,7 +3294,7 @@ test("任务关闭经高影响确认形成新版本，取消零写入且历史�
   const closedRef = closed.body.result.warningResponseTaskRef;
   expect(closedRef.reference.entityId).toBe(taskRef.reference.entityId);
   expect(closedRef.reference.versionId).not.toBe(taskRef.reference.versionId);
-  await closeConfirmationDialog(page);
+  await expectConfirmationClosed(page);
   await expect(page.getByLabel("关闭原因码")).toHaveCount(0);
   const closedRecord = await read({ operation: "task-read", warningResponseTaskRef: closedRef });
   expect(closedRecord.status).toBe("closed");

@@ -944,7 +944,7 @@ test("报告生成经统一确认：取消零生成命令，确认按冻结查�
 
   // 重试复用同一冻结身份：queryId、requestedAt 与载荷逐字节不变。
   await dialog.getByRole("button", { name: "重试" }).click();
-  await expect(dialog.getByText("命令已提交")).toBeVisible({ timeout: 30_000 });
+  await expect(dialog).toHaveCount(0, { timeout: 30_000 });
   expect(exportBodies).toHaveLength(2);
   expect(exportBodies[1]).toEqual(exportBodies[0]);
   const envelope = exportBodies[0];
@@ -1107,11 +1107,12 @@ test("系统管理表单直接确认：取消零写、单次提交且工程草�
   await page.getByRole("button", { name: "创建账号", exact: true }).click();
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "确认提交", exact: true }).click();
-  await expect(dialog.getByText("命令已提交")).toBeVisible({ timeout: 30_000 });
-  await expect(dialog.getByRole("button", { name: "关闭", exact: true })).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "取消", exact: true })).toHaveCount(0);
-  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
-  await expect(dialog).toHaveCount(0);
+  await expect(dialog).toHaveCount(0, { timeout: 30_000 });
+  const notice = page.getByRole("status").filter({ hasText: "提交成功" });
+  await expect(notice).toBeVisible();
+  await page.getByLabel("登录名", { exact: true }).click();
+  await expect(page.getByLabel("登录名", { exact: true })).toBeFocused();
+  await expect(notice).toHaveCount(0);
 
   await expect(page.getByRole("cell", { name: new RegExp(displayName) })).toBeVisible({
     timeout: 30_000,
@@ -1138,9 +1139,7 @@ test("系统管理表单直接确认：取消零写、单次提交且工程草�
   await page.getByRole("button", { name: "开通工程", exact: true }).click();
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "确认提交", exact: true }).click();
-  await expect(dialog.getByText("命令已提交")).toBeVisible({ timeout: 30_000 });
-  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
-  await expect(dialog).toHaveCount(0);
+  await expect(dialog).toHaveCount(0, { timeout: 30_000 });
   expect(commands).toHaveLength(2);
   expect(commands.map((command) => JSON.parse(command).payload.kind)).toEqual([
     "create-account",
@@ -1167,7 +1166,7 @@ test("系统管理表单直接确认：取消零写、单次提交且工程草�
   expect(commands).toHaveLength(2);
   await add.click();
   await dialog.getByRole("button", { name: "确认提交" }).click();
-  await dialog.getByRole("button", { name: "关闭" }).click();
+  await expect(dialog).toHaveCount(0);
   expect(commands).toHaveLength(3);
   const added = JSON.parse(commands[2]!).payload;
   expect(added).toMatchObject({
@@ -1186,7 +1185,7 @@ test("系统管理表单直接确认：取消零写、单次提交且工程草�
   await expect(account).toBeDisabled();
   await page.getByRole("button", { name: "提交修订" }).click();
   await dialog.getByRole("button", { name: "确认提交" }).click();
-  await dialog.getByRole("button", { name: "关闭" }).click();
+  await expect(dialog).toHaveCount(0);
   expect(JSON.parse(commands[3]!).payload).toMatchObject({
     membershipId: added.membershipId,
     expectedVersion: { entityId: added.membershipId },
@@ -1380,7 +1379,7 @@ test("公共资料维护资格经管理 UI 授予与撤销：取消零写、真�
     entityId: `material-library-grant:${viewer.accountRef.entityId}`,
     versionId: "1",
   });
-  await expect(dialog.getByText("命令已提交")).toBeVisible({ timeout: 30_000 });
+  await expect(dialog).toHaveCount(0, { timeout: 30_000 });
   expect(materialGrantCommands).toHaveLength(1);
   expect(materialGrantCommands[0].payload).toEqual({
     kind: "revise-material-library-grant",
@@ -1388,8 +1387,6 @@ test("公共资料维护资格经管理 UI 授予与撤销：取消零写、真�
     accountId: viewer.accountRef.entityId,
     canMaintain: true,
   });
-  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
-  await expect(dialog).toHaveCount(0);
 
   const grantRevision = grantReceipt.result.resultRef;
   accounts = await administrationQuery(page, { kind: "accounts", pageSize: 25 });
@@ -1420,7 +1417,7 @@ test("公共资料维护资格经管理 UI 授予与撤销：取消零写、真�
     entityId: grantRevision.entityId,
     versionId: "2",
   });
-  await expect(dialog.getByText("命令已提交")).toBeVisible({ timeout: 30_000 });
+  await expect(dialog).toHaveCount(0, { timeout: 30_000 });
   expect(materialGrantCommands).toHaveLength(2);
   expect(materialGrantCommands[1].payload).toEqual({
     kind: "revise-material-library-grant",
@@ -1428,8 +1425,6 @@ test("公共资料维护资格经管理 UI 授予与撤销：取消零写、真�
     accountId: viewer.accountRef.entityId,
     canMaintain: false,
   });
-  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
-  await expect(dialog).toHaveCount(0);
 
   accounts = await administrationQuery(page, { kind: "accounts", pageSize: 25 });
   expect(

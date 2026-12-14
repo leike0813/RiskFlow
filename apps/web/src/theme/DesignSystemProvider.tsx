@@ -7,7 +7,7 @@
  * - SSR/隔离测试通过 `themes` 显式注入，不另抄一套 hex 作为默认值。
  * - 解析只发生在初始化/模式变化。轮询、图表单元格与每次渲染都不再读 DOM。
  */
-import { ConfigProvider, theme as antdTheme, type ThemeConfig } from "antd";
+import { App, ConfigProvider, theme as antdTheme, type ThemeConfig } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import {
   createContext,
@@ -135,7 +135,7 @@ export function DesignSystemProvider({
   return (
     <DesignSystemThemeContext.Provider value={value}>
       <ConfigProvider locale={zhCN} theme={value.antd}>
-        {children}
+        <App component={false}>{children}</App>
       </ConfigProvider>
     </DesignSystemThemeContext.Provider>
   );

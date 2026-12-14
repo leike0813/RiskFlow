@@ -165,7 +165,6 @@ import {
 } from "./crypto.js";
 
 export { SYSTEM_NAMESPACE } from "../postgres/transaction-unit.js";
-const SESSION_IDLE_MS = 30 * 60 * 1000;
 const SESSION_ABSOLUTE_MS = 12 * 60 * 60 * 1000;
 const CONTEXT_TTL_MS = 5 * 60 * 1000;
 // D-20 来源读取的有界上限：签发快照里的来源版本引用逐项校验，不截断后宣称覆盖完整。
@@ -496,6 +495,13 @@ const randomId = (prefix: string): string => `${prefix}-${randomUUID()}`;
 const accountRevisionRef = (accountId: string, version: number): VersionReference =>
   ref(accountId, String(version));
 
+// 新签发的两个期限相同。保留旧会话已经生效的较早截止时间，避免过期会话重新可用。
+const sessionDeadlineMs = (session: LocalSessionRow): number =>
+  Math.min(
+    asDate(session.idle_expires_at).getTime(),
+    asDate(session.absolute_expires_at).getTime(),
+  );
+
 /**
  * 会话元数据：会话与账号引用、到期时间、首次改密限制与受限标志的唯一投影。
  * 自省只回报它；登录结果在它之上追加 token 与管理上下文，两处不各写一套字段计算。
@@ -510,14 +516,7 @@ const sessionMetadata = (
     accountRef: ref(session.account_id, String(session.credential_version)),
     passwordChangeRequired,
     restricted,
-    expiresAt: iso(
-      new Date(
-        Math.min(
-          asDate(session.idle_expires_at).getTime(),
-          asDate(session.absolute_expires_at).getTime(),
-        ),
-      ),
-    ),
+    expiresAt: iso(new Date(sessionDeadlineMs(session))),
   });
 
 const sessionResult = (
@@ -2345,13 +2344,7 @@ export const createPostgresLocalIdentityAccess = (
     );
     const now = nowDate(clock).getTime();
     if (session.revoked_at !== null) throw makeAccessError("SESSION_REVOKED", stage, clock);
-    if (
-      now >=
-      Math.min(
-        asDate(session.idle_expires_at).getTime(),
-        asDate(session.absolute_expires_at).getTime(),
-      )
-    ) {
+    if (now >= sessionDeadlineMs(session)) {
       throw makeAccessError("SESSION_EXPIRED", stage, clock);
     }
     if (
@@ -2369,23 +2362,16 @@ export const createPostgresLocalIdentityAccess = (
   const touchSession = async (
     database: AccessDb,
     authenticated: AuthenticatedSession,
-  ): Promise<AuthenticatedSession> => {
+  ): Promise<void> => {
     const now = nowDate(clock);
-    const absolute = asDate(authenticated.session.absolute_expires_at);
-    const idle = new Date(now.getTime() + SESSION_IDLE_MS);
-    const nextIdle = idle.getTime() < absolute.getTime() ? idle : absolute;
-    if (nextIdle.getTime() <= now.getTime())
+    if (now.getTime() >= sessionDeadlineMs(authenticated.session))
       throw makeAccessError("SESSION_EXPIRED", "session.touch", clock);
     await database
       .updateTable("business.local_sessions")
-      .set({ last_seen_at: now, idle_expires_at: nextIdle })
+      .set({ last_seen_at: now })
       .where("session_id", "=", authenticated.session.session_id)
       .where("revoked_at", "is", null)
       .execute();
-    return {
-      account: authenticated.account,
-      session: { ...authenticated.session, last_seen_at: now, idle_expires_at: nextIdle },
-    };
   };
 
   const insertSystemAdministrationContext = async (
@@ -2662,7 +2648,6 @@ export const createPostgresLocalIdentityAccess = (
   ): Promise<{ readonly session: LocalSessionRow; readonly token: string }> => {
     const generated = createSessionToken(tokenKey, randomBytes);
     const sessionId = generated.sessionId.toString("base64url");
-    const idleExpiresAt = new Date(now.getTime() + SESSION_IDLE_MS);
     const absoluteExpiresAt = new Date(now.getTime() + SESSION_ABSOLUTE_MS);
     const session: LocalSessionRow = {
       session_id: sessionId,
@@ -2676,7 +2661,7 @@ export const createPostgresLocalIdentityAccess = (
       account_security_version: account.security_version,
       created_at: now,
       last_seen_at: now,
-      idle_expires_at: idleExpiresAt,
+      idle_expires_at: absoluteExpiresAt,
       absolute_expires_at: absoluteExpiresAt,
       revoked_at: null,
       revocation_reason: null,
@@ -2757,8 +2742,7 @@ export const createPostgresLocalIdentityAccess = (
             const sessionActive =
               session !== undefined &&
               session.revoked_at === null &&
-              asDate(session.absolute_expires_at).getTime() > nowDate(clock).getTime() &&
-              asDate(session.idle_expires_at).getTime() > nowDate(clock).getTime();
+              sessionDeadlineMs(session) > nowDate(clock).getTime();
             if (
               sessionActive &&
               account !== undefined &&
@@ -3113,9 +3097,7 @@ export const createPostgresLocalIdentityAccess = (
   /**
    * 会话自省：沿既有会话验证路径回报无 token 元数据。
    *
-   * 允许受限会话通过（改密仍受业务授权限制），并按既有会话使用规则推进空闲期限——
-   * 绝不越过绝对期限。停用、撤销、密码或密钥版本不符、空闲/绝对期限到达都按会话失效类别
-   * 失败，调用方据此区分「没有有效会话」与技术故障。这里不签发任何授权上下文。
+   * 允许受限会话自省，不延长会话期限，也不签发授权上下文。
    */
   const readSession = async (command: ReadSessionCommandV1): Promise<SessionMetadataV1> => {
     const parsed = ReadSessionCommandV1Schema.safeParse(command);
@@ -3130,11 +3112,11 @@ export const createPostgresLocalIdentityAccess = (
           "session.read",
           true,
         );
-        const touched = await touchSession(tx, authenticated);
+        await touchSession(tx, authenticated);
         return sessionMetadata(
-          touched.session,
-          touched.account.password_change_required,
-          touched.account.password_change_required,
+          authenticated.session,
+          authenticated.account.password_change_required,
+          authenticated.account.password_change_required,
         );
       });
     } catch (error) {
@@ -3163,8 +3145,8 @@ export const createPostgresLocalIdentityAccess = (
             valid.invocation.sessionToken,
             "authorize.session",
           );
-          const touched = await touchSession(tx, authenticated);
-          actorId = touched.account.account_id;
+          await touchSession(tx, authenticated);
+          actorId = authenticated.account.account_id;
         } else {
           if (
             parentContext === undefined ||
@@ -4694,11 +4676,11 @@ export const createPostgresLocalIdentityAccess = (
           if (membership === undefined || membership.status !== "active") {
             throw makeAccessError("AUTHORIZATION_DENIED", "project-access.read", clock);
           }
-          const touched = await touchSession(tx, authenticated);
+          await touchSession(tx, authenticated);
           await appendSecurityAudit(
             tx,
             securityAudit("project-access.read", "success", "ACCESS_PRESENTED", nowDate(clock), {
-              subject_ref: touched.account.account_id,
+              subject_ref: authenticated.account.account_id,
               project_ref: valid.projectId,
               request_ref: valid.requestId,
               policy_ref: jsonValue(ACCESS_POLICY_REF_V1),

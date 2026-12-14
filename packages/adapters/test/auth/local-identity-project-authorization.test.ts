@@ -1992,7 +1992,7 @@ describe.sequential("local identity and project authorization", () => {
     expect(p95).toBeLessThanOrEqual(100);
   }, 180_000);
 
-  it("session introspection reports token-free metadata and honours both deadlines", async () => {
+  it("session introspection reports token-free metadata without extending the deadline", async () => {
     const managerMetadata = await access!.readSession({
       kind: "introspect-session",
       sessionToken: managerSessionToken!,
@@ -2005,29 +2005,12 @@ describe.sequential("local identity and project authorization", () => {
     expect(managerMetadata.passwordChangeRequired).toBe(false);
     expect(managerMetadata.restricted).toBe(false);
 
-    const liveSession = async () =>
-      (
-        await fixture!.adminPool.query<{ idle_expires_at: Date; absolute_expires_at: Date }>(
-          `SELECT session.idle_expires_at, session.absolute_expires_at
-             FROM business.local_sessions session
-             JOIN business.local_accounts account ON account.account_id = session.account_id
-            WHERE account.login_name = $1 AND session.revoked_at IS NULL
-            ORDER BY session.created_at DESC LIMIT 1`,
-          ["user001"],
-        )
-      ).rows[0]!;
-    const beforeRead = await liveSession();
     clock.advance(60 * 1000);
-    await access!.readSession({ kind: "introspect-session", sessionToken: managerSessionToken! });
-    const afterRead = await liveSession();
-    // 有效读取按既有会话使用规则推进空闲期限。
-    expect(new Date(afterRead.idle_expires_at).getTime()).toBeGreaterThan(
-      new Date(beforeRead.idle_expires_at).getTime(),
-    );
-    // 绝对期限不因反复自省而延后。
-    expect(new Date(afterRead.absolute_expires_at).getTime()).toBe(
-      new Date(beforeRead.absolute_expires_at).getTime(),
-    );
+    const afterRead = await access!.readSession({
+      kind: "introspect-session",
+      sessionToken: managerSessionToken!,
+    });
+    expect(afterRead.expiresAt).toBe(managerMetadata.expiresAt);
   }, 180_000);
 
   it("session introspection keeps restricted sessions introspectable", async () => {
@@ -3041,18 +3024,29 @@ describe.sequential("local identity and project authorization", () => {
       sessionToken: throttleLogin.sessionToken,
       newPassword: THROTTLE_PASSWORD,
     });
-    clock.advance(30 * 60 * 1000 + 1);
+    expect(Date.parse(timeoutSession.expiresAt) - clock.now().getTime()).toBe(12 * 60 * 60 * 1000);
+    // 独立测试库保留一笔旧的较早截止时间，确保升级不会恢复过期会话。
+    await fixture!.adminPool.query(
+      "UPDATE business.local_sessions SET idle_expires_at = created_at + interval '30 minutes' WHERE session_id = $1",
+      [timeoutSession.sessionRef.entityId],
+    );
+    clock.advance(30 * 60 * 1000);
     await expect(
       access!.authorize({
         invocation: { kind: "human-session", sessionToken: timeoutSession.sessionToken },
-        invocationId: "authorize-idle-timeout",
+        invocationId: "authorize-previous-deadline",
         projectId: "project-a",
         branch: "projection.query",
         requestedSpatialScopeRefs: [],
         requestedSourceVersionRefs: [],
       }),
     ).rejects.toMatchObject({ details: { code: "SESSION_EXPIRED" } });
-    clock.advance(11 * 60 * 60 * 1000 + 30 * 60 * 1000 + 1);
+    clock.advance(30 * 60 * 1000);
+    const active = await access!.readSession({
+      kind: "introspect-session",
+      sessionToken: managerSessionToken!,
+    });
+    clock.advance(Date.parse(active.expiresAt) - clock.now().getTime());
     await expect(
       access!.authorize({
         invocation: { kind: "human-session", sessionToken: managerSessionToken! },

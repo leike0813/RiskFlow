@@ -341,7 +341,7 @@ test("工程上下文确认时登录过期，重新登录回到原工程且不�
     if (request.url().endsWith("/engineering-workspace/commands")) submissions++;
   });
   const response = page.waitForResponse("**/engineering-workspace/commands");
-  sessionOffsetMs = 60 * 60 * 1000;
+  sessionOffsetMs = 12 * 60 * 60 * 1000;
   try {
     await confirm.click();
     expect((await response).status()).toBe(401);
@@ -578,9 +578,13 @@ test("空间业务修订连续追加两次，C06 授权版本与 C11 业务版�
   await page.getByLabel("登记理由", { exact: true }).fill("合成样本，待甲方复核");
   await page.getByLabel("尚缺资料（可选）", { exact: true }).fill("注浆专项方案");
   await page.getByRole("button", { name: "新增工序", exact: true }).click();
+  // 模拟现场确认框停留一小时，仍由本人点击确认，服务端正常受理。
+  sessionOffsetMs = 60 * 60 * 1000;
   const created = await submitCommand(page, "commands/engineering-data.maintain-process", () =>
     dialog(page).getByRole("button", { name: "确认提交", exact: true }).click(),
-  );
+  ).finally(() => {
+    sessionOffsetMs = 0;
+  });
   expect(created.kind).toBe("process");
   await expectConfirmationClosed(page);
   const updated = await readSpatialRevision(page, scopeId);

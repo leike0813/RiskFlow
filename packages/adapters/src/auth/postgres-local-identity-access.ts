@@ -1529,6 +1529,63 @@ export const createPostgresLocalIdentityAccess = (
     }
   };
 
+  const projectCommandActor = async (database: AccessDb, command: ProjectAccessCommandV1) => {
+    if (command.kind !== "revise-source-access")
+      return adminActorForProjectCommand(database, command, clock);
+    const stored = await loadStoredContext(database, command.authorizationContextRef);
+    const context = stored?.context;
+    if (
+      !stored ||
+      context?.invocation.kind !== "system" ||
+      context.invocation.reasonCode !== "confirmed-source-import"
+    )
+      return adminActorForProjectCommand(database, command, clock);
+
+    // 已确认的后台任务凭交付回执续办首次绑定，旧上下文只确定原登记人和区段。
+    const stage = "source-import.initial-access";
+    const branch = "engineering-data.register-source-delivery";
+    if (
+      stored.row.branch !== branch ||
+      context.projectId !== command.projectId ||
+      context.actorId !== command.registeredByAccountId ||
+      command.expectedVersion !== "none" ||
+      command.visibility !== "restricted" ||
+      command.allowedAccountIds.length !== 1 ||
+      command.allowedAccountIds[0] !== context.actorId ||
+      sha256CanonicalJson(command.spatialScopeRefs) !==
+        sha256CanonicalJson(context.spatialScopeRefs)
+    )
+      throw authorizationDenied(stage, branch);
+    const receipt = await sql`SELECT 1 FROM business.command_receipts
+      WHERE project_id=${command.projectId} AND actor_ref=${context.actorId}
+        AND command_kind='engineering-data.register-source-delivery.v1'
+        AND command_id=${stored.row.invocation_id} AND completed_at IS NOT NULL
+        AND authorization_context_ref=${JSON.stringify(command.authorizationContextRef)}::jsonb
+        AND result_ref=${JSON.stringify(command.sourceVersionRef)}::jsonb LIMIT 1`.execute(
+      database,
+    );
+    if (!receipt.rows.length) throw authorizationDenied(stage, branch);
+    const current = await evaluateCurrentAccess(
+      database,
+      context.actorId,
+      command.projectId,
+      branch,
+      command.spatialScopeRefs,
+      [],
+      stage,
+    );
+    const snapshot = stored.row.revision_snapshot;
+    if (
+      typeof snapshot !== "object" ||
+      snapshot === null ||
+      Array.isArray(snapshot) ||
+      !("accountSecurityVersion" in snapshot) ||
+      snapshot.accountSecurityVersion !== current.account.security_version
+    )
+      throw makeAccessError("SESSION_REVOKED", stage, clock);
+    return context.actorId;
+  };
+
   const projectCommand = async (
     command: ProjectAccessCommandV1,
   ): Promise<AccessCommandResultV1> => {
@@ -1538,7 +1595,7 @@ export const createPostgresLocalIdentityAccess = (
     }
     const valid = parsed.data;
     try {
-      const actor = await adminActorForProjectCommand(db, valid, clock);
+      const actor = await projectCommandActor(db, valid);
       const receipt = await transactionUnit.execute(
         atomicCommand(valid, actor, valid.projectId, jsonValue(valid) as Record<string, JsonValue>),
         preserveAccessErrorsInTransaction(async (context) => {
@@ -1546,7 +1603,7 @@ export const createPostgresLocalIdentityAccess = (
           await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`riskflow.project-access.${valid.projectId}`}, 0))`.execute(
             tx,
           );
-          const txActor = await adminActorForProjectCommand(tx, valid, clock);
+          const txActor = await projectCommandActor(tx, valid);
           if (txActor !== actor)
             throw makeAccessError("STALE_ACCESS_VERSION", "project.authorize", clock);
           const now = nowDate(clock);

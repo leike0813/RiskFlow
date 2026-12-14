@@ -4045,6 +4045,45 @@ describe("部署基础输入装配", () => {
         draft.items.map((item) => item.parseStatus),
         JSON.stringify(draft.items),
       ).toEqual(["succeeded", "succeeded"]);
+      // 同一批整工程草稿，分别登记到子区段和根区段。
+      const childId = "draft-child-scope";
+      const childCreated = await host.app.inject({
+        method: "POST",
+        url: "/api/v1/projects/first-project/access/commands",
+        headers,
+        payload: {
+          commandId: "create-import-scope",
+          idempotencyKey: "create-import-scope",
+          issuedAt: now,
+          payload: {
+            kind: "create-spatial-scope",
+            expectedVersion: "none",
+            scopeId: childId,
+            parentScopeRef: { kind: "spatial-scope", reference: scope },
+          },
+        },
+      });
+      expect(childCreated.statusCode, childCreated.body).toBe(200);
+      const childSpatial = await workspace(
+        "child-spatial-revision",
+        {
+          kind: "spatial",
+          spatialScopeRef: {
+            kind: "spatial-scope",
+            reference: childCreated.json().result.resultRef,
+          },
+          projectRevisionRef: updated.json().result.revision.projectRevisionRef,
+          expectedVersion: "none",
+          name: "合成子区段",
+          worksiteLocation: "合成工点",
+          applicabilityOverrides: {},
+          status: "active",
+          effectivePeriod: { validFrom: now },
+        },
+        "commands",
+      );
+      expect(childSpatial.statusCode, childSpatial.body).toBe(200);
+      const childRef = childSpatial.json().result.revision.spatialScopeRef;
       const metadata = {
         projectRevisionRef: uploadRequest.payload.projectRevisionRef,
         spatialScopeRef: uploadRequest.payload.spatialScopeRef,
@@ -4058,7 +4097,11 @@ describe("部署基础输入装配", () => {
           expectedRevision: draft.revision,
           items: batchFiles.map((file) => ({
             itemId: file.itemId,
-            metadata: { ...metadata, name: file.fileName },
+            metadata: {
+              ...metadata,
+              name: file.fileName,
+              ...(file.itemId === "draft-md" ? { spatialScopeRef: childRef } : {}),
+            },
           })),
         })
       ).batch;
@@ -4096,35 +4139,88 @@ describe("部署基础输入装配", () => {
         },
         finalMigrationVersion,
       });
+      const jobs = (attempt) =>
+        postgres.adminPool.query(
+          "SELECT status,payload FROM business.source_import_jobs WHERE batch_id=$1 AND attempt=$2 ORDER BY item_id",
+          [draft.batchId, attempt],
+        );
+      let jobStates;
       try {
         expect(sourceWorker.capability).toBe("source-processing");
-        await sourceWorker.runOnce();
-        await sourceWorker.runOnce();
-        await sourceWorker.runOnce();
+        // 仅在本测试空库阻断首次绑定，模拟登记已落库但授权未完成。
+        await postgres.adminPool.query(
+          "ALTER TABLE business.source_access_policies ADD CONSTRAINT interrupt_grant CHECK (false) NOT VALID",
+        );
+        for (let i = 0; i < 3; i++) await sourceWorker.runOnce();
+        await postgres.adminPool.query(
+          "ALTER TABLE business.source_access_policies DROP CONSTRAINT interrupt_grant",
+        );
+        const interrupted = await jobs(1);
+        expect(interrupted.rows.map((row) => row.status)).toEqual(["failed", "failed"]);
+        const pending = await postgres.adminPool.query(
+          "SELECT source_version_ref,authorization_context_ref FROM business.source_versions WHERE access_status='pending-access'",
+        );
+        expect(pending.rows).toHaveLength(2);
+        const work = interrupted.rows.map((row) => row.payload.registerWork.authorization);
+        const auth = work[0];
+        const ownVersion = pending.rows.find(
+          (row) =>
+            row.authorization_context_ref.reference.entityId ===
+            auth.authorizationContextRef.reference.entityId,
+        ).source_version_ref;
+        await expect(
+          host.foundation.access.administerProject({
+            kind: "revise-source-access",
+            projectId: "first-project",
+            commandId: "must-not-share",
+            idempotencyKey: "must-not-share",
+            expectedVersion: "none",
+            authorizationContextRef: auth.authorizationContextRef,
+            sourceVersionRef: ownVersion,
+            registeredByAccountId: auth.actorId,
+            visibility: "project-shared",
+            allowedAccountIds: [],
+            spatialScopeRefs: auth.spatialScopeRefs,
+          }),
+        ).rejects.toMatchObject({ details: { code: "AUTHORIZATION_DENIED" } });
+        await postgres.adminPool.query(
+          "UPDATE business.authorization_contexts SET decided_at=clock_timestamp()-interval '10 minutes', expires_at=clock_timestamp()-interval '1 second' WHERE context_id=ANY($1)",
+          [work.map((auth) => auth.authorizationContextRef.reference.entityId)],
+        );
+        const managerAgain = await host.app.inject({
+          method: "POST",
+          url: "/api/v1/session/login",
+          headers,
+          payload: {
+            schemaVersion: "1",
+            loginAttemptId: "manager-after-batch",
+            loginName: "first-manager",
+            password: "synthetic-manager-password-changed",
+          },
+        });
+        expect(managerAgain.statusCode).toBe(200);
+        headers.cookie = managerAgain.headers["set-cookie"].split(";")[0];
+        const {
+          rows: [failed],
+        } = await postgres.adminPool.query(
+          "SELECT state FROM business.source_import_batches WHERE batch_id=$1",
+          [draft.batchId],
+        );
+        await importCommand("draft-retry", {
+          kind: "retry-items",
+          batchId: draft.batchId,
+          expectedRevision: failed.state.batch.revision,
+          itemIds: batchFiles.map((file) => file.itemId),
+        });
+        for (let i = 0; i < 3; i++) await sourceWorker.runOnce();
+        jobStates = await jobs(2);
+        expect(jobStates.rows.map((row) => row.status)).toEqual(["succeeded", "succeeded"]);
+        expect(jobStates.rows.map((row) => row.payload.sourceVersionRef)).toEqual(
+          expect.arrayContaining(pending.rows.map((row) => row.source_version_ref)),
+        );
       } finally {
         expect(await sourceWorker.close()).toMatchObject({ settled: true });
       }
-      const jobStates = await postgres.adminPool.query(
-        "SELECT status,payload FROM business.source_import_jobs WHERE batch_id=$1 AND attempt > 0 ORDER BY item_id",
-        [draft.batchId],
-      );
-      expect(
-        jobStates.rows.map((row) => row.status),
-        JSON.stringify(jobStates.rows),
-      ).toEqual(["succeeded", "succeeded"]);
-      const managerAgain = await host.app.inject({
-        method: "POST",
-        url: "/api/v1/session/login",
-        headers,
-        payload: {
-          schemaVersion: "1",
-          loginAttemptId: "manager-after-batch",
-          loginName: "first-manager",
-          password: "synthetic-manager-password-changed",
-        },
-      });
-      expect(managerAgain.statusCode).toBe(200);
-      headers.cookie = managerAgain.headers["set-cookie"].split(";")[0];
       const monitorSource = jobStates.rows.find((row) => row.payload.fileName.endsWith(".csv"))
         .payload.sourceVersionRef;
       const monitorTable = await documentQuery("monitor-table", {
@@ -4492,6 +4588,7 @@ describe("部署基础输入装配", () => {
         sourceVersionRef: batchRef,
       });
       const priorItem = priorMetadata.json().result.item;
+      expect(priorMetadata.json().result.material.placement.spatialScopeRefs).toEqual([childRef]);
       const materialCounts = async () =>
         (
           await postgres.adminPool.query(

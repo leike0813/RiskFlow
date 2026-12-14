@@ -42,6 +42,7 @@ import {
 } from "../api/documentWorkspace";
 import {
   SOURCE_FILE_ACCEPT_V1,
+  importFailureMessage,
   sourceFileIssueV1,
   sourceFileMediaTypeV1,
 } from "../api/sourceUpload";
@@ -981,7 +982,11 @@ export default function MaterialLibraryPage() {
                         {batch.items.map((item) => (
                           <p key={item.itemId}>
                             {item.fileName} <Tag>{statusLabel(item.status)}</Tag>
-                            {item.error && <span role="alert">{item.error.code}</span>}
+                            {item.error && (
+                              <span role="alert">
+                                {importFailureMessage(item.error.code, "解析")}
+                              </span>
+                            )}
                           </p>
                         ))}
                         {batch.items.some((item) => item.status === "failed") &&

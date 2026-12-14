@@ -8,6 +8,7 @@ import { C09HttpError } from "../src/api/http.js";
 import { CommandConfirmationDialog } from "../src/shared/CommandConfirmationDialog.js";
 import type { ConfirmationStateV1 } from "../src/shared/confirmation.js";
 import { readSourceIngestionOriginal } from "../src/api/sourceIngestion";
+import { importFailureMessage } from "../src/api/sourceUpload";
 import {
   documentWorkspaceParams,
   matchRecoveryFiles,
@@ -70,6 +71,14 @@ const originalPage = (value: {
   );
 
 describe("工程资料工作区局部交互", () => {
+  it.each(["登记", "解析"] as const)("导入失败说明%s环节和恢复办法，不显示内部错误码", (stage) => {
+    const message = importFailureMessage("TERMINAL_FAILURE", stage);
+    expect(message).toContain(stage);
+    expect(message).toContain("重试");
+    expect(message).not.toContain("TERMINAL_FAILURE");
+    expect(importFailureMessage("AUTHORIZATION_DENIED", stage)).toContain("权限");
+  });
+
   it("共享摘要确认明示完整拟共享正文，取消时不提交命令", () => {
     const sharedText = "脱敏后的工程规则摘要全文\n第二段正文";
     const state: ConfirmationStateV1<{ kind: "share-derived" }> = {

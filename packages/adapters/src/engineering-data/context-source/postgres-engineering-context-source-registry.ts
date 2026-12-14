@@ -3158,12 +3158,23 @@ export class PostgresEngineeringContextSourceRegistry
           }),
         };
       }
+      // 草稿上传时可能尚未选定区段。工件按清单范围复验，资料授权仍限登记区段。
+      const artifactScopes = metadataRead.manifest.access.spatialScopeRefs;
+      const artifactAccess = authorizedScopes(decision.context.spatialScopeRefs, artifactScopes)
+        ? decision
+        : await this.#verify(verified, artifactScopes, []);
       const atomic = atomicCommand(verified, "engineering-data.register-source-delivery.v1", {
         command: verified,
         metadata: envelope,
       });
       const receipt = await this.#transactionUnit.execute(atomic, async (context) =>
-        this.#registerSourceDeliveryInTransaction(context, verified, envelope, metadataRead),
+        this.#registerSourceDeliveryInTransaction(
+          context,
+          verified,
+          envelope,
+          metadataRead,
+          artifactAccess.context,
+        ),
       );
       const sourceVersionRef = SourceVersionV1Schema.shape.sourceVersionRef.parse(
         receipt.resultRef,
@@ -4018,16 +4029,18 @@ export class PostgresEngineeringContextSourceRegistry
     command: Extract<EngineeringDataCommandV1, { kind: "register-source-delivery" }>,
     envelope: SourceDeliveryMetadataEnvelopeV1,
     metadataRead: { readonly manifest: ArtifactManifestV1; readonly manifestSha256: string },
+    artifactAuthorization: AuthorizationContextV2,
   ): Promise<AtomicCommitV1> {
     const transaction = asTransaction(context);
+    const artifactRequest = { projectId: command.projectId, authorization: artifactAuthorization };
     const sourceGuard = await this.#assertArtifact(
       context,
-      command,
+      artifactRequest,
       command.payload.sourceArtifactRef,
     );
     const metadataGuard = await this.#assertArtifact(
       context,
-      command,
+      artifactRequest,
       command.payload.metadataArtifactRef,
     );
     if (

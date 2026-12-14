@@ -7080,6 +7080,7 @@ export const startBusinessBrowserServer = async ({
         sourceImports: documentWorkspace.sourceImports,
         materialImports: documentWorkspace.materialImports,
         materialCatalog: materials.catalogReader,
+        projectMaterialMaintenance: materials.maintenance,
         materialCommands: materials.commands,
         materialAdoptions: materials.adoptions,
         materialAdoptionRead: materials.adoptions,

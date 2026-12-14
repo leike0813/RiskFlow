@@ -1589,16 +1589,17 @@ export const createDeploymentAuthorizedArtifactStoreV1 = ({ store, access }) => 
               ? request.authorization.spatialScopeRefs
               : [
                   ...new Map(
-                    manifests.flatMap((manifest) =>
-                      manifest.access.spatialScopeRefs.map((scope) => [
-                        JSON.stringify([
-                          scope.kind,
-                          scope.reference.entityId,
-                          scope.reference.versionId,
-                        ]),
-                        scope,
+                    [
+                      ...manifests.flatMap((manifest) => manifest.access.spatialScopeRefs),
+                      ...(request.additionalSpatialScopeRefs ?? []),
+                    ].map((scope) => [
+                      JSON.stringify([
+                        scope.kind,
+                        scope.reference.entityId,
+                        scope.reference.versionId,
                       ]),
-                    ),
+                      scope,
+                    ]),
                   ).values(),
                 ],
           requestedSourceVersionRefs: [

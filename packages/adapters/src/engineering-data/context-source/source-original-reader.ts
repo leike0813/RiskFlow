@@ -125,22 +125,16 @@ export class SourceOriginalReaderV1 implements SourceOriginalReadPortV1 {
     if (resolved.kind !== "succeeded" || resolved.result.kind !== "source-processing-input")
       throw denied();
     const input = resolved.result.input;
-    const currentScopes = input.spatialScopeRefs.map((scope) => {
-      const current = q.authorization.spatialScopeRefs.find(
-        (allowed) => allowed.reference.entityId === scope.reference.entityId,
-      );
-      if (current === undefined) throw denied();
-      return current;
-    });
     const decision = await this.#options.access.verify({
       authorizationContextRef: q.authorization.authorizationContextRef,
       invocationId: q.queryId,
       projectId: q.projectId,
       branch: "engineering-data.source-segments",
-      requestedSpatialScopeRefs: currentScopes,
+      requestedSpatialScopeRefs: input.spatialScopeRefs,
       requestedSourceVersionRefs: [input.sourceVersionRef],
       requestedAt: q.authorization.decidedAt,
     });
+    if (decision.redacted) throw denied();
     const authorization = decision.context;
     const metadataManifest = await this.#options.readManifest(
       q.projectId,

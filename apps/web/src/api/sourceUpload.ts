@@ -35,6 +35,20 @@ export const sourceFileMediaTypeV1 = (fileName: string): string | undefined => {
   return SOURCE_FILE_MEDIA_TYPES_V1[extension as keyof typeof SOURCE_FILE_MEDIA_TYPES_V1];
 };
 
+export const importFailureMessage = (code: string, stage: "登记" | "解析"): string => {
+  switch (code) {
+    case "AUTHORIZATION_DENIED":
+    case "ARTIFACT_ACCESS_DENIED":
+      return `无法${stage}，请联系管理员核对资料权限。`;
+    case "STALE_VERSION":
+      return `${stage}时资料或区段已更新，请刷新后核对。`;
+    case "CONFIGURATION_DRIFT":
+      return "解析配置已变更，请联系管理员核对。";
+    default:
+      return `${stage}未完成，请重试。若仍失败，请联系管理员。`;
+  }
+};
+
 /** 选择阶段只核对名称和大小；内容在用户确认后由提交函数读取。 */
 export const sourceFileIssueV1 = (file: File): string | undefined => {
   if (file.name.length > 200) return "文件名不能超过 200 个字符。";

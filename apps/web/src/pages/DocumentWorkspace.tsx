@@ -58,6 +58,7 @@ import {
 } from "../api/materials";
 import {
   SOURCE_FILE_ACCEPT_V1,
+  importFailureMessage,
   sourceFileIssueV1,
   sourceFileMediaTypeV1,
 } from "../api/sourceUpload";
@@ -1613,10 +1614,16 @@ function Workspace() {
                                   </Tag>
                                   {entry.error && (
                                     <span className="dw-alert" role="alert">
-                                      {entry.error.message ?? entry.error.code}
+                                      {importFailureMessage(
+                                        entry.error.code,
+                                        entry.sourceVersionRef || entry.parseStatus === "failed"
+                                          ? "解析"
+                                          : "登记",
+                                      )}
                                     </span>
                                   )}
-                                  {entry.status === "failed" &&
+                                  {(entry.status === "failed" ||
+                                    (editable && entry.parseStatus === "failed")) &&
                                     action(
                                       "重试",
                                       () =>

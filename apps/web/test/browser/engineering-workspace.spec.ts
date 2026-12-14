@@ -197,7 +197,7 @@ const readSourceAccessFact = async (page, sourceVersionRef) => {
  * 成功后的刷新会更新版本/意图并可能自动卸载 ConfirmButton 与对话框，
  * 因此不依赖“命令已提交”文案或取消按钮是否仍挂载，后续事实仍需正式读面读回。
  */
-const submitCommand = async (page, suffix, confirm) => {
+const submitProjectRequest = async (page, suffix, confirm) => {
   const expectedPath = `/api/v1/projects/${server.projectId}/${suffix}`;
   const response = page.waitForResponse(
     (candidate) =>
@@ -208,6 +208,11 @@ const submitCommand = async (page, suffix, confirm) => {
   const settled = await response;
   const body = await settled.json();
   expect(settled.status(), JSON.stringify(body)).toBe(200);
+  return body;
+};
+
+const submitCommand = async (page, suffix, confirm) => {
+  const body = await submitProjectRequest(page, suffix, confirm);
   expect(body.kind, JSON.stringify(body)).toBe("succeeded");
   return body.result;
 };
@@ -851,12 +856,11 @@ test("资料工作区取消导入零写、批量草稿自动解析并保留原�
 
   const before = await readImportBatches(page);
   const writeRequests = [];
+  const writePaths = ["source-imports/commands", "material-maintenance"].map(
+    (suffix) => `/api/v1/projects/${server.projectId}/${suffix}`,
+  );
   const captureWrite = (request) => {
-    if (
-      request.method() === "POST" &&
-      new URL(request.url()).pathname ===
-        `/api/v1/projects/${server.projectId}/source-imports/commands`
-    )
+    if (request.method() === "POST" && writePaths.includes(new URL(request.url()).pathname))
       writeRequests.push(request);
   };
   page.on("request", captureWrite);
@@ -1078,14 +1082,11 @@ test("资料工作区取消导入零写、批量草稿自动解析并保留原�
   await page.getByRole("button", { name: "确认资料修订", exact: true }).click();
   await confirmationDialog(page).getByRole("button", { name: "取消", exact: true }).click();
   expect(writeRequests).toHaveLength(writesBeforeCancel);
-  const placement = await submitCommand(page, "source-imports/commands", async () => {
+  const placement = await submitProjectRequest(page, "material-maintenance", async () => {
     await page.getByRole("button", { name: "确认资料修订", exact: true }).click();
     await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
   });
-  expect(placement).toMatchObject({
-    kind: "material-revision",
-    resultRef: { kind: "material-placement" },
-  });
+  expect(placement.resultRef.kind).toBe("material-item");
   await expectConfirmationClosed(page);
   await page.getByRole("button", { name: "处理与清洗", exact: true }).click();
   await submitCommand(page, "source-processing/commands", async () => {
@@ -1111,13 +1112,16 @@ test("资料工作区取消导入零写、批量草稿自动解析并保留原�
   await correctionDrawer
     .getByRole("textbox", { name: "资料维护理由", exact: true })
     .fill("显式登记合成解析纠错，待甲方复核");
-  const corrected = await submitCommand(page, "source-imports/commands", async () => {
+  const corrected = await submitProjectRequest(page, "material-maintenance", async () => {
     await correctionDrawer.getByRole("button", { name: "确认资料修订", exact: true }).click();
     await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
   });
-  expect(corrected).toMatchObject({
-    kind: "material-revision",
-    resultRef: { kind: "material-parse-correction" },
+  expect(corrected.resultRef).toEqual({
+    kind: "material-item",
+    reference: {
+      entityId: placement.resultRef.reference.entityId,
+      versionId: String(Number(placement.resultRef.reference.versionId) + 1),
+    },
   });
   await expectConfirmationClosed(page);
   page.off("request", captureWrite);

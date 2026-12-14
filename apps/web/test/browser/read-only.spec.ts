@@ -672,8 +672,8 @@ test("受限会话恢复后先改密，改密前无业务请求且完成后回�
   await test.step("刷新后仍在改密页，改密成功后回到原深链", async () => {
     await page.reload();
     await expect(page.getByRole("heading", { name: "修改密码", level: 1 })).toBeVisible();
-    await expect(page.getByLabel("新密码")).toBeVisible();
-    await page.getByLabel("新密码").fill(server.restrictedPasswordChanged);
+    await page.getByLabel("新密码", { exact: true }).fill(server.restrictedPasswordChanged);
+    await page.getByLabel("确认新密码").fill(server.restrictedPasswordChanged);
     // 改密动作名沿用宿主既有契约「保存」（与 C36 质量验收一致）。
     await page.getByRole("button", { name: "保存", exact: true }).click();
     await page.waitForURL(`${server.origin}${deepLink}`);

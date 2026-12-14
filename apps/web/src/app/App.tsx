@@ -1,5 +1,6 @@
 import { navigationPath, pages, pageForRoute } from "./pageAddressTable.js";
 import { randomId } from "../shared/randomId.js";
+import { ChangePasswordForm } from "../components/ChangePasswordForm.js";
 import {
   Fragment,
   useEffect,
@@ -174,32 +175,6 @@ const LoginPage = ({
   );
 };
 
-const ChangePasswordPage = ({
-  onChangePassword,
-}: {
-  onChangePassword?: ((input: SessionChangePasswordInputV1) => void) | undefined;
-}): ReactNode => {
-  const submit = (event: FormEvent<HTMLFormElement>): void => {
-    event.preventDefault();
-    if (onChangePassword === undefined) return;
-    const data = new FormData(event.currentTarget);
-    const newPassword = String(data.get("newPassword") ?? "");
-    if (newPassword !== "") onChangePassword({ newPassword });
-  };
-  return sessionPage(
-    "修改密码",
-    <form onSubmit={submit} noValidate>
-      <label>
-        新密码
-        <input name="newPassword" type="password" autoComplete="new-password" required />
-      </label>
-      <button type="submit" disabled={onChangePassword === undefined}>
-        保存
-      </button>
-    </form>,
-  );
-};
-
 const RestrictedPage = ({
   session,
   onChangePassword,
@@ -208,7 +183,7 @@ const RestrictedPage = ({
   onChangePassword?: ((input: SessionChangePasswordInputV1) => void) | undefined;
 }): ReactNode =>
   session.metadata.passwordChangeRequired ? (
-    <ChangePasswordPage onChangePassword={onChangePassword} />
+    <ChangePasswordForm onChangePassword={onChangePassword} />
   ) : (
     sessionPage("访问受限", <p data-session-state="restricted">当前会话受限</p>)
   );
@@ -561,7 +536,7 @@ const AppShellBody = ({
     const projectFromUrl = fromUrl.projectId;
     // 工程从 URL 恢复：范围三元组随同一工程一并恢复，深链才不会退回工程级范围。
     if (projectFromUrl !== null && projectFromUrl !== context.projectId) {
-      contextChange({
+      applyContext({
         type: "replace",
         context: {
           revision: context.revision,
@@ -587,7 +562,7 @@ const AppShellBody = ({
         context.engineeringProcessRef?.reference.versionId
     )
       return;
-    contextChange({
+    applyContext({
       type: "replace",
       context: {
         revision: context.revision,
@@ -692,7 +667,8 @@ const AppShellBody = ({
     if (inRouter) routerNavigate?.(target, { replace: true });
     else window.history.replaceState({}, "", target);
   };
-  const contextChange = (action: WebContextActionV1): void => {
+  // 从深链恢复范围时只更新上下文，避免重写原地址、丢失锚点和页面参数。
+  const applyContext = (action: WebContextActionV1): void => {
     setContext((current) => {
       const next = reduceWebContext(current, action);
       // 宿主（main.tsx）需要在同一棵树上提供工程上下文，必须看到真实状态，
@@ -700,6 +676,9 @@ const AppShellBody = ({
       props.onContextChange?.(next);
       return next;
     });
+  };
+  const contextChange = (action: WebContextActionV1): void => {
+    applyContext(action);
     if (action.type === "replace")
       writeScopeToUrl(action.context.spatialScopeRef, action.context.engineeringProcessRef);
     else if (action.type === "clear") writeProjectToUrl(null);

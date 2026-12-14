@@ -462,9 +462,10 @@ describe("access domain", () => {
         extra: true,
       }).success,
     ).toBe(false);
-    expect(PasswordV1Schema.safeParse("short").success).toBe(false);
-    expect(PasswordV1Schema.safeParse("密码".repeat(8)).success).toBe(true);
-    expect(PasswordV1Schema.safeParse("p".repeat(15)).success).toBe(true);
+    expect(PasswordV1Schema.safeParse("🔑".repeat(7)).success).toBe(false);
+    expect(PasswordV1Schema.safeParse("密码".repeat(4)).success).toBe(true);
+    expect(PasswordV1Schema.safeParse("🔑".repeat(128)).success).toBe(true);
+    expect(PasswordV1Schema.safeParse("p".repeat(129)).success).toBe(false);
     expect(PasswordV1Schema.safeParse("p".repeat(513)).success).toBe(false);
     // 同一工程只允许一个工程角色：历史角色名只用于解析存量修订。
     expect(ProjectRoleV1Schema.safeParse("operator").success).toBe(true);

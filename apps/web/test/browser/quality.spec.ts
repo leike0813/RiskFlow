@@ -273,7 +273,9 @@ test("启动恢复正式会话：硬刷新、精确深链、匿名回跳与恢�
 
 test("受限会话恢复后先改密，改密前无业务请求且完成后回到原深链", async ({ page }) => {
   const businessPosts: string[] = [];
+  let passwordPosts = 0;
   page.on("request", (request) => {
+    if (request.url().endsWith("/session/change-password")) passwordPosts++;
     if (request.method() === "POST" && request.url().includes("/queries/")) {
       businessPosts.push(request.url());
     }
@@ -292,10 +294,27 @@ test("受限会话恢复后先改密，改密前无业务请求且完成后回�
     expect(businessPosts).toEqual([]);
   });
 
+  const password = page.getByLabel("新密码", { exact: true });
+  const confirmation = page.getByLabel("确认新密码", { exact: true });
+  const save = page.getByRole("button", { name: "保存" });
+  await test.step("长度或确认有误时就地提示，保留受限会话", async () => {
+    const short = "🔑".repeat(7);
+    await password.fill(short);
+    await confirmation.fill(short);
+    await save.click();
+    await expect(page.getByRole("alert")).toContainText("8");
+    await password.fill(server.restrictedPasswordChanged);
+    await save.click();
+    await expect(page.getByRole("alert")).toContainText("不一致");
+    expect(passwordPosts).toBe(0);
+    expect(businessPosts).toEqual([]);
+  });
+
   await test.step("改密成功后以真实会话回到原深链", async () => {
-    await page.locator('input[name="newPassword"]').fill(server.restrictedPasswordChanged);
-    await page.getByRole("button", { name: "保存" }).click();
+    await confirmation.fill(server.restrictedPasswordChanged);
+    await save.click();
     await expect(page).toHaveURL(deepLinkUrl());
+    expect(passwordPosts).toBe(1);
     await expect(page.locator("[data-navigation]").first()).toBeVisible();
     await expect(page.locator('input[name="newPassword"]')).toHaveCount(0);
   });

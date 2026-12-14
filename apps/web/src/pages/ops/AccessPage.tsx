@@ -8,6 +8,7 @@
  * 口令只存在于本组件的口令输入框与那一次请求体里：不写入任何 store、冻结命令表
  * 或确认摘要，提交成功、失败与关闭对话框后立即清空。
  */
+import { PASSWORD_LENGTH_V1 } from "@riskflow/contracts/common";
 import { useEffect, useState } from "react";
 import { Card } from "../../components/Card";
 import { ConfirmButton, useSystemConfirmationScope } from "../../components/ConfirmButton";
@@ -470,7 +471,7 @@ export default function AccessPage() {
                               </button>
                             </div>
                             <p className="op-note">
-                              初始口令需人工输入，不提供默认口令；提交后立即清空。
+                              初始口令需 {PASSWORD_LENGTH_V1.min}～{PASSWORD_LENGTH_V1.max} 个字符。
                             </p>
                           </div>
                         </Card>
@@ -565,6 +566,7 @@ export default function AccessPage() {
                                                 </label>
                                                 <input
                                                   id="access-reset-password"
+                                                  placeholder={`${PASSWORD_LENGTH_V1.min}～${PASSWORD_LENGTH_V1.max} 个字符`}
                                                   type="password"
                                                   autoComplete="new-password"
                                                   value={password}

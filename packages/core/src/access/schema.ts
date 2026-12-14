@@ -16,6 +16,8 @@ import { ACTION_V1_VALUES, ActionV1Schema, type ActionV1 } from "@riskflow/contr
 import {
   IdentifierSchema,
   IsoDateTimeSchema,
+  isPasswordLengthValid,
+  PASSWORD_LENGTH_V1,
   VersionReferenceSchema,
   type VersionReference,
 } from "@riskflow/contracts/common";
@@ -47,12 +49,11 @@ export const PasswordV1Schema = z.string().superRefine((password, context) => {
     });
     return;
   }
-  const characterCount = Array.from(password).length;
   const byteCount = Buffer.byteLength(password, "utf8");
-  if (characterCount < 15 || characterCount > 128) {
+  if (!isPasswordLengthValid(password)) {
     context.addIssue({
       code: "too_small",
-      minimum: 15,
+      minimum: PASSWORD_LENGTH_V1.min,
       inclusive: true,
       origin: "string",
       message: "password length is outside the supported range",

@@ -1,9 +1,18 @@
-import LoginPage from "./LoginPage.js";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { sessionReturnTarget, useSession } from "../api/session.js";
+import { ChangePasswordForm } from "../components/ChangePasswordForm.js";
 
-/**
- * 首次改密入口：与会话受限态共用同一份表单。
- * 只切换模式，不复制表单实现或错误语义。
- */
 export default function ChangePasswordPage() {
-  return <LoginPage mode="change-password" />;
+  const { changePassword } = useSession();
+  const navigate = useNavigate();
+  const [search] = useSearchParams();
+  return (
+    <ChangePasswordForm
+      onChangePassword={async ({ newPassword }) => {
+        if (await changePassword(newPassword)) {
+          navigate(sessionReturnTarget(search.get("next")), { replace: true });
+        }
+      }}
+    />
+  );
 }

@@ -1,5 +1,13 @@
 import { z } from "zod";
 
+export const PASSWORD_LENGTH_V1 = { min: 8, max: 128 } as const;
+
+export function isPasswordLengthValid(password: string): boolean {
+  if (password.length > PASSWORD_LENGTH_V1.max * 2) return false;
+  const length = Array.from(password).length;
+  return length >= PASSWORD_LENGTH_V1.min && length <= PASSWORD_LENGTH_V1.max;
+}
+
 const NonEmptyStringSchema = z.string().trim().min(1);
 
 export const IdentifierSchema = NonEmptyStringSchema;

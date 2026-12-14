@@ -173,16 +173,6 @@ export const SYSTEM_ACCESS_ACTIONS = [
   "revise-material-library-grant",
 ] as const;
 
-export const SYSTEM_ACTION_LABEL: Record<string, string> = {
-  "create-account": "创建账号",
-  "disable-account": "停用账号",
-  "reset-password": "重置口令",
-  "open-project": "开通工程",
-  "suspend-project": "暂停工程",
-  "revise-membership": "修订成员",
-  "revise-material-library-grant": "修订公共资料维护资格",
-};
-
 /** 高影响动作：停用/重置/工程暂停，命令确认必须附勾选。 */
 export const HIGH_IMPACT_ACTIONS: readonly string[] = [
   "disable-account",

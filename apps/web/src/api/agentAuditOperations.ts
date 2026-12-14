@@ -1283,7 +1283,7 @@ export const prepareSuspendSystemProject = (input: {
 export const prepareReviseSystemMembership = (input: {
   readonly projectId: string;
   readonly membershipId: string;
-  readonly expectedVersion: VersionRef;
+  readonly expectedVersion: VersionRef | "none";
   readonly accountId: string;
   readonly role: string;
   readonly spatialScopeRefs: readonly KindRef[];

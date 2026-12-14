@@ -196,16 +196,32 @@ export const CommandConfirmationDialog = <TRequest,>({
       {state.kind === "terminal-failure" ? <SafeError error={state.error} /> : null}
       {state.kind === "succeeded" ? <p data-confirmation-state="succeeded">命令已提交</p> : null}
       <div className="dialog-actions">
-        <button ref={cancelRef} type="button" onClick={onCancel} disabled={submitting}>
+        <button
+          ref={cancelRef}
+          className="confirm-btn confirm-btn--ghost"
+          type="button"
+          onClick={onCancel}
+          disabled={submitting}
+        >
           {state.kind === "succeeded" ? "关闭" : "取消"}
         </button>
         {state.kind === "retryable-failure" && plan !== undefined ? (
-          <button type="button" onClick={() => onRetry?.(plan)} disabled={!canRetry}>
+          <button
+            type="button"
+            className="confirm-btn confirm-btn--primary"
+            onClick={() => onRetry?.(plan)}
+            disabled={!canRetry}
+          >
             重试
           </button>
         ) : null}
         {plan !== undefined && state.kind !== "retryable-failure" ? (
-          <button type="button" onClick={() => onConfirm?.(plan)} disabled={!canConfirm}>
+          <button
+            type="button"
+            className={`confirm-btn confirm-btn--${plan.impact === "high" ? "danger" : "primary"}`}
+            onClick={() => onConfirm?.(plan)}
+            disabled={!canConfirm}
+          >
             {submitting ? "提交中" : "确认提交"}
           </button>
         ) : null}

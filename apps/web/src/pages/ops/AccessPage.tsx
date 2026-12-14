@@ -10,6 +10,7 @@
  */
 import { PASSWORD_LENGTH_V1 } from "@riskflow/contracts/common";
 import { useEffect, useState } from "react";
+import { randomId } from "../../shared/randomId.js";
 import { Card } from "../../components/Card";
 import { ConfirmButton, useSystemConfirmationScope } from "../../components/ConfirmButton";
 import { StatusTag } from "../../components/StatusTag";
@@ -51,7 +52,6 @@ import {
   PROJECT_STATUS_LABEL,
   SCOPE_STATUS_LABEL,
   STATUS_TONE,
-  SYSTEM_ACTION_LABEL,
   SystemReadView,
   OpsPage,
   useSystemRead,
@@ -69,7 +69,7 @@ const newCommandId = (action: string): string => {
 };
 
 /** 待确认意图：只带目标与版本，口令不在其中。 */
-type IntentSummary = Readonly<{ action: string; target: string; impact: string }>;
+type IntentSummary = Readonly<{ action: string; target: string; project?: string; impact: string }>;
 type Intent = (
   | {
       readonly action: "create-account";
@@ -111,7 +111,7 @@ type Intent = (
       readonly action: "revise-membership";
       readonly commandId: string;
       readonly target: string;
-      readonly expectedVersion: VersionRef;
+      readonly expectedVersion: VersionRef | "none";
       readonly projectId: string;
       readonly membershipId: string;
       readonly scopeRefs: readonly KindRef[];
@@ -166,6 +166,177 @@ const materialAccessGrantable = (account: SystemAccountView): boolean =>
   !account.materialLibraryAccess.canMaintain &&
   !account.materialLibraryAccess.inherited;
 
+const scopeLabel = (scope: SystemSpatialScopeView) =>
+  scope.parentScopeRef === undefined ? "整个工程" : scope.scopeId;
+
+function MembershipForm({
+  projectId,
+  accounts,
+  members,
+  scopes,
+  editingId,
+  onCancel,
+  onSubmit,
+}: {
+  projectId: string;
+  accounts: readonly SystemAccountView[];
+  members: readonly SystemMembershipView[];
+  scopes: readonly SystemSpatialScopeView[];
+  editingId: string | null;
+  onCancel: () => void;
+  onSubmit: (intent: Intent) => void;
+}) {
+  const member = members.find((item) => item.membershipRef.entityId === editingId);
+  const candidates = accounts.filter((account) =>
+    member
+      ? account.accountRef.entityId === member.accountRef.entityId
+      : account.status === "active" &&
+        !members.some((item) => item.accountRef.entityId === account.accountRef.entityId),
+  );
+  const activeScopes = scopes.filter((scope) => scope.status === "active");
+  const [accountId, setAccountId] = useState(member?.accountRef.entityId ?? "");
+  const [role, setRole] = useState(member?.role ?? "operator");
+  const [status, setStatus] = useState(member?.status ?? "active");
+  const [keys, setKeys] = useState(() => {
+    if (member) return member.spatialScopeRefs.map(scopeKey);
+    const root = activeScopes[0];
+    return activeScopes.length === 1 && root && !root.parentScopeRef
+      ? [scopeKey(root.scopeRef)]
+      : [];
+  });
+  const account = candidates.find((a) => a.accountRef.entityId === accountId);
+  const selected = activeScopes.filter((scope) => keys.includes(scopeKey(scope.scopeRef)));
+  const ready = account !== undefined && selected.length > 0 && selected.length === keys.length;
+  const action = !member ? "添加成员" : status === "removed" ? "移除成员访问" : "修订成员访问";
+  if (editingId !== null && !member)
+    return (
+      <button className="op-btn" type="button" onClick={onCancel}>
+        返回添加成员
+      </button>
+    );
+  const submit = () => {
+    if (!ready) return;
+    const roleLabel = PRESET_ROLE_LABEL[role] ?? role;
+    const scopeNames = selected.map(scopeLabel).join("、");
+    const change = member
+      ? `角色由“${PRESET_ROLE_LABEL[member.role] ?? member.role}”调整为“${roleLabel}”，原范围 ${member.spatialScopeRefs.length} 个`
+      : `角色为${roleLabel}`;
+    const membershipId = member?.membershipRef.entityId ?? `membership-${randomId()}`;
+    onSubmit({
+      action: "revise-membership",
+      commandId: newCommandId("revise-membership"),
+      target: accountId,
+      expectedVersion: member?.membershipRef ?? "none",
+      projectId,
+      membershipId,
+      scopeRefs: selected.map((scope) => scope.scopeRef),
+      role,
+      status,
+      summary: {
+        action,
+        project: projectId,
+        target: accountLabel(account.displayName, account.loginName),
+        impact: `${change}。授权范围为${scopeNames}，状态为${MEMBERSHIP_STATUS_LABEL[status] ?? status}。`,
+      },
+      expectedFacts: [
+        `工程：${projectId}`,
+        `成员：${membershipId}`,
+        `账号：${accountId}`,
+        `角色：${roleLabel}`,
+        `空间范围：${scopeNames}`,
+        `状态：${MEMBERSHIP_STATUS_LABEL[status] ?? status}`,
+        "该成员后续业务访问按新权限判定，历史审计保留。",
+      ],
+    });
+  };
+  return (
+    <div className="op-form" style={{ marginTop: 16 }}>
+      <h4>{member ? "成员权限修订" : "添加工程成员"}</h4>
+      <div className="op-form-row">
+        <div className="op-form-field">
+          <label htmlFor="access-member-account">成员账号</label>
+          <select
+            id="access-member-account"
+            value={accountId}
+            disabled={!!member}
+            onChange={(event) => setAccountId(event.target.value)}
+          >
+            <option value="">
+              {member || candidates.length ? "请选择账号" : "没有可添加的账号"}
+            </option>
+            {candidates.map((item) => (
+              <option key={item.accountRef.entityId} value={item.accountRef.entityId}>
+                {accountLabel(item.displayName, item.loginName)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="op-form-field">
+          <label htmlFor="access-member-role">角色</label>
+          <select
+            id="access-member-role"
+            value={role}
+            onChange={(event) => setRole(event.target.value)}
+          >
+            {PROJECT_ROLES.map((value) => (
+              <option key={value} value={value}>
+                {PRESET_ROLE_LABEL[value]}
+              </option>
+            ))}
+          </select>
+        </div>
+        {member && (
+          <div className="op-form-field">
+            <label htmlFor="access-membership-status">成员状态</label>
+            <select
+              id="access-membership-status"
+              value={status}
+              onChange={(event) => setStatus(event.target.value)}
+            >
+              <option value="active">生效</option>
+              <option value="removed">已移除</option>
+            </select>
+          </div>
+        )}
+      </div>
+      <div className="op-form-field">
+        <span className="op-muted">空间范围</span>
+        <div className="op-chips" role="group" aria-label="选择空间范围">
+          {scopes.map((scope) => {
+            const key = scopeKey(scope.scopeRef);
+            const checked = keys.includes(key);
+            return (
+              <button
+                type="button"
+                key={key}
+                className={`op-chip${checked ? " op-chip-active" : ""}`}
+                aria-pressed={checked}
+                disabled={!checked && scope.status !== "active"}
+                onClick={() =>
+                  setKeys(checked ? keys.filter((item) => item !== key) : [...keys, key])
+                }
+              >
+                {scopeLabel(scope)}
+                {scope.status !== "active" && "（已停用）"}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <div className="op-form-row">
+        <button type="button" className="op-btn op-btn-primary" disabled={!ready} onClick={submit}>
+          {member ? "提交修订" : "添加成员"}
+        </button>
+        {member && (
+          <button type="button" className="op-btn" onClick={onCancel}>
+            取消
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function AccessPage() {
   const identity = useSystemRead((signal) => readSystemIdentity(signal), []);
   const authorized = identity.state.kind === "ready" && identity.state.value.isSystemAdministrator;
@@ -215,9 +386,6 @@ export default function AccessPage() {
 
   // --- 成员修订草稿 ---
   const [selectedMembershipKey, setSelectedMembershipKey] = useState<string | null>(null);
-  const [draftRole, setDraftRole] = useState<string | null>(null);
-  const [draftScopes, setDraftScopes] = useState<readonly string[]>([]);
-  const [draftStatus, setDraftStatus] = useState("active");
 
   // --- 命令确认与结果 ---
   // CH-2 D-10：不再有第二套 Intent/acknowledged/submitting/retryIntent 状态机。
@@ -318,7 +486,7 @@ export default function AccessPage() {
       inputVersions: [],
       expectedFacts: current.expectedFacts,
       summary: current.summary,
-      externalEffects: [SYSTEM_ACTION_LABEL[current.action] ?? current.action],
+      externalEffects: [current.summary.action],
       impact: high ? "high" : "standard",
       commandId: request.commandId,
       idempotencyKey: request.idempotencyKey,
@@ -328,7 +496,7 @@ export default function AccessPage() {
 
   const administrationSucceeded = (current: Intent) => (): void => {
     setOutcomes((previous) => [
-      { action: current.action, target: current.target, code: current.commandId },
+      { action: current.summary.action, target: current.target, code: current.commandId },
       ...previous,
     ]);
     releaseSecrets();
@@ -336,8 +504,11 @@ export default function AccessPage() {
     setDisplayName("");
     setResetAccountId(null);
     if (current.action === "open-project") {
+      setSelectedProjectId(current.target);
       setProjectDraft({ projectId: newProjectId(), initialRiskManagerAccountId: "" });
     }
+    if (current.action === "open-project" || current.action === "revise-membership")
+      setSelectedMembershipKey(null);
     reloadAll();
   };
 
@@ -379,9 +550,7 @@ export default function AccessPage() {
                   <ul className="op-outcome-list">
                     {outcomes.map((outcome, index) => (
                       <li key={`${outcome.action}-${index}`}>
-                        <div className="op-muted">
-                          {SYSTEM_ACTION_LABEL[outcome.action] ?? outcome.action} → 已登记
-                        </div>
+                        <div className="op-muted">{outcome.action} → 已登记</div>
                         <TechnicalDetails
                           items={[
                             { label: "操作对象", value: outcome.target },
@@ -749,7 +918,7 @@ export default function AccessPage() {
                                       <tr key={project.projectId}>
                                         <td>
                                           <div>工程</div>
-                                          <div className="op-muted">名称未登记</div>
+                                          <div className="op-muted">{project.projectId}</div>
                                         </td>
                                         <td>
                                           <StatusTag
@@ -823,7 +992,7 @@ export default function AccessPage() {
                           <p className="op-context">
                             {selectedProjectId === null
                               ? "请选择一个工程查看其成员与空间范围。"
-                              : "已选择工程 · 名称未登记"}
+                              : `已选择工程 · ${selectedProjectId}`}
                           </p>
                           {selectedProjectId === null ? null : (
                             <TechnicalDetails
@@ -902,11 +1071,6 @@ export default function AccessPage() {
                                                         setSelectedMembershipKey(
                                                           membership.membershipRef.entityId,
                                                         );
-                                                        setDraftRole(membership.role);
-                                                        setDraftScopes(
-                                                          membership.spatialScopeRefs.map(scopeKey),
-                                                        );
-                                                        setDraftStatus(membership.status);
                                                       }}
                                                     >
                                                       修订
@@ -969,7 +1133,9 @@ export default function AccessPage() {
                                                     <tr key={scope.scopeId}>
                                                       <td>
                                                         <div>空间范围</div>
-                                                        <div className="op-muted">名称未登记</div>
+                                                        <div className="op-muted">
+                                                          {scopeLabel(scope)}
+                                                        </div>
                                                       </td>
                                                       <td>
                                                         <StatusTag
@@ -1005,170 +1171,20 @@ export default function AccessPage() {
                                           </>
                                         )}
 
-                                        {selectedMembershipKey === null ? null : (
-                                          <div className="op-form" style={{ marginTop: 16 }}>
-                                            <h4>成员权限修订</h4>
-                                            <div className="op-form-field">
-                                              <span className="op-muted">角色</span>
-                                              <div
-                                                className="op-chips"
-                                                role="group"
-                                                aria-label="选择角色"
-                                              >
-                                                {PROJECT_ROLES.map((role) => (
-                                                  <button
-                                                    key={role}
-                                                    type="button"
-                                                    className={`op-chip${
-                                                      draftRole === role ? " op-chip-active" : ""
-                                                    }`}
-                                                    aria-pressed={draftRole === role}
-                                                    onClick={() => setDraftRole(role)}
-                                                  >
-                                                    {PRESET_ROLE_LABEL[role] ?? role}
-                                                  </button>
-                                                ))}
-                                              </div>
-                                            </div>
-                                            <div className="op-form-field">
-                                              <span className="op-muted">空间范围</span>
-                                              <div
-                                                className="op-chips"
-                                                role="group"
-                                                aria-label="选择空间范围"
-                                              >
-                                                {scopeList.map((scope) => {
-                                                  const key = scopeKey(scope.scopeRef);
-                                                  return (
-                                                    <button
-                                                      key={key}
-                                                      type="button"
-                                                      className={`op-chip${
-                                                        draftScopes.includes(key)
-                                                          ? " op-chip-active"
-                                                          : ""
-                                                      }`}
-                                                      aria-pressed={draftScopes.includes(key)}
-                                                      onClick={() =>
-                                                        setDraftScopes((previous) =>
-                                                          previous.includes(key)
-                                                            ? previous.filter(
-                                                                (item) => item !== key,
-                                                              )
-                                                            : [...previous, key],
-                                                        )
-                                                      }
-                                                    >
-                                                      <span className="mono">{scope.scopeId}</span>
-                                                    </button>
-                                                  );
-                                                })}
-                                              </div>
-                                            </div>
-                                            <div className="op-form-row">
-                                              <div className="op-form-field">
-                                                <label htmlFor="access-membership-status">
-                                                  成员状态
-                                                </label>
-                                                <select
-                                                  id="access-membership-status"
-                                                  value={draftStatus}
-                                                  onChange={(event) =>
-                                                    setDraftStatus(event.target.value)
-                                                  }
-                                                >
-                                                  <option value="active">生效</option>
-                                                  <option value="removed">已移除</option>
-                                                </select>
-                                              </div>
-                                              <button
-                                                type="button"
-                                                className="op-btn op-btn-primary"
-                                                disabled={
-                                                  !can("revise-membership") ||
-                                                  draftRole === null ||
-                                                  draftScopes.length === 0
-                                                }
-                                                onClick={() => {
-                                                  const selectedMembership = membershipList.find(
-                                                    (membership) =>
-                                                      membership.membershipRef.entityId ===
-                                                      selectedMembershipKey,
-                                                  );
-                                                  if (selectedMembership === undefined) return;
-                                                  if (draftRole === null) return;
-                                                  const targetAccountId =
-                                                    selectedMembership.accountRef.entityId;
-                                                  const targetAccount =
-                                                    accounts.state.kind === "ready"
-                                                      ? accounts.state.value.find(
-                                                          (item) =>
-                                                            item.accountRef.entityId ===
-                                                            targetAccountId,
-                                                        )
-                                                      : undefined;
-                                                  const previousRole =
-                                                    PRESET_ROLE_LABEL[selectedMembership.role] ??
-                                                    selectedMembership.role;
-                                                  const nextRole =
-                                                    PRESET_ROLE_LABEL[draftRole] ?? draftRole;
-                                                  ask({
-                                                    action: "revise-membership",
-                                                    commandId: newCommandId("revise-membership"),
-                                                    target: targetAccountId,
-                                                    expectedVersion:
-                                                      selectedMembership.membershipRef,
-                                                    projectId: selectedProjectId,
-                                                    membershipId: selectedMembershipKey,
-                                                    scopeRefs: scopeList
-                                                      .filter((scope) =>
-                                                        draftScopes.includes(
-                                                          scopeKey(scope.scopeRef),
-                                                        ),
-                                                      )
-                                                      .map((scope) => scope.scopeRef),
-                                                    role: draftRole,
-                                                    status: draftStatus,
-                                                    summary: {
-                                                      action:
-                                                        draftStatus === "removed"
-                                                          ? "移除成员访问"
-                                                          : "修订成员访问",
-                                                      target: accountLabel(
-                                                        targetAccount?.displayName ?? "",
-                                                        targetAccount?.loginName ?? "",
-                                                      ),
-                                                      impact: `角色由“${previousRole}”调整为“${nextRole}”；空间范围由 ${selectedMembership.spatialScopeRefs.length} 个调整为 ${draftScopes.length} 个；状态设为“${
-                                                        MEMBERSHIP_STATUS_LABEL[draftStatus] ??
-                                                        draftStatus
-                                                      }”。后续访问按新授权判定，历史审计保留。`,
-                                                    },
-                                                    expectedFacts: [
-                                                      `工程：${selectedProjectId}`,
-                                                      `成员：${selectedMembershipKey}`,
-                                                      `账号：${targetAccountId}`,
-                                                      `角色：${nextRole}`,
-                                                      `空间范围：${draftScopes.length} 个`,
-                                                      `状态：${MEMBERSHIP_STATUS_LABEL[draftStatus] ?? draftStatus}`,
-                                                      "副作用：该成员后续业务访问按服务端新权限判定；重复提交同一命令标识不重复生效",
-                                                    ],
-                                                  });
-                                                }}
-                                              >
-                                                提交修订
-                                              </button>
-                                              <button
-                                                type="button"
-                                                className="op-btn"
-                                                onClick={() => setSelectedMembershipKey(null)}
-                                              >
-                                                取消
-                                              </button>
-                                            </div>
-                                            <p className="op-note">
-                                              角色与空间范围至少各选一项；成员权限只作用于所选工程。
-                                            </p>
-                                          </div>
+                                        {can("revise-membership") && (
+                                          <MembershipForm
+                                            key={JSON.stringify([
+                                              selectedProjectId,
+                                              selectedMembershipKey,
+                                            ])}
+                                            projectId={selectedProjectId}
+                                            accounts={accountList}
+                                            members={membershipList}
+                                            scopes={scopeList}
+                                            editingId={selectedMembershipKey}
+                                            onCancel={() => setSelectedMembershipKey(null)}
+                                            onSubmit={ask}
+                                          />
                                         )}
                                       </>
                                     )}
@@ -1190,7 +1206,7 @@ export default function AccessPage() {
               */}
               {pendingIntent === null ? null : (
                 <ConfirmButton
-                  label={`确认${SYSTEM_ACTION_LABEL[pendingIntent.action] ?? pendingIntent.action}`}
+                  label={`确认${pendingIntent.summary.action}`}
                   tone={HIGH_IMPACT_ACTIONS.includes(pendingIntent.action) ? "danger" : "primary"}
                   availability={{
                     kind:
@@ -1217,9 +1233,6 @@ export default function AccessPage() {
                       : "",
                     selectedProjectId,
                     selectedMembershipKey,
-                    draftRole,
-                    draftScopes,
-                    draftStatus,
                     resetAccountId,
                   ])}
                   createPlan={() => administrationPlan(pendingIntent)}

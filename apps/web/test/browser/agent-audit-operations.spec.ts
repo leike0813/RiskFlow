@@ -1149,6 +1149,49 @@ test("系统管理表单直接确认：取消零写、单次提交且工程草�
   await expect(page.locator("#pjwf-project-id")).not.toHaveValue(projectId);
   await expect(page.locator("#pjwf-project-id")).toHaveValue(/^project-/);
   await expect(page.locator("#pjwf-initial-manager")).toHaveValue("");
+
+  const account = page.getByRole("combobox", { name: "成员账号" });
+  const option = account.getByRole("option", { name: new RegExp(loginName) });
+  await expect(option).toHaveCount(1);
+  const accountId = await option.getAttribute("value");
+  await account.selectOption(accountId!);
+  const add = page.getByRole("button", { name: "添加成员", exact: true });
+  await add.click();
+  await expect(dialog).toContainText(loginName);
+  await expect(dialog).toContainText(projectId);
+  await expect(dialog.getByRole("button", { name: "取消" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "确认提交" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  expect(commands).toHaveLength(2);
+  await add.click();
+  await dialog.getByRole("button", { name: "确认提交" }).click();
+  await dialog.getByRole("button", { name: "关闭" }).click();
+  expect(commands).toHaveLength(3);
+  const added = JSON.parse(commands[2]!).payload;
+  expect(added).toMatchObject({
+    kind: "revise-membership",
+    projectId,
+    accountId,
+    expectedVersion: "none",
+    role: "operator",
+    status: "active",
+  });
+  expect(added.spatialScopeRefs).toHaveLength(1);
+  const row = page.getByRole("row").filter({ hasText: loginName }).filter({ hasText: "操作员" });
+  await expect(row).toBeVisible();
+  await expect(option).toHaveCount(0);
+  await row.getByRole("button", { name: "修订" }).click();
+  await expect(account).toBeDisabled();
+  await page.getByRole("button", { name: "提交修订" }).click();
+  await dialog.getByRole("button", { name: "确认提交" }).click();
+  await dialog.getByRole("button", { name: "关闭" }).click();
+  expect(JSON.parse(commands[3]!).payload).toMatchObject({
+    membershipId: added.membershipId,
+    expectedVersion: { entityId: added.membershipId },
+    spatialScopeRefs: added.spatialScopeRefs,
+  });
 });
 
 test("六项系统管理动作在系统管理员会话里逐项真实执行并回到目录核对", async ({ page }) => {

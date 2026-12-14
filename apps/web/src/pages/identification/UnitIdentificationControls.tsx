@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
+import { Button, Checkbox, Space } from "antd";
 
 import { clientError, C09HttpError } from "../../api/client";
+import { safeErrorFields } from "../../shared/page-shells/PageFrame";
+import { Card } from "../../components/Card";
 import { useCurrentUnit, useEngineering } from "../../api/engineering";
 import {
   prepareUnitIdentification,
@@ -88,7 +91,10 @@ export function UnitIdentificationControls({ allScopes }: { readonly allScopes: 
         });
       } catch (error) {
         next.set(option.key, {
-          error: error instanceof C09HttpError ? error.error.code : "TERMINAL_FAILURE",
+          error:
+            error instanceof C09HttpError
+              ? safeErrorFields(error.error)
+              : "无法完成预检，请联系系统管理员检查识别服务。",
         });
       }
     }
@@ -125,46 +131,40 @@ export function UnitIdentificationControls({ allScopes }: { readonly allScopes: 
   };
 
   return (
-    <section className="identification-start" aria-label="按单元启动识别">
-      <h2>按单元启动识别</h2>
-      {allScopes ? <p>全部范围只读；关闭全部范围后可预检并启动。</p> : null}
-      <label>
-        评估单元与工序
-        <select
-          multiple
-          value={selected.filter((key) => options.some((option) => option.key === key))}
+    <Card title="按单元启动识别">
+      {allScopes ? <p>关闭“查看全部范围”后可预检并启动。</p> : null}
+      <Space wrap>
+        <Checkbox.Group
+          aria-label="评估单元与工序"
+          value={[...selected]}
+          options={options.map(({ key, label }) => ({ value: key, label }))}
           disabled={allScopes || checking || options.length === 0}
-          onChange={(event) => {
-            setSelected([...event.currentTarget.selectedOptions].map((option) => option.value));
+          onChange={(keys) => {
+            setSelected(keys);
             setPreflights(new Map());
           }}
+        />
+        <Button
+          type="primary"
+          loading={checking}
+          disabled={allScopes || revisionRef === null || selectedOptions.length === 0}
+          onClick={() => void checkSelected()}
         >
-          {options.map((option) => (
-            <option key={option.key} value={option.key}>
-              {option.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <button
-        type="button"
-        disabled={allScopes || checking || revisionRef === null || selectedOptions.length === 0}
-        onClick={() => void checkSelected()}
-      >
-        {checking ? "正在预检" : "预检所选单元"}
-      </button>
+          预检所选单元
+        </Button>
+      </Space>
       {selectedOptions.map((option) => {
         const check = preflights.get(option.key);
         if (check === undefined) return null;
         return (
-          <div key={option.key} data-unit-preflight={option.key}>
+          <div key={option.key} data-unit-preflight={option.key} style={{ marginTop: 16 }}>
             <h3>{option.label}</h3>
             {check.error ? (
               <p role="alert">{check.error}</p>
             ) : check.result ? (
               <>
                 <p>
-                  {check.result.canStart ? "可启动" : "暂不可启动"} · 可读段落{" "}
+                  {check.result.canStart ? "可启动" : "暂不可启动"} · 清洗后可读段落{" "}
                   {check.result.readableSegmentCount} · 未绑定段落{" "}
                   {check.result.unboundSegmentCount}
                 </p>
@@ -227,6 +227,6 @@ export function UnitIdentificationControls({ allScopes }: { readonly allScopes: 
           </div>
         );
       })}
-    </section>
+    </Card>
   );
 }

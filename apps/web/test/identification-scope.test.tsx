@@ -213,6 +213,8 @@ describe("识别读面的范围来源", () => {
     expect(html).toContain('data-fact="当前工程"');
     expect(html).toContain('data-fact="当前评估单元"');
     expect(html).toContain('data-fact="本次工序"');
+    expect(html).not.toContain("scope-1");
+    expect(html).not.toContain("process-1");
     // 页面内唯一的筛选是验收方式：范围没有页面内写入口
     expect(hookValues(html, "data-filter")).toEqual(["acceptance-kind"]);
     expect(html).not.toContain("data-scope-write");

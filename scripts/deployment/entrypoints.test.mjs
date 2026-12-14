@@ -4982,7 +4982,12 @@ describe("部署基础输入装配", () => {
           yield Buffer.from(JSON.stringify(document));
         })(),
       );
-      const govern = (id, branch, payload, cookie = headers.cookie) =>
+      const projectCommand = (
+        id,
+        branch,
+        payload,
+        { cookie = headers.cookie, unit, scopes = [] } = {},
+      ) =>
         host.app.inject({
           method: "POST",
           url: `/api/v1/projects/first-project/commands/${branch}`,
@@ -4992,11 +4997,58 @@ describe("部署基础输入装配", () => {
             commandId: id,
             idempotencyKey: id,
             issuedAt: new Date().toISOString(),
-            requestedSpatialScopeRefs: [],
+            requestedSpatialScopeRefs: scopes,
             requestedSourceVersionRefs: [],
+            unit,
             payload,
           },
         });
+      const saved = await projectCommand(
+        "first-process",
+        "engineering-data.maintain-process",
+        {
+          operation: "save",
+          businessSpatialScopeRef: childRef,
+          position: 0,
+          missingMaterials: ["合成专项方案"],
+          reason: "合成样本，待甲方复核",
+          definition: {
+            name: "同步注浆",
+            ownership: "spatial",
+            status: "active",
+            effectivePeriod: { validFrom: now },
+          },
+        },
+        { scopes: [{ kind: "spatial-scope", reference: childCreated.json().result.resultRef }] },
+      );
+      expect(saved.json(), saved.body).toMatchObject({
+        kind: "succeeded",
+        result: { kind: "process" },
+      });
+      const unit = {
+        businessSpatialScopeRef: saved.json().result.businessSpatialScopeRef,
+        engineeringProcessRef: saved.json().result.processRef,
+      };
+      const preflight = (id, cookie) =>
+        projectCommand(
+          id,
+          "risk-identification.preflight-unit",
+          { projectRevisionRef: updated.json().result.revision.projectRevisionRef },
+          { unit, cookie },
+        );
+      const checked = await preflight("basic-unit-check");
+      expect(checked.json(), checked.body).toMatchObject({
+        kind: "succeeded",
+        result: {
+          unit,
+          canStart: false,
+          missing: expect.arrayContaining(["合成专项方案", expect.stringContaining("运行策略")]),
+          readableSegmentCount: 0,
+          unboundSegmentCount: 0,
+        },
+      });
+      expect((await preflight("basic-unit-denied", adminCookie)).statusCode).toBe(404);
+      expect(host.ports.startUnit).toBeUndefined();
       const submission = {
         definitionType: "indicator-system",
         candidateArtifactRef: artifact.artifactRef,
@@ -5007,14 +5059,14 @@ describe("部署基础输入装配", () => {
           },
         ],
       };
-      const forbidden = await govern(
+      const forbidden = await projectCommand(
         "preparation-denied",
         "knowledge-modeling.submit-revision",
         submission,
-        adminCookie,
+        { cookie: adminCookie },
       );
       expect(forbidden.statusCode, forbidden.body).toBe(404);
-      const submitted = await govern(
+      const submitted = await projectCommand(
         "preparation-submit",
         "knowledge-modeling.submit-revision",
         submission,
@@ -5045,7 +5097,7 @@ describe("部署基础输入装配", () => {
         kind: "failed",
         error: { code: "BUSINESS_BLOCKED" },
       });
-      const published = await govern(
+      const published = await projectCommand(
         "preparation-publish",
         "knowledge-modeling.publish-approved-release",
         {

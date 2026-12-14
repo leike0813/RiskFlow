@@ -101,6 +101,7 @@ function Runs() {
 
   // 筛选变化回到首屏：旧游标指向的页属于旧筛选范围，继续沿用会读出越界条目。
   const resetPaging = () => setPaging({ key: pagingKey });
+  const unavailable = state.kind === "unavailable";
 
   return (
     <>
@@ -129,94 +130,101 @@ function Runs() {
           allScopes={allScopes}
         />
 
-        <PageStateView
-          state={state}
-          title={pages.S3.title}
-          emptyMessage="当前工程暂无识别任务"
-          onRetry={retry}
-        >
-          {(page) => (
-            <Card
-              title="识别任务"
-              extra={
-                <>
-                  <select
-                    className="runs-filter"
-                    value={status}
-                    onChange={(e) => {
-                      setStatus(e.target.value);
-                    }}
-                    aria-label="按状态筛选"
+        {unavailable ? (
+          <p role="status" data-page-state="unavailable">
+            识别任务和结果尚未启用。可先预检资料，再联系系统管理员配置识别服务。
+          </p>
+        ) : (
+          <PageStateView
+            state={state}
+            title={pages.S3.title}
+            emptyMessage="当前工程暂无识别任务"
+            onRetry={retry}
+          >
+            {(page) => (
+              <Card
+                title="识别任务"
+                extra={
+                  <>
+                    <select
+                      className="runs-filter"
+                      value={status}
+                      onChange={(e) => {
+                        setStatus(e.target.value);
+                      }}
+                      aria-label="按状态筛选"
+                    >
+                      {statusOptions.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                    <span>本页 {page.items.length} 条</span>
+                  </>
+                }
+              >
+                {page.items.length === 0 ? (
+                  <div className="runs-dim">当前工程暂无识别任务</div>
+                ) : (
+                  <DataTable
+                    columns={columns}
+                    rows={page.items.map((item) => ({ ...item }))}
+                    onRowClick={(row) =>
+                      navigate(
+                        projectPath(
+                          `${pages.S3.path}/runs/${encodeURIComponent(
+                            (row.runRef as { reference: { entityId: string } }).reference.entityId,
+                          )}?version=${encodeURIComponent(
+                            (row.runRef as { reference: { versionId: string } }).reference
+                              .versionId,
+                          )}${allScopes ? "&allScopes=1" : ""}`,
+                        ),
+                      )
+                    }
+                  />
+                )}
+                <div className="runs-paging">
+                  <button
+                    type="button"
+                    className="runs-page-btn"
+                    disabled={cursor === undefined}
+                    onClick={resetPaging}
                   >
-                    {statusOptions.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                  <span>本页 {page.items.length} 条</span>
-                </>
-              }
-            >
-              {page.items.length === 0 ? (
-                <div className="runs-dim">当前工程暂无识别任务</div>
-              ) : (
-                <DataTable
-                  columns={columns}
-                  rows={page.items.map((item) => ({ ...item }))}
-                  onRowClick={(row) =>
-                    navigate(
-                      projectPath(
-                        `${pages.S3.path}/runs/${encodeURIComponent(
-                          (row.runRef as { reference: { entityId: string } }).reference.entityId,
-                        )}?version=${encodeURIComponent(
-                          (row.runRef as { reference: { versionId: string } }).reference.versionId,
-                        )}${allScopes ? "&allScopes=1" : ""}`,
-                      ),
-                    )
-                  }
+                    返回首屏
+                  </button>
+                  <button
+                    type="button"
+                    className="runs-page-btn"
+                    disabled={page.nextCursor === undefined}
+                    onClick={() => {
+                      if (page.nextCursor === undefined) return;
+                      setPaging({ key: pagingKey, cursor: page.nextCursor });
+                    }}
+                  >
+                    下一页
+                  </button>
+                </div>
+                <TechnicalDetails
+                  items={page.items.flatMap((item, index) => {
+                    const reference = item.runRef.reference;
+                    return [
+                      {
+                        label: `识别任务 ${index + 1}`,
+                        value: `${reference.entityId}@${reference.versionId}`,
+                      },
+                      { label: `阶段 ${index + 1}`, value: item.stage },
+                      { label: `启动时间 ${index + 1}`, value: item.startedAt },
+                      { label: `启动账号 ${index + 1}`, value: item.startedBy },
+                    ];
+                  })}
                 />
-              )}
-              <div className="runs-paging">
-                <button
-                  type="button"
-                  className="runs-page-btn"
-                  disabled={cursor === undefined}
-                  onClick={resetPaging}
-                >
-                  返回首屏
-                </button>
-                <button
-                  type="button"
-                  className="runs-page-btn"
-                  disabled={page.nextCursor === undefined}
-                  onClick={() => {
-                    if (page.nextCursor === undefined) return;
-                    setPaging({ key: pagingKey, cursor: page.nextCursor });
-                  }}
-                >
-                  下一页
-                </button>
-              </div>
-              <TechnicalDetails
-                items={page.items.flatMap((item, index) => {
-                  const reference = item.runRef.reference;
-                  return [
-                    {
-                      label: `识别任务 ${index + 1}`,
-                      value: `${reference.entityId}@${reference.versionId}`,
-                    },
-                    { label: `阶段 ${index + 1}`, value: item.stage },
-                    { label: `启动时间 ${index + 1}`, value: item.startedAt },
-                    { label: `启动账号 ${index + 1}`, value: item.startedBy },
-                  ];
-                })}
-              />
-            </Card>
-          )}
-        </PageStateView>
+              </Card>
+            )}
+          </PageStateView>
+        )}
       </div>
-      <ScopedIdentificationPage />
+      {!unavailable && <ScopedIdentificationPage />}
     </>
   );
 }

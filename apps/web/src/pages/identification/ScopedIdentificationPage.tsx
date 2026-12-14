@@ -13,7 +13,6 @@ import {
 } from "../../components/HistoryBatchList";
 import { useEngineering, useCurrentUnit, usePageQuery } from "../../api/engineering";
 import { useSearchParams } from "react-router-dom";
-import type { WebContextV1 } from "../../app/state.js";
 import {
   listIdentificationRuns,
   listRiskRecords,
@@ -109,13 +108,18 @@ const acceptanceOptions: { value: string; label: string }[] = [
 ];
 
 /** 当前阅读范围：只读上下文，页面内不提供工程、评估单元或工序的选择器。 */
-function ScopeReading({
-  context,
-  allScopes,
-}: {
-  readonly context: WebContextV1;
-  readonly allScopes: boolean;
-}) {
+function ScopeReading({ allScopes }: { readonly allScopes: boolean }) {
+  const { context, state } = useEngineering();
+  const project = state.kind === "ready" ? state.value : undefined;
+  const matches = (ref: KindRef, current?: KindRef | null) =>
+    ref.reference.entityId === current?.reference.entityId &&
+    ref.reference.versionId === current.reference.versionId;
+  const scope = project?.spatialScopes.find((s) =>
+    matches(s.spatialScopeRef, context.spatialScopeRef),
+  );
+  const process = scope?.processes?.find((p) =>
+    matches(p.processRef, context.engineeringProcessRef),
+  );
   return (
     <section
       className="scope-reading"
@@ -131,25 +135,20 @@ function ScopeReading({
       <ul className="scope-reading-facts">
         <li>
           <span>工程</span>
-          <span className="mono" data-fact="当前工程">
-            {context.projectId ?? "未选择工程"}
+          <span data-fact="当前工程">
+            {project?.projectName ?? (context.projectId ? "当前工程" : "未选择工程")}
           </span>
         </li>
-        {context.spatialScopeRef === null ? null : (
+        {allScopes || context.spatialScopeRef === null ? null : (
           <li>
             <span>评估单元</span>
-            <span className="mono" data-fact="当前评估单元">
-              {context.spatialScopeRef.reference.entityId}@
-              {context.spatialScopeRef.reference.versionId}
-            </span>
+            <span data-fact="当前评估单元">{scope?.name ?? "当前评估单元"}</span>
           </li>
         )}
-        {!context.engineeringProcessRef ? null : (
+        {allScopes || !context.engineeringProcessRef ? null : (
           <li>
             <span>本次工序</span>
-            <span className="mono" data-fact="本次工序">
-              {context.engineeringProcessRef.reference.entityId}
-            </span>
+            <span data-fact="本次工序">{process?.name ?? "当前工序"}</span>
           </li>
         )}
       </ul>
@@ -294,7 +293,7 @@ export default function ScopedIdentificationPage() {
 
   return (
     <div className="identification-records">
-      <ScopeReading context={context} allScopes={allScopes} />
+      <ScopeReading allScopes={allScopes} />
 
       <section
         className="scoped-batches"

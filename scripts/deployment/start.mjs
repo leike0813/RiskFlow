@@ -3643,6 +3643,7 @@ export const createDeploymentApiV1 = async (input) => {
           sourceProcessing,
           engineeringDataRead: { read: (query) => foundation.contextSource.read(query) },
           unitMaintenance: (command) => foundation.contextSource.unitMaintenance(command),
+          unitPreflight: (command) => foundation.contextSource.unitPreflight(command),
           sourceFileUpload: new SourceFileUploadServiceV1({
             access,
             source: foundation.contextSource,

@@ -3706,6 +3706,71 @@ describe("C33 read surface routes", () => {
 });
 
 describe("C34 assessment and warning-response read surface", () => {
+  it("按评估单元定位当前访问修订，保留业务版本和显式授权范围", async () => {
+    const access = accessStub();
+    const requested: unknown[] = [];
+    const business = { kind: "spatial-scope", reference: { entityId: "child", versionId: "2" } };
+    const current = {
+      kind: "spatial-scope" as const,
+      reference: { entityId: "child", versionId: "access-child" },
+    };
+    const app = buildApi({
+      access: {
+        ...access,
+        readCurrentSpatialScopeRef: async (_, id) => (id === "child" ? current : undefined),
+        authorize: async (request) => {
+          requested.push(request.requestedSpatialScopeRefs);
+          return access.authorize(request);
+        },
+      },
+      ports: {
+        riskAssessmentRead: {
+          read: async (query) => {
+            expect(query.unit?.businessSpatialScopeRef).toEqual(business);
+            return {
+              kind: "succeeded",
+              result: { kind: "pending-catalog", actorId: "actor", items: [], actions: [] },
+            };
+          },
+        },
+      },
+      publicOrigin: ORIGIN,
+      now: () => new Date(NOW),
+    });
+    const read = (requestedSpatialScopeRefs: unknown[], target = business) =>
+      app.inject({
+        method: "POST",
+        url: "/api/v1/projects/project/queries/risk-assessment.read",
+        headers: { ...jsonHeaders, cookie: `${HTTP_COOKIE_NAME_V1}=opaque-token` },
+        payload: {
+          ...c34QueryBody({
+            operation: "pending-catalog",
+            riskInputKind: "external-risk-event",
+            spatialScopeRef: target,
+          }),
+          requestedSpatialScopeRefs,
+          unit: {
+            businessSpatialScopeRef: target,
+            engineeringProcessRef: {
+              kind: "engineering-process",
+              reference: { entityId: "ep", versionId: "1" },
+            },
+          },
+        },
+      });
+    try {
+      expect((await read([])).statusCode).toBe(200);
+      expect((await read([scope])).statusCode).toBe(200);
+      expect(
+        (await read([], { ...business, reference: { entityId: "missing", versionId: "1" } }))
+          .statusCode,
+      ).toBe(404);
+      expect(requested).toEqual([[current], [scope]]);
+    } finally {
+      await app.close();
+    }
+  });
+
   const c34QueryBody = (payload: Record<string, unknown>) => ({
     schemaVersion: "1",
     queryId: "query-c34",

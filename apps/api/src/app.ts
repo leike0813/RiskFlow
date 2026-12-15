@@ -87,7 +87,7 @@ import {
   type SourceAccessGrantRefV1,
 } from "@riskflow/contracts/ports";
 import type { ActionV1 } from "@riskflow/contracts/vocabulary";
-import { IdentifierSchema } from "@riskflow/contracts/common";
+import { IdentifierSchema, type SpatialScopeRefV1 } from "@riskflow/contracts/common";
 
 import {
   HTTP_COOKIE_NAME_V1,
@@ -161,7 +161,12 @@ const MAX_HTTP_BODY_BYTES = 1_048_576;
 const REQUEST_ID_HEADER = "x-request-id";
 
 export interface BuildApiOptionsV1 {
-  readonly access: LocalIdentityAccessV1;
+  readonly access: LocalIdentityAccessV1 & {
+    readCurrentSpatialScopeRef?(
+      projectId: string,
+      scopeId: string,
+    ): Promise<SpatialScopeRefV1 | undefined>;
+  };
   readonly ports?: ApiPortsV1;
   readonly publicOrigin: string;
   readonly now?: () => Date;
@@ -483,13 +488,36 @@ const runBusiness = async (input: {
       typeof body.payload === "object" &&
       body.payload !== null &&
       "prepareRetrievalFor" in body.payload;
-    const scopes =
+    let scopes =
       draft || preparing
         ? await input.ports.knowledgeDraft?.resolveScopes(
             projectId,
             draft?.sources ?? body.requestedSourceVersionRefs,
           )
         : body.requestedSpatialScopeRefs;
+    // 评估入口需要目标的访问修订。业务单元只定位实体，成员覆盖仍由 authorize 判定。
+    const branch = input.entry.branch;
+    if (
+      body.unit &&
+      scopes?.length === 0 &&
+      input.options.access.readCurrentSpatialScopeRef &&
+      (branch === "engineering-data.assessment-preparation" ||
+        branch === "risk-assessment.initial" ||
+        branch === "risk-assessment.reassessment" ||
+        branch === "risk-assessment.historical-backfill" ||
+        (branch === "risk-assessment.read" &&
+          typeof body.payload === "object" &&
+          body.payload !== null &&
+          "operation" in body.payload &&
+          (body.payload.operation === "entry-context" ||
+            body.payload.operation === "pending-catalog")))
+    ) {
+      const current = await input.options.access.readCurrentSpatialScopeRef(
+        projectId,
+        body.unit.businessSpatialScopeRef.reference.entityId,
+      );
+      scopes = current && [current];
+    }
     if (!scopes) throw new HttpTransportError(notFound(input.requestId, input.now));
     const decision = await authorize({
       access: input.options.access,

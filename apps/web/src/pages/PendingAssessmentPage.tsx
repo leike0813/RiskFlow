@@ -502,6 +502,28 @@ function PendingAssessmentQueue() {
           全部范围（只读）
         </label>
 
+        <div className="wc-filter" role="group" aria-label="风险来源">
+          <span className="wc-filter-label">风险来源</span>
+          {(
+            [
+              ["risk-record", "标准化风险记录"],
+              ["external-risk-event", "外部风险事件"],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={riskInputKind === value}
+              className={`wc-chip${riskInputKind === value ? " wc-chip--active" : ""}`}
+              onClick={() => {
+                setRiskInputKind(value);
+                setCursor(undefined);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <PageStateView
           state={pending.state}
           title="待评估队列"
@@ -509,32 +531,7 @@ function PendingAssessmentQueue() {
           onRetry={pending.retry}
         >
           {(page) => (
-            <Card
-              title="待评估队列"
-              extra={
-                <div className="wc-filter">
-                  <span className="wc-filter-label">风险来源</span>
-                  {(
-                    [
-                      ["risk-record", "标准化风险记录"],
-                      ["external-risk-event", "外部风险事件"],
-                    ] as const
-                  ).map(([value, label]) => (
-                    <button
-                      key={value}
-                      type="button"
-                      className={`wc-chip${riskInputKind === value ? " wc-chip--active" : ""}`}
-                      onClick={() => {
-                        setRiskInputKind(value);
-                        setCursor(undefined);
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              }
-            >
+            <Card title="待评估队列">
               {page === null ? (
                 <p className="ar-note">
                   请先在启动表单中选择空间范围。

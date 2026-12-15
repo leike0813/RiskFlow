@@ -433,7 +433,20 @@ export const createDeploymentRiskFlowV1 = (options) => {
       ) {
         throw new TypeError("DEPLOYMENT_RISK_FLOW_START_BINDING_MISMATCH");
       }
-      return compositionFor(command.projectId).runtime.workflowPort.startRun(command);
+      const start = () => compositionFor(command.projectId).runtime.workflowPort.startRun(command);
+      if (!command.unit || command.payload.entryMode !== "identify-and-assess") return start();
+      // 单元启动已按准备快照签发范围，外层工程请求没有这组资料。
+      return foundation.authorizationScope.run(
+        {
+          authorization: command.authorization,
+          causalCommandRef: {
+            kind: "command",
+            commandId: command.commandId,
+            authorizationContextRef: command.authorization.authorizationContextRef,
+          },
+        },
+        start,
+      );
     },
     resumeRun(command) {
       return compositionFor(command.projectId).runtime.workflowPort.resumeRun(command);

@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Input } from "antd";
 import {
-  KNOWLEDGE_MODELING_IDENTIFICATION_BASIS_REQUIRED_ACTIONS as basisActions,
+  KNOWLEDGE_MODELING_ASSEMBLE_APPLICABLE_RULE_SET_REQUIRED_ACTIONS as basisActions,
   KNOWLEDGE_MODELING_PUBLISH_APPROVED_RELEASE_REQUIRED_ACTIONS as publishActions,
   KNOWLEDGE_MODELING_SUBMIT_REVISION_REQUIRED_ACTIONS as submitActions,
   type KnowledgeReleaseRefV1,

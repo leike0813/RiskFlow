@@ -1365,14 +1365,18 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
       await publish("standard-library", standardLibraryPackage(input)),
       await publish("case-library", caseLibraryPackage(input)),
     ];
-    const resolve = async (prepareRetrievalFor?: unknown) => {
+    const executionOnly = fixture.createIdentificationKnowledgeAdapter({
+      authorizeDenial: (request) =>
+        request.branch === "knowledge-modeling.assemble-applicable-rule-set",
+    }).adapter;
+    const resolve = async (prepareRetrievalFor?: unknown, resolver = adapter) => {
       const commandId = nextId("derive-composite");
       const authorization = await fixture.authorizationFor(
         commandId,
         "knowledge-modeling.identification-basis",
         world.projectId,
       );
-      return adapter.resolve(
+      return resolver.resolve(
         KnowledgeResolutionCommandV1Schema.parse({
           kind: "identification-basis",
           commandId,
@@ -1388,6 +1392,12 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
       );
     };
     expect(await resolve(processModel)).toMatchObject({ kind: "failed" });
+    for (const target of [parents[0], undefined]) {
+      expect(await resolve(target, executionOnly)).toMatchObject({
+        kind: "failed",
+        error: { code: "AUTHORIZATION_DENIED" },
+      });
+    }
     const prepared = await resolve(parents[0]);
     expect(prepared).toMatchObject({
       kind: "succeeded",
@@ -1396,7 +1406,7 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
     expect(await resolve(parents[0])).toEqual(prepared);
     const first = await resolve();
     expect(first).toMatchObject({ kind: "succeeded", result: { kind: "identification-basis" } });
-    const replay = await resolve();
+    const replay = await resolve(undefined, executionOnly);
     expect(replay).toEqual(first);
     const rows = await fixture.cleaning.postgres.adminPool.query<{
       publication_origin: { kind: string; parentReleaseRefs: unknown[] };

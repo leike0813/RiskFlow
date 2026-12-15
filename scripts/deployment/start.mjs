@@ -2382,7 +2382,7 @@ export const createDeploymentGraphsV1 = async (input) => {
             actorId: authorization.actorId,
             projectId: authorization.projectId,
             branch: "knowledge-modeling.identification-basis",
-            actions: ["assemble-applicable-rule-set"],
+            actions: [...requiredActionsForBranchV1("knowledge-modeling.identification-basis")],
             invocationId: `benchmark-read:${releaseRef.reference.entityId}:${releaseRef.reference.versionId}`,
             requestedSpatialScopeRefs: authorization.spatialScopeRefs,
             requestedSourceVersionRefs: [],

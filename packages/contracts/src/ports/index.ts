@@ -969,7 +969,7 @@ export const KNOWLEDGE_MODELING_ASSEMBLE_APPLICABLE_RULE_SET_REQUIRED_ACTIONS = 
   "assemble-applicable-rule-set",
 ] as const satisfies readonly ActionV1[];
 export const KNOWLEDGE_MODELING_IDENTIFICATION_BASIS_REQUIRED_ACTIONS = [
-  "assemble-applicable-rule-set",
+  "start-identification",
 ] as const satisfies readonly ActionV1[];
 export const KNOWLEDGE_MODELING_ASSESSMENT_BASIS_REQUIRED_ACTIONS = [
   "assemble-applicable-rule-set",

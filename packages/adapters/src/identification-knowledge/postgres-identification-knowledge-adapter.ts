@@ -2411,8 +2411,17 @@ export class PostgresIdentificationKnowledgeAdapter {
       );
       const { payload } = command;
       const preparing = "prepareRetrievalFor" in payload;
+      const requireAssembly = () =>
+        this.#authorize({
+          projectId: command.projectId,
+          actorId: command.actorId,
+          invocationId: `${command.commandId}:assemble`,
+          branch: "knowledge-modeling.assemble-applicable-rule-set",
+          requestedAt: command.issuedAt,
+        });
       let preparationSnapshotRef;
       if (preparing) {
+        await requireAssembly();
         const selected = await this.readExact({
           projectId: command.projectId,
           releaseRef: payload.prepareRetrievalFor,
@@ -2542,6 +2551,7 @@ export class PostgresIdentificationKnowledgeAdapter {
       )
         return currentComposite;
       if (composite === undefined) {
+        if (!preparing) await requireAssembly();
         const derivedCommandId = `${command.commandId}:retrieval-evidence-base`;
         const authorization = await this.#authorize({
           projectId: command.projectId,

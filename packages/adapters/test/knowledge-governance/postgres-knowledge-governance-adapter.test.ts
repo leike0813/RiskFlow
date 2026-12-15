@@ -1025,7 +1025,11 @@ describe.sequential("PostgreSQL knowledge-governance adapter", () => {
       });
       expect(await resolveWith(identificationTypes, crossAuthorized.context)).toMatchObject({
         kind: "failed",
-        error: { code: "BUSINESS_BLOCKED" },
+        error: { code: "AUTHORIZATION_DENIED" },
+      });
+      expect(await resolveWith(crossTypes, identification.context)).toMatchObject({
+        kind: "failed",
+        error: { code: "AUTHORIZATION_DENIED" },
       });
     } finally {
       await actualAccess.close();

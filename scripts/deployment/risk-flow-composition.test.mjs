@@ -478,6 +478,43 @@ describe("C30 部署组合按工程绑定装配", () => {
     );
   });
 
+  it("单元识别在已签发的启动命令范围内读取依据", async () => {
+    const inputs = providers();
+    const command = {
+      projectId: authorization.projectId,
+      commandId: "unit:start-run",
+      authorization,
+      unit: { businessSpatialScopeRef: spatialScopeRef },
+      payload: {
+        entryMode: "identify-and-assess",
+        graphVersion: ref("risk-flow-project-a"),
+        retryPolicyRef: ref("retry-project-a"),
+      },
+    };
+    let active;
+    inputs.foundation.authorizationScope = {
+      async run(source, operation) {
+        active = source;
+        try {
+          return await operation();
+        } finally {
+          active = undefined;
+        }
+      },
+    };
+    const result = createDeploymentRiskFlowV1(inputs);
+    const runtime = result.compositions.get(command.projectId).runtime;
+    runtime.workflowPort.startRun.mockImplementation(async () => active);
+    await expect(result.api.workflow.startRun(command)).resolves.toEqual({
+      authorization,
+      causalCommandRef: {
+        kind: "command",
+        commandId: command.commandId,
+        authorizationContextRef: authorization.authorizationContextRef,
+      },
+    });
+  });
+
   it("保留 WorkflowPortV1 DTO 并按工程分派启动、恢复、取消和原事件入口", async () => {
     const result = createDeploymentRiskFlowV1(
       providers([binding("project-a"), binding("project-b")]),

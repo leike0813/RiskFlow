@@ -365,7 +365,7 @@ const commandAuthorization = (commandId: string): AuthorizationContextV2 => ({
   },
   actorId: ACTOR_ID,
   projectId: PROJECT_ID,
-  grantedActions: ["assemble-applicable-rule-set"],
+  grantedActions: [...requiredActionsForBranchV1("knowledge-modeling.identification-basis")],
   spatialScopeRefs: [],
   sourceAccessGrantRefs: [],
   authorizationPolicyRef: ACCESS_POLICY_REF_V1,
@@ -653,7 +653,10 @@ describe("C17 worker identification knowledge composition root", () => {
       projectId: PROJECT_ID,
       actorId: ACTOR_ID,
       issuedAt: NOW,
-      authorization: commandAuthorization(commandId),
+      authorization: {
+        ...commandAuthorization(commandId),
+        grantedActions: [...requiredActionsForBranchV1("knowledge-modeling.assessment-basis")],
+      },
       payload: {
         preparationSnapshotRef: {
           kind: "assessment-preparation-snapshot",

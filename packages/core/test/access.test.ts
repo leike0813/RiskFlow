@@ -72,6 +72,10 @@ describe("access domain", () => {
     // 判权单位是动作：持有动作即放行对应分支，缺少任一动作即拒绝。
     expect(isActionAllowed(["operator"], "read-project-business-facts")).toBe(true);
     expect(isActionAllowed(["operator"], "accept-identification-results")).toBe(false);
+    expect(isBranchAllowed(["operator"], "knowledge-modeling.identification-basis")).toBe(true);
+    expect(isBranchAllowed(["operator"], "knowledge-modeling.assemble-applicable-rule-set")).toBe(
+      false,
+    );
     // 四个审批点的决定分支各只声明自己的决定动作：批准与退回取同一动作（design D-24）。
     for (const [branch, action] of [
       ["risk-identification.approve-acceptance", "accept-identification-results"],

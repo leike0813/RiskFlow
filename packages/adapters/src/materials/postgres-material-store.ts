@@ -853,17 +853,18 @@ export class PostgresMaterialStoreV1 implements MaterialReadStoreV1 {
       const item = await this.readItem(materialId);
       if (item === undefined) continue;
       const derived = [];
+      const namespace = ownerScopeNamespace(item.ownerScope);
+      const manifestKey = (ref: MaterialArtifactRefV1) =>
+        JSON.stringify([namespace, ref.kind, ref.reference.entityId, ref.reference.versionId]);
       if (readManifest)
         for (const ref of requestedArtifactRefs) {
-          const key = JSON.stringify([ownerScopeNamespace(item.ownerScope), ref]);
-          if (!manifests.has(key))
-            manifests.set(key, readManifest(ownerScopeNamespace(item.ownerScope), ref));
+          const key = manifestKey(ref);
+          if (!manifests.has(key)) manifests.set(key, readManifest(namespace, ref));
           const manifest = await manifests.get(key);
           if (!manifest) continue;
           for (const requirement of manifest.access.materialAccessRequirements ?? []) {
             if (
-              ownerScopeNamespace(requirement.ownerScope) ===
-                ownerScopeNamespace(item.ownerScope) &&
+              ownerScopeNamespace(requirement.ownerScope) === namespace &&
               requirement.materialIds.includes(materialId) &&
               requirement.artifactRefs.some(
                 (actual) =>
@@ -922,7 +923,7 @@ export class PostgresMaterialStoreV1 implements MaterialReadStoreV1 {
         const parsed = await this.db
           .selectFrom("business.material_parse_results")
           .select("result")
-          .where("owner_namespace", "=", ownerScopeNamespace(item.ownerScope))
+          .where("owner_namespace", "=", namespace)
           .where("status", "=", "succeeded")
           .where((eb) =>
             eb.or(
@@ -1001,14 +1002,29 @@ export class PostgresMaterialStoreV1 implements MaterialReadStoreV1 {
       if ((sourceRows?.rows.length ?? 0) > 256) throw new MaterialError("BUSINESS_BLOCKED");
       const placement =
         item.ownerScope.kind === "project" ? await this.readPlacement(materialId) : undefined;
+      const available = [
+        ...artifactRefs,
+        ...(originals.length > 0 ? derived.map((entry) => entry.ref) : []),
+      ];
+      const spatialScopeRefs =
+        placement?.spatialScopeRefs ??
+        sourceRows?.rows.flatMap((row) => {
+          if (!Array.isArray(row.spatial_scope_refs)) throw new MaterialError("BUSINESS_BLOCKED");
+          return row.spatial_scope_refs.map((ref) => SpatialScopeRefV1Schema.parse(ref));
+        }) ??
+        [];
+      // 只合并本资料本次请求的工件范围，原件或解析可能继承放置区段以外的空间。
+      const scopes = [...spatialScopeRefs];
+      if (item.ownerScope.kind === "project")
+        for (const ref of available) {
+          const manifest = await manifests.get(manifestKey(ref));
+          if (manifest) scopes.push(...manifest.access.spatialScopeRefs);
+        }
       targets.push({
         item,
         ...(publication === undefined ? {} : { publication }),
         // 已登记派生物可供维护流程回读；公开读取仍限于正式原件、解析及发布正文。
-        artifactRefs: [
-          ...artifactRefs,
-          ...(originals.length > 0 ? derived.map((entry) => entry.ref) : []),
-        ],
+        artifactRefs: available,
         publishedArtifactRefs:
           publication?.status === "published"
             ? [
@@ -1034,13 +1050,7 @@ export class PostgresMaterialStoreV1 implements MaterialReadStoreV1 {
         sourceVersionRefs:
           sourceRows?.rows.map((row) => SourceVersionRefV1Schema.parse(row.source_version_ref)) ??
           [],
-        spatialScopeRefs:
-          placement?.spatialScopeRefs ??
-          sourceRows?.rows.flatMap((row) => {
-            if (!Array.isArray(row.spatial_scope_refs)) throw new MaterialError("BUSINESS_BLOCKED");
-            return row.spatial_scope_refs.map((ref) => SpatialScopeRefV1Schema.parse(ref));
-          }) ??
-          [],
+        spatialScopeRefs: scopes,
       });
     }
     return targets;

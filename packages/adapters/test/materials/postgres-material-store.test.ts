@@ -1991,13 +1991,16 @@ describe.sequential("工程资料 placement 与解析纠错", () => {
     await f?.close();
   }, 60_000);
 
-  it("资料正文按精确解析读取真实JSON-LD，合成简略结构不能冒充正式正文", async () => {
-    const artifacts = new MaterialArtifactReaderV1(
+  const projectArtifacts = () =>
+    new MaterialArtifactReaderV1(
       new MaterialReaderV1(reader, f.materialAccess),
       f.fixture.artifactStore,
       (projectId, ref) => f.fixture.artifactRegistry.readManifest(projectId, ref),
       reader.readLegacySegmentLocator.bind(reader),
     );
+
+  it("资料正文按精确解析读取真实JSON-LD，合成简略结构不能冒充正式正文", async () => {
+    const artifacts = projectArtifacts();
     const fact = f.materialSources.projectFact;
     const parsed = await artifacts.readParsedDocument({
       principal: { actorId: f.world.uploaderId },
@@ -2307,5 +2310,28 @@ describe.sequential("工程资料 placement 与解析纠错", () => {
       [command.commandId],
     );
     expect(outcomes.rows).toEqual([{ corrections: 0, events: 0, receipts: 0, audits: 0 }]);
+  });
+
+  it("资料移入子区段后仍能按原件和解析版次读取编制证据", async () => {
+    const { materialId, originalRef, parseResultRef } = f.materialSources.projectFact;
+    const item = await reader.readItem(materialId);
+    await execute(
+      mutation("project-fact-move-to-section", {
+        kind: "revise-placement",
+        materialId,
+        expectedRevision: item!.revision,
+        spatialScopeRefs: [f.spaces.A],
+        status: "active",
+        reason: "合成资料放入施工区段",
+      }),
+    );
+    const result = await projectArtifacts().readCompilationSource({
+      principal: { actorId: f.world.uploaderId },
+      invocationId: "read-moved-compilation-source",
+      originalRef,
+      parseResultRef,
+    });
+    expect(result.evidence).toMatchObject({ originalRef, parseResultRef });
+    expect((await reader.readPlacement(materialId))?.spatialScopeRefs).toEqual([f.spaces.A]);
   });
 });

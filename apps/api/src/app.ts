@@ -424,7 +424,9 @@ function identificationDraft(body: HttpCommandRequestV1, projectId: string) {
   const entries =
     candidatePackage.definitionType === "process-model"
       ? [...candidatePackage.nodes, ...candidatePackage.dependencyEdges]
-      : candidatePackage.mechanisms;
+      : candidatePackage.definitionType === "risk-mechanism"
+        ? candidatePackage.mechanisms
+        : candidatePackage.entries;
   const evidenceReferences = normalizeEvidenceReferences(
     entries.flatMap((entry) => entry.evidence),
   );

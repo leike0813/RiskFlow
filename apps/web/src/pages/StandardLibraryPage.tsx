@@ -16,7 +16,7 @@ const LEVEL_LABEL: Record<string, string> = {
 };
 
 /**
- * 规范标准库：标准身份与精确版本、条款定位、已登记条文、适用性与证据。
+ * 规范标准库展示标准身份与精确版本、条款定位、检索文本、适用性与证据。
  *
  * 缺席的条文如实缺席：不从资料原文或模型常识补足。
  */
@@ -27,7 +27,6 @@ export default function StandardLibraryPage() {
         <header className="page-header">
           <div>
             <h1 className="page-title">{KNOWLEDGE_ROUTE_TITLES_V1["/knowledge/standards"]}</h1>
-            <p className="page-subtitle">规范标准身份、条款定位与已登记条文（只读）</p>
           </div>
         </header>
 
@@ -36,7 +35,7 @@ export default function StandardLibraryPage() {
         <GovernanceCatalogSection
           definitionType="standard-library"
           title={KNOWLEDGE_ROUTE_TITLES_V1["/knowledge/standards"]}
-          emptyMessage="当前工程尚无已发布规范标准库"
+          emptyMessage="当前工程尚无规范标准库记录"
           renderBody={(body: GovernanceBodyView) => {
             if (body.definitionType !== "standard-library") return null;
             return (
@@ -45,7 +44,7 @@ export default function StandardLibraryPage() {
                   items={[
                     { label: "标准条目", value: body.entries.length },
                     {
-                      label: "已登记条文",
+                      label: "含检索文本",
                       value: body.entries.filter((entry) => entry.retrievalText !== undefined)
                         .length,
                     },
@@ -78,10 +77,10 @@ export default function StandardLibraryPage() {
                         </div>
                       </div>
                       {entry.retrievalText === undefined ? (
-                        <div className="kme-empty">该条目未登记条文正文</div>
+                        <div className="kme-empty">该条目未登记检索文本</div>
                       ) : (
                         <div className="gov-field">
-                          <div className="gov-field-label">已登记条文</div>
+                          <div className="gov-field-label">检索文本</div>
                           <div>{entry.retrievalText}</div>
                         </div>
                       )}

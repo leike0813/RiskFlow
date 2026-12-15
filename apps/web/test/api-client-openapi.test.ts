@@ -145,6 +145,32 @@ it("首版候选只能导入所属工程和对应目录，保留原始包交服�
     ],
     dependencyEdges: [],
   };
+  const standard = {
+    definitionType: "standard-library",
+    projectId: "project",
+    preparationSnapshotRef: candidatePackage.preparationSnapshotRef,
+    entries: [
+      {
+        entryId: "entry",
+        level: "national",
+        standardIdentity: "合成样本",
+        standardVersion: "1",
+        clauseRefs: ["第1条"],
+        applicability: {
+          constructionMethod: ["盾构"],
+          stratumCondition: ["软土"],
+          engineeringStage: ["掘进"],
+        },
+        evidence: [],
+      },
+    ],
+  };
+  const library = new File([JSON.stringify(standard)], "规范.json");
+  await expect(readKnowledgeDraft("project", "case-library", library)).rejects.toThrow();
+  await expect(readKnowledgeDraft("project", "standard-library", library)).resolves.toMatchObject({
+    count: 1,
+    candidatePackage: standard,
+  });
   const file = new File([JSON.stringify(candidatePackage)], "首版.json");
   await expect(readKnowledgeDraft("other", "process-model", file)).rejects.toThrow();
   await expect(readKnowledgeDraft("project", "risk-mechanism", file)).rejects.toThrow();

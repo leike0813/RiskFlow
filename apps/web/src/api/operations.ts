@@ -1698,18 +1698,30 @@ export const prepareKnowledgePublication = (
     }),
   });
 
+export const isKnowledgeDraftType = (type: string) =>
+  type === "process-model" ||
+  type === "risk-mechanism" ||
+  type === "standard-library" ||
+  type === "case-library";
+
 export const readKnowledgeDraft = async (projectId: string, definitionType: string, file: File) => {
   if (file.size > 1_048_576) throw clientError("CONTRACT_INVALID");
   const candidatePackage = asRecord(JSON.parse(await file.text()));
   if (
+    !isKnowledgeDraftType(definitionType) ||
     candidatePackage.projectId !== projectId ||
     candidatePackage.definitionType !== definitionType
   )
     throw clientError("CONTRACT_INVALID");
   const body = asGovernanceBody(candidatePackage);
-  if (body.definitionType !== "process-model" && body.definitionType !== "risk-mechanism")
-    throw drift();
-  const entries = body.definitionType === "process-model" ? body.nodes : body.mechanisms;
+  const entries =
+    body.definitionType === "process-model"
+      ? body.nodes
+      : body.definitionType === "risk-mechanism"
+        ? body.mechanisms
+        : "entries" in body
+          ? body.entries
+          : [];
   if (!entries.length) throw clientError("CONTRACT_INVALID");
   const snapshot = IdentificationPreparationSnapshotRefV1Schema.parse(
     candidatePackage.preparationSnapshotRef,

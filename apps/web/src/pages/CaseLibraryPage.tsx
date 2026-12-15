@@ -21,7 +21,6 @@ export default function CaseLibraryPage() {
         <header className="page-header">
           <div>
             <h1 className="page-title">{KNOWLEDGE_ROUTE_TITLES_V1["/knowledge/cases"]}</h1>
-            <p className="page-subtitle">类比工程条件、事件、结果与处置（只读）</p>
           </div>
         </header>
 
@@ -30,7 +29,7 @@ export default function CaseLibraryPage() {
         <GovernanceCatalogSection
           definitionType="case-library"
           title={KNOWLEDGE_ROUTE_TITLES_V1["/knowledge/cases"]}
-          emptyMessage="当前工程尚无已发布类比案例库"
+          emptyMessage="当前工程尚无类比案例库记录"
           renderBody={(body: GovernanceBodyView) => {
             if (body.definitionType !== "case-library") return null;
             return (
@@ -52,7 +51,7 @@ export default function CaseLibraryPage() {
                   {body.entries.map((entry) => (
                     <li key={entry.entryId} className="gov-entry-item">
                       <div className="gov-entry-head">
-                        <span className="gov-entry-title">{entry.constructionMethod}</span>
+                        <span className="gov-entry-title">{entry.events.join("、")}</span>
                       </div>
                       <div className="gov-field-grid">
                         <div className="gov-field">
@@ -64,8 +63,8 @@ export default function CaseLibraryPage() {
                           <div>{entry.process.join("、")}</div>
                         </div>
                         <div className="gov-field">
-                          <div className="gov-field-label">事件</div>
-                          <div>{entry.events.join("、")}</div>
+                          <div className="gov-field-label">工法</div>
+                          <div>{entry.constructionMethod}</div>
                         </div>
                         <div className="gov-field">
                           <div className="gov-field-label">结果</div>

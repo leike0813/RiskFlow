@@ -1296,16 +1296,19 @@ describe("C09 HTTP shell", () => {
   it("受权首版识别包从正文取证据，严格转为工件修订且不发布", async () => {
     const sourceVersion = { entityId: "source", versionId: "1" };
     const evidence = [{ sourceVersion, locator: { sourceSegmentId: "segment" } }];
-    const candidatePackage = {
+    const header = {
       schemaVersion: "1",
       projectId: "project",
-      definitionType: "process-model",
       validationPolicyRef: { entityId: "policy", versionId: "1" },
       preparationSnapshotRef: {
         kind: "identification-preparation-snapshot",
         reference: { entityId: "snapshot", versionId: "1" },
       },
       generatedAt: NOW,
+    };
+    const candidatePackage = {
+      ...header,
+      definitionType: "process-model",
       nodes: [
         {
           nodeId: "node",
@@ -1388,6 +1391,15 @@ describe("C09 HTTP shell", () => {
           .statusCode,
       ).toBe(400);
       expect((await submit({ candidatePackage }, "redacted")).statusCode).toBe(404);
+      const release = { kind: "knowledge-release", reference: sourceVersion };
+      const derived = {
+        ...header,
+        definitionType: "retrieval-evidence-base",
+        riskMechanismReleaseRef: { ...release, kind: "risk-mechanism-release" },
+        standardLibraryReleaseRef: release,
+        caseLibraryReleaseRef: release,
+      };
+      expect((await submit({ candidatePackage: derived })).statusCode).toBe(400);
       expect(stores).toHaveLength(0);
       const saved = await submit({ candidatePackage });
       expect(saved.statusCode, saved.body).toBe(200);
@@ -1403,6 +1415,52 @@ describe("C09 HTTP shell", () => {
           },
         },
       ]);
+      const entry = {
+        entryId: "entry",
+        evidence,
+        applicability: candidatePackage.nodes[0]!.applicability,
+      };
+      for (const library of [
+        {
+          ...header,
+          definitionType: "standard-library",
+          entries: [
+            {
+              ...entry,
+              level: "national",
+              standardIdentity: "合成样本",
+              standardVersion: "1",
+              clauseRefs: ["第1条"],
+            },
+          ],
+        },
+        {
+          ...header,
+          definitionType: "case-library",
+          entries: [
+            {
+              ...entry,
+              constructionMethod: "盾构",
+              engineeringConditions: ["软土"],
+              process: ["掘进"],
+              events: ["沉降"],
+              outcomes: ["待甲方复核"],
+              treatments: ["复测"],
+            },
+          ],
+        },
+      ]) {
+        const result = await submit({ candidatePackage: library }, library.definitionType);
+        expect(result.statusCode, result.body).toBe(200);
+        expect(stores.at(-1)).toMatchObject({
+          candidatePackage: library,
+          evidenceReferences: evidence,
+        });
+        expect(commands.at(-1)).toMatchObject({
+          kind: "submit-revision",
+          payload: { definitionType: library.definitionType, evidenceReferences: evidence },
+        });
+      }
     } finally {
       await app.close();
     }

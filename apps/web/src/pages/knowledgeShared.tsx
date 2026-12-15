@@ -25,6 +25,7 @@ import type {
   KindRef,
 } from "../api/operations";
 import {
+  isKnowledgeDraftType,
   listKnowledgeDefinitions,
   readKnowledgeDraft,
   prepareKnowledgeDraft,
@@ -438,7 +439,7 @@ function DraftAction({
   onSaved,
 }: {
   revision?: KnowledgeRevisionRefV1;
-  definitionType: "process-model" | "risk-mechanism";
+  definitionType: string;
   onSaved: (ref: KnowledgeReleaseRefV1 | KnowledgeRevisionRefV1) => void;
 }) {
   const { state, selector } = useEngineering();
@@ -586,8 +587,7 @@ function GovernanceCatalogContent({
     const path = governanceSelectionPath(currentPath, item, searchParams);
     return new URLSearchParams(path.slice(path.indexOf("?") + 1));
   };
-  const identificationKnowledge =
-    definitionType === "process-model" || definitionType === "risk-mechanism";
+  const identificationKnowledge = isKnowledgeDraftType(definitionType);
   const onSaved = (ref: KnowledgeRevisionRefV1 | KnowledgeReleaseRefV1) => {
     const next = selectionParams(
       ref.kind === "knowledge-release"

@@ -893,7 +893,7 @@ HTTP MUST 提供engineering-data.complete-identification-preparation命令，str
 
 ### Requirement: 工程知识修订允许内联首版识别候选包
 
-工程 `knowledge-modeling.submit-revision` MUST 在原工件引用载荷外允许严格的 `{candidatePackage}` 传输载荷，仅接收当前工程工序模型或风险源清单领域包。服务端从正文提取证据及来源版本，执行同一修订授权，经受控存储登记候选，将精确工件引用及证据交给原治理命令。不得接受客户端指定工件用途、身份、授权或发布决定。系统治理、原引用提交与 HTTP 大小上限不变。
+工程 `knowledge-modeling.submit-revision` MUST 在原工件引用载荷外允许严格的 `{candidatePackage}` 传输载荷，仅接收当前工程工序模型、风险源清单、规范标准库或类比工程案例库领域包，不允许内联派生的检索依据包。服务端从正文提取证据及来源版本，执行同一修订授权，经受控存储登记候选，将精确工件引用及证据交给原治理命令。不得接受客户端指定工件用途、身份、授权或发布决定。系统治理、原引用提交与 HTTP 大小上限不变。
 
 #### Scenario: 按正式候选登记草稿
 
@@ -902,5 +902,5 @@ HTTP MUST 提供engineering-data.complete-identification-preparation命令，str
 
 #### Scenario: 候选类型或来源不合法
 
-- **WHEN** 请求夹带额外字段、工程不匹配、无修订权限或来源不可用
+- **WHEN** 提交派生检索依据包、请求夹带额外字段、工程不匹配、无修订权限或来源不可用
 - **THEN** 不生成修订或发布，结构与权限检查失败时不写候选工件。未通过业务校验的正式候选保留原拒绝证据

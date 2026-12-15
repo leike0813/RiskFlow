@@ -10,8 +10,10 @@ import {
 } from "@riskflow/contracts/workflows";
 import { ArtifactStoreError } from "@riskflow/core/artifacts";
 import {
+  CaseLibraryPackageV1Schema,
   ProcessModelPackageV1Schema,
   RiskMechanismPackageV1Schema,
+  StandardLibraryPackageV1Schema,
 } from "@riskflow/core/identification-knowledge";
 import {
   MaterialError,
@@ -519,6 +521,8 @@ export const IdentificationDraftPayloadSchema = z.strictObject({
   candidatePackage: z.discriminatedUnion("definitionType", [
     ProcessModelPackageV1Schema,
     RiskMechanismPackageV1Schema,
+    StandardLibraryPackageV1Schema,
+    CaseLibraryPackageV1Schema,
   ]),
 });
 

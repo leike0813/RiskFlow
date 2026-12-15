@@ -1365,7 +1365,7 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
       await publish("standard-library", standardLibraryPackage(input)),
       await publish("case-library", caseLibraryPackage(input)),
     ];
-    const resolve = async () => {
+    const resolve = async (prepareRetrievalFor?: unknown) => {
       const commandId = nextId("derive-composite");
       const authorization = await fixture.authorizationFor(
         commandId,
@@ -1381,10 +1381,19 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
           actorId: authorization.actorId,
           issuedAt: tick(),
           authorization,
-          payload: { preparationSnapshotRef: world.snapshotRef, requiredAt: tick() },
+          payload: prepareRetrievalFor
+            ? { prepareRetrievalFor }
+            : { preparationSnapshotRef: world.snapshotRef, requiredAt: tick() },
         }),
       );
     };
+    expect(await resolve(processModel)).toMatchObject({ kind: "failed" });
+    const prepared = await resolve(parents[0]);
+    expect(prepared).toMatchObject({
+      kind: "succeeded",
+      result: { kind: "retrieval-evidence-base" },
+    });
+    expect(await resolve(parents[0])).toEqual(prepared);
     const first = await resolve();
     expect(first).toMatchObject({ kind: "succeeded", result: { kind: "identification-basis" } });
     const replay = await resolve();

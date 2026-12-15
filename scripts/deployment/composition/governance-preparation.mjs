@@ -200,6 +200,12 @@ export const createDeploymentGovernancePreparationV1 = ({
       const use = (method, command) => {
         if (!projectIds.has(command.projectId))
           return base.knowledgeModeling?.[method]?.(command) ?? unavailable(command);
+        if (
+          method === "resolve" &&
+          command.kind === "identification-basis" &&
+          command.payload?.prepareRetrievalFor
+        )
+          return compositions.knowledge.adapter.resolve(command);
         return method === "govern" && allowed.has(command.kind)
           ? compositions.knowledge.adapter.govern(command)
           : unavailable(command);

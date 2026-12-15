@@ -2409,9 +2409,36 @@ export class PostgresIdentificationKnowledgeAdapter {
         command.commandId,
         "knowledge-modeling.identification-basis",
       );
+      const { payload } = command;
+      const preparing = "prepareRetrievalFor" in payload;
+      let preparationSnapshotRef;
+      if (preparing) {
+        const selected = await this.readExact({
+          projectId: command.projectId,
+          releaseRef: payload.prepareRetrievalFor,
+          actorId: command.actorId,
+          requestedAt: command.issuedAt,
+          invocationId: command.commandId,
+          authorization: command.authorization,
+        });
+        if (selected.kind === "failed") return selected;
+        if (selected.read.package.definitionType !== "risk-mechanism")
+          return {
+            kind: "failed",
+            error: moduleError({
+              code: "BUSINESS_BLOCKED",
+              causalRunId: command.commandId,
+              blockerKind: "risk-mechanism-release-required",
+              blockerRef: asContractReference(payload.prepareRetrievalFor),
+            }),
+          };
+        preparationSnapshotRef = selected.read.package.preparationSnapshotRef;
+      } else {
+        preparationSnapshotRef = payload.preparationSnapshotRef;
+      }
       const preparation = await this.#preparationReader.readExactPreparation({
         projectId: command.projectId,
-        preparationSnapshotRef: command.payload.preparationSnapshotRef,
+        preparationSnapshotRef,
         actorId: command.actorId,
         requestId: `${command.commandId}:preparation`,
         requestedAt: command.issuedAt,
@@ -2419,7 +2446,7 @@ export class PostgresIdentificationKnowledgeAdapter {
       if (preparation.kind === "error") {
         return { kind: "failed", error: preparation.error };
       }
-      const requiredAt = command.payload.requiredAt;
+      const requiredAt = preparing ? command.issuedAt : payload.requiredAt;
       const asOfRecordedAt = command.issuedAt;
       // C16 解析按派生 invocationId 绑定 C06：每次解析都由组合根为同一派生签发上下文。
       const resolveGovernedReleases = async (
@@ -2470,6 +2497,7 @@ export class PostgresIdentificationKnowledgeAdapter {
       if (
         processModel === undefined ||
         riskMechanism === undefined ||
+        (preparing && !versionedEquals(riskMechanism.releaseRef, payload.prepareRetrievalFor)) ||
         standardLibrary === undefined ||
         caseLibrary === undefined
       ) {
@@ -2479,7 +2507,7 @@ export class PostgresIdentificationKnowledgeAdapter {
             code: "BUSINESS_BLOCKED",
             causalRunId: command.commandId,
             blockerKind: "identification-basis-incomplete",
-            blockerRef: asContractReference(command.payload.preparationSnapshotRef),
+            blockerRef: asContractReference(preparationSnapshotRef),
           }),
         };
       }
@@ -2532,7 +2560,7 @@ export class PostgresIdentificationKnowledgeAdapter {
               projectId: command.projectId,
               definitionType: "retrieval-evidence-base",
               validationPolicyRef: this.#policy.policyRef,
-              preparationSnapshotRef: command.payload.preparationSnapshotRef,
+              preparationSnapshotRef,
               generatedAt: requiredAt,
               riskMechanismReleaseRef: {
                 kind: "risk-mechanism-release",
@@ -2655,12 +2683,21 @@ export class PostgresIdentificationKnowledgeAdapter {
           }),
         };
       }
+      const retrievalEvidenceBaseReleaseRef = RetrievalEvidenceBaseReleaseRefV1Schema.parse({
+        kind: "retrieval-evidence-base-release",
+        reference: composite.releaseRef.reference,
+      });
+      if (preparing)
+        return {
+          kind: "succeeded",
+          result: { kind: "retrieval-evidence-base", retrievalEvidenceBaseReleaseRef },
+        };
       const policySetRef =
         this.#policySetProvider === undefined
           ? undefined
           : await this.#policySetProvider.resolveExact({
               projectId: command.projectId,
-              preparationSnapshotRef: command.payload.preparationSnapshotRef,
+              preparationSnapshotRef,
               requiredAt,
               asOfRecordedAt,
               authorization: command.authorization,
@@ -2672,7 +2709,7 @@ export class PostgresIdentificationKnowledgeAdapter {
             code: "BUSINESS_BLOCKED",
             causalRunId: command.commandId,
             blockerKind: "identification-policy-set-unavailable",
-            blockerRef: asContractReference(command.payload.preparationSnapshotRef),
+            blockerRef: asContractReference(preparationSnapshotRef),
           }),
         };
       }
@@ -2691,10 +2728,7 @@ export class PostgresIdentificationKnowledgeAdapter {
             kind: "risk-mechanism-release",
             reference: riskMechanism.releaseRef.reference,
           }),
-          retrievalEvidenceBaseReleaseRef: RetrievalEvidenceBaseReleaseRefV1Schema.parse({
-            kind: "retrieval-evidence-base-release",
-            reference: composite.releaseRef.reference,
-          }),
+          retrievalEvidenceBaseReleaseRef,
           identificationPolicySetRef: policySetRef,
         },
       };

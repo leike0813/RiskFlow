@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Input } from "antd";
 import {
+  KNOWLEDGE_MODELING_IDENTIFICATION_BASIS_REQUIRED_ACTIONS as basisActions,
   KNOWLEDGE_MODELING_PUBLISH_APPROVED_RELEASE_REQUIRED_ACTIONS as publishActions,
   KNOWLEDGE_MODELING_SUBMIT_REVISION_REQUIRED_ACTIONS as submitActions,
   type KnowledgeReleaseRefV1,
@@ -23,6 +24,7 @@ import type {
   GovernanceListItemView,
   GovernanceListPageView,
   KindRef,
+  MechanismView,
 } from "../api/operations";
 import {
   isKnowledgeDraftType,
@@ -30,9 +32,11 @@ import {
   readKnowledgeDraft,
   prepareKnowledgeDraft,
   prepareKnowledgePublication,
+  prepareRetrievalBasis,
   readKnowledgeRelease,
   readKnowledgeRevision,
   sendKnowledgeChange,
+  sendRetrievalBasis,
 } from "../api/operations";
 import { GOVERNANCE_MECHANISM_ENTRIES_V1, governancePathTitlesV1 } from "./governanceGroups";
 import "./governance.css";
@@ -433,6 +437,78 @@ export function GovernanceCatalogSection(props: GovernanceCatalogSectionPropsV1)
   );
 }
 
+function useKnowledgeAction(
+  required: typeof basisActions | typeof publishActions | typeof submitActions,
+) {
+  const { state, selector } = useEngineering();
+  const scope = useProjectConfirmationScope();
+  const access = usePageQuery(C09_CLIENT_V1.readProjectAccessPresentation, []);
+  if (
+    scope?.kind !== "project" ||
+    scope.projectId !== selector.projectId ||
+    state.kind !== "ready" ||
+    access.state.kind !== "ready"
+  )
+    return null;
+  const { actions } = access.state.value;
+  if (!required.every((action) => actions.includes(action))) return null;
+  return { scope, project: state.value.projectName || "当前工程" };
+}
+
+function RetrievalBasisAction({
+  release,
+  mechanisms,
+}: {
+  release: KnowledgeReleaseRefV1;
+  mechanisms: readonly MechanismView[];
+}) {
+  const context = useKnowledgeAction(basisActions);
+  const [prepared, setPrepared] = useState(false);
+  if (!context) return null;
+  const { scope, project } = context;
+  const label = "准备检索依据";
+  return (
+    <div className="gov-release">
+      <ConfirmButton<PreparedCommandV1>
+        label={label}
+        scope={scope}
+        requiredPermission={{ kind: "business", actions: basisActions }}
+        availability={{ kind: "allowed" }}
+        intentRevision={JSON.stringify(release)}
+        createPlan={() => {
+          const request = prepareRetrievalBasis(scope.projectId, release, mechanisms);
+          const { commandId, idempotencyKey } = request.envelope;
+          return {
+            confirmationId: `confirm-${commandId}`,
+            operationId: request.branch,
+            scope,
+            targets: [release],
+            inputVersions: [release.reference],
+            expectedFacts: ["风险源清单、规范标准库与类比工程案例库已生效"],
+            summary: {
+              action: label,
+              target: `风险源清单 · 第 ${release.reference.versionId} 版`,
+              project,
+              impact: "组合本工程生效的风险源清单、规范和案例。内容未变化时复用已有版本。",
+            },
+            externalEffects: ["登记检索依据，索引状态另行核对"],
+            impact: "standard",
+            commandId,
+            idempotencyKey,
+            request,
+          };
+        }}
+        submit={async ({ request }) => ({
+          kind: "reference",
+          resultRef: await sendRetrievalBasis(request),
+        })}
+        onSucceeded={() => setPrepared(true)}
+      />
+      {prepared && <span role="status">已取得检索依据，索引状态请另行核对。</span>}
+    </div>
+  );
+}
+
 function DraftAction({
   revision,
   definitionType,
@@ -442,22 +518,13 @@ function DraftAction({
   definitionType: string;
   onSaved: (ref: KnowledgeReleaseRefV1 | KnowledgeRevisionRefV1) => void;
 }) {
-  const { state, selector } = useEngineering();
-  const scope = useProjectConfirmationScope();
-  const access = usePageQuery(C09_CLIENT_V1.readProjectAccessPresentation, []);
+  const required = revision ? publishActions : submitActions;
+  const context = useKnowledgeAction(required);
   const [reason, setReason] = useState("");
   const [draft, setDraft] = useState<Awaited<ReturnType<typeof readKnowledgeDraft>>>();
   const [fileError, setFileError] = useState("");
-  if (
-    scope?.kind !== "project" ||
-    scope.projectId !== selector.projectId ||
-    state.kind !== "ready" ||
-    access.state.kind !== "ready"
-  )
-    return null;
-  const { actions } = access.state.value;
-  const required = revision ? publishActions : submitActions;
-  if (!required.every((action) => actions.includes(action))) return null;
+  if (!context) return null;
+  const { scope, project } = context;
 
   const name = definitionTypeLabel(definitionType);
   const label = revision ? `发布${name}` : `登记${name}草稿`;
@@ -537,7 +604,7 @@ function DraftAction({
             summary: {
               action: label,
               target: action.title,
-              project: state.value.projectName || "当前工程",
+              project,
               impact: revision
                 ? `确认后在本工程生效。发布理由为“${reason.trim()}”。`
                 : "校验通过后登记为草稿，核对正文后另行发布。",
@@ -758,6 +825,17 @@ function GovernanceCatalogContent({
                 {value.effectiveFrom !== undefined && <span>生效 {value.effectiveFrom}</span>}
                 {value.deactivatedAt !== undefined && <span>停用 {value.deactivatedAt}</span>}
               </div>
+              {value.ref.kind === "knowledge-release" &&
+                value.body.definitionType === "risk-mechanism" &&
+                !value.deactivatedAt &&
+                !searchParams.has("entry") &&
+                searchParams.get("allScopes") !== "1" && (
+                  <RetrievalBasisAction
+                    key={JSON.stringify(value.ref)}
+                    release={value.ref}
+                    mechanisms={value.body.mechanisms}
+                  />
+                )}
               {value.ref.kind === "knowledge-revision" &&
                 value.revisionStatus === "draft" &&
                 identificationKnowledge &&

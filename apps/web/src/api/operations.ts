@@ -29,6 +29,7 @@ import {
   type ApprovalSubmissionRefV1,
   KnowledgeGovernanceReadBodyV1Schema,
   KnowledgeGovernanceSuccessV1Schema,
+  KnowledgeResolutionSuccessV1Schema,
   IdentificationPreparationSnapshotRefV1Schema,
   PublishApprovedReleasePayloadV1Schema,
   KnowledgeRevisionRefV1Schema,
@@ -1743,6 +1744,31 @@ export const prepareKnowledgeDraft = (
     branch: "knowledge-modeling.submit-revision",
     payload: { candidatePackage: draft.candidatePackage },
   });
+
+export const prepareRetrievalBasis = (
+  projectId: string,
+  release: KnowledgeReleaseRefV1,
+  mechanisms: readonly MechanismView[],
+) => {
+  const sources = new Map<string, unknown>();
+  for (const { evidence } of mechanisms)
+    for (const { sourceVersionRef } of evidence)
+      sources.set(JSON.stringify(sourceVersionRef), asSourceVersionRef(sourceVersionRef));
+  return prepareCommand({
+    projectId,
+    branch: "knowledge-modeling.identification-basis",
+    payload: { prepareRetrievalFor: release },
+    sourceVersionRefs: [...sources.values()],
+  });
+};
+
+export const sendRetrievalBasis = async (request: PreparedCommandV1) => {
+  const result = KnowledgeResolutionSuccessV1Schema.safeParse(
+    unwrapQueryResult(await sendPreparedCommand(request)),
+  );
+  if (!result.success || result.data.kind !== "retrieval-evidence-base") throw drift();
+  return result.data.retrievalEvidenceBaseReleaseRef;
+};
 
 export const sendKnowledgeChange = async (prepared: PreparedCommandV1) => {
   const result = KnowledgeGovernanceSuccessV1Schema.safeParse(

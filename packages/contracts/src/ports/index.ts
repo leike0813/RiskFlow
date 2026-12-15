@@ -2689,10 +2689,13 @@ export type ApplicableRuleSetAssemblyCommandV1 = z.infer<
 export const KnowledgeResolutionCommandV1Schema = z.discriminatedUnion("kind", [
   commandSchema(
     "identification-basis",
-    z.strictObject({
-      preparationSnapshotRef: IdentificationPreparationSnapshotRefV1Schema,
-      requiredAt: IsoDateTimeSchema,
-    }),
+    z.union([
+      z.strictObject({
+        preparationSnapshotRef: IdentificationPreparationSnapshotRefV1Schema,
+        requiredAt: IsoDateTimeSchema,
+      }),
+      z.strictObject({ prepareRetrievalFor: KnowledgeReleaseRefV1Schema }),
+    ]),
     KNOWLEDGE_MODELING_IDENTIFICATION_BASIS_REQUIRED_ACTIONS,
   ),
   commandSchema(
@@ -4205,6 +4208,10 @@ export type KnowledgeGovernanceResultForCommandV1<T extends KnowledgeGovernanceC
     : never;
 
 export const KnowledgeResolutionSuccessV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("retrieval-evidence-base"),
+    retrievalEvidenceBaseReleaseRef: RetrievalEvidenceBaseReleaseRefV1Schema,
+  }),
   z.strictObject({
     kind: z.literal("identification-basis"),
     unit: EvaluationUnitRefV1Schema.optional(),

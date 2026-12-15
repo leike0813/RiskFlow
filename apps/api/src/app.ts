@@ -463,9 +463,18 @@ const runBusiness = async (input: {
       input.entry.branch === "knowledge-modeling.submit-revision"
         ? identificationDraft(body as HttpCommandRequestV1, projectId)
         : undefined;
-    const scopes = draft
-      ? await input.ports.identificationDraft?.resolveScopes(projectId, draft.sources)
-      : body.requestedSpatialScopeRefs;
+    const preparing =
+      input.entry.branch === "knowledge-modeling.identification-basis" &&
+      typeof body.payload === "object" &&
+      body.payload !== null &&
+      "prepareRetrievalFor" in body.payload;
+    const scopes =
+      draft || preparing
+        ? await input.ports.identificationDraft?.resolveScopes(
+            projectId,
+            draft?.sources ?? body.requestedSourceVersionRefs,
+          )
+        : body.requestedSpatialScopeRefs;
     if (!scopes) throw new HttpTransportError(notFound(input.requestId, input.now));
     const decision = await authorize({
       access: input.options.access,

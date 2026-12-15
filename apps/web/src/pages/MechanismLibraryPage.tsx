@@ -120,11 +120,11 @@ function MechanismCard({
 }) {
   return (
     <section className="kme-item">
-      <h2 className="kme-item-title">{mechanism.consequences[0] ?? "风险事件未登记"}</h2>
+      <h2 className="kme-item-title">{mechanism.mechanismType}</h2>
       <div className="kme-detail-grid">
         <div className="kme-field">
-          <div className="kme-field-label">机理类型</div>
-          <div className="kme-field-value">{mechanism.mechanismType}</div>
+          <div className="kme-field-label">可能后果</div>
+          <div className="kme-field-value">{mechanism.consequences.join("、") || "未登记"}</div>
         </div>
         <div className="kme-field">
           <div className="kme-field-label">适用工序</div>

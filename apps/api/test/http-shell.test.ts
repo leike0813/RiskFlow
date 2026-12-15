@@ -3706,7 +3706,7 @@ describe("C33 read surface routes", () => {
 });
 
 describe("C34 assessment and warning-response read surface", () => {
-  it("评估与总览报告按单元定位当前访问修订，保留业务版本和显式授权范围", async () => {
+  it("评估、总览报告和处置送审按单元定位当前访问修订，保留业务版本和显式授权范围", async () => {
     const access = accessStub();
     const requested: unknown[] = [];
     const business = { kind: "spatial-scope", reference: { entityId: "child", versionId: "2" } };
@@ -3724,6 +3724,14 @@ describe("C34 assessment and warning-response read surface", () => {
         },
       },
       ports: {
+        warningResponse: {
+          ...warningResponsePort(() => {}),
+          recommend: async (command) => {
+            expect(command.unit?.businessSpatialScopeRef).toEqual(business);
+            expect(command.payload).toMatchObject({ recommendationCandidateRef: targetRef });
+            return { kind: "succeeded", result: { kind: "submitted", approvalSubmissionRef } };
+          },
+        },
         projection: {
           query: async (request) => {
             expect(request.unit?.businessSpatialScopeRef).toEqual(business);
@@ -3797,7 +3805,23 @@ describe("C34 assessment and warning-response read surface", () => {
       ).toBe(404);
       expect((await read([], business, true)).statusCode).toBe(200);
       expect((await read([scope], business, true)).statusCode).toBe(200);
-      expect(requested).toEqual([[current], [scope], [current], [scope]]);
+      for (const requestedSpatialScopeRefs of [[], [scope]]) {
+        const submission = await app.inject({
+          method: "POST",
+          url: "/api/v1/projects/project/commands/warning-response.submit-recommendation",
+          headers: { ...jsonHeaders, cookie: `${HTTP_COOKIE_NAME_V1}=opaque-token` },
+          payload: {
+            ...humanDecisionBody("submit", {
+              recommendationCandidateRef: targetRef,
+              reason: "核对",
+            }),
+            requestedSpatialScopeRefs,
+            unit: { ...unit, businessSpatialScopeRef: business },
+          },
+        });
+        expect(submission.statusCode).toBe(200);
+      }
+      expect(requested).toEqual([[current], [scope], [current], [scope], [current], [scope]]);
     } finally {
       await app.close();
     }

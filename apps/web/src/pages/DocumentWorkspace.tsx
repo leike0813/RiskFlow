@@ -709,7 +709,7 @@ function Workspace() {
     async (id, signal) => {
       if (!showLibrarySelection) return [];
       return Promise.all(
-        selectedLibrary.map(async (key) => {
+        [...selectedLibrary].sort().map(async (key) => {
           const split = key.lastIndexOf("@");
           const target = SourceVersionRefV1Schema.parse({
             kind: "source-version",
@@ -2342,7 +2342,11 @@ function Workspace() {
         width={600}
       >
         {processingRef && (
-          <SourceProcessingActions sourceVersionRef={processingRef} onChanged={refresh} />
+          <SourceProcessingActions
+            key={refKey(processingRef)}
+            sourceVersionRef={processingRef}
+            onChanged={refresh}
+          />
         )}
       </Drawer>
 
@@ -2357,29 +2361,43 @@ function Workspace() {
             entries.length === 0 ? (
               <Empty description="尚未选择资料" />
             ) : (
-              <ul className="dw-selected-list">
-                {entries.map((entry) => (
-                  <li key={refKey(entry.sourceVersionRef)}>
-                    <div>
-                      <strong>{entry.name}</strong>
-                      <small>{entry.fileName ?? entry.category}</small>
-                    </div>
-                    <Space>
-                      <Button
-                        onClick={() => {
-                          setShowLibrarySelection(false);
-                          go(entry.sourceVersionRef);
-                        }}
-                      >
-                        查看
-                      </Button>
-                      {entry.parseStatus !== "parsed" && (
-                        <Button onClick={() => openProcessing(entry.sourceVersionRef)}>处理</Button>
-                      )}
-                    </Space>
-                  </li>
-                ))}
-              </ul>
+              <>
+                <ul className="dw-selected-list">
+                  {entries.map((entry) => (
+                    <li key={refKey(entry.sourceVersionRef)}>
+                      <div>
+                        <strong>{entry.name}</strong>
+                        <small>{entry.fileName ?? entry.category}</small>
+                      </div>
+                      <Space>
+                        <Button
+                          onClick={() => {
+                            setShowLibrarySelection(false);
+                            go(entry.sourceVersionRef);
+                          }}
+                        >
+                          查看
+                        </Button>
+                        {entry.parseStatus !== "parsed" && (
+                          <Button onClick={() => openProcessing(entry.sourceVersionRef)}>
+                            处理
+                          </Button>
+                        )}
+                      </Space>
+                    </li>
+                  ))}
+                </ul>
+                {entries.length > 1 && (
+                  <SourceProcessingActions
+                    key={JSON.stringify(entries.map((entry) => refKey(entry.sourceVersionRef)))}
+                    sourceVersionRef={entries[0]!.sourceVersionRef}
+                    additionalSourceVersionRefs={entries
+                      .slice(1)
+                      .map((entry) => entry.sourceVersionRef)}
+                    selectionLabel={`共 ${entries.length} 份 · ${entries.map((entry) => entry.fileName ?? entry.name).join("、")}`}
+                  />
+                )}
+              </>
             )
           }
         </PageStateView>

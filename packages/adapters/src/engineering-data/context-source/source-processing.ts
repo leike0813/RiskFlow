@@ -229,12 +229,16 @@ export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
 
   async #resolve(
     request: { projectId: string; sessionToken: string },
-    ref: SourceVersionRefV1,
+    refs: SourceVersionRefV1[],
     id: string,
     at: string,
     branch: ModuleBranchV1,
   ) {
-    const source = await this.options.source.readSourceVersion(request.projectId, ref);
+    if (new Set(refs.map((ref) => ref.reference.entityId)).size !== refs.length) throw denied();
+    const sources = await Promise.all(
+      refs.map((ref) => this.options.source.readSourceVersion(request.projectId, ref)),
+    );
+    const source = sources[0];
     // 来源保存业务修订；授权消费同一空间实体的当前访问版本。
     const scopes = await Promise.all(
       (source?.spatialScopeRefs ?? []).map((scope) =>
@@ -246,13 +250,18 @@ export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
       projectId: request.projectId,
       branch,
       requestedSpatialScopeRefs: scopes.filter((scope) => scope !== undefined),
-      requestedSourceVersionRefs: [ref],
+      requestedSourceVersionRefs: refs,
       requestedAt: at,
       invocation: { kind: "human-session", sessionToken: request.sessionToken },
     });
     if (
       source === undefined ||
-      source.accessStatus !== "ready" ||
+      sources.some(
+        (item) =>
+          item?.accessStatus !== "ready" ||
+          !isDeepStrictEqual(item.projectRevisionRef, source.projectRevisionRef) ||
+          !isDeepStrictEqual(item.spatialScopeRefs, source.spatialScopeRefs),
+      ) ||
       scopes.some((scope) => scope === undefined) ||
       decision.redacted
     )
@@ -260,14 +269,15 @@ export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
     const manifest = await this.options.readManifest(request.projectId, source.sourceArtifactRef);
     if (manifest === undefined) throw denied();
     const mediaType = manifest.mediaType.split(";")[0]!.trim().toLowerCase();
-    return { source, authorization: decision.context, mediaType, inputKind: inputKinds[mediaType] };
+    return { source, sources, authorization: decision.context, inputKind: inputKinds[mediaType] };
   }
 
   async read(request: Parameters<SourceProcessingPortV1["read"]>[0]) {
     const ref = request.payload.sourceVersionRef;
+    const refs = [ref, ...(request.payload.additionalSourceVersionRefs ?? [])];
     const { source, authorization, inputKind } = await this.#resolve(
       request,
-      ref,
+      refs,
       request.queryId,
       request.requestedAt,
       "engineering-data.source-catalog",
@@ -303,14 +313,25 @@ export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
     const envelope = SourceDeliveryMetadataEnvelopeV1Schema.parse(
       JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))),
     );
-    const conversion =
-      (
-        await this.options.converter.listBySourceVersion({
-          projectId: request.projectId,
-          sourceVersionRef: ref,
-          limit: 1,
-        })
-      )[0] ?? null;
+    const conversions = await Promise.all(
+      refs.map(
+        async (sourceVersionRef) =>
+          (
+            await this.options.converter.listBySourceVersion({
+              projectId: request.projectId,
+              sourceVersionRef,
+              limit: 1,
+            })
+          )[0],
+      ),
+    );
+    const conversion = conversions[0] ?? null;
+    const documents = conversions.flatMap((item) =>
+      item?.status === "succeeded"
+        ? [{ sourceVersionRef: item.sourceVersionRef, conversionRef: item.conversionRef }]
+        : [],
+    );
+    const allParsed = documents.length === refs.length;
     const parsed = conversion?.status === "succeeded";
     const requiresMineru =
       inputKind !== undefined && ["docx", "text-pdf", "ocr-layout"].includes(inputKind);
@@ -324,12 +345,11 @@ export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
             : "ready";
     const policy = this.options.cleaningPolicyRef?.(request.projectId);
     const preparationTaskRef =
-      parsed && policy
+      allParsed && policy
         ? await this.options.readPreparationTask?.({
             projectId: request.projectId,
             actorId: authorization.actorId,
-            sourceVersionRef: ref,
-            conversionRef: conversion.conversionRef,
+            documents,
             policyRef: policy,
           })
         : undefined;
@@ -346,8 +366,9 @@ export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
         conversion,
         parse: { available: reason === "ready" || reason === "already-parsed", reason },
         cleaning: {
-          available: parsed && policy !== undefined,
-          reason: !parsed
+          available: allParsed && policy !== undefined,
+          ...(allParsed && refs.length > 1 ? { additionalDocuments: documents.slice(1) } : {}),
+          reason: !allParsed
             ? "parse-required"
             : policy === undefined
               ? "cleaning-not-configured"
@@ -367,9 +388,16 @@ export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
         : p.kind === "clean"
           ? "engineering-data.identification-preparation"
           : "engineering-data.complete-identification-preparation";
-    const { source, authorization, inputKind } = await this.#resolve(
+    const additionalRefs =
+      p.kind === "clean"
+        ? p.additionalDocuments?.map((d) => d.sourceVersionRef)
+        : p.kind === "complete-cleaning"
+          ? p.additionalSourceVersionRefs
+          : undefined;
+    const refs = [p.sourceVersionRef, ...(additionalRefs ?? [])];
+    const { source, sources, authorization, inputKind } = await this.#resolve(
       request,
-      p.sourceVersionRef,
+      refs,
       request.commandId,
       request.issuedAt,
       branch,
@@ -407,25 +435,27 @@ export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
     };
     if (p.kind === "clean") {
       if (!same(p.policyRef, policy)) throw stale(request.commandId, p.sourceVersionRef);
-      const conversion = await this.options.converter.readRecordByRef(
-        request.projectId,
-        p.conversionRef,
-      );
-      if (
-        conversion === undefined ||
-        conversion.projectId !== request.projectId ||
-        !same(conversion.sourceVersionRef.reference, p.sourceVersionRef.reference)
-      )
-        throw denied();
-      if (conversion.status !== "succeeded")
-        throw blocked(request.commandId, p.sourceVersionRef, "parse-required");
+      for (const document of [p, ...(p.additionalDocuments ?? [])]) {
+        const conversion = await this.options.converter.readRecordByRef(
+          request.projectId,
+          document.conversionRef,
+        );
+        if (
+          conversion === undefined ||
+          conversion.projectId !== request.projectId ||
+          !same(conversion.sourceVersionRef.reference, document.sourceVersionRef.reference)
+        )
+          throw denied();
+        if (conversion.status !== "succeeded")
+          throw blocked(request.commandId, document.sourceVersionRef, "parse-required");
+      }
       return this.options.source.freeze({
         ...base,
         kind: "identification-preparation",
         payload: {
           projectRevisionRef: source.projectRevisionRef,
           spatialScopeRefs: source.spatialScopeRefs,
-          sourceVersionRefs: [p.sourceVersionRef],
+          sourceVersionRefs: refs,
           dataProcessingPolicyRef: policy,
         },
       });
@@ -436,8 +466,10 @@ export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
       task.envelope.projectId !== request.projectId ||
       task.envelope.actorId !== authorization.actorId ||
       task.envelope.taskType !== "data-cleaning" ||
-      !task.envelope.authorization.sourceAccessGrantRefs.some(
-        (grant) => grant.reference.entityId === source.sourceAccessGrantRef?.reference.entityId,
+      !sources.every((item) =>
+        task.envelope.authorization.sourceAccessGrantRefs.some(
+          (grant) => grant.reference.entityId === item?.sourceAccessGrantRef?.reference.entityId,
+        ),
       )
     )
       throw denied();
@@ -471,8 +503,10 @@ export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
       JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(pieces))),
     );
     if (
-      !frozen.documents.some((document) =>
-        same(document.sourceVersionRef.reference, p.sourceVersionRef.reference),
+      frozen.monitoring !== undefined ||
+      !isDeepStrictEqual(
+        frozen.documents.map((document) => document.sourceVersionRef),
+        refs,
       )
     )
       throw denied();

@@ -6,14 +6,13 @@ import type {
   SourceProcessingViewV1,
 } from "@riskflow/contracts/engineering-workspace";
 import {
-  SourceVersionRefV1Schema,
+  type SourceVersionRefV1,
   type AgentTaskRefV1,
   type ContractReferenceV1,
 } from "@riskflow/contracts/ports";
 
 import { clientError } from "../../api/client";
 import { useEngineering, usePageQuery } from "../../api/engineering";
-import type { KindRefView } from "../../api/engineeringWorkspace";
 import { C09_CLIENT_V1 } from "../../api/http";
 import {
   cleaningTaskFromCommandResult,
@@ -32,7 +31,9 @@ import { TechnicalDetails } from "../../components/TechnicalDetails";
 import type { CommandConfirmationPlanV1 } from "../../shared/confirmation";
 
 export interface SourceProcessingActionsPropsV1 {
-  readonly sourceVersionRef: KindRefView;
+  readonly sourceVersionRef: SourceVersionRefV1;
+  readonly additionalSourceVersionRefs?: SourceVersionRefV1[];
+  readonly selectionLabel?: string;
   readonly onChanged?: () => void;
 }
 
@@ -89,6 +90,8 @@ const taskPath = (projectId: string, taskRef: AgentTaskRefV1): string => {
 
 export function SourceProcessingActions({
   sourceVersionRef,
+  additionalSourceVersionRefs,
+  selectionLabel,
   onChanged,
 }: SourceProcessingActionsPropsV1) {
   const { selector, state } = useEngineering();
@@ -101,15 +104,17 @@ export function SourceProcessingActions({
 
   const processing = usePageQuery(
     async (id, signal) => {
-      const parsedSource = SourceVersionRefV1Schema.safeParse(sourceVersionRef);
-      if (!parsedSource.success) throw clientError("CONTRACT_INVALID");
       const [view, access] = await Promise.all([
-        readSourceProcessing(id, parsedSource.data, signal),
+        readSourceProcessing(id, sourceVersionRef, signal, additionalSourceVersionRefs),
         C09_CLIENT_V1.readProjectAccessPresentation(id, signal),
       ]);
       return { view, actions: access.actions };
     },
-    [sourceVersionRef.reference.entityId, sourceVersionRef.reference.versionId],
+    [
+      sourceVersionRef.reference.entityId,
+      sourceVersionRef.reference.versionId,
+      JSON.stringify(additionalSourceVersionRefs),
+    ],
   );
 
   const availability =
@@ -130,7 +135,7 @@ export function SourceProcessingActions({
       targets: input.targets,
       inputVersions: input.inputVersions,
       expectedFacts: input.expectedFacts,
-      summary: { ...input.summary, target: input.view.sourceName },
+      summary: { ...input.summary, target: selectionLabel ?? input.view.sourceName },
       externalEffects: input.externalEffects,
       impact: "standard",
       commandId: prepared.request.commandId,
@@ -180,7 +185,7 @@ export function SourceProcessingActions({
   };
 
   return (
-    <Card title="资料处理">
+    <Card title={additionalSourceVersionRefs ? "联合清洗" : "资料处理"}>
       <PageStateView
         state={processing.state}
         title="资料处理状态"
@@ -189,7 +194,12 @@ export function SourceProcessingActions({
         onRetry={processing.retry}
       >
         {({ view, actions }) => {
-          const canParse = actions.includes("register-source-and-monitoring");
+          const canParse =
+            !additionalSourceVersionRefs && actions.includes("register-source-and-monitoring");
+          const sources = [view.sourceVersionRef, ...(additionalSourceVersionRefs ?? [])];
+          const { additionalDocuments } = view.cleaning;
+          const extraTargets =
+            additionalDocuments?.flatMap((d) => [d.sourceVersionRef, d.conversionRef]) ?? [];
           const canFreeze = actions.includes("freeze-identification-and-assessment-input");
           const conversion = view.conversion?.status === "succeeded" ? view.conversion : undefined;
           const cleaningPolicyRef = view.cleaning.policyRef;
@@ -200,6 +210,7 @@ export function SourceProcessingActions({
             !taskRef &&
             !started &&
             view.cleaning.available &&
+            additionalDocuments?.length === additionalSourceVersionRefs?.length &&
             conversion !== undefined &&
             cleaningPolicyRef !== undefined;
           const parseTone =
@@ -210,16 +221,18 @@ export function SourceProcessingActions({
                 : "neutral";
           return (
             <>
-              <div style={actionRowStyle}>
-                <span>解析</span>
-                <StatusTag tone={parseTone}>{PARSE_REASON_LABEL[view.parse.reason]}</StatusTag>
-                {view.conversion === null ? null : (
-                  <span>
-                    最近转换{view.conversion.status === "succeeded" ? "完成" : "失败"} · 资料段{" "}
-                    {view.conversion.statistics.sourceSegmentCount}
-                  </span>
-                )}
-              </div>
+              {!additionalSourceVersionRefs && (
+                <div style={actionRowStyle}>
+                  <span>解析</span>
+                  <StatusTag tone={parseTone}>{PARSE_REASON_LABEL[view.parse.reason]}</StatusTag>
+                  {view.conversion === null ? null : (
+                    <span>
+                      最近转换{view.conversion.status === "succeeded" ? "完成" : "失败"} · 资料段{" "}
+                      {view.conversion.statistics.sourceSegmentCount}
+                    </span>
+                  )}
+                </div>
+              )}
               <div style={actionRowStyle}>
                 <span>清洗</span>
                 <StatusTag
@@ -238,10 +251,10 @@ export function SourceProcessingActions({
                       : CLEANING_REASON_LABEL[view.cleaning.reason]}
                 </StatusTag>
               </div>
-              {view.parse.reason === "unsupported-format" ? (
+              {!additionalSourceVersionRefs && view.parse.reason === "unsupported-format" ? (
                 <p>该资料格式暂不支持解析，请使用支持的文件格式重新登记。</p>
               ) : null}
-              {view.parse.reason === "mineru-not-configured" ? (
+              {!additionalSourceVersionRefs && view.parse.reason === "mineru-not-configured" ? (
                 <p>联系系统管理员配置 MinerU 解析服务后重试。</p>
               ) : null}
               {view.cleaning.reason === "cleaning-not-configured" ? (
@@ -306,7 +319,11 @@ export function SourceProcessingActions({
 
                 {canClean ? (
                   <ConfirmButton<PreparedSourceProcessingCommandV1>
-                    label="确认启动清洗"
+                    label={
+                      additionalSourceVersionRefs
+                        ? `联合清洗 ${sources.length} 份资料`
+                        : "确认启动清洗"
+                    }
                     availability={availability}
                     requiredPermission={{
                       kind: "business",
@@ -316,6 +333,7 @@ export function SourceProcessingActions({
                     intentRevision={JSON.stringify([
                       view.sourceVersionRef,
                       conversion.conversionRef,
+                      additionalDocuments,
                       cleaningPolicyRef,
                     ])}
                     createPlan={() =>
@@ -323,15 +341,17 @@ export function SourceProcessingActions({
                         view,
                         payload: {
                           kind: "clean",
+                          additionalDocuments,
                           sourceVersionRef: view.sourceVersionRef,
                           conversionRef: conversion.conversionRef,
                           policyRef: cleaningPolicyRef,
                         },
                         operationId: "engineering-data.source-processing-clean",
-                        targets: [view.sourceVersionRef, conversion.conversionRef],
+                        targets: [view.sourceVersionRef, conversion.conversionRef, ...extraTargets],
                         inputVersions: [
                           view.sourceVersionRef.reference,
                           conversion.conversionRef.reference,
+                          ...extraTargets.map((target) => target.reference),
                           cleaningPolicyRef,
                         ],
                         expectedFacts: ["创建正式数据清洗任务", "任务完成后重新确认清洗准备"],
@@ -360,18 +380,22 @@ export function SourceProcessingActions({
                       actions: ["freeze-identification-and-assessment-input"],
                     }}
                     scope={confirmationScope}
-                    intentRevision={JSON.stringify([view.sourceVersionRef, taskRef])}
+                    intentRevision={JSON.stringify([sources, taskRef])}
                     createPlan={() =>
                       createPlan({
                         view,
                         payload: {
                           kind: "complete-cleaning",
+                          additionalSourceVersionRefs,
                           sourceVersionRef: view.sourceVersionRef,
                           agentTaskRef: taskRef,
                         },
                         operationId: "engineering-data.source-processing-complete-cleaning",
-                        targets: [view.sourceVersionRef, taskRef],
-                        inputVersions: [view.sourceVersionRef.reference, taskRef.reference],
+                        targets: [...sources, taskRef],
+                        inputVersions: [
+                          ...sources.map((source) => source.reference),
+                          taskRef.reference,
+                        ],
                         expectedFacts: ["复验精确清洗任务", "任务完成后冻结识别准备"],
                         summary: {
                           action: "完成清洗准备",

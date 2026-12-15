@@ -11,10 +11,25 @@ import {
   StructuredDocumentConversionResultV1Schema,
 } from "../ports/index.js";
 
+const additionalSourceVersionRefs = z.array(SourceVersionRefV1Schema).min(1).max(49).optional();
+const additionalDocuments = z
+  .array(
+    z.strictObject({
+      sourceVersionRef: SourceVersionRefV1Schema,
+      conversionRef: StructuredDocumentConversionRefV1Schema,
+    }),
+  )
+  .min(1)
+  .max(49)
+  .optional();
+
 export const SourceProcessingQueryV1Schema = z.strictObject({
   queryId: IdentifierSchema,
   requestedAt: IsoDateTimeSchema,
-  payload: z.strictObject({ sourceVersionRef: SourceVersionRefV1Schema }),
+  payload: z.strictObject({
+    sourceVersionRef: SourceVersionRefV1Schema,
+    additionalSourceVersionRefs,
+  }),
 });
 export const SourceProcessingViewV1Schema = z.strictObject({
   sourceVersionRef: SourceVersionRefV1Schema,
@@ -33,6 +48,7 @@ export const SourceProcessingViewV1Schema = z.strictObject({
     available: z.boolean(),
     reason: z.enum(["ready", "parse-required", "cleaning-not-configured"]),
     policyRef: VersionReferenceSchema.optional(),
+    additionalDocuments,
     preparationTaskRef: AgentTaskRefV1Schema.optional(),
   }),
 });
@@ -57,10 +73,12 @@ export const SourceProcessingCommandV1Schema = z.strictObject({
       kind: z.literal("clean"),
       sourceVersionRef: SourceVersionRefV1Schema,
       conversionRef: StructuredDocumentConversionRefV1Schema,
+      additionalDocuments,
       policyRef: VersionReferenceSchema,
     }),
     z.strictObject({
       kind: z.literal("complete-cleaning"),
+      additionalSourceVersionRefs,
       sourceVersionRef: SourceVersionRefV1Schema,
       agentTaskRef: AgentTaskRefV1Schema,
     }),

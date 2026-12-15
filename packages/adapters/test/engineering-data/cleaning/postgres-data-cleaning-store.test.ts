@@ -2575,7 +2575,7 @@ describe("C15 PostgreSQL data cleaning store", () => {
     const world = await fixture.createWorld({
       suffix: "completion",
       monitoring: false,
-      documentKinds: ["csv"],
+      documentKinds: ["csv", "xlsx"],
     });
     const frozen = await freezeIdentificationPreparation(world.pipeline.store, world, {
       commandId: "completion-original",
@@ -2591,11 +2591,23 @@ describe("C15 PostgreSQL data cleaning store", () => {
     const lookup = {
       projectId: world.projectId,
       actorId: world.uploaderId,
-      sourceVersionRef: world.sourceVersionRefs()[0]!,
-      conversionRef: world.documents[0]!.conversionRef,
+      documents: world.documents.map(({ sourceVersionRef, conversionRef }) => ({
+        sourceVersionRef,
+        conversionRef,
+      })),
       policyRef: frozen.command.payload.dataProcessingPolicyRef,
     };
     expect(await world.pipeline.store.readPreparationTask(lookup)).toEqual(completed.taskRef);
+    const [firstDoc, secondDoc] = lookup.documents;
+    for (const documents of [
+      [firstDoc!],
+      [firstDoc!, { ...secondDoc!, conversionRef: firstDoc!.conversionRef }],
+      [firstDoc!, { ...secondDoc!, sourceVersionRef: firstDoc!.sourceVersionRef }],
+    ]) {
+      expect(
+        await world.pipeline.store.readPreparationTask({ ...lookup, documents }),
+      ).toBeUndefined();
+    }
     expect(
       await world.pipeline.store.readPreparationTask({ ...lookup, actorId: world.freezerId }),
     ).toBeUndefined();

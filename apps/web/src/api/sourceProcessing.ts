@@ -25,6 +25,7 @@ export const readSourceProcessing = async (
   projectId: string,
   sourceVersionRef: SourceVersionRefV1,
   signal?: AbortSignal,
+  additionalSourceVersionRefs?: readonly SourceVersionRefV1[],
 ): Promise<SourceProcessingViewV1> => {
   const parsed = SourceProcessingReadResultV1Schema.safeParse(
     await postRaw({
@@ -32,7 +33,7 @@ export const readSourceProcessing = async (
       body: {
         queryId: nextQueryId(projectId, "engineering-data.source-processing-read"),
         requestedAt: new Date().toISOString(),
-        payload: { sourceVersionRef },
+        payload: { sourceVersionRef, additionalSourceVersionRefs },
       },
       ...(signal === undefined ? {} : { signal }),
     }),

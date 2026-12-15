@@ -1153,6 +1153,32 @@ const buildMaterialHandler = (options?: {
 };
 
 describe("versioned hybrid retrieval projection handler", () => {
+  it.each(["1", "2"] as const)(
+    "uses the project's V%s benchmark for publication and reprojection",
+    async (version) => {
+      const state = buildMaterialHandler({
+        sourceFacts: buildHandler({}).sourceFacts,
+        qualityGate: {
+          ...passingQualityGate,
+          datasetVersion: (projectId) => (projectId === PROJECT_ID ? version : undefined),
+        },
+      });
+      const event = eventFor({});
+      expect(await state.handler.handle(event)).toMatchObject({ kind: "projected" });
+      expect(
+        await state.handler.reprojectGeneration({
+          event,
+          policyRef: retrievalPolicy.policyRef,
+          authorization,
+          operationId: "project-reproject",
+          context: {} as TransactionContextV1,
+        }),
+      ).toMatchObject({ kind: "projected" });
+      expect(state.store.activations).toHaveLength(version === "1" ? 1 : 0);
+      expect(state.sharedStore.activations).toHaveLength(version === "2" ? 1 : 0);
+    },
+  );
+
   it("reprojects a saved event under a new policy without touching the original consumer receipt", async () => {
     const original = buildHandler({});
     await original.handler.handle(eventFor({}));

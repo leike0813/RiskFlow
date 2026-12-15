@@ -1396,12 +1396,14 @@ export const createDeploymentIdentificationV1 = (options) => {
     qualityGate,
     queryInputReader: retrievalInput.port,
     authorize: authorizeHybridRetrievalProjection,
-    ...(options.materials && resolveDeploymentPolicies.publicRetrieval
+    ...(options.materials
       ? {
           shared: {
             materials: options.materials.retrievalSource,
-            budgetPolicyRef: resolveDeploymentPolicies.publicRetrieval.budgetPolicyRef,
+            budgetPolicyRef: resolveDeploymentPolicies.publicRetrieval?.budgetPolicyRef,
             authorize: async ({ eventId, publicationRef, authorizationContextRef }) => {
+              if (!resolveDeploymentPolicies.publicRetrieval)
+                throw new TypeError("PUBLIC_RETRIEVAL_NOT_CONFIGURED");
               const publication =
                 await options.materials.publications.readPublication(publicationRef);
               if (!publication || publication.status !== "published")
@@ -1423,7 +1425,7 @@ export const createDeploymentIdentificationV1 = (options) => {
                 })
               ).context;
             },
-            resolveMaterialPolicy: async () => resolveDeploymentPolicies.publicRetrieval.policy,
+            resolveMaterialPolicy: async () => resolveDeploymentPolicies.publicRetrieval?.policy,
           },
         }
       : {}),

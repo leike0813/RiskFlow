@@ -346,6 +346,11 @@ export const createDeploymentBuildQualityGateV1 = (options) => {
         sameReference(dataset.datasetRef, acceptance.policy.datasetRef),
     );
 
+  const datasetVersion = (projectId) => {
+    const acceptance = acceptanceFor(projectId);
+    return acceptance && datasetFor(projectId, acceptance)?.schemaVersion;
+  };
+
   /** 按代际读正式事实并逐项精确核对身份；任一漂移都不是本代证据。 */
   const verifyFormalIdentity = async (input, transactionContext) => {
     const projectId = requiredText(input?.projectId, "projectId");
@@ -1189,18 +1194,13 @@ export const createDeploymentBuildQualityGateV1 = (options) => {
   const passedReportKeys = new Set();
 
   return {
+    datasetVersion,
     async evaluate(input, transactionContext) {
       const controller = new AbortController();
       // 总界覆盖整个 evaluate：读取代际、身份核对、真实测量与报告保存都在同一个截止内，
       // 迟到的成功不成立——已开始的动作自行 settle，但绝不能把超时判成通过。
       const run = (async () => {
-        const selectedAcceptance =
-          typeof input?.projectId === "string" ? acceptanceFor(input.projectId) : undefined;
-        const selectedDataset =
-          selectedAcceptance === undefined
-            ? undefined
-            : datasetFor(input.projectId, selectedAcceptance);
-        const isV2 = selectedDataset?.schemaVersion === "2";
+        const isV2 = datasetVersion(input?.projectId) === "2";
         const context = isV2
           ? await verifyV2Generation(input, transactionContext)
           : await verifyFormalIdentity(input, transactionContext);

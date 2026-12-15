@@ -106,6 +106,7 @@ export interface HybridRetrievalPolicyProviderV1 {
 
 /** 固定数据集质量门禁；构建只有在门禁通过后才能 ready。 */
 export interface HybridRetrievalBuildQualityGateV1 {
+  datasetVersion?(projectId: string): "1" | "2" | undefined;
   evaluate(
     input: {
       readonly projectId: string;
@@ -248,6 +249,13 @@ export class VersionedHybridRetrievalProjectionHandler {
     this.#now = options.now ?? (() => new Date());
   }
 
+  #usesSharedKnowledge(projectId: string) {
+    return (
+      this.#options.shared !== undefined &&
+      this.#options.qualityGate.datasetVersion?.(projectId) !== "1"
+    );
+  }
+
   async handle(event: DomainEventV1): Promise<HybridRetrievalProjectionOutcomeV1> {
     const parsed = DomainEventV1Schema.safeParse(event);
     if (!parsed.success) {
@@ -314,17 +322,15 @@ export class VersionedHybridRetrievalProjectionHandler {
       };
     }
 
-    const shared = this.#options.shared;
+    const shared = this.#usesSharedKnowledge(target.projectId);
     return this.#consume({
       consumerName: HYBRID_RETRIEVAL_CONSUMER_NAME_V1,
       event: target,
       resultRef: target.payload.retrievalEvidenceBaseReleaseRef,
       project: (context) =>
-        shared === undefined
-          ? this.#project(target, context)
-          : this.#projectKnowledgeV2(target, context),
+        !shared ? this.#project(target, context) : this.#projectKnowledgeV2(target, context),
       recordPermanent: (failure, context) =>
-        shared === undefined
+        !shared
           ? this.#recordPermanentFailure(target, failure, context)
           : this.#recordSharedFailure(target, failure, context),
     });
@@ -457,7 +463,7 @@ export class VersionedHybridRetrievalProjectionHandler {
         }),
       };
     }
-    return this.#options.shared === undefined
+    return !this.#usesSharedKnowledge(event.projectId)
       ? this.#project(event, input.context, undefined, input)
       : this.#projectKnowledgeV2(event, input.context, input);
   }

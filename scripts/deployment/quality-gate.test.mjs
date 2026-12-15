@@ -393,6 +393,8 @@ describe("C20 构建门禁的部署组合", () => {
 
   it("按数据集真实计算三路指标并经 onReport 耐久保存报告后才通过", async () => {
     const { gate, state, input } = createHarness();
+    expect(gate.datasetVersion(PROJECT_ID)).toBe("1");
+    expect(gate.datasetVersion("unbound-project")).toBeUndefined();
 
     await expect(gate.evaluate(input())).resolves.toEqual({
       passed: true,
@@ -1065,6 +1067,7 @@ const createV2Harness = (options = {}) => {
 describe("C20 V2 固定公共基准质量门", () => {
   it("复用唯一质量算法，测量实际 baseline 可见成员并持久化配置信封", async () => {
     const harness = createV2Harness();
+    expect(harness.gate.datasetVersion(PUBLIC_PROJECT_ID)).toBe("2");
     await expect(harness.gate.evaluate(harness.input())).resolves.toEqual({
       passed: true,
       detailCode: "acceptance-gates-passed",

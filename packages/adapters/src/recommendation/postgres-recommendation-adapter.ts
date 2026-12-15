@@ -628,6 +628,7 @@ export class PostgresRecommendationContextReader implements RecommendationContex
           authorization: input.authorization,
           inputSnapshotRef: warning.assessmentInputSnapshotRef,
           assessmentRecordRef: warning.assessmentRecordRef,
+          warningRecordRef: warning.warningRecordRef,
           basis: warning.projectRuleBasis,
         }),
       });
@@ -1193,7 +1194,12 @@ export class PostgresRecommendationContextReader implements RecommendationContex
     }
     if (inputSnapshot.data.schemaVersion === "3" && !this.#ruleBasis)
       failRecommendation("measure-candidates-unavailable", taskTarget);
+    const warningRecordRef = {
+      kind: "warning-record" as const,
+      reference: { entityId: row.warning_record_id, versionId: row.warning_version_id },
+    };
     const projectRuleBasis = await this.#ruleBasis?.readProjectRuleBasis({
+      warningRecordRef,
       requestId: `recommendation-rule-basis:${row.warning_record_id}:${row.warning_version_id}`,
       requestedAt: authorization.decidedAt,
       projectId: authorization.projectId,
@@ -1217,10 +1223,7 @@ export class PostgresRecommendationContextReader implements RecommendationContex
     return {
       warningRef: {
         ...(projectRuleBasis ? { projectRuleBasis } : {}),
-        warningRecordRef: {
-          kind: "warning-record",
-          reference: { entityId: row.warning_record_id, versionId: row.warning_version_id },
-        },
+        warningRecordRef,
         triggerType: warningRecord.data.triggerType,
         triggerIndicators: warningRecord.data.triggerIndicators,
         resolvedTargetIndicatorIds: [],

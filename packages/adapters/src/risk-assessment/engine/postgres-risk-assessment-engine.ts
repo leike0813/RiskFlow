@@ -699,7 +699,7 @@ export interface PostgresRiskAssessmentEngineOptionsV1 {
   readonly runRead: AssessmentRunReadPortV1;
   readonly ruleBasisRuns?: Pick<
     import("@riskflow/core/workflow").WorkflowGraphRegistrationStoreV1,
-    "readLatestRunState"
+    "readLatestRunState" | "readWarningRunState"
   > &
     Partial<
       Pick<import("@riskflow/core/workflow").WorkflowGraphRegistrationStoreV1, "listRunLinks">
@@ -911,6 +911,7 @@ export class PostgresRiskAssessmentEngine
     input: Parameters<
       import("@riskflow/core/risk-assessment/engine").AssessmentProjectRuleBasisReaderV1["readProjectRuleBasis"]
     >[0],
+    frozenRunRef?: WorkflowRunRefV1,
   ): Promise<{
     basis: import("@riskflow/contracts/ports").ProjectRuleExecutionBasisV1 | undefined;
     runtime?: AssessmentRuleRuntimeInputV1;
@@ -992,17 +993,39 @@ export class PostgresRiskAssessmentEngine
       requestedSpatialScopeRefs: [preparation.spatialScopeRef],
       requestedSourceVersionRefs: declared.sourceVersionRefs,
     });
-    const committed = await this.#ruleBasisRuns.readLatestRunState({
+    const runQuery = {
       projectId: input.projectId,
-      runId: preparation.causalRunRef.reference.entityId,
       actorId: input.actorId,
       requestedAt: input.requestedAt,
       invocationId,
       authorization: runAuthorization,
-    });
-    let state = committed?.state;
+    };
     let executionRunRef = preparation.causalRunRef;
+    let state: import("@riskflow/core/workflow").WorkflowGraphRunStateV1 | undefined;
+    if (input.warningRecordRef) {
+      // A7 先于父运行收录子结果。预警登记已经固定了产生它的评估版本。
+      if (input.assessmentRecordRef)
+        state = await this.#ruleBasisRuns.readWarningRunState?.({
+          ...runQuery,
+          assessmentRecordRef: input.assessmentRecordRef,
+          warningRecordRef: input.warningRecordRef,
+          ...(frozenRunRef && { runRef: frozenRunRef }),
+        });
+      if (state)
+        executionRunRef = {
+          kind: "workflow-run",
+          reference: { entityId: state.runId, versionId: state.runVersionId },
+        };
+    } else {
+      state = (
+        await this.#ruleBasisRuns.readLatestRunState({
+          ...runQuery,
+          runId: executionRunRef.reference.entityId,
+        })
+      )?.state;
+    }
     if (
+      !input.warningRecordRef &&
       state &&
       !isDeepStrictEqual(state.assessmentInputSnapshotRef, input.inputSnapshotRef) &&
       state.assessmentRunRefs.length
@@ -1065,7 +1088,7 @@ export class PostgresRiskAssessmentEngine
       !state ||
       state.projectId !== input.projectId ||
       state.runId !== executionRunRef.reference.entityId ||
-      state.status !== "completed" ||
+      (!input.warningRecordRef && state.status !== "completed") ||
       !isDeepStrictEqual(state.assessmentInputSnapshotRef, input.inputSnapshotRef) ||
       !state.assessmentRecordRefs.length ||
       (input.assessmentRecordRef &&
@@ -1176,7 +1199,7 @@ export class PostgresRiskAssessmentEngine
       import("@riskflow/core/risk-assessment/engine").AssessmentProjectRuleConstraintReaderV1["readProjectRuleConstraints"]
     >[0],
   ) {
-    const { basis, runtime } = await this.#readProjectRuleBasisContext(input);
+    const { basis, runtime } = await this.#readProjectRuleBasisContext(input, input.basis.runRef);
     if (!isDeepStrictEqual(basis, input.basis))
       throw moduleError("BUSINESS_BLOCKED", input.requestId, {
         blockerKind: "assessment-rule-basis-mismatch",

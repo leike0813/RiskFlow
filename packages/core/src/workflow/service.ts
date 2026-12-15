@@ -18,6 +18,7 @@ import type {
   SpatialScopeRefV1,
   StageResultRefV1,
   StartWorkflowRunCommandV1,
+  WarningRecordRefV1,
   WorkflowEntryModeV1,
   WorkflowErrorRefV1,
   WorkflowReassessmentInputV1,
@@ -111,6 +112,17 @@ export interface WorkflowGraphRegistrationStoreV1 {
       }
     | undefined
   >;
+  /** 读取预警登记时提交的评估状态。复核已冻结候选时沿用其运行版本。 */
+  readWarningRunState?(input: {
+    readonly projectId: string;
+    readonly actorId: string;
+    readonly requestedAt: string;
+    readonly invocationId: string;
+    readonly authorization: AuthorizationContextV2;
+    readonly assessmentRecordRef: RiskAssessmentRecordRefV1;
+    readonly warningRecordRef: WarningRecordRefV1;
+    readonly runRef?: WorkflowRunRefV1;
+  }): Promise<WorkflowGraphRunStateV1 | undefined>;
   registerLink(
     input: { readonly link: WorkflowGraphLinkV1 },
     context?: unknown,

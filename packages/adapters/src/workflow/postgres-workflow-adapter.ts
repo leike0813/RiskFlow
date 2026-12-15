@@ -34,6 +34,7 @@ import type {
 } from "@riskflow/contracts/ports";
 import {
   AuthorizationContextV2Schema,
+  ContentArtifactRefV1Schema,
   ContractReferenceV1Schema,
   requiredActionsForBranchV1,
   ModuleErrorV1Schema,
@@ -1382,6 +1383,52 @@ class WorkflowGraphPersistence {
     });
   }
 
+  async readWarningRunState(
+    input: Parameters<NonNullable<WorkflowGraphRegistrationStoreV1["readWarningRunState"]>>[0],
+  ) {
+    const verified = await this.verifyAuthorization(input);
+    if (!verified) return undefined;
+    const query = this.#db
+      .selectFrom("business.workflow_graph_links as link")
+      .innerJoin("business.workflow_graph_results as result", (join) =>
+        join
+          .onRef("result.project_id", "=", "link.project_id")
+          .onRef("result.run_id", "=", "link.run_id"),
+      )
+      .select(["result.artifact_ref", "result.run_id", "result.run_version_id"])
+      .where("link.project_id", "=", input.projectId)
+      .where("link.relation", "=", "assessment-warning")
+      .where(sql<SqlBool>`link.from_ref = ${JSON.stringify(input.assessmentRecordRef)}::jsonb`)
+      .where(sql<SqlBool>`link.to_ref = ${JSON.stringify(input.warningRecordRef)}::jsonb`)
+      .where("result.result_kind", "=", "run-state");
+    // A6 在同一事务登记预警关联和游标。历史候选可能已经冻结了终态版本。
+    const rows = await (
+      input.runRef
+        ? query
+            .where("result.run_id", "=", input.runRef.reference.entityId)
+            .where("result.run_version_id", "=", input.runRef.reference.versionId)
+        : query.whereRef("result.audit_entry_id", "=", "link.audit_entry_id")
+    )
+      .limit(2)
+      .execute();
+    if (rows.length !== 1) return undefined;
+    const row = rows[0]!;
+    const body = await this.#openBody({
+      projectId: input.projectId,
+      actorId: input.actorId,
+      requestedAt: input.requestedAt,
+      authorization: verified,
+      artifactRef: ContentArtifactRefV1Schema.parse(row.artifact_ref),
+    });
+    if (body?.bodyKind !== "run-state") return undefined;
+    const state = body.runState;
+    return state.runId === row.run_id &&
+      state.runVersionId === row.run_version_id &&
+      state.warningRecordRefs.some((ref) => sameRef(ref, input.warningRecordRef))
+      ? state
+      : undefined;
+  }
+
   async readAssessmentEntrySnapshot(
     input: Parameters<WorkflowGraphRegistrationStoreV1["readAssessmentEntrySnapshot"]>[0],
   ): Promise<AssessmentEntrySnapshotRefV1 | undefined> {
@@ -2605,6 +2652,7 @@ export const createPostgresWorkflowAdapter = (
     readRow: (input) => persistence.readRow(input),
     listRunRows: (input) => persistence.listRunRows(input),
     readLatestRunState: (input) => persistence.readLatestRunState(input),
+    readWarningRunState: (input) => persistence.readWarningRunState(input),
     registerLink: (input, context) => persistence.registerLink(input, context),
     listRunLinks: (input) => persistence.listRunLinks(input),
     registerQuery: (input) => persistence.registerQuery(input),

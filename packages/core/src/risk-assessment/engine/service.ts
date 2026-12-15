@@ -18,6 +18,7 @@ import {
   type SpatialScopeRefV1,
   type SourceVersionRefV1,
   type WaitingRefV1,
+  type WarningRecordRefV1,
   type WorkflowRunRefV1,
   type ProjectRuleRuntimeCheckSelectionV1,
 } from "@riskflow/contracts/ports";
@@ -258,6 +259,7 @@ export interface AssessmentProjectRuleBasisReaderV1 {
     readonly authorization: AuthorizationContextV2;
     readonly inputSnapshotRef: AssessmentInputSnapshotRefV1;
     readonly assessmentRecordRef?: import("@riskflow/contracts/ports").RiskAssessmentRecordRefV1;
+    readonly warningRecordRef?: WarningRecordRefV1;
   }): Promise<import("@riskflow/contracts/ports").ProjectRuleExecutionBasisV1 | undefined>;
 }
 

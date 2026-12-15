@@ -5,7 +5,10 @@ import type { AuthorizationContextV2 } from "@riskflow/contracts/ports";
 import type { RecommendationTodoCandidatesInputV1 } from "../../src/recommendation/index.js";
 import { MeasureCandidateSetV1Schema, failRecommendation } from "@riskflow/core/recommendation";
 import * as recommendationMigration from "../../src/postgres/migrations/warning-response/deliver-response-recommendation/000045_response_recommendation.js";
-import { readUnitPlacement, registerUnitPlacement } from "../../src/evaluation-units/unit-placement.js";
+import {
+  readUnitPlacement,
+  registerUnitPlacement,
+} from "../../src/evaluation-units/unit-placement.js";
 import { createPostgresRuntime } from "../../src/postgres/pool.js";
 import {
   C27_MEASURE_CATEGORY,
@@ -76,12 +79,16 @@ describe("C27 处置建议 PostgreSQL 链", () => {
 
   pgIt("多预警各自固定原评估规则依据，冲突和撤权不形成正式建议", async () => {
     let mode: "satisfied" | "conflict" | "denied" = "satisfied";
-    const reads: { input: unknown; record: unknown }[] = [];
-    const constraints: { input: unknown; record: unknown; basis: unknown }[] = [];
+    const reads: { input: unknown; record: unknown; warning: unknown }[] = [];
+    const constraints: { input: unknown; record: unknown; warning: unknown; basis: unknown }[] = [];
     // 只合成工程规则窄读；预警、候选、三项校验、C04/C03和正式建议仍走真实实现。
     const ruleBasis: NonNullable<Parameters<typeof startRecommendationFixture>[1]> = {
       readProjectRuleBasis: async (input) => {
-        reads.push({ input: input.inputSnapshotRef, record: input.assessmentRecordRef });
+        reads.push({
+          input: input.inputSnapshotRef,
+          record: input.assessmentRecordRef,
+          warning: input.warningRecordRef,
+        });
         return {
           kind: "governed",
           runRef: {
@@ -112,6 +119,7 @@ describe("C27 处置建议 PostgreSQL 链", () => {
       },
       readProjectRuleConstraints: async (input) => {
         constraints.push({
+          warning: input.warningRecordRef,
           input: input.inputSnapshotRef,
           record: input.assessmentRecordRef,
           basis: input.basis,
@@ -189,6 +197,7 @@ describe("C27 处置建议 PostgreSQL 链", () => {
             },
           });
           expect(reads).toContainEqual({
+            warning: warning.warningRecordRef,
             input: warning.assessmentInputSnapshotRef,
             record: warning.assessmentRecordRef,
           });
@@ -227,6 +236,7 @@ describe("C27 处置建议 PostgreSQL 链", () => {
         if (scenario !== "denied")
           for (const warning of frozen.warnings)
             expect(constraints).toContainEqual({
+              warning: warning.warningRecordRef,
               input: warning.assessmentInputSnapshotRef,
               record: warning.assessmentRecordRef,
               basis: warning.projectRuleBasis,

@@ -396,6 +396,7 @@ afterAll(async () => {
 /** 在真实 C03 事务内登记一行：收据、审计与登记行同事务提交（审计身份按同一命令派生）。 */
 const registerWithinTransaction = async (input: {
   readonly row: WorkflowGraphResultRowV1;
+  readonly link?: Parameters<typeof fixture.adapter.registrationStore.registerLink>[0]["link"];
   readonly commandKind?: string;
   readonly commit?: boolean;
 }) => {
@@ -418,6 +419,8 @@ const registerWithinTransaction = async (input: {
         { row: input.row, occurredAt: input.row.recordedAt },
         context,
       );
+      if (input.link)
+        await fixture.adapter.registrationStore.registerLink({ link: input.link }, context);
       if (input.commit === false) throw new TypeError("synthetic commit failure");
       return {
         resultRef: RUN_REF,
@@ -1580,6 +1583,88 @@ describe("C30 workflow registration adapter", () => {
       authorization: AUTHORIZATION,
     });
     expect(missing).toBeUndefined();
+  });
+
+  it("按预警读取同次提交的状态，运行推进后仍能复核冻结版本", async () => {
+    const runId = "assessment-run:warning-basis";
+    const assessmentRecordRef = {
+      kind: "risk-assessment-record" as const,
+      reference: { entityId: "assessment-c30", versionId: "1" },
+    };
+    const warningRecordRef = {
+      kind: "warning-record" as const,
+      reference: { entityId: "warning-c30", versionId: "1" },
+    };
+    const input = {
+      projectId: PROJECT_ID,
+      actorId: ACTOR_ID,
+      requestedAt: TIMESTAMP,
+      invocationId: "warning-basis",
+      authorization: AUTHORIZATION,
+      assessmentRecordRef,
+      warningRecordRef,
+    };
+    const read = fixture.adapter.registrationStore.readWarningRunState!;
+    for (const stage of ["A7", "A9"] as const) {
+      const runVersionId = sha(stage);
+      const row = resultRowFor("run-state", `warning-${stage}`);
+      const artifactRef = await fixture.adapter.bodies.putBody({
+        ...input,
+        commandId: row.commandId,
+        issuedAt: TIMESTAMP,
+        artifactId: `c30-run-state:${runId}:${runVersionId}`,
+        body: {
+          bodyKind: "run-state",
+          runState: {
+            ...runState({ runId, runVersionId, status: stage === "A7" ? "running" : "completed" }),
+            stage,
+            assessmentRecordRefs: [assessmentRecordRef],
+            warningRecordRefs: [warningRecordRef],
+          },
+        },
+      });
+      await registerWithinTransaction({
+        row: { ...row, runId, stage, runVersionId, resultVersionId: runVersionId, artifactRef },
+        ...(stage === "A7" && {
+          link: {
+            schemaVersion: "1",
+            projectId: PROJECT_ID,
+            linkId: sha("warning-basis"),
+            runId,
+            fromRef: assessmentRecordRef,
+            toRef: warningRecordRef,
+            relation: "assessment-warning",
+            sourceStage: "A6",
+            authorizationContextRef: AUTHORIZATION.authorizationContextRef,
+            authorizationScopeDigest: SCOPE_DIGEST,
+            actorRef: ACTOR_ID,
+            recordedAt: TIMESTAMP,
+            auditEntryId: row.auditEntryId,
+          },
+        }),
+      });
+      expect((await read(input))?.runVersionId).toBe(sha("A7"));
+    }
+    const runRef = {
+      kind: "workflow-run" as const,
+      reference: { entityId: runId, versionId: sha("A9") },
+    };
+    expect((await read({ ...input, runRef }))?.status).toBe("completed");
+    await expect(
+      read({
+        ...input,
+        warningRecordRef: {
+          ...warningRecordRef,
+          reference: { entityId: "warning-c30", versionId: "2" },
+        },
+      }),
+    ).resolves.toBeUndefined();
+    fixture.access.revoke();
+    try {
+      await expect(read(input)).resolves.toBeUndefined();
+    } finally {
+      fixture.access.restore();
+    }
   });
 
   it("proves a completed run only for its exact recorded assessment", async () => {

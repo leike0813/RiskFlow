@@ -231,6 +231,7 @@ describe("C25 PostgreSQL risk assessment engine", () => {
     };
     let inputSnapshotRef: AssessmentInputSnapshotRefV1 | undefined;
     let parentState: WorkflowGraphRunStateV1 | undefined;
+    let warningState: WorkflowGraphRunStateV1 | undefined;
     let childStates = new Map<string, WorkflowGraphRunStateV1>();
     let links: readonly WorkflowGraphLinkV1[] = [];
     const preparedInputs: GovernedPrepareInput[] = [];
@@ -269,6 +270,7 @@ describe("C25 PostgreSQL risk assessment engine", () => {
         },
       },
       ruleBasisRuns: {
+        readWarningRunState: async () => warningState,
         readLatestRunState: async ({ runId }) => {
           if (runId === parentRun.reference.entityId) {
             return parentState === undefined ? undefined : { row: {} as never, state: parentState };
@@ -400,6 +402,33 @@ describe("C25 PostgreSQL risk assessment engine", () => {
       });
       expect(basis).not.toHaveProperty("projectRuleSupplementRef");
       expect(basis).not.toHaveProperty("ruleFactSetRef");
+
+      const warningRecordRef = {
+        kind: "warning-record" as const,
+        reference: { entityId: "c25-warning", versionId: "1" },
+      };
+      const warningQuery = { ...query, assessmentRecordRef: recordRef, warningRecordRef };
+      const completedParent = parentState;
+      parentState = { ...completedParent, status: "running", assessmentRunRefs: [] };
+      warningState = {
+        ...childStates.get(children[0]!.reference.entityId)!,
+        status: "running",
+        stage: "A7",
+        warningRecordRefs: [warningRecordRef],
+      };
+      await expect(governed.engine.readProjectRuleBasis(warningQuery)).resolves.toEqual(basis);
+      await expect(governed.engine.readProjectRuleBasis(query)).rejects.toMatchObject({
+        blockerKind: "assessment-rule-basis-not-committed",
+      });
+      parentState = completedParent;
+      await expect(
+        governed.engine.readProjectRuleConstraints({ ...warningQuery, basis: basis! }),
+      ).resolves.toEqual(constraints);
+      warningState = undefined;
+      await expect(governed.engine.readProjectRuleBasis(warningQuery)).rejects.toMatchObject({
+        blockerKind: "assessment-rule-basis-not-committed",
+      });
+      inspected.length = 0;
 
       await expect(
         governed.engine.readProjectRuleConstraints({ ...query, basis: basis! }),

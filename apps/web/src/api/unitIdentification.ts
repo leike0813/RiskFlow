@@ -5,6 +5,7 @@ import {
   type StartWorkflowRunResultV1,
   type UnitPreflightV1,
 } from "@riskflow/contracts/ports";
+import type { VersionReference } from "@riskflow/contracts/common";
 
 import {
   prepareCommand,
@@ -19,12 +20,16 @@ const unitCommand = (
   branch: "risk-identification.preflight-unit" | "risk-identification.start-unit",
   unit: EvaluationUnitRefV1,
   projectRevisionRef: KindRef,
+  resumeKnowledge?: VersionReference,
 ): PreparedCommandV1 =>
   prepareCommand({
     projectId,
     branch,
     unit,
-    payload: { projectRevisionRef },
+    payload: {
+      projectRevisionRef,
+      ...(resumeKnowledge === undefined ? {} : { resumeKnowledge }),
+    },
   });
 
 export const prepareUnitPreflight = (
@@ -41,8 +46,15 @@ export const prepareUnitIdentification = (
   projectId: string,
   unit: EvaluationUnitRefV1,
   projectRevisionRef: KindRef,
+  resumeKnowledge?: VersionReference,
 ): PreparedCommandV1 =>
-  unitCommand(projectId, "risk-identification.start-unit", unit, projectRevisionRef);
+  unitCommand(
+    projectId,
+    "risk-identification.start-unit",
+    unit,
+    projectRevisionRef,
+    resumeKnowledge,
+  );
 
 export const startUnitIdentification = async (
   request: PreparedCommandV1,

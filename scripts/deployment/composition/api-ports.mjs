@@ -517,19 +517,19 @@ export const createDeploymentApiPortsV1 = (options) => {
     ...(options.sourceOriginal === undefined ? {} : { sourceOriginal: options.sourceOriginal }),
     // engineeringData 端口就是同一真实 context-source registry 的原端口。
     engineeringData: options.contextSource,
-    ...(options.isUnitRunActive && options.unitRunPolicy
+    ...(options.readUnitRun && options.unitRunPolicy
       ? {
           unitPreflight: (command) =>
             options.contextSource.unitPreflight(
               command,
-              options.unitRunPolicy(command.projectId) ? options.isUnitRunActive : undefined,
+              options.unitRunPolicy(command.projectId) ? options.readUnitRun : undefined,
             ),
           startUnit: (command) =>
             options.contextSource.startUnit(
               command,
               options.unitRunPolicy(command.projectId),
               options.workflow,
-              options.isUnitRunActive,
+              options.readUnitRun,
             ),
         }
       : {}),

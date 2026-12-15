@@ -19,6 +19,7 @@ import {
   type AuthorizationContextV2,
   type WorkflowRunStatusV1,
   type UnitPreflightCommandV1,
+  type UnitRunStatusV1,
   type StartUnitCommandV1,
   type CancelWorkflowRunCommandV1,
   type ContractReferenceV1,
@@ -244,7 +245,7 @@ export interface RiskFlowGraphRuntimeOptionsV1 {
 /** 父运行运行时：公共 `WorkflowPortV1` 语义 + 事件消费者复用的恢复入口。 */
 export interface RiskFlowGraphRuntimeV1 {
   /** 预检读面：只查询该单元最近一次识别运行，运行正文不可读时按在途保守拒绝。 */
-  isUnitRunActive(command: UnitPreflightCommandV1 | StartUnitCommandV1): Promise<boolean>;
+  readUnitRun(command: UnitPreflightCommandV1 | StartUnitCommandV1): Promise<UnitRunStatusV1>;
   start(command: RiskFlowStartCommandV1): Promise<RiskFlowRunOutcomeV1>;
   resume(command: RiskFlowResumeCommandV1): Promise<RiskFlowRunOutcomeV1>;
   cancel(command: RiskFlowCancelCommandV1): Promise<RiskFlowRunOutcomeV1>;
@@ -842,18 +843,6 @@ export const createRiskFlowGraphRuntime = (
   options: RiskFlowGraphRuntimeOptionsV1,
 ): RiskFlowGraphRuntimeV1 => {
   const { ports } = options;
-
-  const isRegisteredUnitRunActive = async (input: {
-    readonly projectId: string;
-    readonly runId: string;
-    readonly actorId: string;
-    readonly authorization: AuthorizationContextV2;
-    readonly invocationId: string;
-    readonly requestedAt: string;
-  }): Promise<boolean> => {
-    const state = await ports.registrationStore.readLatestRunState(input);
-    return state === undefined || isActiveWorkflowStatus(state.state.status);
-  };
 
   /**
    * 只用于“先按运行身份找到已登记事实”的占位上下文：入口模式、冻结引用与线程都要由已登记行
@@ -1841,16 +1830,15 @@ export const createRiskFlowGraphRuntime = (
               (latest.runId !== input.runRef.reference.entityId ||
                 latest.runVersionId !== input.runRef.reference.versionId)
             ) {
-              if (
-                await isRegisteredUnitRunActive({
-                  projectId: command.projectId,
-                  runId: latest.runId,
-                  actorId: command.actorId,
-                  invocationId: command.commandId,
-                  requestedAt: input.occurredAt,
-                  authorization: command.authorization,
-                })
-              )
+              const registered = await input.ports.registrationStore.readLatestRunState({
+                projectId: command.projectId,
+                runId: latest.runId,
+                actorId: command.actorId,
+                invocationId: command.commandId,
+                requestedAt: input.occurredAt,
+                authorization: command.authorization,
+              });
+              if (!registered || isActiveWorkflowStatus(registered.state.status))
                 throw new Error("UNIT_IDENTIFICATION_RUN_ACTIVE");
             }
             await input.ports.unitRunReader.register(context, {
@@ -2424,16 +2412,16 @@ export const createRiskFlowGraphRuntime = (
     cancelRun: cancelRunPort,
   };
 
-  const isUnitRunActive = async (
+  const readUnitRun = async (
     command: UnitPreflightCommandV1 | StartUnitCommandV1,
-  ): Promise<boolean> => {
-    if (command.unit === undefined) return false;
+  ): Promise<UnitRunStatusV1> => {
+    if (command.unit === undefined) return "idle";
     const latest = await ports.unitRunReader.readLatest({
       projectId: command.projectId,
       unit: command.unit,
     });
-    if (!latest) return false;
-    return await isRegisteredUnitRunActive({
+    if (!latest) return "idle";
+    const registered = await ports.registrationStore.readLatestRunState({
       projectId: command.projectId,
       runId: latest.runId,
       actorId: command.actorId,
@@ -2441,10 +2429,34 @@ export const createRiskFlowGraphRuntime = (
       requestedAt: command.issuedAt,
       authorization: command.authorization,
     });
+    if (!registered) return "active";
+    const { state, row } = registered;
+    if (!isActiveWorkflowStatus(state.status)) return "idle";
+    if (
+      state.status !== "waiting" ||
+      state.stage !== "identification" ||
+      !state.identificationRunRef ||
+      state.lastWaitingRef?.kind !== "knowledge-preparation" ||
+      row.actorRef !== command.actorId ||
+      !row.frozenRefs.some((ref) => sameReference(ref, command.payload.projectRevisionRef)) ||
+      !row.frozenRefs.some((ref) => sameReference(ref, command.unit!.businessSpatialScopeRef))
+    )
+      return "active";
+    const sourceVersionRefs = row.frozenRefs.filter((ref) => ref.kind === "source-version");
+    if (!sourceVersionRefs.length) return "active";
+    return {
+      resumeKnowledge: { entityId: latest.runId, versionId: state.runVersionId },
+      workflowRunRef: {
+        kind: "workflow-run",
+        reference: { entityId: latest.runId, versionId: latest.runVersionId },
+      },
+      knowledgePreparationTaskRef: state.lastWaitingRef.knowledgePreparationTaskRef,
+      sourceVersionRefs,
+    };
   };
 
   return {
-    isUnitRunActive,
+    readUnitRun,
     start,
     resume,
     cancel,

@@ -36,6 +36,13 @@ export interface HistoryBatchItemV1 {
   readonly matrixVersion?: HistoryBatchVersionV1 | undefined;
 }
 
+/** 批次与识别详情使用浏览器本地时区。 */
+export const formatLocalDateTimeV1 = (value: string): string => {
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.valueOf())) return value;
+  return parsed.toLocaleString("zh-CN", { hour12: false });
+};
+
 /** 批次精确引用的比较键：同一批次在不同承载下必须得到同一键。 */
 export const batchRefKeyV1 = (ref: HistoryBatchRefV1): string =>
   ref.kind + ":" + ref.entityId + "@" + ref.versionId;
@@ -122,9 +129,7 @@ function BatchGroup({
                 <span className="batch-item-title">
                   {item.label ?? item.triggerReason ?? "已登记识别批次"}
                 </span>
-                <span className="batch-item-dim">
-                  {item.startedAt.slice(0, 16).replace("T", " ")}
-                </span>
+                <span className="batch-item-dim">{formatLocalDateTimeV1(item.startedAt)}</span>
                 {renderState === undefined ? (
                   <StatusTag tone="neutral">{item.state}</StatusTag>
                 ) : (

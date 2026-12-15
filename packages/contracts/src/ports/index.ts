@@ -13,6 +13,7 @@ import {
   IdentifierSchema,
   IsoDateTimeSchema,
   VersionReferenceSchema,
+  type VersionReference,
   EffectivePeriodSchema,
   SourceSegmentIdV1Schema,
   MaterialOriginalRefV1Schema,
@@ -2044,7 +2045,7 @@ export const UnitPreflightCommandV1Schema = commandSchema(
 );
 export const StartUnitCommandV1Schema = commandSchema(
   "start-unit",
-  unitIdentificationInput,
+  unitIdentificationInput.extend({ resumeKnowledge: VersionReferenceSchema.optional() }),
   IDENTIFICATION_UNIT_REQUIRED_ACTIONS,
 );
 export type UnitPreflightCommandV1 = z.infer<typeof UnitPreflightCommandV1Schema>;
@@ -2052,6 +2053,7 @@ export type StartUnitCommandV1 = z.infer<typeof StartUnitCommandV1Schema>;
 export const UnitPreflightV1Schema = z.strictObject({
   unit: EvaluationUnitRefV1Schema,
   canStart: z.boolean(),
+  resumeKnowledge: VersionReferenceSchema.optional(),
   missing: z.array(z.string().trim().min(1).max(512)).max(256),
   readableSegmentCount: z.number().int().nonnegative(),
   unboundSegmentCount: z.number().int().nonnegative(),
@@ -2059,6 +2061,17 @@ export const UnitPreflightV1Schema = z.strictObject({
 export type UnitPreflightV1 = z.infer<typeof UnitPreflightV1Schema>;
 export const UnitPreflightResultV1Schema = moduleResultSchema(UnitPreflightV1Schema);
 export type UnitPreflightResultV1 = z.infer<typeof UnitPreflightResultV1Schema>;
+
+/** 服务端单元登记读面。浏览器只接收当前状态引用，不选择等待对象和冻结来源。 */
+export type UnitRunStatusV1 =
+  | "idle"
+  | "active"
+  | {
+      readonly resumeKnowledge: VersionReference;
+      readonly workflowRunRef: WorkflowRunRefV1;
+      readonly knowledgePreparationTaskRef: KnowledgePreparationTaskRefV1;
+      readonly sourceVersionRefs: readonly SourceVersionRefV1[];
+    };
 
 /** 工序可以先于单元创建。调整已有空间顺序或资料缺项时复用原工序版本。 */
 const missingMaterials = z.array(z.string().trim().min(1).max(512)).max(256);

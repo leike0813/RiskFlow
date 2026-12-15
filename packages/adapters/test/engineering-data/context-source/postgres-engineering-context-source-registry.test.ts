@@ -2392,7 +2392,7 @@ describe("C11 PostgreSQL context/source registry", () => {
           unit: target,
           payload: { projectRevisionRef: state.projectRevisionRef },
         },
-        async () => false,
+        async () => "idle",
       );
     const policy = { entityId: "fixture-policy", versionId: "1" };
     const base = {
@@ -2534,11 +2534,15 @@ describe("C11 PostgreSQL context/source registry", () => {
       payload: { projectRevisionRef: state.projectRevisionRef },
     };
     const starts: unknown[] = [];
+    const unexpected = async (): Promise<never> => {
+      throw new Error("unexpected workflow command");
+    };
     const start = () =>
       registry.startUnit(
         command,
         { graphVersion: policy, retryPolicyRef: policy },
         {
+          resumeRun: unexpected,
           startRun: async (input) => {
             starts.push(input.payload);
             return {
@@ -2550,18 +2554,14 @@ describe("C11 PostgreSQL context/source registry", () => {
             };
           },
         },
-        async () => false,
+        async () => "idle",
       );
     expect(
       await registry.startUnit(
         command,
         { graphVersion: policy, retryPolicyRef: policy },
-        {
-          startRun: async () => {
-            throw new Error("active unit must not start");
-          },
-        },
-        async () => true,
+        { startRun: unexpected, resumeRun: unexpected },
+        async () => "active",
       ),
     ).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
     expect(await count()).toBe(0);
@@ -2574,6 +2574,58 @@ describe("C11 PostgreSQL context/source registry", () => {
       identificationPreparationSnapshotRef: { kind: "identification-preparation-snapshot" },
     });
     expect(starts[1]).toEqual(starts[0]);
+    expect(await count()).toBe(1);
+
+    const workflowRunRef = { kind: "workflow-run", reference: policy } as const;
+    const resumeKnowledge = { entityId: policy.entityId, versionId: "waiting-v2" };
+    const knowledgePreparationTaskRef = {
+      kind: "knowledge-preparation-task",
+      reference: policy,
+    } as const;
+    const waiting = async () => ({
+      workflowRunRef,
+      resumeKnowledge,
+      knowledgePreparationTaskRef,
+      sourceVersionRefs: [state.sourceVersionRef],
+    });
+    expect(
+      await registry.unitPreflight(
+        {
+          ...(await envelope("unit-preflight-wait", "risk-identification.preflight-unit")),
+          kind: "preflight-unit",
+          unit: readyUnit,
+          payload: command.payload,
+        },
+        waiting,
+      ),
+    ).toMatchObject({ kind: "succeeded", result: { canStart: false, resumeKnowledge } });
+    const resumes: unknown[] = [];
+    const resume = async (versionId: string) =>
+      registry.startUnit(
+        {
+          ...command,
+          ...(await envelope("unit-resume-" + versionId, "risk-identification.start-unit")),
+          payload: { ...command.payload, resumeKnowledge: { ...resumeKnowledge, versionId } },
+        },
+        { graphVersion: policy, retryPolicyRef: policy },
+        {
+          startRun: unexpected,
+          resumeRun: async (input) => {
+            resumes.push(input.payload);
+            return { kind: "succeeded", result: { workflowRunRef, disposition: "existing" } };
+          },
+        },
+        waiting,
+      );
+    expect(await resume("old")).toMatchObject({ kind: "failed", error: { code: "STALE_VERSION" } });
+    expect(await resume(resumeKnowledge.versionId)).toMatchObject({ kind: "succeeded" });
+    expect(resumes).toEqual([
+      {
+        workflowRunRef,
+        expectedStateVersion: resumeKnowledge.versionId,
+        resumeCause: { kind: "knowledge-ready", knowledgePreparationTaskRef },
+      },
+    ]);
     expect(await count()).toBe(1);
 
     // 合成待归类记录，单独验证只追加归位、重投和原运行来源。

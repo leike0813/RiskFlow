@@ -9,6 +9,7 @@ import { SectionTabs } from "../components/SectionTabs";
 import { StageBar, type StageItem } from "../components/StageBar";
 import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
+import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
 import { AGENT_TASK_TYPE_LABELS } from "../agent/agentShared";
 import { RuleFactRunContinuation } from "../agent/AgentTaskContent";
 import { usePageQuery, useProjectPath } from "../api/engineering";
@@ -53,7 +54,7 @@ const workItemFailureLabel: Record<string, string> = {
 const waitingDescription = (waitingRef: WaitingRefView): string => {
   switch (waitingRef.kind) {
     case "knowledge-preparation":
-      return "该识别任务暂停，等待知识准备";
+      return "正在等待知识准备。请联系管理员检查知识索引，就绪后由发起人回到风险识别页，预检原单元并继续任务。";
     case "approval":
       return "该识别任务暂停，等待人工复核";
     case "agent-task": {
@@ -225,7 +226,7 @@ export default function IdentificationRunPage() {
             <p className="page-subtitle">
               {readyDetail === undefined
                 ? "查看识别任务的时间、阶段与结果"
-                : `识别任务 · ${readyDetail.startedAt.slice(0, 16).replace("T", " ")}`}
+                : `识别任务 · ${formatLocalDateTimeV1(readyDetail.startedAt)}`}
             </p>
           </div>
           {state.kind === "ready" && (
@@ -405,7 +406,7 @@ export default function IdentificationRunPage() {
                   <dl className="idrun-fields idrun-meta">
                     <div className="idrun-field">
                       <dt>启动时间</dt>
-                      <dd className="mono">{detail.startedAt}</dd>
+                      <dd className="mono">{formatLocalDateTimeV1(detail.startedAt)}</dd>
                     </div>
                   </dl>
                   {version !== null && (

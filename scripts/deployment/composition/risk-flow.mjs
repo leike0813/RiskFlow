@@ -449,7 +449,13 @@ export const createDeploymentRiskFlowV1 = (options) => {
       );
     },
     resumeRun(command) {
-      return compositionFor(command.projectId).runtime.workflowPort.resumeRun(command);
+      const resume = () =>
+        compositionFor(command.projectId).runtime.workflowPort.resumeRun(command);
+      if (!command.unit || command.payload.resumeCause.kind !== "knowledge-ready") return resume();
+      return foundation.authorizationScope.run(
+        { authorization: command.authorization, causalRunRef: command.payload.workflowRunRef },
+        resume,
+      );
     },
     cancelRun(command) {
       return compositionFor(command.projectId).runtime.workflowPort.cancelRun(command);
@@ -468,8 +474,7 @@ export const createDeploymentRiskFlowV1 = (options) => {
     compositions,
     api: {
       workflow,
-      isUnitRunActive: (command) =>
-        compositionFor(command.projectId).runtime.isUnitRunActive(command),
+      readUnitRun: (command) => compositionFor(command.projectId).runtime.readUnitRun(command),
     },
     eventRuntime,
     adapter: new Map([...compositions].map(([projectId, value]) => [projectId, value.adapter])),

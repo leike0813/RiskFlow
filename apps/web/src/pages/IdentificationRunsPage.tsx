@@ -12,6 +12,7 @@ import { RUN_STATUS_LABEL, RunStatusTag, STAGE_LABEL } from "./identificationSha
 import { UnitIdentificationControls } from "./identification/UnitIdentificationControls";
 import { SubjectSelector } from "./AssociationGraphPage";
 import ScopedIdentificationPage from "./identification/ScopedIdentificationPage";
+import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
 import "./IdentificationRunsPage.css";
 
 /** 运行状态筛选项：取值来自既有状态词表，不自造枚举。 */
@@ -31,9 +32,7 @@ const columns: DataTableColumn[] = [
       return (
         <span className="runs-task">
           <span className="runs-task-title">{reason ?? "识别任务"}</span>
-          <span className="runs-dim">
-            {(row.startedAt as string).slice(0, 16).replace("T", " ")}
-          </span>
+          <span className="runs-dim">{formatLocalDateTimeV1(row.startedAt as string)}</span>
         </span>
       );
     },
@@ -78,6 +77,7 @@ function Runs() {
   const [paging, setPaging] = useState<{ readonly key: string; readonly cursor?: string }>({
     key: "",
   });
+  const [refreshVersion, setRefreshVersion] = useState(0);
   const [status, setStatus] = useState("");
   const unitFilter = JSON.stringify(currentUnit);
   const pagingKey = JSON.stringify([status, allScopes, unitFilter]);
@@ -96,11 +96,15 @@ function Runs() {
             },
             signal,
           ),
-    [cursor, status, allScopes, unitFilter],
+    [cursor, status, allScopes, unitFilter, refreshVersion],
   );
 
   // 筛选变化回到首屏：旧游标指向的页属于旧筛选范围，继续沿用会读出越界条目。
   const resetPaging = () => setPaging({ key: pagingKey });
+  const refreshRuns = () => {
+    resetPaging();
+    setRefreshVersion((version) => version + 1);
+  };
   const unavailable = state.kind === "unavailable";
 
   return (
@@ -128,6 +132,7 @@ function Runs() {
         <UnitIdentificationControls
           key={JSON.stringify([unitFilter, allScopes])}
           allScopes={allScopes}
+          onSubmitted={refreshRuns}
         />
 
         {unavailable ? (
@@ -214,7 +219,10 @@ function Runs() {
                         value: `${reference.entityId}@${reference.versionId}`,
                       },
                       { label: `阶段 ${index + 1}`, value: item.stage },
-                      { label: `启动时间 ${index + 1}`, value: item.startedAt },
+                      {
+                        label: `启动时间 ${index + 1}`,
+                        value: formatLocalDateTimeV1(item.startedAt),
+                      },
                       { label: `启动账号 ${index + 1}`, value: item.startedBy },
                     ];
                   })}
@@ -224,7 +232,7 @@ function Runs() {
           </PageStateView>
         )}
       </div>
-      {!unavailable && <ScopedIdentificationPage />}
+      {!unavailable && <ScopedIdentificationPage refreshVersion={refreshVersion} />}
     </>
   );
 }

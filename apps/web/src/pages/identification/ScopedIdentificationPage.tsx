@@ -185,7 +185,11 @@ const subjectOf = (item: RiskRecordCatalogItemView): RiskCardSubjectV1 => ({
  * 范围只读自上下文：工程、评估单元与本次工序都没有页面内选择器。
  * 默认按当前单元读取；URL 的 allScopes=1 只放宽读取，不允许执行写命令。
  */
-export default function ScopedIdentificationPage() {
+export default function ScopedIdentificationPage({
+  refreshVersion = 0,
+}: {
+  readonly refreshVersion?: number;
+} = {}) {
   const { context } = useEngineering();
   const currentUnit = useCurrentUnit();
   const [searchParams] = useSearchParams();
@@ -229,13 +233,13 @@ export default function ScopedIdentificationPage() {
             }),
             signal,
           ),
-    [context.revision, batchKey, acceptanceKind, cursor, unitFilter],
+    [context.revision, batchKey, acceptanceKind, cursor, unitFilter, refreshVersion],
   );
 
   // 批次列表同样有界续页：历史批次超过一页时必须能翻到，否则「允许选择任一批次」不成立。
   // 续页只替换当前页，不在客户端跨页拼接；范围变化即回到首屏。
   const [batchPaging, setBatchPaging] = useState<ScopedPagingV1>({ key: "" });
-  const batchFilterKey = JSON.stringify([context.revision, unitFilter]);
+  const batchFilterKey = JSON.stringify([context.revision, unitFilter, refreshVersion]);
   const batchCursor = scopedCursorForV1(batchPaging, batchFilterKey);
 
   const { state: runState, retry: retryRuns } = usePageQuery<IdentificationRunListPageView>(
@@ -247,7 +251,7 @@ export default function ScopedIdentificationPage() {
             batchCursor === undefined ? { unit } : { unit, cursor: batchCursor },
             signal,
           ),
-    [context.revision, batchCursor, unitFilter],
+    [context.revision, batchCursor, unitFilter, refreshVersion],
   );
 
   // 本次批次固定取首屏第一条：翻到更早一页后不能把该页第一条当作本次批次。

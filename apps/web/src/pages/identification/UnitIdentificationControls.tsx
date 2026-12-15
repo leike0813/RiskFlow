@@ -13,6 +13,7 @@ import {
 } from "../../api/unitIdentification";
 import { asContractReference, type KindRef } from "../../api/operations";
 import { ConfirmButton, useProjectConfirmationScope } from "../../components/ConfirmButton";
+import type { VersionReference } from "@riskflow/contracts/common";
 import type { EvaluationUnitRefV1 } from "@riskflow/contracts/ports";
 
 interface UnitOption {
@@ -48,7 +49,13 @@ const unitKey = (unit: EvaluationUnitRefV1): string =>
 const targetOf = (unit: EvaluationUnitRefV1) =>
   [unit.businessSpatialScopeRef, unit.engineeringProcessRef].map(asContractReference);
 
-export function UnitIdentificationControls({ allScopes }: { readonly allScopes: boolean }) {
+export function UnitIdentificationControls({
+  allScopes,
+  onSubmitted,
+}: {
+  readonly allScopes: boolean;
+  readonly onSubmitted: () => void;
+}) {
   const { context, selector, state } = useEngineering();
   const currentUnit = useCurrentUnit();
   const confirmationScope = useProjectConfirmationScope();
@@ -98,18 +105,21 @@ export function UnitIdentificationControls({ allScopes }: { readonly allScopes: 
         });
       }
     }
+    setRuns({});
     setPreflights(next);
     setChecking(false);
   };
 
-  const createPlan = (option: UnitOption) => {
+  const createPlan = (option: UnitOption, resumeKnowledge?: VersionReference) => {
     if (confirmationScope?.kind !== "project" || revisionRef === null)
       throw new Error("识别范围不可用");
     const request = prepareUnitIdentification(
       confirmationScope.projectId,
       option.unit,
       revisionRef,
+      resumeKnowledge,
     );
+    const resuming = resumeKnowledge !== undefined;
     return {
       confirmationId: `confirm-${request.envelope.commandId}`,
       operationId: "risk-identification.start-unit" as const,
@@ -119,10 +129,16 @@ export function UnitIdentificationControls({ allScopes }: { readonly allScopes: 
         revisionRef.reference,
         option.unit.businessSpatialScopeRef.reference,
         option.unit.engineeringProcessRef.reference,
+        ...(resumeKnowledge === undefined ? [] : [resumeKnowledge]),
       ],
       expectedFacts: ["workflow-run"],
-      summary: { action: "启动风险识别", target: option.label },
-      externalEffects: ["按所选单元启动独立识别运行"],
+      summary: {
+        action: resuming ? "继续原风险识别" : "启动风险识别",
+        target: option.label,
+      },
+      externalEffects: [
+        resuming ? "确认知识准备完成后继续原识别运行" : "按所选单元启动独立识别运行",
+      ],
       impact: "standard" as const,
       commandId: request.envelope.commandId,
       idempotencyKey: request.envelope.idempotencyKey,
@@ -156,6 +172,7 @@ export function UnitIdentificationControls({ allScopes }: { readonly allScopes: 
       {selectedOptions.map((option) => {
         const check = preflights.get(option.key);
         if (check === undefined) return null;
+        const resumeKnowledge = check.result?.resumeKnowledge;
         return (
           <div key={option.key} data-unit-preflight={option.key} style={{ marginTop: 16 }}>
             <h3>{option.label}</h3>
@@ -163,65 +180,86 @@ export function UnitIdentificationControls({ allScopes }: { readonly allScopes: 
               <p role="alert">{check.error}</p>
             ) : check.result ? (
               <>
-                <p>
-                  {check.result.canStart ? "可启动" : "暂不可启动"} · 清洗后可读段落{" "}
-                  {check.result.readableSegmentCount} · 未绑定段落{" "}
-                  {check.result.unboundSegmentCount}
-                </p>
-                {check.result.missing.length ? (
-                  <ul>
-                    {check.result.missing.map((item) => (
-                      <li key={item}>{item}</li>
-                    ))}
-                  </ul>
-                ) : null}
                 {runs[option.key] ? (
-                  <p role="status">已启动，任务已登记</p>
-                ) : check.result.canStart ? (
-                  <ConfirmButton
-                    label="确认启动此单元"
-                    availability={
-                      allScopes || !confirmationScope
-                        ? { kind: "unavailable", reason: "context-incomplete" }
-                        : { kind: "allowed" }
-                    }
-                    requiredPermission={{ kind: "business", actions: ["start-identification"] }}
-                    scope={confirmationScope}
-                    intentRevision={`${context.revision}|${allScopes}|${option.key}|${check.result.canStart}`}
-                    createPlan={() => createPlan(option)}
-                    onSucceeded={(response) => {
-                      if (
-                        response.kind === "command-result" &&
-                        response.result.resultRef?.kind === "workflow-run"
-                      ) {
-                        const ref = response.result.resultRef;
-                        setRuns((previous) => ({ ...previous, [option.key]: ref }));
-                      }
-                    }}
-                    submit={async (plan) => {
-                      const result = await startUnitIdentification(plan.request);
-                      if (result.kind === "failed")
-                        throw clientError(result.error.code, result.error.retryable);
-                      if (result.kind === "succeeded")
-                        return {
-                          kind: "command-result",
-                          result: {
-                            kind: "workflow",
-                            resultRef: asContractReference(result.result.workflowRunRef),
-                          },
-                        };
-                      return {
-                        kind: "command-result",
-                        result: {
-                          kind: "waiting",
-                          ...(result.workflowRunRef
-                            ? { resultRef: asContractReference(result.workflowRunRef) }
-                            : {}),
-                        },
-                      };
-                    }}
-                  />
-                ) : null}
+                  <p role="status">已提交，请查看下方任务进度。</p>
+                ) : (
+                  <>
+                    <p>
+                      {resumeKnowledge === undefined
+                        ? check.result.canStart
+                          ? "可启动"
+                          : "暂不可启动"
+                        : "可续办"}{" "}
+                      · 清洗后可读段落 {check.result.readableSegmentCount} · 未绑定段落{" "}
+                      {check.result.unboundSegmentCount}
+                    </p>
+                    {resumeKnowledge === undefined ? null : (
+                      <div role="status">
+                        <p>
+                          请联系系统管理员核查知识索引和准备任务状态。确认就绪后，可在此单元单独继续原识别。
+                        </p>
+                      </div>
+                    )}
+                    {check.result.missing.length ? (
+                      <ul>
+                        {check.result.missing.map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    ) : null}
+                    {check.result.canStart || resumeKnowledge !== undefined ? (
+                      <ConfirmButton
+                        label={resumeKnowledge === undefined ? "确认启动此单元" : "确认继续原识别"}
+                        availability={
+                          allScopes || !confirmationScope
+                            ? { kind: "unavailable", reason: "context-incomplete" }
+                            : { kind: "allowed" }
+                        }
+                        requiredPermission={{ kind: "business", actions: ["start-identification"] }}
+                        scope={confirmationScope}
+                        intentRevision={`${context.revision}|${allScopes}|${option.key}|${check.result.canStart}|${resumeKnowledge?.entityId ?? ""}@${resumeKnowledge?.versionId ?? ""}`}
+                        createPlan={() => createPlan(option, resumeKnowledge)}
+                        onSucceeded={(response) => {
+                          if (
+                            response.kind === "command-result" &&
+                            response.result.resultRef?.kind === "workflow-run"
+                          ) {
+                            const ref = response.result.resultRef;
+                            setRuns((previous) => ({ ...previous, [option.key]: ref }));
+                            onSubmitted();
+                          }
+                        }}
+                        submit={async (plan) => {
+                          try {
+                            const result = await startUnitIdentification(plan.request);
+                            if (result.kind === "failed")
+                              throw clientError(result.error.code, result.error.retryable);
+                            if (result.kind === "succeeded")
+                              return {
+                                kind: "command-result",
+                                result: {
+                                  kind: "workflow",
+                                  resultRef: asContractReference(result.result.workflowRunRef),
+                                },
+                              };
+                            if (result.workflowRunRef === undefined)
+                              throw clientError("CONTRACT_INVALID");
+                            return {
+                              kind: "command-result",
+                              result: {
+                                kind: "waiting",
+                                resultRef: asContractReference(result.workflowRunRef),
+                              },
+                            };
+                          } catch (error) {
+                            onSubmitted();
+                            throw error;
+                          }
+                        }}
+                      />
+                    ) : null}
+                  </>
+                )}
               </>
             ) : null}
           </div>

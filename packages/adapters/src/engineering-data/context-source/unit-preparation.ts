@@ -15,18 +15,14 @@ export type UnitRequest = (UnitPreflightCommandV1 | StartUnitCommandV1) & {
   unit: EvaluationUnitRefV1;
 };
 
-export async function inspectUnit(
-  db: QueryExecutorProvider,
-  command: UnitRequest,
-  visible: WorkspaceVisibilityV1,
-) {
+export async function assertUnitScope(db: QueryExecutorProvider, command: UnitRequest) {
   const {
     unit,
     projectId,
     commandId,
     payload: { projectRevisionRef },
   } = command;
-  const { missing, engineeringProcessName } = await assertCurrentUnit(
+  const current = await assertCurrentUnit(
     db,
     projectId,
     unit,
@@ -44,6 +40,21 @@ export async function inspectUnit(
     throw preserveDomainError(
       moduleError("STALE_VERSION", commandId, { targetRef: projectRevisionRef }),
     );
+  return current;
+}
+
+export async function inspectUnit(
+  db: QueryExecutorProvider,
+  command: UnitRequest,
+  visible: WorkspaceVisibilityV1,
+) {
+  const {
+    unit,
+    projectId,
+    commandId,
+    payload: { projectRevisionRef },
+  } = command;
+  const { missing, engineeringProcessName } = await assertUnitScope(db, command);
 
   // 每份 C15 准备自带完整清洗决定。按范围选取最近一次完整准备，不能把不同清洗任务的决定拼接在一起。
   const source = (

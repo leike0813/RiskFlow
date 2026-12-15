@@ -3736,8 +3736,8 @@ export const createDeploymentApiV1 = async (input) => {
             authorize: authorizationScope.authorizeDownstream,
           }),
           workflow: host.workflowHost.graph("risk-flow"),
-          isUnitRunActive: async (command) =>
-            host.riskFlow.api.isUnitRunActive({
+          readUnitRun: async (command) =>
+            host.riskFlow.api.readUnitRun({
               ...command,
               authorization: await authorizationScope.authorizeDownstream({
                 projectId: command.projectId,

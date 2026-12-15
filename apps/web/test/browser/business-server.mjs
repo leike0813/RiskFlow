@@ -7042,8 +7042,8 @@ export const startBusinessBrowserServer = async ({
       await sourceImportOutbox.close();
     });
 
-    const isUnitRunActive = async (command) =>
-      riskFlowComposition.runtime.isUnitRunActive({
+    const readUnitRun = async (command) =>
+      riskFlowComposition.runtime.readUnitRun({
         ...command,
         authorization: await authorizeDownstream({
           projectId: command.projectId,
@@ -7149,7 +7149,7 @@ export const startBusinessBrowserServer = async ({
         }),
         // CH-9：搜索与待办公共读面；来源与仪表盘同一批真实适配器。
         searchRead: createSearchReadService(searchTodoSources),
-        unitPreflight: (command) => registry.unitPreflight(command, isUnitRunActive),
+        unitPreflight: (command) => registry.unitPreflight(command, readUnitRun),
         startUnit: (command) =>
           registry.startUnit(
             command,
@@ -7158,7 +7158,7 @@ export const startBusinessBrowserServer = async ({
               retryPolicyRef: DEMO_RISK_FLOW_CONFIG.retryPolicyRef,
             },
             riskFlowComposition.runtime.workflowPort,
-            isUnitRunActive,
+            readUnitRun,
           ),
         unitMaintenance: (command) => registry.unitMaintenance(command),
         /**

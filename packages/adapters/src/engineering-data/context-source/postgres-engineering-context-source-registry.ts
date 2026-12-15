@@ -2,11 +2,13 @@ import { readUnitPlacement } from "../../evaluation-units/unit-placement.js";
 import { UnitBindingRevisionV1Schema } from "@riskflow/contracts/ports";
 import type { EngineeringWorkspaceReadRequestV1 } from "@riskflow/core/engineering-data/context-source";
 import { authorizedScopes } from "../../auth/authorized-scopes.js";
-import { inspectUnit } from "./unit-preparation.js";
+import { assertUnitScope, inspectUnit } from "./unit-preparation.js";
 import type { PostgresLocalIdentityAccess } from "../../auth/postgres-local-identity-access.js";
 import {
   UnitPreflightCommandV1Schema,
   StartUnitCommandV1Schema,
+  ResumeWorkflowRunCommandV1Schema,
+  type UnitRunStatusV1,
   StartWorkflowRunCommandV1Schema,
   type UnitPreflightCommandV1,
   type UnitPreflightResultV1,
@@ -1505,7 +1507,7 @@ export class PostgresEngineeringContextSourceRegistry
 
   async unitPreflight(
     input: UnitPreflightCommandV1,
-    runActive?: (command: UnitPreflightCommandV1) => Promise<boolean>,
+    readUnitRun?: (command: UnitPreflightCommandV1) => Promise<UnitRunStatusV1>,
   ): Promise<UnitPreflightResultV1> {
     const parsed = UnitPreflightCommandV1Schema.safeParse(input);
     if (!parsed.success)
@@ -1513,10 +1515,16 @@ export class PostgresEngineeringContextSourceRegistry
     try {
       const { request, visible } = await this.#unitAccess(parsed.data);
       const { preflight } = await inspectUnit(this.#db, request, visible);
-      if (!runActive || (await runActive(request))) {
+      const current = await readUnitRun?.(request);
+      if (current !== "idle") {
         preflight.canStart = false;
+        if (typeof current === "object") preflight.resumeKnowledge = current.resumeKnowledge;
         preflight.missing = [
-          runActive ? "本单元已有在途运行" : "工程尚未配置识别运行策略",
+          !current
+            ? "工程尚未配置识别运行策略"
+            : current === "active"
+              ? "本单元已有在途运行"
+              : "原任务正在等待知识准备",
           ...preflight.missing,
         ].slice(0, 256);
       }
@@ -1538,8 +1546,8 @@ export class PostgresEngineeringContextSourceRegistry
   async startUnit(
     input: StartUnitCommandV1,
     policy: { graphVersion: VersionReference; retryPolicyRef: VersionReference } | undefined,
-    workflow: Pick<WorkflowPortV1, "startRun">,
-    runActive: (command: StartUnitCommandV1) => Promise<boolean>,
+    workflow: Pick<WorkflowPortV1, "startRun" | "resumeRun">,
+    readUnitRun: (command: StartUnitCommandV1) => Promise<UnitRunStatusV1>,
   ): Promise<StartWorkflowRunResultV1> {
     const parsed = StartUnitCommandV1Schema.safeParse(input);
     if (!parsed.success)
@@ -1555,12 +1563,59 @@ export class PostgresEngineeringContextSourceRegistry
             blockerKind: "entry-run-policy-unavailable",
           }),
         };
+      if (payload.resumeKnowledge) {
+        await assertUnitScope(this.#db, request);
+        const current = await readUnitRun(request);
+        if (
+          typeof current !== "object" ||
+          !isDeepStrictEqual(current.resumeKnowledge, payload.resumeKnowledge)
+        )
+          throw preserveDomainError(
+            moduleError("STALE_VERSION", commandId, { targetRef: unit.engineeringProcessRef }),
+          );
+        await this.#verifyRead(
+          { ...request, queryId: commandId },
+          branch,
+          [unit.businessSpatialScopeRef],
+          current.sourceVersionRefs,
+        );
+        const invocationId = `${commandId}:resume-run`;
+        const authorization = await this.#authorizeDownstream({
+          branch: "workflow.resume-run",
+          projectId,
+          actorId,
+          invocationId,
+          requestedAt: issuedAt,
+          requestedSpatialScopeRefs: request.authorization.spatialScopeRefs,
+          requestedSourceVersionRefs: current.sourceVersionRefs,
+        });
+        return await workflow.resumeRun(
+          ResumeWorkflowRunCommandV1Schema.parse({
+            kind: "resume-run",
+            commandId: invocationId,
+            idempotencyKey: `${idempotencyKey}:resume-run`,
+            projectId,
+            actorId,
+            issuedAt,
+            authorization,
+            unit,
+            payload: {
+              workflowRunRef: current.workflowRunRef,
+              expectedStateVersion: current.resumeKnowledge.versionId,
+              resumeCause: {
+                kind: "knowledge-ready",
+                knowledgePreparationTaskRef: current.knowledgePreparationTaskRef,
+              },
+            },
+          }),
+        );
+      }
       const receipt = await this.#transactionUnit.execute(
         atomicCommand(request, branch, { ...payload, unit }),
         async (context) => {
           const db = asTransaction(context);
           const { selection } = await inspectUnit(db, request, visible);
-          if (!selection || (await runActive(request)))
+          if (!selection || (await readUnitRun(request)) !== "idle")
             throw preserveDomainError(
               moduleError("BUSINESS_BLOCKED", commandId, {
                 blockerKind: selection ? "unit-run-active" : "unit-materials-missing",

@@ -69,6 +69,7 @@ import {
 } from "@riskflow/contracts/records";
 import { readEngineeringWorkspaceContext } from "./engineeringWorkspace.js";
 import {
+  EvidenceReferenceSchema,
   EvidenceReferenceV2Schema,
   ScoringRuleEvidenceLocatorV1Schema,
   type EvidenceReference,
@@ -1735,14 +1736,86 @@ export const readKnowledgeDraft = async (projectId: string, definitionType: stri
   };
 };
 
+export const INDICATOR_CONFIGURATION_TYPES_V1 = [
+  "indicator-system",
+  "indicator-field-mapping",
+  "weight-set",
+  "scoring-strategy",
+  "risk-acceptance-threshold",
+  "monitoring-warning-threshold",
+  "joint-trigger-policy",
+  "forecast-policy",
+  "deviation-policy",
+] as const;
+
+const configurationTypes: readonly string[] = [
+  ...INDICATOR_CONFIGURATION_TYPES_V1,
+  "risk-matrix",
+  "measure-library",
+];
+
+export const readConfigurationDrafts = async (projectRevision: VersionRef, file: File) => {
+  if (file.size > 1_048_576) throw clientError("CONTRACT_INVALID");
+  const items = asArray(JSON.parse(await file.text()));
+  const types = new Set<string>();
+  let group: VersionRef | undefined;
+  if (!items.length || items.length > configurationTypes.length)
+    throw clientError("CONTRACT_INVALID");
+  return items.map((item) => {
+    const record = asRecord(item);
+    const candidatePackage = asRecord(record.candidatePackage);
+    const definitionType = asString(candidatePackage.definitionType);
+    const project = asKindRef(candidatePackage.projectRevisionRef);
+    const set = asVersionRef(candidatePackage.configurationSetRef);
+    group ??= set;
+    const evidenceReferences = asArray(record.evidenceReferences).map((value) =>
+      EvidenceReferenceSchema.parse(value),
+    );
+    if (
+      !configurationTypes.includes(definitionType) ||
+      types.has(definitionType) ||
+      project.kind !== "project-revision" ||
+      project.reference.entityId !== projectRevision.entityId ||
+      project.reference.versionId !== projectRevision.versionId ||
+      set.entityId !== group.entityId ||
+      set.versionId !== group.versionId ||
+      !evidenceReferences.length
+    )
+      throw clientError("CONTRACT_INVALID");
+    types.add(definitionType);
+    return { definitionType, candidatePackage, evidenceReferences };
+  });
+};
+
+export const listConfigurationDrafts = async (projectId: string) => {
+  const pages = await Promise.all(
+    configurationTypes.map((definitionType) =>
+      listKnowledgeDefinitions(projectId, { definitionType, lifecycleStatus: "draft" }),
+    ),
+  );
+  return pages.flatMap(({ items }, index) =>
+    items.map((item) => {
+      if (item.lifecycleStatus !== "draft" || item.definitionType !== configurationTypes[index])
+        throw drift();
+      return {
+        definitionType: item.definitionType,
+        revision: KnowledgeRevisionRefV1Schema.parse(item.currentRevisionRef),
+      };
+    }),
+  );
+};
+
 export const prepareKnowledgeDraft = (
   projectId: string,
-  draft: Awaited<ReturnType<typeof readKnowledgeDraft>>,
+  {
+    candidatePackage,
+    evidenceReferences,
+  }: { candidatePackage: Record<string, unknown>; evidenceReferences?: EvidenceReference[] },
 ) =>
   prepareCommand({
     projectId,
     branch: "knowledge-modeling.submit-revision",
-    payload: { candidatePackage: draft.candidatePackage },
+    payload: evidenceReferences ? { candidatePackage, evidenceReferences } : { candidatePackage },
   });
 
 export const prepareRetrievalBasis = (

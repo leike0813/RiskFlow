@@ -1347,7 +1347,7 @@ describe("C09 HTTP shell", () => {
       },
       publicOrigin: ORIGIN,
       ports: {
-        identificationDraft: {
+        knowledgeDraft: {
           resolveScopes: async () => [scope, child],
           store: async (input) => {
             stores.push(input);
@@ -1400,6 +1400,28 @@ describe("C09 HTTP shell", () => {
         caseLibraryReleaseRef: release,
       };
       expect((await submit({ candidatePackage: derived })).statusCode).toBe(400);
+      const configuration = {
+        schemaVersion: "1",
+        projectRevisionRef: {
+          kind: "project-revision",
+          reference: { entityId: "project", versionId: "1" },
+        },
+        configurationSetRef: { entityId: "assessment", versionId: "1" },
+        definitionType: "scoring-strategy",
+        content: { possibility: { kind: "maximum" }, consequence: { kind: "maximum" } },
+      };
+      for (const invalid of [
+        { candidatePackage: configuration, evidenceReferences: [] },
+        {
+          candidatePackage: {
+            ...configuration,
+            projectRevisionRef: { kind: "project-revision", reference: sourceVersion },
+          },
+          evidenceReferences: evidence,
+        },
+        { candidatePackage: { ...configuration, content: {} }, evidenceReferences: evidence },
+      ])
+        expect((await submit(invalid)).statusCode).toBe(400);
       expect(stores).toHaveLength(0);
       const saved = await submit({ candidatePackage });
       expect(saved.statusCode, saved.body).toBe(200);
@@ -1420,6 +1442,14 @@ describe("C09 HTTP shell", () => {
         evidence,
         applicability: candidatePackage.nodes[0]!.applicability,
       };
+      const configDraft = { candidatePackage: configuration, evidenceReferences: evidence };
+      const stored = await submit(configDraft, "configuration");
+      expect(stored.statusCode, stored.body).toBe(200);
+      expect(stores.at(-1)).toMatchObject(configDraft);
+      expect(commands.at(-1)).toMatchObject({
+        kind: "submit-revision",
+        payload: { definitionType: configuration.definitionType, evidenceReferences: evidence },
+      });
       for (const library of [
         {
           ...header,

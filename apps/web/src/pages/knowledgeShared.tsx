@@ -76,32 +76,8 @@ export const knowledgeTabs = GOVERNANCE_MECHANISM_ENTRIES_V1.slice(1).map((entry
   label: entry.label,
 }));
 
-/** 指标体系与量化标准的配置区域。 */
-export const INDICATOR_CONFIGURATION_TYPES_V1 = [
-  "indicator-system",
-  "indicator-field-mapping",
-  "weight-set",
-  "scoring-strategy",
-  "risk-acceptance-threshold",
-  "monitoring-warning-threshold",
-  "joint-trigger-policy",
-  "forecast-policy",
-  "deviation-policy",
-] as const;
-
-export type IndicatorConfigurationTypeV1 = (typeof INDICATOR_CONFIGURATION_TYPES_V1)[number];
-
-export const INDICATOR_CONFIGURATION_LABELS_V1: Record<IndicatorConfigurationTypeV1, string> = {
-  "indicator-system": "指标体系",
-  "indicator-field-mapping": "字段映射",
-  "weight-set": "权重",
-  "scoring-strategy": "评分策略",
-  "risk-acceptance-threshold": "风险可接受阈值",
-  "monitoring-warning-threshold": "监测预警阈值",
-  "joint-trigger-policy": "联合触发规则",
-  "forecast-policy": "预测策略",
-  "deviation-policy": "偏差策略",
-};
+export { INDICATOR_CONFIGURATION_TYPES_V1 } from "../api/operations";
+export const INDICATOR_CONFIGURATION_LABELS_V1 = DEFINITION_TYPE_LABELS_V1;
 
 /** 规则页可选的两类正文。 */
 export const RULE_DEFINITION_TYPES_V1 = ["structured-scoring-rule", "applicable-rule-set"] as const;
@@ -437,8 +413,8 @@ export function GovernanceCatalogSection(props: GovernanceCatalogSectionPropsV1)
   );
 }
 
-function useKnowledgeAction(
-  required: typeof basisActions | typeof publishActions | typeof submitActions,
+export function useKnowledgeAction(
+  required?: typeof basisActions | typeof publishActions | typeof submitActions,
 ) {
   const { state, selector } = useEngineering();
   const scope = useProjectConfirmationScope();
@@ -451,8 +427,13 @@ function useKnowledgeAction(
   )
     return null;
   const { actions } = access.state.value;
-  if (!required.every((action) => actions.includes(action))) return null;
-  return { scope, project: state.value.projectName || "当前工程" };
+  if (required && !required.every((action) => actions.includes(action))) return null;
+  return {
+    scope,
+    project: state.value.projectName || "当前工程",
+    actions,
+    revision: state.value.currentProjectRevisionRef?.reference,
+  };
 }
 
 function RetrievalBasisAction({

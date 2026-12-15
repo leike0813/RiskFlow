@@ -9,6 +9,7 @@ import {
   type WorkflowManagementPortV1,
 } from "@riskflow/contracts/workflows";
 import { ArtifactStoreError } from "@riskflow/core/artifacts";
+import { AssessmentConfigurationDocumentV1Schema } from "@riskflow/core/assessment-config";
 import {
   CaseLibraryPackageV1Schema,
   ProcessModelPackageV1Schema,
@@ -261,6 +262,7 @@ import {
   IdentifierSchema,
   IsoDateTimeSchema,
   VersionReferenceSchema,
+  EvidenceReferenceSchema,
   type EvidenceReference,
 } from "@riskflow/contracts/common";
 import {
@@ -517,14 +519,20 @@ const payloadSchemaFor = (schema: ZodType, kind: string): ZodType => {
   return payload as ZodType;
 };
 
-export const IdentificationDraftPayloadSchema = z.strictObject({
-  candidatePackage: z.discriminatedUnion("definitionType", [
-    ProcessModelPackageV1Schema,
-    RiskMechanismPackageV1Schema,
-    StandardLibraryPackageV1Schema,
-    CaseLibraryPackageV1Schema,
-  ]),
-});
+export const KnowledgeDraftPayloadSchema = z.union([
+  z.strictObject({
+    candidatePackage: z.discriminatedUnion("definitionType", [
+      ProcessModelPackageV1Schema,
+      RiskMechanismPackageV1Schema,
+      StandardLibraryPackageV1Schema,
+      CaseLibraryPackageV1Schema,
+    ]),
+  }),
+  z.strictObject({
+    candidatePackage: AssessmentConfigurationDocumentV1Schema,
+    evidenceReferences: z.array(EvidenceReferenceSchema).min(1),
+  }),
+]);
 
 /**
  * 命令传输信封：按单元落位的分支在此强制 `unit`，缺失以契约失败拒绝；
@@ -539,7 +547,7 @@ const commandTransportSchemaFor = (schema: ZodType, kind: string, requiresUnit: 
     issuedAt: IsoDateTimeSchema,
     payload:
       kind === "submit-revision"
-        ? z.union([payloadSchemaFor(schema, kind), IdentificationDraftPayloadSchema])
+        ? z.union([payloadSchemaFor(schema, kind), KnowledgeDraftPayloadSchema])
         : payloadSchemaFor(schema, kind),
   });
 
@@ -617,20 +625,19 @@ export interface ApiPortsV1 {
   readonly engineeringData?: EngineeringDataPortV1;
   readonly engineeringDataRead?: Pick<EngineeringDataPortV1, "read">;
   readonly knowledgeModeling?: KnowledgeModelingPortV1;
-  readonly identificationDraft?: {
+  readonly knowledgeDraft?: {
     resolveScopes(
       projectId: string,
       sources: readonly SourceVersionRefV1[],
     ): Promise<SpatialScopeRefV1[] | undefined>;
-    store: (
-      input: z.infer<typeof IdentificationDraftPayloadSchema> & {
-        commandId: string;
-        idempotencyKey: string;
-        issuedAt: string;
-        authorization: AuthorizationContextV2;
-        evidenceReferences: EvidenceReference[];
-      },
-    ) => Promise<ContentArtifactRefV1>;
+    store: (input: {
+      candidatePackage: z.infer<typeof KnowledgeDraftPayloadSchema>["candidatePackage"];
+      commandId: string;
+      idempotencyKey: string;
+      issuedAt: string;
+      authorization: AuthorizationContextV2;
+      evidenceReferences: EvidenceReference[];
+    }) => Promise<ContentArtifactRefV1>;
   };
   /** C19 组装窄端口：独立注入位，未注入时对应命令分支不激活。 */
   readonly applicableRuleSetAssembly?: ApplicableRuleSetAssemblyPortV1;

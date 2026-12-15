@@ -28,8 +28,7 @@ import {
 import { Card } from "../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { PageStateView } from "../components/PageStateView";
-import { safeHttpErrorOf } from "../quality/QualityPage";
-import type { CommandConfirmationResultV1 } from "../shared/confirmation";
+import { submitCommandBatch, type BatchItem } from "../shared/commandBatch";
 import { pages, objectPath } from "../app/pageAddressTable";
 import { approvalLabels, canSubmitApproval, prepareApproval } from "./ReviewDetailPage";
 import "./ReviewQueueSection.css";
@@ -39,7 +38,6 @@ const batchDecision = {
   "scoring-acceptance": "approve-candidate",
   "calibration-approval": "approve-draft-creation",
 };
-type BatchItem = Extract<CommandConfirmationResultV1, { kind: "batch-result" }>["items"][number];
 
 function QueueItems({
   page,
@@ -171,26 +169,7 @@ function QueueItems({
                     request: requests,
                   };
                 }}
-                submit={async (plan) => {
-                  for (const request of plan.request) {
-                    const { commandId } = request.envelope;
-                    const prev = results.current.get(commandId)?.outcome;
-                    if (prev && (prev.kind === "succeeded" || !prev.error.retryable)) continue;
-                    try {
-                      const resultRef = await sendApproval(request);
-                      results.current.set(commandId, {
-                        commandId,
-                        outcome: { kind: "succeeded", result: { kind: "reference", resultRef } },
-                      });
-                    } catch (error) {
-                      results.current.set(commandId, {
-                        commandId,
-                        outcome: { kind: "failed", error: safeHttpErrorOf(error) },
-                      });
-                    }
-                  }
-                  return { kind: "batch-result", items: [...results.current.values()] };
-                }}
+                submit={(plan) => submitCommandBatch(plan.request, results.current, sendApproval)}
                 onSucceeded={() => {
                   setSelected([]);
                   retry();

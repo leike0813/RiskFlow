@@ -6,6 +6,7 @@ import {
   prepareKnowledgePublication,
   sendKnowledgeChange,
   readKnowledgeDraft,
+  readConfigurationDrafts,
   prepareKnowledgeDraft,
   readIdentificationRun,
   readKnowledgeRelease,
@@ -180,6 +181,46 @@ it("首版候选只能导入所属工程和对应目录，保留原始包交服�
     branch: "knowledge-modeling.submit-revision",
     envelope: { payload: { candidatePackage } },
   });
+});
+
+it("只准备本工程当前修订、同组且类型唯一的配置，保留逐项证据", async () => {
+  const project = { entityId: "project", versionId: "1" };
+  const candidatePackage = {
+    definitionType: "weight-set",
+    projectRevisionRef: { kind: "project-revision", reference: project },
+    configurationSetRef: { entityId: "group", versionId: "1" },
+  };
+  const item = {
+    candidatePackage,
+    evidenceReferences: [
+      {
+        sourceVersion: { entityId: "source", versionId: "1" },
+        locator: { sourceSegmentId: "segment" },
+      },
+    ],
+  };
+  const file = (...items: unknown[]) => new File([JSON.stringify(items)], "配置.json");
+  const [draft] = await readConfigurationDrafts(project, file(item));
+  expect(prepareKnowledgeDraft("project", draft!).envelope.payload).toEqual(item);
+  for (const invalid of [
+    file(),
+    file(item, item),
+    file({ ...item, evidenceReferences: [] }),
+    file(item, {
+      ...item,
+      candidatePackage: {
+        ...candidatePackage,
+        definitionType: "risk-matrix",
+        configurationSetRef: { entityId: "other", versionId: "1" },
+      },
+    }),
+  ])
+    await expect(readConfigurationDrafts(project, invalid)).rejects.toThrow();
+  for (const other of [
+    { ...project, entityId: "other" },
+    { ...project, versionId: "2" },
+  ])
+    await expect(readConfigurationDrafts(other, file(item))).rejects.toThrow();
 });
 
 it("系统知识治理命令经系统级入口提交并校验对应结果", async () => {

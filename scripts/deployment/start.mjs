@@ -2,6 +2,11 @@
 import { PostgresProjectRuleSourceUsageReaderV1 } from "../../packages/adapters/dist/project-rules/index.js";
 import { IDENTIFICATION_KNOWLEDGE_CANDIDATE_PURPOSE_V1 } from "../../packages/adapters/dist/identification-knowledge/index.js";
 import {
+  ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1,
+  ASSESSMENT_CONFIGURATION_MEDIA_TYPE_V1,
+  isAssessmentConfigurationDefinitionTypeV1,
+} from "../../packages/core/dist/assessment-config/index.js";
+import {
   readFile,
   lstat,
   realpath,
@@ -3818,7 +3823,7 @@ export const createDeploymentApiV1 = async (input) => {
     const ports = {
       ...basePorts,
       ...preparation?.ports(basePorts),
-      identificationDraft: {
+      knowledgeDraft: {
         async resolveScopes(projectId, sources) {
           if (
             ![...config.projectBindings, ...config.governancePreparationBindings].some(
@@ -3855,6 +3860,9 @@ export const createDeploymentApiV1 = async (input) => {
           idempotencyKey,
           issuedAt,
         }) {
+          const configuration = isAssessmentConfigurationDefinitionTypeV1(
+            candidatePackage.definitionType,
+          );
           const { artifactRef } = await artifactStore.put(
             {
               schemaVersion: "1",
@@ -3867,8 +3875,12 @@ export const createDeploymentApiV1 = async (input) => {
               artifactId: `draft-${commandId}`,
               issuedAt,
               artifactKind: "content",
-              purposeCode: IDENTIFICATION_KNOWLEDGE_CANDIDATE_PURPOSE_V1,
-              mediaType: "application/json",
+              purposeCode: configuration
+                ? ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1
+                : IDENTIFICATION_KNOWLEDGE_CANDIDATE_PURPOSE_V1,
+              mediaType: configuration
+                ? ASSESSMENT_CONFIGURATION_MEDIA_TYPE_V1
+                : "application/json",
               parentArtifactRefs: [],
               evidenceReferences,
               additionalSpatialScopeRefs: [],

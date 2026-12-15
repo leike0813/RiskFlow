@@ -95,7 +95,7 @@ import {
   HTTP_SSE_MEDIA_TYPE_V1,
   HTTP_WORKFLOW_RUN_ID_MAX_LENGTH_V1,
   HttpTransportError,
-  IdentificationDraftPayloadSchema,
+  KnowledgeDraftPayloadSchema,
   SessionChangePasswordRequestV1Schema,
   SessionLoginRequestV1Schema,
   SessionLogoutRequestV1Schema,
@@ -415,20 +415,26 @@ const authorize = async (input: {
   return buildAuthorizationDecision(await input.access.authorize(request));
 };
 
-function identificationDraft(body: HttpCommandRequestV1, projectId: string) {
-  const parsed = IdentificationDraftPayloadSchema.safeParse(body.payload);
+function knowledgeDraft(body: HttpCommandRequestV1, projectId: string) {
+  const parsed = KnowledgeDraftPayloadSchema.safeParse(body.payload);
   if (!parsed.success) return;
   const { candidatePackage } = parsed.data;
-  z.literal(projectId).parse(candidatePackage.projectId);
+  z.literal(projectId).parse(
+    "projectId" in candidatePackage
+      ? candidatePackage.projectId
+      : candidatePackage.projectRevisionRef.reference.entityId,
+  );
   z.undefined().parse(body.unit);
-  const entries =
-    candidatePackage.definitionType === "process-model"
-      ? [...candidatePackage.nodes, ...candidatePackage.dependencyEdges]
-      : candidatePackage.definitionType === "risk-mechanism"
-        ? candidatePackage.mechanisms
-        : candidatePackage.entries;
+  const draft = parsed.data;
   const evidenceReferences = normalizeEvidenceReferences(
-    entries.flatMap((entry) => entry.evidence),
+    "evidenceReferences" in draft
+      ? draft.evidenceReferences
+      : (draft.candidatePackage.definitionType === "process-model"
+          ? [...draft.candidatePackage.nodes, ...draft.candidatePackage.dependencyEdges]
+          : draft.candidatePackage.definitionType === "risk-mechanism"
+            ? draft.candidatePackage.mechanisms
+            : draft.candidatePackage.entries
+        ).flatMap((entry) => entry.evidence),
   );
   const sources = new Map(
     evidenceReferences.map(({ sourceVersion }) => [
@@ -461,7 +467,7 @@ const runBusiness = async (input: {
     const projectId = pathProjectId(input.request);
     const draft =
       input.entry.branch === "knowledge-modeling.submit-revision"
-        ? identificationDraft(body as HttpCommandRequestV1, projectId)
+        ? knowledgeDraft(body as HttpCommandRequestV1, projectId)
         : undefined;
     const preparing =
       input.entry.branch === "knowledge-modeling.identification-basis" &&
@@ -470,7 +476,7 @@ const runBusiness = async (input: {
       "prepareRetrievalFor" in body.payload;
     const scopes =
       draft || preparing
-        ? await input.ports.identificationDraft?.resolveScopes(
+        ? await input.ports.knowledgeDraft?.resolveScopes(
             projectId,
             draft?.sources ?? body.requestedSourceVersionRefs,
           )
@@ -498,7 +504,7 @@ const runBusiness = async (input: {
       throw new HttpTransportError(notFound(input.requestId, input.now));
     }
     if (draft) {
-      const store = input.ports.identificationDraft?.store;
+      const store = input.ports.knowledgeDraft?.store;
       if (!store || decision.redacted)
         throw new HttpTransportError(notFound(input.requestId, input.now));
       const { commandId, idempotencyKey, issuedAt } = body as HttpCommandRequestV1;

@@ -1,3 +1,7 @@
+import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { useEngineering } from "../api/engineering";
+import { AssessmentConfigurationImport } from "./AssessmentConfigurationImport";
 import { Card } from "../components/Card";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import type { AxisScoringStrategyView, GovernanceBodyView } from "../api/operations";
@@ -43,13 +47,21 @@ const strategyText = (axis: AxisScoringStrategyView): string =>
     ? `加权平均${axis.rounding === undefined ? "" : ` · 保留 ${axis.rounding.decimalScale} 位小数`}`
     : "取各指标最大分值";
 
-/**
- * 指标体系与量化标准：七类配置各自独立读取与呈现。
- *
- * 两类阈值分别成区：风险可接受阈值不会变成监测阈值默认值；量化区间引用保留领域身份，
- * 不改名称也不换当前版本。页面只读，不新建发布流程。
- */
 export default function IndicatorConfigurationPage() {
+  const [params] = useSearchParams();
+  const { selector } = useEngineering();
+  const [refresh, setRefresh] = useState(0);
+  const catalog =
+    params.get("allScopes") !== "1" &&
+    ![
+      "definitionType",
+      "entry",
+      "release",
+      "releaseVersion",
+      "knowledgeRevision",
+      "knowledgeRevisionVersion",
+      "lifecycleStatus",
+    ].some((key) => params.has(key));
   return (
     <>
       <div className="page">
@@ -61,9 +73,15 @@ export default function IndicatorConfigurationPage() {
         </header>
 
         <GovernanceGroupNav groupId="governance-mechanism" />
+        {catalog && (
+          <AssessmentConfigurationImport
+            key={selector.projectId}
+            onSaved={() => setRefresh((n) => n + 1)}
+          />
+        )}
 
         {INDICATOR_CONFIGURATION_TYPES_V1.map((definitionType) => (
-          <div key={definitionType} className="gov-section">
+          <div key={definitionType + refresh} className="gov-section">
             <GovernanceCatalogSection
               definitionType={definitionType}
               title={INDICATOR_CONFIGURATION_LABELS_V1[definitionType]}
@@ -78,7 +96,6 @@ export default function IndicatorConfigurationPage() {
   );
 }
 
-/** 七类配置的正文呈现：配置头与各自身份字段都来自所选精确版本。 */
 export function ConfigurationBody({ body }: { readonly body: GovernanceBodyView }) {
   switch (body.definitionType) {
     case "indicator-system": {

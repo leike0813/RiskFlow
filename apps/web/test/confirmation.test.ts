@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { ContractReferenceV1 } from "@riskflow/contracts/ports";
 
-import { makeSafeHttpError } from "../src/api/http.js";
+import { C09HttpError, makeSafeHttpError } from "../src/api/http.js";
+import { submitCommandBatch, type BatchItem } from "../src/shared/commandBatch.js";
 import {
   createConfirmationController,
   invalidateConfirmation,
@@ -239,6 +240,49 @@ describe("C37 project/system 确认作用域", () => {
         };
       }),
     ).toBe(true);
+  });
+
+  it("批量提交保留混合结果，重试只发送可重试失败项", async () => {
+    const requests = ["done", "retry", "blocked"].map((commandId) => ({
+      envelope: { commandId },
+    }));
+    const results = new Map<string, BatchItem>();
+    const attempts = new Map<string, number>();
+    const sent: string[] = [];
+    const send = async (request: (typeof requests)[number]): Promise<ContractReferenceV1> => {
+      const { commandId } = request.envelope;
+      sent.push(commandId);
+      const attempt = (attempts.get(commandId) ?? 0) + 1;
+      attempts.set(commandId, attempt);
+      if (commandId === "retry" && attempt === 1)
+        throw new C09HttpError(makeSafeHttpError({ code: "TRANSIENT_FAILURE", retryable: true }));
+      if (commandId === "blocked")
+        throw new C09HttpError(makeSafeHttpError({ code: "CONTRACT_INVALID" }));
+      return {
+        kind: "source-delivery",
+        reference: { entityId: "result-" + commandId, versionId: "v1" },
+      };
+    };
+
+    const first = await submitCommandBatch(requests, results, send);
+    expect(sent).toEqual(["done", "retry", "blocked"]);
+    expect(first.items.map((item) => [item.commandId, item.outcome.kind])).toEqual([
+      ["done", "succeeded"],
+      ["retry", "failed"],
+      ["blocked", "failed"],
+    ]);
+
+    const retried = await submitCommandBatch(requests, results, send);
+    expect(sent).toEqual(["done", "retry", "blocked", "retry"]);
+    expect(retried.items.map((item) => [item.commandId, item.outcome.kind])).toEqual([
+      ["done", "succeeded"],
+      ["retry", "succeeded"],
+      ["blocked", "failed"],
+    ]);
+    expect(results.get("blocked")?.outcome).toMatchObject({
+      kind: "failed",
+      error: { code: "CONTRACT_INVALID", retryable: false },
+    });
   });
 
   it.each(["STALE_VERSION", "IDEMPOTENCY_CONFLICT"] as const)(

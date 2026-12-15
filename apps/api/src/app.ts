@@ -418,32 +418,41 @@ const authorize = async (input: {
 function knowledgeDraft(body: HttpCommandRequestV1, projectId: string) {
   const parsed = KnowledgeDraftPayloadSchema.safeParse(body.payload);
   if (!parsed.success) return;
-  const { candidatePackage } = parsed.data;
-  z.literal(projectId).parse(
-    "projectId" in candidatePackage
-      ? candidatePackage.projectId
-      : candidatePackage.projectRevisionRef.reference.entityId,
-  );
   z.undefined().parse(body.unit);
   const draft = parsed.data;
-  const evidenceReferences = normalizeEvidenceReferences(
-    "evidenceReferences" in draft
-      ? draft.evidenceReferences
-      : (draft.candidatePackage.definitionType === "process-model"
-          ? [...draft.candidatePackage.nodes, ...draft.candidatePackage.dependencyEdges]
-          : draft.candidatePackage.definitionType === "risk-mechanism"
-            ? draft.candidatePackage.mechanisms
-            : draft.candidatePackage.entries
-        ).flatMap((entry) => entry.evidence),
-  );
+  const { candidatePackage } = draft;
+  if ("projectId" in candidatePackage) z.literal(projectId).parse(candidatePackage.projectId);
+  if ("projectRevisionRef" in candidatePackage)
+    z.literal(projectId).parse(candidatePackage.projectRevisionRef.reference.entityId);
+
+  const evidence = () => {
+    if ("evidenceReferences" in draft) return draft.evidenceReferences;
+    const pkg = draft.candidatePackage;
+    if ("members" in pkg) return pkg.members.flatMap(({ binding }) => binding.evidenceReferences);
+    const entries =
+      pkg.definitionType === "process-model"
+        ? [...pkg.nodes, ...pkg.dependencyEdges]
+        : pkg.definitionType === "risk-mechanism"
+          ? pkg.mechanisms
+          : pkg.entries;
+    return entries.flatMap((entry) => entry.evidence);
+  };
+  const evidenceReferences = normalizeEvidenceReferences(evidence());
   const sources = new Map(
     evidenceReferences.map(({ sourceVersion }) => [
       JSON.stringify(sourceVersion),
       { kind: "source-version" as const, reference: sourceVersion },
     ]),
   );
+  if ("members" in candidatePackage) {
+    z.literal(sources.size).parse(candidatePackage.sources.length);
+    for (const { sourceVersionRef } of candidatePackage.sources)
+      z.literal(true).parse(sources.has(JSON.stringify(sourceVersionRef.reference)));
+  }
   return {
     candidatePackage,
+    definitionType:
+      "members" in candidatePackage ? "structured-scoring-rule" : candidatePackage.definitionType,
     evidenceReferences,
     sources: SourceVersionRefSetV1Schema.parse([...sources.values()]),
   };
@@ -518,7 +527,7 @@ const runBusiness = async (input: {
         evidenceReferences,
       });
       body.payload = {
-        definitionType: candidatePackage.definitionType,
+        definitionType: draft.definitionType,
         candidateArtifactRef,
         evidenceReferences,
       };

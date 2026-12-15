@@ -31,6 +31,7 @@ import {
   KnowledgeGovernanceSuccessV1Schema,
   KnowledgeResolutionSuccessV1Schema,
   IdentificationPreparationSnapshotRefV1Schema,
+  ProjectRevisionRefV1Schema,
   PublishApprovedReleasePayloadV1Schema,
   KnowledgeRevisionRefV1Schema,
   type KnowledgeRevisionRefV1,
@@ -1701,6 +1702,7 @@ export const prepareKnowledgePublication = (
   });
 
 export const isKnowledgeDraftType = (type: string) =>
+  type === "structured-scoring-rule" ||
   type === "process-model" ||
   type === "risk-mechanism" ||
   type === "standard-library" ||
@@ -1709,6 +1711,20 @@ export const isKnowledgeDraftType = (type: string) =>
 export const readKnowledgeDraft = async (projectId: string, definitionType: string, file: File) => {
   if (file.size > 1_048_576) throw clientError("CONTRACT_INVALID");
   const candidatePackage = asRecord(JSON.parse(await file.text()));
+  if (definitionType === "structured-scoring-rule") {
+    const target = ProjectRevisionRefV1Schema.parse(candidatePackage.projectRevisionRef);
+    const members = asArray(candidatePackage.members);
+    if (
+      candidatePackage.projectId !== projectId ||
+      target.reference.entityId !== projectId ||
+      candidatePackage.baseRuleReleaseRef !== undefined ||
+      !asArray(candidatePackage.sources).length ||
+      !members.length ||
+      members.some((member) => asRecord(asRecord(member).rule).reviewStatus !== "pending")
+    )
+      throw clientError("CONTRACT_INVALID");
+    return { fileName: file.name, count: members.length, target, candidatePackage };
+  }
   if (
     !isKnowledgeDraftType(definitionType) ||
     candidatePackage.projectId !== projectId ||
@@ -1731,7 +1747,7 @@ export const readKnowledgeDraft = async (projectId: string, definitionType: stri
   return {
     fileName: file.name,
     count: entries.length,
-    snapshot,
+    target: snapshot,
     candidatePackage,
   };
 };

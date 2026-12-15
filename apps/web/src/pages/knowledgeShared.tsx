@@ -569,7 +569,7 @@ function DraftAction({
               }
             : draft && {
                 request: prepareKnowledgeDraft(scope.projectId, draft),
-                target: draft.snapshot,
+                target: draft.target,
                 title: `${draft.fileName} · ${draft.count} 项`,
               };
           if (!action) throw clientError("CONTRACT_INVALID");
@@ -581,7 +581,7 @@ function DraftAction({
             scope,
             targets: [target],
             inputVersions: [target.reference],
-            expectedFacts: [revision ? "所选草稿尚未发布" : "核对准备快照、来源及证据"],
+            expectedFacts: [revision ? "所选草稿尚未发布" : "核对工程、来源及证据"],
             summary: {
               action: label,
               target: action.title,
@@ -635,7 +635,7 @@ function GovernanceCatalogContent({
     const path = governanceSelectionPath(currentPath, item, searchParams);
     return new URLSearchParams(path.slice(path.indexOf("?") + 1));
   };
-  const identificationKnowledge = isKnowledgeDraftType(definitionType);
+  const supportsDraft = isKnowledgeDraftType(definitionType);
   const onSaved = (ref: KnowledgeRevisionRefV1 | KnowledgeReleaseRefV1) => {
     const next = selectionParams(
       ref.kind === "knowledge-release"
@@ -730,7 +730,7 @@ function GovernanceCatalogContent({
               {page.items.length === 0 ? (
                 <>
                   <div className="kme-empty">{emptyMessage}</div>
-                  {identificationKnowledge &&
+                  {supportsDraft &&
                     page.totalCount === 0 &&
                     !status &&
                     !cursor &&
@@ -819,7 +819,7 @@ function GovernanceCatalogContent({
                 )}
               {value.ref.kind === "knowledge-revision" &&
                 value.revisionStatus === "draft" &&
-                identificationKnowledge &&
+                supportsDraft &&
                 !searchParams.has("entry") &&
                 searchParams.get("allScopes") !== "1" && (
                   <DraftAction
@@ -831,8 +831,7 @@ function GovernanceCatalogContent({
               <TechnicalDetails
                 title={`${title}详细内容`}
                 open={
-                  searchParams.has("entry") ||
-                  (identificationKnowledge && value.revisionStatus === "draft")
+                  searchParams.has("entry") || (supportsDraft && value.revisionStatus === "draft")
                 }
               >
                 {renderBody(value.body, value.ref)}

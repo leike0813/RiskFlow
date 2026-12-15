@@ -1293,7 +1293,7 @@ const appFor = (ports: ApiPortsV1 = {}) =>
 const jsonHeaders = { origin: ORIGIN, "content-type": "application/json" };
 
 describe("C09 HTTP shell", () => {
-  it("受权首版识别包从正文取证据，严格转为工件修订且不发布", async () => {
+  it("受权首版知识包按来源严格转为工件修订且不发布", async () => {
     const sourceVersion = { entityId: "source", versionId: "1" };
     const evidence = [{ sourceVersion, locator: { sourceSegmentId: "segment" } }];
     const header = {
@@ -1449,6 +1449,68 @@ describe("C09 HTTP shell", () => {
       expect(commands.at(-1)).toMatchObject({
         kind: "submit-revision",
         payload: { definitionType: configuration.definitionType, evidenceReferences: evidence },
+      });
+      const sourceVersionRef = { kind: "source-version", reference: sourceVersion };
+      const member = {
+        rule: {
+          ruleId: "rule",
+          ruleVersion: { entityId: "rule", versionId: "1" },
+          applicabilityConditions: entry.applicability,
+          indicatorItem: "indicator",
+          scoringThresholds: [{ thresholdId: "threshold", operator: "gte", value: 0, score: 1 }],
+          gradeIntervals: [{ grade: "grade", lowerBound: 0 }],
+          exceptionClauses: [],
+          evidenceLocator: evidence[0]!.locator,
+          reviewStatus: "pending",
+        },
+        binding: { sourceVersionRef, evidenceReferences: evidence },
+      };
+      const scoring = {
+        schemaVersion: "1",
+        projectId: "project",
+        projectRevisionRef: configuration.projectRevisionRef,
+        configurationSetRef: configuration.configurationSetRef,
+        scoringPolicyRef: header.validationPolicyRef,
+        compatibilityRef: { entityId: "compatibility", versionId: "1" },
+        sources: [
+          {
+            sourceVersionRef,
+            standardKind: "synthetic",
+            segments: [{ sourceSegmentId: "segment", text: "合成样本，待甲方复核" }],
+          },
+        ],
+        members: [member],
+      };
+      const count = stores.length;
+      for (const invalid of [
+        { ...scoring, projectId: "other" },
+        { ...scoring, projectRevisionRef: { kind: "project-revision", reference: sourceVersion } },
+        { ...scoring, baseRuleReleaseRef: release },
+        {
+          ...scoring,
+          members: [{ ...member, rule: { ...member.rule, reviewStatus: "approved" } }],
+        },
+        {
+          ...scoring,
+          sources: [
+            {
+              ...scoring.sources[0],
+              sourceVersionRef: { kind: "source-version", reference: scoring.configurationSetRef },
+            },
+          ],
+        },
+      ])
+        expect((await submit({ candidatePackage: invalid })).statusCode).toBe(400);
+      expect(stores).toHaveLength(count);
+      const registered = await submit({ candidatePackage: scoring }, "scoring");
+      expect(registered.statusCode, registered.body).toBe(200);
+      expect(stores.at(-1)).toMatchObject({
+        candidatePackage: scoring,
+        evidenceReferences: evidence,
+      });
+      expect(commands.at(-1)).toMatchObject({
+        kind: "submit-revision",
+        payload: { definitionType: "structured-scoring-rule", evidenceReferences: evidence },
       });
       for (const library of [
         {

@@ -183,6 +183,35 @@ it("首版候选只能导入所属工程和对应目录，保留原始包交服�
   });
 });
 
+it("首版评分包仅可在本工程结构化评分规则目录登记待复核成员", async () => {
+  const projectRevisionRef = {
+    kind: "project-revision",
+    reference: { entityId: "project", versionId: "1" },
+  };
+  const pkg = {
+    projectId: "project",
+    projectRevisionRef,
+    sources: [{}],
+    members: [{ rule: { reviewStatus: "pending" } }],
+  };
+  const file = (data: unknown) => new File([JSON.stringify(data)], "规则.json");
+  const type = "structured-scoring-rule";
+  const draft = await readKnowledgeDraft("project", type, file(pkg));
+  expect(draft.target).toEqual(projectRevisionRef);
+  expect(prepareKnowledgeDraft("project", draft).envelope.payload).toEqual({
+    candidatePackage: pkg,
+  });
+  await expect(readKnowledgeDraft("other", type, file(pkg))).rejects.toThrow();
+  await expect(readKnowledgeDraft("project", "applicable-rule-set", file(pkg))).rejects.toThrow();
+  await expect(
+    readKnowledgeDraft(
+      "project",
+      type,
+      file({ ...pkg, members: [{ rule: { reviewStatus: "approved" } }] }),
+    ),
+  ).rejects.toThrow();
+});
+
 it("只准备本工程当前修订、同组且类型唯一的配置，保留逐项证据", async () => {
   const project = { entityId: "project", versionId: "1" };
   const candidatePackage = {

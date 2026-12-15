@@ -2,6 +2,12 @@
 import { PostgresProjectRuleSourceUsageReaderV1 } from "../../packages/adapters/dist/project-rules/index.js";
 import { IDENTIFICATION_KNOWLEDGE_CANDIDATE_PURPOSE_V1 } from "../../packages/adapters/dist/identification-knowledge/index.js";
 import {
+  SCORING_RULE_CONFIGURATION_PACKAGE_PURPOSE_CODE_V1,
+  STRUCTURED_SCORING_RULE_ARTIFACT_PURPOSE_CODE_V1,
+  STRUCTURED_SCORING_RULE_MEDIA_TYPE_V1,
+  StructuredScoringRuleDocumentV1Schema,
+} from "../../packages/core/dist/scoring-rules/index.js";
+import {
   ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1,
   ASSESSMENT_CONFIGURATION_MEDIA_TYPE_V1,
   isAssessmentConfigurationDefinitionTypeV1,
@@ -3860,35 +3866,82 @@ export const createDeploymentApiV1 = async (input) => {
           idempotencyKey,
           issuedAt,
         }) {
-          const configuration = isAssessmentConfigurationDefinitionTypeV1(
-            candidatePackage.definitionType,
-          );
-          const { artifactRef } = await artifactStore.put(
-            {
-              schemaVersion: "1",
-              projectId: authorization.projectId,
-              actorId: authorization.actorId,
-              authorization,
-              requiredAction: "submit-rule-and-knowledge-revision",
-              commandId: `draft-${commandId}`,
-              idempotencyKey: `draft-${idempotencyKey}`,
-              artifactId: `draft-${commandId}`,
-              issuedAt,
-              artifactKind: "content",
-              purposeCode: configuration
-                ? ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1
-                : IDENTIFICATION_KNOWLEDGE_CANDIDATE_PURPOSE_V1,
-              mediaType: configuration
-                ? ASSESSMENT_CONFIGURATION_MEDIA_TYPE_V1
-                : "application/json",
-              parentArtifactRefs: [],
-              evidenceReferences,
-              additionalSpatialScopeRefs: [],
-              additionalSourceAccessGrantRefs: [],
-            },
-            [Buffer.from(JSON.stringify(candidatePackage))],
-          );
-          return artifactRef;
+          const put = async (
+            value,
+            purposeCode,
+            mediaType,
+            prefix = "draft",
+            parentArtifactRefs = [],
+          ) => {
+            const { artifactRef } = await artifactStore.put(
+              {
+                schemaVersion: "1",
+                projectId: authorization.projectId,
+                actorId: authorization.actorId,
+                authorization,
+                requiredAction: "submit-rule-and-knowledge-revision",
+                commandId: `${prefix}-${commandId}`,
+                idempotencyKey: `${prefix}-${idempotencyKey}`,
+                artifactId: `${prefix}-${commandId}`,
+                issuedAt,
+                artifactKind: "content",
+                purposeCode,
+                mediaType,
+                parentArtifactRefs,
+                evidenceReferences,
+                additionalSpatialScopeRefs: [],
+                additionalSourceAccessGrantRefs: [],
+              },
+              [Buffer.from(JSON.stringify(value))],
+            );
+            return artifactRef;
+          };
+          if ("members" in candidatePackage) {
+            const configurationPackageArtifactRef = await put(
+              candidatePackage,
+              SCORING_RULE_CONFIGURATION_PACKAGE_PURPOSE_CODE_V1,
+              "application/json",
+              "scoring-package",
+            );
+            const {
+              schemaVersion,
+              projectRevisionRef,
+              configurationSetRef,
+              compatibilityRef,
+              scoringPolicyRef,
+              members,
+            } = candidatePackage;
+            const document = StructuredScoringRuleDocumentV1Schema.parse({
+              schemaVersion,
+              projectRevisionRef,
+              configurationSetRef,
+              compatibilityRef,
+              scoringPolicyRef,
+              configurationPackageArtifactRef,
+              members: members.map(({ rule, binding }) => ({
+                rule,
+                binding: { ...binding, configurationPackageArtifactRef },
+              })),
+            });
+            return put(
+              document,
+              STRUCTURED_SCORING_RULE_ARTIFACT_PURPOSE_CODE_V1,
+              STRUCTURED_SCORING_RULE_MEDIA_TYPE_V1,
+              "draft",
+              [configurationPackageArtifactRef],
+            );
+          }
+          return isAssessmentConfigurationDefinitionTypeV1(candidatePackage.definitionType)
+            ? put(
+                candidatePackage,
+                ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1,
+                ASSESSMENT_CONFIGURATION_MEDIA_TYPE_V1,
+              )
+            : put(
+                candidatePackage,
+                IDENTIFICATION_KNOWLEDGE_CANDIDATE_PURPOSE_V1,
+                "application/json",
+              );
         },
       },
       ...documentWorkspace,

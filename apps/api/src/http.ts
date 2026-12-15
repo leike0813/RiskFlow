@@ -10,6 +10,7 @@ import {
 } from "@riskflow/contracts/workflows";
 import { ArtifactStoreError } from "@riskflow/core/artifacts";
 import { AssessmentConfigurationDocumentV1Schema } from "@riskflow/core/assessment-config";
+import { ScoringRuleConfigurationPackageV1Schema } from "@riskflow/core/scoring-rules";
 import {
   CaseLibraryPackageV1Schema,
   ProcessModelPackageV1Schema,
@@ -520,6 +521,12 @@ const payloadSchemaFor = (schema: ZodType, kind: string): ZodType => {
 };
 
 export const KnowledgeDraftPayloadSchema = z.union([
+  z.strictObject({
+    candidatePackage: ScoringRuleConfigurationPackageV1Schema.refine(
+      (pkg) =>
+        !pkg.baseRuleReleaseRef && pkg.members.every(({ rule }) => rule.reviewStatus === "pending"),
+    ),
+  }),
   z.strictObject({
     candidatePackage: z.discriminatedUnion("definitionType", [
       ProcessModelPackageV1Schema,

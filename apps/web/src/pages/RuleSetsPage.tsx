@@ -222,7 +222,6 @@ export default function RuleSetsPage() {
           <div>
             <h1 className="page-title">评分规则</h1>
             <a href={pages.F6.path + "/rules"}>工程规则编制</a>
-            <p className="page-subtitle">结构化评分规则与适用规则集版本（只读）</p>
           </div>
         </header>
 

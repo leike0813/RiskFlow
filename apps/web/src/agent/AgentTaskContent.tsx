@@ -1,3 +1,4 @@
+import { formatLocalDateTimeV1 as timeLabel } from "../components/HistoryBatchList";
 import { useViewMode } from "../app/viewMode.js";
 /**
  * CH-9 共享 Agent 任务正文（design D-09）。
@@ -396,7 +397,12 @@ export function RuleFactRunContinuation({
       <button type="button" className="ag-btn" disabled={loading} onClick={() => void load()}>
         {loading ? "读取中…" : "选择当前事实结果"}
       </button>
-      {error ? <p role="alert">当前事实结果尚不能用于续办（{error}）</p> : null}
+      {error ? (
+        <>
+          <p role="alert">当前事实结果尚不能用于续办，请核对任务进度和权限。</p>
+          <TechnicalDetails items={[{ label: "失败原因", value: error }]} />
+        </>
+      ) : null}
       {selection ? (
         <>
           <TechnicalDetails
@@ -464,8 +470,6 @@ export function RuleFactRunContinuation({
     </section>
   );
 }
-
-const timeLabel = (value: string): string => value.replace("T", " ").replace(/\.\d+(Z)?$/u, "");
 
 const versionValue = (value: { readonly entityId: string; readonly versionId: string }): string =>
   `${value.entityId} · ${value.versionId}`;
@@ -622,8 +626,7 @@ function SegmentFailure({
   if (failure === undefined) return null;
   return (
     <p className="ag-note" data-agent-segment-failure={segmentId}>
-      <span className="ag-chip ag-chip--fail">这部分暂时无法读取</span> 已显示内容保留，可稍后重试（
-      {failure.code}）。
+      <span className="ag-chip ag-chip--fail">这部分暂时无法读取</span> 已显示内容保留，可稍后重试。
     </p>
   );
 }
@@ -805,7 +808,7 @@ export function AgentTaskContent({
           {safeError !== undefined ? (
             <AgentFields>
               <AgentField label="失败原因">
-                {label(AGENT_ERROR_CODE_LABELS, safeError.code)}
+                {AGENT_ERROR_CODE_LABELS[safeError.code] ?? "任务未能完成，请查看处理步骤"}
               </AgentField>
               <AgentField label="是否可重试">
                 {safeError.retryable ? "可重试" : "不可重试"}

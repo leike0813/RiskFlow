@@ -75,8 +75,15 @@ export const AGENT_REJECTION_CLASS_LABELS: Readonly<Record<string, string>> = {
   terminal: "终局拒绝",
 };
 
-/** 新增闭环错误码的简短中文；未登记的码原样显示，不猜测语义。 */
 export const AGENT_ERROR_CODE_LABELS: Readonly<Record<string, string>> = {
+  AGENT_AUTHORIZATION_DENIED: "权限不足，请联系项目管理员核对任务和资料权限",
+  AGENT_INPUT_INVALID: "输入资料不符合任务要求",
+  AGENT_BUDGET_EXHAUSTED: "任务额度已用完",
+  AGENT_CONTEXT_LIMIT_EXCEEDED: "输入内容超出模型容量",
+  AGENT_WALL_CLOCK_EXCEEDED: "任务超过执行时限",
+  AGENT_MODEL_FAILURE: "模型调用失败",
+  AGENT_TOOL_FAILURE: "任务工具执行失败",
+  AGENT_VALIDATION_REJECTED: "处理结果未通过校验",
   AGENT_LOOP_GENERATION_LIMIT: "单次生成超限",
   AGENT_TOOL_LOOP_DETECTED: "工具循环已熔断",
 };

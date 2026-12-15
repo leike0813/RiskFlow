@@ -1966,6 +1966,15 @@ describe("postgres agent runtime adapter", () => {
     });
     expect(rebound, JSON.stringify(rebound)).toMatchObject({ kind: "succeeded" });
     if (rebound.kind !== "succeeded" || rebound.result.kind !== "list") return;
+    const expected = await fixture.postgres.adminPool.query<{ agent_task_id: string }>(
+      "SELECT agent_task_id FROM business.agent_tasks WHERE project_id = $1 AND created_at <= $2 ORDER BY created_at DESC, agent_task_id DESC LIMIT 4",
+      ["project-1", READ_REQUESTED_AT],
+    );
+    expect(
+      [...list.result.items, ...rebound.result.items].map(
+        (item) => item.agentTaskRef.reference.entityId,
+      ),
+    ).toEqual(expected.rows.map((row) => row.agent_task_id));
     const changedFilter = await uiQuery("ui-read-rebound-cursor", "list", {
       pageSize: 2,
       taskType: "data-cleaning",

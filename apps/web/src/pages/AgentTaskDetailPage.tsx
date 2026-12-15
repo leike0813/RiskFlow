@@ -7,6 +7,7 @@
 import { useEffect, useMemo, type ReactElement } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
+import { formatLocalDateTimeV1 as timeLabel } from "../components/HistoryBatchList";
 import { Icon } from "../components/icons";
 import { useProjectPath } from "../api/engineering";
 import { useAgentTask } from "../agent/AgentTaskProvider";
@@ -17,8 +18,6 @@ import "./AgentWorkbenchPage.css";
 
 const label = (labels: Readonly<Record<string, string>>, value: string): string =>
   labels[value] ?? value;
-
-const timeLabel = (value: string): string => value.replace("T", " ").replace(/\.\d+(Z)?$/u, "");
 
 export default function AgentTaskDetailPage(): ReactElement {
   const params = useParams<{ taskId: string }>();

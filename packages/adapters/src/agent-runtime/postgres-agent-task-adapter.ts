@@ -1105,6 +1105,7 @@ export class PostgresAgentTaskAdapter
     const pageSize = query.payload.pageSize ?? AGENT_UI_READ_PAGE_SIZE_DEFAULT_V1;
     // 绑定摘要只含真正的筛选条件：游标是位置而非筛选，页大小变化会改变切分因此必须一致。
     const binding = this.#uiCursorBinding(query, null, {
+      order: "newest-first",
       taskType: query.payload.taskType ?? null,
       status: query.payload.status ?? null,
       parentRunRef: query.payload.parentRunRef ?? null,
@@ -1137,16 +1138,16 @@ export class PostgresAgentTaskAdapter
     if (cursor !== undefined)
       builder = builder.where((expression) =>
         expression.or([
-          expression("created_at", ">", cursor.keyA),
+          expression("created_at", "<", cursor.keyA),
           expression.and([
             expression("created_at", "=", cursor.keyA),
-            expression("agent_task_id", ">", cursor.keyB),
+            expression("agent_task_id", "<", cursor.keyB),
           ]),
         ]),
       );
     const rows = await builder
-      .orderBy("created_at", "asc")
-      .orderBy("agent_task_id", "asc")
+      .orderBy("created_at", "desc")
+      .orderBy("agent_task_id", "desc")
       .limit(pageSize + 1)
       .execute();
     const page = rows.slice(0, pageSize);

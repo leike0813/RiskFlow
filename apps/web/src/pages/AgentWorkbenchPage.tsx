@@ -4,6 +4,7 @@
  * 列表、当前任务与处理过程共用 `useAgentTask()` 的精确任务事实，页面不另发轮询、
  * 不缓存第二份任务列表，也不提供自由输入或客户端工具执行。
  */
+import { formatLocalDateTimeV1 as timeLabel } from "../components/HistoryBatchList";
 import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 
@@ -27,8 +28,6 @@ import "./AgentWorkbenchPage.css";
 
 const label = (labels: Readonly<Record<string, string>>, value: string): string =>
   labels[value] ?? value;
-
-const timeLabel = (value: string): string => value.replace("T", " ").replace(/\.\d+(Z)?$/u, "");
 
 export default function AgentWorkbenchPage() {
   const navigate = useNavigate();
@@ -80,15 +79,16 @@ export default function AgentWorkbenchPage() {
             title="任务记录"
             extra={
               <span className="ag-muted">
-                {list === undefined ? "" : `${tasks.length} 项`}
+                {list === undefined ? "" : `本页 ${tasks.length} 项`}{" "}
                 {list?.nextCursor === undefined ? null : (
                   <button
                     type="button"
+                    className="ag-btn"
                     onClick={continueList}
                     disabled={loading}
                     data-agent-list-continue="true"
                   >
-                    继续读取任务
+                    查看更早的任务
                   </button>
                 )}
               </span>
@@ -97,7 +97,7 @@ export default function AgentWorkbenchPage() {
             {list === undefined ? (
               <AgentEmpty>
                 {error !== undefined
-                  ? `暂时无法读取助手任务（${error}），请稍后重试。`
+                  ? "暂时无法读取助手任务，请稍后重试。"
                   : "正在读取当前工程的助手任务…"}
               </AgentEmpty>
             ) : tasks.length === 0 ? (
@@ -145,9 +145,7 @@ export default function AgentWorkbenchPage() {
                 })}
               </ul>
             )}
-            <p className="ag-note">
-              任务按业务类型与时间排列。选择一条记录，查看处理步骤、规则校验与正式结果。
-            </p>
+            <p className="ag-note">任务按创建时间从新到旧排列。点击“立即刷新”返回最新记录。</p>
           </AgentCard>
 
           {/* 会话视图与停靠、任务详情是同一个组件：同一份任务事实，不各写一套。 */}

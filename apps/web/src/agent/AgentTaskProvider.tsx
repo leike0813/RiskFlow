@@ -593,7 +593,8 @@ export function AgentTaskProvider(props: {
       },
       refreshNow: () => {
         setPageRefresh((value) => value + 1);
-        void load(generationRef.current);
+        if (listCursor !== undefined) setListCursor(undefined);
+        else void load(generationRef.current);
       },
       continueActions: () => {
         const selected = taskRefValueRef.current;
@@ -647,6 +648,7 @@ export function AgentTaskProvider(props: {
       actionPage,
       candidatePage,
       validationPage,
+      listCursor,
       load,
       loadActionPage,
       loadCandidatePage,

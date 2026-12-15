@@ -1,3 +1,4 @@
+import { formatLocalDateTimeV1 as timeLabel } from "../components/HistoryBatchList";
 import { useMemo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
@@ -25,8 +26,6 @@ import "./AgentDock.css";
 
 const label = (labels: Readonly<Record<string, string>>, value: string): string =>
   labels[value] ?? value;
-
-const timeLabel = (value: string): string => value.replace("T", " ").replace(/\.\d+(Z)?$/u, "");
 
 /** Provider 用空串表示「没有错误」；空串不是一条失败事实。 */
 const failureText = (error: string | undefined): string | undefined =>

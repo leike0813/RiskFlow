@@ -1,4 +1,5 @@
 /** 三视图共享任务状态、预算和必要回应，刷新由 AgentTaskProvider 统一调度。 */
+import { formatLocalDateTimeV1 as timeLabel } from "../components/HistoryBatchList";
 import { useContext, type ReactElement } from "react";
 import { UNSAFE_LocationContext, useNavigate } from "react-router-dom";
 
@@ -51,8 +52,6 @@ import {
 
 const label = (labels: Readonly<Record<string, string>>, value: string): string =>
   labels[value] ?? value;
-
-const timeLabel = (value: string): string => value.replace("T", " ").replace(/\.\d+(Z)?$/u, "");
 
 const versionValue = (value: { readonly entityId: string; readonly versionId: string }): string =>
   `${value.entityId} · ${value.versionId}`;
@@ -385,9 +384,10 @@ export function AssistantSession(props: AssistantSessionPropsV1): ReactElement {
                 <AgentField label="发起方式">
                   {label(AGENT_TRIGGER_MODE_LABELS, detail.summary.agentTaskRef.triggerMode)}
                 </AgentField>
-                <AgentField label="发起账号">{detail.summary.initiatorActorId}</AgentField>
                 <AgentField label="冻结输入">
-                  {versionValue(detail.summary.frozenInputRef.reference)}
+                  <TechnicalDetails title="查看版本">
+                    <code>{versionValue(detail.summary.frozenInputRef.reference)}</code>
+                  </TechnicalDetails>
                 </AgentField>
                 {latestAction && (
                   <AgentField label="最近读取的步骤">
@@ -401,6 +401,7 @@ export function AssistantSession(props: AssistantSessionPropsV1): ReactElement {
                 items={[
                   { label: "任务", value: versionValue(detail.summary.agentTaskRef.reference) },
                   { label: "状态版本", value: String(detail.summary.taskVersion) },
+                  { label: "发起账号", value: detail.summary.initiatorActorId },
                   { label: "上游任务", value: kindRefValue(detail.summary.parentRunRef) },
                   {
                     label: "模型部署",

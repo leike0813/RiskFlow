@@ -40,7 +40,8 @@ import type {
 import { MONITORING_INDICATOR_VALUES } from "@riskflow/contracts/vocabulary";
 
 import { C09_CLIENT_V1 } from "../api/http";
-import { C09HttpError } from "../api/client";
+import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
+import { C09HttpError, clientError } from "../api/client";
 import { C09RouteUnavailableError } from "../api/openapi";
 import { safeErrorFields } from "../shared/page-shells/PageFrame";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
@@ -610,34 +611,47 @@ const unavailable: WebActionAvailabilityV1 = {
 /** 确认计划只冻结已预览的身份与输入；构造计划本身不产生任何写入。 */
 export const buildMonitoringDeliveryPlan = (input: {
   readonly scope: CommandConfirmationScopeV1;
-  readonly series: MonitoringSeriesItemView;
+  readonly point: string;
   readonly prepared: PreparedMonitoringDeliveryCommandV1;
-  readonly mode: "manual" | "interface";
-  readonly recordKey: string;
-  readonly value: string;
-  readonly unit: string;
   readonly projectName?: string;
 }): CommandConfirmationPlanV1<PreparedMonitoringDeliveryCommandV1> => {
-  const prepared = input.prepared;
+  const { prepared, point } = input;
+  const { sourceRef, observations } = prepared.command.delivery;
+  const [row] = observations;
+  if (!row || observations.length !== 1) throw clientError("CONTRACT_INVALID");
+  const correction = row.correctionOf;
   return {
     confirmationId: "confirm-monitoring-delivery-" + prepared.command.commandId,
     operationId: "engineering-data.monitoring-delivery",
     scope: input.scope,
-    targets: [{ kind: "monitoring-series", reference: input.series.monitoringSeriesRef.reference }],
-    inputVersions: [input.series.monitoringSeriesRef.reference],
+    targets: [row.monitoringSeriesRef],
+    inputVersions: [
+      row.monitoringSeriesRef.reference,
+      ...(correction ? [correction.deliveryRef.reference] : []),
+    ],
     expectedFacts: [
-      input.mode === "manual"
-        ? "以当前认证账号登记手工观测，登记时间取首次受理事实"
-        : "保留上游原始交付键与实际提交账号审计，不冒充设备认证",
-      "按精确监测序列复核规范单位并登记监测批次",
-      "逐序列返回真实成功或失败回执",
+      formatLocalDateTimeV1(row.observedAt) + " 观测",
+      formatLocalDateTimeV1(row.quality.availableAt) + " 可用",
     ],
     summary: {
-      action: input.mode === "manual" ? "确认手工监测交付" : "确认接口监测交付",
-      target: input.recordKey + " · " + input.value + " " + input.unit,
+      action: correction
+        ? "确认更正观测"
+        : sourceRef.kind === "manual"
+          ? "确认手工录入"
+          : "确认接口交付",
+      target:
+        point +
+        " · " +
+        formatLocalDateTimeV1(row.observedAt) +
+        (correction ? " · 更正为 " : " · ") +
+        row.value +
+        " " +
+        row.unit,
       ...(input.projectName === undefined ? {} : { project: input.projectName }),
     },
-    externalEffects: ["登记监测交付、观测记录与审计；失败序列不伪装成成功"],
+    externalEffects: [
+      correction ? "保留原读数和历史快照，登记更正批次。" : "登记监测批次并保留来源。",
+    ],
     impact: "high",
     commandId: prepared.command.commandId,
     idempotencyKey: prepared.command.idempotencyKey,
@@ -645,10 +659,31 @@ export const buildMonitoringDeliveryPlan = (input: {
   };
 };
 
+export const submitSingleObservation = async (
+  prepared: PreparedMonitoringDeliveryCommandV1,
+  onReceipt?: (receipt: MonitoringDeliveryReceiptV1) => void,
+): Promise<CommandConfirmationResultV1> => {
+  const receipt = await sendMonitoringDelivery(prepared);
+  const [result] = receipt.sequences;
+  const ref = prepared.command.delivery.observations[0]?.monitoringSeriesRef.reference;
+  if (
+    !ref ||
+    receipt.sequences.length !== 1 ||
+    result?.monitoringSeriesRef.reference.entityId !== ref.entityId ||
+    result.monitoringSeriesRef.reference.versionId !== ref.versionId
+  )
+    throw clientError("CONTRACT_INVALID");
+  onReceipt?.(receipt);
+  if (result.status !== "succeeded") throw clientError(result.errorCode ?? "BUSINESS_BLOCKED");
+  return { kind: "command-result", result: { kind: "monitoring-delivery" } };
+};
+
 /** 交付回执只按服务端返回的逐序列状态呈现；部分失败不显示成整批成功。 */
 export function MonitoringDeliveryReceiptView({
   receipt,
+  point,
 }: {
+  readonly point?: string;
   readonly receipt: MonitoringDeliveryReceiptV1;
 }) {
   const failed = deliveryReceiptHasFailure(receipt);
@@ -657,25 +692,47 @@ export function MonitoringDeliveryReceiptView({
       className="mjimp-alert mjimp-delivery-receipt"
       type={failed ? "warning" : "success"}
       showIcon
-      message={failed ? "交付已登记，部分序列失败" : "交付已登记"}
+      message={
+        failed
+          ? receipt.sequences.length === 1
+            ? "观测未登记"
+            : "交付已登记，部分序列失败"
+          : "交付已登记"
+      }
       description={
         <div>
           <p>
-            交付 {receipt.deliveryRef.reference.entityId}@{receipt.deliveryRef.reference.versionId}·
-            由 {receipt.recordedBy} 于 {receipt.recordedAt} 登记
-          </p>
-          <p>
+            来源：
             {receipt.sourceRef.kind === "manual"
-              ? "来源：手工录入"
+              ? "手工录入"
               : receipt.sourceRef.kind === "interface"
-                ? "来源：标准接口 · 上游 " +
-                  receipt.sourceRef.sourceRef.entityId +
-                  "@" +
-                  receipt.sourceRef.sourceRef.versionId +
-                  " · 原始交付键 " +
-                  receipt.sourceRef.originalDeliveryKey
-                : "来源：文件交付"}
+                ? "标准接口"
+                : "文件交付"}{" "}
+            · {formatLocalDateTimeV1(receipt.recordedAt)}
           </p>
+          <details>
+            <summary>登记详情</summary>
+            <p>
+              交付 {receipt.deliveryRef.reference.entityId}@
+              {receipt.deliveryRef.reference.versionId} · 登记账号 {receipt.recordedBy}
+            </p>
+            {receipt.sourceRef.kind === "interface" && (
+              <p>
+                上游 {receipt.sourceRef.sourceRef.entityId}@{receipt.sourceRef.sourceRef.versionId}{" "}
+                · 原始交付键 {receipt.sourceRef.originalDeliveryKey}
+              </p>
+            )}
+            {receipt.sequences.map(
+              ({ monitoringSeriesRef: { reference: ref }, monitoringBatchRefs }) => (
+                <p key={ref.entityId + "@" + ref.versionId}>
+                  序列 {ref.entityId}@{ref.versionId} · 批次{" "}
+                  {monitoringBatchRefs
+                    .map(({ reference: r }) => r.entityId + "@" + r.versionId)
+                    .join("、") || "—"}
+                </p>
+              ),
+            )}
+          </details>
           <Table<MonitoringDeliveryReceiptV1["sequences"][number]>
             pagination={false}
             rowKey={(item) =>
@@ -687,10 +744,8 @@ export function MonitoringDeliveryReceiptView({
               {
                 title: "序列",
                 key: "series",
-                render: (_value, item) =>
-                  item.monitoringSeriesRef.reference.entityId +
-                  "@" +
-                  item.monitoringSeriesRef.reference.versionId,
+                render: (_value, _item, index) =>
+                  receipt.sequences.length === 1 && point ? point : "序列 " + (index + 1),
               },
               {
                 title: "结果",
@@ -705,12 +760,7 @@ export function MonitoringDeliveryReceiptView({
               {
                 title: "批次",
                 key: "batches",
-                render: (_value, item) =>
-                  item.monitoringBatchRefs.length === 0
-                    ? "—"
-                    : item.monitoringBatchRefs
-                        .map((batch) => batch.reference.entityId + "@" + batch.reference.versionId)
-                        .join("、"),
+                render: (_value, item) => item.monitoringBatchRefs.length,
               },
             ]}
             dataSource={receipt.sequences}
@@ -1101,12 +1151,8 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
     if (series === undefined) throw new Error("DELIVERY_SERIES_REQUIRED");
     return buildMonitoringDeliveryPlan({
       scope: confirmationScope,
-      series,
+      point: series.monitoringObject,
       prepared: deliveryPreview!.prepared,
-      mode: deliveryMode,
-      recordKey: deliveryRecordKey.trim(),
-      value: deliveryValue.trim(),
-      unit: deliveryUnit.trim(),
       ...(projectName === undefined ? {} : { projectName }),
     });
   };
@@ -1115,10 +1161,8 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
     prepared: PreparedMonitoringDeliveryCommandV1,
   ): Promise<CommandConfirmationResultV1> => {
     try {
-      const receipt = await sendMonitoringDelivery(prepared);
-      setDeliveryReceipt(receipt);
       setDeliverySubmitError(undefined);
-      return { kind: "command-result", result: { kind: "monitoring-delivery" } };
+      return await submitSingleObservation(prepared, setDeliveryReceipt);
     } catch (error) {
       if (!(error instanceof C09HttpError))
         setDeliverySubmitError(monitoringFailure(error, "交付未登记，请稍后重试。"));
@@ -1455,7 +1499,13 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
           <Tag color="success">已完成</Tag>
         ),
     },
-    { title: "更新时间", dataIndex: "updatedAt", key: "updatedAt", width: 210 },
+    {
+      title: "更新时间",
+      dataIndex: "updatedAt",
+      key: "updatedAt",
+      width: 210,
+      render: formatLocalDateTimeV1,
+    },
     {
       title: "操作",
       key: "action",
@@ -1614,9 +1664,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
               setDeliveryShowErrors(false);
             }}
           />
-          <span className="mjimp-note">
-            直接登记到现有精确监测序列；手工录入不填记录人和登记时间，接口交付只填真实上游来源与原始交付键。
-          </span>
+          <span className="mjimp-note">请按本地时间填写观测和数据可用时间。</span>
         </div>
         <PageStateView
           state={deliverySeriesPage.state}
@@ -1631,9 +1679,12 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
               ) : null}
               <div className="mjimp-form-grid">
                 <label className="mjimp-field">
-                  <span>精确监测序列 *</span>
+                  <span>监测序列 *</span>
                   <Select
                     aria-label="精确监测序列"
+                    showSearch
+                    optionFilterProp="label"
+                    popupMatchSelectWidth={460}
                     placeholder="选择现有监测序列"
                     value={
                       deliverySeries === undefined
@@ -1651,9 +1702,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
                         item.monitoringObject +
                         " · " +
                         item.monitoringIndicator +
-                        " · " +
-                        item.monitoringSeriesRef.reference.entityId +
-                        "@" +
+                        " · 版本 " +
                         item.monitoringSeriesRef.reference.versionId,
                     }))}
                     onChange={(value: string) => {
@@ -1822,7 +1871,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
         {deliveryPreview !== undefined && deliveryPreviewCurrent ? (
           <div className="mjimp-preview">
             <div className="mjimp-preview-summary">
-              <strong>待提交的精确值</strong>
+              <strong>核对观测</strong>
               <span>
                 来源：
                 {deliveryPreview.prepared.command.delivery.sourceRef.kind === "manual"
@@ -1839,7 +1888,12 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
               rowKey="recordKey"
               columns={[
                 { title: "记录键", dataIndex: "recordKey", key: "recordKey" },
-                { title: "观测时间", dataIndex: "observedAt", key: "observedAt" },
+                {
+                  title: "观测时间",
+                  dataIndex: "observedAt",
+                  key: "observedAt",
+                  render: formatLocalDateTimeV1,
+                },
                 {
                   title: "观测值",
                   key: "value",
@@ -1848,15 +1902,12 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
                 {
                   title: "序列",
                   key: "series",
-                  render: (_value, row) =>
-                    row.monitoringSeriesRef.reference.entityId +
-                    "@" +
-                    row.monitoringSeriesRef.reference.versionId,
+                  render: () => deliverySeries?.monitoringObject,
                 },
                 {
                   title: "数据可用时间",
                   key: "availableAt",
-                  render: (_value, row) => row.quality.availableAt,
+                  render: (_value, row) => formatLocalDateTimeV1(row.quality.availableAt),
                 },
               ]}
               dataSource={[...deliveryPreview.prepared.command.delivery.observations]}
@@ -1880,9 +1931,12 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
             </div>
           </div>
         ) : null}
-        {deliveryReceipt === undefined ? null : (
+        {deliveryReceipt === undefined || !deliveryPreviewCurrent || !deliverySeries ? null : (
           <div>
-            <MonitoringDeliveryReceiptView receipt={deliveryReceipt} />
+            <MonitoringDeliveryReceiptView
+              receipt={deliveryReceipt}
+              point={deliverySeries.monitoringObject}
+            />
             <div className="mjimp-toolbar">
               <Button onClick={() => void reloadDeliveryReceipt()}>重新读取回执</Button>
             </div>
@@ -2326,7 +2380,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
                   <>
                     <div className="mjimp-preview-summary">
                       <strong>{jobLabel(job)}</strong>
-                      <span>更新于 {job.updatedAt}</span>
+                      <span>更新于 {formatLocalDateTimeV1(job.updatedAt)}</span>
                       {failedSelectedItems.length > 0 && (
                         <ConfirmButton
                           label="重试失败项"

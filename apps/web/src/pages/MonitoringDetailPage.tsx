@@ -24,6 +24,7 @@ import { TechnicalDetails } from "../components/TechnicalDetails";
 import { VersionTag } from "../components/VersionTag";
 import { TrendLine } from "../charts/TrendLine";
 import { C09_CLIENT_V1 } from "../api/http";
+import { clientError } from "../api/client";
 import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
 import { CLEANING_AVAILABILITY_LABEL as AVAILABILITY_LABEL } from "./ops/opsShared";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
@@ -46,6 +47,7 @@ import {
   listMonitoringSamples,
   listMonitoringSeriesObservations,
   listMonitoringPolicies,
+  prepareMonitoringDeliveryCommand,
   prepareFreezeMonitoringSnapshotCommand,
   prepareRegisterMonitoringPolicyCommand,
   sendMonitoringWorkspaceCommand,
@@ -56,7 +58,11 @@ import {
 } from "../api/monitoringWorkspace";
 import type { CommandConfirmationPlanV1 } from "../shared/confirmation";
 import type { WebActionAvailabilityV1 } from "../shared/actions";
-import MonitoringImport, { localDateTimeToIso } from "./MonitoringImport";
+import MonitoringImport, {
+  buildMonitoringDeliveryPlan,
+  localDateTimeToIso,
+  submitSingleObservation,
+} from "./MonitoringImport";
 import { ProjectNavigationGroups } from "./project/ProjectNavigationGroups";
 import "./MonitoringDetailPage.css";
 
@@ -83,13 +89,108 @@ const FEATURE_LABEL: Record<string, string> = {
   anomalyScore: "异常评分",
 };
 
+function ManualCorrection({
+  sample,
+  seriesRef,
+  point,
+  onSaved,
+}: {
+  sample: MonitoringSeriesObservationView;
+  seriesRef: MonitoringSeriesRefV1;
+  point: string;
+  onSaved: () => void;
+}) {
+  const scope = useProjectConfirmationScope();
+  const [reading, setReading] = useState("");
+  const [available, setAvailable] = useState("");
+  const [source] = sample.evidenceReferences;
+  if (
+    scope?.kind !== "project" ||
+    sample.evidenceReferences.length !== 1 ||
+    !source ||
+    !("kind" in source) ||
+    source.kind !== "manual" ||
+    source.recordKey !== sample.sourceSampleKey
+  )
+    return null;
+  const availableAt = localDateTimeToIso(available);
+  const value = Number(reading);
+  const valid =
+    reading.trim() !== "" &&
+    Number.isFinite(value) &&
+    value !== sample.value &&
+    availableAt &&
+    Date.parse(availableAt) >= Date.parse(sample.sampledAt);
+  return (
+    <details>
+      <summary>更正读数</summary>
+      <Space direction="vertical">
+        <label>
+          更正值（{sample.unit}）
+          <Input
+            type="number"
+            value={reading}
+            onChange={(event) => setReading(event.target.value)}
+          />
+        </label>
+        <label>
+          数据可用时间
+          <Input
+            type="datetime-local"
+            value={available}
+            onChange={(event) => setAvailable(event.target.value)}
+          />
+        </label>
+        {availableAt && Date.parse(availableAt) < Date.parse(sample.sampledAt) && (
+          <span role="alert">可用时间不能早于观测时间</span>
+        )}
+        <ConfirmButton
+          label="提交更正"
+          scope={scope}
+          availability={valid ? { kind: "allowed" } : unavailableAction}
+          requiredPermission={{ kind: "business", actions: ["register-source-and-monitoring"] }}
+          intentRevision={JSON.stringify([sample.sampleVersionRef, reading, available])}
+          createPlan={() => {
+            if (!valid || !availableAt) throw clientError("CONTRACT_INVALID");
+            const prepared = prepareMonitoringDeliveryCommand(scope.projectId, {
+              sourceRef: { kind: "manual" },
+              observations: [
+                {
+                  monitoringSeriesRef: seriesRef,
+                  recordKey: source.recordKey,
+                  observedAt: sample.sampledAt,
+                  value,
+                  unit: sample.unit,
+                  quality: { availableAt },
+                  correctionOf: { deliveryRef: source.deliveryRef, recordKey: source.recordKey },
+                },
+              ],
+            });
+            return buildMonitoringDeliveryPlan({
+              scope,
+              point: point + " · 原值 " + sample.value + " " + sample.unit,
+              prepared,
+            });
+          }}
+          submit={({ request }) => submitSingleObservation(request)}
+          onSucceeded={onSaved}
+        />
+      </Space>
+    </details>
+  );
+}
+
 function SeriesObservationTrend({
   seriesRef,
   unit,
+  point,
+  onCorrected,
   onOpenBatch,
 }: {
   seriesRef: MonitoringSeriesRefV1;
   unit: string;
+  point: string;
+  onCorrected?: () => void;
   onOpenBatch: (ref: MonitoringBatchRefV1) => void;
 }) {
   const [before, setBefore] = useState<string>();
@@ -147,6 +248,7 @@ function SeriesObservationTrend({
               <Space wrap>
                 <Select
                   aria-label="查看观测明细"
+                  popupMatchSelectWidth={320}
                   placeholder="查看观测明细"
                   value={selectedId}
                   disabled={items.length === 0}
@@ -211,6 +313,19 @@ function SeriesObservationTrend({
                 查看批次与历史样本
               </Button>
             </Space>
+            {onCorrected && (
+              <ManualCorrection
+                key={selectedId}
+                sample={selected}
+                seriesRef={seriesRef}
+                point={point}
+                onSaved={() => {
+                  setSelectedId(undefined);
+                  observations.retry();
+                  onCorrected();
+                }}
+              />
+            )}
           </>
         )}
       </Drawer>
@@ -274,7 +389,7 @@ const batchColumns = (onOpenSamples: (ref: MonitoringBatchRefV1) => void): DataT
       const window = row.window as { from: string; to: string };
       return (
         <span>
-          {window.from.slice(0, 10)} → {window.to.slice(0, 10)}
+          {formatLocalDateTimeV1(window.from)} → {formatLocalDateTimeV1(window.to)}
         </span>
       );
     },
@@ -286,7 +401,12 @@ const batchColumns = (onOpenSamples: (ref: MonitoringBatchRefV1) => void): DataT
     render: (row) => RELATION_LABEL[row.relation as string] ?? String(row.relation),
   },
   { key: "sampleCount", title: "样本量", width: 90, align: "right" },
-  { key: "occurredAt", title: "登记时间", width: 170 },
+  {
+    key: "occurredAt",
+    title: "登记时间",
+    width: 170,
+    render: (row) => formatLocalDateTimeV1(String(row.occurredAt)),
+  },
   {
     key: "samples",
     title: "样本",
@@ -842,6 +962,11 @@ function MonitoringDetailView() {
                       key={detailKey}
                       seriesRef={exactSeriesRef}
                       unit={facts.canonicalUnit}
+                      point={facts.monitoringObject}
+                      {...(writeAvailability.kind === "allowed" &&
+                      searchParams.get("allScopes") !== "1"
+                        ? { onCorrected: detail.retry }
+                        : {})}
                       onOpenBatch={(batch) => {
                         setSampleBatchRef(batch);
                         setSampleAfter(undefined);
@@ -1359,10 +1484,7 @@ function MonitoringDetailView() {
             </Space>
           }
         >
-          <p className="pjmon-note">
-            每页最多 50 个真实样本；V3
-            样本分别显示原始来源值、更正后的有效输入与确定性规范值，来源可用时间与报告质量保持原样。
-          </p>
+          <p className="pjmon-note">每页最多 50 条观测，时间按本地时区显示。</p>
           <p className="pjmon-note">
             {measurementTransform === undefined
               ? "本序列未配置基准差值：规范值仅为来源值按登记换算规则转换后的值。"
@@ -1390,6 +1512,7 @@ function MonitoringDetailView() {
                       title: "观测时间",
                       dataIndex: "sampledAt",
                       key: "sampledAt",
+                      render: formatLocalDateTimeV1,
                       width: 190,
                     },
                     {
@@ -1425,7 +1548,10 @@ function MonitoringDetailView() {
                       title: "来源可用时间",
                       key: "availableAt",
                       width: 190,
-                      render: (_value, sample) => sample.sourceMetadata?.availableAt ?? "—",
+                      render: (_value, sample) =>
+                        sample.sourceMetadata?.availableAt
+                          ? formatLocalDateTimeV1(sample.sourceMetadata.availableAt)
+                          : "—",
                     },
                     {
                       title: "报告质量",

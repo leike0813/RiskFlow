@@ -18,6 +18,7 @@ import {
 import {
   buildMonitoringDeliveryInput,
   buildMonitoringDeliveryPlan,
+  submitSingleObservation,
   buildMonitoringPreparedImportRequest,
   localDateTimeToIso,
   MonitoringDeliveryReceiptView,
@@ -531,12 +532,8 @@ describe("监测标准交付入口", () => {
         contextRevision: 3,
         sessionRef: { entityId: "session-1", versionId: "1" },
       },
-      series: deliverySeries,
+      point: deliverySeries.monitoringObject,
       prepared,
-      mode: "manual",
-      recordKey: "row-1",
-      value: "12.5",
-      unit: "mm",
     });
     expect(plan.commandId).toBe(prepared.command.commandId);
     expect(plan.idempotencyKey).toBe(prepared.command.idempotencyKey);
@@ -547,6 +544,55 @@ describe("监测标准交付入口", () => {
     });
     expect(fetchMock).not.toHaveBeenCalled();
     fetchMock.mockRestore();
+  });
+
+  it("手工更正保留原交付和记录键，序列被拒时不报成功", async () => {
+    const built = buildMonitoringDeliveryInput(deliveryDraft());
+    if (built.kind !== "valid") throw new Error();
+    const correctionOf = {
+      deliveryRef: {
+        kind: "monitoring-delivery" as const,
+        reference: { entityId: "prior", versionId: "1" },
+      },
+      recordKey: "row-1",
+    };
+    const row = { ...built.observations[0]!, correctionOf };
+    const prepared = prepareMonitoringDeliveryCommand("project-1", {
+      sourceRef: built.sourceRef,
+      observations: [row],
+    });
+    const receipt = {
+      deliveryRef: {
+        kind: "monitoring-delivery",
+        reference: { entityId: prepared.command.delivery.deliveryId, versionId: "1" },
+      },
+      sourceRef: { kind: "manual", recordedBy: "actor-1", recordedAt: prepared.command.issuedAt },
+      recordedBy: "actor-1",
+      recordedAt: prepared.command.issuedAt,
+      sequences: [
+        {
+          monitoringSeriesRef: row.monitoringSeriesRef,
+          status: "failed",
+          monitoringBatchRefs: [],
+          errorCode: "BUSINESS_BLOCKED",
+        },
+      ],
+    };
+    const http = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json(receipt));
+    try {
+      await expect(submitSingleObservation(prepared)).rejects.toMatchObject({
+        error: { code: "BUSINESS_BLOCKED" },
+      });
+      expect(
+        JSON.parse(String(http.mock.calls[0]?.[1]?.body)).delivery.observations[0],
+      ).toMatchObject({
+        correctionOf,
+        observedAt: row.observedAt,
+        monitoringSeriesRef: row.monitoringSeriesRef,
+      });
+    } finally {
+      http.mockRestore();
+    }
   });
 
   it("提交后按逐序列回执呈现，部分失败不显示成整批成功", async () => {

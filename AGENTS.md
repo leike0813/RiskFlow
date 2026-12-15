@@ -2,6 +2,14 @@
 
 > 项目级 Agent 规则。本文件优先于 `~/.claude/CLAUDE.md`（仅在本项目语境下；冲突时由用户在当前消息中明示优先级）。
 
+## 首要原则
+
+**满足业务流程需求是第一目标。避免过度工程化和不必要的防御性设计是硬性要求。** 规划、实现和验收都从实际角色要完成的业务动作出发，以用户能取得并核对业务结果为准。
+
+- 先考虑删除、合并和复用。新增步骤、抽象或校验必须解决具体业务需求或已知风险。说不清去掉它会导致什么实际错误，就不加。同一问题反复出现，先查共同原因，避免逐页、逐接口打补丁。
+- 按封闭应用设计。在入口检查当前权限和业务输入，服务端解析对象来源，内部复用已登记事实。日常流程不反复验证系统外篡改假设，不要求用户重填系统已知信息或重复确认同一决定。
+- 只阻断真正受影响的动作，保留已成立的结果，说明缺什么、谁能补、从哪里继续。简化必须保留权限边界、业务约束、必要的人工决定、审计和可重放性。
+
 ## 1. 项目身份
 
 - **项目名称**：变径盾构站隧一体化建造风险智能识别与评估系统（RiskFlow）
@@ -59,7 +67,7 @@
 
 ### 3.1 大型实现编排
 
-涉及授权、工件读取、检索、续办、阶段配置或确定性组合发布的减负工作，先读已归档 `reduce-defensive-design-overhead` 的 design、implementation-plan 和 handoff；已有查询/报告读取、工件集合与去重、游标另读 `simplify-trusted-business-flows` 的 design 和 implementation-plan（归档后读对应 archive）。系统按封闭应用设计：入口检查当前权限和业务输入，内部消费登记事实；对象来源由服务端解析，日常流程不反复证明文件或数据库未被系统外改动。`complete-private-deployment-functional-acceptance` 保留实机验收责任，按实际代码接续原资料、结果和任务。
+涉及授权、工件读取、检索、续办、阶段配置或确定性组合发布的减负工作，先读已归档 `reduce-defensive-design-overhead` 的 design、implementation-plan 和 handoff。已有查询/报告读取、工件集合与去重、游标另读已归档 `simplify-trusted-business-flows` 的 design 和 implementation-plan。`complete-private-deployment-functional-acceptance` 保留实机验收责任，按实际代码接续原资料、结果和任务。
 
 - 执行 39-change 路线前必须先读根目录 `IMPLEMENTATION-ORCHESTRATION-HANDBOOK.md` 和 `IMPLEMENTATION-ORCHESTRATION-RUNBOOK.md`；前者规定稳定责任与状态转换，后者规定 worktree 信任、Agent 启动、等待、同步、故障恢复和回收操作。当前起点只读取 `pnpm orchestration:status --json` 的 `resumeQueue`。
 - 大型实现的阶段、角色、模型与强度以 `config/orchestration/execution-graph.json` 为唯一事实源。规划由 Planning Agent 承担；首轮实现由 Implementation Agent 承担；进入 `FINALIZING` 后由 Finalizer 对核验、已批准范围内修复、回归和 verification 负责，普通实现缺陷不得回派首轮实现角色；触发限定审计时，由 Targeted Auditor 将最终结论补入同一工件。**每个独立 Task 必须使用新的 Agent session**，已结束、失败、暂停、释放或长时间闲置的 terminal、Run、Dispatch 和上下文不得用于后续 Task；只有同一仍活动 Task 内的修复与回归可以连续执行。**同一收尾轮次最多一次限定审计**：Auditor 必须在自己的活动 Task 内修复其发现的已批准范围内普通缺陷并完成回归；禁止为同一收尾重复派发新的 Finalizer 或第二次审计，无法在当前 Task 内闭合时必须升级给用户。

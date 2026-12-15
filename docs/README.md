@@ -22,6 +22,7 @@
 2. [技术架构](development/architecture.md)：四层职责、包边界、应用与外部服务。
 3. [接口与契约](development/interfaces.md)：HTTP、SSE、运行时 OpenAPI 和唯一 Schema 入口。
 4. [测试与验证](development/testing.md)：命令、环境前置及各类验证能证明什么。
+5. [广白验收下一步计划](development/guangbai-recovery-plan.md)从两笔现有运行定位识别与处置阻塞，列出后续验收顺序。
 
 ## 运维
 

@@ -2374,6 +2374,7 @@ export interface IdentificationRunDetailView {
   readonly revisedCandidateRefs?: readonly KindRef[];
   readonly reviewCandidates?: readonly IdentificationReviewCandidateView[];
   readonly waitingRef?: WaitingRefView;
+  readonly knowledgePreparationReason?: string;
   /** 运行头部：取同一条最早运行状态登记的启动者与启动时间。 */
   readonly startedBy: string;
   readonly startedAt: string;
@@ -2491,6 +2492,9 @@ export const readIdentificationRun = async (
             .parse(result.retrievalResultRefs),
         }),
     ...(result.waitingRef === undefined ? {} : { waitingRef: asWaitingRef(result.waitingRef) }),
+    ...(result.knowledgePreparationReason === undefined
+      ? {}
+      : { knowledgePreparationReason: asString(result.knowledgePreparationReason) }),
     startedBy: asString(result.startedBy),
     startedAt: asString(result.startedAt),
   };

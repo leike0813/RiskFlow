@@ -7,6 +7,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { AccessServiceError, ACCESS_POLICY_REF_V1 } from "@riskflow/core/access";
@@ -973,7 +974,7 @@ const createNamedReader = (
 const runStateBody = (input: {
   readonly runId: string;
   readonly runVersionId: string;
-  readonly stage: "I3" | "I5" | "I9";
+  readonly stage: "I1" | "I3" | "I5" | "I9";
   readonly status: "running" | "waiting" | "retryable-failure" | "terminal-failure" | "completed";
   readonly workItemRef: ReturnType<typeof refOf>;
   readonly extra?: Record<string, unknown>;
@@ -1002,7 +1003,7 @@ const seedBareRun = async (
   input: {
     readonly suffix: string;
     readonly validAt: string;
-    readonly stage: "I3" | "I5" | "I9";
+    readonly stage: "I1" | "I3" | "I5" | "I9";
     readonly status: "running" | "waiting" | "completed";
     readonly extra?: Record<string, unknown>;
     readonly emptySources?: boolean;
@@ -1976,6 +1977,79 @@ describe.sequential("PostgreSQL risk identification read adapter (C33)", () => {
       }),
     );
     expect(filtered3).toMatchObject({ kind: "succeeded", result: { items: [{ runRef: first }] } });
+  });
+
+  it("输入冻结前按父批次单元分页并限制详情，状态换版仍能查看本单元等待原因", async () => {
+    const f = requireFixture();
+    const historical = await seedBareRun(f, {
+      suffix: "unplaced",
+      validAt: "2030-01-01T00:00:03.500Z",
+      stage: "I9",
+      status: "completed",
+    });
+    const runRef = await seedBareRun(f, {
+      suffix: "before-freeze",
+      validAt: "2030-01-01T00:00:04.000Z",
+      stage: "I1",
+      status: "waiting",
+      extra: {
+        pendingWorkItemRefs: [],
+        lastWaitingRef: {
+          kind: "knowledge-preparation",
+          preparationSnapshotRef: refOf("identification-preparation-snapshot", "prep-1"),
+          reasonCode: "project-rules-not-ready",
+        },
+      },
+    });
+    const runId = runRef.reference.entityId;
+    const parent = refOf("workflow-run", "parent");
+    const child = refOf("workflow-run", runId, "initial");
+    const unit = {
+      businessSpatialScopeRef: refOf("spatial-scope", "scope"),
+      engineeringProcessRef: refOf("engineering-process", "process"),
+    };
+    const other = { ...unit, engineeringProcessRef: refOf("engineering-process", "other") };
+    await sql`
+      INSERT INTO business.workflow_graph_links
+        (project_id,link_id,run_id,from_ref,to_ref,relation,source_stage,authorization_context_ref,
+         authorization_scope_digest,actor_ref,recorded_at,audit_entry_id)
+      SELECT project_id,'link-1','parent',${JSON.stringify(parent)}::jsonb,${JSON.stringify(child)}::jsonb,
+        'parent-child','identification',authorization_context_ref,authorization_scope_digest,actor_ref,recorded_at,audit_entry_id
+      FROM business.identification_graph_results WHERE run_id=${runId} AND result_kind='run-state'
+    `.execute(f.runtime.db);
+    await f.runtime.db
+      .insertInto("business.evaluation_unit_placements")
+      .values({
+        project_id: PROJECT_ID,
+        fact_kind: "unit-identification-run",
+        fact_entity_id: "parent",
+        fact_version_id: "v1",
+        business_spatial_scope_entity_id: "scope",
+        business_spatial_scope_version_id: "v1",
+        engineering_process_entity_id: "process",
+        engineering_process_version_id: "v1",
+        command_id: "place-parent",
+        recorded_at: new Date(TIMESTAMP),
+      })
+      .execute();
+    const list = () => readQuery(f, "run-list", { pageSize: 1 });
+    for (const query of [list(), { ...list(), unit }]) {
+      expect(await f.reader.read(query)).toMatchObject({
+        kind: "succeeded",
+        result: { items: [{ runRef }] },
+      });
+    }
+    const page = await f.reader.read({ ...list(), unit: other });
+    expect(page).toMatchObject({ kind: "succeeded", result: { items: [{ runRef: historical }] } });
+    for (const payload of [{ runId }, { runRef }]) {
+      expect(
+        (await f.reader.read({ ...readQuery(f, "run-read", payload), unit: other })).kind,
+      ).toBe("failed");
+      expect(await f.reader.read({ ...readQuery(f, "run-read", payload), unit })).toMatchObject({
+        kind: "succeeded",
+        result: { knowledgePreparationReason: "project-rules-not-ready" },
+      });
+    }
   });
 
   it("run-read 返回阶段进度、覆盖、合并组与关联引用，并支持精确版本重放", async () => {

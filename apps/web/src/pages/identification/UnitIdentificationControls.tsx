@@ -195,9 +195,7 @@ export function UnitIdentificationControls({
                     </p>
                     {resumeKnowledge === undefined ? null : (
                       <div role="status">
-                        <p>
-                          请联系系统管理员核查知识索引和准备任务状态。确认就绪后，可在此单元单独继续原识别。
-                        </p>
+                        <p>请在任务详情查看等待原因。确认就绪后，可在此单元单独继续原识别。</p>
                       </div>
                     )}
                     {check.result.missing.length ? (

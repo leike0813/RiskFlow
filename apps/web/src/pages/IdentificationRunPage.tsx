@@ -51,10 +51,24 @@ const workItemFailureLabel: Record<string, string> = {
   "retrieval-review-no-selected-evidence": "未选中可用证据",
 };
 
-const waitingDescription = (waitingRef: WaitingRefView): string => {
+const knowledgeGuidance = new Map([
+  ["project-rules-not-ready", "请项目管理员检查工程规则是否已发布并覆盖当前单元。"],
+  ["retrieval-policy-not-ready", "请系统管理员检查工程的检索策略。"],
+  ["policy-set-not-ready", "请系统管理员检查工程的识别策略。"],
+  ["retrieval-index-not-ready", "请管理员检查检索索引和当前单元可用的知识范围。"],
+  [
+    "retrieval-no-visible-members",
+    "当前范围没有可用知识。请项目管理员核查知识来源的适用范围和读取权限。",
+  ],
+]);
+
+const waitingDescription = (waitingRef: WaitingRefView, reason?: string): string => {
   switch (waitingRef.kind) {
     case "knowledge-preparation":
-      return "正在等待知识准备。请联系管理员检查知识索引，就绪后由发起人回到风险识别页，预检原单元并继续任务。";
+      return (
+        (knowledgeGuidance.get(reason ?? "") ?? "正在等待知识准备。请联系管理员核查准备进度。") +
+        "就绪后，由发起人回到风险识别页预检原单元并继续任务。"
+      );
     case "approval":
       return "该识别任务暂停，等待人工复核";
     case "agent-task": {
@@ -310,7 +324,9 @@ export default function IdentificationRunPage() {
                 ))}
                 {detail.waitingRef !== undefined && (
                   <Card title="当前等待">
-                    <div className="idrun-waiting">{waitingDescription(detail.waitingRef)}</div>
+                    <div className="idrun-waiting">
+                      {waitingDescription(detail.waitingRef, detail.knowledgePreparationReason)}
+                    </div>
                     {waitingAgentTask === undefined ? null : (
                       <Link
                         to={projectPath(

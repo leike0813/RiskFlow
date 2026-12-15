@@ -882,12 +882,9 @@ export const createDeploymentGovernedIdentificationInputV2 = ({
         readiness: runtime.readiness,
       };
     } catch (error) {
-      if (
-        error instanceof TypeError &&
-        ["RETRIEVAL_GENERATION_NOT_READY", "RETRIEVAL_VISIBLE_MEMBERS_EMPTY"].includes(
-          error.message,
-        )
-      )
+      if (error instanceof TypeError && error.message === "RETRIEVAL_VISIBLE_MEMBERS_EMPTY")
+        return waiting("retrieval-no-visible-members");
+      if (error instanceof TypeError && error.message === "RETRIEVAL_GENERATION_NOT_READY")
         return waiting("retrieval-index-not-ready");
       throw error;
     }

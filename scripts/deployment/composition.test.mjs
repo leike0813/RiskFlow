@@ -928,6 +928,16 @@ const governedInputFixture = () => {
 
 describe("I1 领域组合（合成端口与真实规则核心）", () => {
   it.each([
+    ["RETRIEVAL_GENERATION_NOT_READY", "retrieval-index-not-ready"],
+    ["RETRIEVAL_VISIBLE_MEMBERS_EMPTY", "retrieval-no-visible-members"],
+  ])("冻结检索范围时区分等待原因 %s", async (failure, reasonCode) => {
+    const f = governedInputFixture();
+    f.options.frozenFacts.freezeVisibleMembers.mockRejectedValueOnce(new TypeError(failure));
+    const provider = createDeploymentGovernedIdentificationInputV2(f.options);
+    expect(await provider.prepare(f.input)).toEqual({ kind: "waiting", reasonCode });
+  });
+
+  it.each([
     ["ruleStore", "project-rules-not-ready"],
     ["materials", "retrieval-index-not-ready"],
     ["frozenFacts", "retrieval-index-not-ready"],

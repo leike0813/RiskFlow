@@ -264,7 +264,7 @@ test("等待与失败运行详情如实呈现暂停与可重试失败", async ({
   ).toBeVisible();
 });
 
-test("知识准备等待呈现责任类型与准备任务，不冒充检索索引结论", async ({ page }) => {
+test("知识准备等待按工程规则缺项引导，不冒充检索索引结论", async ({ page }) => {
   const preparationTaskRef = {
     kind: "knowledge-preparation-task",
     reference: { entityId: "knowledge-preparation-ui", versionId: "1" },
@@ -281,6 +281,7 @@ test("知识准备等待呈现责任类型与准备任务，不冒充检索索�
           ...body.result,
           stage: "I1",
           status: "waiting",
+          knowledgePreparationReason: "project-rules-not-ready",
           waitingRef: {
             kind: "knowledge-preparation",
             knowledgePreparationTaskRef: preparationTaskRef,
@@ -292,7 +293,7 @@ test("知识准备等待呈现责任类型与准备任务，不冒充检索索�
     });
   });
   await login(page, server.operatorLogin, withUnit(runPath(ids().waitingRunId)));
-  await expect(page.getByText("该识别任务暂停，等待知识准备")).toBeVisible();
+  await expect(page.getByText(/项目管理员.*工程规则/)).toBeVisible();
   const waitingCard = page
     .locator("section.card")
     .filter({ has: page.getByRole("heading", { name: "当前等待", exact: true }) });

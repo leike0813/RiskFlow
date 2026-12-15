@@ -6408,6 +6408,7 @@ export const RiskIdentificationRunReadSuccessV1Schema = z.strictObject({
     .max(64)
     .optional(),
   waitingRef: WaitingRefV1Schema.optional(),
+  knowledgePreparationReason: IdentifierSchema.optional(),
   ...RiskIdentificationRunReadHeaderV1Schema.shape,
 });
 export type RiskIdentificationRunReadSuccessV1 = z.infer<

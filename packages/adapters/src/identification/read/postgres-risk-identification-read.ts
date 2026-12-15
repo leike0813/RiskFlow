@@ -104,24 +104,30 @@ import { DeploymentAuthorizationError } from "../../auth/deployment-authorizatio
 import type { PostgresLocalIdentityAccess } from "../../auth/postgres-local-identity-access.js";
 
 const GRAPH_TABLE = "business.identification_graph_results";
-// C24 的运行状态随阶段换版本。单元启动登记的是 C30 父批次，按冻结输入回查。
+// 子运行状态随阶段换版。I1 等待或失败时尚无冻结输入，父子链边仍能定位启动批次。
 const belongsToRunUnit = (
   projectId: string,
-  runId: string,
+  runId: string | RawBuilder<string>,
   unit: EvaluationUnitRefV1 | undefined,
 ) =>
   unit === undefined
     ? sql<boolean>`true`
     : sql<boolean>`NOT EXISTS (
-    SELECT 1 FROM business.identification_graph_results g
-    WHERE g.project_id=${projectId} AND g.run_id=${runId} AND g.result_kind='input-snapshot'
-      AND NOT ${placedOutsideUnitPredicate({
-        projectId,
-        factKind: "unit-identification-run",
-        unit,
-        factEntityId: sql<string>`g.parent_run_ref->'reference'->>'entityId'`,
-        factVersionId: sql<string>`g.parent_run_ref->'reference'->>'versionId'`,
-      })}
+    SELECT 1 FROM (
+      SELECT g.parent_run_ref FROM business.identification_graph_results g
+      WHERE g.project_id=${projectId} AND g.run_id=${runId} AND g.result_kind='input-snapshot'
+      UNION ALL
+      SELECT l.from_ref FROM business.workflow_graph_links l
+      WHERE l.project_id=${projectId} AND l.relation='parent-child'
+        AND l.to_ref->'reference'->>'entityId'=${runId}
+    ) parents
+    WHERE NOT ${placedOutsideUnitPredicate({
+      projectId,
+      factKind: "unit-identification-run",
+      unit,
+      factEntityId: sql<string>`parents.parent_run_ref->'reference'->>'entityId'`,
+      factVersionId: sql<string>`parents.parent_run_ref->'reference'->>'versionId'`,
+    })}
   )`;
 const FINALIZATION_TABLE = "business.identification_finalization_results";
 const RECORDS_TABLE = "business.standardized_risk_records";
@@ -970,6 +976,13 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       .where("project_id", "=", query.projectId)
       .where("result_kind", "=", "run-state")
       .groupBy("run_id")
+      .having(
+        belongsToRunUnit(
+          query.projectId,
+          sql<string>`identification_graph_results.run_id`,
+          query.unit,
+        ),
+      )
       .orderBy("started_at", "desc")
       .orderBy("run_id", "asc")
       .offset(cursor)
@@ -1778,6 +1791,9 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
         ? {}
         : { revisedCandidateRefs: [...revisedCandidateRefs.values()] }),
       ...(waitingRef === undefined ? {} : { waitingRef }),
+      ...(waitingRef && runState.lastWaitingRef?.kind === "knowledge-preparation"
+        ? { knowledgePreparationReason: runState.lastWaitingRef.reasonCode }
+        : {}),
       ...(reviewGroupRef === undefined ? {} : { reviewCandidates }),
       startedBy: headerRow.actor_ref,
       startedAt: asIso(headerRow.valid_at),

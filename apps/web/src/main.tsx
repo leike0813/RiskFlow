@@ -504,6 +504,9 @@ const AppRoot = (): ReactNode => {
         <SessionProvider value={sessionContextValue}>
           <EngineeringGate
             context={webContext}
+            directoryName={
+              memberProjects?.items.find((item) => item.projectId === webContext.projectId)?.name
+            }
             search={search}
             canReadBusiness={session.kind === "authenticated"}
             canUseAgentTask={
@@ -569,12 +572,14 @@ const AppRoot = (): ReactNode => {
  */
 const EngineeringGate = ({
   context,
+  directoryName,
   search,
   canReadBusiness,
   canUseAgentTask,
   children,
 }: {
   readonly context: WebContextV1;
+  readonly directoryName: string | undefined;
   readonly search: string;
   /** 只有正式会话才允许发起业务读；受限/改密前不得有任何业务查询。 */
   readonly canReadBusiness: boolean;
@@ -627,9 +632,16 @@ const EngineeringGate = ({
   }, [selector.projectId, selector.revisionId, canReadBusiness, tick]);
 
   const value = useMemo(
-    () =>
-      engineeringContextValueFrom(context, () => setTick((current) => current + 1), state, search),
-    [context, state, search],
+    () => ({
+      ...engineeringContextValueFrom(
+        context,
+        () => setTick((current) => current + 1),
+        state,
+        search,
+      ),
+      directoryName,
+    }),
+    [context, state, search, directoryName],
   );
   // Agent 任务上下文：切工程即中止在途并停止刷新，服务器继续拥有任务事实。
   // 工程标识只有在 context-read 确认该工程可读时才交给 Provider：工程读失败（无权或

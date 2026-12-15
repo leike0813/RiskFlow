@@ -1017,6 +1017,7 @@ export interface SystemMaterialLibraryAccessView {
 
 export interface SystemProjectView {
   readonly projectId: string;
+  readonly name?: string;
   readonly status: string;
   readonly accessRevisionRef: VersionRef;
 }
@@ -1089,6 +1090,7 @@ export const listSystemProjects = async (
     const record = asRecord(item);
     return {
       projectId: asString(record.projectId),
+      ...(record.name === undefined ? {} : { name: asString(record.name) }),
       status: asString(record.status),
       accessRevisionRef: asVersionRef(record.accessRevisionRef),
     };
@@ -1251,6 +1253,7 @@ export const prepareResetSystemAccountPassword = (input: {
 
 export const prepareOpenSystemProject = (input: {
   readonly projectId: string;
+  readonly name: string;
   readonly initialRiskManagerAccountId: string;
   readonly commandId?: string;
 }): PreparedAdministrationCommandV1 =>
@@ -1260,6 +1263,7 @@ export const prepareOpenSystemProject = (input: {
       kind: "open-project",
       expectedVersion: "none",
       projectId: input.projectId,
+      name: input.name,
       initialRiskManagerAccountId: input.initialRiskManagerAccountId,
     },
     input.commandId,

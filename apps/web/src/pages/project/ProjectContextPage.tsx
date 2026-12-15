@@ -216,7 +216,9 @@ function ProjectRevisionForm({
   readonly confirmationScope: CommandConfirmationScopeV1 | undefined;
   readonly onSucceeded: () => void;
 }) {
-  const [name, setName] = useState("");
+  const { directoryName } = useEngineering();
+  const [editedName, setName] = useState<string>();
+  const name = editedName ?? current?.name ?? directoryName ?? "";
   const [lifecycle, setLifecycle] = useState<string>("preparing");
   const [constructionMethod, setConstructionMethod] = useState("");
   const [stratumCondition, setStratumCondition] = useState("");
@@ -227,7 +229,7 @@ function ProjectRevisionForm({
 
   // 当前修订变化（含追加后的刷新）时以真实值重填，避免用空白输入覆盖既有事实。
   useEffect(() => {
-    setName(current?.name ?? "");
+    setName(undefined);
     setLifecycle(current?.lifecycle ?? "preparing");
     setConstructionMethod(current?.applicabilityMetadata.constructionMethod ?? "");
     setStratumCondition(current?.applicabilityMetadata.stratumCondition ?? "");

@@ -99,6 +99,7 @@ import * as workflowGovernanceMigration from "../../src/postgres/migrations/plat
 import * as approvalMigration from "../../src/postgres/migrations/review-audit/reshape-command-and-read-surfaces/000077_approval_submissions_and_decisions.js";
 import * as placementMigration from "../../src/postgres/migrations/platform/reshape-command-and-read-surfaces/000078_evaluation_unit_placements.js";
 import * as processMigration from "../../src/postgres/migrations/engineering-data/establish-evaluation-units-and-bindings/000079_engineering_processes_and_bindings.js";
+import * as openingMigration from "../../src/postgres/migrations/platform/name-projects-at-opening/000080_project_opening_name.js";
 import * as membershipSingleRoleMigration from "../../src/postgres/migrations/platform/unify-authorization-on-actions/000076_membership_single_role.js";
 
 import * as fixtureMigration from "./fixtures/migrations/platform/deliver-postgresql-outbox-and-checkpoint-foundation/900001_fixture_fact.js";
@@ -754,6 +755,7 @@ const testMigrationManifest = [
         "engineering_processes_and_bindings",
         processMigration,
       ],
+      [80, "platform", "name-projects-at-opening", "project_opening_name", openingMigration],
     ] as const
   ).map(([sequence, domain, change, name, module]) => ({
     root: "production" as const,

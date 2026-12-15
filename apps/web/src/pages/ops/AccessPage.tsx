@@ -39,7 +39,7 @@ import {
 } from "../../api/agentAuditOperations";
 import { clientError } from "../../api/client";
 import {
-  newProjectId,
+  newProjectDraft,
   ProjectOpeningForm,
   type ProjectOpeningInputV1,
 } from "../project/ProjectOpeningForm";
@@ -95,6 +95,7 @@ type Intent = (
     }
   | {
       readonly action: "open-project";
+      readonly name: string;
       readonly commandId: string;
       readonly target: string;
       readonly initialRiskManagerAccountId: string;
@@ -171,6 +172,7 @@ const scopeLabel = (scope: SystemSpatialScopeView) =>
 
 function MembershipForm({
   projectId,
+  projectName,
   accounts,
   members,
   scopes,
@@ -179,6 +181,7 @@ function MembershipForm({
   onSubmit,
 }: {
   projectId: string;
+  projectName: string;
   accounts: readonly SystemAccountView[];
   members: readonly SystemMembershipView[];
   scopes: readonly SystemSpatialScopeView[];
@@ -234,7 +237,7 @@ function MembershipForm({
       status,
       summary: {
         action,
-        project: projectId,
+        project: projectName,
         target: accountLabel(account.displayName, account.loginName),
         impact: `${change}。授权范围为${scopeNames}，状态为${MEMBERSHIP_STATUS_LABEL[status] ?? status}。`,
       },
@@ -379,10 +382,12 @@ export default function AccessPage() {
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
   const [resetAccountId, setResetAccountId] = useState<string | null>(null);
-  const [projectDraft, setProjectDraft] = useState<ProjectOpeningInputV1>(() => ({
-    projectId: newProjectId(),
-    initialRiskManagerAccountId: "",
-  }));
+  const [projectDraft, setProjectDraft] = useState<ProjectOpeningInputV1>(newProjectDraft);
+  const selectedProjectName =
+    projects.state.kind === "ready"
+      ? (projects.state.value.find((project) => project.projectId === selectedProjectId)?.name ??
+        selectedProjectId)
+      : null;
 
   // --- 成员修订草稿 ---
   const [selectedMembershipKey, setSelectedMembershipKey] = useState<string | null>(null);
@@ -452,6 +457,7 @@ export default function AccessPage() {
             : current.action === "open-project"
               ? prepareOpenSystemProject({
                   projectId: current.target,
+                  name: current.name,
                   initialRiskManagerAccountId: current.initialRiskManagerAccountId,
                   commandId: current.commandId,
                 })
@@ -505,7 +511,7 @@ export default function AccessPage() {
     setResetAccountId(null);
     if (current.action === "open-project") {
       setSelectedProjectId(current.target);
-      setProjectDraft({ projectId: newProjectId(), initialRiskManagerAccountId: "" });
+      setProjectDraft(newProjectDraft());
     }
     if (current.action === "open-project" || current.action === "revise-membership")
       setSelectedMembershipKey(null);
@@ -860,11 +866,7 @@ export default function AccessPage() {
 
                         <Card title="开通工程" style={{ marginBottom: 16 }}>
                           <ProjectOpeningForm
-                            accounts={accountList.map((account) => ({
-                              accountRef: account.accountRef,
-                              displayName: account.displayName,
-                              status: account.status,
-                            }))}
+                            accounts={accountList}
                             disabled={!can("open-project")}
                             disabledHint={actionHint("open-project")}
                             draft={projectDraft}
@@ -878,10 +880,11 @@ export default function AccessPage() {
                                 action: "open-project",
                                 commandId: newCommandId("open-project"),
                                 target: input.projectId,
+                                name: input.name,
                                 initialRiskManagerAccountId: input.initialRiskManagerAccountId,
                                 summary: {
                                   action: "开通工程",
-                                  target: "新工程（名称未登记）",
+                                  target: input.name,
                                   impact: `初始工程风险负责人：${
                                     manager === undefined
                                       ? "账号（名称未登记）"
@@ -908,7 +911,7 @@ export default function AccessPage() {
                                 <table className="op-table">
                                   <thead>
                                     <tr>
-                                      <th scope="col">工程</th>
+                                      <th scope="col">开通名称</th>
                                       <th scope="col">访问状态</th>
                                       <th scope="col">操作</th>
                                     </tr>
@@ -917,8 +920,14 @@ export default function AccessPage() {
                                     {projectList.map((project) => (
                                       <tr key={project.projectId}>
                                         <td>
-                                          <div>工程</div>
-                                          <div className="op-muted">{project.projectId}</div>
+                                          {project.name ?? project.projectId}
+                                          {project.name &&
+                                            projectList.some(
+                                              (other) =>
+                                                other !== project && other.name === project.name,
+                                            ) && (
+                                              <div className="op-muted">{project.projectId}</div>
+                                            )}
                                         </td>
                                         <td>
                                           <StatusTag
@@ -955,7 +964,7 @@ export default function AccessPage() {
                                                 expectedVersion: project.accessRevisionRef,
                                                 summary: {
                                                   action: "暂停工程访问",
-                                                  target: "工程（名称未登记）",
+                                                  target: project.name ?? project.projectId,
                                                   impact:
                                                     "工程访问进入暂停状态；工程内成员后续业务访问按服务端新权限判定。",
                                                 },
@@ -992,7 +1001,7 @@ export default function AccessPage() {
                           <p className="op-context">
                             {selectedProjectId === null
                               ? "请选择一个工程查看其成员与空间范围。"
-                              : `已选择工程 · ${selectedProjectId}`}
+                              : `已选择工程 · ${selectedProjectName}`}
                           </p>
                           {selectedProjectId === null ? null : (
                             <TechnicalDetails
@@ -1178,6 +1187,7 @@ export default function AccessPage() {
                                               selectedMembershipKey,
                                             ])}
                                             projectId={selectedProjectId}
+                                            projectName={selectedProjectName ?? selectedProjectId}
                                             accounts={accountList}
                                             members={membershipList}
                                             scopes={scopeList}

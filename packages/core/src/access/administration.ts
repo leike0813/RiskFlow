@@ -108,6 +108,7 @@ export type SystemAccountDirectoryItemV1 = z.infer<typeof SystemAccountDirectory
 
 export const SystemProjectDirectoryItemV1Schema = z.strictObject({
   projectId: IdentifierSchema,
+  name: OpenProjectCommandV1Schema.shape.name,
   status: ProjectAccessStatusV1Schema,
   accessRevisionRef: accessReference,
   rootScopeRef: SpatialScopeRefV1Schema.optional(),

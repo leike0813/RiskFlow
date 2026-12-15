@@ -1625,6 +1625,7 @@ export const createPostgresLocalIdentityAccess = (
               .insertInto("business.access_projects")
               .values({
                 project_id: valid.projectId,
+                opening_name: valid.name ?? null,
                 status: "active",
                 access_version: 1,
                 root_scope_id: rootScopeId,
@@ -4274,7 +4275,7 @@ export const createPostgresLocalIdentityAccess = (
     };
   };
 
-  /** 工程目录：工程标识、状态、当前访问修订与根范围引用，不含任何业务对象。 */
+  /** 管理目录只读开通名称，不跨入工程业务修订。 */
   const readProjectDirectory = async (
     database: AccessDb,
     cursor: string | undefined,
@@ -4282,7 +4283,7 @@ export const createPostgresLocalIdentityAccess = (
   ): Promise<SystemAdministrationReadResultPayloadV1> => {
     const rows = await database
       .selectFrom("business.access_projects")
-      .select(["project_id", "status", "access_version", "root_scope_id"])
+      .select(["project_id", "opening_name", "status", "access_version", "root_scope_id"])
       .where("project_id", ">", cursor ?? "")
       .orderBy("project_id")
       .limit(pageSize + 1)
@@ -4304,6 +4305,7 @@ export const createPostgresLocalIdentityAccess = (
         const rootRevisionId = rootByScope.get(row.root_scope_id);
         return {
           projectId: row.project_id,
+          ...(row.opening_name === null ? {} : { name: row.opening_name }),
           status: row.status,
           accessRevisionRef: ref(row.project_id, String(row.access_version)),
           ...(rootRevisionId === undefined
@@ -4666,8 +4668,8 @@ export const createPostgresLocalIdentityAccess = (
             "member-projects.read",
           );
           const rows = (
-            await sql<{ project_id: string }>`
-            SELECT membership.project_id
+            await sql<{ project_id: string; opening_name: string | null }>`
+            SELECT membership.project_id, project.opening_name
               FROM business.project_memberships membership
               JOIN business.project_membership_revisions revision ON revision.revision_id = membership.current_revision_id
               JOIN business.access_projects project ON project.project_id = membership.project_id
@@ -4697,7 +4699,11 @@ export const createPostgresLocalIdentityAccess = (
           );
           return MemberProjectPageV1Schema.parse({
             schemaVersion: "1",
-            items: page.map((row) => ({ ...byId.get(row.project_id), projectId: row.project_id })),
+            items: page.map((row) => ({
+              projectId: row.project_id,
+              ...(row.opening_name === null ? {} : { name: row.opening_name }),
+              ...byId.get(row.project_id),
+            })),
             ...(rows.length > 50 ? { nextCursor: page.at(-1)!.project_id } : {}),
           });
         });

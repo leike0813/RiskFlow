@@ -71,6 +71,7 @@ export interface LocalSessionRow {
 
 export interface AccessProjectRow {
   project_id: string;
+  opening_name: string | null;
   status: "active" | "suspended";
   access_version: number;
   root_scope_id: string;

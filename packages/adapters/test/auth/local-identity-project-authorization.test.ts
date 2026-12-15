@@ -299,6 +299,7 @@ describe.sequential("local identity and project authorization", () => {
     const opened = await access!.administerProject({
       kind: "open-project",
       projectId: "project-a",
+      name: "  广白演练工程  ",
       commandId: "command-open-project",
       idempotencyKey: "idem-open-project",
       expectedVersion: "none",
@@ -2177,6 +2178,7 @@ describe.sequential("local identity and project authorization", () => {
     expect(projects.result.items.map((item) => item.projectId)).toContain("project-a");
     const projectA = projects.result.items.find((item) => item.projectId === "project-a")!;
     expect(projectA.status).toBe("active");
+    expect(projectA.name).toBe("广白演练工程");
     expect(projectA.rootScopeRef?.reference.entityId).toBe(rootScopeRef?.reference.entityId);
 
     const memberships = await access!.systemAdministration.read({
@@ -3344,8 +3346,7 @@ describe.sequential("local identity and project authorization", () => {
       requestedAt: "2030-01-01T00:00:00.000Z",
       sessionToken: reviewerSession,
     });
-    expect(memberProjects.items.map((item) => item.projectId)).toContain("project-a");
-    expect(memberProjects.items).toHaveLength(1);
+    expect(memberProjects.items).toEqual([{ projectId: "project-a", name: "广白演练工程" }]);
     expect(memberProjects).not.toHaveProperty("sessionToken");
     await expect(
       access!.projectAccessPresentation.list!({

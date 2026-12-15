@@ -23,6 +23,7 @@ import {
 } from "@riskflow/contracts/common";
 import {
   AccessReferenceV1Schema,
+  ProjectBusinessRevisionV1Schema,
   ProjectWorkspaceAccessCommandPayloadV1Schema,
 } from "@riskflow/contracts/engineering-workspace";
 
@@ -138,6 +139,7 @@ const projectCommandIdentity = {
 export const OpenProjectCommandV1Schema = z.strictObject({
   kind: z.literal("open-project"),
   ...projectCommandIdentity,
+  name: ProjectBusinessRevisionV1Schema.shape.name.optional(),
   initialRiskManagerAccountId: IdentifierSchema,
   includeAdministrator: z.boolean().optional(),
 });

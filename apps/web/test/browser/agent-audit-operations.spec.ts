@@ -1075,7 +1075,10 @@ test("运维读取面按真实事实呈现：健康给出组件状态与缺席�
   }
 });
 
-test("系统管理表单直接确认：取消零写、单次提交且工程草稿跨目录刷新保持", async ({ page }) => {
+test("系统管理表单直接确认：取消零写、单次提交且工程草稿跨目录刷新保持", async ({
+  page,
+  browser,
+}) => {
   await loginAdministrator(page, "/ops/access");
   const commands: string[] = [];
   page.on("request", (request) => {
@@ -1086,10 +1089,11 @@ test("系统管理表单直接确认：取消零写、单次提交且工程草�
   const stamp = `ip02-${Date.now().toString(36)}`;
   const loginName = `${stamp}-account`;
   const displayName = `IP-02 确认 ${stamp}`;
-  const projectId = `${stamp}-manual-project`;
+  const projectName = `广白区间 ${stamp}`;
   const password = "Riskflow-Cancel-2030!";
 
-  await page.getByLabel("工程标识", { exact: true }).fill(projectId);
+  const nameInput = page.getByLabel("工程名称", { exact: true });
+  await nameInput.fill(projectName);
   await page.locator("#pjwf-initial-manager").selectOption(server.operatorAccountId);
   await page.getByLabel("登录名", { exact: true }).fill(loginName);
   await page.getByLabel("姓名", { exact: true }).fill(displayName);
@@ -1122,7 +1126,7 @@ test("系统管理表单直接确认：取消零写、单次提交且工程草�
     kind: "create-account",
     loginName,
   });
-  await expect(page.locator("#pjwf-project-id")).toHaveValue(projectId);
+  await expect(nameInput).toHaveValue(projectName);
   await expect(page.locator("#pjwf-initial-manager")).toHaveValue(server.operatorAccountId);
   await expect(
     page.locator("#pjwf-initial-manager option").filter({ hasText: displayName }),
@@ -1130,10 +1134,11 @@ test("系统管理表单直接确认：取消零写、单次提交且工程草�
 
   await page.getByRole("button", { name: "开通工程", exact: true }).click();
   await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(projectName);
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   expect(commands).toHaveLength(1);
-  await expect(page.locator("#pjwf-project-id")).toHaveValue(projectId);
+  await expect(nameInput).toHaveValue(projectName);
   await expect(page.locator("#pjwf-initial-manager")).toHaveValue(server.operatorAccountId);
 
   await page.getByRole("button", { name: "开通工程", exact: true }).click();
@@ -1145,8 +1150,12 @@ test("系统管理表单直接确认：取消零写、单次提交且工程草�
     "create-account",
     "open-project",
   ]);
-  await expect(page.locator("#pjwf-project-id")).not.toHaveValue(projectId);
-  await expect(page.locator("#pjwf-project-id")).toHaveValue(/^project-/);
+  const { projectId, name } = JSON.parse(commands[1]!).payload;
+  expect(name).toBe(projectName);
+  expect(projectId).toBeTruthy();
+  expect(projectId).not.toBe(projectName);
+  await expect(page.getByRole("cell", { name: projectName, exact: true })).toBeVisible();
+  await expect(nameInput).toHaveValue("");
   await expect(page.locator("#pjwf-initial-manager")).toHaveValue("");
 
   const account = page.getByRole("combobox", { name: "成员账号" });
@@ -1157,7 +1166,7 @@ test("系统管理表单直接确认：取消零写、单次提交且工程草�
   const add = page.getByRole("button", { name: "添加成员", exact: true });
   await add.click();
   await expect(dialog).toContainText(loginName);
-  await expect(dialog).toContainText(projectId);
+  await expect(dialog).toContainText(projectName);
   await expect(dialog.getByRole("button", { name: "取消" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(dialog.getByRole("button", { name: "确认提交" })).toBeFocused();
@@ -1191,6 +1200,14 @@ test("系统管理表单直接确认：取消零写、单次提交且工程草�
     expectedVersion: { entityId: added.membershipId },
     spatialScopeRefs: added.spatialScopeRefs,
   });
+
+  const manager = await browser.newPage({ ignoreHTTPSErrors: true });
+  try {
+    await loginOperator(manager, withProject("/scope/context", { project: projectId }));
+    await expect(manager.getByLabel("工程名称", { exact: true })).toHaveValue(projectName);
+  } finally {
+    await manager.close();
+  }
 });
 
 test("六项系统管理动作在系统管理员会话里逐项真实执行并回到目录核对", async ({ page }) => {

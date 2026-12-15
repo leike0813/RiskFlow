@@ -31,6 +31,7 @@ import type { EngineeringContextView } from "./operations.js";
 
 export interface EngineeringContextValue {
   readonly selector: EngineeringSelector;
+  readonly directoryName?: string | undefined;
   readonly context: WebContextV1;
   /**
    * 工程 context-read 的结果。

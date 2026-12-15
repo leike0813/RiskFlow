@@ -3051,23 +3051,9 @@ export class PostgresWarningLifecycleAdapter
       ) {
         return denied();
       }
-      const scopeIds = this.#dashboardScopeIds(request, verified);
+      const scopeIds = await this.#dashboardScopeIds(request, verified);
       if (scopeIds === undefined) return denied();
-      // 看板各子查询按同一单元口径过滤；缺省恒真，谓词形状只声明一次。
-      const taskUnit = placedOutsideUnitPredicate({
-        projectId: request.projectId,
-        factKind: "warning-response-task",
-        factEntityId: sql<string>`t.task_id`,
-        factVersionId: sql<string>`t.current_version_id`,
-        unit: request.unit,
-      });
-      const recordUnit = placedOutsideUnitPredicate({
-        projectId: request.projectId,
-        factKind: "warning-record",
-        factEntityId: sql<string>`r.warning_record_id`,
-        factVersionId: sql<string>`r.version_id`,
-        unit: request.unit,
-      });
+      const { taskUnit, recordUnit } = this.#summaryUnits(request);
       const eventUnit = placedOutsideUnitPredicate({
         projectId: request.projectId,
         factKind: "warning-record",
@@ -3523,13 +3509,31 @@ export class PostgresWarningLifecycleAdapter
     return context;
   }
 
+  #summaryUnits(request: { projectId: string; unit?: EvaluationUnitRefV1 | undefined }) {
+    const taskUnit = placedOutsideUnitPredicate({
+      projectId: request.projectId,
+      factKind: "warning-response-task",
+      factEntityId: sql<string>`t.task_id`,
+      factVersionId: sql<string>`t.current_version_id`,
+      unit: request.unit,
+    });
+    const recordUnit = placedOutsideUnitPredicate({
+      projectId: request.projectId,
+      factKind: "warning-record",
+      factEntityId: sql<string>`r.warning_record_id`,
+      factVersionId: sql<string>`r.version_id`,
+      unit: request.unit,
+    });
+    return { taskUnit, recordUnit };
+  }
+
   /** 仪表盘请求的空间必须是当前授权空间之一；否则按拒权收口。 */
-  #dashboardScopeIds(
+  async #dashboardScopeIds(
     request: RiskDashboardWarningsSourceRequestV1,
     verified: AuthorizationContextV2,
-  ): string[] | undefined {
+  ): Promise<string[] | undefined> {
+    if (request.spatialScopeRef === undefined) return this.#workspaceScopeIds(verified);
     const granted = verified.spatialScopeRefs.map((scope) => scope.reference.entityId);
-    if (request.spatialScopeRef === undefined) return granted;
     if (!granted.includes(request.spatialScopeRef.reference.entityId)) return undefined;
     return [request.spatialScopeRef.reference.entityId];
   }
@@ -3547,14 +3551,12 @@ export class PostgresWarningLifecycleAdapter
    * 请求的空间范围必须是当前已验证授权范围内的同一空间身份，否则整体拒绝。
    * 目标不存在、跨空间与被撤权对无权用户同形。
    */
-  #readableScopeIds(
+  async #readableScopeIds(
     request: WarningResponseReadQueryV1,
     verified: AuthorizationContextV2,
-  ): string[] {
+  ): Promise<string[]> {
     const requested = c26RequestedScopeRef(request.payload);
-    if (requested === undefined) {
-      return verified.spatialScopeRefs.map((scope) => scope.reference.entityId);
-    }
+    if (requested === undefined) return this.#workspaceScopeIds(verified);
     if (
       !verified.spatialScopeRefs.some((scope) =>
         sameVersionReference(scope.reference, requested.reference),
@@ -3581,7 +3583,7 @@ export class PostgresWarningLifecycleAdapter
     command: C26ReadCommandV1<"warning-catalog">,
     verified: AuthorizationContextV2,
   ): Promise<WarningResponseReadResultV1> {
-    const scopeIds = this.#readableScopeIds(command, verified);
+    const scopeIds = await this.#readableScopeIds(command, verified);
     const pageSize = command.payload.pageSize ?? C26_READ_PAGE_SIZE_DEFAULT_V1;
     const cursor = c26CursorAnchor(command, verified);
     const after = decodeC26Cursor(command.payload.cursor, cursor);
@@ -3757,10 +3759,7 @@ export class PostgresWarningLifecycleAdapter
     command: C26ReadCommandV1<"task-catalog">,
     verified: AuthorizationContextV2,
   ): Promise<WarningResponseReadResultV1> {
-    const scopeIds =
-      command.payload.spatialScopeRef === undefined
-        ? await this.#workspaceScopeIds(verified)
-        : this.#readableScopeIds(command, verified);
+    const scopeIds = await this.#readableScopeIds(command, verified);
     const pageSize = command.payload.pageSize ?? C26_READ_PAGE_SIZE_DEFAULT_V1;
     const cursor = c26CursorAnchor(command, verified);
     const after = decodeC26Cursor(command.payload.cursor, cursor);
@@ -3943,7 +3942,8 @@ export class PostgresWarningLifecycleAdapter
     command: C26ReadCommandV1<"overview">,
     verified: AuthorizationContextV2,
   ): Promise<WarningResponseReadResultV1> {
-    const scopeIds = this.#readableScopeIds(command, verified);
+    const scopeIds = await this.#readableScopeIds(command, verified);
+    const { taskUnit, recordUnit } = this.#summaryUnits(command);
     let summary: {
       readonly open_task_count: number;
       readonly warning_count: number;
@@ -3960,14 +3960,16 @@ export class PostgresWarningLifecycleAdapter
           (SELECT count(*)::int FROM business.warning_response_tasks t
             WHERE t.project_id = ${command.projectId}
               AND t.status = 'open'
-              AND t.spatial_scope_entity_id = ANY(${scopeIds})) AS open_task_count,
+              AND t.spatial_scope_entity_id = ANY(${scopeIds})
+              AND ${taskUnit}) AS open_task_count,
           (SELECT count(DISTINCT w.warning_record_id)::int
              FROM business.warning_response_task_warnings w
              JOIN business.warning_response_tasks t
                ON t.project_id = w.project_id AND t.task_id = w.task_id
             WHERE w.project_id = ${command.projectId}
               AND t.status = 'open'
-              AND t.spatial_scope_entity_id = ANY(${scopeIds})) AS warning_count,
+              AND t.spatial_scope_entity_id = ANY(${scopeIds})
+              AND ${taskUnit}) AS warning_count,
           COALESCE(
             (SELECT jsonb_agg(
                       jsonb_build_object('warningLevel', bounded.risk_level_id, 'count', bounded.count)
@@ -3976,6 +3978,7 @@ export class PostgresWarningLifecycleAdapter
                        FROM business.warning_records r
                       WHERE r.project_id = ${command.projectId}
                         AND r.spatial_scope_entity_id = ANY(${scopeIds})
+                        AND ${recordUnit}
                       GROUP BY r.risk_level_id
                       LIMIT 32) bounded),
             '[]'::jsonb) AS level_counts

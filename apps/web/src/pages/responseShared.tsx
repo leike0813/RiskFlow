@@ -483,7 +483,7 @@ export function useWarningScope() {
       全部范围（只读）
     </label>
   );
-  return { unit, toggle, all };
+  return { unit, toggle, all, scopeKey: JSON.stringify(unit ?? null) };
 }
 
 export function UnitLabel({ unit }: { unit?: EvaluationUnitRefV1 | undefined }) {

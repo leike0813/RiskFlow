@@ -3466,6 +3466,34 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
     );
     expect(warningCatalog.result.items.find((item) => item.unit)?.unit).toEqual(unit);
 
+    const overviewFor = async (versionId: string) => {
+      const result = await state.adapter.read({
+        ...(await readQuery(state, {
+          queryId: `c26-overview-unit-${versionId}`,
+          payload: { operation: "overview" },
+        })),
+        unit: {
+          ...unit,
+          engineeringProcessRef: {
+            ...unit.engineeringProcessRef,
+            reference: { ...unit.engineeringProcessRef.reference, versionId },
+          },
+        },
+      });
+      if (result.kind !== "succeeded" || result.result.kind !== "overview")
+        throw new Error(JSON.stringify(result));
+      return result.result;
+    };
+    const current = await overviewFor("1");
+    const other = await overviewFor("2");
+    expect(current.openTaskCount - other.openTaskCount).toBe(1);
+    expect(current.warningCount - other.warningCount).toBe(assessment.triggerTypes.length);
+    const total = (levels: typeof current.levelCounts) =>
+      levels.reduce((sum, level) => sum + level.count, 0);
+    expect(total(current.levelCounts) - total(other.levelCounts)).toBe(
+      assessment.triggerTypes.length,
+    );
+
     for (const payload of [
       { operation: "warning-read", warningRecordRef: opened.result.warningRecordRefs[0]! },
       { operation: "task-read", warningResponseTaskRef: taskRef },

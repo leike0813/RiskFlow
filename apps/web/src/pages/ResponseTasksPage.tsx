@@ -1,3 +1,4 @@
+import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
 import { UnitLabel, useWarningScope } from "./responseShared.js";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -40,8 +41,7 @@ const WARNING_TABS = responseTabs.map((tab) => ({
 export default function ResponseTasksPage() {
   const projectPath = useProjectPath();
   const [status, setStatus] = useState("");
-  const { unit, all, toggle } = useWarningScope();
-  const scopeKey = JSON.stringify(unit);
+  const { unit, all, toggle, scopeKey } = useWarningScope();
   const [paging, setPaging] = useState<{ key: string; cursor: string | undefined }>();
   const cursor = paging?.key === scopeKey ? paging.cursor : undefined;
   const setCursor = (value: string | undefined) => setPaging({ key: scopeKey, cursor: value });
@@ -79,7 +79,7 @@ export default function ResponseTasksPage() {
               }),
             )}
           >
-            {item.riskEventSummary ?? `预警处置 · ${item.occurredAt}`}
+            {item.riskEventSummary ?? `预警处置 · ${formatLocalDateTimeV1(item.occurredAt)}`}
           </Link>
         );
       },
@@ -141,7 +141,9 @@ export default function ResponseTasksPage() {
       title: "登记时间",
       width: 190,
       render: (row) => (
-        <span className="mono">{tableRow<WarningTaskCatalogItemView>(row).occurredAt}</span>
+        <span className="mono">
+          {formatLocalDateTimeV1(tableRow<WarningTaskCatalogItemView>(row).occurredAt)}
+        </span>
       ),
     },
   ];

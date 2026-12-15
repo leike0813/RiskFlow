@@ -1,3 +1,4 @@
+import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
 import { useSearchParams } from "react-router-dom";
 import { pages } from "../app/pageAddressTable.js";
 import ResponseRecordEntryPage from "./ResponseRecordEntryPage.js";
@@ -44,8 +45,7 @@ function Warnings() {
   const navigate = useNavigate();
   const projectPath = useProjectPath();
   const [triggerType, setTriggerType] = useState("");
-  const { unit, all, toggle } = useWarningScope();
-  const scopeKey = JSON.stringify(unit);
+  const { unit, all, toggle, scopeKey } = useWarningScope();
   const [paging, setPaging] = useState<{ key: string; cursor: string | undefined }>();
   const cursor = paging?.key === scopeKey ? paging.cursor : undefined;
   const setCursor = (value: string | undefined) => setPaging({ key: scopeKey, cursor: value });
@@ -84,7 +84,7 @@ function Warnings() {
             >
               {typeof row.riskEventSummary === "string"
                 ? row.riskEventSummary
-                : `${String(row.triggerType)} · ${String(row.occurredAt).slice(0, 19).replace("T", " ")}`}
+                : `${String(row.triggerType)} · ${formatLocalDateTimeV1(String(row.occurredAt))}`}
             </Link>
           </div>
         );
@@ -140,7 +140,9 @@ function Warnings() {
       key: "occurredAt",
       title: "登记时间",
       width: 200,
-      render: (row) => <span className="mono">{String(row.occurredAt)}</span>,
+      render: (row) => (
+        <span className="mono">{formatLocalDateTimeV1(String(row.occurredAt))}</span>
+      ),
     },
     {
       key: "taskRef",
@@ -192,7 +194,10 @@ function Warnings() {
                 <KpiCard label="生效预警" value={value.warningCount} unit="项" />
                 <KpiCard label="开放任务" value={value.openTaskCount} unit="项" />
                 <KpiCard label="预警等级种类" value={value.levelCounts.length} unit="类" />
-                <KpiCard label="统计时点" value={value.asOf.slice(0, 10)} tag="已登记口径" />
+                <KpiCard
+                  label="统计时点"
+                  value={new Date(value.asOf).toLocaleDateString("zh-CN")}
+                />
               </>
             )}
           </PageStateView>

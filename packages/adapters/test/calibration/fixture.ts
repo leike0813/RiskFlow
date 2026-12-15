@@ -122,10 +122,7 @@ export const C29_FIXTURE_TIME = "2031-01-01T00:00:00.000Z";
 /** C29 命令分支：与公共 `create-calibration-suggestion` 同属提交校准建议动作。 */
 const C29_CALIBRATION_BRANCH = "warning-response.create-calibration-suggestion";
 const C29_CALIBRATION_ACTION = "submit-calibration-suggestion";
-/**
- * C04 读取所需的组装适用规则集动作由 C19 依据分支签发；C08 结果窄读所需的
- * 读工程业务事实动作由 C08 私有分支签发。夹具按精确用途现取，绝不复用上游上下文。
- */
+/** 工件与任务结果分别按各自的读取分支签发。 */
 const C29_ARTIFACT_READ_BRANCH = "knowledge-modeling.assessment-basis";
 const C29_START_TASK_BRANCH = "agent-task.start-task";
 export const C29_SUGGESTION_EVENT_TYPE = "warning.calibration-suggestion-created.v1";
@@ -659,7 +656,7 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
           await publishArtifact({
             commandId: artifactId,
             authorization: basisAuthorization,
-            requiredAction: "assemble-applicable-rule-set",
+            requiredAction: requiredActionsForBranchV1(C29_ARTIFACT_READ_BRANCH)[0],
             artifactId,
             artifactKind: "content",
             purposeCode: ASSESSMENT_CONFIGURATION_ARTIFACT_PURPOSE_CODE_V1,
@@ -946,7 +943,7 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
           C29_CALIBRATION_ACTION,
           "submit-rule-and-knowledge-revision",
           "publish-deactivate-and-rollback",
-          "assemble-applicable-rule-set",
+          ...requiredActionsForBranchV1(C29_ARTIFACT_READ_BRANCH),
           "read-audit-and-trace",
         ],
       });
@@ -1423,7 +1420,7 @@ export const startCalibrationFixture = async (): Promise<CalibrationPostgresFixt
             actorId: managerId,
             requestedAt: C29_FIXTURE_TIME,
             purposeCode,
-            requiredAction: "assemble-applicable-rule-set",
+            requiredAction: requiredActionsForBranchV1(C29_ARTIFACT_READ_BRANCH)[0],
             authorization: await authorizeFor(
               C29_ARTIFACT_READ_BRANCH,
               `c29-read-${value.reference.entityId}`,

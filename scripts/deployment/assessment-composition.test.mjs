@@ -1167,7 +1167,7 @@ describe("C25 预测与校准策略按冻结依据精确解析", () => {
     expect(reads).toHaveLength(3);
     for (const request of reads) {
       expect(request.requestId).toBe(request.idempotencyKey);
-      expect(request.authorization.grantedActions).toContain("assemble-applicable-rule-set");
+      expect(request.authorization.grantedActions).toContain("start-assessment");
     }
     expect(reads[0].requestId).not.toBe(reads[1].requestId);
     expect(reads[0].requestId).toBe(reads[2].requestId);
@@ -2156,11 +2156,10 @@ describe("C28 措施发布读取经 C19 正式成员确认", () => {
     expect(reads.every((request) => request.projectId === "project-a")).toBe(true);
   });
 
-  it("下游签发缺工程读取能力时整批拒绝", async () => {
+  it("下游签发缺发起评估动作时整批拒绝", async () => {
     const provider = providerFor({
       authorize: async (request) => ({
         ...downstreamAuthorization(request),
-        // 下游未持有 assemble-applicable-rule-set，整批拒绝。
         grantedActions: ["read-project-business-facts"],
       }),
       read: async () => ({ body: { definitionType: "measure-library" } }),

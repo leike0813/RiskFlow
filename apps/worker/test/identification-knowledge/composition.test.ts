@@ -575,7 +575,7 @@ describe("C17 worker identification knowledge composition root", () => {
     });
     const authorization = {
       ...commandAuthorization("c17-governed-releases"),
-      grantedActions: ["assemble-applicable-rule-set"],
+      grantedActions: [...requiredActionsForBranchV1("knowledge-modeling.assessment-basis")],
     };
 
     const result = await harness.composition.governedReleases.resolveGovernedReleases({
@@ -609,7 +609,7 @@ describe("C17 worker identification knowledge composition root", () => {
     });
     const authorization = {
       ...commandAuthorization("c17-governed-releases-denied"),
-      grantedActions: ["assemble-applicable-rule-set"],
+      grantedActions: [...requiredActionsForBranchV1("knowledge-modeling.assessment-basis")],
     };
 
     const result = await harness.composition.governedReleases.resolveGovernedReleases({

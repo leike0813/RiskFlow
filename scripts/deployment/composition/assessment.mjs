@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   IdentificationInputSnapshotRefV1Schema,
+  KNOWLEDGE_MODELING_ASSESSMENT_BASIS_REQUIRED_ACTIONS,
   WorkflowRunRefV1Schema,
   ProjectRuleExecutionBasisV1Schema,
 } from "../../../packages/contracts/dist/ports/index.js";
@@ -752,7 +753,9 @@ export const createDeploymentAssessmentGraphPoliciesV1 = ({
     if (
       authorization?.projectId !== input.projectId ||
       authorization.actorId !== input.authorization.actorId ||
-      !authorization.grantedActions?.includes("assemble-applicable-rule-set")
+      !authorization.grantedActions?.includes(
+        KNOWLEDGE_MODELING_ASSESSMENT_BASIS_REQUIRED_ACTIONS[0],
+      )
     ) {
       return undefined;
     }
@@ -883,7 +886,7 @@ export const createDeploymentMeasureReleaseReaderV1 = ({ basis, authorizeDownstr
         if (
           context?.projectId !== projectId ||
           context.actorId !== authorization.actorId ||
-          !context.grantedActions?.includes("assemble-applicable-rule-set")
+          !context.grantedActions?.includes(KNOWLEDGE_MODELING_ASSESSMENT_BASIS_REQUIRED_ACTIONS[0])
         ) {
           return [];
         }

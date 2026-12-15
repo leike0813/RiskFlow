@@ -54,6 +54,7 @@ export const governanceAuthorizationFor = (projectId: string, actorId = "manager
     "submit-rule-and-knowledge-revision",
     "publish-deactivate-and-rollback",
     ...requiredActionsForBranchV1("knowledge-modeling.identification-basis"),
+    ...requiredActionsForBranchV1("knowledge-modeling.assessment-basis"),
     "assemble-applicable-rule-set",
   ]);
 

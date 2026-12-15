@@ -17,6 +17,7 @@ import {
 import { ProjectRuleCompilationInputSnapshotSchema } from "../../../packages/contracts/dist/workflows/index.js";
 import {
   StartAgentTaskCommandV1Schema,
+  KNOWLEDGE_MODELING_ASSESSMENT_BASIS_REQUIRED_ACTIONS,
   ModuleErrorV1Schema,
   StartWorkflowRunCommandV1Schema,
   ContentArtifactRefV1Schema,
@@ -1490,7 +1491,7 @@ export const createDeploymentProjectRulesV1 = ({
       requestId: `${command.commandId}:selection-config`,
       authorization: configAuthorization,
       releaseRef: indicator.releaseRef.reference,
-      requiredAction: "assemble-applicable-rule-set",
+      requiredAction: KNOWLEDGE_MODELING_ASSESSMENT_BASIS_REQUIRED_ACTIONS[0],
     });
     const indicatorDocument = IndicatorSystemDocumentV1Schema.parse(registered?.body);
     const applicabilitySnapshots = [];
@@ -2516,7 +2517,7 @@ export const createDeploymentProjectRulesV1 = ({
         requestId,
         authorization,
         releaseRef: member.releaseRef.reference,
-        requiredAction: "assemble-applicable-rule-set",
+        requiredAction: KNOWLEDGE_MODELING_ASSESSMENT_BASIS_REQUIRED_ACTIONS[0],
       });
       const document = IndicatorSystemDocumentV1Schema.parse(registered?.body);
       const result = {

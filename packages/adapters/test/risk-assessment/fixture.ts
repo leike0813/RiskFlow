@@ -2104,6 +2104,6 @@ const unauthorizedBasisError = (causalRunId: string): ModuleErrorV1 =>
     stageCode: "fixture.basis",
     occurredAt: T0,
     causalRunId,
-    requiredActions: ["assemble-applicable-rule-set"],
+    requiredActions: ["start-assessment"],
     authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
   });

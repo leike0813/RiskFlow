@@ -73,6 +73,7 @@ describe("access domain", () => {
     expect(isActionAllowed(["operator"], "read-project-business-facts")).toBe(true);
     expect(isActionAllowed(["operator"], "accept-identification-results")).toBe(false);
     expect(isBranchAllowed(["operator"], "knowledge-modeling.identification-basis")).toBe(true);
+    expect(isBranchAllowed(["operator"], "knowledge-modeling.assessment-basis")).toBe(true);
     expect(isBranchAllowed(["operator"], "knowledge-modeling.assemble-applicable-rule-set")).toBe(
       false,
     );

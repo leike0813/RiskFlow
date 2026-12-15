@@ -1750,7 +1750,7 @@ describe.sequential("PostgreSQL identification-knowledge adapter", () => {
         code: "AUTHORIZATION_DENIED",
         category: "authorization",
         retryable: false,
-        requiredActions: ["assemble-applicable-rule-set"],
+        requiredActions: ["start-assessment"],
         authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
       },
     });

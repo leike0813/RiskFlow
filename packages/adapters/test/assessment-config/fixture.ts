@@ -61,7 +61,10 @@ export const contextFor = (
 });
 
 export const readAuthorizationFor = (projectId: string, actorId = "reader-1") =>
-  contextFor(projectId, actorId, ["assemble-applicable-rule-set", "read-project-business-facts"]);
+  contextFor(projectId, actorId, [
+    ...requiredActionsForBranchV1("knowledge-modeling.assessment-basis"),
+    "read-project-business-facts",
+  ]);
 
 export interface PutAssessmentConfigurationDocumentOptionsV1 {
   readonly projectId?: string;

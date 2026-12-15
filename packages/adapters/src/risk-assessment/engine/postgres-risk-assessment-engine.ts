@@ -573,7 +573,6 @@ const INPUT_SNAPSHOT_REFERENCE_FIELDS_V1 = Object.keys(
   AssessmentScoringReferencesSchema.shape,
 ) as (keyof AssessmentScoringReferences)[];
 
-/** 经 basis 接缝签发的上下文只带 `assemble-applicable-rule-set`；C04 读取必须与之一致。 */
 const BASIS_READ_ACTIONS = requiredActionsForBranchV1(
   RISK_ASSESSMENT_DOWNSTREAM_BRANCH_V1.basisMembers,
 );

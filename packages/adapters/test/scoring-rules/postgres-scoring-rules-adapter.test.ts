@@ -1652,7 +1652,7 @@ describe.sequential("C19 PostgreSQL 结构化评分规则与适用规则集", ()
         contextRefs: [],
         code: "AUTHORIZATION_DENIED",
         retryable: false,
-        requiredActions: ["assemble-applicable-rule-set"],
+        requiredActions: ["start-assessment"],
         authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
       }),
     );

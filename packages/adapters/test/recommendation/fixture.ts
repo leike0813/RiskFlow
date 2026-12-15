@@ -587,7 +587,7 @@ export const startRecommendationFixture = async (
               code: "AUTHORIZATION_DENIED",
               category: "authorization",
               retryable: false,
-              requiredActions: ["assemble-applicable-rule-set"],
+              requiredActions: ["start-assessment"],
               authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
               stageCode: "c27.basis-read",
               occurredAt: C27_FIXTURE_TIME,

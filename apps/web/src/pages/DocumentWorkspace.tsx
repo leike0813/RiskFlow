@@ -462,6 +462,7 @@ function Workspace() {
     base.state.value.access.actions.includes("register-source-and-monitoring");
   const canMaintain =
     base.state.kind === "ready" && base.state.value.access.actions.includes("manage-project");
+  const canEditMetadata = editingFormal ? canMaintain : writable;
   const { systemAdministrator } = useViewMode();
   const shareEligible =
     systemAdministrator &&
@@ -1090,15 +1091,17 @@ function Workspace() {
     label: string,
     create: () => CommandConfirmationPlanV1<PreparedImportV1>,
     enabled = true,
+    permission:
+      "register-source-and-monitoring" | "manage-project" = "register-source-and-monitoring",
   ): ReactNode => (
     <ConfirmButton
       label={label}
       availability={
-        enabled && writable
+        enabled && (permission === "manage-project" ? canMaintain : writable)
           ? { kind: "allowed" }
           : { kind: "unavailable", reason: "context-incomplete" }
       }
-      requiredPermission={{ kind: "business", actions: ["register-source-and-monitoring"] }}
+      requiredPermission={{ kind: "business", actions: [permission] }}
       scope={confirmationScope}
       intentRevision={JSON.stringify([
         metadata,
@@ -1735,7 +1738,7 @@ function Workspace() {
             <>
               {item && !material && <Tag>资料归属待核对</Tag>}
               <Button onClick={returnToLibrary}>返回目录</Button>
-              <Button disabled={!item || !writable} onClick={() => openEditor(true)}>
+              <Button disabled={!item} onClick={() => openEditor(true)}>
                 资料信息
               </Button>
               <Button disabled={!item} onClick={() => setShowHistory(true)}>
@@ -1750,32 +1753,36 @@ function Workspace() {
               >
                 解析历史
               </Button>
-              <Button
-                disabled={!material || !canMaintain}
-                onClick={() => {
-                  setPlacementScopes(material?.placement?.spatialScopeRefs ?? []);
-                  setPlacementStatus(
-                    material?.placement?.status === "removed" ? "removed" : "active",
-                  );
-                  setMaintenanceReason("");
-                  setMaintenance("placement");
-                }}
-              >
-                适用范围
-              </Button>
-              <Button
-                disabled={!material || !canMaintain}
-                onClick={() => {
-                  setParseCursor(undefined);
-                  setCorrectionFrom(undefined);
-                  setCorrectionTo(undefined);
-                  setUsageCursor(undefined);
-                  setMaintenanceReason("");
-                  setMaintenance("correction");
-                }}
-              >
-                登记解析纠错
-              </Button>
+              {canMaintain && (
+                <>
+                  <Button
+                    disabled={!material}
+                    onClick={() => {
+                      setPlacementScopes(material?.placement?.spatialScopeRefs ?? []);
+                      setPlacementStatus(
+                        material?.placement?.status === "removed" ? "removed" : "active",
+                      );
+                      setMaintenanceReason("");
+                      setMaintenance("placement");
+                    }}
+                  >
+                    适用范围
+                  </Button>
+                  <Button
+                    disabled={!material}
+                    onClick={() => {
+                      setParseCursor(undefined);
+                      setCorrectionFrom(undefined);
+                      setCorrectionTo(undefined);
+                      setUsageCursor(undefined);
+                      setMaintenanceReason("");
+                      setMaintenance("correction");
+                    }}
+                  >
+                    登记解析纠错
+                  </Button>
+                </>
+              )}
               <Button onClick={() => openProcessing()}>处理与清洗</Button>
             </>
           }
@@ -2154,7 +2161,7 @@ function Workspace() {
                     ? (item?.name ?? item?.fileName ?? "")
                     : (selectedDrafts[0]?.fileName ?? ""))
                 }
-                disabled={!writable}
+                disabled={!canEditMetadata}
                 onChange={(event) => setField("name", event.target.value)}
               />
               <small className="dw-field-note">未填写时沿用原文件名。</small>
@@ -2166,7 +2173,7 @@ function Workspace() {
               aria-label="资料类型"
               virtual={false}
               value={(metadata.documentType as SourceDocumentTypeV1 | undefined) ?? null}
-              disabled={!writable}
+              disabled={!canEditMetadata}
               options={documentTypeOptions(metadata.documentType)}
               onChange={(value) => setField("documentType", value)}
             />
@@ -2177,7 +2184,7 @@ function Workspace() {
             <Input
               value={metadata.sourceOrganization ?? ""}
               placeholder="填写资料来源或编制单位"
-              disabled={!writable}
+              disabled={!canEditMetadata}
               onChange={(event) => setField("sourceOrganization", event.target.value)}
             />
             <small className="dw-field-note">填写提供或编制这份资料的单位。</small>
@@ -2187,7 +2194,7 @@ function Workspace() {
             <input
               type="datetime-local"
               value={localTime(metadata.formedAt)}
-              disabled={!writable}
+              disabled={!canEditMetadata}
               onChange={(event) =>
                 setField(
                   "formedAt",
@@ -2201,7 +2208,7 @@ function Workspace() {
             <Input
               value={metadata.externalVersion ?? ""}
               placeholder="填写原文件自带的版次"
-              disabled={!writable}
+              disabled={!canEditMetadata}
               onChange={(event) => setField("externalVersion", event.target.value)}
             />
             <small className="dw-field-note">
@@ -2241,6 +2248,7 @@ function Workspace() {
         </form>
         <Space wrap>
           {editingFormal ? (
+            canMaintain &&
             action(
               "保存修订",
               () => {
@@ -2264,7 +2272,8 @@ function Workspace() {
                   item.name,
                 );
               },
-              writable && Boolean(item) && dirty && confirmationScopes.state.kind === "ready",
+              Boolean(item) && dirty && confirmationScopes.state.kind === "ready",
+              "manage-project",
             )
           ) : (
             <>

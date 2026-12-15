@@ -98,8 +98,16 @@ for (const [role, manager] of [
       .click();
     await expect(main.getByRole("button", { name: "历史版本" })).toBeEnabled();
     for (const name of ["适用范围", "登记解析纠错"]) {
-      await expect(main.getByRole("button", { name })).toBeEnabled({ enabled: manager });
+      const button = main.getByRole("button", { name });
+      if (manager) await expect(button).toBeEnabled();
+      else await expect(button).toHaveCount(0);
     }
+    await main.getByRole("button", { name: "资料信息", exact: true }).click();
+    await expect(page.getByLabel("资料名称", { exact: true })).toBeEnabled({ enabled: manager });
+    await expect(page.getByRole("button", { name: "保存修订", exact: true })).toHaveCount(
+      manager ? 1 : 0,
+    );
+    await page.keyboard.press("Escape");
     await expect(page.locator(".view-mode-switch")).toHaveCount(manager ? 1 : 0);
     if (manager) {
       await main.getByRole("button", { name: "适用范围" }).click();

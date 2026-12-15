@@ -3706,7 +3706,7 @@ describe("C33 read surface routes", () => {
 });
 
 describe("C34 assessment and warning-response read surface", () => {
-  it("按评估单元定位当前访问修订，保留业务版本和显式授权范围", async () => {
+  it("评估与总览报告按单元定位当前访问修订，保留业务版本和显式授权范围", async () => {
     const access = accessStub();
     const requested: unknown[] = [];
     const business = { kind: "spatial-scope", reference: { entityId: "child", versionId: "2" } };
@@ -3724,6 +3724,26 @@ describe("C34 assessment and warning-response read surface", () => {
         },
       },
       ports: {
+        projection: {
+          query: async (request) => {
+            expect(request.unit?.businessSpatialScopeRef).toEqual(business);
+            return {
+              kind: "succeeded",
+              result: {
+                queryResultRef: {
+                  kind: "query-result",
+                  reference: { entityId: "overview", versionId: "1" },
+                },
+              },
+            };
+          },
+          export: async () => {
+            throw new Error("unused");
+          },
+          subscribe: async () => {
+            throw new Error("unused");
+          },
+        },
         riskAssessmentRead: {
           read: async (query) => {
             expect(query.unit?.businessSpatialScopeRef).toEqual(business);
@@ -3737,17 +3757,27 @@ describe("C34 assessment and warning-response read surface", () => {
       publicOrigin: ORIGIN,
       now: () => new Date(NOW),
     });
-    const read = (requestedSpatialScopeRefs: unknown[], target = business) =>
+    const read = (requestedSpatialScopeRefs: unknown[], target = business, overview = false) =>
       app.inject({
         method: "POST",
-        url: "/api/v1/projects/project/queries/risk-assessment.read",
+        url: `/api/v1/projects/project/queries/${overview ? "projection.query" : "risk-assessment.read"}`,
         headers: { ...jsonHeaders, cookie: `${HTTP_COOKIE_NAME_V1}=opaque-token` },
         payload: {
-          ...c34QueryBody({
-            operation: "pending-catalog",
-            riskInputKind: "external-risk-event",
-            spatialScopeRef: target,
-          }),
+          ...c34QueryBody(
+            overview
+              ? {
+                  queryType: "risk-overview",
+                  projectRevisionRef: {
+                    kind: "project-revision",
+                    reference: { entityId: "project", versionId: "1" },
+                  },
+                }
+              : {
+                  operation: "pending-catalog",
+                  riskInputKind: "external-risk-event",
+                  spatialScopeRef: target,
+                },
+          ),
           requestedSpatialScopeRefs,
           unit: {
             businessSpatialScopeRef: target,
@@ -3765,7 +3795,9 @@ describe("C34 assessment and warning-response read surface", () => {
         (await read([], { ...business, reference: { entityId: "missing", versionId: "1" } }))
           .statusCode,
       ).toBe(404);
-      expect(requested).toEqual([[current], [scope]]);
+      expect((await read([], business, true)).statusCode).toBe(200);
+      expect((await read([scope], business, true)).statusCode).toBe(200);
+      expect(requested).toEqual([[current], [scope], [current], [scope]]);
     } finally {
       await app.close();
     }

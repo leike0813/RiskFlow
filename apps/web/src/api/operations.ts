@@ -2890,6 +2890,7 @@ export const readRiskOverviewRunPage = async (
   projectId: string,
   projectRevisionRef: KindRef,
   input: {
+    readonly unit?: EvaluationUnitRefV1 | undefined;
     readonly queryResultRef?: QueryResultRefView;
     readonly cursor?: string;
     readonly limit?: number;
@@ -2904,6 +2905,7 @@ export const readRiskOverviewRunPage = async (
         await submitQuery({
           projectId,
           branch: "projection.query",
+          ...(input.unit ? { unit: input.unit } : {}),
           payload: { queryType: "risk-overview", projectRevisionRef },
           ...(signal === undefined ? {} : { signal }),
         }),

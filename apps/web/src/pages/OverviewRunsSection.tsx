@@ -13,7 +13,8 @@ import { Card } from "../components/Card";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { PageStateView } from "../components/PageStateView";
 import { TechnicalDetails } from "../components/TechnicalDetails";
-import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
+import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
+import { useCurrentUnit, useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import {
   listIdentificationRuns,
   readRiskOverviewRunPage,
@@ -56,7 +57,7 @@ function IdentificationRunsSection() {
             >
               识别运行
             </Link>
-            <div className="rr-dim">{item.startedAt.slice(0, 16).replace("T", " ")}</div>
+            <div className="rr-dim">{formatLocalDateTimeV1(item.startedAt)}</div>
           </div>
         );
       },
@@ -199,8 +200,11 @@ function ChainRunsSection({
   onRetryContext: () => void;
 }) {
   const projectPath = useProjectPath();
+  const unit = useCurrentUnit();
   const revisionKey =
-    revision === null ? null : `${revision.reference.entityId}@${revision.reference.versionId}`;
+    revision === null
+      ? null
+      : JSON.stringify([revision.reference, unit?.businessSpatialScopeRef.reference]);
   // 投影查询身份与游标绑定精确修订：工程/修订一变即作废，不拿旧投影读新修订。
   const [paged, setPaged] = useState<{
     readonly key: string;
@@ -223,6 +227,7 @@ function ChainRunsSection({
           projectId,
           revision,
           {
+            unit,
             ...(bound?.queryRef === undefined ? {} : { queryResultRef: bound.queryRef }),
             ...(bound?.cursor === undefined ? {} : { cursor: bound.cursor }),
           },
@@ -290,7 +295,9 @@ function ChainRunsSection({
             >
               评估与处置链运行
             </Link>
-            <div className="rr-dim">时间未登记</div>
+            <div className="rr-dim">
+              {tableRow<RunSummaryItemView>(row).parentRunRef ? "子运行" : "主运行"}
+            </div>
           </div>
         );
       },
@@ -312,11 +319,11 @@ function ChainRunsSection({
       onRetry={retry}
     >
       {(result) => (
-        <Card title="评估与处置链运行">
+        <Card title={unit ? "评估与处置链运行（当前区段全部工序）" : "评估与处置链运行"}>
           {result.kind === "no-revision" ? (
             <div className="rr-dim">工程修订尚未就绪，链运行摘要暂不可用</div>
           ) : result.page.items.length === 0 ? (
-            <div className="rr-dim">当前工程修订暂无链运行记录</div>
+            <div className="rr-dim">当前范围暂无链运行记录</div>
           ) : (
             <>
               <DataTable columns={columns} rows={result.page.items.map((item) => ({ ...item }))} />
@@ -353,26 +360,27 @@ function ChainRunsSection({
               });
             }}
           />
-          {result.kind === "page" && (
-            <div className="ar-note">
-              <Link
-                className="ar-note"
-                to={projectPath(
-                  `/report/export?sourceKind=${encodeURIComponent(result.page.queryResultRef.kind)}&sourceId=${encodeURIComponent(result.page.queryResultRef.reference.entityId)}&sourceVersion=${encodeURIComponent(result.page.queryResultRef.reference.versionId)}`,
-                )}
-              >
-                导出报告
-              </Link>
-              <TechnicalDetails
-                items={[
-                  {
-                    label: "查询结果",
-                    value: `${result.page.queryResultRef.reference.entityId} · ${result.page.queryResultRef.reference.versionId}`,
-                  },
-                ]}
-              />
-            </div>
-          )}
+          {result.kind === "page" &&
+            (result.page.items.length > 0 || bound?.cursor !== undefined) && (
+              <div className="ar-note">
+                <Link
+                  className="ar-note"
+                  to={projectPath(
+                    `/report/export?sourceKind=${encodeURIComponent(result.page.queryResultRef.kind)}&sourceId=${encodeURIComponent(result.page.queryResultRef.reference.entityId)}&sourceVersion=${encodeURIComponent(result.page.queryResultRef.reference.versionId)}`,
+                  )}
+                >
+                  导出报告
+                </Link>
+                <TechnicalDetails
+                  items={[
+                    {
+                      label: "查询结果",
+                      value: `${result.page.queryResultRef.reference.entityId} · ${result.page.queryResultRef.reference.versionId}`,
+                    },
+                  ]}
+                />
+              </div>
+            )}
         </Card>
       )}
     </PageStateView>

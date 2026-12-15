@@ -495,7 +495,7 @@ const runBusiness = async (input: {
             draft?.sources ?? body.requestedSourceVersionRefs,
           )
         : body.requestedSpatialScopeRefs;
-    // 评估入口需要目标的访问修订。业务单元只定位实体，成员覆盖仍由 authorize 判定。
+    // 评估和报告来源按同一区段授权。业务单元只定位实体，成员覆盖仍由 authorize 判定。
     const branch = input.entry.branch;
     if (
       body.unit &&
@@ -505,6 +505,12 @@ const runBusiness = async (input: {
         branch === "risk-assessment.initial" ||
         branch === "risk-assessment.reassessment" ||
         branch === "risk-assessment.historical-backfill" ||
+        (branch === "projection.query" &&
+          typeof body.payload === "object" &&
+          body.payload !== null &&
+          "queryType" in body.payload &&
+          body.payload.queryType === "risk-overview" &&
+          !("spatialScopeRef" in body.payload)) ||
         (branch === "risk-assessment.read" &&
           typeof body.payload === "object" &&
           body.payload !== null &&

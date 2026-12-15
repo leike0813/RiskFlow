@@ -1,3 +1,4 @@
+import { formatLocalDateTimeV1 as timeLabel } from "../components/HistoryBatchList";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
@@ -26,7 +27,11 @@ import { availabilityFromBusiness } from "../shared/actions";
 import { asContractReference } from "../api/operations";
 import "./ReportExportPage.css";
 
-const timeLabel = (value: string): string => value.replace("T", " ").replace(/\.\d+(Z)?$/u, "");
+const reportSectionNames: Readonly<Record<string, string>> = {
+  "run-summary": "运行摘要",
+  "report-fact": "业务记录",
+  "report-absence": "未完成事项",
+};
 
 const refValue = (ref: KindRef): string =>
   `${ref.kind} ${ref.reference.entityId} · ${ref.reference.versionId}`;
@@ -85,7 +90,7 @@ export default function ReportExportPage() {
 }
 
 function ReportExportContent() {
-  const { selector } = useEngineering();
+  const { selector, state: engineering } = useEngineering();
   const [searchParams, setSearchParams] = useSearchParams();
   const projectPath = useProjectPath();
   const parsedSource = readReferenceTriple(
@@ -374,7 +379,11 @@ function ReportExportContent() {
                                 <span>第 {index + 1} 项</span>
                               </label>
                             </td>
-                            <td>{item.sections.join("、") || "按策略配置"}</td>
+                            <td>
+                              {item.sections
+                                .map((section) => reportSectionNames[section] ?? "其他内容")
+                                .join("、") || "按策略配置"}
+                            </td>
                             <td>
                               {item.maxPages} 页 / {item.maxItems} 条 / {item.maxBytes} 字节
                             </td>
@@ -582,6 +591,23 @@ function ReportExportContent() {
                           <dd>已登记的任务结果</dd>
                         </div>
                         <div className="rv-field">
+                          <dt>来源范围</dt>
+                          <dd>
+                            {previewState.scope.spatialScopeRefs
+                              .map(
+                                (ref) =>
+                                  (engineering.kind === "ready"
+                                    ? engineering.value.spatialScopes.find(
+                                        (scope) =>
+                                          scope.spatialScopeRef.reference.entityId ===
+                                          ref.reference.entityId,
+                                      )?.name
+                                    : undefined) ?? "已登记的授权范围",
+                              )
+                              .join("、")}
+                          </dd>
+                        </div>
+                        <div className="rv-field">
                           <dt>登记时点</dt>
                           <dd>{timeLabel(previewState.scope.asOfRecordedAt)}</dd>
                         </div>
@@ -681,9 +707,7 @@ function ReportExportContent() {
                       </details>
                     )}
                     {previewState.kind === "error" && (
-                      <p className="rv-fail">
-                        报告范围暂时无法预览，请稍后重试（{previewState.code}）。
-                      </p>
+                      <p className="rv-fail">报告范围暂时无法预览，请稍后重试。</p>
                     )}
                     <p className="au-note">预览只核对报告范围与条目数，不替代正式报告。</p>
                   </>

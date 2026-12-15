@@ -1,3 +1,4 @@
+import { formatLocalDateTimeV1 as displayTime } from "../components/HistoryBatchList";
 import { pages } from "../app/pageAddressTable.js";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -73,7 +74,7 @@ function SourceCard<T>({
       {summary.kind === "ready" ? (
         <>
           {children(summary.data, summary.asOf)}
-          <p className="ov-asof mono">统计时点 {summary.asOf.slice(0, 19).replace("T", " ")}</p>
+          <p className="ov-asof mono">统计时点 {displayTime(summary.asOf)}</p>
         </>
       ) : (
         <div className="ov-source-failed" data-source-state="failed" role="alert">
@@ -197,8 +198,6 @@ const TIMELINE_SOURCE_LABEL: Record<(typeof TIMELINE_SOURCES)[number], string> =
   warnings: "预警记录",
 };
 
-const displayTime = (value: string): string => value.slice(0, 19).replace("T", " ");
-
 /** 变更计数条：单位由调用方写明，页面不把不同口径的计数相加。 */
 function MetricLine({
   label,
@@ -283,9 +282,7 @@ export function CurrentScopeSection({
             <span>{DASHBOARD_SOURCE_LABELS_V1[key]}</span>
             <span data-source-scope-state={source.kind}>
               {source.kind === "ready"
-                ? `${dashboardScopeText(source.scope)} · ${source.asOf
-                    .slice(0, 19)
-                    .replace("T", " ")}`
+                ? `${dashboardScopeText(source.scope)} · ${displayTime(source.asOf)}`
                 : sourceFailureText(source.error)}
             </span>
           </li>

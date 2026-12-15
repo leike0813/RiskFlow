@@ -1010,7 +1010,7 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
         (await state.countEvents("warning.warning-acknowledged.v1", "c26-ack-concurrent-b")),
     ).toBe(1);
     expect((await state.lastEvent("warning.warning-acknowledged.v1"))?.producerCommandId).toBe(
-      "c26-ack-concurrent-a",
+      left.kind === "succeeded" ? "c26-ack-concurrent-a" : "c26-ack-concurrent-b",
     );
   }, 300_000);
 
@@ -1378,7 +1378,7 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
     expect(target.task_id.length).toBeGreaterThan(0);
   }, 240_000);
 
-  it("上级区段权限覆盖子区段任务的目录、定位、详情和预警关系", async () => {
+  it("上级区段权限覆盖子区段任务的目录、定位、详情、预警确认与关闭", async () => {
     const state = fixture!;
     const assessment = await state.assess({ suffix: "task-child-scope" });
     const opened = await state.adapter.open(
@@ -1461,6 +1461,24 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
       expect(await read({ operation: "warning-read", warningRecordRef: warningRef })).toMatchObject(
         { kind: "succeeded", result: { warningRecordRef: warningRef, taskRef } },
       );
+      const command = await state.acknowledgeCommand({
+        commandId: "c26-task-child-scope-ack",
+        warningRecordRef: warningRef,
+        warningResponseTaskRef: taskRef,
+      });
+      if (command.kind !== "acknowledge") throw new Error("expected acknowledgement");
+      const confirmed = await state.adapter.acknowledge(command);
+      expect(confirmed).toMatchObject({ kind: "succeeded" });
+      expect(await state.adapter.acknowledge(command)).toEqual(confirmed);
+      expect(await state.acknowledgementRows({ warningRecordRef: warningRef })).toHaveLength(1);
+      expect(
+        await state.adapter.closeTask(
+          await state.closeTaskCommand({
+            commandId: "c26-task-child-scope-close",
+            warningResponseTaskRef: taskRef,
+          }),
+        ),
+      ).toMatchObject({ kind: "succeeded" });
     } finally {
       await setTaskScope(state.c25.businessSpatialScopeRef);
     }

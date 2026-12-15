@@ -1,3 +1,4 @@
+import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
 import { ObjectScope } from "./responseShared.js";
 import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -123,6 +124,8 @@ export function WarningRecordSection({
   readonly heading?: boolean;
 }) {
   const { selector, context } = useEngineering();
+  const [params] = useSearchParams();
+  const all = params.get("allScopes") === "1";
   const projectPath = useProjectPath();
   const notificationContext = JSON.stringify([selector, context.revision, recordRef]);
   const [notificationPage, setNotificationPage] = useState<{ key: string; cursor: string }>();
@@ -323,7 +326,7 @@ export function WarningRecordSection({
                   <FieldRow label="关联评估">
                     <Link
                       to={projectPath(
-                        `assessment/records/${value.assessmentRecordRef.reference.entityId}?version=${value.assessmentRecordRef.reference.versionId}`,
+                        `assessment/records/${value.assessmentRecordRef.reference.entityId}?version=${value.assessmentRecordRef.reference.versionId}${all ? "&allScopes=1" : ""}`,
                       )}
                     >
                       查看触发本次预警的评估记录
@@ -333,6 +336,7 @@ export function WarningRecordSection({
                     <Link
                       to={projectPath(
                         buildResponseWorkspacePath({
+                          ...(all ? { base: new URLSearchParams("allScopes=1") } : {}),
                           taskId: value.taskRef.reference.entityId,
                           version: value.taskRef.reference.versionId,
                           tab: "warning",
@@ -344,7 +348,7 @@ export function WarningRecordSection({
                   </FieldRow>
                   {body.success ? (
                     <FieldRow label="预警开立">
-                      {body.data.audit.recordedAt.replace("T", " ")}
+                      {formatLocalDateTimeV1(body.data.audit.recordedAt)}
                     </FieldRow>
                   ) : null}
                   <FieldRow label="确认记录">
@@ -353,7 +357,7 @@ export function WarningRecordSection({
                     ) : (
                       <span>
                         <StatusTag tone="success">已确认</StatusTag> 于{" "}
-                        {value.acknowledgement.acknowledgedAt.replace("T", " ")}
+                        {formatLocalDateTimeV1(value.acknowledgement.acknowledgedAt)}
                       </span>
                     )}
                   </FieldRow>
@@ -474,11 +478,11 @@ export function WarningRecordSection({
                           </StatusTag>
                         </div>
                         <div className="wd-notification-times">
-                          <span>登记于 {notification.recordedAt.replace("T", " ")}</span>
+                          <span>登记于 {formatLocalDateTimeV1(notification.recordedAt)}</span>
                           <span>
                             {notification.deliveredAt === undefined
                               ? "尚未登记送达时间"
-                              : `送达于 ${notification.deliveredAt.replace("T", " ")}`}
+                              : `送达于 ${formatLocalDateTimeV1(notification.deliveredAt)}`}
                           </span>
                         </div>
                       </li>

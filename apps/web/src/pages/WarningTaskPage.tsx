@@ -1,3 +1,4 @@
+import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
 import { pages } from "../app/pageAddressTable";
 import { ObjectScope } from "./responseShared.js";
 import { useEffect, useMemo, useState, type ReactElement } from "react";
@@ -311,11 +312,11 @@ export default function WarningTaskPage() {
                             ? "风险名称暂不可读"
                             : "正在读取风险名称"))}
                     </FieldRow>
-                    <FieldRow label="开立时间">{value.occurredAt.replace("T", " ")}</FieldRow>
+                    <FieldRow label="开立时间">{formatLocalDateTimeV1(value.occurredAt)}</FieldRow>
                     {value.closure === undefined ? null : (
                       <>
                         <FieldRow label="关闭时间">
-                          {value.closure.occurredAt.replace("T", " ")}
+                          {formatLocalDateTimeV1(value.closure.occurredAt)}
                         </FieldRow>
                         <FieldRow label="关闭原因">已登记关闭原因</FieldRow>
                       </>
@@ -545,7 +546,11 @@ function LatestRiskLevelField({ riskInput }: { readonly riskInput: KindRef }): R
       data-response-latest-level-id={level.levelId}
       data-response-latest-level-ordinal={level.ordinal}
     >
-      <RiskBadge levelId={level.levelId} ordinal={level.ordinal} />
+      <RiskBadge
+        levelId={level.levelId}
+        ordinal={level.ordinal}
+        displayName={`第 ${level.ordinal} 级`}
+      />
     </span>
   );
 }
@@ -603,7 +608,7 @@ function ResponseDecisionBody({ recordRef }: { readonly recordRef: KindRef }) {
                 {DECISION_LABEL[value.state] ?? "人工决定已登记"}
               </StatusTag>
             </FieldRow>
-            <FieldRow label="决定时间">{value.decidedAt.replace("T", " ")}</FieldRow>
+            <FieldRow label="决定时间">{formatLocalDateTimeV1(value.decidedAt)}</FieldRow>
             <FieldRow label="后续路径">
               {value.state === "adopted"
                 ? value.forecastRunRef === undefined

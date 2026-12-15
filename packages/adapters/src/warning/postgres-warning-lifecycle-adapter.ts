@@ -2014,10 +2014,10 @@ export class PostgresWarningLifecycleAdapter
     const valid = parsed.data;
     const warningRef = valid.payload.warningRecordRef;
     const taskRef = valid.payload.warningResponseTaskRef;
-    let verified: AuthorizationContextV2 | undefined;
+    let verified: ReadonlySet<string> | undefined;
     try {
-      const currentAuthorization = await this.#verifyCommand(valid, "warning-response.acknowledge");
-      verified = currentAuthorization;
+      const scopeIds = await this.#verifyTaskScope(valid);
+      verified = scopeIds;
       const recordedAt = this.#nowIso();
       await this.#executeWithRetry(
         this.#atomicCommand(valid, "warning-response.acknowledge", {
@@ -2033,7 +2033,7 @@ export class PostgresWarningLifecycleAdapter
             warningRef,
             taskRef,
             lock: true,
-            authorization: currentAuthorization,
+            scopeIds,
           });
           if (targetFailure !== undefined) {
             failWarningLifecycle(
@@ -2050,7 +2050,7 @@ export class PostgresWarningLifecycleAdapter
               warning_record_version_id: warningRef.reference.versionId,
               task_id: taskRef.reference.entityId,
               task_version_id: taskRef.reference.versionId,
-              acknowledged_by_actor_id: currentAuthorization.actorId,
+              acknowledged_by_actor_id: valid.actorId,
               command_id: valid.commandId,
               idempotency_key: valid.idempotencyKey,
               authorization_context_ref: jsonValue(valid.authorization.authorizationContextRef),
@@ -2070,7 +2070,7 @@ export class PostgresWarningLifecycleAdapter
               projectId: valid.projectId,
               action: "warning-response.acknowledge",
               targetRef: warningRef,
-              actorRef: currentAuthorization.actorId,
+              actorRef: valid.actorId,
               authorizationContextRef: valid.authorization.authorizationContextRef,
               occurredAt: valid.issuedAt,
               recordedAt,
@@ -2143,7 +2143,7 @@ export class PostgresWarningLifecycleAdapter
         warningRef,
         taskRef,
         lock: false,
-        authorization: verified,
+        scopeIds: verified,
       });
       if (classified !== undefined) {
         return { kind: "failed", error: toWarningModuleError(classified, valid.commandId) };
@@ -2174,20 +2174,10 @@ export class PostgresWarningLifecycleAdapter
     }
     const valid = parsed.data;
     const taskRef = valid.payload.warningResponseTaskRef;
-    let verified: AuthorizationContextV2 | undefined;
+    let verified: ReadonlySet<string> | undefined;
     try {
-      const currentAuthorization = await this.#verifyCommand(valid, "warning-response.close-task");
-      verified = currentAuthorization;
-      // 入口先复验目标登记与当前空间／来源权限：C03 命中完成回执会直接重放，
-      // 不再进入事务回调，因此重放前也必须成立；这里不要求目标仍为 open／current。
-      const registration = await this.#verifyClosureTargetRegistration({
-        projectId: valid.projectId,
-        taskRef,
-        authorization: currentAuthorization,
-      });
-      if (registration !== undefined) {
-        failWarningLifecycle(registration.reasonCode, registration.targetRef, registration.code);
-      }
+      const scopeIds = await this.#verifyTaskScope(valid);
+      verified = scopeIds;
       const recordedAt = this.#nowIso();
       const receipt = await this.#executeWithRetry(
         this.#atomicCommand(valid, "warning-response.close-task", {
@@ -2202,7 +2192,7 @@ export class PostgresWarningLifecycleAdapter
             projectId: valid.projectId,
             taskRef,
             lock: true,
-            authorization: currentAuthorization,
+            scopeIds,
           });
           if (target.ok === false) {
             failWarningLifecycle(
@@ -2230,7 +2220,7 @@ export class PostgresWarningLifecycleAdapter
               closure_reason_code: valid.payload.reasonCode,
               command_id: valid.commandId,
               idempotency_key: valid.idempotencyKey,
-              actor_ref: currentAuthorization.actorId,
+              actor_ref: valid.actorId,
               authorization_context_ref: jsonValue(valid.authorization.authorizationContextRef),
               audit_entry_id: auditEntryId,
               occurred_at: valid.issuedAt,
@@ -2262,7 +2252,7 @@ export class PostgresWarningLifecycleAdapter
               projectId: valid.projectId,
               action: "warning-response.close-task",
               targetRef: taskRef,
-              actorRef: currentAuthorization.actorId,
+              actorRef: valid.actorId,
               authorizationContextRef: valid.authorization.authorizationContextRef,
               occurredAt: valid.issuedAt,
               recordedAt,
@@ -2331,7 +2321,7 @@ export class PostgresWarningLifecycleAdapter
         projectId: valid.projectId,
         taskRef,
         lock: false,
-        authorization: verified,
+        scopeIds: verified,
       });
       if (classified.ok === false) {
         return { kind: "failed", error: toWarningModuleError(classified.failure, valid.commandId) };
@@ -2340,33 +2330,26 @@ export class PostgresWarningLifecycleAdapter
     }
   }
 
-  /**
-   * 关闭入口的目标复验：目标登记真实存在且当前授权仍覆盖其空间／来源。
-   * 重放路径不进入事务回调，因此这一步必须在可重放事务之前独立成立；
-   * 它不检查 open／current，那两个条件只属于首次写入。
-   */
-  async #verifyClosureTargetRegistration(input: {
-    readonly projectId: string;
-    readonly taskRef: WarningResponseTaskRefV1;
-    readonly authorization: AuthorizationContextV2;
-  }): Promise<WarningLifecycleFailureV1 | undefined> {
-    const taskRow = await this.#db
+  // 回执重放不进入事务，须先按本次动作核对登记任务，开放状态和精确配对仍在锁内检查。
+  async #verifyTaskScope(
+    command: WarningAcknowledgementCommandV1 | WarningTaskClosureCommandV1,
+  ): Promise<ReadonlySet<string>> {
+    const branch =
+      command.kind === "acknowledge"
+        ? "warning-response.acknowledge"
+        : "warning-response.close-task";
+    const authorization = await this.#verifyCommand(command, branch);
+    const scopes = await this.#access.workspaceSpatialScopeRefs(authorization, branch);
+    const scopeIds = new Set(scopes.map((scope) => scope.reference.entityId));
+    const task = await this.#db
       .selectFrom("business.warning_response_tasks")
       .select(["spatial_scope_entity_id"])
-      .where("project_id", "=", input.projectId)
-      .where("task_id", "=", input.taskRef.reference.entityId)
+      .where("project_id", "=", command.projectId)
+      .where("task_id", "=", command.payload.warningResponseTaskRef.reference.entityId)
       .executeTakeFirst();
-    if (
-      taskRow === undefined ||
-      !this.#hasAuthorizedSpatialScope(input.authorization, taskRow.spatial_scope_entity_id)
-    ) {
-      return {
-        code: "AUTHORIZATION_DENIED",
-        reasonCode: "warning-lifecycle-authorization-required",
-        targetRef: input.taskRef,
-      };
-    }
-    return undefined;
+    if (task === undefined || !scopeIds.has(task.spatial_scope_entity_id))
+      this.#failAuthorization();
+    return scopeIds;
   }
 
   /**
@@ -2378,7 +2361,7 @@ export class PostgresWarningLifecycleAdapter
     readonly projectId: string;
     readonly taskRef: WarningResponseTaskRefV1;
     readonly lock: boolean;
-    readonly authorization: AuthorizationContextV2;
+    readonly scopeIds: ReadonlySet<string>;
   }): Promise<
     | {
         readonly ok: true;
@@ -2403,7 +2386,7 @@ export class PostgresWarningLifecycleAdapter
         targetRef: taskRef,
       });
     }
-    if (!this.#hasAuthorizedSpatialScope(input.authorization, taskRow.spatial_scope_entity_id)) {
+    if (!input.scopeIds.has(taskRow.spatial_scope_entity_id)) {
       return reject({
         code: "AUTHORIZATION_DENIED",
         reasonCode: "warning-lifecycle-authorization-required",
@@ -2456,7 +2439,7 @@ export class PostgresWarningLifecycleAdapter
     readonly warningRef: WarningRecordRefV1;
     readonly taskRef: WarningResponseTaskRefV1;
     readonly lock: boolean;
-    readonly authorization: AuthorizationContextV2;
+    readonly scopeIds: ReadonlySet<string>;
   }): Promise<WarningLifecycleFailureV1 | undefined> {
     const { executor, projectId, warningRef, taskRef } = input;
     const warningRow = await executor
@@ -2473,7 +2456,7 @@ export class PostgresWarningLifecycleAdapter
         targetRef: warningRef,
       };
     }
-    if (!this.#hasAuthorizedSpatialScope(input.authorization, warningRow.spatial_scope_entity_id)) {
+    if (!input.scopeIds.has(warningRow.spatial_scope_entity_id)) {
       return {
         code: "AUTHORIZATION_DENIED",
         reasonCode: "warning-lifecycle-authorization-required",

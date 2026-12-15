@@ -1,3 +1,4 @@
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
 import { UnitLabel, useWarningScope } from "./responseShared.js";
 import { useState } from "react";
@@ -216,7 +217,10 @@ export default function ResponseTasksPage() {
                     >
                       <h3 className="ar-card-title">
                         {RESPONSE_RISK_MAINLINE_LABEL} ·{" "}
-                        {first?.riskEventSummary ?? "风险名称未登记"}
+                        {first?.riskEventSummary ??
+                          (group.riskInput.kind === "external-risk-event"
+                            ? "外部风险事件"
+                            : "风险名称未登记")}
                       </h3>
                       <div className="ar-card-body">
                         <div style={{ display: "flex", gap: 8 }}>
@@ -232,11 +236,15 @@ export default function ResponseTasksPage() {
                             {selected ? "收起风险主线" : "查看风险主线"}
                           </button>
                         </div>
+                        <TechnicalDetails
+                          items={[
+                            {
+                              label: "风险输入",
+                              value: `${group.riskInput.reference.entityId} · ${group.riskInput.reference.versionId}`,
+                            },
+                          ]}
+                        />
                         <dl>
-                          <FieldRow label="风险输入">
-                            {group.riskInput.reference.entityId} ·{" "}
-                            {group.riskInput.reference.versionId}
-                          </FieldRow>
                           <FieldRow label="空间范围">
                             {scopeNames.length === 0 ? "区段名称未登记" : scopeNames.join("、")}
                           </FieldRow>

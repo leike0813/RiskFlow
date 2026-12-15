@@ -1,3 +1,4 @@
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import type { EvaluationUnitRefV1 } from "@riskflow/contracts/ports";
 /**
  * 风险主线面板（design D-02、D-03、D-04）。
@@ -11,7 +12,7 @@ import type { EvaluationUnitRefV1 } from "@riskflow/contracts/ports";
  * 标为页内口径，不跨来源相加。
  */
 import { useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { PageStateView } from "../components/PageStateView";
 import { RiskBadge } from "../components/RiskBadge";
@@ -92,6 +93,8 @@ export default function ResponseRiskMainlineSection({
   readonly spaceName?: string;
 }): ReactNode {
   const projectPath = useProjectPath();
+  const [params] = useSearchParams();
+  const base = params.get("allScopes") === "1" ? new URLSearchParams("allScopes=1") : undefined;
   const riskScope = [
     unit,
     riskInput.kind,
@@ -132,6 +135,7 @@ export default function ResponseRiskMainlineSection({
   const taskPath = (ref: KindRef): string =>
     projectPath(
       buildResponseWorkspacePath({
+        ...(base ? { base } : {}),
         taskId: ref.reference.entityId,
         version: ref.reference.versionId,
         tab: TASK_TAB,
@@ -180,7 +184,7 @@ export default function ResponseRiskMainlineSection({
                           {responseMeasureStatusLabel(item.status)}
                         </span>
                         <span className="mono" data-response-mainline-task-warning-count="true">
-                          {item.warningCount}
+                          {item.warningCount} 条预警
                         </span>
                       </li>
                     ))}
@@ -230,6 +234,7 @@ export default function ResponseRiskMainlineSection({
                           className="mono"
                           to={projectPath(
                             buildResponseWorkspacePath({
+                              ...(base ? { base } : {}),
                               taskId: item.taskRef.reference.entityId,
                               version: item.taskRef.reference.versionId,
                               tab: TASK_TAB,
@@ -241,7 +246,9 @@ export default function ResponseRiskMainlineSection({
                             }),
                           )}
                         >
-                          {item.warningLevel}
+                          {item.riskLevelOrdinal === undefined
+                            ? "查看预警"
+                            : `第 ${item.riskLevelOrdinal} 级`}
                         </Link>
                         <span data-response-mainline-warning-trigger="true">
                           {item.triggerType}
@@ -287,17 +294,26 @@ export default function ResponseRiskMainlineSection({
                   data-response-mainline-level-id={level.levelId}
                   data-response-mainline-level-ordinal={level.ordinal}
                 >
-                  <RiskBadge levelId={level.levelId} ordinal={level.ordinal} />
+                  <RiskBadge
+                    levelId={level.levelId}
+                    ordinal={level.ordinal}
+                    displayName={`第 ${level.ordinal} 级`}
+                  />
                 </span>
               );
             }}
           </PageStateView>
         </div>
 
-        <p className="ar-note" data-response-mainline-task-ref="true">
-          当前处置任务 {taskRef.reference.entityId} · {taskRef.reference.versionId}
-          {spaceName === undefined ? "" : ` · ${spaceName}`}
-        </p>
+        {spaceName && <p className="ar-note">{spaceName}</p>}
+        <TechnicalDetails
+          items={[
+            {
+              label: "当前处置任务",
+              value: `${taskRef.reference.entityId} · ${taskRef.reference.versionId}`,
+            },
+          ]}
+        />
       </div>
     </section>
   );

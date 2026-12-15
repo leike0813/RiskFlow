@@ -22,6 +22,7 @@ import { chromium } from "@playwright/test";
 
 import { createPostgresQualityProjectionAdapter } from "../../../../packages/adapters/dist/quality/index.js";
 import { buildApi } from "../../../../apps/api/dist/index.js";
+import { KNOWLEDGE_MODELING_ASSESSMENT_BASIS_REQUIRED_ACTIONS } from "@riskflow/contracts/ports";
 import {
   bootstrapInitialSystemAdministrator,
   createPostgresLocalIdentityAccess,
@@ -57,6 +58,7 @@ import {
 } from "../../../../packages/adapters/dist/engineering-data/context-source/index.js";
 import { createPostgresMonitoringStore } from "../../../../packages/adapters/dist/engineering-data/monitoring/index.js";
 import {
+  createApprovalFinalizationPortV1,
   createPostgresRiskCandidateFinalizationAdapter,
   createPostgresRiskRecordTraceReader,
 } from "../../../../packages/adapters/dist/identification/candidate-finalization/index.js";
@@ -205,6 +207,7 @@ import {
   AcceptanceRouteSetV1Schema,
   RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1,
   RiskCandidateFinalizationResultRowV1Schema,
+  RiskCandidateFinalizationService,
   StandardizedRiskRecordWriteV1Schema,
 } from "../../../../packages/core/dist/identification/candidate-finalization/index.js";
 import {
@@ -2606,6 +2609,7 @@ export const startBusinessBrowserServer = async ({
         issuedAt: options.issuedAt,
         authorizationContextRef: authorization.authorizationContextRef,
         approvalPoint,
+        ...(options.unit ? { unit: options.unit } : {}),
         targetRef: {
           kind: options.targetKind ?? options.reviewType ?? "identification-group",
           reference: {
@@ -2766,6 +2770,7 @@ export const startBusinessBrowserServer = async ({
       );
       const approvalSubmissionRef = await submitApproval(`synthetic-scoring-${suffix}`, {
         reviewType: "assessment-scoring",
+        unit,
         targetKind: "content-artifact",
         targetEntityId: candidateRef.reference.entityId,
         targetVersionId: candidateRef.reference.versionId,
@@ -2774,15 +2779,6 @@ export const startBusinessBrowserServer = async ({
         issuedAt: withEvidence ? "2030-06-01T10:00:00.000Z" : "2030-06-01T10:10:00.000Z",
       });
       return { contextRef, candidateRef, approvalSubmissionRef };
-    };
-
-    const scoringReview = {
-      withEvidence: await createSyntheticScoringReview("with-evidence", {
-        withEvidence: true,
-      }),
-      missingEvidence: await createSyntheticScoringReview("missing-evidence", {
-        withEvidence: false,
-      }),
     };
 
     const waitingRunId = runIdFor("waiting");
@@ -5674,6 +5670,15 @@ export const startBusinessBrowserServer = async ({
       );
     }
 
+    const scoringReview = {
+      withEvidence: await createSyntheticScoringReview("with-evidence", {
+        withEvidence: true,
+      }),
+      missingEvidence: await createSyntheticScoringReview("missing-evidence", {
+        withEvidence: false,
+      }),
+    };
+
     const recommendation = createPostgresRecommendationAdapter({
       approval,
       db: appRuntime.db,
@@ -6018,6 +6023,19 @@ export const startBusinessBrowserServer = async ({
     const unavailable = () => {
       throw new Error("此验收工程尚未发布识别策略集");
     };
+    const candidate = new RiskCandidateFinalizationService({
+      resultStore: finalizationAdapter,
+      recordStore: finalizationAdapter,
+      artifactStore,
+      transactionUnit,
+      approval,
+      authorization: access,
+      reviewDecisionReader: reviewAudit,
+      workPlanReader: graphAdapter.workPlanReader,
+      modelContextReader: { readExact: unavailable },
+      policyProvider: { resolveExact: unavailable },
+      model: { generate: unavailable },
+    });
     const identification = createIdentificationGraphComposition({
       db: appRuntime.db,
       transactionUnit,
@@ -7117,6 +7135,12 @@ export const startBusinessBrowserServer = async ({
             timeoutMs: 120000,
           },
         }),
+        riskIdentification: createApprovalFinalizationPortV1({
+          access,
+          approval,
+          verifyApprovalTarget: (command) => candidate.verifyApprovalTarget(command),
+          finalize: unavailable,
+        }),
         riskAssessmentRead: assessmentEngine,
         riskAssessment: assessmentEngine,
         warningResponseRead: warningLifecycle,
@@ -7424,6 +7448,7 @@ export const startBusinessBrowserServer = async ({
         );
         const indicatorDocument = await assessmentConfiguration.readPublishedConfigurationMember({
           projectId: PROJECT_ID,
+          requiredAction: KNOWLEDGE_MODELING_ASSESSMENT_BASIS_REQUIRED_ACTIONS[0],
           requestId: configurationRequest,
           releaseRef: indicator.releaseRef.reference,
           authorization: configurationAuthorization,

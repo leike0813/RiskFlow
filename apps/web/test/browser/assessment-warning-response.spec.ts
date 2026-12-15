@@ -9,6 +9,7 @@
  * C27→C28→C29→C41→C26 只读端口启动；任何一步失败都计为失败，不 skip。
  */
 import { expect, test } from "@playwright/test";
+import { loginBusinessPage } from "./business-login";
 import { RiskDashboardReadSuccessV1Schema } from "@riskflow/contracts/ports";
 
 import { startBusinessBrowserServer } from "./business-server.mjs";
@@ -222,62 +223,8 @@ test("资料来源由用户声明，修改范围重新读取，切换工程清�
   expect(new URL(page.url()).searchParams.has("assessmentSources")).toBe(false);
 });
 
-/**
- * 启动先自省：会话仍有效时直接落在目标页，只有 401 才出现登录表单。
- * 同一次验收里连续打开多个深页时，后面的深链不再需要（也不应该）重复登录。
- */
-/**
- * 登录闸门的稳定定位。
- *
- * `getByLabel("登录名")` 在账号与权限页会命中「新建账号」表单里的同名字段——运维面登录后
- * 页面上仍有一个登录名输入，闸门判定就永远不成立。按登录表单独有的字段名定位。
- */
-const loginGate = (page) => page.locator('input[name="loginName"]');
-
-const login = async (page, loginName, targetPath) => {
-  const target = `${server.origin}${targetPath}`;
-  await page.goto(target);
-  // 启动先自省：只有 401 才落到登录表单。会话仍有效时表单不会出现，等它落定即可，
-  // 同一个浏览器上下文里连续打开多个深页时不再重复登录。
-  // 登录闸门落得比首屏慢：会话自省 401 之后表单才出现。
-  // 原来只等 5 秒，慢启动时会把「还没落定」误判成「会话仍有效」，随后表单才出现、登录被跳过。
-  // 不能拿页壳当「已登录」的信号——登录闸门本身也渲染页壳。
-  const needsLogin = await loginGate(page)
-    .waitFor({ state: "visible", timeout: 30_000 })
-    .then(
-      () => true,
-      () => false,
-    );
-  if (needsLogin) {
-    // 提交最多两次：整页重载后首次点击偶尔落在控件接管之前，表单留在原地，
-    // 看着像登录失败，其实是提交没发出去。重填重发一次，仍不落下就如实判失败。
-    for (let attempt = 0; attempt < 2 && (await loginGate(page).count()) > 0; attempt += 1) {
-      await loginGate(page).fill(loginName);
-      await page.getByLabel("密码").fill(server.accountPassword);
-      await page.getByRole("button", { name: "登录", exact: true }).click();
-      if (attempt === 0)
-        await Promise.race([
-          loginGate(page).waitFor({ state: "detached", timeout: 10_000 }),
-          page.waitForTimeout(10_000),
-        ]);
-    }
-  }
-  // 等登录闸门落下，再确认落在目标路由上。
-  // 只比路由，不比整串查询串：查询串由页面自己收口，运行页在 resolve 后会换成带 version 的深链。
-  // 根路径是 /overview 的入口别名，应用把地址规范化到 /overview，两者都算落定。
-  // 深链由应用在登录后自己导航过去；那种情况地址此刻还没到位，重放一次导航让判定落在确定地址上。
-  await expect(loginGate(page)).toHaveCount(0, { timeout: 60_000 });
-  const expectedPath = new URL(target).pathname;
-  const settled = (path) => path === expectedPath || (expectedPath === "/" && path === "/overview");
-  const currentPath = () => new URL(page.url()).pathname;
-  if (!settled(currentPath())) {
-    // 深链由应用在登录后自己导航过去；那种情况地址此刻还没到位，重放一次导航让判定落在确定地址上。
-    await page.goto(target);
-  }
-  expect(settled(currentPath())).toBe(true);
-  const fullView = page.getByRole("button", { name: "完整视图", exact: true });
-  await fullView.evaluate((button) => button.click());
-};
+const login = (page, loginName, targetPath, fixture = server) =>
+  loginBusinessPage(page, loginName, targetPath, fixture);
 
 /**
  * 页面必须落在七态之一：呈现真实事实、或诚实的骨架（空/无权限/不可用/失败+重试）。

@@ -4,6 +4,7 @@
  * 服务由 business-server.mjs 以真实 PostgreSQL/迁移/会话/工件接缝启动；任何一步失败都计为失败。
  */
 import { expect, test } from "@playwright/test";
+import { loginBusinessPage } from "./business-login";
 
 import { startBusinessBrowserServer } from "./business-server.mjs";
 import { pages, objectPath } from "../../src/app/pageAddressTable";
@@ -29,62 +30,8 @@ test.afterAll(async () => {
   await server?.close();
 });
 
-/**
- * 启动先自省：会话仍有效时直接落在目标页，只有 401 才出现登录表单。
- * 同一次验收里连续打开多个深页时，后面的深链不再需要（也不应该）重复登录。
- */
-/**
- * 登录闸门的稳定定位。
- *
- * `getByLabel("登录名")` 在账号与权限页会命中「新建账号」表单里的同名字段——运维面登录后
- * 页面上仍有一个登录名输入，闸门判定就永远不成立。按登录表单独有的字段名定位。
- */
-const loginGate = (page) => page.locator('input[name="loginName"]');
-
-const login = async (page, loginName, targetPath, fixture = server) => {
-  const target = `${fixture.origin}${targetPath}`;
-  await page.goto(target);
-  // 启动先自省：只有 401 才落到登录表单。会话仍有效时表单不会出现，等它落定即可，
-  // 同一个浏览器上下文里连续打开多个深页时不再重复登录。
-  // 登录闸门落得比首屏慢：会话自省 401 之后表单才出现。
-  // 原来只等 5 秒，慢启动时会把「还没落定」误判成「会话仍有效」，随后表单才出现、登录被跳过。
-  // 不能拿页壳当「已登录」的信号——登录闸门本身也渲染页壳。
-  const needsLogin = await loginGate(page)
-    .waitFor({ state: "visible", timeout: 30_000 })
-    .then(
-      () => true,
-      () => false,
-    );
-  if (needsLogin) {
-    // 提交最多两次：整页重载后首次点击偶尔落在控件接管之前，表单留在原地，
-    // 看着像登录失败，其实是提交没发出去。重填重发一次，仍不落下就如实判失败。
-    for (let attempt = 0; attempt < 2 && (await loginGate(page).count()) > 0; attempt += 1) {
-      await loginGate(page).fill(loginName);
-      await page.getByLabel("密码").fill(fixture.accountPassword);
-      await page.getByRole("button", { name: "登录", exact: true }).click();
-      if (attempt === 0)
-        await Promise.race([
-          loginGate(page).waitFor({ state: "detached", timeout: 10_000 }),
-          page.waitForTimeout(10_000),
-        ]);
-    }
-  }
-  // 等登录闸门落下，再确认落在目标路由上。
-  // 只比路由，不比整串查询串：查询串由页面自己收口，运行页在 resolve 后会换成带 version 的深链。
-  // 根路径是 /overview 的入口别名，应用把地址规范化到 /overview，两者都算落定。
-  // 深链由应用在登录后自己导航过去；那种情况地址此刻还没到位，重放一次导航让判定落在确定地址上。
-  await expect(loginGate(page)).toHaveCount(0, { timeout: 60_000 });
-  const expectedPath = new URL(target).pathname;
-  const settled = (path) => path === expectedPath || (expectedPath === "/" && path === "/overview");
-  const currentPath = () => new URL(page.url()).pathname;
-  if (!settled(currentPath())) {
-    // 深链由应用在登录后自己导航过去；那种情况地址此刻还没到位，重放一次导航让判定落在确定地址上。
-    await page.goto(target);
-  }
-  expect(settled(currentPath())).toBe(true);
-  const fullView = page.getByRole("button", { name: "完整视图", exact: true });
-  await fullView.evaluate((button) => button.click());
-};
+const login = (page, loginName, targetPath, fixture = server) =>
+  loginBusinessPage(page, loginName, targetPath, fixture);
 
 const withProject = (path) =>
   path + (path.includes("?") ? "&" : "?") + "project=" + server.projectId;
@@ -706,12 +653,12 @@ test("决定队列呈现真实审批提交、过期状态与审批点筛选", as
   );
 });
 
-test("评分复核呈现候选与证据，改分生成新工件后可批准修订候选", async ({ page }) => {
+test("评分复核呈现候选与证据，确认改判后取得决定和冻结评分", async ({ page }) => {
   test.setTimeout(180_000);
   const fixture = server.scoringReview.withEvidence;
   await login(page, server.operatorLogin, scoringTaskPath(fixture.approvalSubmissionRef));
 
-  const detail = page.locator('[data-review-detail="true"]');
+  const detail = page.locator('[data-review-detail="true"] [data-review-type]');
   await expect(detail).toHaveAttribute("data-review-type", "assessment-scoring");
   const review = page.locator('[data-assessment-scoring-review="true"]');
   await expect(review).toHaveAttribute("data-assessment-scoring-state", "ready");
@@ -732,7 +679,7 @@ test("评分复核呈现候选与证据，改分生成新工件后可批准修�
   await editor.locator("textarea").fill("合成复核改判：证据支持高档。");
   await editor.locator('[data-scoring-requirements="true"] input[type="checkbox"]').check();
 
-  await page.getByRole("button", { name: "保存修订候选" }).click();
+  await page.getByRole("button", { name: "确认改判" }).click();
   const reviseDialog = confirmationDialog(page);
   await expect(reviseDialog).toBeVisible();
   const reviseResponsePromise = page.waitForResponse(
@@ -745,7 +692,9 @@ test("评分复核呈现候选与证据，改分生成新工件后可批准修�
   const reviseResult = await reviseResponse.json();
   expect(reviseResponse.status(), JSON.stringify(reviseResult)).toBe(200);
   const reviseBody = reviseResponse.request().postDataJSON();
-  expect(reviseBody.payload.candidateRef.reference).toEqual(fixture.candidateRef.reference);
+  expect(reviseBody.payload.targetRef.reference).toEqual(fixture.candidateRef.reference);
+  expect(reviseBody.payload.approvalSubmissionRef).toEqual(fixture.approvalSubmissionRef);
+  expect(reviseBody.unit).toEqual(server.unit);
   expect(reviseBody.payload.items).toEqual([
     expect.objectContaining({
       indicatorId: "SYNTH-SCORE-001",
@@ -755,40 +704,11 @@ test("评分复核呈现候选与证据，改分生成新工件后可批准修�
       evidenceRequirementsCovered: [0],
     }),
   ]);
-  const revised = reviseResult.result.candidateRef.reference;
-  expect(revised.entityId).not.toBe(fixture.candidateRef.reference.entityId);
+  expect(reviseResult.result.kind).toBe("decided");
+  expect(reviseResult.result.approvalSubmissionRef).toEqual(fixture.approvalSubmissionRef);
+  expect(reviseResult.result.acceptedScoringRef.reference.entityId).toBeTruthy();
   await expectConfirmationClosed(page);
-  await expect(page.locator('[data-scoring-revision-saved="true"]')).toContainText(
-    `已生成修订候选 ${revised.entityId}@${revised.versionId}`,
-  );
-
-  const reviseCandidate = page.getByRole("radio");
-  await expect(reviseCandidate).toBeChecked();
-  await page
-    .locator('[data-review-decision="approve-revised-candidate"]')
-    .getByRole("button", { name: "批准修订评分" })
-    .click();
-  const approveDialog = confirmationDialog(page);
-  await expect(approveDialog).toBeVisible();
-  const approveResponsePromise = page.waitForResponse(
-    (response) =>
-      response.url().includes("/commands/risk-assessment.accept-scoring") &&
-      response.request().method() === "POST",
-  );
-  await approveDialog.getByRole("button", { name: "确认提交" }).click();
-  const approveResponse = await approveResponsePromise;
-  const approveResult = await approveResponse.json();
-  expect(approveResponse.status(), JSON.stringify(approveResult)).toBe(200);
-  const approveBody = approveResponse.request().postDataJSON();
-  expect(approveBody.payload.decision).toEqual({
-    reviewType: "assessment-scoring",
-    kind: "approve-revised-candidate",
-    revisedCandidateRef: {
-      kind: "content-artifact",
-      reference: revised,
-    },
-  });
-  await expectConfirmationClosed(page);
+  await expect(detail).toContainText(reviseResult.result.approvalDecisionRef.reference.entityId);
   await expect(detail).toHaveAttribute("data-review-status", "approved");
 });
 
@@ -803,7 +723,10 @@ test("评分复核缺少资料时呈现证据提示并可退回补资料", async
   );
   await expect(review.locator('[data-scoring-insufficient="true"]')).toContainText("补充资料");
 
-  await page.getByRole("button", { name: "退回补资料" }).click();
+  const sendBack = page.locator('[data-review-decision="return-for-revision"] button');
+  await expect(sendBack).toBeDisabled();
+  await page.getByLabel(/理由（退回/).fill("缺少该指标的测量依据");
+  await sendBack.click();
   const dialog = confirmationDialog(page);
   await expect(dialog).toBeVisible();
   const responsePromise = page.waitForResponse(
@@ -820,7 +743,7 @@ test("评分复核缺少资料时呈现证据提示并可退回补资料", async
     kind: "return-for-revision",
   });
   await expectConfirmationClosed(page);
-  await expect(page.locator('[data-review-detail="true"]')).toHaveAttribute(
+  await expect(page.locator('[data-review-detail="true"] [data-review-type]')).toHaveAttribute(
     "data-review-status",
     "returned",
   );
@@ -843,19 +766,19 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
   });
   const pendingRow = reviewTaskRow(queue, ids().pendingTask.reference.entityId);
   await pendingRow.getByRole("link").click();
-  const approvalDetail = page.locator('[data-review-detail="true"]');
+  const approvalDetail = page.locator('[data-review-detail="true"] [data-review-type]');
   const approveUnchanged = approvalDetail
     .locator('[data-review-decision="approve-unchanged"]')
     .getByRole("button");
   await approveUnchanged.click();
-  const cancelledDialog = page.getByRole("dialog");
+  const cancelledDialog = confirmationDialog(page);
   await expect(cancelledDialog).toBeVisible();
   await cancelledDialog.getByRole("button", { name: "取消", exact: true }).click();
   await expect(cancelledDialog).toHaveCount(0);
   expect(approveRequests).toBe(0);
 
   await approveUnchanged.click();
-  const approveDialog = page.getByRole("dialog");
+  const approveDialog = confirmationDialog(page);
   await expect(approveDialog).toBeVisible();
   // summary 文案仍在收口；行为测试只依赖确认框结构与技术详情中的冻结命令身份。
   await expect(approveDialog.getByRole("heading", { level: 2 })).toBeVisible();
@@ -871,7 +794,13 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
   await expect(approveDialog.locator("section[aria-label='预计事实']")).toContainText(
     "approval.decided",
   );
+  const approvalResponse = page.waitForResponse(
+    "**/commands/risk-identification.approve-acceptance",
+  );
   await approveDialog.getByRole("button", { name: "确认提交" }).click();
+  const response = await approvalResponse;
+  expect(response.status()).toBe(200);
+  const approved = await response.json();
   await expectConfirmationClosed(page);
   await expect(approvalDetail).toHaveAttribute("data-review-status", "approved");
   await page.unroute("**/commands/risk-identification.approve-acceptance");
@@ -896,16 +825,18 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
     { projectId: server.projectId, body: approveRequestBody },
   );
   expect(replay.status).toBe(200);
-  expect(replay.body.result.approvalDecisionRef).toBeTruthy();
+  expect(approved.result.approvalDecisionRef).toBeTruthy();
+  expect(replay.body.result.approvalDecisionRef).toEqual(approved.result.approvalDecisionRef);
 
   // 拒绝：freshTask（stale 系列的现行版本）。
+  await page.getByRole("button", { name: "关闭复核" }).click();
   const freshRow = reviewTaskRow(queue, ids().freshTask.reference.entityId);
   await freshRow.getByRole("link").click();
   const reject = approvalDetail.locator('[data-review-decision="reject"] button');
   await expect(reject).toBeVisible();
   await approvalDetail.getByLabel("理由（退回或拒绝时必填）").fill("合成验收拒绝理由");
   await reject.click();
-  const rejectDialog = page.getByRole("dialog");
+  const rejectDialog = confirmationDialog(page);
   await expect(rejectDialog).toBeVisible();
   await expect(rejectDialog.getByLabel("我已确认高影响操作")).toHaveCount(0);
   await rejectDialog.getByRole("button", { name: "确认提交" }).click();
@@ -913,13 +844,14 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
   await expect(approvalDetail).toHaveAttribute("data-review-status", "returned");
 
   // 批量通过：勾选两个可决定任务，逐项原样通过。
-  await gotoSpa(page, decisionQueueEntry());
+  await page.getByRole("button", { name: "关闭复核" }).click();
   for (const task of ids().batchTasks) {
     await page.getByLabel("选择 " + task.targetRef.reference.entityId).check();
   }
   await page.getByRole("button", { name: "批量通过（2）" }).click();
-  const batchDialog = page.getByRole("dialog");
+  const batchDialog = confirmationDialog(page);
   await expect(batchDialog).toBeVisible();
+  await openTechnicalDetails(batchDialog, "命令标识");
   for (const task of ids().batchTasks) {
     await expect(batchDialog.locator("section[aria-label='预计事实']")).toContainText(
       "approval.decided:" + task.reference.entityId,

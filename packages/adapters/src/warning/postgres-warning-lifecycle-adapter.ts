@@ -402,6 +402,7 @@ type C26TaskLinkRow = {
 
 /** 搜索命中行：任务自身的精确版本，登记时刻取该版本业务时点。 */
 type C26WarningTaskSearchRow = {
+  readonly status: "open" | "closed";
   readonly task_id: string;
   readonly version_id: string;
   readonly occurred_at: string;
@@ -3213,7 +3214,7 @@ export class PostgresWarningLifecycleAdapter
     try {
       const verified = await this.#verifyCurrentRead(request);
       if (verified === undefined) return failed(this.#readDenied(request));
-      const scopeIds = verified.spatialScopeRefs.map((scope) => scope.reference.entityId);
+      const scopeIds = await this.#workspaceScopeIds(verified);
       const resume =
         request.after === undefined
           ? undefined
@@ -3222,6 +3223,7 @@ export class PostgresWarningLifecycleAdapter
         await sql<C26WarningTaskSearchRow>`
         SELECT t.task_id,
                v.version_id,
+               v.status,
                to_char(v.occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS occurred_at
           FROM business.warning_response_task_versions v
           JOIN business.warning_response_tasks t
@@ -3261,7 +3263,7 @@ export class PostgresWarningLifecycleAdapter
           kind: "warning-response-task",
           reference: { entityId: row.task_id, versionId: row.version_id },
         }),
-        summary: searchSummaryV1("处置任务", row.task_id),
+        summary: searchSummaryV1("处置任务", row.status === "open" ? "持续归集" : "已停止归集"),
         recordedAt: row.occurred_at,
       }));
       return { kind: "ready", items };
@@ -3290,7 +3292,7 @@ export class PostgresWarningLifecycleAdapter
     try {
       const verified = await this.#verifyCurrentRead(request);
       if (verified === undefined) return failed(this.#readDenied(request));
-      const scopeIds = verified.spatialScopeRefs.map((scope) => scope.reference.entityId);
+      const scopeIds = await this.#workspaceScopeIds(verified);
       const rows = (
         await sql<C26WarningTodoRow>`
         SELECT w.warning_record_id,
@@ -3355,7 +3357,7 @@ export class PostgresWarningLifecycleAdapter
           source: "warnings",
           subjectRef,
           submittedAt: row.recorded_at,
-          summary: searchSummaryV1("预警记录", row.warning_record_id),
+          summary: searchSummaryV1("预警记录", triggerType.data),
           risk: { levelId: row.risk_level_id, comparability: "unavailable" },
           status: "unacknowledged",
           item: {

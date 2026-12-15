@@ -12,6 +12,7 @@ import { useEngineeringOptional } from "../../api/engineering.js";
 import { C09HttpError } from "../../api/http.js";
 import { readReviewTodo, reviewAuditPath, type ReviewTodoRequestV1 } from "../../api/searchDock.js";
 import { TechnicalDetails } from "../../components/TechnicalDetails";
+import { formatLocalDateTimeV1 } from "../../components/HistoryBatchList";
 
 import {
   RESPONSE_RELATION_RECORD_KINDS,
@@ -31,8 +32,6 @@ export const TODO_SOURCE_LABEL_V1: Record<ReviewTodoSourceV1, string> = {
   commands: "待确认命令",
   recommendations: "待决定建议",
 };
-
-const displayTime = (value: string): string => value.slice(0, 19).replace("T", " ");
 
 /**
  * 来源条数口径：本页条数取最近一次读取的当页条目；续页后已加载条数单列，
@@ -106,24 +105,14 @@ export const reviewTodoItemPath = (item: ReviewTodoItemV1): string => {
  * 处置类来源给出安全摘要与处置任务引用；复核与命令来源没有风险主线，不给占位。
  * 等级标识只按原配置身份给出，调用方不得据此推断跨来源严重度。
  */
-const todoRiskMainline = (
-  item: ReviewTodoItemV1,
-):
-  | {
-      readonly summary: string;
-      readonly showSummary: boolean;
-      readonly taskRef: { readonly entityId: string; readonly versionId: string };
-    }
-  | undefined => {
-  if (item.source === "warnings") {
-    const summary = item.item.riskEventSummary;
-    // 标题行已经给出风险摘要时不再重复；未登记风险摘要时用来源自己的安全摘要。
-    return summary === undefined
-      ? { summary: item.summary, showSummary: true, taskRef: item.item.taskRef.reference }
-      : { summary, showSummary: false, taskRef: item.item.taskRef.reference };
-  }
+const todoRiskMainline = (item: ReviewTodoItemV1) => {
+  if (item.source === "warnings")
+    return {
+      summary: item.item.riskEventSummary ?? item.item.triggerType,
+      taskRef: item.item.taskRef.reference,
+    };
   if (item.source === "recommendations")
-    return { summary: item.summary, showSummary: true, taskRef: item.taskRef.reference };
+    return { summary: "待决定处置建议", taskRef: item.taskRef.reference };
   return undefined;
 };
 
@@ -245,7 +234,13 @@ const TodoSourceBlock = ({
                   data-todo-item-ref={item.subjectRef.reference.entityId}
                   data-todo-item-version={item.subjectRef.reference.versionId}
                 >
-                  <span className="todo-summary">
+                  <span
+                    className="todo-summary"
+                    data-todo-mainline={mainline && "true"}
+                    data-todo-mainline-summary={mainline?.summary}
+                    data-todo-mainline-ref={mainline?.taskRef.entityId}
+                    data-todo-mainline-version={mainline?.taskRef.versionId}
+                  >
                     {item.source === "reviews"
                       ? {
                           "identification-acceptance": "识别结果",
@@ -253,25 +248,11 @@ const TodoSourceBlock = ({
                           "response-adoption": "处置建议",
                           "calibration-approval": "校准建议",
                         }[item.item.approvalSubmissionRef.approvalPoint]
-                      : item.source === "warnings"
-                        ? (item.item.riskEventSummary ?? item.item.triggerType)
-                        : item.source === "commands"
-                          ? (AGENT_TASK_TYPE_LABELS[item.agentTaskRef.taskType] ?? "待确认操作")
-                          : "待决定处置建议"}
+                      : item.source === "commands"
+                        ? (AGENT_TASK_TYPE_LABELS[item.agentTaskRef.taskType] ?? "待确认操作")
+                        : mainline?.summary}
                   </span>
-                  <span className="todo-time mono">{displayTime(item.submittedAt)}</span>
-                  {mainline === undefined ? null : (
-                    <span
-                      className="todo-time mono"
-                      data-todo-mainline="true"
-                      data-todo-mainline-summary={mainline.summary}
-                      data-todo-mainline-ref={mainline.taskRef.entityId}
-                      data-todo-mainline-version={mainline.taskRef.versionId}
-                    >
-                      {mainline.showSummary ? `${mainline.summary} · ` : ""}
-                      {mainline.taskRef.entityId}
-                    </span>
-                  )}
+                  <span className="todo-time mono">{formatLocalDateTimeV1(item.submittedAt)}</span>
                   <Link className="todo-link" to={projectPath(reviewTodoItemPath(item))}>
                     详情
                   </Link>
@@ -281,6 +262,14 @@ const TodoSourceBlock = ({
                         label: "待办引用",
                         value: `${item.subjectRef.reference.entityId}@${item.subjectRef.reference.versionId}`,
                       },
+                      ...(mainline === undefined
+                        ? []
+                        : [
+                            {
+                              label: "处置任务",
+                              value: `${mainline.taskRef.entityId}@${mainline.taskRef.versionId}`,
+                            },
+                          ]),
                       ...(item.risk === undefined
                         ? []
                         : [{ label: "风险等级", value: item.risk.levelId }]),

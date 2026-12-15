@@ -1461,6 +1461,8 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
       expect(await read({ operation: "warning-read", warningRecordRef: warningRef })).toMatchObject(
         { kind: "succeeded", result: { warningRecordRef: warningRef, taskRef } },
       );
+      const pending = await readAllTodoWarnings(state, "c26-child-todo", 50);
+      expect(pending.items.map((item) => item.subjectRef)).toContainEqual(warningRef);
       const command = await state.acknowledgeCommand({
         commandId: "c26-task-child-scope-ack",
         warningRecordRef: warningRef,
@@ -3142,7 +3144,7 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
     expect(byTask.items.map((item) => item.subjectRef)).toContainEqual(opened.taskRef);
     for (const item of byTask.items) {
       expect(item.subjectRef.kind).toBe("warning-response-task");
-      expect(item.summary).toBe(`处置任务 · ${opened.taskRef.reference.entityId}`);
+      expect(item.summary).not.toContain(opened.taskRef.reference.entityId);
       expect(item.recordedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/u);
     }
 
@@ -3179,29 +3181,28 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
         }),
       );
 
-    // 任务行落在未获准空间时，入口空间的搜索看不到任何该任务版本。
-    await setTaskScope(state.restrictedScopeRef.reference.entityId);
-    expect(await searchByTask("c26-search-scope-root-hidden")).toEqual({
+    const childOnly = (queryId: string) =>
+      state.restrictedReadAuthorization(queryId, [state.restrictedScopeRef]);
+    const hiddenId = "c26-search-scope-parent-hidden";
+    expect(await searchByTask(hiddenId, await childOnly(hiddenId))).toEqual({
       kind: "ready",
       items: [],
     });
-
-    const restricted = await searchByTask(
-      "c26-search-scope-restricted",
-      await state.restrictedReadAuthorization("c26-search-scope-restricted", [
-        state.restrictedScopeRef,
-      ]),
-    );
-    expect(restricted.kind).toBe("ready");
-    if (restricted.kind !== "ready") return;
-    expect(restricted.items.map((item) => item.subjectRef)).toContainEqual(opened.taskRef);
-
-    // 同一任务回到获准空间后重新可见：不是被关键词或版本过滤掉的假阴性。
-    await setTaskScope(rootScopeEntityId(state));
-    const visible = await searchByTask("c26-search-scope-root-visible");
-    expect(visible.kind).toBe("ready");
-    if (visible.kind !== "ready") return;
-    expect(visible.items.map((item) => item.subjectRef)).toContainEqual(opened.taskRef);
+    await setTaskScope(state.restrictedScopeRef.reference.entityId);
+    try {
+      const childId = "c26-search-scope-child";
+      for (const result of [
+        await searchByTask("c26-search-scope-parent"),
+        await searchByTask(childId, await childOnly(childId)),
+      ]) {
+        expect(result).toMatchObject({
+          kind: "ready",
+          items: expect.arrayContaining([expect.objectContaining({ subjectRef: opened.taskRef })]),
+        });
+      }
+    } finally {
+      await setTaskScope(rootScopeEntityId(state));
+    }
   }, 240_000);
 
   it("搜索无命中时返回空页而不是错误", async () => {
@@ -3258,7 +3259,7 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
         risk: { comparability: "unavailable" },
         item: { acknowledged: false },
       });
-      expect(item.summary).toBe(`预警记录 · ${item.subjectRef.reference.entityId}`);
+      expect(item.summary).toContain(item.item.triggerType);
       expect(item.item.warningRecordRef).toEqual(item.subjectRef);
       expect(WARNING_TRIGGER_TYPE_VALUES).toContain(item.item.triggerType);
       expect(item.submittedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/u);

@@ -15,6 +15,7 @@ import type {
   SpatialScopeRefV1,
   StartAgentTaskCommandV1,
   StartAgentTaskResultV1,
+  StructuredDocumentConversionRefV1,
 } from "@riskflow/contracts/ports";
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
@@ -2162,6 +2163,36 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
       };
     }
     return { kind: "ok", result, resultArtifactRef };
+  }
+
+  /** 资料抽屉只接续本人最近一次匹配的单份清洗。已有快照时不回退到更早的任务。 */
+  async readPreparationTask(input: {
+    projectId: string;
+    actorId: string;
+    sourceVersionRef: SourceVersionRefV1;
+    conversionRef: StructuredDocumentConversionRefV1;
+    policyRef: VersionReference;
+  }): Promise<AgentTaskRefV1 | undefined> {
+    const { rows } = await sql<{ agent_task_ref: unknown; prepared: boolean }>`
+      SELECT r.agent_task_ref, EXISTS (
+        SELECT 1 FROM business.identification_preparation_snapshots s
+        WHERE s.project_id = r.project_id AND s.agent_task_ref = r.agent_task_ref
+      ) AS prepared
+      FROM business.data_cleaning_results r
+      JOIN business.agent_tasks t ON t.agent_task_id = r.agent_task_ref #>> '{reference,entityId}'
+        AND t.project_id = r.project_id AND t.agent_task_ref = r.agent_task_ref
+      WHERE r.project_id = ${input.projectId} AND t.envelope->>'actorId' = ${input.actorId}
+        AND t.status = 'completed' AND NOT t.cancel_requested
+        AND r.policy_ref = ${JSON.stringify(input.policyRef)}::jsonb
+        AND r.result_payload->'documentConversionRefs' = ${JSON.stringify([input.conversionRef])}::jsonb
+        AND jsonb_array_length(r.result_payload->'inputs') = 1
+        AND r.result_payload #> '{inputs,0,sourceVersionRef}' = ${JSON.stringify(input.sourceVersionRef)}::jsonb
+      ORDER BY r.created_at DESC, r.result_id DESC LIMIT 1
+    `.execute(this.#db);
+    const latest = rows[0];
+    return latest && !latest.prepared
+      ? AgentTaskRefV1Schema.parse(latest.agent_task_ref)
+      : undefined;
   }
 
   /** 正式结果按精确 subject 关联；可见性、稳定排序和游标均先于 LIMIT。 */

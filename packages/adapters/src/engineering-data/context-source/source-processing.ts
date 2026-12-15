@@ -28,6 +28,7 @@ import {
   type SourceProcessingPortV1,
 } from "@riskflow/core/engineering-data/context-source";
 import type { PostgresLocalIdentityAccess } from "../../auth/postgres-local-identity-access.js";
+import type { PostgresDataCleaningStore } from "../cleaning/postgres-data-cleaning-store.js";
 import type { StructuredDocumentConversionAdapter } from "../document-conversion/structured-document-converter.js";
 import type { PostgresEngineeringContextSourceRegistry } from "./postgres-engineering-context-source-registry.js";
 
@@ -42,6 +43,7 @@ interface Options {
   readonly converterDeploymentRef: VersionReference;
   readonly mineruConfigured: boolean;
   readonly cleaningPolicyRef?: (projectId: string) => VersionReference | undefined;
+  readonly readPreparationTask?: PostgresDataCleaningStore["readPreparationTask"];
   readonly getTask?: (ref: AgentTaskRefV1) => Promise<AgentTaskSnapshotV1 | undefined>;
 }
 
@@ -321,6 +323,16 @@ export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
             ? "already-parsed"
             : "ready";
     const policy = this.options.cleaningPolicyRef?.(request.projectId);
+    const preparationTaskRef =
+      parsed && policy
+        ? await this.options.readPreparationTask?.({
+            projectId: request.projectId,
+            actorId: authorization.actorId,
+            sourceVersionRef: ref,
+            conversionRef: conversion.conversionRef,
+            policyRef: policy,
+          })
+        : undefined;
     return {
       kind: "succeeded" as const,
       result: SourceProcessingViewV1Schema.parse({
@@ -341,6 +353,7 @@ export class SourceProcessingServiceV1 implements SourceProcessingPortV1 {
               ? "cleaning-not-configured"
               : "ready",
           ...(policy === undefined ? {} : { policyRef: policy }),
+          ...(preparationTaskRef === undefined ? {} : { preparationTaskRef }),
         },
       }),
     };

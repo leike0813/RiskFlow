@@ -33,6 +33,7 @@ export const SourceProcessingViewV1Schema = z.strictObject({
     available: z.boolean(),
     reason: z.enum(["ready", "parse-required", "cleaning-not-configured"]),
     policyRef: VersionReferenceSchema.optional(),
+    preparationTaskRef: AgentTaskRefV1Schema.optional(),
   }),
 });
 export const SourceProcessingReadResultV1Schema = z.strictObject({

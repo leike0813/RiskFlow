@@ -62,7 +62,7 @@ const PARSE_REASON_LABEL: Record<SourceProcessingViewV1["parse"]["reason"], stri
 };
 
 const CLEANING_REASON_LABEL: Record<SourceProcessingViewV1["cleaning"]["reason"], string> = {
-  ready: "清洗准备已就绪",
+  ready: "可以清洗",
   "parse-required": "需先完成解析",
   "cleaning-not-configured": "清洗未配置",
 };
@@ -76,9 +76,6 @@ const actionRowStyle: CSSProperties = {
 
 const refText = (ref: { readonly entityId: string; readonly versionId: string }): string =>
   `${ref.entityId}@${ref.versionId}`;
-
-const taskKey = (taskRef: AgentTaskRefV1): string =>
-  `${taskRef.reference.entityId}@${taskRef.reference.versionId}`;
 
 /** 任务详情既接受公开的精确版本参数，也读取既有任务深链参数。 */
 const taskPath = (projectId: string, taskRef: AgentTaskRefV1): string => {
@@ -94,13 +91,13 @@ export function SourceProcessingActions({
   sourceVersionRef,
   onChanged,
 }: SourceProcessingActionsPropsV1) {
-  const { selector } = useEngineering();
+  const { selector, state } = useEngineering();
+  const project = (state.kind === "ready" && state.value.projectName) || "当前工程";
   const confirmationScope = useProjectConfirmationScope();
   const projectId = selector.projectId;
-  const [tasks, setTasks] = useState<readonly AgentTaskRefV1[]>([]);
+  const [started, setStarted] = useState<AgentTaskRefV1>();
   const [outcome, setOutcome] = useState<string>();
   const refreshAfterClose = useRef(false);
-  const completedTaskRef = useRef<AgentTaskRefV1 | undefined>(undefined);
 
   const processing = usePageQuery(
     async (id, signal) => {
@@ -119,7 +116,6 @@ export function SourceProcessingActions({
     confirmationScope === undefined
       ? ({ kind: "unavailable", reason: "context-incomplete" } as const)
       : ({ kind: "allowed" } as const);
-  const readyProcessing = processing.state.kind === "ready" ? processing.state.value : undefined;
 
   const createPlan = (
     input: PlanInputV1,
@@ -149,12 +145,8 @@ export function SourceProcessingActions({
     if (result.kind === "failed") {
       const taskRef = payload.kind === "clean" ? cleaningTaskFromCommandResult(result) : undefined;
       if (taskRef !== undefined) {
-        setTasks((current) =>
-          current.some((item) => taskKey(item) === taskKey(taskRef))
-            ? current
-            : [...current, taskRef],
-        );
-        setOutcome("清洗任务已发起，尚未完成。请在任务处理完成后确认完成清洗准备。");
+        setStarted(taskRef);
+        setOutcome(undefined);
         return { kind: "command-result", result: { kind: "cleaning-task-started" } } as const;
       }
       throw sourceProcessingCommandFailure(result.error);
@@ -165,6 +157,7 @@ export function SourceProcessingActions({
       return { kind: "command-result", result: { kind: "waiting" } } as const;
     }
 
+    setStarted(undefined);
     if (payload.kind === "parse") {
       if (!("conversionRef" in result.result)) throw clientError("TERMINAL_FAILURE");
       setOutcome("解析完成，资料段集合已登记。");
@@ -173,7 +166,6 @@ export function SourceProcessingActions({
     if (!("identificationPreparationSnapshotRef" in result.result))
       throw clientError("TERMINAL_FAILURE");
     setOutcome("清洗准备已完成。");
-    if (payload.kind === "complete-cleaning") completedTaskRef.current = payload.agentTaskRef;
     return {
       kind: "reference",
       resultRef: result.result.identificationPreparationSnapshotRef,
@@ -183,10 +175,6 @@ export function SourceProcessingActions({
   const close = (): void => {
     if (!refreshAfterClose.current) return;
     refreshAfterClose.current = false;
-    const completed = completedTaskRef.current;
-    completedTaskRef.current = undefined;
-    if (completed !== undefined)
-      setTasks((current) => current.filter((item) => taskKey(item) !== taskKey(completed)));
     processing.retry();
     onChanged?.();
   };
@@ -205,9 +193,12 @@ export function SourceProcessingActions({
           const canFreeze = actions.includes("freeze-identification-and-assessment-input");
           const conversion = view.conversion?.status === "succeeded" ? view.conversion : undefined;
           const cleaningPolicyRef = view.cleaning.policyRef;
+          const taskRef = view.cleaning.preparationTaskRef;
+          const detailTask = taskRef ?? started;
           const canClean =
             canFreeze &&
-            tasks.length === 0 &&
+            !taskRef &&
+            !started &&
             view.cleaning.available &&
             conversion !== undefined &&
             cleaningPolicyRef !== undefined;
@@ -240,7 +231,11 @@ export function SourceProcessingActions({
                         : "review"
                   }
                 >
-                  {CLEANING_REASON_LABEL[view.cleaning.reason]}
+                  {taskRef
+                    ? "清洗完成，待确认"
+                    : started
+                      ? "已发起清洗"
+                      : CLEANING_REASON_LABEL[view.cleaning.reason]}
                 </StatusTag>
               </div>
               {view.parse.reason === "unsupported-format" ? (
@@ -295,7 +290,7 @@ export function SourceProcessingActions({
                         summary: {
                           action: "解析资料",
                           target: view.sourceName,
-                          project: projectId ?? "",
+                          project,
                           impact: "使用当前冻结的三项解析配置生成正式转换与资料段。",
                         },
                         externalEffects: ["登记该资料版本的转换与资料段"],
@@ -343,7 +338,7 @@ export function SourceProcessingActions({
                         summary: {
                           action: "启动数据清洗",
                           target: view.sourceName,
-                          project: projectId ?? "",
+                          project,
                           impact: "任务创建不等于清洗完成，后续仍需按真实任务状态确认。",
                         },
                         externalEffects: ["创建正式数据清洗任务"],
@@ -356,23 +351,7 @@ export function SourceProcessingActions({
                     onClosed={close}
                   />
                 ) : null}
-              </div>
-            </>
-          );
-        }}
-      </PageStateView>
-      {tasks.length === 0 ? null : (
-        <section aria-label="已发起的清洗任务">
-          <h4>清洗任务已发起</h4>
-          <p>任务尚未完成清洗准备；请按真实任务状态核对后再提交完成确认。</p>
-          <ul>
-            {tasks.map((taskRef) => (
-              <li key={taskKey(taskRef)}>
-                <Link to={taskPath(projectId ?? "", taskRef)}>打开清洗任务详情</Link>
-                {readyProcessing === undefined ||
-                !readyProcessing.actions.includes(
-                  "freeze-identification-and-assessment-input",
-                ) ? null : (
+                {canFreeze && taskRef ? (
                   <ConfirmButton<PreparedSourceProcessingCommandV1>
                     label="确认完成清洗准备"
                     availability={availability}
@@ -381,30 +360,24 @@ export function SourceProcessingActions({
                       actions: ["freeze-identification-and-assessment-input"],
                     }}
                     scope={confirmationScope}
-                    intentRevision={JSON.stringify([
-                      readyProcessing.view.sourceVersionRef,
-                      taskRef,
-                    ])}
+                    intentRevision={JSON.stringify([view.sourceVersionRef, taskRef])}
                     createPlan={() =>
                       createPlan({
-                        view: readyProcessing.view,
+                        view,
                         payload: {
                           kind: "complete-cleaning",
-                          sourceVersionRef: readyProcessing.view.sourceVersionRef,
+                          sourceVersionRef: view.sourceVersionRef,
                           agentTaskRef: taskRef,
                         },
                         operationId: "engineering-data.source-processing-complete-cleaning",
-                        targets: [readyProcessing.view.sourceVersionRef, taskRef],
-                        inputVersions: [
-                          readyProcessing.view.sourceVersionRef.reference,
-                          taskRef.reference,
-                        ],
+                        targets: [view.sourceVersionRef, taskRef],
+                        inputVersions: [view.sourceVersionRef.reference, taskRef.reference],
                         expectedFacts: ["复验精确清洗任务", "任务完成后冻结识别准备"],
                         summary: {
                           action: "完成清洗准备",
-                          target: readyProcessing.view.sourceName,
-                          project: projectId ?? "",
-                          impact: "原清洗任务未完成时仍按实际状态拒绝。",
+                          target: view.sourceName,
+                          project,
+                          impact: "使用已完成的清洗结果生成识别准备快照。",
                         },
                         externalEffects: ["复验清洗任务并冻结识别准备"],
                       })
@@ -415,21 +388,26 @@ export function SourceProcessingActions({
                     }}
                     onClosed={close}
                   />
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+                ) : null}
+                {started && !taskRef ? (
+                  <button type="button" className="pjwf-secondary" onClick={processing.retry}>
+                    刷新清洗状态
+                  </button>
+                ) : null}
+              </div>
+              {detailTask ? (
+                <>
+                  <Link to={taskPath(projectId ?? "", detailTask)}>打开清洗任务详情</Link>
+                  <TechnicalDetails
+                    items={[{ label: "清洗任务", value: refText(detailTask.reference) }]}
+                  />
+                </>
+              ) : null}
+            </>
+          );
+        }}
+      </PageStateView>
       {outcome === undefined ? null : <p role="status">{outcome}</p>}
-      {tasks.length === 0 ? null : (
-        <TechnicalDetails
-          items={tasks.map((taskRef) => ({
-            label: "清洗任务",
-            value: refText(taskRef.reference),
-          }))}
-        />
-      )}
     </Card>
   );
 }

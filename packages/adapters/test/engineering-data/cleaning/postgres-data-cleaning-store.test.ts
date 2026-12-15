@@ -2588,6 +2588,23 @@ describe("C15 PostgreSQL data cleaning store", () => {
       candidate: { exclusions: [] },
     });
     const before = await requireTaskSnapshot(world.pipeline, completed.taskRef);
+    const lookup = {
+      projectId: world.projectId,
+      actorId: world.uploaderId,
+      sourceVersionRef: world.sourceVersionRefs()[0]!,
+      conversionRef: world.documents[0]!.conversionRef,
+      policyRef: frozen.command.payload.dataProcessingPolicyRef,
+    };
+    expect(await world.pipeline.store.readPreparationTask(lookup)).toEqual(completed.taskRef);
+    expect(
+      await world.pipeline.store.readPreparationTask({ ...lookup, actorId: world.freezerId }),
+    ).toBeUndefined();
+    expect(
+      await world.pipeline.store.readPreparationTask({
+        ...lookup,
+        policyRef: { ...lookup.policyRef, versionId: "other" },
+      }),
+    ).toBeUndefined();
     const verify = fixture.access.verify.bind(fixture.access);
     const verification = vi.spyOn(fixture.access, "verify").mockImplementation(async (request) => {
       const decision = await verify(request);
@@ -2639,6 +2656,7 @@ describe("C15 PostgreSQL data cleaning store", () => {
     });
     if (result.kind !== "succeeded" || result.result.kind !== "identification-preparation")
       throw new Error("completion failed");
+    expect(await world.pipeline.store.readPreparationTask(lookup)).toBeUndefined();
     const second = await make("completion-second");
     expect(
       await world.pipeline.store.completeIdentificationPreparation(

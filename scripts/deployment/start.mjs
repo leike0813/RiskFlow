@@ -3635,6 +3635,10 @@ export const createDeploymentApiV1 = async (input) => {
                   )?.policyRefs.cleaning
                 : host.policies.resolveProject(projectId).policies.cleaning.policyRef,
             getTask: (ref) => (host.tasks ?? preparation.tasks).getTask(ref),
+            readPreparationTask: (request) =>
+              (identification ?? preparation).compositions.cleaning.store.readPreparationTask(
+                request,
+              ),
           }),
     });
     const basePorts = administrationOnly

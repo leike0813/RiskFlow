@@ -1,6 +1,60 @@
+import type { PersistedEvidenceReference } from "@riskflow/contracts/common";
+import { TechnicalDetails } from "./TechnicalDetails";
 import { Icon } from "./icons";
 import { useEvidence, type EvidenceTarget } from "./EvidenceDrawer";
 import "./EvidenceLink.css";
+
+export function FrozenEvidenceLink({
+  evidence,
+  referencedBy,
+}: {
+  evidence: PersistedEvidenceReference;
+  referencedBy?: string;
+}) {
+  if (!("kind" in evidence))
+    return (
+      <EvidenceLink
+        segmentId={evidence.locator.sourceSegmentId}
+        sourceVersionRef={evidence.sourceVersion}
+        {...(referencedBy === undefined ? {} : { referencedBy })}
+      />
+    );
+  if (evidence.kind === "project-rule-clause") return <span>条款 {evidence.clauseId}</span>;
+  if (evidence.kind !== "file") {
+    const delivery = evidence.deliveryRef.reference;
+    return (
+      <div>
+        {evidence.kind === "manual" ? "手工记录" : "接口记录"} · {evidence.recordKey}
+        <TechnicalDetails
+          items={[{ label: "交付版本", value: `${delivery.entityId} · ${delivery.versionId}` }]}
+        />
+      </div>
+    );
+  }
+  const { entityId, versionId } = evidence.originalRef.reference;
+  const parse = evidence.parseResultRef.reference;
+  const { location, sourceSegmentId } = evidence.locator;
+  return (
+    <div>
+      {location.kind === "table" &&
+        `${location.sheet} 第 ${location.rowRange.start}–${location.rowRange.end} 行，第 ${location.columnRange.start}–${location.columnRange.end} 列`}
+      {location.kind === "document" &&
+        (location.pageNumber
+          ? `第 ${location.pageNumber} 页`
+          : location.headingPath.join(" / ") || "文档段落")}
+      {location.kind === "record" && `${location.dataset} · ${location.stableRecordKey}`}
+      {location.kind === "text" &&
+        `正文位置 ${location.offsetRange.start}–${location.offsetRange.end}`}
+      <TechnicalDetails
+        items={[
+          { label: "原件版本", value: `${entityId} · ${versionId}` },
+          { label: "解析版本", value: `${parse.entityId} · ${parse.versionId}` },
+          { label: "资料段", value: sourceSegmentId },
+        ]}
+      />
+    </div>
+  );
+}
 
 /** 证据引用入口：文档图标 + 等宽资料段标识 + 名称，点击打开证据抽屉 */
 export function EvidenceLink({

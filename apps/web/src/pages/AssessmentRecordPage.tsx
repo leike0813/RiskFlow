@@ -1,7 +1,8 @@
 import { useEffect, useMemo } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Card } from "../components/Card";
-import { EvidenceLink } from "../components/EvidenceLink";
+import { FrozenEvidenceLink } from "../components/EvidenceLink";
+import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag } from "../components/StatusTag";
@@ -235,7 +236,7 @@ export default function AssessmentRecordPage() {
                       {ENTRY_MODE_LABEL[value.entryMode] ?? "已登记评估入口"}
                     </FieldRow>
                     <FieldRow label="评估时间">
-                      {value.record.audit.recordedAt.replace("T", " ")}
+                      {formatLocalDateTimeV1(value.record.audit.recordedAt)}
                     </FieldRow>
                     <FieldRow label="风险主体">
                       {value.record.kind === "external-risk-event"
@@ -386,11 +387,10 @@ export default function AssessmentRecordPage() {
                                   <span className="ar-note">无证据定位</span>
                                 ) : (
                                   <ul className="ar-ref-list">
-                                    {indicator.evidenceReferences.map((ref) => (
-                                      <li key={ref.sourceSegmentId}>
-                                        <EvidenceLink
-                                          segmentId={ref.sourceSegmentId}
-                                          sourceVersionRef={ref.sourceVersionRef}
+                                    {indicator.evidenceReferences.map((ref, index) => (
+                                      <li key={index}>
+                                        <FrozenEvidenceLink
+                                          evidence={ref}
                                           referencedBy={
                                             value.assessmentRecordRef.reference.entityId
                                           }
@@ -461,11 +461,10 @@ export default function AssessmentRecordPage() {
                     <p className="ar-note">该记录未登记证据条目。</p>
                   ) : (
                     <ul className="ar-ref-list">
-                      {value.evidenceReferences.map((ref) => (
-                        <li key={`${ref.sourceSegmentId}-${ref.sourceVersionRef.entityId}`}>
-                          <EvidenceLink
-                            segmentId={ref.sourceSegmentId}
-                            sourceVersionRef={ref.sourceVersionRef}
+                      {value.evidenceReferences.map((ref, index) => (
+                        <li key={index}>
+                          <FrozenEvidenceLink
+                            evidence={ref}
                             referencedBy={value.assessmentRecordRef.reference.entityId}
                           />
                         </li>

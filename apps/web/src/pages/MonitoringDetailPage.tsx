@@ -16,7 +16,7 @@ import type {
 import { Card } from "../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
-import { EvidenceLink } from "../components/EvidenceLink";
+import { FrozenEvidenceLink } from "../components/EvidenceLink";
 import { KpiCard } from "../components/KpiCard";
 import { PageStateView } from "../components/PageStateView";
 import { StatusTag } from "../components/StatusTag";
@@ -24,7 +24,8 @@ import { TechnicalDetails } from "../components/TechnicalDetails";
 import { VersionTag } from "../components/VersionTag";
 import { TrendLine } from "../charts/TrendLine";
 import { C09_CLIENT_V1 } from "../api/http";
-import { materialDocumentPath } from "../api/materials";
+import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
+import { CLEANING_AVAILABILITY_LABEL as AVAILABILITY_LABEL } from "./ops/opsShared";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import {
   listMonitoringSeries,
@@ -65,10 +66,14 @@ const RELATION_LABEL: Record<string, string> = {
   supplement: "补充批次",
 };
 
-const AVAILABILITY_LABEL: Record<string, string> = {
-  available: "可用",
-  partial: "部分可用",
-  unavailable: "不可用",
+const GRID_REASON: Record<string, string> = {
+  "no-valid-samples": "对齐时点没有有效样本",
+  "missing-grid-points": "存在缺测时点",
+  "coverage-below-threshold": "覆盖率低于策略要求",
+  "insufficient-continuous-points": "连续样本不足",
+  "insufficient-baseline-points": "基线样本不足",
+  "numeric-degenerate": "无法计算稳定数值",
+  "no-dominant-frequency": "没有明显主频",
 };
 
 const FEATURE_LABEL: Record<string, string> = {
@@ -191,33 +196,12 @@ function SeriesObservationTrend({
                 {selected.value} {selected.unit}
               </dd>
               <dt>观测时间</dt>
-              <dd>{selected.sampledAt}</dd>
+              <dd>{formatLocalDateTimeV1(selected.sampledAt)}</dd>
             </dl>
             <Space wrap>
-              {selected.evidenceReferences.map((ref, index) =>
-                !("kind" in ref) ? (
-                  <EvidenceLink
-                    key={index}
-                    segmentId={ref.locator.sourceSegmentId}
-                    sourceVersionRef={ref.sourceVersion}
-                  />
-                ) : ref.kind === "file" ? (
-                  <a
-                    key={index}
-                    href={materialDocumentPath(
-                      ref.originalRef.reference.entityId,
-                      ref.originalRef.reference.versionId,
-                      { kind: "original" },
-                    )}
-                  >
-                    原件 · {ref.locator.sourceSegmentId}
-                  </a>
-                ) : (
-                  <span key={index}>
-                    {ref.kind === "project-rule-clause" ? ref.clauseId : ref.recordKey}
-                  </span>
-                ),
-              )}
+              {selected.evidenceReferences.map((ref, index) => (
+                <FrozenEvidenceLink key={index} evidence={ref} />
+              ))}
               <Button
                 onClick={() => {
                   onOpenBatch(selected.monitoringBatchRef);
@@ -1106,12 +1090,9 @@ function MonitoringDetailView() {
                                         setSearchParams(next, { replace: true });
                                       }}
                                     >
+                                      <span>监测截止 {formatLocalDateTimeV1(entry.cutoff)}</span>
                                       <span>
-                                        监测截止 {entry.cutoff.slice(0, 19).replace("T", " ")}
-                                      </span>
-                                      <span>
-                                        {AVAILABILITY_LABEL[entry.availability] ??
-                                          entry.availability}
+                                        网格{AVAILABILITY_LABEL[entry.availability] ?? "状态未知"}
                                       </span>
                                       <span>覆盖 {(entry.coverageRatio * 100).toFixed(1)}%</span>
                                     </button>
@@ -1179,33 +1160,26 @@ function MonitoringDetailView() {
                         ) : (
                           (() => {
                             const value = selected.value;
-                            const unavailableFeatures = (
-                              [
-                                "shortTermSlope",
-                                "acceleration",
-                                "dominantFrequency",
-                                "anomalyScore",
-                              ] as const
-                            )
-                              .map((key) => ({ key, feature: value.features[key] }))
-                              .filter((entry) => entry.feature.status !== "available");
+
                             return (
                               <>
                                 <div className="pjmon-chart-row">
                                   <Card
-                                    title={`监测曲线（${value.window.from.slice(0, 10)} ~ ${value.window.to.slice(0, 10)}）`}
+                                    title={`监测网格（${formatLocalDateTimeV1(value.window.from)} 至 ${formatLocalDateTimeV1(value.window.to)}）`}
                                     extra={
                                       <VersionTag>
                                         快照 {value.monitoringSnapshotRef.reference.versionId}
                                       </VersionTag>
                                     }
                                   >
-                                    {value.alignedPoints.length === 0 ? (
-                                      <div className="pjmon-empty">快照窗口内无对齐点</div>
+                                    {!value.alignedPoints.some((point) => point.value !== null) ? (
+                                      <div className="pjmon-empty">
+                                        网格时点无有效值。数值评分另取有效期内的原始观测。
+                                      </div>
                                     ) : (
                                       <TrendLine
                                         points={value.alignedPoints.map((point) => ({
-                                          date: point.sampledAt.slice(5, 19).replace("T", " "),
+                                          date: formatLocalDateTimeV1(point.sampledAt),
                                           value: point.value ?? Number.NaN,
                                         }))}
                                         height={220}
@@ -1216,7 +1190,7 @@ function MonitoringDetailView() {
 
                                 <div className="pjmon-kpis">
                                   <KpiCard
-                                    label="样本覆盖率"
+                                    label="网格覆盖率"
                                     value={(value.coverageRatio * 100).toFixed(1)}
                                     unit="%"
                                     tag={AVAILABILITY_LABEL[value.availability]}
@@ -1245,7 +1219,7 @@ function MonitoringDetailView() {
                                         tag={
                                           feature.status === "available"
                                             ? "有效"
-                                            : (feature.reasonCode ?? "不可用")
+                                            : (GRID_REASON[feature.reasonCode ?? ""] ?? "不可用")
                                         }
                                       />
                                     );
@@ -1267,29 +1241,19 @@ function MonitoringDetailView() {
 
                                 {value.availabilityReasons.length > 0 && (
                                   <p className="pjmon-note">
-                                    快照可用性原因：{value.availabilityReasons.join("、")}
-                                  </p>
-                                )}
-                                {unavailableFeatures.length > 0 && (
-                                  <p className="pjmon-note">
-                                    特征不可用原因：
-                                    {unavailableFeatures
-                                      .map(
-                                        (entry) =>
-                                          `${FEATURE_LABEL[entry.key]} ${entry.feature.reasonCode ?? "未说明"}`,
-                                      )
-                                      .join("；")}
+                                    {value.availabilityReasons
+                                      .map((code) => GRID_REASON[code] ?? "网格数据不足")
+                                      .join("、")}
                                   </p>
                                 )}
 
                                 {value.evidenceReferences.length > 0 && (
                                   <Card title="快照证据定位">
                                     <div className="pjmon-evidence">
-                                      {value.evidenceReferences.map((reference) => (
-                                        <EvidenceLink
-                                          key={reference.sourceSegmentId}
-                                          segmentId={reference.sourceSegmentId}
-                                          sourceVersionRef={reference.sourceVersionRef}
+                                      {value.evidenceReferences.map((ref, index) => (
+                                        <FrozenEvidenceLink
+                                          key={index}
+                                          evidence={ref}
                                           referencedBy={
                                             value.monitoringSnapshotRef.reference.entityId
                                           }

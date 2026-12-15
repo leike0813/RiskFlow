@@ -1,4 +1,6 @@
 import { randomId } from "../shared/randomId.js";
+import { formatLocalDateTimeV1 as displayRegisteredAt } from "../components/HistoryBatchList";
+import { CLEANING_AVAILABILITY_LABEL } from "./ops/opsShared";
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -85,10 +87,6 @@ const assessmentStateLabel = (value: string): string =>
 const entryModeLabel = (value: string): string =>
   value === "assess" ? "初评" : value === "reassess" ? "重评" : value;
 
-/** 登记时间按已保存的 ISO 文本呈现到分钟，不改写为本地推断时间。 */
-const displayRegisteredAt = (value: string): string =>
-  value.length >= 16 ? value.slice(0, 16).replace("T", " ") : value;
-
 const referenceText = (reference: { readonly entityId: string; readonly versionId: string }) =>
   `${reference.entityId} · ${reference.versionId}`;
 
@@ -162,7 +160,7 @@ const snapshotLabel = (snapshot: {
   readonly availability: string;
   readonly coverageRatio: number;
 }): string =>
-  `${snapshot.cutoff}（${snapshot.availability}，覆盖 ${(snapshot.coverageRatio * 100).toFixed(0)}%）`;
+  `${displayRegisteredAt(snapshot.cutoff)}（网格${CLEANING_AVAILABILITY_LABEL[snapshot.availability] ?? "状态未知"}，覆盖 ${(snapshot.coverageRatio * 100).toFixed(0)}%）`;
 
 /** 已选监测输入保留对象、指标与截止点：画面不需要回读标识才能说清选了什么。 */
 interface MonitoringSelectionView {

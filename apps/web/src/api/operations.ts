@@ -72,6 +72,8 @@ import { readEngineeringWorkspaceContext } from "./engineeringWorkspace.js";
 import {
   EvidenceReferenceSchema,
   EvidenceReferenceV2Schema,
+  PersistedEvidenceReferenceSchema,
+  type PersistedEvidenceReference,
   ScoringRuleEvidenceLocatorV1Schema,
   type EvidenceReference,
   type EvidenceReferenceV2,
@@ -165,6 +167,13 @@ const asEvidenceReference = (value: unknown): EvidenceReferenceView => {
 
 const asEvidenceList = (value: unknown): EvidenceReferenceView[] =>
   asArray(value).map(asEvidenceReference);
+
+const asFrozenEvidence = (value: unknown): PersistedEvidenceReference[] =>
+  asArray(value).map((item) => {
+    const parsed = PersistedEvidenceReferenceSchema.safeParse(item);
+    if (!parsed.success) throw drift();
+    return parsed.data;
+  });
 
 export interface ApplicabilityView {
   readonly constructionMethod: string[];
@@ -706,7 +715,7 @@ export interface MonitoringSnapshotView {
     readonly anomalyScore: MonitoringFeatureView;
   };
   readonly monitoringBatchRefs: KindRef[];
-  readonly evidenceReferences: EvidenceReferenceView[];
+  readonly evidenceReferences: PersistedEvidenceReference[];
 }
 
 const asFeature = (value: unknown): MonitoringFeatureView => {
@@ -768,7 +777,7 @@ export const readMonitoringSnapshot = async (
       anomalyScore: asFeature(features.anomalyScore),
     },
     monitoringBatchRefs: asArray(snapshot.monitoringBatchRefs).map(asKindRef),
-    evidenceReferences: asEvidenceList(snapshot.evidenceReferences),
+    evidenceReferences: asFrozenEvidence(snapshot.evidenceReferences),
   };
 };
 
@@ -3074,7 +3083,7 @@ export interface PendingRiskItemView {
   readonly spatialScopeRefs: readonly KindRef[];
   readonly assessmentState: string;
   readonly lastAssessmentRecordRef?: KindRef;
-  readonly evidenceReferences: readonly EvidenceReferenceView[];
+  readonly evidenceReferences: readonly PersistedEvidenceReference[];
 }
 
 const asPendingRiskItem = (value: unknown): PendingRiskItemView => {
@@ -3089,7 +3098,7 @@ const asPendingRiskItem = (value: unknown): PendingRiskItemView => {
     ...(record.lastAssessmentRecordRef === undefined
       ? {}
       : { lastAssessmentRecordRef: asKindRef(record.lastAssessmentRecordRef) }),
-    evidenceReferences: asEvidenceList(record.evidenceReferences),
+    evidenceReferences: asFrozenEvidence(record.evidenceReferences),
   };
 };
 
@@ -3161,7 +3170,7 @@ export interface AssessmentIndicatorExplanationView {
   };
   readonly canonicalUnit?: string;
   readonly sourceReferences: readonly KindRef[];
-  readonly evidenceReferences: readonly EvidenceReferenceView[];
+  readonly evidenceReferences: readonly PersistedEvidenceReference[];
   readonly ruleId: string;
   readonly ruleVersion: VersionRef;
   readonly grade: string;
@@ -3225,7 +3234,7 @@ const asIndicatorExplanation = (value: unknown): AssessmentIndicatorExplanationV
       ? {}
       : { canonicalUnit: asString(record.canonicalUnit) }),
     sourceReferences: asArray(record.sourceReferences).map(asKindRef),
-    evidenceReferences: asEvidenceList(record.evidenceReferences),
+    evidenceReferences: asFrozenEvidence(record.evidenceReferences),
     ruleId: asString(record.ruleId),
     ruleVersion: asConfigRef(record.ruleVersion),
     grade: asString(record.grade),
@@ -3276,7 +3285,7 @@ export interface AssessmentTriggerFactView {
   readonly thresholdId?: string;
   readonly thresholdValue?: string;
   readonly jointRuleId?: string;
-  readonly evidenceReferences: readonly EvidenceReferenceView[];
+  readonly evidenceReferences: readonly PersistedEvidenceReference[];
 }
 
 const asTriggerFact = (value: unknown): AssessmentTriggerFactView => {
@@ -3290,7 +3299,7 @@ const asTriggerFact = (value: unknown): AssessmentTriggerFactView => {
       ? {}
       : { thresholdValue: asString(record.thresholdValue) }),
     ...(record.jointRuleId === undefined ? {} : { jointRuleId: asString(record.jointRuleId) }),
-    evidenceReferences: asEvidenceList(record.evidenceReferences),
+    evidenceReferences: asFrozenEvidence(record.evidenceReferences),
   };
 };
 
@@ -3369,7 +3378,7 @@ export interface ExternalEventCatalogItemView {
   readonly riskInput: KindRef;
   readonly spatialScopeRef: KindRef;
   readonly sourceVersionRefs: readonly KindRef[];
-  readonly evidenceReferences: readonly EvidenceReferenceView[];
+  readonly evidenceReferences: readonly PersistedEvidenceReference[];
 }
 
 const asExternalEventCatalogItem = (value: unknown): ExternalEventCatalogItemView => {
@@ -3378,7 +3387,7 @@ const asExternalEventCatalogItem = (value: unknown): ExternalEventCatalogItemVie
     riskInput: asKindRef(record.riskInput),
     spatialScopeRef: asKindRef(record.spatialScopeRef),
     sourceVersionRefs: asArray(record.sourceVersionRefs).map(asKindRef),
-    evidenceReferences: asEvidenceList(record.evidenceReferences),
+    evidenceReferences: asFrozenEvidence(record.evidenceReferences),
   };
 };
 
@@ -3567,7 +3576,7 @@ export interface AssessmentRecordView {
   };
   readonly matrixPlot: RiskMatrixPlotView;
   readonly triggerFacts: readonly AssessmentTriggerFactView[];
-  readonly evidenceReferences: readonly EvidenceReferenceView[];
+  readonly evidenceReferences: readonly PersistedEvidenceReference[];
   readonly auditTrailRef: KindRef;
   readonly actions: readonly ReadActionView[];
 }
@@ -3608,7 +3617,7 @@ export const readAssessmentRecord = async (
     axes: { possibility: asAxis(axes.possibility), consequence: asAxis(axes.consequence) },
     matrixPlot: asMatrixPlot(result.matrixPlot),
     triggerFacts: asArray(result.triggerFacts).map(asTriggerFact),
-    evidenceReferences: asEvidenceList(result.evidenceReferences),
+    evidenceReferences: asFrozenEvidence(result.evidenceReferences),
     auditTrailRef: asKindRef(result.auditTrailRef),
     actions: asActions(result.actions),
   };

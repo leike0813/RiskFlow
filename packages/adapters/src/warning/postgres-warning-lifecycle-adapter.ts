@@ -112,6 +112,7 @@ import {
   type ExecutionRecordRefV1,
   type WarningResponseRecordResultV1,
   type WarningResponseRelationRefsV1,
+  type RecommendationCheckSummaryV1,
   type WarningTaskCatalogItemV1,
   type WarningResponseTaskRefV1,
   type WarningResponseReadOperationV1,
@@ -479,6 +480,7 @@ type C26RelationKindV1 =
 
 type C26RelationPageV1 = {
   readonly refs: readonly RelationPageRefV1[];
+  readonly failedValidation?: RecommendationCheckSummaryV1;
   readonly hasMore: boolean;
   readonly lastRef: RelationPageRefV1 | undefined;
   readonly lastRecordedAt: string | undefined;
@@ -652,7 +654,7 @@ const c26VersionReferenceOf = (ref: ContractReferenceV1): VersionReference => {
  */
 const c26RelationRefsOf = (
   relation: C26RelationKindV1,
-  refs: readonly RelationPageRefV1[],
+  { refs, failedValidation }: C26RelationPageV1,
 ): WarningResponseRelationRefsV1 => {
   switch (relation) {
     case "warning":
@@ -665,6 +667,7 @@ const c26RelationRefsOf = (
     case "recommendation":
       return {
         relationKind: "recommendation",
+        ...(failedValidation && { failedValidation }),
         refs: refs.map((ref) =>
           ResponseRecommendationRefV1Schema.parse({
             kind: "response-recommendation",
@@ -1053,10 +1056,11 @@ export interface WarningResponseRecommendationReaderV1 {
   readRecommendationView(
     input: RecommendationReadViewInputV1,
   ): Promise<C26RecommendationViewResultV1>;
-  /** 任务下的正式建议引用：关系页只取引用，不取正文。 */
+  /** 直接浏览建议时，空首页可附本任务版本最新的校验摘要。 */
   readRecommendationRefsForTask(
     input: Omit<RelationPageInputV1, "anchorRefs"> & {
       readonly warningResponseTaskRef: WarningResponseTaskRefV1;
+      readonly validationAuthorization?: AuthorizationContextV2;
     },
   ): Promise<RelationPageResultV1>;
   /** 把实体标识解析为精确建议引用；不属于本模块时返回空集合。 */
@@ -1231,14 +1235,7 @@ export type RelationPageRefV1 = { readonly kind: string; readonly reference: Ver
 export type RelationAnchorV1 = { readonly reference: VersionReference };
 
 export type RelationPageResultV1 =
-  | {
-      readonly kind: "succeeded";
-      readonly refs: readonly RelationPageRefV1[];
-      readonly hasMore: boolean;
-      /** 末页定位：下一页请求据此构造 keyset 位置。 */
-      readonly lastRef: RelationPageRefV1 | undefined;
-      readonly lastRecordedAt: string | undefined;
-    }
+  | (C26RelationPageV1 & { readonly kind: "succeeded" })
   | { readonly kind: "failed"; readonly error: { readonly code: string } };
 
 /** C29 校准建议的所属窄读：一个拥有方一个接缝，读失败整体收口。 */
@@ -4157,7 +4154,7 @@ export class PostgresWarningLifecycleAdapter
         kind: "task-relations",
         actorId: command.actorId,
         taskRef: command.payload.warningResponseTaskRef,
-        relations: c26RelationRefsOf(relation, own.refs),
+        relations: c26RelationRefsOf(relation, own),
         ...(nextCursor === undefined ? {} : { nextCursor }),
         actions: await this.#readActions(command, []),
       },
@@ -4187,6 +4184,8 @@ export class PostgresWarningLifecycleAdapter
           "recommendation",
           await this.#recommendations.readRecommendationRefsForTask({
             ...input,
+            // 任务限于所在区段，校验依据还可能包括本次请求有权读取的工程共享资料。
+            validationAuthorization: command.authorization,
             warningResponseTaskRef: this.#taskRefOf(command),
           }),
         );
@@ -4496,12 +4495,7 @@ export class PostgresWarningLifecycleAdapter
               ),
       );
     }
-    return {
-      refs: page.refs,
-      hasMore: page.hasMore,
-      lastRef: page.lastRef,
-      lastRecordedAt: page.lastRecordedAt,
-    };
+    return page;
   }
 
   /**

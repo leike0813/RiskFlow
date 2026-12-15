@@ -131,14 +131,13 @@ import {
   type RecommendationRiskAcceptanceBasisV1,
 } from "@riskflow/core/recommendation";
 import type { ResponseRecommendationForCandidateReaderV1 } from "@riskflow/core/human-decision-feedback";
-import type { WarningResponseTaskRefV1 } from "@riskflow/contracts/ports";
+import type { RecommendationCheckSummaryV1 } from "@riskflow/contracts/ports";
 
 /** 解析结果有界：实体标识的登记版本数由公共上限约束。 */
 const C26_RESOLVE_MAX_REFS_V1 = 50;
 import type {
   C26RecommendationViewResultV1,
   RecommendationReadViewInputV1,
-  RelationPageInputV1,
   RelationPageResultV1,
   ResolveRefsInputV1,
   ResolveRefsResultV1,
@@ -3199,9 +3198,7 @@ export class PostgresRecommendationAdapter
    * C26 不访问本表，也不为「还没有建议」编造占位引用。
    */
   async readRecommendationRefsForTask(
-    input: Omit<RelationPageInputV1, "anchorRefs"> & {
-      readonly warningResponseTaskRef: WarningResponseTaskRefV1;
-    },
+    input: Parameters<WarningResponseRecommendationReaderV1["readRecommendationRefsForTask"]>[0],
   ): Promise<RelationPageResultV1> {
     const verified = await this.#verifyRead(input, "warning-response.read").catch(
       (): undefined => undefined,
@@ -3240,8 +3237,43 @@ export class PostgresRecommendationAdapter
     `.execute(this.#db);
     const page = rows.rows.slice(0, input.pageSize);
     const last = page.at(-1);
+    let failedValidation: RecommendationCheckSummaryV1 | undefined;
+    if (input.validationAuthorization && !input.after && !page.length) {
+      if (!this.#access.registeredResourceVisibility)
+        return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
+      const visible = await this.#access.registeredResourceVisibility(
+        input.validationAuthorization,
+        "warning-response.read",
+      );
+      const [check] = (
+        await sql<RecommendationCheckSummaryV1>`
+        SELECT to_char(v.recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "recordedAt",
+               v.trigger_consistency_passed AS "triggerConsistency",
+               v.standards_compliance_passed AS "standardsCompliance",
+               v.site_feasibility_passed AS "siteFeasibility"
+          FROM business.recommendation_candidates c
+          JOIN business.recommendation_validations v
+            ON v.project_id = c.project_id AND v.candidate_id = c.candidate_id
+           AND v.candidate_version_id = c.version_id
+         WHERE c.project_id = ${input.projectId}
+           AND c.spatial_scope_entity_id = ANY(${scopeIds})
+           AND c.warning_response_task_id = ${task.entityId}
+           AND c.warning_response_task_version_id = ${task.versionId}
+           AND ${visible(sql`c.authorization_context_ref`)}
+           AND ${visible(sql`v.authorization_context_ref`)}
+         ORDER BY v.recorded_at DESC, v.validation_id, v.version_id
+         LIMIT 1
+      `.execute(this.#db)
+      ).rows;
+      if (
+        check &&
+        !(check.triggerConsistency && check.standardsCompliance && check.siteFeasibility)
+      )
+        failedValidation = check;
+    }
     return {
       kind: "succeeded",
+      ...(failedValidation && { failedValidation }),
       hasMore: rows.rows.length > input.pageSize,
       lastRef:
         last === undefined

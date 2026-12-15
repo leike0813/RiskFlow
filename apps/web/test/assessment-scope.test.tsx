@@ -8,6 +8,7 @@ import type { WebContextV1 } from "../src/app/state.js";
 import { HistoryBatchList, batchGroupsV1 } from "../src/components/HistoryBatchList.js";
 import { pages } from "../src/app/pageAddressTable.js";
 import { MissingItemsNotice } from "../src/components/MissingItemsNotice.js";
+import { EmptyTaskRelations } from "../src/pages/WarningTaskPage.js";
 import { ObservationCompare } from "../src/components/ObservationCompare.js";
 import { assessmentBatchItemsV1 } from "../src/pages/PendingAssessmentPage.js";
 import {
@@ -99,6 +100,26 @@ const warningItem = (entityId: string, acknowledged: boolean): WarningCatalogIte
   warningLevel: "warning-level-3",
   occurredAt: "2026-03-04T08:00:00.000Z",
   acknowledged,
+});
+
+it("处置建议仅提示未通过项，空结果不推断原因", () => {
+  const relations = { relationKind: "recommendation" as const, refs: [] };
+  const failedValidation = {
+    recordedAt: "2026-12-15T20:08:00.000Z",
+    triggerConsistency: false,
+    standardsCompliance: false,
+    siteFeasibility: true,
+  };
+  const failed = renderToStaticMarkup(
+    <EmptyTaskRelations relations={{ ...relations, failedValidation }} />,
+  );
+  expect(failed).toContain("指标映射");
+  expect(failed).toContain("规范依据");
+  expect(failed).not.toContain("现场条件");
+  expect(failed).not.toContain("<button");
+  expect(renderToStaticMarkup(<EmptyTaskRelations relations={relations} />)).not.toContain(
+    "未通过",
+  );
 });
 
 describe("S4 页内分区地址", () => {

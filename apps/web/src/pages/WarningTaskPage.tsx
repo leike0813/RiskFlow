@@ -22,6 +22,7 @@ import {
   type RiskRecordDetailView,
   type WarningResponseResolveView,
   type WarningTaskView,
+  type WarningTaskRelationsView,
 } from "../api/operations";
 import { FieldRow } from "./assessmentResponseShared";
 import ResponseRiskMainlineSection from "./ResponseRiskMainlineSection";
@@ -59,6 +60,28 @@ const relationOfStep = (step: ResponseEightRingStep): ResponseRelationKind =>
 
 const stepLabel = (step: ResponseEightRingStep): string =>
   step === "deviation" ? "偏差" : RESPONSE_RELATION_LABELS[step];
+
+export function EmptyTaskRelations({ relations }: { relations: WarningTaskRelationsView }) {
+  if (relations.relationKind !== "recommendation")
+    return <p className="ar-note">本环节暂无已登记事实。</p>;
+  const check = relations.failedValidation;
+  if (!check) return <p className="ar-note">暂无正式建议。</p>;
+  return (
+    <div role="status">
+      <strong>建议未通过校验，暂不能送审</strong>
+      <p className="ar-note">最近一次可见校验 · {formatLocalDateTimeV1(check.recordedAt)}</p>
+      <ul>
+        {!check.triggerConsistency && (
+          <li>预警指标与措施目标未能匹配。请项目管理员核对指标映射和措施目标。</li>
+        )}
+        {!check.standardsCompliance && (
+          <li>规范校验未通过。请项目管理员核对已复核的规范依据、工程规则和措施禁忌。</li>
+        )}
+        {!check.siteFeasibility && <li>现场条件未满足。请核对可用资源、工序状态和现场限制。</li>}
+      </ul>
+    </div>
+  );
+}
 
 /**
  * 处置任务工作区（design D-01、D-06、D-07、D-08）。
@@ -407,7 +430,7 @@ export default function WarningTaskPage() {
                                   {(page) => (
                                     <>
                                       {page.relations.refs.length === 0 ? (
-                                        <p className="ar-note">本环节暂无已登记事实。</p>
+                                        <EmptyTaskRelations relations={page.relations} />
                                       ) : (
                                         <>
                                           <ul className="ar-ref-list">

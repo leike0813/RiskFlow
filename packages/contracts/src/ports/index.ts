@@ -7351,6 +7351,14 @@ export const WARNING_RESPONSE_RELATION_KINDS_V1 = [
 export const WarningResponseRelationKindV1Schema = z.enum(WARNING_RESPONSE_RELATION_KINDS_V1);
 export type WarningResponseRelationKindV1 = z.infer<typeof WarningResponseRelationKindV1Schema>;
 
+export const RecommendationCheckSummaryV1Schema = z.strictObject({
+  recordedAt: IsoDateTimeSchema,
+  triggerConsistency: z.boolean(),
+  standardsCompliance: z.boolean(),
+  siteFeasibility: z.boolean(),
+});
+export type RecommendationCheckSummaryV1 = z.infer<typeof RecommendationCheckSummaryV1Schema>;
+
 /** 单类关系页的精确引用：kind 与 relationKind 严格对应，不跨类混入。 */
 export const WarningResponseRelationRefsV1Schema = z.discriminatedUnion("relationKind", [
   z.strictObject({
@@ -7360,6 +7368,7 @@ export const WarningResponseRelationRefsV1Schema = z.discriminatedUnion("relatio
   z.strictObject({
     relationKind: z.literal("recommendation"),
     refs: z.array(ResponseRecommendationRefV1Schema).max(50),
+    failedValidation: RecommendationCheckSummaryV1Schema.optional(),
   }),
   z.strictObject({
     relationKind: z.literal("decision"),

@@ -48,6 +48,8 @@ import {
   type AssessmentPreparationSnapshotRefV1,
   ProjectRuleScoringProvenanceV1Schema,
   RetrievalMemberSourceV2Schema,
+  WarningResponseRelationRefsV1Schema,
+  type WarningResponseRelationRefsV1,
   type RetrievalMemberSourceV2,
   type RiskInputFactFieldV1,
   RiskDashboardReadSuccessV1Schema,
@@ -4205,21 +4207,8 @@ export const readWarningRecord = async (
 };
 
 /** 处置任务的七类关系：每类单独有界续页，任务正文不与关系绑定。 */
-export type WarningResponseRelationKindView =
-  "warning" | "recommendation" | "decision" | "forecast" | "execution" | "feedback" | "calibration";
-
-export interface WarningTaskRelationsView {
-  readonly relationKind: WarningResponseRelationKindView;
-  readonly refs: readonly KindRef[];
-}
-
-const asTaskRelations = (value: unknown): WarningTaskRelationsView => {
-  const record = asRecord(value);
-  return {
-    relationKind: asString(record.relationKind) as WarningResponseRelationKindView,
-    refs: asArray(record.refs).map(asKindRef),
-  };
-};
+export type WarningResponseRelationKindView = WarningResponseRelationRefsV1["relationKind"];
+export type WarningTaskRelationsView = WarningResponseRelationRefsV1;
 
 /** 任务关闭事实：只在真实成立时给出，旧版本缺关闭理由时明确缺席。 */
 export interface WarningTaskClosureView {
@@ -4314,12 +4303,13 @@ export const readWarningTaskRelations = async (
       ...(signal === undefined ? {} : { signal }),
     }),
   );
-  if (result.kind !== "task-relations") throw drift();
+  const relations = WarningResponseRelationRefsV1Schema.safeParse(result.relations);
+  if (result.kind !== "task-relations" || !relations.success) throw drift();
   return {
     kind: "task-relations",
     actorId: asString(result.actorId),
     taskRef: asKindRef(result.taskRef),
-    relations: asTaskRelations(result.relations),
+    relations: relations.data,
     ...(result.nextCursor === undefined ? {} : { nextCursor: asString(result.nextCursor) }),
     actions: asActions(result.actions),
   };

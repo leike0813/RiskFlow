@@ -978,7 +978,7 @@ describe("C27 处置建议 PostgreSQL 链", () => {
     for (const variant of ["missing-mapping", "uncovered-target"] as const) {
       const state = await startRecommendationFixture(variant);
       try {
-        const { agent } = await freezeAndBind({
+        const { opened, agent } = await freezeAndBind({
           prefix: `c27-trigger-${variant}`,
           assessments: 1,
           state,
@@ -999,6 +999,35 @@ describe("C27 处置建议 PostgreSQL 链", () => {
         expect(row?.standards_compliance_passed).toBe(true);
         expect(row?.site_feasibility_passed).toBe(true);
         expect(row?.review_task_id).toBeNull();
+        const queryId = `c27-trigger-${variant}-relations`;
+        const authorization = await state.c26.readAuthorization(queryId);
+        const reader = state.c26.withOwningReaders({ recommendations: state.adapter });
+        const page = await reader.read({
+          kind: "read",
+          queryId,
+          projectId: state.projectId,
+          actorId: state.managerId,
+          requestedAt: authorization.decidedAt,
+          authorization,
+          payload: {
+            operation: "task-relations",
+            warningResponseTaskRef: opened.taskRef,
+            relationKind: "recommendation",
+          },
+        });
+        expect(page).toMatchObject({
+          kind: "succeeded",
+          result: {
+            relations: {
+              refs: [],
+              failedValidation: {
+                triggerConsistency: false,
+                standardsCompliance: true,
+                siteFeasibility: true,
+              },
+            },
+          },
+        });
         const evidence = row?.validation_payload as {
           diagnostics: { reasonCode: string }[];
         };

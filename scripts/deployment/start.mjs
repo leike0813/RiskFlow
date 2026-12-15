@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { PostgresProjectRuleSourceUsageReaderV1 } from "../../packages/adapters/dist/project-rules/index.js";
+import { IDENTIFICATION_KNOWLEDGE_CANDIDATE_PURPOSE_V1 } from "../../packages/adapters/dist/identification-knowledge/index.js";
 import {
   readFile,
   lstat,
@@ -3817,6 +3818,67 @@ export const createDeploymentApiV1 = async (input) => {
     const ports = {
       ...basePorts,
       ...preparation?.ports(basePorts),
+      identificationDraft: {
+        async resolveScopes(projectId, sources) {
+          if (
+            ![...config.projectBindings, ...config.governancePreparationBindings].some(
+              (binding) => binding.projectId === projectId,
+            )
+          )
+            return;
+          const scopes = new Map();
+          const businessIds = new Set();
+          for (const ref of sources) {
+            const source = await foundation.contextSource.readSourceVersion(projectId, ref);
+            if (source?.accessStatus !== "ready") return;
+            const manifest = await foundation.readArtifactManifest(
+              projectId,
+              source.sourceArtifactRef,
+            );
+            if (!manifest) return;
+            for (const scope of manifest.access.spatialScopeRefs)
+              scopes.set(scope.reference.entityId, scope);
+            for (const scope of source.spatialScopeRefs) businessIds.add(scope.reference.entityId);
+          }
+          for (const id of businessIds) {
+            const current = await access.readCurrentSpatialScopeRef(projectId, id);
+            if (!current) return;
+            scopes.set(id, current);
+          }
+          return [...scopes.values()];
+        },
+        async store({
+          candidatePackage,
+          evidenceReferences,
+          authorization,
+          commandId,
+          idempotencyKey,
+          issuedAt,
+        }) {
+          const { artifactRef } = await artifactStore.put(
+            {
+              schemaVersion: "1",
+              projectId: authorization.projectId,
+              actorId: authorization.actorId,
+              authorization,
+              requiredAction: "submit-rule-and-knowledge-revision",
+              commandId: `draft-${commandId}`,
+              idempotencyKey: `draft-${idempotencyKey}`,
+              artifactId: `draft-${commandId}`,
+              issuedAt,
+              artifactKind: "content",
+              purposeCode: IDENTIFICATION_KNOWLEDGE_CANDIDATE_PURPOSE_V1,
+              mediaType: "application/json",
+              parentArtifactRefs: [],
+              evidenceReferences,
+              additionalSpatialScopeRefs: [],
+              additionalSourceAccessGrantRefs: [],
+            },
+            [Buffer.from(JSON.stringify(candidatePackage))],
+          );
+          return artifactRef;
+        },
+      },
       ...documentWorkspace,
       ...(foundation.workflowGovernance
         ? { workflowManagement: foundation.workflowGovernance.management }

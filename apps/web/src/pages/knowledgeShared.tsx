@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { Input } from "antd";
 import {
   KNOWLEDGE_MODELING_PUBLISH_APPROVED_RELEASE_REQUIRED_ACTIONS as publishActions,
+  KNOWLEDGE_MODELING_SUBMIT_REVISION_REQUIRED_ACTIONS as submitActions,
   type KnowledgeReleaseRefV1,
   type KnowledgeRevisionRefV1,
 } from "@riskflow/contracts/ports";
@@ -25,10 +26,12 @@ import type {
 } from "../api/operations";
 import {
   listKnowledgeDefinitions,
+  readKnowledgeDraft,
+  prepareKnowledgeDraft,
   prepareKnowledgePublication,
   readKnowledgeRelease,
   readKnowledgeRevision,
-  sendKnowledgePublication,
+  sendKnowledgeChange,
 } from "../api/operations";
 import { GOVERNANCE_MECHANISM_ENTRIES_V1, governancePathTitlesV1 } from "./governanceGroups";
 import "./governance.css";
@@ -429,19 +432,21 @@ export function GovernanceCatalogSection(props: GovernanceCatalogSectionPropsV1)
   );
 }
 
-function DraftPublication({
+function DraftAction({
   revision,
-  name,
-  onPublished,
+  definitionType,
+  onSaved,
 }: {
-  revision: KnowledgeRevisionRefV1;
-  name: string;
-  onPublished: (release: KnowledgeReleaseRefV1) => void;
+  revision?: KnowledgeRevisionRefV1;
+  definitionType: "process-model" | "risk-mechanism";
+  onSaved: (ref: KnowledgeReleaseRefV1 | KnowledgeRevisionRefV1) => void;
 }) {
   const { state, selector } = useEngineering();
   const scope = useProjectConfirmationScope();
   const access = usePageQuery(C09_CLIENT_V1.readProjectAccessPresentation, []);
   const [reason, setReason] = useState("");
+  const [draft, setDraft] = useState<Awaited<ReturnType<typeof readKnowledgeDraft>>>();
+  const [fileError, setFileError] = useState("");
   if (
     scope?.kind !== "project" ||
     scope.projectId !== selector.projectId ||
@@ -450,48 +455,93 @@ function DraftPublication({
   )
     return null;
   const { actions } = access.state.value;
-  if (!publishActions.every((action) => actions.includes(action))) return null;
+  const required = revision ? publishActions : submitActions;
+  if (!required.every((action) => actions.includes(action))) return null;
 
-  const label = `发布${name}`;
+  const name = definitionTypeLabel(definitionType);
+  const label = revision ? `发布${name}` : `登记${name}草稿`;
   return (
     <div className="gov-release">
-      <label htmlFor="publication-reason">发布理由</label>
-      <Input.TextArea
-        id="publication-reason"
-        required
-        maxLength={4000}
-        autoSize={{ minRows: 1, maxRows: 4 }}
-        style={{ flex: "1 1 18rem" }}
-        value={reason}
-        onChange={(event) => setReason(event.target.value)}
-      />
+      {revision ? (
+        <>
+          <label htmlFor="publication-reason">发布理由</label>
+          <Input.TextArea
+            id="publication-reason"
+            required
+            maxLength={4000}
+            autoSize={{ minRows: 1, maxRows: 4 }}
+            style={{ flex: "1 1 18rem" }}
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+          />
+        </>
+      ) : (
+        <>
+          <label htmlFor="draft-package">导入首版{name}（JSON）</label>
+          <input
+            id="draft-package"
+            type="file"
+            accept=".json,application/json"
+            onChange={async (event) => {
+              const input = event.currentTarget;
+              const file = input.files?.[0];
+              setDraft(undefined);
+              setFileError("");
+              if (!file) return;
+              try {
+                const next = await readKnowledgeDraft(scope.projectId, definitionType, file);
+                if (input.files?.[0] === file) setDraft(next);
+              } catch {
+                if (input.files?.[0] === file)
+                  setFileError(`请选择本工程的${name}候选包，文件应为 1 MB 以内的 JSON。`);
+              }
+            }}
+          />
+          {fileError && <span role="alert">{fileError}</span>}
+          {draft && <span role="status">{draft.count} 项</span>}
+        </>
+      )}
       <ConfirmButton<PreparedCommandV1>
         label={label}
         scope={scope}
-        requiredPermission={{ kind: "business", actions: publishActions }}
+        requiredPermission={{ kind: "business", actions: required }}
         availability={
-          reason.trim()
+          (revision ? reason.trim() : draft)
             ? { kind: "allowed" }
             : { kind: "unavailable", reason: "context-incomplete" }
         }
-        intentRevision={JSON.stringify([revision, reason])}
+        intentRevision={JSON.stringify([revision, reason, draft?.fileName])}
         createPlan={() => {
-          const request = prepareKnowledgePublication(scope.projectId, revision, reason);
+          const action = revision
+            ? {
+                request: prepareKnowledgePublication(scope.projectId, revision, reason),
+                target: revision,
+                title: `${name} · 草稿版本 ${revision.reference.versionId}`,
+              }
+            : draft && {
+                request: prepareKnowledgeDraft(scope.projectId, draft),
+                target: draft.snapshot,
+                title: `${draft.fileName} · ${draft.count} 项`,
+              };
+          if (!action) throw clientError("CONTRACT_INVALID");
+          const { request, target } = action;
           const { commandId, idempotencyKey } = request.envelope;
           return {
             confirmationId: `confirm-${commandId}`,
             operationId: request.branch,
             scope,
-            targets: [revision],
-            inputVersions: [revision.reference],
-            expectedFacts: ["所选草稿尚未发布"],
+            targets: [target],
+            inputVersions: [target.reference],
+            expectedFacts: [revision ? "所选草稿尚未发布" : "核对准备快照、来源及证据"],
             summary: {
               action: label,
-              target: `${name} · 草稿版本 ${revision.reference.versionId}`,
+              target: action.title,
               project: state.value.projectName || "当前工程",
-              impact: `确认后在本工程生效。发布理由为“${reason.trim()}”。`,
+              impact: revision
+                ? `确认后在本工程生效。发布理由为“${reason.trim()}”。`
+                : "校验通过后登记为草稿，核对正文后另行发布。",
             },
-            externalEffects: [`生成${name}正式版本并记录发布理由`],
+            externalEffects: [revision ? `生成${name}正式版本并记录发布理由` : label],
             impact: "standard",
             commandId,
             idempotencyKey,
@@ -500,11 +550,15 @@ function DraftPublication({
         }}
         submit={async ({ request }) => ({
           kind: "reference",
-          resultRef: await sendKnowledgePublication(request),
+          resultRef: await sendKnowledgeChange(request),
         })}
         onSucceeded={(result) => {
-          if (result.kind === "reference" && result.resultRef.kind === "knowledge-release")
-            onPublished(result.resultRef);
+          if (
+            result.kind === "reference" &&
+            (result.resultRef.kind === "knowledge-release" ||
+              result.resultRef.kind === "knowledge-revision")
+          )
+            onSaved(result.resultRef);
         }}
       />
     </div>
@@ -534,6 +588,15 @@ function GovernanceCatalogContent({
   };
   const identificationKnowledge =
     definitionType === "process-model" || definitionType === "risk-mechanism";
+  const onSaved = (ref: KnowledgeRevisionRefV1 | KnowledgeReleaseRefV1) => {
+    const next = selectionParams(
+      ref.kind === "knowledge-release"
+        ? { definitionType, currentReleaseRef: ref }
+        : { definitionType, currentRevisionRef: ref },
+    );
+    next.delete("lifecycleStatus");
+    setSearchParams(next, { replace: true });
+  };
   const selectionKey = searchParams.toString();
   const selectionForSection = () => {
     if (
@@ -617,7 +680,16 @@ function GovernanceCatalogContent({
           page === null ? null : (
             <Card title={title}>
               {page.items.length === 0 ? (
-                <div className="kme-empty">{emptyMessage}</div>
+                <>
+                  <div className="kme-empty">{emptyMessage}</div>
+                  {identificationKnowledge &&
+                    page.totalCount === 0 &&
+                    !status &&
+                    !cursor &&
+                    searchParams.get("allScopes") !== "1" && (
+                      <DraftAction definitionType={definitionType} onSaved={onSaved} />
+                    )}
+                </>
               ) : (
                 <DataTable
                   columns={[
@@ -691,14 +763,10 @@ function GovernanceCatalogContent({
                 identificationKnowledge &&
                 !searchParams.has("entry") &&
                 searchParams.get("allScopes") !== "1" && (
-                  <DraftPublication
+                  <DraftAction
                     revision={value.ref}
-                    name={definitionTypeLabel(definitionType)}
-                    onPublished={(currentReleaseRef) => {
-                      const next = selectionParams({ definitionType, currentReleaseRef });
-                      next.delete("lifecycleStatus");
-                      setSearchParams(next, { replace: true });
-                    }}
+                    definitionType={definitionType}
+                    onSaved={onSaved}
                   />
                 )}
               <TechnicalDetails

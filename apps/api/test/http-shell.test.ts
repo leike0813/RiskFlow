@@ -1293,6 +1293,121 @@ const appFor = (ports: ApiPortsV1 = {}) =>
 const jsonHeaders = { origin: ORIGIN, "content-type": "application/json" };
 
 describe("C09 HTTP shell", () => {
+  it("受权首版识别包从正文取证据，严格转为工件修订且不发布", async () => {
+    const sourceVersion = { entityId: "source", versionId: "1" };
+    const evidence = [{ sourceVersion, locator: { sourceSegmentId: "segment" } }];
+    const candidatePackage = {
+      schemaVersion: "1",
+      projectId: "project",
+      definitionType: "process-model",
+      validationPolicyRef: { entityId: "policy", versionId: "1" },
+      preparationSnapshotRef: {
+        kind: "identification-preparation-snapshot",
+        reference: { entityId: "snapshot", versionId: "1" },
+      },
+      generatedAt: NOW,
+      nodes: [
+        {
+          nodeId: "node",
+          processKind: "扩径准备",
+          inputs: ["合成样本"],
+          outputs: ["待甲方复核"],
+          equipmentRefs: [],
+          structuralComponentRefs: [],
+          stateParameters: [],
+          monitoringIndicators: [],
+          applicability: {
+            constructionMethod: ["盾构"],
+            stratumCondition: ["软土"],
+            engineeringStage: ["掘进"],
+          },
+          evidence,
+        },
+      ],
+      dependencyEdges: [],
+    };
+    const stores: unknown[] = [];
+    const commands: unknown[] = [];
+    const child = { ...scope, reference: { entityId: "child", versionId: "current" } };
+    const access = accessStub();
+    const app = buildApi({
+      access: {
+        ...access,
+        authorize: async (request) => {
+          expect(request.requestedSpatialScopeRefs).toEqual([scope, child]);
+          expect(request.requestedSourceVersionRefs).toEqual([
+            { kind: "source-version", reference: sourceVersion },
+          ]);
+          const decision = await access.authorize(request);
+          return { ...decision, redacted: request.invocationId === "redacted" };
+        },
+      },
+      publicOrigin: ORIGIN,
+      ports: {
+        identificationDraft: {
+          resolveScopes: async () => [scope, child],
+          store: async (input) => {
+            stores.push(input);
+            return sourceBody().payload.sourceArtifactRef;
+          },
+        },
+        knowledgeModeling: {
+          govern: async (command) => {
+            commands.push(command);
+            return {
+              kind: "succeeded",
+              result: {
+                kind: "revision",
+                knowledgeRevisionRef: {
+                  kind: "knowledge-revision",
+                  reference: { entityId: "revision", versionId: "1" },
+                },
+              },
+            } as never;
+          },
+          resolve: async () => {
+            throw new Error("unused");
+          },
+          retrieve: async () => {
+            throw new Error("unused");
+          },
+        },
+      },
+    });
+    const submit = (payload: object, commandId = "import") =>
+      app.inject({
+        method: "POST",
+        url: "/api/v1/projects/project/commands/knowledge-modeling.submit-revision",
+        headers: { ...jsonHeaders, cookie: `${HTTP_COOKIE_NAME_V1}=opaque-token` },
+        payload: { ...sourceBody(), commandId, payload },
+      });
+    try {
+      expect((await submit({ candidatePackage, actorId: "other" })).statusCode).toBe(400);
+      expect(
+        (await submit({ candidatePackage: { ...candidatePackage, projectId: "other" } }))
+          .statusCode,
+      ).toBe(400);
+      expect((await submit({ candidatePackage }, "redacted")).statusCode).toBe(404);
+      expect(stores).toHaveLength(0);
+      const saved = await submit({ candidatePackage });
+      expect(saved.statusCode, saved.body).toBe(200);
+      expect(stores).toMatchObject([{ candidatePackage, evidenceReferences: evidence }]);
+      expect(commands).toMatchObject([
+        {
+          kind: "submit-revision",
+          commandId: "import",
+          payload: {
+            definitionType: "process-model",
+            candidateArtifactRef: sourceBody().payload.sourceArtifactRef,
+            evidenceReferences: evidence,
+          },
+        },
+      ]);
+    } finally {
+      await app.close();
+    }
+  });
+
   it.each([
     { error: new MaterialError("AUTHORIZATION_DENIED"), status: 404, code: "NOT_FOUND" },
     { error: new MaterialError("STALE_VERSION"), status: 409, code: "STALE_VERSION" },

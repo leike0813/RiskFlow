@@ -29,6 +29,7 @@ import {
   type ApprovalSubmissionRefV1,
   KnowledgeGovernanceReadBodyV1Schema,
   KnowledgeGovernanceSuccessV1Schema,
+  IdentificationPreparationSnapshotRefV1Schema,
   PublishApprovedReleasePayloadV1Schema,
   KnowledgeRevisionRefV1Schema,
   type KnowledgeRevisionRefV1,
@@ -1697,12 +1698,53 @@ export const prepareKnowledgePublication = (
     }),
   });
 
-export const sendKnowledgePublication = async (prepared: PreparedCommandV1) => {
+export const readKnowledgeDraft = async (projectId: string, definitionType: string, file: File) => {
+  if (file.size > 1_048_576) throw clientError("CONTRACT_INVALID");
+  const candidatePackage = asRecord(JSON.parse(await file.text()));
+  if (
+    candidatePackage.projectId !== projectId ||
+    candidatePackage.definitionType !== definitionType
+  )
+    throw clientError("CONTRACT_INVALID");
+  const body = asGovernanceBody(candidatePackage);
+  if (body.definitionType !== "process-model" && body.definitionType !== "risk-mechanism")
+    throw drift();
+  const entries = body.definitionType === "process-model" ? body.nodes : body.mechanisms;
+  if (!entries.length) throw clientError("CONTRACT_INVALID");
+  const snapshot = IdentificationPreparationSnapshotRefV1Schema.parse(
+    candidatePackage.preparationSnapshotRef,
+  );
+  return {
+    fileName: file.name,
+    count: entries.length,
+    snapshot,
+    candidatePackage,
+  };
+};
+
+export const prepareKnowledgeDraft = (
+  projectId: string,
+  draft: Awaited<ReturnType<typeof readKnowledgeDraft>>,
+) =>
+  prepareCommand({
+    projectId,
+    branch: "knowledge-modeling.submit-revision",
+    payload: { candidatePackage: draft.candidatePackage },
+  });
+
+export const sendKnowledgeChange = async (prepared: PreparedCommandV1) => {
   const result = KnowledgeGovernanceSuccessV1Schema.safeParse(
     unwrapQueryResult(await sendPreparedCommand(prepared)),
   );
-  if (!result.success || result.data.kind !== "release") throw drift();
-  return result.data.knowledgeReleaseRef;
+  if (!result.success) throw drift();
+  if (prepared.branch === "knowledge-modeling.submit-revision" && result.data.kind === "revision")
+    return result.data.knowledgeRevisionRef;
+  if (
+    prepared.branch === "knowledge-modeling.publish-approved-release" &&
+    result.data.kind === "release"
+  )
+    return result.data.knowledgeReleaseRef;
+  throw drift();
 };
 
 export const readKnowledgeRelease = async (

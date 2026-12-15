@@ -19,6 +19,7 @@ import {
   ProjectMaterialAdoptionResultV1Schema,
 } from "@riskflow/contracts/materials";
 import { AtomicCommitReceiptV1Schema } from "@riskflow/core/persistence";
+import { normalizeEvidenceReferences } from "@riskflow/core/artifacts";
 import {
   RuleFactReviewQueryV1Schema,
   RuleFactReviewResultV1Schema,
@@ -32,6 +33,7 @@ import {
 
 import {
   ProjectAccessPresentationRequestV1Schema,
+  SourceVersionRefSetV1Schema,
   branchActions,
   grantsBranchActions,
   type LocalIdentityAccessV1,
@@ -93,6 +95,7 @@ import {
   HTTP_SSE_MEDIA_TYPE_V1,
   HTTP_WORKFLOW_RUN_ID_MAX_LENGTH_V1,
   HttpTransportError,
+  IdentificationDraftPayloadSchema,
   SessionChangePasswordRequestV1Schema,
   SessionLoginRequestV1Schema,
   SessionLogoutRequestV1Schema,
@@ -412,6 +415,32 @@ const authorize = async (input: {
   return buildAuthorizationDecision(await input.access.authorize(request));
 };
 
+function identificationDraft(body: HttpCommandRequestV1, projectId: string) {
+  const parsed = IdentificationDraftPayloadSchema.safeParse(body.payload);
+  if (!parsed.success) return;
+  const { candidatePackage } = parsed.data;
+  z.literal(projectId).parse(candidatePackage.projectId);
+  z.undefined().parse(body.unit);
+  const entries =
+    candidatePackage.definitionType === "process-model"
+      ? [...candidatePackage.nodes, ...candidatePackage.dependencyEdges]
+      : candidatePackage.mechanisms;
+  const evidenceReferences = normalizeEvidenceReferences(
+    entries.flatMap((entry) => entry.evidence),
+  );
+  const sources = new Map(
+    evidenceReferences.map(({ sourceVersion }) => [
+      JSON.stringify(sourceVersion),
+      { kind: "source-version" as const, reference: sourceVersion },
+    ]),
+  );
+  return {
+    candidatePackage,
+    evidenceReferences,
+    sources: SourceVersionRefSetV1Schema.parse([...sources.values()]),
+  };
+}
+
 const runBusiness = async (input: {
   readonly entry: HttpRouteEntryV1;
   readonly request: FastifyRequest;
@@ -428,6 +457,14 @@ const runBusiness = async (input: {
     const body = input.entry.requestSchema.parse(input.request.body) as
       HttpCommandRequestV1 | HttpQueryRequestV1;
     const projectId = pathProjectId(input.request);
+    const draft =
+      input.entry.branch === "knowledge-modeling.submit-revision"
+        ? identificationDraft(body as HttpCommandRequestV1, projectId)
+        : undefined;
+    const scopes = draft
+      ? await input.ports.identificationDraft?.resolveScopes(projectId, draft.sources)
+      : body.requestedSpatialScopeRefs;
+    if (!scopes) throw new HttpTransportError(notFound(input.requestId, input.now));
     const decision = await authorize({
       access: input.options.access,
       // C06 verify 把授权上下文与签发时的 invocationId 绑定：下游 port 以领域
@@ -439,8 +476,8 @@ const runBusiness = async (input: {
       projectId,
       branch: input.entry.branch,
       sessionToken: token as string,
-      requestedSpatialScopeRefs: body.requestedSpatialScopeRefs,
-      requestedSourceVersionRefs: body.requestedSourceVersionRefs,
+      requestedSpatialScopeRefs: scopes,
+      requestedSourceVersionRefs: draft?.sources ?? body.requestedSourceVersionRefs,
       requestedAt: input.now.toISOString(),
     });
     if (
@@ -448,6 +485,26 @@ const runBusiness = async (input: {
       !holdsAllActions(decision.context.grantedActions, input.entry.requiredActions)
     ) {
       throw new HttpTransportError(notFound(input.requestId, input.now));
+    }
+    if (draft) {
+      const store = input.ports.identificationDraft?.store;
+      if (!store || decision.redacted)
+        throw new HttpTransportError(notFound(input.requestId, input.now));
+      const { commandId, idempotencyKey, issuedAt } = body as HttpCommandRequestV1;
+      const { candidatePackage, evidenceReferences } = draft;
+      const candidateArtifactRef = await store({
+        commandId,
+        idempotencyKey,
+        issuedAt,
+        authorization: decision.context,
+        candidatePackage,
+        evidenceReferences,
+      });
+      body.payload = {
+        definitionType: candidatePackage.definitionType,
+        candidateArtifactRef,
+        evidenceReferences,
+      };
     }
     const domainRequest =
       input.entry.mode === "command"

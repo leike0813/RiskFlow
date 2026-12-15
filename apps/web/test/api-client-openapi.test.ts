@@ -4,7 +4,9 @@ import { SESSION_REQUIRED_EVENT } from "../src/api/sessionEvents.js";
 import {
   prepareStartAssessment,
   prepareKnowledgePublication,
-  sendKnowledgePublication,
+  sendKnowledgeChange,
+  readKnowledgeDraft,
+  prepareKnowledgeDraft,
   readIdentificationRun,
   readKnowledgeRelease,
   readShareableKnowledgeRelease,
@@ -103,7 +105,7 @@ it("工程知识发布冻结所选草稿和理由，只接受正式发布回执"
       }),
     );
   try {
-    await expect(sendKnowledgePublication(command)).resolves.toEqual(releaseRef);
+    await expect(sendKnowledgeChange(command)).resolves.toEqual(releaseRef);
     const [url, init] = fetcher.mock.calls[0]!;
     expect(String(url)).toContain(
       "/api/v1/projects/project/commands/knowledge-modeling.publish-approved-release",
@@ -111,13 +113,47 @@ it("工程知识发布冻结所选草稿和理由，只接受正式发布回执"
     expect(JSON.parse(String(init?.body))).toMatchObject({
       payload: { revisionRef, reason, effectiveFrom: expect.any(String) },
     });
-    await expect(sendKnowledgePublication(command)).rejects.toMatchObject({
+    await expect(sendKnowledgeChange(command)).rejects.toMatchObject({
       error: { code: "TERMINAL_FAILURE" },
     });
     expect(fetcher.mock.calls[1]![1]?.body).toBe(init?.body);
   } finally {
     fetcher.mockRestore();
   }
+});
+
+it("首版候选只能导入所属工程和对应目录，保留原始包交服务端校验", async () => {
+  const candidatePackage = {
+    definitionType: "process-model",
+    projectId: "project",
+    preparationSnapshotRef: {
+      kind: "identification-preparation-snapshot",
+      reference: { entityId: "snapshot", versionId: "1" },
+    },
+    nodes: [
+      {
+        nodeId: "node",
+        processKind: "扩径准备",
+        inputs: ["合成样本"],
+        outputs: ["待甲方复核"],
+        equipmentRefs: [],
+        structuralComponentRefs: [],
+        stateParameters: [],
+        monitoringIndicators: [],
+        evidence: [],
+      },
+    ],
+    dependencyEdges: [],
+  };
+  const file = new File([JSON.stringify(candidatePackage)], "首版.json");
+  await expect(readKnowledgeDraft("other", "process-model", file)).rejects.toThrow();
+  await expect(readKnowledgeDraft("project", "risk-mechanism", file)).rejects.toThrow();
+  const draft = await readKnowledgeDraft("project", "process-model", file);
+  expect(draft.count).toBe(1);
+  expect(prepareKnowledgeDraft("project", draft)).toMatchObject({
+    branch: "knowledge-modeling.submit-revision",
+    envelope: { payload: { candidatePackage } },
+  });
 });
 
 it("系统知识治理命令经系统级入口提交并校验对应结果", async () => {

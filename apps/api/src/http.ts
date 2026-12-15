@@ -10,6 +10,10 @@ import {
 } from "@riskflow/contracts/workflows";
 import { ArtifactStoreError } from "@riskflow/core/artifacts";
 import {
+  ProcessModelPackageV1Schema,
+  RiskMechanismPackageV1Schema,
+} from "@riskflow/core/identification-knowledge";
+import {
   MaterialError,
   type MaterialCatalogReaderV1,
   type ProjectMaterialAdoptionServiceV1,
@@ -219,6 +223,7 @@ import {
   type WarningResponseReadQueryV1,
   type RunSubscriptionRequestV1,
   type AuthorizationContextV2,
+  type ContentArtifactRefV1,
   type ProjectionSubscriptionResultV1,
   type SpatialScopeRefV1,
   type SourceAccessGrantRefV1,
@@ -254,6 +259,7 @@ import {
   IdentifierSchema,
   IsoDateTimeSchema,
   VersionReferenceSchema,
+  type EvidenceReference,
 } from "@riskflow/contracts/common";
 import {
   SystemAdministrationCommandPayloadV1Schema,
@@ -509,6 +515,13 @@ const payloadSchemaFor = (schema: ZodType, kind: string): ZodType => {
   return payload as ZodType;
 };
 
+export const IdentificationDraftPayloadSchema = z.strictObject({
+  candidatePackage: z.discriminatedUnion("definitionType", [
+    ProcessModelPackageV1Schema,
+    RiskMechanismPackageV1Schema,
+  ]),
+});
+
 /**
  * 命令传输信封：按单元落位的分支在此强制 `unit`，缺失以契约失败拒绝；
  * 「哪些命令按单元落位」只由契约层的 `isUnitScopedCommandBranchV1` 判定。
@@ -520,7 +533,10 @@ const commandTransportSchemaFor = (schema: ZodType, kind: string, requiresUnit: 
     commandId: IdentifierSchema,
     idempotencyKey: IdentifierSchema,
     issuedAt: IsoDateTimeSchema,
-    payload: payloadSchemaFor(schema, kind),
+    payload:
+      kind === "submit-revision"
+        ? z.union([payloadSchemaFor(schema, kind), IdentificationDraftPayloadSchema])
+        : payloadSchemaFor(schema, kind),
   });
 
 const queryTransportSchemaFor = (schema: ZodType, kind: string): ZodType =>
@@ -597,6 +613,21 @@ export interface ApiPortsV1 {
   readonly engineeringData?: EngineeringDataPortV1;
   readonly engineeringDataRead?: Pick<EngineeringDataPortV1, "read">;
   readonly knowledgeModeling?: KnowledgeModelingPortV1;
+  readonly identificationDraft?: {
+    resolveScopes(
+      projectId: string,
+      sources: readonly SourceVersionRefV1[],
+    ): Promise<SpatialScopeRefV1[] | undefined>;
+    store: (
+      input: z.infer<typeof IdentificationDraftPayloadSchema> & {
+        commandId: string;
+        idempotencyKey: string;
+        issuedAt: string;
+        authorization: AuthorizationContextV2;
+        evidenceReferences: EvidenceReference[];
+      },
+    ) => Promise<ContentArtifactRefV1>;
+  };
   /** C19 组装窄端口：独立注入位，未注入时对应命令分支不激活。 */
   readonly applicableRuleSetAssembly?: ApplicableRuleSetAssemblyPortV1;
   readonly reassignRecord?: (

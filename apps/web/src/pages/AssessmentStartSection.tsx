@@ -404,9 +404,10 @@ function HistoryChangedOptions({
   readonly selected: readonly ContractReferenceV1[];
   readonly summaryFor: (reference: ContractReferenceV1) => string | null;
 }) {
+  const unit = useCurrentUnit();
   const history = usePageQuery<ReassessmentHistoryView>(
-    (projectId, signal) => readReassessmentHistory(projectId, { riskInput }, signal),
-    [riskInput.kind, riskInput.reference.entityId, riskInput.reference.versionId],
+    (projectId, signal) => readReassessmentHistory(projectId, { riskInput, unit }, signal),
+    [unit, riskInput],
   );
   return (
     <PageStateView
@@ -798,13 +799,12 @@ export default function AssessmentStartSection() {
   // 前驱目录按所选精确风险输入查询：没有精确风险输入就不发起查询。
   const predecessors = usePageQuery<RecordCatalogView | null>(
     (projectId, signal) =>
-      invalidSelection || entryMode !== "reassess" || riskInput === null
+      invalidSelection || !unit || entryMode !== "reassess" || riskInput === null
         ? Promise.resolve(null)
         : readAssessmentRecordCatalog(
             projectId,
             {
-              // 前驱按所选精确风险输入查询：该输入的任何已入库记录都可能是前驱，
-              // 不按入口模式过滤，也不从全工程首页凑一个前驱。
+              unit,
               riskInput,
               ...(predecessorCursor === undefined ? {} : { cursor: predecessorCursor }),
             },
@@ -816,6 +816,7 @@ export default function AssessmentStartSection() {
       riskInput?.kind,
       riskInput?.reference.entityId,
       riskInput?.reference.versionId,
+      unitKey,
       predecessorCursor,
     ],
   );
@@ -829,13 +830,18 @@ export default function AssessmentStartSection() {
       : null);
   const predecessorRecord = usePageQuery(
     (projectId, signal) =>
-      predecessorRef === null
+      !unit || entryMode !== "reassess" || predecessorRef === null
         ? Promise.resolve(null)
-        : readAssessmentRecord(projectId, predecessorRef, signal),
-    [predecessorRef?.reference.entityId, predecessorRef?.reference.versionId],
+        : readAssessmentRecord(projectId, predecessorRef, signal, unit),
+    [unitKey, entryMode, predecessorRef],
   );
 
-  // 重评预填只认精确风险输入：换了输入或换了入口就重新预填。
+  const predecessorReady =
+    previousRecord !== null &&
+    predecessorRecord.state.kind === "ready" &&
+    predecessorRecord.state.value !== null;
+
+  // 在本次单元内，换了风险输入或入口就重新预填。
   const reassessPrefillKey =
     entryMode === "reassess" && riskInput !== null
       ? JSON.stringify([
@@ -943,7 +949,7 @@ export default function AssessmentStartSection() {
     revisionRef === null ||
     riskInput === null ||
     applicability === null ||
-    (entryMode === "reassess" && (previousRecord === null || !changedComplete));
+    (entryMode === "reassess" && (!predecessorReady || !changedComplete));
   const runnable =
     unit !== undefined &&
     scope !== null &&
@@ -1335,6 +1341,12 @@ export default function AssessmentStartSection() {
                     ))}
                   </select>
                 </label>
+                {previousRecord !== null &&
+                  !predecessorReady &&
+                  predecessorRecord.state.kind !== "loading" &&
+                  predecessorRecord.state.kind !== "idle" && (
+                    <p role="alert">当前单元无法读取这条前驱评估记录，请重新选择。</p>
+                  )}
                 {previousRecord !== null && (
                   <TechnicalDetails
                     items={[

@@ -5922,6 +5922,7 @@ export class PostgresRiskAssessmentEngine
     },
   ): Promise<{
     readonly rows: readonly Selectable<RiskAssessmentRecordRow>[];
+    readonly coveredScopes: readonly SpatialScopeRefV1[];
     readonly hasMore: boolean;
   }> {
     const coveredScopes = await this.#recordReadScopes(options.verified);
@@ -5961,6 +5962,7 @@ export class PostgresRiskAssessmentEngine
     }
     return {
       rows: rows.slice(0, options.pageSize),
+      coveredScopes,
       hasMore: rows.length > options.pageSize,
     };
   }
@@ -6593,7 +6595,19 @@ export class PostgresRiskAssessmentEngine
       ascending: true,
     });
     const preparations = await this.#preparationsOf(command, page.rows);
-    // 空页无需入口事实：没有记录就没有可解释对象，也不必换取下游授权。
+    // 入口按页批量读，权限仅覆盖本页每条记录在单条解释时可用的区段和来源。
+    const scopes = new Map<string, SpatialScopeRefV1>();
+    const sources = new Map<string, SourceVersionRefV1>();
+    for (const preparation of preparations.values()) {
+      const binding = this.#preparationBinding(
+        command.queryId,
+        verified,
+        AssessmentPreparationSnapshotV1Schema.parse(preparation.snapshot_payload),
+        page.coveredScopes,
+      );
+      for (const ref of binding.spatialScopeRefs) scopes.set(versionKey(ref.reference), ref);
+      for (const ref of binding.sourceVersionRefs) sources.set(versionKey(ref.reference), ref);
+    }
     const entries =
       page.rows.length === 0
         ? ({ kind: "succeeded", entries: [] } as const)
@@ -6610,6 +6624,7 @@ export class PostgresRiskAssessmentEngine
               }),
               verified,
               "projection.query",
+              { spatialScopeRefs: [...scopes.values()], sourceVersionRefs: [...sources.values()] },
             ),
             assessmentRecordRefs: page.rows.map((row) => ({
               kind: "risk-assessment-record" as const,

@@ -2232,6 +2232,69 @@ test("启动向导响应丢失后按原身份原载荷重试，取得同一运�
   await page.waitForURL(/assessment\/runs\/[^?]+\?.*version=/, { timeout: 60_000 });
 });
 
+test("重评按当前单元读取前驱和变化依据，失效版本不能提交", async ({ page }) => {
+  const risk = server.assessStartInput.riskInput;
+  const route = (extra = {}) =>
+    withProject("/assessment?mode=start", {
+      entryMode: "reassess",
+      riskKind: risk.kind,
+      riskId: risk.reference.entityId,
+      riskVersion: risk.reference.versionId,
+      scope: server.unit.businessSpatialScopeRef.reference.entityId,
+      scopeVersion: server.unit.businessSpatialScopeRef.reference.versionId,
+      ...extra,
+    });
+  const read = (operation: string) =>
+    page.waitForResponse((response) => {
+      if (!response.url().endsWith("/queries/risk-assessment.read")) return false;
+      const payload = response.request().postDataJSON().payload;
+      return (
+        payload.operation === operation &&
+        (operation !== "record-catalog" || payload.riskInput) &&
+        (operation !== "record-read" ||
+          payload.assessmentRecordRef.reference.versionId === "missing-version")
+      );
+    });
+  const catalog = read("record-catalog");
+  await login(page, server.operatorLogin, route());
+  const list = await catalog;
+  expect(list.request().postDataJSON()).toMatchObject({
+    unit: server.unit,
+    payload: { riskInput: risk },
+  });
+  expect(list.status()).toBe(200);
+  const items = (await list.json()).result.items;
+  expect(items.length).toBeGreaterThan(0);
+  const previous = items[0].assessmentRecordRef;
+  await expect(page.getByRole("combobox", { name: "前驱评估记录", exact: true })).toHaveValue(
+    JSON.stringify(previous),
+  );
+  const history = read("reassessment-history");
+  await page.getByRole("button", { name: "历史已登记引用", exact: true }).click();
+  const result = await history;
+  expect(result.request().postDataJSON()).toMatchObject({
+    unit: server.unit,
+    payload: { riskInput: risk },
+  });
+  expect(result.status()).toBe(200);
+
+  const missing = { ...previous.reference, versionId: "missing-version" };
+  const lookup = read("record-read");
+  await login(
+    page,
+    server.operatorLogin,
+    route({ previous: missing.entityId, previousVersion: missing.versionId }),
+  );
+  const detail = await lookup;
+  expect(detail.request().postDataJSON()).toMatchObject({
+    unit: server.unit,
+    payload: { assessmentRecordRef: { reference: missing } },
+  });
+  expect(detail.ok()).toBe(false);
+  await expect(page.getByRole("alert").filter({ hasText: /前驱/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "启动评估", exact: true })).toBeDisabled();
+});
+
 test("启动向导以完整精确引用提交重评，返回真实重评运行", async ({ page }) => {
   test.setTimeout(240_000);
   await page.setViewportSize({ width: 1024, height: 600 });

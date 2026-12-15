@@ -558,7 +558,11 @@ function PendingAssessmentQueue() {
 
         {formOpen && !allScopes && (
           <div style={{ marginTop: 16 }}>
-            <AssessmentStartSection />
+            {currentUnit ? (
+              <AssessmentStartSection key={currentUnitKey} />
+            ) : (
+              <p className="ar-note">请先选择评估单元和本次工序。</p>
+            )}
           </div>
         )}
         {allScopes && formOpen && (

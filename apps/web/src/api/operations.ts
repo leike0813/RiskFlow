@@ -3528,6 +3528,7 @@ export interface ReassessmentHistoryView {
 export const readReassessmentHistory = async (
   projectId: string,
   input: {
+    readonly unit?: EvaluationUnitRefV1 | undefined;
     readonly riskInput: KindRef;
     readonly spatialScopeRef?: KindRef;
     readonly pageSize?: number;
@@ -3545,6 +3546,7 @@ export const readReassessmentHistory = async (
       ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
     },
     signal,
+    input.unit,
   );
   if (result.kind !== "reassessment-history") throw drift();
   return {
@@ -3588,11 +3590,13 @@ export const readAssessmentRecord = async (
   projectId: string,
   assessmentRecordRef: KindRef,
   signal?: AbortSignal,
+  unit?: EvaluationUnitRefV1,
 ): Promise<AssessmentRecordView> => {
   const result = await submitAssessmentRead(
     projectId,
     { operation: "record-read", assessmentRecordRef },
     signal,
+    unit,
   );
   if (result.kind !== "record-read") throw drift();
   const axes = asRecord(result.axes);

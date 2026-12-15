@@ -31,7 +31,6 @@ export default function ProcessModelGovernancePage() {
         <header className="page-header">
           <div>
             <h1 className="page-title">{KNOWLEDGE_ROUTE_TITLES_V1["/knowledge/process-model"]}</h1>
-            <p className="page-subtitle">工序节点、依赖关系与状态参数（只读）</p>
           </div>
         </header>
 
@@ -40,7 +39,7 @@ export default function ProcessModelGovernancePage() {
         <GovernanceCatalogSection
           definitionType="process-model"
           title={KNOWLEDGE_ROUTE_TITLES_V1["/knowledge/process-model"]}
-          emptyMessage="当前工程尚无已发布工序模型"
+          emptyMessage="当前筛选下无工序模型"
           renderBody={(body: GovernanceBodyView, ref: KindRef) => {
             if (body.definitionType !== "process-model") return null;
             // 两套互斥参数按完整引用种类构造：修订不能被写成发布参数，刷新仍读同一版本。

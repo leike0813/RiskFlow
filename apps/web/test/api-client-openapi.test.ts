@@ -3,6 +3,8 @@ import { postQuery, postRaw } from "../src/api/client.js";
 import { SESSION_REQUIRED_EVENT } from "../src/api/sessionEvents.js";
 import {
   prepareStartAssessment,
+  prepareKnowledgePublication,
+  sendKnowledgePublication,
   readIdentificationRun,
   readKnowledgeRelease,
   readShareableKnowledgeRelease,
@@ -73,6 +75,50 @@ it.each(["STALE_VERSION", "IDEMPOTENCY_CONFLICT"])(
     });
   },
 );
+
+it("工程知识发布冻结所选草稿和理由，只接受正式发布回执", async () => {
+  const revisionRef = {
+    kind: "knowledge-revision",
+    reference: { entityId: "draft-1", versionId: "3" },
+  } as const;
+  const releaseRef = {
+    kind: "knowledge-release",
+    reference: { entityId: "release-1", versionId: "4" },
+  };
+  expect(() => prepareKnowledgePublication("project", revisionRef, "  ")).toThrow();
+  const reason = "合成样本，待甲方复核";
+  const command = prepareKnowledgePublication("project", revisionRef, ` ${reason} `);
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      Response.json({
+        kind: "succeeded",
+        result: { kind: "release", knowledgeReleaseRef: releaseRef },
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        kind: "succeeded",
+        result: { kind: "revision", knowledgeRevisionRef: revisionRef },
+      }),
+    );
+  try {
+    await expect(sendKnowledgePublication(command)).resolves.toEqual(releaseRef);
+    const [url, init] = fetcher.mock.calls[0]!;
+    expect(String(url)).toContain(
+      "/api/v1/projects/project/commands/knowledge-modeling.publish-approved-release",
+    );
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      payload: { revisionRef, reason, effectiveFrom: expect.any(String) },
+    });
+    await expect(sendKnowledgePublication(command)).rejects.toMatchObject({
+      error: { code: "TERMINAL_FAILURE" },
+    });
+    expect(fetcher.mock.calls[1]![1]?.body).toBe(init?.body);
+  } finally {
+    fetcher.mockRestore();
+  }
+});
 
 it("系统知识治理命令经系统级入口提交并校验对应结果", async () => {
   const releaseRef = {

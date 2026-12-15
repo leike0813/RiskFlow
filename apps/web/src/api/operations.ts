@@ -28,6 +28,12 @@ import {
   DecisionQueuePageV1Schema,
   type ApprovalSubmissionRefV1,
   KnowledgeGovernanceReadBodyV1Schema,
+  KnowledgeGovernanceSuccessV1Schema,
+  PublishApprovedReleasePayloadV1Schema,
+  KnowledgeRevisionRefV1Schema,
+  type KnowledgeRevisionRefV1,
+  KnowledgeReleaseRefV1Schema,
+  type KnowledgeReleaseRefV1,
   type KnowledgeGovernanceReadBodyV1,
   ContractReferenceV1Schema,
   AssessmentSourceFieldFactsV1Schema,
@@ -1624,7 +1630,7 @@ const asGovernanceBody = (value: unknown): GovernanceBodyView => {
 };
 
 export interface GovernanceRevisionView {
-  readonly revisionRef: KindRef;
+  readonly revisionRef: KnowledgeRevisionRefV1;
   readonly definitionRef: KindRef;
   readonly definitionType: string;
   readonly revisionStatus: string;
@@ -1633,7 +1639,7 @@ export interface GovernanceRevisionView {
 }
 
 export interface GovernanceReleaseView {
-  readonly releaseRef: KindRef;
+  readonly releaseRef: KnowledgeReleaseRefV1;
   readonly definitionRef: KindRef;
   readonly definitionType: string;
   readonly revisionRef: KindRef;
@@ -1664,14 +1670,39 @@ export const readKnowledgeRevision = async (
     }),
   );
   if (result.kind !== "read-definition-revision") throw drift();
+  const revision = KnowledgeRevisionRefV1Schema.safeParse(result.revisionRef);
+  if (!revision.success) throw drift();
   return {
-    revisionRef: asKindRef(result.revisionRef),
+    revisionRef: revision.data,
     definitionRef: asKindRef(result.definitionRef),
     definitionType: asString(result.definitionType),
     revisionStatus: asString(result.revisionStatus),
     evidenceReferences: asEvidenceList(result.evidenceReferences),
     body: asGovernanceBody(result.body),
   };
+};
+
+export const prepareKnowledgePublication = (
+  projectId: string,
+  revisionRef: KnowledgeRevisionRefV1,
+  reason: string,
+): PreparedCommandV1 =>
+  prepareCommand({
+    projectId,
+    branch: "knowledge-modeling.publish-approved-release",
+    payload: PublishApprovedReleasePayloadV1Schema.parse({
+      revisionRef,
+      effectiveFrom: new Date().toISOString(),
+      reason,
+    }),
+  });
+
+export const sendKnowledgePublication = async (prepared: PreparedCommandV1) => {
+  const result = KnowledgeGovernanceSuccessV1Schema.safeParse(
+    unwrapQueryResult(await sendPreparedCommand(prepared)),
+  );
+  if (!result.success || result.data.kind !== "release") throw drift();
+  return result.data.knowledgeReleaseRef;
 };
 
 export const readKnowledgeRelease = async (
@@ -1688,8 +1719,10 @@ export const readKnowledgeRelease = async (
     }),
   );
   if (result.kind !== "read-definition-release") throw drift();
+  const release = KnowledgeReleaseRefV1Schema.safeParse(result.releaseRef);
+  if (!release.success) throw drift();
   return {
-    releaseRef: asKindRef(result.releaseRef),
+    releaseRef: release.data,
     definitionRef: asKindRef(result.definitionRef),
     definitionType: asString(result.definitionType),
     revisionRef: asKindRef(result.revisionRef),

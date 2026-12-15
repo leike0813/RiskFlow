@@ -1,12 +1,20 @@
 import { useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
+import { Input } from "antd";
+import {
+  KNOWLEDGE_MODELING_PUBLISH_APPROVED_RELEASE_REQUIRED_ACTIONS as publishActions,
+  type KnowledgeReleaseRefV1,
+  type KnowledgeRevisionRefV1,
+} from "@riskflow/contracts/ports";
 
 import { StatusTag, type StatusTone } from "../components/StatusTag";
 import { Card } from "../components/Card";
 import { DataTable } from "../components/DataTable";
 import { PageStateView } from "../components/PageStateView";
 import { TechnicalDetails } from "../components/TechnicalDetails";
-import { clientError } from "../api/client";
+import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
+import { clientError, type PreparedCommandV1 } from "../api/client";
+import { C09_CLIENT_V1 } from "../api/http";
 import { useEngineering, usePageQuery } from "../api/engineering";
 import type {
   GovernanceBodyView,
@@ -17,8 +25,10 @@ import type {
 } from "../api/operations";
 import {
   listKnowledgeDefinitions,
+  prepareKnowledgePublication,
   readKnowledgeRelease,
   readKnowledgeRevision,
+  sendKnowledgePublication,
 } from "../api/operations";
 import { GOVERNANCE_MECHANISM_ENTRIES_V1, governancePathTitlesV1 } from "./governanceGroups";
 import "./governance.css";
@@ -250,7 +260,7 @@ export const exactSelectionKey = (selection: GovernanceExactSelectionV1): string
  */
 export const governanceSelectionPath = (
   base: string,
-  item: GovernanceListItemView,
+  item: Pick<GovernanceListItemView, "definitionType" | "currentReleaseRef" | "currentRevisionRef">,
   search: URLSearchParams,
 ): string => {
   const next = new URLSearchParams(search);
@@ -273,7 +283,7 @@ export const governanceSelectionPath = (
 /** 精确读取的正文与身份：版本、停用与生效时间都来自所选精确对象。 */
 export interface GovernanceExactBodyV1 {
   readonly body: GovernanceBodyView;
-  readonly ref: KindRef;
+  readonly ref: KnowledgeRevisionRefV1 | KnowledgeReleaseRefV1;
   readonly deactivatedAt?: string;
   readonly effectiveFrom?: string;
   readonly revisionStatus?: string;
@@ -419,6 +429,88 @@ export function GovernanceCatalogSection(props: GovernanceCatalogSectionPropsV1)
   );
 }
 
+function DraftPublication({
+  revision,
+  name,
+  onPublished,
+}: {
+  revision: KnowledgeRevisionRefV1;
+  name: string;
+  onPublished: (release: KnowledgeReleaseRefV1) => void;
+}) {
+  const { state, selector } = useEngineering();
+  const scope = useProjectConfirmationScope();
+  const access = usePageQuery(C09_CLIENT_V1.readProjectAccessPresentation, []);
+  const [reason, setReason] = useState("");
+  if (
+    scope?.kind !== "project" ||
+    scope.projectId !== selector.projectId ||
+    state.kind !== "ready" ||
+    access.state.kind !== "ready"
+  )
+    return null;
+  const { actions } = access.state.value;
+  if (!publishActions.every((action) => actions.includes(action))) return null;
+
+  const label = `发布${name}`;
+  return (
+    <div className="gov-release">
+      <label htmlFor="publication-reason">发布理由</label>
+      <Input.TextArea
+        id="publication-reason"
+        required
+        maxLength={4000}
+        autoSize={{ minRows: 1, maxRows: 4 }}
+        style={{ flex: "1 1 18rem" }}
+        value={reason}
+        onChange={(event) => setReason(event.target.value)}
+      />
+      <ConfirmButton<PreparedCommandV1>
+        label={label}
+        scope={scope}
+        requiredPermission={{ kind: "business", actions: publishActions }}
+        availability={
+          reason.trim()
+            ? { kind: "allowed" }
+            : { kind: "unavailable", reason: "context-incomplete" }
+        }
+        intentRevision={JSON.stringify([revision, reason])}
+        createPlan={() => {
+          const request = prepareKnowledgePublication(scope.projectId, revision, reason);
+          const { commandId, idempotencyKey } = request.envelope;
+          return {
+            confirmationId: `confirm-${commandId}`,
+            operationId: request.branch,
+            scope,
+            targets: [revision],
+            inputVersions: [revision.reference],
+            expectedFacts: ["所选草稿尚未发布"],
+            summary: {
+              action: label,
+              target: `${name} · 草稿版本 ${revision.reference.versionId}`,
+              project: state.value.projectName || "当前工程",
+              impact: `确认后在本工程生效。发布理由为“${reason.trim()}”。`,
+            },
+            externalEffects: [`生成${name}正式版本并记录发布理由`],
+            impact: "standard",
+            commandId,
+            idempotencyKey,
+            request,
+          };
+        }}
+        submit={async ({ request }) => ({
+          kind: "reference",
+          resultRef: await sendKnowledgePublication(request),
+        })}
+        onSucceeded={(result) => {
+          if (result.kind === "reference" && result.resultRef.kind === "knowledge-release")
+            onPublished(result.resultRef);
+        }}
+      />
+    </div>
+  );
+}
+
 function GovernanceCatalogContent({
   definitionType,
   title,
@@ -436,6 +528,12 @@ function GovernanceCatalogContent({
       : undefined;
   const [cursor, setCursor] = useState<string | undefined>(undefined);
   const currentPath = basePath ?? `/knowledge/${definitionType}`;
+  const selectionParams = (item: Parameters<typeof governanceSelectionPath>[1]) => {
+    const path = governanceSelectionPath(currentPath, item, searchParams);
+    return new URLSearchParams(path.slice(path.indexOf("?") + 1));
+  };
+  const identificationKnowledge =
+    definitionType === "process-model" || definitionType === "risk-mechanism";
   const selectionKey = searchParams.toString();
   const selectionForSection = () => {
     if (
@@ -544,8 +642,7 @@ function GovernanceCatalogContent({
                       (candidate) => candidate.definitionRef.reference.entityId === row.definition,
                     );
                     if (item === undefined) return;
-                    const path = governanceSelectionPath(currentPath, item, searchParams);
-                    setSearchParams(new URLSearchParams(path.slice(path.indexOf("?") + 1)));
+                    setSearchParams(selectionParams(item));
                   }}
                 />
               )}
@@ -589,7 +686,28 @@ function GovernanceCatalogContent({
                 {value.effectiveFrom !== undefined && <span>生效 {value.effectiveFrom}</span>}
                 {value.deactivatedAt !== undefined && <span>停用 {value.deactivatedAt}</span>}
               </div>
-              <TechnicalDetails title={`${title}详细内容`} open={searchParams.has("entry")}>
+              {value.ref.kind === "knowledge-revision" &&
+                value.revisionStatus === "draft" &&
+                identificationKnowledge &&
+                !searchParams.has("entry") &&
+                searchParams.get("allScopes") !== "1" && (
+                  <DraftPublication
+                    revision={value.ref}
+                    name={definitionTypeLabel(definitionType)}
+                    onPublished={(currentReleaseRef) => {
+                      const next = selectionParams({ definitionType, currentReleaseRef });
+                      next.delete("lifecycleStatus");
+                      setSearchParams(next, { replace: true });
+                    }}
+                  />
+                )}
+              <TechnicalDetails
+                title={`${title}详细内容`}
+                open={
+                  searchParams.has("entry") ||
+                  (identificationKnowledge && value.revisionStatus === "draft")
+                }
+              >
                 {renderBody(value.body, value.ref)}
               </TechnicalDetails>
               <TechnicalDetails

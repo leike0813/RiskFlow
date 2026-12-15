@@ -22,7 +22,6 @@ export default function MechanismLibraryPage() {
         <header className="page-header">
           <div>
             <h1 className="page-title">{KNOWLEDGE_ROUTE_TITLES_V1["/knowledge/mechanisms"]}</h1>
-            <p className="page-subtitle">风险机理条目及其与工序、监测指标的关联（只读）</p>
           </div>
         </header>
 

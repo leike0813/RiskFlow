@@ -2050,16 +2050,15 @@ export const startBusinessBrowserServer = async ({
     const latestSettlementMonitoringSnapshotRef = settlementSeries.laterSnapshotRef;
     // 可能性侧：泥水压力（演示数据 220 kPa 起，每秒 +20 kPa，cutoff 处 320 kPa）。
     // 监测指标名取自封闭词表 `MONITORING_INDICATOR_VALUES`，不能用词表外的自造名称。
-    const slurryPressureMonitoringSnapshotRef = (
-      await registerMonitoringSeries({
-        seriesId: "demo-c32-series-slurry-pressure",
-        monitoringObject: "泥水压力监测点",
-        monitoringIndicator: "泥水压力",
-        parameterCode: "slurry-pressure",
-        canonicalUnit: "kPa",
-        sampleAt: (second) => 120 + second * 20,
-      })
-    ).snapshotRef;
+    const slurryPressureSeries = await registerMonitoringSeries({
+      seriesId: "demo-c32-series-slurry-pressure",
+      monitoringObject: "泥水压力监测点",
+      monitoringIndicator: "泥水压力",
+      parameterCode: "slurry-pressure",
+      canonicalUnit: "kPa",
+      sampleAt: (second) => 120 + second * 20,
+    });
+    const slurryPressureMonitoringSnapshotRef = slurryPressureSeries.snapshotRef;
     // 合成重评输入：保持两项指标完整，以另一个真实登记快照表达沉降变化。
     const reassessmentSettlementMonitoringSnapshotRef = (
       await registerMonitoringSeries({
@@ -3266,7 +3265,7 @@ export const startBusinessBrowserServer = async ({
       RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1.acceptanceRouteSet,
       routeSet,
       routeSetAuth,
-      "accept-identification-results",
+      "start-identification",
     );
     const routeSetRow = RiskCandidateFinalizationResultRowV1Schema.parse({
       schemaVersion: "1",
@@ -5588,7 +5587,7 @@ export const startBusinessBrowserServer = async ({
         reason: "合成样本，待甲方复核",
       });
       const maintain = async (kind, payload, target) => {
-        const commandId = "demo-" + kind;
+        const commandId = "demo-" + kind + (payload.monitoringSeriesRef?.reference.entityId ?? "");
         const authorization = await operatorAuth(
           commandId,
           "engineering-data." + kind,
@@ -5656,18 +5655,19 @@ export const startBusinessBrowserServer = async ({
         nodeId: "PN-EXPAND-02",
       });
       await maintain("bind-segment", { ...create, ...retainedSourceSegments[0] }, unit);
-      await maintain(
-        "bind-monitoring-series",
-        {
-          ...create,
-          monitoringSeriesRef: kindRef(
-            "monitoring-series",
-            seriesRef.reference.entityId,
-            settlementSeries.seriesVersionId,
-          ),
-        },
-        unit,
-      );
+      for (const series of [settlementSeries, slurryPressureSeries])
+        await maintain(
+          "bind-monitoring-series",
+          {
+            ...create,
+            monitoringSeriesRef: kindRef(
+              "monitoring-series",
+              series.seriesRef.reference.entityId,
+              series.seriesVersionId,
+            ),
+          },
+          unit,
+        );
     }
 
     const scoringReview = {
@@ -6323,13 +6323,14 @@ export const startBusinessBrowserServer = async ({
                 authorizationPolicyRef: baseAuth.authorizationPolicyRef,
               }
             : {
-                code: "BUSINESS_BLOCKED",
-                category: "business-blocked",
-                retryable: false,
-                blockerKind: "dashboard-source-limit",
-                blockerRef: {
-                  kind: "query-result",
-                  reference: { entityId: `dashboard-${source}`, versionId: "1" },
+                code: "TRANSIENT_FAILURE",
+                category: "technical",
+                retryable: true,
+                attempt: 1,
+                retryPolicyRef: DEMO_RISK_FLOW_CONFIG.retryPolicyRef,
+                diagnosticRef: {
+                  kind: "diagnostic-artifact",
+                  reference: versionRef("dashboard-read"),
                 },
               }),
           stageCode: "risk-dashboard.source",
@@ -7889,6 +7890,7 @@ export const startBusinessBrowserServer = async ({
        */
       sourceA,
       assessmentSourceVersionRefs: downstreamSourceVersionRefs.map((ref) => ref.reference),
+      assessmentPreparationSourceVersionRefs: preparationSourceRefs.map((ref) => ref.reference),
       externalRiskEventRef,
       registerExternalRiskEvent,
       registerApplicabilitySnapshot,

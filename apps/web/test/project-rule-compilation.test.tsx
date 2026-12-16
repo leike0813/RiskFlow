@@ -207,6 +207,21 @@ describe("工程规则编制工作区", () => {
     ).toEqual([artifact("draft-body")]);
   });
 
+  it("条款清单为空时拒绝发布", () => {
+    const emptyHeader = structuredClone(header);
+    emptyHeader.data.counts.clauses = 0;
+    expect(() =>
+      compilationConfirmAction(
+        session,
+        emptyHeader,
+        ["A"],
+        [scope("A")],
+        [artifactKey("draft-body")],
+        "已核对条款",
+      ),
+    ).toThrow("CLAUSE_INVENTORY_EMPTY");
+  });
+
   it.each(["history", "failed", "superseded"])("拒绝%s草稿确认，原草稿仍可读取", (kind) => {
     const before = structuredClone(session);
     const changed = structuredClone(session);

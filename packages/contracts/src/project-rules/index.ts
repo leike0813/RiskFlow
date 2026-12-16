@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   AuditInfoSchema,
   EvidenceReferenceV2Schema,
+  EvidenceReferenceSchema,
   FileEvidenceReferenceV2Schema,
   ManualEvidenceReferenceV2Schema,
   InterfaceEvidenceReferenceV2Schema,
@@ -22,7 +23,8 @@ import {
   MonitoringSnapshotRefV1Schema,
   ReviewTaskRefV1Schema,
   ReviewDecisionRefV1Schema,
-  RiskInputVersionRefV1Schema,
+  RuleRuntimeSubjectV1Schema,
+  RuleRuntimeTargetV1Schema,
   RuleCompilationSessionRefV1Schema,
   SpatialScopeRefV1Schema,
   WorkflowRunRefV1Schema,
@@ -38,11 +40,7 @@ import {
   StructuredScoringRuleSchema,
 } from "../records/index.js";
 import { ProjectRulePurposeV1Schema } from "../vocabulary/index.js";
-import {
-  EquipmentComponentSchema,
-  StructuralComponentSchema,
-  MonitoringFeatureTypeV1Schema,
-} from "../vocabulary/index.js";
+import { MonitoringFeatureTypeV1Schema } from "../vocabulary/index.js";
 import { MonitoringSampleVersionRefV1Schema } from "../engineering-workspace/index.js";
 import { SourceDocumentBlockV1Schema } from "../engineering-workspace/document-workspace.js";
 import { MaterialOriginalV1Schema } from "../materials/index.js";
@@ -158,36 +156,12 @@ export const ProjectRuleScopeV1Schema = z.strictObject({
 });
 export type ProjectRuleScopeV1 = z.infer<typeof ProjectRuleScopeV1Schema>;
 
-export const RuleRuntimeSubjectV1Schema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("process-node"),
-    processModelReleaseRef: ProcessModelReleaseRefV1Schema,
-    nodeId: IdentifierSchema,
-  }),
-  z.strictObject({ kind: z.literal("risk-event"), riskInput: RiskInputVersionRefV1Schema }),
-]);
-export type RuleRuntimeSubjectV1 = z.infer<typeof RuleRuntimeSubjectV1Schema>;
-
-export const RuleRuntimeTargetV1Schema = z.union([
+export {
   RuleRuntimeSubjectV1Schema,
-  z.strictObject({
-    kind: z.literal("equipment"),
-    processModelReleaseRef: ProcessModelReleaseRefV1Schema,
-    nodeId: IdentifierSchema,
-    equipment: EquipmentComponentSchema,
-  }),
-  z.strictObject({
-    kind: z.literal("structural-component"),
-    processModelReleaseRef: ProcessModelReleaseRefV1Schema,
-    nodeId: IdentifierSchema,
-    component: StructuralComponentSchema,
-  }),
-  z.strictObject({
-    kind: z.literal("monitoring-point"),
-    monitoringSeriesRef: MonitoringSeriesRefV1Schema,
-  }),
-]);
-export type RuleRuntimeTargetV1 = z.infer<typeof RuleRuntimeTargetV1Schema>;
+  RuleRuntimeTargetV1Schema,
+  type RuleRuntimeSubjectV1,
+  type RuleRuntimeTargetV1,
+} from "../ports/index.js";
 
 export const ProjectRuleRuntimeContextIdentityV1Schema = z.strictObject({
   subject: RuleRuntimeSubjectV1Schema,
@@ -974,6 +948,13 @@ export const RuleCompilationCommandV1Schema = z.strictObject({
       selectedArtifactRefs: z.array(ContentArtifactRefV1Schema).min(1).max(128),
       availableScopes: z.array(ProjectRuleScopeV1Schema).min(1).max(512),
       inputManifestRef: ContentArtifactRefV1Schema,
+    }),
+    z.strictObject({
+      kind: z.literal("record-segment-check"),
+      check: manualRuleCheckV2
+        .omit({ reference: true, projectId: true, audit: true, evidence: true })
+        .extend({ segments: z.array(EvidenceReferenceSchema).min(1).max(128) })
+        .superRefine(checkCorrection),
     }),
     z.strictObject({
       kind: z.literal("record-manual-check"),

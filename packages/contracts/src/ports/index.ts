@@ -761,6 +761,37 @@ export const RiskInputVersionRefV1Schema = z.discriminatedUnion("kind", [
 ]);
 export type RiskInputVersionRefV1 = z.infer<typeof RiskInputVersionRefV1Schema>;
 
+export const RuleRuntimeSubjectV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("process-node"),
+    processModelReleaseRef: ProcessModelReleaseRefV1Schema,
+    nodeId: IdentifierSchema,
+  }),
+  z.strictObject({ kind: z.literal("risk-event"), riskInput: RiskInputVersionRefV1Schema }),
+]);
+export type RuleRuntimeSubjectV1 = z.infer<typeof RuleRuntimeSubjectV1Schema>;
+
+export const RuleRuntimeTargetV1Schema = z.union([
+  RuleRuntimeSubjectV1Schema,
+  z.strictObject({
+    kind: z.literal("equipment"),
+    processModelReleaseRef: ProcessModelReleaseRefV1Schema,
+    nodeId: IdentifierSchema,
+    equipment: EquipmentComponentSchema,
+  }),
+  z.strictObject({
+    kind: z.literal("structural-component"),
+    processModelReleaseRef: ProcessModelReleaseRefV1Schema,
+    nodeId: IdentifierSchema,
+    component: StructuralComponentSchema,
+  }),
+  z.strictObject({
+    kind: z.literal("monitoring-point"),
+    monitoringSeriesRef: MonitoringSeriesRefV1Schema,
+  }),
+]);
+export type RuleRuntimeTargetV1 = z.infer<typeof RuleRuntimeTargetV1Schema>;
+
 /**
  * 风险事实字段由契约层唯一定义：标准化风险记录与外部风险事件两个所属域只投影
  * 该形状的正式标量，消费方不得再定义第二套字段或标量类型。
@@ -2043,9 +2074,24 @@ export const UnitPreflightCommandV1Schema = commandSchema(
   unitIdentificationInput,
   IDENTIFICATION_UNIT_REQUIRED_ACTIONS,
 );
+export const ProjectRuleRuntimeCheckSelectionV1Schema = z.strictObject({
+  requiredManifestRef: ContentArtifactRefV1Schema,
+  ruleRef: VersionReferenceSchema,
+  checkRefs: z.array(VersionReferenceSchema).min(1).max(10000),
+});
+export type ProjectRuleRuntimeCheckSelectionV1 = z.infer<
+  typeof ProjectRuleRuntimeCheckSelectionV1Schema
+>;
+
 export const StartUnitCommandV1Schema = commandSchema(
   "start-unit",
-  unitIdentificationInput.extend({ resumeKnowledge: VersionReferenceSchema.optional() }),
+  unitIdentificationInput
+    .extend({
+      resumeKnowledge: VersionReferenceSchema.optional(),
+      resumeWaiting: VersionReferenceSchema.optional(),
+      selections: z.array(ProjectRuleRuntimeCheckSelectionV1Schema).min(1).max(10000).optional(),
+    })
+    .refine((p) => !(p.resumeKnowledge && p.resumeWaiting) && (!p.selections || !!p.resumeWaiting)),
   IDENTIFICATION_UNIT_REQUIRED_ACTIONS,
 );
 export type UnitPreflightCommandV1 = z.infer<typeof UnitPreflightCommandV1Schema>;
@@ -2054,6 +2100,17 @@ export const UnitPreflightV1Schema = z.strictObject({
   unit: EvaluationUnitRefV1Schema,
   canStart: z.boolean(),
   resumeKnowledge: VersionReferenceSchema.optional(),
+  resumeWaiting: VersionReferenceSchema.optional(),
+  identificationRunRef: WorkflowRunRefV1Schema.optional(),
+  sources: z
+    .array(
+      z.strictObject({
+        name: z.string().min(1),
+        version: z.number().int().positive(),
+        segmentCount: z.number().int().nonnegative(),
+      }),
+    )
+    .optional(),
   missing: z.array(z.string().trim().min(1).max(512)).max(256),
   readableSegmentCount: z.number().int().nonnegative(),
   unboundSegmentCount: z.number().int().nonnegative(),
@@ -2066,12 +2123,29 @@ export type UnitPreflightResultV1 = z.infer<typeof UnitPreflightResultV1Schema>;
 export type UnitRunStatusV1 =
   | "idle"
   | "active"
-  | {
-      readonly resumeKnowledge: VersionReference;
+  | { readonly blocked: string }
+  | ({
       readonly workflowRunRef: WorkflowRunRefV1;
-      readonly knowledgePreparationTaskRef: KnowledgePreparationTaskRefV1;
       readonly sourceVersionRefs: readonly SourceVersionRefV1[];
-    };
+      readonly graphVersion?: VersionReference | undefined;
+    } & (
+      | {
+          readonly resumeKnowledge: VersionReference;
+          readonly knowledgePreparationTaskRef: KnowledgePreparationTaskRefV1;
+        }
+      | {
+          readonly resumeWaiting: VersionReference;
+          readonly identificationRunRef: WorkflowRunRefV1;
+          readonly waiting: Extract<
+            WaitingRefV1,
+            { kind: "project-rule-check" | "approval" | "agent-task" }
+          >;
+          readonly cause?: Extract<
+            ResumeCauseV1,
+            { kind: "review-resolved" | "agent-task-completed" }
+          >;
+        }
+    ));
 
 /** 工序可以先于单元创建。调整已有空间顺序或资料缺项时复用原工序版本。 */
 const missingMaterials = z.array(z.string().trim().min(1).max(512)).max(256);
@@ -3375,15 +3449,6 @@ export const WorkflowRunTriggerTypeV1Schema = z.enum([
 ]);
 export type WorkflowRunTriggerTypeV1 = z.infer<typeof WorkflowRunTriggerTypeV1Schema>;
 
-export const ProjectRuleRuntimeCheckSelectionV1Schema = z.strictObject({
-  requiredManifestRef: ContentArtifactRefV1Schema,
-  ruleRef: VersionReferenceSchema,
-  checkRefs: z.array(VersionReferenceSchema).min(1).max(10000),
-});
-export type ProjectRuleRuntimeCheckSelectionV1 = z.infer<
-  typeof ProjectRuleRuntimeCheckSelectionV1Schema
->;
-
 export const ResumeCauseV1Schema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("rule-facts-available"),
@@ -4368,6 +4433,7 @@ export const WarningResponseRecordSuccessV1Schema = z.discriminatedUnion("kind",
     kind: z.literal("adoption"),
     routeDecisionRef: RouteDecisionRefV1Schema,
     forecastRunRef: WorkflowRunRefV1Schema,
+    followUpPending: z.literal(true).optional(),
     // 采纳即处置审批点的批准决定：决定引用随采纳结果交出，重放返回原决定。
     approvalDecisionRef: ApprovalDecisionRefV1Schema.optional(),
   }),
@@ -4382,6 +4448,7 @@ export const WarningResponseRecordSuccessV1Schema = z.discriminatedUnion("kind",
   z.strictObject({
     kind: z.literal("feedback"),
     feedbackRef: FeedbackRefV1Schema,
+    followUpPending: z.literal(true).optional(),
     effectForecastRef: EffectForecastRefV1Schema.optional(),
   }),
   z.strictObject({ kind: z.literal("deviation"), deviationRecordRef: DeviationRecordRefV1Schema }),
@@ -6366,6 +6433,25 @@ const RiskIdentificationRunReadHeaderV1Schema = RiskIdentificationRunListItemV1S
 
 /** 运行详情摘要：引用有界集合 + 结果计数，可由精确运行版本重放。 */
 export const RiskIdentificationRunReadSuccessV1Schema = z.strictObject({
+  manualChecks: z
+    .array(
+      z.strictObject({
+        ruleSetReleaseRef: KnowledgeReleaseRefV1Schema,
+        requiredManifestRef: ContentArtifactRefV1Schema,
+        ruleRef: VersionReferenceSchema,
+        targetRef: RuleRuntimeTargetV1Schema,
+        spatialScopeRef: SpatialScopeRefV1Schema,
+        observedAt: IsoDateTimeSchema,
+        name: z.string().min(1),
+        target: IdentifierSchema,
+        requirement: z.string().min(1),
+        requiredEvidence: z.array(IdentifierSchema),
+        checkRefs: z.array(VersionReferenceSchema),
+        ready: z.boolean(),
+      }),
+    )
+    .max(10000)
+    .optional(),
   processWorkItem: z
     .strictObject({
       workItemRef: IdentificationWorkItemRefV1Schema,

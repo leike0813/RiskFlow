@@ -215,7 +215,9 @@ export function ScoringReviewForm({
         )}
         {revision.items.length === 0 && revision.issues.length === 0 && (
           <p className="rv-muted">
-            尚未改判任何指标。可接受原候选，或根据现有证据改判；资料不足时请退回补充资料。
+            {review.candidate.items.some((item) => item.status !== "scored")
+              ? "部分指标缺少证据。可依据已有证据改判，仍无法评分时请填写理由，退回补资料。"
+              : "请核对各项依据。接受评分将采用原候选，改判时须选择相应证据。"}
           </p>
         )}
         {revision.ok ? (
@@ -265,9 +267,14 @@ function ScoringCandidateTable({
           );
           return (
             <tr key={indicator.indicatorId} data-scoring-candidate-row={indicator.indicatorId}>
-              <td>{indicator.name + "（" + indicator.indicatorId + "）"}</td>
+              <td>{indicator.name}</td>
               <td>{item?.status === "scored" ? "已评分" : "缺证据"}</td>
-              <td>{item?.status === "scored" ? (item.levelId ?? "—") : "—"}</td>
+              <td>
+                {item?.status === "scored"
+                  ? (indicator.rubric.levels.find((level) => level.levelId === item.levelId)
+                      ?.description ?? "—")
+                  : "—"}
+              </td>
               <td className="mono">{item?.status === "scored" ? (item.baseScore ?? "—") : "—"}</td>
               <td>{item?.reason ?? "—"}</td>
             </tr>
@@ -302,7 +309,7 @@ function ScoringItemEditor({
 
   return (
     <fieldset className="rv-candidates" data-scoring-item={indicator.indicatorId}>
-      <legend>{indicator.name + "（" + indicator.indicatorId + "）"}</legend>
+      <legend>{indicator.name}</legend>
       <p className="rv-muted">{rubric.instruction}</p>
       {item === undefined ? (
         <p className="rv-muted">候选缺少该指标，无法复核。</p>
@@ -323,9 +330,7 @@ function ScoringItemEditor({
                 <option value="">请选择档位</option>
                 {rubric.levels.map((levelOption) => (
                   <option key={levelOption.levelId} value={levelOption.levelId}>
-                    {levelOption.levelId +
-                      "｜" +
-                      levelOption.description +
+                    {levelOption.description +
                       "（" +
                       levelOption.minScore +
                       "~" +

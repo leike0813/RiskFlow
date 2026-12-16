@@ -537,13 +537,27 @@ test("项目管理员仍能打开精确复核和原决定确认", async ({ page 
     const presentation = await (await accessRead).json();
     expect(presentation.actions).toContain("approve-calibration");
     expect(presentation.actions).not.toContain("manage-system");
-    const queueItem = (
-      await reviewQueueRowByTask(page, audit().approvalSubmission.entityId)
-    ).getByRole("link");
-    await queueItem.click();
+    await page.getByRole("link", { name: "查看决定队列", exact: true }).click();
+    await page.getByRole("button", { name: "查看全部范围（只读）" }).click();
+    const submission = audit().approvalSubmission;
+    const row = await reviewQueueRowByTask(page, submission.entityId);
+    await row.getByRole("link").click();
+    await revealReviewDetailIdentity(page, submission.entityId);
+    await expect(page.locator("[data-review-decision]")).toHaveCount(0);
+    // 此历史提交未绑定单元。全范围入口保持只读，办理资格由精确提交的实际动作决定。
+    await gotoSpa(
+      page,
+      withProject(`/decisions/${encodeURIComponent(submission.entityId)}`, {
+        version: submission.versionId,
+      }),
+    );
     const approvalDetail = page.locator('[data-review-detail="true"]');
     await approvalDetail.locator('[data-review-decision="approve-unchanged"] button').click();
-    await expect(page.getByRole("dialog").getByRole("button", { name: "确认提交" })).toBeEnabled();
+    await expect(
+      page
+        .locator('dialog[aria-labelledby="confirmation-title"]')
+        .getByRole("button", { name: "确认提交" }),
+    ).toBeEnabled();
     await page.keyboard.press("Escape");
     await gotoSpa(
       page,

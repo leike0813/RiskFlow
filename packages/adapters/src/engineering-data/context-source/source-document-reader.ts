@@ -1507,6 +1507,27 @@ export class SourceDocumentReaderV1 implements SourceDocumentsPortV1 {
     });
     const valid = { ...query, projectId: request.projectId, sessionToken: request.sessionToken };
     switch (query.payload.kind) {
+      case "file-source": {
+        const { originalRef, parseResultRef } = query.payload;
+        const { rows } = await sql<{ source_entity_id: string; source_version_id: string }>`
+          SELECT source_entity_id, source_version_id FROM business.material_source_aliases
+          WHERE project_id = ${request.projectId} AND mapping_status = 'resolved'
+            AND original_id = ${originalRef.reference.entityId}
+            AND original_version_id = ${originalRef.reference.versionId}
+          LIMIT 2`.execute(this.#options.db);
+        if (rows.length !== 1) throw denied();
+        const sourceVersionRef = SourceVersionRefV1Schema.parse({
+          kind: "source-version",
+          reference: { entityId: rows[0]!.source_entity_id, versionId: rows[0]!.source_version_id },
+        });
+        await this.#authorizeSource(valid, sourceVersionRef, CONTENT_BRANCH);
+        const parse = await new PostgresMaterialStoreV1(this.#options.db).readParseResult(
+          parseResultRef,
+        );
+        if (parse?.status !== "succeeded" || !isDeepStrictEqual(parse.originalRef, originalRef))
+          throw denied();
+        return { kind: "succeeded", result: { kind: "file-source", sourceVersionRef } };
+      }
       case "library":
         return this.#library(valid);
       case "versions":

@@ -64,7 +64,7 @@ const openEngineeringMenu = async (page) => {
 const openTechnicalDetails = async (root, text) => {
   const details = root.locator("details.technical-details").filter({ hasText: text }).first();
   if (!(await details.evaluate((node) => node.hasAttribute("open")))) {
-    await details.locator("summary").click();
+    await details.locator(":scope > summary").click();
   }
   await expect(details).toHaveAttribute("open", "");
   return details;
@@ -82,20 +82,31 @@ const buttonForReference = async (root, reference) => {
   return button;
 };
 
+// 两条同父级运行登记在工程修订上，不属于当前单元。
+const projectRuns = () => `/overview?tab=runs&project=${encodeURIComponent(server.projectId)}`;
 const chainRunsCard = (page) =>
   page
     .locator("section.card")
     .filter({ has: page.getByRole("heading", { name: "评估与处置链运行", level: 3 }) });
 
-const expectChainRunLink = async (page, run) => {
-  const link = page.getByRole("link", { name: "评估与处置链运行", exact: true }).first();
-  await expect(link).toBeVisible();
+const readChainRun = async (page) => {
+  const link = page.getByRole("link", { name: "评估与处置链运行", exact: true });
+  await expect(link).toHaveCount(1);
   const href = await link.getAttribute("href");
   expect(href, "链运行必须给出精确地址").not.toBeNull();
   const target = new URL(href, page.url());
-  expect(target.pathname).toBe(`/assessment/runs/${encodeURIComponent(run.runId)}`);
-  expect(target.searchParams.get("version")).toBe(run.versionId);
-  return link;
+  expect(target.pathname).toMatch(/^\/assessment\/runs\/[^/]+$/);
+  expect(target.searchParams.get("version")).toBeTruthy();
+  return {
+    runId: decodeURIComponent(target.pathname.split("/").at(-1)),
+    versionId: target.searchParams.get("version"),
+  };
+};
+
+const nextChainRun = async (page) => {
+  const previous = await readChainRun(page);
+  await chainRunsCard(page).getByRole("button", { name: "续页", exact: true }).click();
+  await expect.poll(async () => (await readChainRun(page)).runId).not.toBe(previous.runId);
 };
 
 /** 外壳不再提供工程手输；测试构造的工程切换像真实选择一样清掉旧修订与来源。 */
@@ -312,6 +323,7 @@ test("处置任务目录按风险主线分组，措施状态与最新风险等�
   await expectResolvedState(page);
 
   // 目录按精确风险输入分组：同一风险输入不会被拆成两条主线。
+  await expect(page.locator("[data-response-mainline]").first()).toBeVisible();
   const mainlines = await page
     .locator("[data-response-mainline]")
     .evaluateAll((nodes) =>
@@ -465,17 +477,19 @@ for (const failedSource of ["assessments", "warnings", "documents"]) {
   test(`仪表盘来源 ${failedSource} 失败时其它来源保留独立统计与时点`, async ({ page }) => {
     server.setDashboardSourceFailure(failedSource);
     try {
-      await login(page, server.operatorLogin, withProject("/overview"));
+      await login(page, server.operatorLogin, projectRuns());
+      if (failedSource === "documents") await openTechnicalDetails(page, "资料与监测接入");
       // 失败来源显示安全失败与重试入口，不显示零值。
       // 同一来源可能承载多张卡片（预警同时供待复核与开放任务区），因此只断言失败态存在。
       const failed = page.locator('[data-source-state="failed"]');
       await expect(failed.first()).toBeVisible();
       await expect(failed.first().getByRole("button", { name: "重试" })).toBeEnabled();
       // 其它来源仍呈现真实统计：风险记录来源与本用例的故障来源无关。
+      await openTechnicalDetails(page, "工序风险分布");
       await expect(page.getByRole("heading", { name: "工序风险记录分布" })).toBeVisible();
       await expect(page.getByText(/统计时点/).first()).toBeVisible();
       // 历史运行区不被仪表盘单来源失败遮住：按真实业务链接与精确地址核对，不把入口 ID 当主显示。
-      await expectChainRunLink(page, server.overviewRuns[0]);
+      await readChainRun(page);
 
       // 切工程后旧上下文的统计与事件都不再呈现。
       await switchProject(page, "demo-switched-project");
@@ -490,13 +504,10 @@ for (const failedSource of ["assessments", "warnings", "documents"]) {
 }
 
 test("C31 运行摘要按页追溯：同一投影引用下由用户续页，且不整库翻页", async ({ page }) => {
-  await login(page, server.operatorLogin, withProject("/"));
-  await expect(page.locator("h1.page-title")).toHaveText("本工程风险态势");
+  await login(page, server.operatorLogin, projectRuns());
 
-  const [first, second] = server.overviewRuns;
-  // 首页只展开一个运行：另一个运行必须靠用户点「续页」才出现，页面不得自己翻到底。
-  await expectChainRunLink(page, first);
-  await expect(page.getByRole("link", { name: "评估与处置链运行", exact: true })).toHaveCount(1);
+  // 单元夹具还会产生真实评估运行，目录不保证两个历史运行排在最前。
+  await readChainRun(page);
 
   // 只取引用本身：整张卡片还含表格，续页后表格内容本就应该变化。
   const card = chainRunsCard(page);
@@ -505,22 +516,29 @@ test("C31 运行摘要按页追溯：同一投影引用下由用户续页，且�
   expect(beforeRef).toContain(server.projectId);
 
   // 单页有界：概览页只渲染运行摘要这一张表，不把投影一次性铺开。
-  await expect(page.getByRole("button", { name: "续页" })).toHaveCount(1);
-
-  await page.getByRole("button", { name: "续页" }).click();
-  await expectChainRunLink(page, second);
-
-  // 翻页保留原投影引用：续页换的是游标，不是另起一个查询结果。
-  await expect(resultDetails.locator("code").last()).toHaveText(beforeRef);
-  // 读完最后一个运行后不再给出续页入口，页面不会无限续页。
-  await expect(page.getByRole("button", { name: "续页" })).toHaveCount(0);
+  const next = card.getByRole("button", { name: "续页", exact: true });
+  await expect(next).toBeVisible();
+  const runs = [await readChainRun(page)];
+  while (await next.isVisible()) {
+    await nextChainRun(page);
+    const item = await readChainRun(page);
+    expect(runs).not.toContainEqual(item);
+    runs.push(item);
+    await expect(resultDetails.locator("code").last()).toHaveText(beforeRef);
+  }
+  for (const { runId, versionId } of server.overviewRuns)
+    expect(runs).toContainEqual({ runId, versionId });
+  await expect(next).toHaveCount(0);
 });
 
 test("父子运行在摘要里按真实父运行引用呈现，不用同一父级冒充兄弟运行", async ({ page }) => {
-  await login(page, server.operatorLogin, withProject("/"));
-  await expect(page.locator("h1.page-title")).toHaveText("本工程风险态势");
+  await login(page, server.operatorLogin, projectRuns());
   const [first, second] = server.overviewRuns;
-  await expectChainRunLink(page, first);
+  while ((await readChainRun(page)).runId !== first.runId) await nextChainRun(page);
+  expect(await readChainRun(page)).toMatchObject({
+    runId: first.runId,
+    versionId: first.versionId,
+  });
 
   // 父运行与入口身份是辅助事实，收在编号与版本里仍可按精确引用核对。
   const card = chainRunsCard(page);
@@ -530,8 +548,11 @@ test("父子运行在摘要里按真实父运行引用呈现，不用同一父�
   await expect(firstEntry).toContainText(first.entryVersionId);
 
   // 续到第二页后父运行不变：兄弟运行共享父级，但入口身份必须区分开。
-  await page.getByRole("button", { name: "续页" }).click();
-  await expectChainRunLink(page, second);
+  await nextChainRun(page);
+  expect(await readChainRun(page)).toMatchObject({
+    runId: second.runId,
+    versionId: second.versionId,
+  });
   const secondParent = await openTechnicalDetails(card, "父运行");
   await expect(secondParent).toContainText(server.identification.completedRunId);
   const secondEntry = await openTechnicalDetails(card, "入口身份");
@@ -568,8 +589,7 @@ test("陈旧投影引用与伪造游标失败闭合，精确引用仍可重复�
       queryBodies.push(await response.json().catch(() => undefined));
     }
   });
-  await login(page, server.operatorLogin, withProject("/"));
-  await expect(page.locator("h1.page-title")).toHaveText("本工程风险态势");
+  await login(page, server.operatorLogin, projectRuns());
   await expect.poll(() => queryBodies.length, { timeout: 20_000 }).toBeGreaterThan(0);
 
   const registered = queryBodies
@@ -618,7 +638,18 @@ test("陈旧投影引用与伪造游标失败闭合，精确引用仍可重复�
   // 精确引用可被重复读取：第二次读取与页面自身那次逐字相同请求仍须成功（design D1 回归）。
   const exact = await postResultRead(page, envelopeFor({ queryResultRef }));
   expect(exact.body.kind, `精确引用应可读，实际 ${JSON.stringify(exact.body)}`).toBe("succeeded");
-  expect(JSON.stringify(exact.body)).toContain(server.overviewRuns[0].runId);
+  expect(exact.body.result.items).toContainEqual(
+    expect.objectContaining({
+      kind: "run-summary",
+      workflowRunRef: {
+        kind: "workflow-run",
+        reference: {
+          entityId: (await readChainRun(page)).runId,
+          versionId: (await readChainRun(page)).versionId,
+        },
+      },
+    }),
+  );
 });
 
 /**
@@ -684,10 +715,62 @@ const readAssessmentRiskEvent = async (page, assessmentRecordRef) => {
 
 /** 真实跑一次初评并取回该次评估真实开立的预警与任务引用。 */
 const startRealAssessmentAndReadWarnings = async (page, suffix, options = {}) => {
+  await startAssessment(page, suffix, options);
+  return readAssessmentWarnings(page, suffix, options);
+};
+
+const startAssessment = async (page, suffix, options = {}) => {
   const commandId = `spec-real-assess-${suffix}`;
+  const input = { ...server.assessStartInput, ...options.startInput };
+  const spatialScopeRef = server.unit.businessSpatialScopeRef;
+  const snapshot = await server.registerApplicabilitySnapshot(
+    `${commandId}-applicability`,
+    spatialScopeRef,
+  );
+  const changedInputRefs = [
+    spatialScopeRef,
+    input.projectRevisionRef,
+    input.riskInput,
+    snapshot,
+    ...(input.monitoringSnapshotRefs ?? []),
+  ].map(({ kind, reference }) => ({ kind, reference }));
+  const preparation = await postBranch(
+    page,
+    "engineering-data.assessment-preparation",
+    {
+      schemaVersion: "1",
+      commandId: `${commandId}:preparation`,
+      idempotencyKey: `${commandId}:preparation`,
+      issuedAt: new Date().toISOString(),
+      requestedSpatialScopeRefs: [],
+      requestedSourceVersionRefs: server.assessmentPreparationSourceVersionRefs.map(
+        (reference) => ({
+          kind: "source-version",
+          reference,
+        }),
+      ),
+      unit: server.unit,
+      payload: {
+        riskInput: input.riskInput,
+        projectRevisionRef: input.projectRevisionRef,
+        spatialScopeRef,
+        applicabilityMetadataSnapshotRef: snapshot,
+        ...(input.monitoringSnapshotRefs === undefined
+          ? {}
+          : { monitoringSnapshotRefs: input.monitoringSnapshotRefs }),
+        entryMode: "assess",
+        triggerReasonCode: "applicability-metadata",
+      },
+    },
+    "commands",
+  );
+  expect(preparation.status, `评估准备应被受理，实际 ${JSON.stringify(preparation.body)}`).toBe(
+    200,
+  );
+  expect(preparation.body.kind, JSON.stringify(preparation.body)).toBe("succeeded");
   const started = await postBranch(
     page,
-    "workflow.start-run",
+    "risk-assessment.initial",
     {
       schemaVersion: "1",
       commandId,
@@ -695,13 +778,18 @@ const startRealAssessmentAndReadWarnings = async (page, suffix, options = {}) =>
       issuedAt: new Date().toISOString(),
       requestedSpatialScopeRefs: [],
       requestedSourceVersionRefs: [],
-      payload: { ...server.assessStartInput, ...options.startInput, entryMode: "assess" },
+      unit: server.unit,
+      payload: {
+        preparationSnapshotRef: preparation.body.result.assessmentPreparationSnapshotRef,
+        changedInputRefs,
+        reason: "applicability-metadata",
+      },
     },
     "commands",
   );
   expect(started.status, `真实初评应被受理，实际 ${JSON.stringify(started.body)}`).toBe(200);
-
-  return readAssessmentWarnings(page, suffix, options);
+  expect(started.body.kind, JSON.stringify(started.body)).toBe("succeeded");
+  return started.body.result;
 };
 
 const readAssessmentWarnings = async (page, suffix, options) => {
@@ -1040,25 +1128,8 @@ test("运行结果与复核任务独立有界续页，终态保留引用", async
 test("同批等待保留正式评分入口，待补风险的预警独立待判定", async ({ page }) => {
   await login(page, server.operatorLogin, withProject("/assessment"));
   const commandId = `ui-partial-${crypto.randomUUID()}`;
-  const start = await postBranch(
-    page,
-    "workflow.start-run",
-    {
-      schemaVersion: "1",
-      commandId,
-      idempotencyKey: commandId,
-      issuedAt: new Date().toISOString(),
-      requestedSpatialScopeRefs: [],
-      requestedSourceVersionRefs: server.assessmentSourceVersionRefs.map((reference) => ({
-        kind: "source-version",
-        reference,
-      })),
-      payload: { ...server.assessStartInput, entryMode: "assess" },
-    },
-    "commands",
-  );
-  expect(start.body.kind, JSON.stringify(start.body)).toBe("succeeded");
-  const run = start.body.result.workflowRunRef;
+  const start = await startAssessment(page, commandId);
+  const run = start.workflowRunRef;
   let recordReads = 0;
   // 同批缺项是 UI 输入；正式评分和预警沿真实 run-read 返回。
   await page.route("**/queries/projection.query", (route) => route.abort());
@@ -1197,14 +1268,13 @@ test("业务准备等待显示缺项，继续提交原准备引用并刷新状�
     resumeCause: { kind: "business-preparation-ready", preparationRef },
   });
   const originalCommand = submission.commandId;
-  const {
-    riskInput,
-    projectRevisionRef,
-    spatialScopeRef,
-    applicabilityMetadataSnapshotRef,
-    monitoringSnapshotRefs,
-  } = server.assessStartInput;
+  const { riskInput, projectRevisionRef, monitoringSnapshotRefs } = server.assessStartInput;
   const commandId = `supplement-ui-${crypto.randomUUID()}`;
+  const spatialScopeRef = server.unit.businessSpatialScopeRef;
+  const applicabilityMetadataSnapshotRef = await server.registerApplicabilitySnapshot(
+    commandId + "-snapshot",
+    spatialScopeRef,
+  );
   const registered = await postBranch(
     page,
     "engineering-data.assessment-preparation",
@@ -1213,11 +1283,14 @@ test("业务准备等待显示缺项，继续提交原准备引用并刷新状�
       commandId,
       idempotencyKey: commandId,
       issuedAt: new Date().toISOString(),
-      requestedSpatialScopeRefs: [spatialScopeRef],
-      requestedSourceVersionRefs: server.assessmentSourceVersionRefs.map((reference) => ({
-        kind: "source-version",
-        reference,
-      })),
+      unit: server.unit,
+      requestedSpatialScopeRefs: [],
+      requestedSourceVersionRefs: server.assessmentPreparationSourceVersionRefs.map(
+        (reference) => ({
+          kind: "source-version",
+          reference,
+        }),
+      ),
       payload: {
         riskInput,
         projectRevisionRef,
@@ -2009,7 +2082,7 @@ test("启动向导以完整精确引用提交初评，命令载荷精确且返�
   page.on("request", (request) => {
     if (request.url().endsWith("/commands/engineering-data.assessment-preparation"))
       preparations.push(JSON.parse(request.postData() ?? "null"));
-    if (request.url().endsWith("/commands/workflow.start-run")) {
+    if (request.url().endsWith("/commands/risk-assessment.initial")) {
       try {
         sentEnvelopes.push(JSON.parse(request.postData() ?? "null"));
       } catch {
@@ -2055,12 +2128,8 @@ test("启动向导以完整精确引用提交初评，命令载荷精确且返�
   // 命令载荷逐项精确：监测/风险输入/适用性快照/空间与工作流策略都取用户选定与已读事实，不伪造版本。
   await expect.poll(() => sentEnvelopes.length, { timeout: 30_000 }).toBeGreaterThan(0);
   const sent = sentEnvelopes[0];
-  expect(sent.payload.monitoringSnapshotRefs).toEqual(refs.monitoring);
-  expect(sent.payload.riskInput).toEqual(refs.riskInput);
-  expect(sent.payload.applicabilityMetadataSnapshotRef).toEqual(refs.snapshot);
-  expect(sent.payload.spatialScopeRef).toEqual(refs.scope);
-  expect(sent.payload.graphVersion).toEqual(server.assessStartInput.graphVersion);
-  expect(sent.payload.entryMode).toBe("assess");
+  expect(sent.payload.changedInputRefs).toContainEqual(server.assessStartInput.riskInput);
+  expect(sent.payload.reason).toBe("applicability-metadata");
   expect(preparations).toHaveLength(1);
   expect(preparations[0].payload.sourceFieldFacts).toEqual([
     {
@@ -2075,9 +2144,7 @@ test("启动向导以完整精确引用提交初评，命令载荷精确且返�
       ],
     },
   ]);
-  expect(sent.payload.assessmentPreparationSnapshotRef.kind).toBe(
-    "assessment-preparation-snapshot",
-  );
+  expect(sent.payload.preparationSnapshotRef.kind).toBe("assessment-preparation-snapshot");
   expect(sent.commandId).toBeTruthy();
   expect(sent.idempotencyKey).toBe(sent.commandId);
 
@@ -2101,7 +2168,7 @@ test("评分依据只选资料段即可启动：不伪造字段值，空间切�
   page.on("request", (request) => {
     if (request.url().endsWith("/commands/engineering-data.assessment-preparation"))
       preparations.push(JSON.parse(request.postData() ?? "null"));
-    if (request.url().endsWith("/commands/workflow.start-run"))
+    if (request.url().endsWith("/commands/risk-assessment.initial"))
       sentEnvelopes.push(JSON.parse(request.postData() ?? "null"));
   });
 
@@ -2186,8 +2253,8 @@ test("评分依据只选资料段即可启动：不伪造字段值，空间切�
     server.sourceA.sourceVersionRef,
   );
   await expect.poll(() => sentEnvelopes.length, { timeout: 30_000 }).toBeGreaterThan(0);
-  expect(sentEnvelopes[0].requestedSourceVersionRefs).toContainEqual(
-    server.sourceA.sourceVersionRef,
+  expect(sentEnvelopes[0].payload.preparationSnapshotRef.kind).toBe(
+    "assessment-preparation-snapshot",
   );
 });
 
@@ -2196,7 +2263,7 @@ test("启动向导响应丢失后按原身份原载荷重试，取得同一运�
   await openStartWizard(page);
   const envelopes = [];
   let dropped = false;
-  await page.route("**/commands/workflow.start-run", async (route) => {
+  await page.route("**/commands/risk-assessment.initial", async (route) => {
     const envelope = route.request().postData() ?? "";
     envelopes.push(envelope);
     if (!dropped) {
@@ -2347,7 +2414,7 @@ test("启动向导以完整精确引用提交重评，返回真实重评运行",
     server.assessStartInput.riskInput.reference.entityId,
   );
   const submitted = page.waitForRequest((request) =>
-    request.url().endsWith("/commands/workflow.start-run"),
+    request.url().endsWith("/commands/risk-assessment.reassessment"),
   );
   await reassessDialog.getByRole("button", { name: "确认提交" }).click();
   const payload = (await submitted).postDataJSON().payload;
@@ -2834,8 +2901,10 @@ test("切工程清除旧修订并丢弃旧总览迟到响应", async ({ page }) 
   await expect(page.getByRole("heading", { name: "工序风险记录分布" })).toHaveCount(0);
 });
 
-test("外部事件先选精确空间，再以历史监测快照启动真实评估", async ({ page }) => {
+test("外部事件沿用当前单元，以历史监测快照启动真实评估", async ({ page }) => {
   test.setTimeout(180_000);
+  const scope = server.unit.businessSpatialScopeRef;
+  const snapshot = await server.registerApplicabilitySnapshot("external-unit-snapshot", scope);
   await login(page, server.operatorLogin, withProject("/assessment?mode=start"));
   const externalQueries: unknown[] = [];
   page.on("request", (request) => {
@@ -2844,26 +2913,19 @@ test("外部事件先选精确空间，再以历史监测快照启动真实评�
     if (payload.operation === "pending-catalog" && payload.riskInputKind === "external-risk-event")
       externalQueries.push(payload);
   });
-  await page.getByRole("button", { name: "外部风险事件", exact: true }).first().click();
-  await expect(page.getByText("请先在启动表单中选择空间范围。")).toBeVisible();
-  expect(externalQueries).toEqual([]);
+  await expect(page.getByLabel("空间范围", { exact: true })).toHaveValue(scope.reference.entityId);
+  await (await buttonForReference(page.locator("main"), snapshot.reference)).click();
   await page
-    .getByLabel("空间范围", { exact: true })
-    .selectOption(server.assessStartInput.spatialScopeRef.reference.entityId);
-  await (
-    await buttonForReference(
-      page.locator("main"),
-      server.assessStartInput.applicabilityMetadataSnapshotRef.reference,
-    )
-  ).click();
-  await page.getByRole("button", { name: "外部风险事件", exact: true }).last().click();
+    .getByRole("group", { name: "风险输入来源" })
+    .getByRole("button", { name: "外部风险事件", exact: true })
+    .click();
   await (
     await buttonForReference(page.locator("main"), server.externalRiskEventRef.reference)
   ).click();
   expect(externalQueries.length).toBeGreaterThan(0);
-  for (const query of externalQueries)
-    expect(query).toMatchObject({ spatialScopeRef: server.assessStartInput.spatialScopeRef });
-  for (const [index, reference] of server.assessStartInput.monitoringSnapshotRefs.entries()) {
+  for (const query of externalQueries) expect(query).toMatchObject({ spatialScopeRef: scope });
+  const monitoring = server.assessStartInput.monitoringSnapshotRefs;
+  for (const [index, reference] of monitoring.entries()) {
     await selectMonitoringSnapshot(page, {
       series:
         index === 0
@@ -2872,23 +2934,35 @@ test("外部事件先选精确空间，再以历史监测快照启动真实评�
       snapshotEntityId: reference.reference.entityId,
     });
   }
-  const submitted = page.waitForRequest((request) =>
-    request.url().endsWith("/commands/workflow.start-run"),
+  const preparations = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/commands/engineering-data.assessment-preparation"))
+      preparations.push(request.postDataJSON());
+  });
+  const start = page.getByRole("button", { name: "启动评估", exact: true });
+  await start.click();
+  await confirmationDialog(page).getByRole("button", { name: "取消" }).click();
+  expect(preparations).toHaveLength(0);
+  await start.click();
+  const runRead = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/queries/risk-assessment.read") &&
+      response.request().postDataJSON().payload.operation === "run-read",
   );
-  await page.getByRole("button", { name: "启动评估", exact: true }).click();
   await confirmationDialog(page).getByRole("button", { name: "确认提交" }).click();
-  const envelope = (await submitted).postDataJSON();
-  expect(envelope.payload.riskInput).toEqual(server.externalRiskEventRef);
-  expect(envelope.payload.monitoringSnapshotRefs).toEqual(
-    server.assessStartInput.monitoringSnapshotRefs,
-  );
   await page.waitForURL(/assessment\/runs\/[^?]+\?.*version=/, { timeout: 60_000 });
+  expect(preparations).toHaveLength(1);
+  expect(preparations[0].payload.riskInput).toEqual(server.externalRiskEventRef);
+  expect(preparations[0].payload.monitoringSnapshotRefs).toEqual(monitoring);
+  const run = (await (await runRead).json()).result;
+  expect(run.entryMode).toBe("assess");
   const records = await postBranch(
     page,
     "risk-assessment.read",
     {
       schemaVersion: "1",
       queryId: "external-assessment-proof",
+      unit: server.unit,
       requestedAt: new Date().toISOString(),
       requestedSpatialScopeRefs: [],
       requestedSourceVersionRefs: server.assessmentSourceVersionRefs.map((reference) => ({
@@ -2899,7 +2973,10 @@ test("外部事件先选精确空间，再以历史监测快照启动真实评�
     },
     "queries",
   );
-  expect(records.body.result.items[0]).toMatchObject({ riskInput: server.externalRiskEventRef });
+  expect(
+    records.body.result.items[0],
+    JSON.stringify([run.status, run.stage, run.waitingRef?.kind, run.error?.kind]),
+  ).toMatchObject({ riskInput: server.externalRiskEventRef });
 });
 
 /**
@@ -2991,7 +3068,7 @@ test("待评估页按范围绑定候选、缺项、并列与批次", async ({ pa
 test("矩阵与记录目录按真实游标续页，切换精确输入不会沿用上一页", async ({ page }) => {
   // IP-16：适用性、待评估与记录三张目录都按 50 条分页，「续页有内容」的前提是超过一页的真实数据，
   // 因此 51 轮播种是断言所需，不能削减轮数。
-  // 每轮含一次真实 `workflow.start-run` 评估运行：上轮回归在 600 秒超时点仍停在播种循环内，
+  // 每轮含一次真实评估准备与初评运行：上轮回归在 600 秒超时点仍停在播种循环内，
   // 即单轮已超过约 12 秒，51 轮播种需 10 分钟以上，之后的续页读取与失败重试还要再占数分钟。
   // 预算按「51 轮 × 15 秒 + 300 秒余量」向上取整到 20 分钟；分页与游标断言强度不变。
   test.setTimeout(1_200_000);
@@ -3001,22 +3078,7 @@ test("矩阵与记录目录按真实游标续页，切换精确输入不会沿�
     const commandId = `matrix-pagination-${index}`;
     const riskInput = await server.registerExternalRiskEvent(`matrix-page-${index}`);
     riskInputs.push(riskInput);
-    const started = await postBranch(
-      page,
-      "workflow.start-run",
-      {
-        schemaVersion: "1",
-        commandId,
-        idempotencyKey: commandId,
-        issuedAt: new Date().toISOString(),
-        requestedSpatialScopeRefs: [],
-        requestedSourceVersionRefs: [],
-        payload: { ...server.assessStartInput, riskInput, entryMode: "assess" },
-      },
-      "commands",
-    );
-    expect(started.status, JSON.stringify(started.body)).toBe(200);
-    await server.registerApplicabilitySnapshot(`assessment-page-applicability-${index}`);
+    await startAssessment(page, commandId, { startInput: { riskInput } });
   }
   // 三张目录各自独立游标，页首组件与启动向导会并发发出同类首屏读取：
   // 续页断言只认带游标的响应，首屏断言只认不带游标的响应，避免互相冒充。

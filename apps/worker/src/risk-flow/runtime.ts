@@ -2439,7 +2439,7 @@ export const createRiskFlowGraphRuntime = (
       state.status !== "waiting" ||
       state.stage !== "identification" ||
       !state.identificationRunRef ||
-      state.lastWaitingRef?.kind !== "knowledge-preparation" ||
+      !state.lastWaitingRef ||
       row.actorRef !== command.actorId ||
       !row.frozenRefs.some((ref) => sameReference(ref, command.payload.projectRevisionRef)) ||
       !row.frozenRefs.some((ref) => sameReference(ref, command.unit!.businessSpatialScopeRef))
@@ -2447,15 +2447,34 @@ export const createRiskFlowGraphRuntime = (
       return "active";
     const sourceVersionRefs = row.frozenRefs.filter((ref) => ref.kind === "source-version");
     if (!sourceVersionRefs.length) return "active";
-    return {
-      resumeKnowledge: { entityId: latest.runId, versionId: state.runVersionId },
+    const version = { entityId: latest.runId, versionId: state.runVersionId };
+    const wait = state.lastWaitingRef;
+    const run = {
+      graphVersion: state.graphVersion,
       workflowRunRef: {
-        kind: "workflow-run",
+        kind: "workflow-run" as const,
         reference: { entityId: latest.runId, versionId: latest.runVersionId },
       },
-      knowledgePreparationTaskRef: state.lastWaitingRef.knowledgePreparationTaskRef,
       sourceVersionRefs,
     };
+    if (wait.kind === "knowledge-preparation")
+      return {
+        ...run,
+        resumeKnowledge: version,
+        knowledgePreparationTaskRef: wait.knowledgePreparationTaskRef,
+      };
+    if (
+      wait.kind === "agent-task" ||
+      wait.kind === "approval" ||
+      wait.kind === "project-rule-check"
+    )
+      return {
+        ...run,
+        resumeWaiting: version,
+        identificationRunRef: state.identificationRunRef,
+        waiting: wait,
+      };
+    return "active";
   };
 
   return {

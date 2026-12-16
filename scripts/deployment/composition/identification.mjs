@@ -1342,6 +1342,7 @@ export const createDeploymentIdentificationV1 = (options) => {
     authorizeDownstream: graphAuthorization.authorizeDownstream,
   });
   const riskIdentificationRead = createPostgresRiskIdentificationReadAdapter({
+    projectRules: options.projectRules?.store,
     db,
     artifactStore,
     authorization: access,

@@ -141,6 +141,10 @@ describe("C41 人工决定与反馈命令链", () => {
       actualAssessmentRecordRef: post.assessmentRecordRef,
       spatialScopeRef: scope,
     });
+    state.workflow.segmentError = new Error("synthetic segment start failure");
+    const pendingFeedback = settled(await state.record(feedbackCommand));
+    expect(pendingFeedback.result).toMatchObject({ kind: "feedback", followUpPending: true });
+    state.workflow.segmentError = undefined;
     const feedback = settled(await state.record(feedbackCommand));
     expect(feedback.result.kind).toBe("feedback");
     if (feedback.result.kind !== "feedback") return;
@@ -156,7 +160,7 @@ describe("C41 人工决定与反馈命令链", () => {
     expect(snapshotRows[0]?.["committed_at"]).not.toBeNull();
     expect(snapshotRows[0]?.["segment_started_at"]).not.toBeNull();
     expect(await state.countC28Feedback()).toBe(1);
-    expect(state.workflow.segmentStartCalls).toHaveLength(1);
+    expect(state.workflow.segmentStartCalls).toHaveLength(2);
     expect(state.workflow.segmentStartCalls[0]?.payload).toMatchObject({
       entryMode: "record-response-feedback",
       feedbackRef: feedback.result.feedbackRef,
@@ -173,6 +177,37 @@ describe("C41 人工决定与反馈命令链", () => {
     });
     expect(await state.countC28Decisions()).toBe(1);
     expect(await state.state.countRows("response_forecast_outcomes")).toBe(forecastsBefore);
+  });
+
+  pgIt("采纳决定已成立时恢复抛错返回原回执并由原命令续办", async () => {
+    const state = fixture!;
+    const prefix = "c41-adoption-follow-up";
+    const prepared = await state.state.prepareRecommendation({ prefix });
+    const scope = await state.state.recommendationScope(prepared.recommendationRef);
+    const command = await state.adoptCommand({
+      commandId: `${prefix}-decision`,
+      decision: "adopted",
+      recommendationRef: prepared.recommendationRef,
+      preActionMonitoringSnapshotRef: prepared.preActionMonitoringSnapshotRef,
+      spatialScopeRef: scope,
+    });
+    const decisionsBefore = await state.countC28Decisions();
+    state.workflow.resumeError = new Error("synthetic resume failure");
+    const first = settled(await state.record(command));
+    expect(first.result.kind).toBe("adoption");
+    if (first.result.kind !== "adoption") return;
+    expect(first.result.followUpPending).toBe(true);
+    expect(await state.countC28Decisions()).toBe(decisionsBefore + 1);
+
+    state.workflow.resumeError = undefined;
+    const resumed = settled(await state.record(command));
+    expect(resumed.result).toMatchObject({
+      kind: "adoption",
+      routeDecisionRef: first.result.routeDecisionRef,
+      forecastRunRef: first.result.forecastRunRef,
+    });
+    expect(resumed.result.followUpPending).toBeUndefined();
+    expect(await state.countC28Decisions()).toBe(decisionsBefore + 1);
   });
 
   pgIt("失败后同键重试补齐且不产生第二条事实", async () => {

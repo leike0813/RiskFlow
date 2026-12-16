@@ -267,7 +267,7 @@ describe("C10 Web shell SSR 结构", () => {
       />,
     );
     expect(notFound).toContain('data-page-state="unavailable"');
-    expect(notFound).toContain("not-found");
+    expect(notFound).not.toContain("not-found");
   });
 
   it("shares seven page states across all five single-region shells", () => {
@@ -1207,8 +1207,7 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
     )?.[0];
     expect(requirements).toBeDefined();
     expect(requirements).not.toContain("checked");
-    // 未改判时不产生修订载荷，直接接受原候选即可。
-    expect(html).toContain("尚未改判任何指标");
+    expect(html).toMatch(/data-scoring-revision="true"[\s\S]*?<button[^>]*disabled/u);
   });
 
   it("逐项校验逐条呈现，且不含任何逐项决定控件", () => {

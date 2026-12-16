@@ -5,6 +5,13 @@ import {
   prepareUnitBinding,
   prepareUnitProcessMaintenance,
 } from "../src/api/unitMaintenance.js";
+import {
+  spatialScopeLabelV1,
+  readScopeProcessDraftV1,
+  scopeProcessDraftKeyV1,
+  unitBindingConfirmationContentV1,
+  unitBindingRelationLabelV1,
+} from "../src/pages/scope/ScopeBindings.js";
 
 const scope = {
   kind: "spatial-scope",
@@ -17,6 +24,81 @@ const process = {
 const unit = { businessSpatialScopeRef: scope, engineeringProcessRef: process } as const;
 
 describe("工程准备绑定契约", () => {
+  it("未提交的工序表单按账号、工程和区段隔离并可从当前标签页恢复", () => {
+    const values = new Map<string, string>();
+    vi.stubGlobal("window", {
+      sessionStorage: {
+        getItem: (key: string) => values.get(key) ?? null,
+        setItem: (key: string, value: string) => values.set(key, value),
+        removeItem: (key: string) => values.delete(key),
+      },
+    });
+    try {
+      const key = scopeProcessDraftKeyV1("account-a", "project-1", "project-v1", scope);
+      values.set(key, JSON.stringify({ newProcessName: "盾构始发", newReason: "补充工序" }));
+      expect(readScopeProcessDraftV1(key)).toMatchObject({
+        newProcessName: "盾构始发",
+        newReason: "补充工序",
+      });
+      expect(scopeProcessDraftKeyV1("account-b", "project-1", "project-v1", scope)).not.toBe(key);
+      expect(scopeProcessDraftKeyV1("account-a", "project-2", "project-v1", scope)).not.toBe(key);
+      expect(scopeProcessDraftKeyV1("account-a", "project-1", "project-v2", scope)).not.toBe(key);
+      expect(
+        scopeProcessDraftKeyV1("account-a", "project-1", "project-v1", {
+          ...scope,
+          reference: { ...scope.reference, entityId: "scope-2" },
+        }),
+      ).not.toBe(key);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("绑定确认摘要使用同一选择的业务名称并列明绑定内容", () => {
+    const confirmation = unitBindingConfirmationContentV1({
+      kind: "bind-segment",
+      operation: "create",
+      scopeLabel: "始发段 · 整个工程",
+      processLabel: "盾构掘进",
+      contentLabel: "资料《编制依据》 · 第 2 段",
+      reason: "资料对应始发段",
+    });
+
+    expect(confirmation.summary.action).toBe("新建资料段绑定");
+    expect(confirmation.summary.target).toContain("始发段");
+    expect(confirmation.summary.target).toContain("盾构掘进");
+    expect(confirmation.expectedFacts).toEqual(
+      expect.arrayContaining([
+        "当前空间：始发段 · 整个工程",
+        "工程工序：盾构掘进",
+        "资料段绑定：资料《编制依据》 · 第 2 段",
+        "维护理由：资料对应始发段",
+      ]),
+    );
+    expect(
+      unitBindingRelationLabelV1({
+        scopeLabel: "始发段 · 整个工程",
+        processLabel: "盾构掘进",
+        contentLabel: "资料《编制依据》 · 第 2 段",
+      }),
+    ).toBe("始发段 · 整个工程 · 盾构掘进 → 资料《编制依据》 · 第 2 段");
+    expect(JSON.stringify(confirmation)).not.toContain("source-1");
+  });
+
+  it("根空间显示整个工程，未命名子空间保留稳定身份", () => {
+    expect(spatialScopeLabelV1({ relationship: "root", scopeId: "scope-1" })).toBe("整个工程");
+    expect(
+      spatialScopeLabelV1({
+        registeredName: "始发段",
+        relationship: "child",
+        scopeId: "scope-2",
+      }),
+    ).toBe("始发段");
+    expect(spatialScopeLabelV1({ relationship: "child", scopeId: "scope-2" })).toContain(
+      "未命名子空间",
+    );
+  });
+
   it("按 process-kinds 契约读取真实种类和游标，不构造技术标识", async () => {
     const fetcher = vi.fn(
       async () =>

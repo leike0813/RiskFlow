@@ -1708,10 +1708,21 @@ export const createDeploymentProjectRulesV1 = ({
         requestedAt: command.issuedAt,
         branch,
         requestedSpatialScopeRefs:
-          action.kind === "record-manual-check" && action.check.spatialScopeRef
+          (action.kind === "record-manual-check" || action.kind === "record-segment-check") &&
+          action.check.spatialScopeRef
             ? [action.check.spatialScopeRef]
             : [],
-        requestedSourceVersionRefs: [],
+        requestedSourceVersionRefs:
+          action.kind === "record-segment-check"
+            ? [
+                ...new Map(
+                  action.check.segments.map(({ sourceVersion }) => [
+                    canonicalJson(sourceVersion),
+                    { kind: "source-version", reference: sourceVersion },
+                  ]),
+                ).values(),
+              ]
+            : [],
       });
       if (initial.redacted) throw new TypeError("PROJECT_RULE_AUTHORIZATION_DENIED");
       const actorId = initial.context.actorId;
@@ -1853,6 +1864,23 @@ export const createDeploymentProjectRulesV1 = ({
                 ),
               ),
             );
+            action = command.action;
+          }
+          if (action.kind === "record-segment-check") {
+            const { segments, ...check } = action.check;
+            const evidence = [];
+            for (const segment of segments)
+              evidence.push(
+                await resolveRuleFactEvidence(
+                  projectId,
+                  { kind: "file", ...segment },
+                  materialStore,
+                ),
+              );
+            command = RuleCompilationCommandV1Schema.parse({
+              ...command,
+              action: { kind: "record-manual-check", check: { ...check, evidence } },
+            });
             action = command.action;
           }
           if (action.kind === "record-manual-check")

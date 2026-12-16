@@ -242,6 +242,11 @@ export const SourceDocumentQueryV1Schema = z.strictObject({
   requestedAt: IsoDateTimeSchema,
   payload: z.discriminatedUnion("kind", [
     z.strictObject({
+      kind: z.literal("file-source"),
+      originalRef: MaterialOriginalRefV1Schema,
+      parseResultRef: MaterialParseResultRefV1Schema,
+    }),
+    z.strictObject({
       kind: z.literal("library"),
       cursor: text.optional(),
       search: z.string().trim().max(200).optional(),
@@ -379,6 +384,7 @@ export type SourceDocumentLibraryItemV1 = z.infer<typeof SourceDocumentLibraryIt
 export const SourceDocumentResultV1Schema = z.strictObject({
   kind: z.literal("succeeded"),
   result: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("file-source"), sourceVersionRef: SourceVersionRefV1Schema }),
     z.strictObject({
       kind: z.literal("library"),
       items: z.array(SourceDocumentLibraryItemV1Schema).max(50),

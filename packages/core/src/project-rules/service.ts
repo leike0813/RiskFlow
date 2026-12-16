@@ -829,7 +829,7 @@ export const selectProjectRuleRuntimeContexts = (
     }))
     .filter((binding) => binding.contexts.length > 0);
 
-const matchingManualChecksV2 = (input: {
+export const matchingManualChecksV2 = (input: {
   projectId: string;
   releaseRef: KnowledgeReleaseRefV1;
   ruleRef: VersionReference;
@@ -860,7 +860,7 @@ const matchingManualChecksV2 = (input: {
           : !outcomes.has("satisfied")
             ? "manual-check-unsatisfied"
             : undefined;
-  return { matching, code };
+  return { matching, active: resolved.checks, code };
 };
 
 /** 纠正关系只在调用方选定的同一核查身份内生效，绝不按记录时间覆盖。 */

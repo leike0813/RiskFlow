@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { Card } from "../../components/Card";
@@ -6,6 +6,7 @@ import { ConfirmButton, useProjectConfirmationScope } from "../../components/Con
 import { PageStateView } from "../../components/PageStateView";
 import { StatusTag } from "../../components/StatusTag";
 import { useEngineering, usePageQuery } from "../../api/engineering";
+import { useSession } from "../../api/session";
 import {
   prepareEngineeringWorkspaceRevision,
   readEngineeringWorkspaceContext,
@@ -55,6 +56,43 @@ const toIso = (local: string): string | undefined | null => {
   if (trimmed === "") return undefined;
   const time = Date.parse(trimmed);
   return Number.isNaN(time) ? null : new Date(time).toISOString();
+};
+
+type ProjectRevisionDraftV1 = {
+  name: string;
+  lifecycle: string;
+  constructionMethod: string;
+  stratumCondition: string;
+  engineeringStage: string;
+  validFrom: string;
+  validTo: string;
+};
+
+const projectRevisionDraftKeyV1 = (
+  accountId: string,
+  projectId: string,
+  revisionId: string | null,
+) => `riskflow:project-revision-draft:v1:${JSON.stringify([accountId, projectId, revisionId])}`;
+
+const readProjectRevisionDraftV1 = (key: string): ProjectRevisionDraftV1 | null => {
+  try {
+    const raw = window.sessionStorage.getItem(key);
+    if (raw === null) return null;
+    const value = JSON.parse(raw) as Partial<ProjectRevisionDraftV1>;
+    return [
+      value.name,
+      value.lifecycle,
+      value.constructionMethod,
+      value.stratumCondition,
+      value.engineeringStage,
+      value.validFrom,
+      value.validTo,
+    ].every((field) => typeof field === "string")
+      ? (value as ProjectRevisionDraftV1)
+      : null;
+  } catch {
+    return null;
+  }
 };
 
 export default function ProjectContextPage() {
@@ -217,6 +255,14 @@ function ProjectRevisionForm({
   readonly onSucceeded: () => void;
 }) {
   const { directoryName } = useEngineering();
+  const { metadata } = useSession();
+  const draftKey = metadata?.accountRef.entityId
+    ? projectRevisionDraftKeyV1(
+        metadata.accountRef.entityId,
+        projectId,
+        current?.projectRevisionRef.reference.versionId ?? null,
+      )
+    : null;
   const [editedName, setName] = useState<string>();
   const name = editedName ?? current?.name ?? directoryName ?? "";
   const [lifecycle, setLifecycle] = useState<string>("preparing");
@@ -226,21 +272,65 @@ function ProjectRevisionForm({
   const [validFrom, setValidFrom] = useState(() => toLocalInput(new Date().toISOString()));
   const [validTo, setValidTo] = useState("");
   const [touched, setTouched] = useState(false);
+  const skipDraftWrite = useRef(false);
 
-  // 当前修订变化（含追加后的刷新）时以真实值重填，避免用空白输入覆盖既有事实。
+  // 同一账号重登后恢复本工程的输入；读取不到草稿时仍以当前事实重填。
   useEffect(() => {
-    setName(undefined);
-    setLifecycle(current?.lifecycle ?? "preparing");
-    setConstructionMethod(current?.applicabilityMetadata.constructionMethod ?? "");
-    setStratumCondition(current?.applicabilityMetadata.stratumCondition ?? "");
-    setEngineeringStage(current?.applicabilityMetadata.engineeringStage ?? "");
-    setValidFrom(
-      current === null
-        ? toLocalInput(new Date().toISOString())
-        : toLocalInput(current.effectivePeriod.validFrom),
+    skipDraftWrite.current = true;
+    const draft = draftKey === null ? null : readProjectRevisionDraftV1(draftKey);
+    setName(draft?.name);
+    setLifecycle(draft?.lifecycle ?? current?.lifecycle ?? "preparing");
+    setConstructionMethod(
+      draft?.constructionMethod ?? current?.applicabilityMetadata.constructionMethod ?? "",
     );
-    setValidTo(toLocalInput(current?.effectivePeriod.validTo));
-  }, [current]);
+    setStratumCondition(
+      draft?.stratumCondition ?? current?.applicabilityMetadata.stratumCondition ?? "",
+    );
+    setEngineeringStage(
+      draft?.engineeringStage ?? current?.applicabilityMetadata.engineeringStage ?? "",
+    );
+    setValidFrom(
+      draft?.validFrom ??
+        (current === null
+          ? toLocalInput(new Date().toISOString())
+          : toLocalInput(current.effectivePeriod.validFrom)),
+    );
+    setValidTo(draft?.validTo ?? toLocalInput(current?.effectivePeriod.validTo));
+    setTouched(false);
+  }, [current, draftKey]);
+
+  useEffect(() => {
+    if (skipDraftWrite.current) {
+      skipDraftWrite.current = false;
+      return;
+    }
+    if (draftKey === null || !touched) return;
+    const draft = {
+      name: name,
+      lifecycle,
+      constructionMethod,
+      stratumCondition,
+      engineeringStage,
+      validFrom,
+      validTo,
+    };
+    if (!Object.values(draft).some(Boolean)) return;
+    try {
+      window.sessionStorage.setItem(draftKey, JSON.stringify(draft));
+    } catch {
+      // 浏览器存储不可用时，当前页面中的表单仍可继续办理。
+    }
+  }, [
+    draftKey,
+    name,
+    lifecycle,
+    constructionMethod,
+    stratumCondition,
+    engineeringStage,
+    validFrom,
+    validTo,
+    touched,
+  ]);
 
   const from = toIso(validFrom);
   const to = toIso(validTo);
@@ -437,6 +527,14 @@ function ProjectRevisionForm({
         createPlan={plan}
         submit={async (frozen) => {
           await sendEngineeringWorkspaceRevision(frozen.request);
+          if (draftKey !== null) {
+            try {
+              window.sessionStorage.removeItem(draftKey);
+            } catch {
+              // 服务端已确认成功，浏览器存储不可用时忽略清理失败。
+            }
+          }
+          setTouched(false);
           return { kind: "command-result", result: { kind: "engineering-workspace" } };
         }}
         onSucceeded={() => {

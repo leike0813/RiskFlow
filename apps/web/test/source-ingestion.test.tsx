@@ -10,6 +10,7 @@ import type { ProjectRevisionRefV1, SpatialScopeRefV1 } from "@riskflow/contract
 
 import {
   buildSourceIngestionReview,
+  excludeSourceIngestionTable,
   pendingCorrectionCount,
   sourceColumnViews,
   removeSourceIngestionBaselineValue,
@@ -20,6 +21,7 @@ import {
   buildMonitoringDeliveryPlan,
   submitSingleObservation,
   buildMonitoringPreparedImportRequest,
+  copyMonitoringGroupDefaults,
   localDateTimeToIso,
   MonitoringDeliveryReceiptView,
   monitoringGroupFromPreviewPoint,
@@ -106,6 +108,22 @@ const workspace: SourceIngestionWorkspaceV1 = {
 };
 
 describe("资料智能整理", () => {
+  it("排除混合整理中的文字表格并保留同来源的其他表和分类", () => {
+    const otherTable = { ...table, tableId: "other-table" };
+    const correction = plan.corrections[0]!;
+    const draft = {
+      plan: { ...plan, tables: [table, otherTable] },
+      decisions: [{ correctionId: correction.id, decision: "accept" as const }],
+      excludedPointIds: [],
+    };
+    const excluded = excludeSourceIngestionTable(draft, 0);
+
+    expect(excluded.plan.tables).toEqual([otherTable]);
+    expect(excluded.plan.documents).toEqual(plan.documents);
+    expect(excluded.plan.corrections).toEqual([]);
+    expect(excluded.decisions).toEqual([]);
+  });
+
   it("合并多行表头并为源列提供首个代表值", () => {
     const columns = sourceColumnViews(
       table,
@@ -298,6 +316,49 @@ const spatialScopeRef: SpatialScopeRefV1 = {
 };
 
 describe("监测导入的整理结果接入", () => {
+  it("只将同单位测点的空白共用设置复制过去并保留已有设置和序列身份", () => {
+    const source = {
+      ...monitoringGroupFromPreviewPoint("GS-01", {
+        sampledAt: "2026-11-07T00:00:00Z",
+        unit: "mm",
+      }),
+      seriesId: "series-1",
+      monitoringObject: "地表沉降",
+      monitoringIndicator: "地表沉降",
+      parameterCode: "settlement",
+      sourceValueKind: "cumulative" as const,
+    };
+    const configured = {
+      ...monitoringGroupFromPreviewPoint("GS-02", {
+        sampledAt: "2026-11-08T00:00:00Z",
+        unit: "mm",
+      }),
+      seriesId: "series-2",
+      monitoringIndicator: "既有指标",
+    };
+    const incompatible = {
+      ...monitoringGroupFromPreviewPoint("GS-03", {
+        sampledAt: "2026-11-09T00:00:00Z",
+        unit: "cm",
+      }),
+    };
+    const blank = monitoringGroupFromPreviewPoint("GS-04", {
+      sampledAt: "2026-11-09T00:00:00Z",
+      unit: "mm",
+    });
+    const result = copyMonitoringGroupDefaults([source, configured, incompatible, blank], 0);
+    expect(result[1]).toEqual(configured);
+    expect(result[3]).toMatchObject({
+      pointId: "GS-04",
+      seriesId: "GS-04",
+      monitoringObject: "地表沉降",
+      monitoringIndicator: "地表沉降",
+      parameterCode: "settlement",
+      sourceValueKind: "cumulative",
+    });
+    expect(result[2]).toMatchObject({ pointId: "GS-03", monitoringObject: "", parameterCode: "" });
+  });
+
   it("只从已确认预览取测点，并排除人工排除项", () => {
     const pointIds = monitoringPointIdsFromPreview(
       {

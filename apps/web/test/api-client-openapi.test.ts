@@ -231,6 +231,12 @@ it("只准备本工程当前修订、同组且类型唯一的配置，保留逐�
   const file = (...items: unknown[]) => new File([JSON.stringify(items)], "配置.json");
   const [draft] = await readConfigurationDrafts(project, file(item));
   expect(prepareKnowledgeDraft("project", draft!).envelope.payload).toEqual(item);
+  const revision = {
+    ...item,
+    baseReleaseRef: { kind: "knowledge-release", reference: { entityId: "old", versionId: "2" } },
+  };
+  const [updated] = await readConfigurationDrafts(project, file(revision));
+  expect(prepareKnowledgeDraft("project", updated!).envelope.payload).toEqual(revision);
   for (const invalid of [
     file(),
     file(item, item),

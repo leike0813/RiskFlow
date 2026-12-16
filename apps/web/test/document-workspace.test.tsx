@@ -16,9 +16,12 @@ import {
   prepareNewImport,
   prepareRecoveryImport,
   readerPagesReducer,
+  registrationConfirmationFactsV1,
+  sourceRegistrationModeV1,
   uploadStagedFiles,
   withDocumentFileName,
 } from "../src/pages/DocumentWorkspace";
+import { cleaningTaskActionStateV1 } from "../src/pages/project/SourceProcessingActions";
 import { documentTypeOptions } from "../src/pages/SourceIngestionReview";
 import { DocumentLibraryPane } from "../src/pages/documents/DocumentLibraryPane";
 import { DocumentReaderPane } from "../src/pages/documents/DocumentReaderPane";
@@ -71,6 +74,49 @@ const originalPage = (value: {
   );
 
 describe("工程资料工作区局部交互", () => {
+  it("已有解析结果直接登记，确认摘要列出类型、交付时间和覆盖区段", () => {
+    const parsed = item("item-parsed", "编制依据.docx", 8, { parseStatus: "succeeded" });
+    expect(sourceRegistrationModeV1([parsed])).toEqual({
+      label: "登记为工程资料",
+      parse: false,
+    });
+    expect(sourceRegistrationModeV1([item("item-new", "施工日志.docx", 8)])).toEqual({
+      label: "登记并解析",
+      parse: true,
+    });
+
+    expect(
+      registrationConfirmationFactsV1([
+        {
+          fileName: "编制依据.docx",
+          documentTypeLabel: "施工组织设计",
+          deliveredAtLabel: "2026-12-15 09:30",
+          scopeLabel: "始发段",
+        },
+      ]),
+    ).toEqual([
+      "资料：编制依据.docx",
+      "资料类型：施工组织设计",
+      "交付时间：2026-12-15 09:30",
+      "覆盖区段：始发段",
+    ]);
+  });
+
+  it("只有已完成清洗任务给出完成入口，失败任务允许重新发起", () => {
+    expect(cleaningTaskActionStateV1("completed")).toMatchObject({
+      canComplete: true,
+      canRestart: false,
+    });
+    expect(cleaningTaskActionStateV1("failed")).toMatchObject({
+      canComplete: false,
+      canRestart: true,
+    });
+    expect(cleaningTaskActionStateV1("running")).toMatchObject({
+      canComplete: false,
+      canRestart: false,
+    });
+  });
+
   it.each(["登记", "解析"] as const)("导入失败说明%s环节和恢复办法，不显示内部错误码", (stage) => {
     const message = importFailureMessage("TERMINAL_FAILURE", stage);
     expect(message).toContain(stage);

@@ -14,6 +14,7 @@ import { AGENT_TASK_TYPE_LABELS } from "../agent/agentShared";
 import { RuleFactRunContinuation } from "../agent/AgentTaskContent";
 import { usePageQuery, useProjectPath } from "../api/engineering";
 import { IdentificationCandidateCorrection } from "./identification/IdentificationCandidateCorrection";
+import { ManualChecks } from "./identification/ManualChecks";
 import {
   readIdentificationRun,
   type IdentificationRunDetailView,
@@ -347,6 +348,18 @@ export default function IdentificationRunPage() {
                           .join("、")}
                       </p>
                     )}
+                    {detail.waitingRef.kind === "project-rule-check" &&
+                      (version === null && searchParams.get("allScopes") !== "1" ? (
+                        <ManualChecks detail={detail} refresh={retry} />
+                      ) : (
+                        <Link
+                          to={projectPath(
+                            `identification/runs/${encodeURIComponent(detail.runRef.reference.entityId)}`,
+                          )}
+                        >
+                          打开当前任务办理现场核查
+                        </Link>
+                      ))}
                     {detail.waitingRef.kind === "approval" && detail.waitingRef.ref && (
                       <Link
                         to={projectPath(

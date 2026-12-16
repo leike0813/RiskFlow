@@ -3,12 +3,15 @@ import { useRef, useState } from "react";
 import {
   KNOWLEDGE_MODELING_PUBLISH_APPROVED_RELEASE_REQUIRED_ACTIONS as publishActions,
   KNOWLEDGE_MODELING_SUBMIT_REVISION_REQUIRED_ACTIONS as submitActions,
+  KnowledgeReleaseRefV1Schema,
+  type KnowledgeReleaseRefV1,
   type KnowledgeRevisionRefV1,
   type SourceVersionRefV1,
 } from "@riskflow/contracts/ports";
 import type { PreparedCommandV1 } from "../api/client";
 import {
   listConfigurationDrafts,
+  listKnowledgeDefinitions,
   prepareKnowledgeDraft,
   prepareKnowledgePublication,
   readConfigurationDrafts,
@@ -23,7 +26,25 @@ type Candidate = Awaited<ReturnType<typeof readConfigurationDrafts>>[number];
 type Draft = { definitionType: string; revision: KnowledgeRevisionRefV1 };
 const title = (item: Candidate | Draft) =>
   definitionTypeLabel(item.definitionType) +
-  ("revision" in item ? " · 第 " + item.revision.reference.versionId + " 版" : "");
+  ("revision" in item
+    ? " · 第 " + item.revision.reference.versionId + " 版"
+    : item.baseReleaseRef
+      ? " · 修订第 " + item.baseReleaseRef.reference.versionId + " 版"
+      : " · 首版");
+
+async function resolveBase(projectId: string, item: Candidate) {
+  if (item.baseReleaseRef) return item;
+  const { items } = await listKnowledgeDefinitions(projectId, {
+    definitionType: item.definitionType,
+    lifecycleStatus: "published",
+  });
+  if (!items.length) return item;
+  if (items.length > 1) throw new Error("请在配置文件中指定原发布版本");
+  return {
+    ...item,
+    baseReleaseRef: KnowledgeReleaseRefV1Schema.parse(items[0]!.currentReleaseRef),
+  };
+}
 
 export function AssessmentConfigurationImport({ onSaved }: { onSaved: () => void }) {
   const context = useKnowledgeAction();
@@ -49,7 +70,11 @@ export function AssessmentConfigurationImport({ onSaved }: { onSaved: () => void
     setLoading(true);
     try {
       const next = file
-        ? await readConfigurationDrafts(revision, file)
+        ? await Promise.all(
+            (await readConfigurationDrafts(revision, file)).map((item) =>
+              resolveBase(scope.projectId, item),
+            ),
+          )
         : await listConfigurationDrafts(scope.projectId);
       setItems(next);
       setSelected(file ? next.map((_, i) => i) : []);
@@ -57,7 +82,7 @@ export function AssessmentConfigurationImport({ onSaved }: { onSaved: () => void
     } catch {
       setNotice(
         file
-          ? "请选择同一配置组、本工程当前修订的 JSON 文件，最多 1 MB，每类一项并附来源。"
+          ? "请核对本工程当前修订、同组配置及来源，每类一项，最多 1 MB。有多个发布时请在文件中指定原发布版本，并确认有权读取。"
           : "读取草稿失败，请重试。",
       );
     } finally {
@@ -145,7 +170,7 @@ export function AssessmentConfigurationImport({ onSaved }: { onSaved: () => void
                   ? { kind: "allowed" }
                   : { kind: "unavailable", reason: "context-incomplete" }
               }
-              intentRevision={JSON.stringify([selected, reason, revision])}
+              intentRevision={JSON.stringify([selected, reason, revision, chosen.map(title)])}
               createPlan={() => {
                 results.current.clear();
                 const request = chosen.map((item) =>
@@ -154,13 +179,18 @@ export function AssessmentConfigurationImport({ onSaved }: { onSaved: () => void
                     : prepareKnowledgeDraft(scope.projectId, item),
                 );
                 const { commandId, idempotencyKey } = request[0]!.envelope;
-                const refs = chosen.flatMap<KnowledgeRevisionRefV1 | SourceVersionRefV1>((item) =>
+                const refs = chosen.flatMap<
+                  KnowledgeRevisionRefV1 | KnowledgeReleaseRefV1 | SourceVersionRefV1
+                >((item) =>
                   "revision" in item
                     ? [item.revision]
-                    : item.evidenceReferences.map(({ sourceVersion }) => ({
-                        kind: "source-version" as const,
-                        reference: sourceVersion,
-                      })),
+                    : [
+                        ...(item.baseReleaseRef ? [item.baseReleaseRef] : []),
+                        ...item.evidenceReferences.map(({ sourceVersion }) => ({
+                          kind: "source-version" as const,
+                          reference: sourceVersion,
+                        })),
+                      ],
                 );
                 const targets = [
                   ...new Map(refs.map((ref) => [JSON.stringify(ref), ref])).values(),

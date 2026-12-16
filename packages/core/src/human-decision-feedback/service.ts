@@ -638,31 +638,15 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
     if (waitStateVersion === undefined) {
       failHumanDecisionFeedback("human-decision-feedback-binding-unavailable", "business-blocked");
     }
+    let followUpPending = false;
     if (decision.resumedAt === undefined) {
-      const authorization = await this.#issueAuthorization({
-        branch: "workflow.resume-run",
-        // 必须与 C30 运行时实际使用的调用身份逐字一致：恢复命令身份是
-        // `${command.commandId}:resume`，复验按同一身份绑定，签发侧给原始命令 id 会一律拒绝。
-        invocationId: `${command.commandId}:resume`,
-        projectId: command.projectId,
-        actorId: command.actorId,
-        requestedAt: command.issuedAt,
-        requestedSpatialScopeRefs: [context.accessSpatialScopeRef],
-      });
-      const failed = await this.#resumeForecastRun({
+      followUpPending = await this.#resumeAdoption({
         command,
         context,
+        decision,
         routeDecisionRef,
         forecastRunRef,
         waitStateVersion,
-        authorization,
-      });
-      if (failed !== undefined) return failed;
-      await this.#ports.decisions.markAdoptionResumed({
-        projectId: command.projectId,
-        decisionRef: decision.decisionRef.reference,
-        resumedAt: this.#nowIso(),
-        authorization,
       });
     }
     return {
@@ -674,6 +658,7 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
         ...(decision.approvalDecisionRef === undefined
           ? {}
           : { approvalDecisionRef: decision.approvalDecisionRef }),
+        ...(followUpPending ? { followUpPending: true } : {}),
       },
     };
   }
@@ -773,29 +758,13 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
       committedAt: this.#nowIso(),
       authorization: decisionAuthorization,
     });
-    const resumeAuthorization = await this.#issueAuthorization({
-      branch: "workflow.resume-run",
-      // 与 `#settledOrResume` 同一约定：签发身份 = C30 恢复命令身份。
-      invocationId: `${command.commandId}:resume`,
-      projectId: command.projectId,
-      actorId: command.actorId,
-      requestedAt: command.issuedAt,
-      requestedSpatialScopeRefs: [context.accessSpatialScopeRef],
-    });
-    const failed = await this.#resumeForecastRun({
+    const followUpPending = await this.#resumeAdoption({
       command,
       context,
+      decision,
       routeDecisionRef,
       forecastRunRef,
       waitStateVersion,
-      authorization: resumeAuthorization,
-    });
-    if (failed !== undefined) return failed;
-    await this.#ports.decisions.markAdoptionResumed({
-      projectId: command.projectId,
-      decisionRef: decision.decisionRef.reference,
-      resumedAt: this.#nowIso(),
-      authorization: resumeAuthorization,
     });
     return {
       kind: "succeeded",
@@ -806,8 +775,41 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
         ...(decision.approvalDecisionRef === undefined
           ? {}
           : { approvalDecisionRef: decision.approvalDecisionRef }),
+        ...(followUpPending ? { followUpPending: true } : {}),
       },
     };
+  }
+
+  /** 正式采纳已提交；恢复或恢复标记失败只留下可由原命令续办的待办。 */
+  async #resumeAdoption(input: {
+    readonly command: AdoptRecommendationCommandV1;
+    readonly context: ResponseLifecycleFrozenContextV1;
+    readonly decision: HumanResponseDecisionV1;
+    readonly routeDecisionRef: RouteDecisionRefV1;
+    readonly forecastRunRef: WorkflowRunRefV1;
+    readonly waitStateVersion: string;
+  }): Promise<boolean> {
+    try {
+      const authorization = await this.#issueAuthorization({
+        branch: "workflow.resume-run",
+        invocationId: `${input.command.commandId}:resume`,
+        projectId: input.command.projectId,
+        actorId: input.command.actorId,
+        requestedAt: input.command.issuedAt,
+        requestedSpatialScopeRefs: [input.context.accessSpatialScopeRef],
+      });
+      const failed = await this.#resumeForecastRun({ ...input, authorization });
+      if (failed !== undefined) return true;
+      await this.#ports.decisions.markAdoptionResumed({
+        projectId: input.command.projectId,
+        decisionRef: input.decision.decisionRef.reference,
+        resumedAt: this.#nowIso(),
+        authorization,
+      });
+      return false;
+    } catch {
+      return true;
+    }
   }
 
   /** C30 等待中的真实运行：同键重放命中同一运行，命令身份与人工提交一致（design D2）。 */
@@ -1150,34 +1152,44 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
         failHumanDecisionFeedback("human-decision-feedback-contract-drift", "terminal");
       }
       effectForecastRef = recorded.result.effectForecastRef;
-      await this.#ports.feedbackSnapshots.markSnapshotCommitted({
-        projectId: command.projectId,
-        feedbackInputSnapshotRef: frozen.feedbackInputSnapshotRef,
-        committedAt: this.#nowIso(),
-        ...(effectForecastRef === undefined ? {} : { effectForecastRef }),
-        authorization,
-      });
     }
-    if (frozen.segmentStartedAt === undefined) {
-      const failed = await this.#startFeedbackSegment({
-        command,
-        frozen,
-        assessment,
-        spatialScopeRefs: [
-          assessment.spatialScopeRef,
-          ...authorization.spatialScopeRefs.filter(
-            (scope) => scope.reference.entityId !== assessment.spatialScopeRef.reference.entityId,
-          ),
-        ],
-        ...(effectForecastRef === undefined ? {} : { effectForecastRef }),
-      });
-      if (failed !== undefined) return failed;
-      await this.#ports.feedbackSnapshots.markSegmentStarted({
-        projectId: command.projectId,
-        feedbackInputSnapshotRef: frozen.feedbackInputSnapshotRef,
-        startedAt: this.#nowIso(),
-        authorization,
-      });
+    const pending = {
+      kind: "succeeded",
+      result: { kind: "feedback", feedbackRef, followUpPending: true },
+    } as const;
+    try {
+      if (frozen.state === "prepared") {
+        await this.#ports.feedbackSnapshots.markSnapshotCommitted({
+          projectId: command.projectId,
+          feedbackInputSnapshotRef: frozen.feedbackInputSnapshotRef,
+          committedAt: this.#nowIso(),
+          ...(effectForecastRef === undefined ? {} : { effectForecastRef }),
+          authorization,
+        });
+      }
+      if (frozen.segmentStartedAt === undefined) {
+        const failed = await this.#startFeedbackSegment({
+          command,
+          frozen,
+          assessment,
+          spatialScopeRefs: [
+            assessment.spatialScopeRef,
+            ...authorization.spatialScopeRefs.filter(
+              (scope) => scope.reference.entityId !== assessment.spatialScopeRef.reference.entityId,
+            ),
+          ],
+          ...(effectForecastRef === undefined ? {} : { effectForecastRef }),
+        });
+        if (failed !== undefined) return pending;
+        await this.#ports.feedbackSnapshots.markSegmentStarted({
+          projectId: command.projectId,
+          feedbackInputSnapshotRef: frozen.feedbackInputSnapshotRef,
+          startedAt: this.#nowIso(),
+          authorization,
+        });
+      }
+    } catch {
+      return pending;
     }
     return { kind: "succeeded", result: { kind: "feedback", feedbackRef } };
   }

@@ -2394,6 +2394,10 @@ describe("C11 PostgreSQL context/source registry", () => {
         },
         async () => "idle",
       );
+    expect(await preflight("unit-before-cleaning")).toMatchObject({
+      kind: "succeeded",
+      result: { canStart: false, sources: [{ segmentCount: 0 }] },
+    });
     const policy = { entityId: "fixture-policy", versionId: "1" };
     const base = {
       schemaVersion: "1",
@@ -2443,6 +2447,7 @@ describe("C11 PostgreSQL context/source registry", () => {
       result: {
         canStart: false,
         missing: ["始发方案"],
+        sources: [{ segmentCount: 1 }],
         readableSegmentCount: 1,
         unboundSegmentCount: 0,
       },
@@ -2626,6 +2631,56 @@ describe("C11 PostgreSQL context/source registry", () => {
         resumeCause: { kind: "knowledge-ready", knowledgePreparationTaskRef },
       },
     ]);
+    expect(await count()).toBe(1);
+
+    const checks = [
+      {
+        requiredManifestRef: { kind: "content-artifact" as const, reference: policy },
+        ruleRef: policy,
+        checkRefs: [{ entityId: "reviewed", versionId: "1" }],
+      },
+    ];
+    const resumeCheck = async (versionId: string) =>
+      registry.startUnit(
+        {
+          ...command,
+          ...(await envelope("unit-manual-" + versionId, "risk-identification.start-unit")),
+          payload: {
+            ...command.payload,
+            resumeWaiting: { ...resumeKnowledge, versionId },
+            selections: checks,
+          },
+        },
+        { graphVersion: policy, retryPolicyRef: policy },
+        {
+          startRun: unexpected,
+          resumeRun: async (input) => {
+            resumes.push(input.payload);
+            return { kind: "succeeded", result: { workflowRunRef, disposition: "existing" } };
+          },
+        },
+        async () => ({
+          workflowRunRef,
+          resumeWaiting: resumeKnowledge,
+          identificationRunRef: workflowRunRef,
+          waiting: {
+            kind: "project-rule-check",
+            inputSnapshotRef: { kind: "identification-input-snapshot", reference: policy },
+          },
+          sourceVersionRefs: [state.sourceVersionRef],
+        }),
+      );
+    expect(await resumeCheck("obsolete")).toMatchObject({
+      kind: "failed",
+      error: { code: "STALE_VERSION" },
+    });
+    expect(await resumeCheck(resumeKnowledge.versionId)).toMatchObject({ kind: "succeeded" });
+    expect(resumes).toHaveLength(2);
+    expect(resumes[1]).toEqual({
+      workflowRunRef,
+      expectedStateVersion: resumeKnowledge.versionId,
+      resumeCause: { kind: "project-rule-checks-ready", selections: checks },
+    });
     expect(await count()).toBe(1);
 
     // 合成待归类记录，单独验证只追加归位、重投和原运行来源。

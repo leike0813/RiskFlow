@@ -95,6 +95,7 @@ import {
   HTTP_SSE_MEDIA_TYPE_V1,
   HTTP_WORKFLOW_RUN_ID_MAX_LENGTH_V1,
   HttpTransportError,
+  ExternalEventImportSchema,
   KnowledgeDraftPayloadSchema,
   SessionChangePasswordRequestV1Schema,
   SessionLoginRequestV1Schema,
@@ -420,6 +421,16 @@ const authorize = async (input: {
   return buildAuthorizationDecision(await input.access.authorize(request));
 };
 
+function sourceRefs(evidence: readonly { sourceVersion: unknown }[]) {
+  const sources = new Map(
+    evidence.map(({ sourceVersion }) => [
+      JSON.stringify(sourceVersion),
+      { kind: "source-version" as const, reference: sourceVersion },
+    ]),
+  );
+  return SourceVersionRefSetV1Schema.parse([...sources.values()]);
+}
+
 function knowledgeDraft(body: HttpCommandRequestV1, projectId: string) {
   const parsed = KnowledgeDraftPayloadSchema.safeParse(body.payload);
   if (!parsed.success) return;
@@ -443,23 +454,20 @@ function knowledgeDraft(body: HttpCommandRequestV1, projectId: string) {
     return entries.flatMap((entry) => entry.evidence);
   };
   const evidenceReferences = normalizeEvidenceReferences(evidence());
-  const sources = new Map(
-    evidenceReferences.map(({ sourceVersion }) => [
-      JSON.stringify(sourceVersion),
-      { kind: "source-version" as const, reference: sourceVersion },
-    ]),
-  );
+  const sources = sourceRefs(evidenceReferences);
   if ("members" in candidatePackage) {
-    z.literal(sources.size).parse(candidatePackage.sources.length);
+    z.literal(sources.length).parse(candidatePackage.sources.length);
+    const keys = new Set(sources.map(({ reference }) => JSON.stringify(reference)));
     for (const { sourceVersionRef } of candidatePackage.sources)
-      z.literal(true).parse(sources.has(JSON.stringify(sourceVersionRef.reference)));
+      z.literal(true).parse(keys.has(JSON.stringify(sourceVersionRef.reference)));
   }
   return {
     candidatePackage,
+    baseReleaseRef: "baseReleaseRef" in draft ? draft.baseReleaseRef : undefined,
     definitionType:
       "members" in candidatePackage ? "structured-scoring-rule" : candidatePackage.definitionType,
     evidenceReferences,
-    sources: SourceVersionRefSetV1Schema.parse([...sources.values()]),
+    sources,
   };
 }
 
@@ -483,17 +491,27 @@ const runBusiness = async (input: {
       input.entry.branch === "knowledge-modeling.submit-revision"
         ? knowledgeDraft(body as HttpCommandRequestV1, projectId)
         : undefined;
+    const imported =
+      input.entry.branch === "engineering-data.register-external-risk-event"
+        ? ExternalEventImportSchema.safeParse(body.payload).data
+        : undefined;
+    if (imported) z.literal(projectId).parse(imported.event.projectId);
+    const evidence =
+      imported &&
+      normalizeEvidenceReferences(
+        imported.event.fields.flatMap((field) => field.evidenceReferences),
+      );
+    const sources = evidence
+      ? sourceRefs(evidence)
+      : (draft?.sources ?? body.requestedSourceVersionRefs);
     const preparing =
       input.entry.branch === "knowledge-modeling.identification-basis" &&
       typeof body.payload === "object" &&
       body.payload !== null &&
       "prepareRetrievalFor" in body.payload;
     let scopes =
-      draft || preparing
-        ? await input.ports.knowledgeDraft?.resolveScopes(
-            projectId,
-            draft?.sources ?? body.requestedSourceVersionRefs,
-          )
+      draft || preparing || imported
+        ? await input.ports.knowledgeDraft?.resolveScopes(projectId, sources)
         : body.requestedSpatialScopeRefs;
     // 业务单元只定位区段实体，成员覆盖仍由 authorize 判定。
     const branch = input.entry.branch;
@@ -538,7 +556,7 @@ const runBusiness = async (input: {
       branch: input.entry.branch,
       sessionToken: token as string,
       requestedSpatialScopeRefs: scopes,
-      requestedSourceVersionRefs: draft?.sources ?? body.requestedSourceVersionRefs,
+      requestedSourceVersionRefs: sources,
       requestedAt: input.now.toISOString(),
     });
     if (
@@ -547,12 +565,15 @@ const runBusiness = async (input: {
     ) {
       throw new HttpTransportError(notFound(input.requestId, input.now));
     }
-    if (draft) {
+    if (draft || (imported && evidence)) {
       const store = input.ports.knowledgeDraft?.store;
       if (!store || decision.redacted)
         throw new HttpTransportError(notFound(input.requestId, input.now));
       const { commandId, idempotencyKey, issuedAt } = body as HttpCommandRequestV1;
-      const { candidatePackage, evidenceReferences } = draft;
+      const { candidatePackage, evidenceReferences } = draft ?? {
+        candidatePackage: imported!.event,
+        evidenceReferences: evidence!,
+      };
       const candidateArtifactRef = await store({
         commandId,
         idempotencyKey,
@@ -561,11 +582,20 @@ const runBusiness = async (input: {
         candidatePackage,
         evidenceReferences,
       });
-      body.payload = {
-        definitionType: draft.definitionType,
-        candidateArtifactRef,
-        evidenceReferences,
-      };
+      body.payload = draft
+        ? {
+            definitionType: draft.definitionType,
+            ...(draft.baseReleaseRef && { baseReleaseRef: draft.baseReleaseRef }),
+            candidateArtifactRef,
+            evidenceReferences,
+          }
+        : {
+            externalSourceRef: imported!.event.externalSourceRef,
+            externalEventKey: imported!.event.externalEventKey,
+            occurredAt: imported!.occurredAt,
+            eventArtifactRef: candidateArtifactRef,
+            evidenceReferences,
+          };
     }
     const domainRequest =
       input.entry.mode === "command"

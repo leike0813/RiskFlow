@@ -28,8 +28,9 @@ export const PROJECT_NAVIGATION_GROUPS_V1: readonly ProjectNavigationGroupV1[] =
       { to: pages.F6.path, label: "单元与工序" },
       ...pages.F6.children.map((child) => ({
         to: pages.F6.path + child.suffix,
-        label: child.title,
+        label: child.routeId === "projects.context" ? "填写工程信息" : child.title,
       })),
+      { to: pages.F3.path, label: "区段与成员授权" },
     ],
   },
 ];

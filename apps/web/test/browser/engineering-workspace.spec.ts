@@ -336,8 +336,8 @@ test("工程上下文确认时登录过期，重新登录回到原工程且不�
   await login(page, server.operatorLogin, path);
   const name = page.getByLabel("工程名称", { exact: true });
   await expect(name).not.toHaveValue("");
-  const original = await name.inputValue();
-  await name.fill("过期时未提交的修订");
+  const draft = "过期时未提交的修订";
+  await name.fill(draft);
   await page.getByRole("button", { name: "确认追加工程业务修订" }).click();
   const confirm = dialog(page).getByRole("button", { name: "确认提交" });
   await expect(confirm).toBeVisible();
@@ -359,7 +359,7 @@ test("工程上下文确认时登录过期，重新登录回到原工程且不�
   await page.getByLabel("密码").fill(server.accountPassword);
   await page.getByRole("button", { name: "登录", exact: true }).click();
   await expect(page).toHaveURL(server.origin + path);
-  await expect(name).toHaveValue(original);
+  await expect(name).toHaveValue(draft);
   await expect(dialog(page)).toHaveCount(0);
   expect(submissions).toBe(1);
 });

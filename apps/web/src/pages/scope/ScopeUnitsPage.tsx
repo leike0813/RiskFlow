@@ -10,6 +10,7 @@ import {
   type GovernanceReleaseView,
 } from "../../api/operations";
 import { ProcessModelContent } from "../ProcessModelContent";
+import { ProjectNavigationGroups } from "../project/ProjectNavigationGroups";
 import { singleParam, SpatialScopeUnits } from "./SpatialScopeUnits";
 import "../ProcessModelPage.css";
 import "../project/ProjectWorkspace.css";
@@ -147,6 +148,8 @@ export default function ScopeUnitsPage() {
           <p className="page-subtitle">评估单元的业务字段与维护入口，以及已发布工序模型</p>
         </div>
       </header>
+
+      <ProjectNavigationGroups />
 
       {revisionUnresolved ? (
         <Card title="评估单元">

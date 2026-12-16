@@ -26,6 +26,7 @@ import {
   type UnitRowV1,
 } from "../src/pages/scope/SpatialScopeUnits.js";
 import { ProcessModelSectionBody } from "../src/pages/scope/ScopeUnitsPage.js";
+import { ProjectNavigationGroups } from "../src/pages/project/ProjectNavigationGroups.js";
 import {
   conclusionTimelineV1,
   CurrentScopeSection,
@@ -73,7 +74,11 @@ const authorizedScopes = ProjectWorkspaceAccessReadSuccessV1Schema.parse({
   kind: "spatial-scopes",
   items: [
     { scopeRef: { entityId: "scope-1", versionId: "9" }, status: "active" },
-    { scopeRef: { entityId: "scope-2", versionId: "3" }, status: "active" },
+    {
+      scopeRef: { entityId: "scope-2", versionId: "3" },
+      parentScopeRef: { entityId: "scope-1", versionId: "9" },
+      status: "active",
+    },
   ],
 });
 
@@ -239,6 +244,16 @@ const failedSourceStatus = {
 };
 
 describe("单元与工序承载的路由与别名", () => {
+  it("工程准备默认页提供填写工程信息与区段授权入口", () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={["/scope"]}>
+        <ProjectNavigationGroups />
+      </MemoryRouter>,
+    );
+    expect(html).toContain("填写工程信息");
+    expect(html).toContain("区段与成员授权");
+  });
+
   it("注册规范承载并把旧单元地址永久解析到该承载", () => {
     expect(resolveWebRoute("/scope", BUSINESS_ROUTE_REGISTRY_V1)).toMatchObject({
       kind: "matched",
@@ -289,6 +304,8 @@ describe("评估单元的业务字段与范围动作", () => {
     expect(html).toContain('data-unit-field="site"');
     expect(html).toContain('data-unit-field="chainage"');
     expect(html).toContain('data-unit-field="applicability"');
+    expect(html).toContain('data-unit-field="scope-kind"');
+    expect(html).toContain("整个工程");
     const bare = renderUnitCard(
       unitRowsFor(
         [spatialRevisionView({ chainage: undefined, applicabilityOverrides: {} })],
@@ -306,11 +323,13 @@ describe("评估单元的业务字段与范围动作", () => {
     expect(unregistered?.hasRevision).toBe(false);
     expect(unregistered?.name).toBeUndefined();
     expect(unregistered?.versionId).toBe("3");
+    expect(unregistered?.scopeKindLabel).toBe("子空间");
     const html = renderUnitCard(unregistered!);
     // 维护入口存在，但不带业务版本：首修订尚未建立。
     expect(html).toContain('data-unit-action="maintain"');
     expect(maintainParams(html).get("scope")).toBe("scope-2");
     expect(maintainParams(html).get("scopeVersion")).toBeNull();
+    expect(html).toContain("子空间");
   });
 
   it("设为当前范围只派发既有上下文动作，修订号递增且不跳转", () => {

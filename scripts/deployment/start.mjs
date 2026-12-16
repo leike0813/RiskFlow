@@ -3736,8 +3736,8 @@ export const createDeploymentApiV1 = async (input) => {
             authorize: authorizationScope.authorizeDownstream,
           }),
           workflow: host.workflowHost.graph("risk-flow"),
-          readUnitRun: async (command) =>
-            host.riskFlow.api.readUnitRun({
+          readUnitRun: async (command) => {
+            const current = await host.riskFlow.api.readUnitRun({
               ...command,
               authorization: await authorizationScope.authorizeDownstream({
                 projectId: command.projectId,
@@ -3748,7 +3748,51 @@ export const createDeploymentApiV1 = async (input) => {
                 requestedSpatialScopeRefs: command.authorization.spatialScopeRefs,
                 requestedSourceVersionRefs: [],
               }),
-            }),
+            });
+            if (typeof current !== "object") return current;
+            const binding = config.projectBindings.find(
+              (item) => item.projectId === command.projectId,
+            );
+            if (
+              current.graphVersion &&
+              !sameRef(current.graphVersion, binding?.graphVersions.riskFlow)
+            )
+              return {
+                blocked: `请系统管理员恢复原流程版本（${current.graphVersion.versionId}），再继续本单元已有的识别任务。`,
+              };
+            const waiting = current.waiting;
+            if (waiting?.kind === "agent-task") {
+              const task = await host.tasks.getTask(waiting.agentTaskRef);
+              if (
+                task?.state.status !== "completed" ||
+                task.envelope.projectId !== command.projectId ||
+                task.envelope.parentRunRef?.reference.entityId !==
+                  current.identificationRunRef.reference.entityId
+              )
+                return { blocked: "请在识别详情查看智能任务进度，完成后再继续。" };
+              return {
+                ...current,
+                cause: { kind: "agent-task-completed", agentTaskResultRef: task.state.resultRef },
+              };
+            }
+            if (waiting?.kind === "approval") {
+              const decision = await host.approval.readDecisionForWaiting(
+                command.projectId,
+                waiting.approvalSubmissionRef,
+                current.identificationRunRef,
+              );
+              if (!decision) return { blocked: "请项目管理员先在待办中核对本次识别结果。" };
+              return {
+                ...current,
+                cause: {
+                  kind: "review-resolved",
+                  approvalSubmissionRef: waiting.approvalSubmissionRef,
+                  approvalDecisionRef: decision.approvalDecisionRef,
+                },
+              };
+            }
+            return current;
+          },
           unitRunPolicy: (projectId) => {
             const binding = config.projectBindings.find((item) => item.projectId === projectId);
             return (
@@ -3866,6 +3910,7 @@ export const createDeploymentApiV1 = async (input) => {
           idempotencyKey,
           issuedAt,
         }) {
+          const externalEvent = "externalEventKey" in candidatePackage;
           const put = async (
             value,
             purposeCode,
@@ -3879,7 +3924,9 @@ export const createDeploymentApiV1 = async (input) => {
                 projectId: authorization.projectId,
                 actorId: authorization.actorId,
                 authorization,
-                requiredAction: "submit-rule-and-knowledge-revision",
+                requiredAction: externalEvent
+                  ? "register-source-and-monitoring"
+                  : "submit-rule-and-knowledge-revision",
                 commandId: `${prefix}-${commandId}`,
                 idempotencyKey: `${prefix}-${idempotencyKey}`,
                 artifactId: `${prefix}-${commandId}`,
@@ -3889,13 +3936,20 @@ export const createDeploymentApiV1 = async (input) => {
                 mediaType,
                 parentArtifactRefs,
                 evidenceReferences,
-                additionalSpatialScopeRefs: [],
+                additionalSpatialScopeRefs: externalEvent ? authorization.spatialScopeRefs : [],
                 additionalSourceAccessGrantRefs: [],
               },
               [Buffer.from(JSON.stringify(value))],
             );
             return artifactRef;
           };
+          if (externalEvent)
+            return put(
+              candidatePackage,
+              "engineering-data.register-external-risk-event",
+              "application/json",
+              "event",
+            );
           if ("members" in candidatePackage) {
             const configurationPackageArtifactRef = await put(
               candidatePackage,

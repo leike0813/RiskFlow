@@ -227,7 +227,7 @@ function SeriesObservationTrend({
                 <TrendLine
                   height={240}
                   points={timeline.map((item) => ({
-                    date: new Date(item.sampledAt).toLocaleString("zh-CN", { hour12: false }),
+                    date: formatLocalDateTimeV1(item.sampledAt),
                     value: item.value,
                   }))}
                   onPointClick={(index) => setSelectedId(timeline[index]?.sampleId)}
@@ -240,7 +240,7 @@ function SeriesObservationTrend({
                   <summary>{conflictingTimes.length} 个时刻有冲突读数</summary>
                   <ul>
                     {conflictingTimes.map((time) => (
-                      <li key={time}>{new Date(time).toLocaleString("zh-CN")}</li>
+                      <li key={time}>{formatLocalDateTimeV1(time)}</li>
                     ))}
                   </ul>
                 </details>
@@ -254,7 +254,7 @@ function SeriesObservationTrend({
                   disabled={items.length === 0}
                   options={items.map((item) => ({
                     value: item.sampleVersionRef.reference.entityId,
-                    label: `${new Date(item.sampledAt).toLocaleString("zh-CN")} · ${item.canonicalValue} ${item.canonicalUnit}`,
+                    label: `${formatLocalDateTimeV1(item.sampledAt)} · ${item.canonicalValue} ${item.canonicalUnit}`,
                   }))}
                   onChange={setSelectedId}
                 />
@@ -780,19 +780,12 @@ function MonitoringDetailView() {
       );
     }
     if (state.kind === "unavailable") {
-      return (
-        <p className="pjmon-note">
-          当前知识阈值不可用（{state.reasons.map((reason) => reason.code).join("、")}
-          ）；不影响快照读取。
-        </p>
-      );
+      return <p className="pjmon-note">当前知识阈值暂不可用；不影响快照读取，可稍后重试。</p>;
     }
     if (state.kind === "error") {
       return (
         <>
-          <p className="pjmon-note">
-            当前知识阈值读取失败（{state.error.code}）；已获准的快照与批次保持呈现。
-          </p>
+          <p className="pjmon-note">当前知识阈值读取失败；已获准的快照与批次仍可查看。</p>
           <button type="button" className="pjmon-action" onClick={threshold.retry}>
             重试读取阈值
           </button>
@@ -1351,6 +1344,50 @@ function MonitoringDetailView() {
                                   })}
                                 </div>
 
+                                <Card title="快照对齐时点">
+                                  <p className="pjmon-note">
+                                    以下时点按所选截止时间冻结，后续补录或更正不会改写历史快照。
+                                  </p>
+                                  <Table<MonitoringSnapshotView["alignedPoints"][number]>
+                                    rowKey="sampledAt"
+                                    pagination={{ pageSize: 50 }}
+                                    scroll={{ x: "max-content" }}
+                                    dataSource={value.alignedPoints}
+                                    columns={[
+                                      {
+                                        title: "采样时间（本地）",
+                                        dataIndex: "sampledAt",
+                                        key: "sampledAt",
+                                        render: (time: string) =>
+                                          formatLocalDateTimeV1(time) +
+                                          (time === value.alignedPoints.at(-1)?.sampledAt
+                                            ? "（末点）"
+                                            : ""),
+                                      },
+                                      {
+                                        title: "网格值",
+                                        dataIndex: "value",
+                                        key: "value",
+                                        render: (pointValue: number | null) =>
+                                          pointValue === null
+                                            ? "—"
+                                            : formatSampleNumber(pointValue),
+                                      },
+                                      {
+                                        title: "状态",
+                                        dataIndex: "status",
+                                        key: "status",
+                                        render: (status: string) =>
+                                          status === "missing"
+                                            ? "缺测"
+                                            : status === "interpolated"
+                                              ? "插值"
+                                              : "可用",
+                                      },
+                                    ]}
+                                  />
+                                </Card>
+
                                 <TechnicalDetails
                                   items={Object.entries(value.features).flatMap(([key, feature]) =>
                                     feature.value === undefined
@@ -1552,6 +1589,17 @@ function MonitoringDetailView() {
                         sample.sourceMetadata?.availableAt
                           ? formatLocalDateTimeV1(sample.sourceMetadata.availableAt)
                           : "—",
+                    },
+                    {
+                      title: "可用时点",
+                      key: "reportTiming",
+                      render: (_value, sample) => {
+                        const availableAt = sample.sourceMetadata?.availableAt;
+                        if (availableAt === undefined) return "未记录可用时间";
+                        return Date.parse(availableAt) > Date.parse(sample.sampledAt)
+                          ? "晚于观测"
+                          : "可用时间不晚于观测";
+                      },
                     },
                     {
                       title: "报告质量",

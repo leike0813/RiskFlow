@@ -529,9 +529,7 @@ test("识别抽屉关闭归还焦点，助手会话返回原位置，确认卡�
     }),
   );
   // 确认卡取任务详情页那一处：停靠区助手面板同时镜像同一提案，页面级定位会命中两处。
-  const card = page
-    .getByRole("main", { name: "Agent 任务详情" })
-    .locator('[data-assistant-proposal-card="true"]');
+  const card = page.getByRole("main").locator('[data-assistant-proposal-card="true"]');
   await expect(card).toBeVisible({ timeout: 60_000 });
   await expect(card).toHaveAttribute(
     "data-assistant-proposal-version",

@@ -92,6 +92,7 @@ import {
   selectProjectRuleRuntimeContexts,
   projectRuleScopeCoversSpace,
   projectRuleRuntimeReadinessV2,
+  matchingManualChecksV2,
   resolveManualRuleCheckCorrectionsV2,
   PROJECT_RULE_RUNTIME_SUPPLEMENT_PURPOSE_V1,
   type ProjectRuleRuntimePreparationV1,
@@ -227,19 +228,12 @@ export class PostgresProjectRuleStoreV1 {
     const readManualChecks = async (releaseRef: KnowledgeReleaseRefV1) => {
       const key = JSON.stringify(releaseRef.reference);
       if (checks.has(key)) return checks.get(key)!;
-      const rows = await this.options.db
-        .selectFrom("business.project_rule_manual_checks")
-        .select("check_record")
-        .where("project_id", "=", input.projectId)
-        .$if(legacyTarget !== undefined, (query) => query.where("target", "=", legacyTarget!))
-        .where(sql<boolean>`observed_at = ${input.observedAt}::timestamptz`)
-        .where(sql<boolean>`rule_set_release_ref = ${JSON.stringify(releaseRef)}::jsonb`)
-        .orderBy("check_id")
-        .orderBy("version_id")
-        .limit(10001)
-        .execute();
-      if (rows.length > 10000) throw new RangeError("project rule runtime manual check limit");
-      const items = rows.map((row) => PersistedManualRuleCheckSchema.parse(row.check_record));
+      const items = await this.#checksAt(
+        input.projectId,
+        input.observedAt,
+        releaseRef,
+        legacyTarget,
+      );
       checks.set(key, items);
       return items;
     };
@@ -292,6 +286,90 @@ export class PostgresProjectRuleStoreV1 {
               (check): check is ManualRuleCheckV2 => "schemaVersion" in check,
             ),
         });
+  }
+
+  async #checksAt(
+    projectId: string,
+    observedAt: string,
+    releaseRef: KnowledgeReleaseRefV1,
+    legacyTarget?: string,
+  ) {
+    const rows = await this.options.db
+      .selectFrom("business.project_rule_manual_checks")
+      .select("check_record")
+      .where("project_id", "=", projectId)
+      .$if(legacyTarget !== undefined, (query) => query.where("target", "=", legacyTarget!))
+      .where(sql<boolean>`observed_at = ${observedAt}::timestamptz`)
+      .where(sql<boolean>`rule_set_release_ref = ${JSON.stringify(releaseRef)}::jsonb`)
+      .orderBy("check_id")
+      .orderBy("version_id")
+      .limit(10001)
+      .execute();
+    if (rows.length > 10000) throw new RangeError("project rule runtime manual check limit");
+    return rows.map((row) => PersistedManualRuleCheckSchema.parse(row.check_record));
+  }
+
+  async pendingManualChecks(input: {
+    projectId: string;
+    requestId: string;
+    authorization: AuthorizationContextV2;
+    snapshot: ProjectRuleRuntimeSnapshotV2;
+    nodeIds: readonly string[];
+    spatialScopeRef: SpatialScopeRefV1;
+  }) {
+    const { snapshot, projectId, spatialScopeRef } = input;
+    const pending = [];
+    for (const binding of snapshot.bindings) {
+      const contexts = binding.contexts.filter(
+        (c) =>
+          c.subject.kind === "process-node" &&
+          input.nodeIds.includes(c.subject.nodeId) &&
+          isDeepStrictEqual(c.spatialScopeRef, spatialScopeRef) &&
+          c.manualChecks.length,
+      );
+      if (!contexts.length) continue;
+      const checks = (
+        await this.#checksAt(projectId, snapshot.observedAt, binding.releaseRef)
+      ).filter((c): c is ManualRuleCheckV2 => "schemaVersion" in c);
+      for (const context of contexts) {
+        const members = await this.readRuntimeRules({
+          ...input,
+          snapshot: { ...snapshot, bindings: [{ ...binding, contexts: [context] }] },
+          subject: context.subject,
+          spatialScopeRefs: [spatialScopeRef],
+        });
+        for (const { ruleRef, targetRef } of context.manualChecks) {
+          const rule = members.find(
+            ({ rule }) => rule.ruleId === ruleRef.entityId && rule.versionId === ruleRef.versionId,
+          )?.rule;
+          if (rule?.purpose !== "manual-check") continue;
+          const { matching, active, code } = matchingManualChecksV2({
+            projectId,
+            releaseRef: binding.releaseRef,
+            ruleRef,
+            targetRef,
+            spatialScopeRef,
+            observedAt: snapshot.observedAt,
+            checks,
+          });
+          pending.push({
+            ruleSetReleaseRef: binding.releaseRef,
+            requiredManifestRef: context.requiredManifestRef,
+            ruleRef,
+            targetRef,
+            spatialScopeRef,
+            observedAt: snapshot.observedAt,
+            name: rule.name,
+            target: rule.target,
+            requirement: rule.requirement,
+            requiredEvidence: rule.requiredEvidence,
+            checkRefs: (code ? active : matching).map((c) => c.reference),
+            ready: !code,
+          });
+        }
+      }
+    }
+    return pending;
   }
 
   async readRuntimeRules(input: {

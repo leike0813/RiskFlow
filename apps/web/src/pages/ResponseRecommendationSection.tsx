@@ -18,7 +18,7 @@ import {
   type KindRef,
   type RecommendationView,
 } from "../api/operations";
-import { FieldRow } from "./assessmentResponseShared";
+import { FieldRow, useResponseReceipt } from "./assessmentResponseShared";
 import { buildResponseWorkspacePath } from "./responseShared";
 import { ResponseMonitoringPicker } from "./ResponseExecutionSection";
 import "./assessment-response.css";
@@ -47,6 +47,10 @@ export default function ResponseRecommendationSection({
   const [submitted, setSubmitted] = useState<string>();
   const recordKey = JSON.stringify([context.revision, recordRef]);
 
+  const receipt = useResponseReceipt(recordKey, sendRecommendationSubmission, (resultRef) => {
+    if (resultRef.kind === "approval-submission") setSubmitted(recordKey);
+    else recommendation.retry();
+  });
   const recommendation = usePageQuery<RecommendationView>(
     (projectId, signal) => readResponseRecommendation(projectId, recordRef, signal),
     [recordRef.reference.entityId, recordRef.reference.versionId, context.revision],
@@ -164,41 +168,43 @@ export default function ResponseRecommendationSection({
             </Card>
 
             <Card title="人工决定" style={{ marginTop: 16 }}>
-              {value.decision.kind === "failed" ? (
-                <p className="ar-note">
-                  暂时无法读取决定。
-                  <button type="button" className="ar-chip" onClick={recommendation.retry}>
-                    重试决定来源
-                  </button>
-                </p>
-              ) : value.decision.decision === undefined ? (
-                <p className="ar-note">
-                  {submitted === recordKey ? "已提交，等待项目管理员决定。" : "尚未采纳"}
-                </p>
-              ) : (
-                <dl>
-                  <FieldRow label="结论">
-                    <StatusTag
-                      tone={value.decision.decision.state === "adopted" ? "success" : "failed"}
-                    >
-                      {value.decision.decision.state === "adopted" ? "已采纳" : "已拒绝"}
-                    </StatusTag>
-                  </FieldRow>
-                  <FieldRow label="决定时间">
-                    {value.decision.decision.decidedAt.replace("T", " ")}
-                  </FieldRow>
-                  <FieldRow label="后续路径">
-                    {value.decision.decision.state === "adopted"
-                      ? value.decision.decision.forecastRunRef === undefined
-                        ? "已采纳，预测运行尚不可读"
-                        : "已采纳，已建立真实预测运行"
-                      : "已拒绝，不产生预测运行"}
-                  </FieldRow>
-                </dl>
-              )}
+              {receipt.notice ||
+                (value.decision.kind === "failed" ? (
+                  <p className="ar-note">
+                    暂时无法读取决定。
+                    <button type="button" className="ar-chip" onClick={recommendation.retry}>
+                      重试决定来源
+                    </button>
+                  </p>
+                ) : value.decision.decision === undefined ? (
+                  <p className="ar-note">
+                    {submitted === recordKey ? "已提交，等待项目管理员决定。" : "尚未采纳"}
+                  </p>
+                ) : (
+                  <dl>
+                    <FieldRow label="结论">
+                      <StatusTag
+                        tone={value.decision.decision.state === "adopted" ? "success" : "failed"}
+                      >
+                        {value.decision.decision.state === "adopted" ? "已采纳" : "已拒绝"}
+                      </StatusTag>
+                    </FieldRow>
+                    <FieldRow label="决定时间">
+                      {value.decision.decision.decidedAt.replace("T", " ")}
+                    </FieldRow>
+                    <FieldRow label="后续路径">
+                      {value.decision.decision.state === "adopted"
+                        ? value.decision.decision.forecastRunRef === undefined
+                          ? "已采纳，预测运行尚不可读"
+                          : "已采纳，已建立真实预测运行"
+                        : "已拒绝，不产生预测运行"}
+                    </FieldRow>
+                  </dl>
+                ))}
             </Card>
 
-            {value.decision.kind === "succeeded" &&
+            {!receipt.notice &&
+              value.decision.kind === "succeeded" &&
               value.decision.decision === undefined &&
               submitted !== recordKey &&
               value.unit && (
@@ -276,14 +282,8 @@ export default function ResponseRecommendationSection({
                         },
                       };
                     }}
-                    submit={async (plan) => {
-                      const resultRef = await sendRecommendationSubmission(plan.request);
-                      if (resultRef.kind === "approval-submission") setSubmitted(recordKey);
-                      return { kind: "reference", resultRef };
-                    }}
-                    onSucceeded={() => {
-                      if (adopt) recommendation.retry();
-                    }}
+                    submit={receipt.submit}
+                    onSucceeded={receipt.onSucceeded}
                   />
                 </Card>
               )}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { C09_CLIENT_V1 } from "../../api/http";
 import { useEngineering, usePageQuery } from "../../api/engineering";
@@ -14,6 +14,7 @@ import {
 import { ConfirmButton, useProjectConfirmationScope } from "../../components/ConfirmButton";
 import { PageStateView } from "../../components/PageStateView";
 import { Card } from "../../components/Card";
+import { TechnicalDetails } from "../../components/TechnicalDetails";
 import {
   listMonitoringSeries,
   listSourceCatalog,
@@ -33,6 +34,56 @@ import type {
   UnitBindingRevisionV1,
 } from "@riskflow/contracts/ports";
 import { WorkspacePageMore, useWorkspaceDirectory } from "../project/ProjectMembershipForm";
+import { useSession } from "../../api/session";
+
+type ScopeProcessDraftV1 = {
+  newProcessName: string;
+  newProcessKind: string;
+  ownership: string;
+  newMissing: string;
+  newReason: string;
+};
+
+const emptyScopeProcessDraftV1: ScopeProcessDraftV1 = {
+  newProcessName: "",
+  newProcessKind: "",
+  ownership: "project",
+  newMissing: "",
+  newReason: "",
+};
+
+export const scopeProcessDraftKeyV1 = (
+  accountId: string,
+  projectId: string,
+  projectRevisionId: string | null,
+  scope: SpatialScopeRefV1,
+) =>
+  `riskflow:scope-process-draft:v1:${JSON.stringify([
+    accountId,
+    projectId,
+    projectRevisionId,
+    scope.reference.entityId,
+    scope.reference.versionId,
+  ])}`;
+
+export const readScopeProcessDraftV1 = (key: string | null): ScopeProcessDraftV1 => {
+  if (key === null || typeof window === "undefined") return emptyScopeProcessDraftV1;
+  try {
+    const raw = window.sessionStorage.getItem(key);
+    if (raw === null) return emptyScopeProcessDraftV1;
+    const value = JSON.parse(raw) as Partial<ScopeProcessDraftV1>;
+    return Object.fromEntries(
+      Object.keys(emptyScopeProcessDraftV1).map((field) => [
+        field,
+        typeof value[field as keyof ScopeProcessDraftV1] === "string"
+          ? value[field as keyof ScopeProcessDraftV1]
+          : emptyScopeProcessDraftV1[field as keyof ScopeProcessDraftV1],
+      ]),
+    ) as ScopeProcessDraftV1;
+  } catch {
+    return emptyScopeProcessDraftV1;
+  }
+};
 
 const refKey = (ref: KindRefView): string => `${ref.reference.entityId}@${ref.reference.versionId}`;
 const materialLines = (value: string) =>
@@ -40,6 +91,76 @@ const materialLines = (value: string) =>
     .split("\n")
     .map((item) => item.trim())
     .filter(Boolean);
+
+export type SpatialScopeRelationshipV1 = "root" | "child" | "unknown";
+
+/** 空间身份用登记名称表达；未命名子空间保留稳定标识以便同类条目可区分。 */
+export const spatialScopeLabelV1 = (input: {
+  readonly registeredName?: string;
+  readonly relationship: SpatialScopeRelationshipV1;
+  readonly scopeId: string;
+}): string => {
+  const name = input.registeredName?.trim();
+  if (input.relationship === "root")
+    return name === undefined || name === "" ? "整个工程" : `${name}（整个工程）`;
+  if (name !== undefined && name !== "") return name;
+  return input.relationship === "child"
+    ? `未命名子空间（${input.scopeId}）`
+    : `空间名称待核对（${input.scopeId}）`;
+};
+
+export type UnitBindingKindV1 = "bind-process" | "bind-segment" | "bind-monitoring-series";
+export type UnitBindingOperationV1 = "create" | "adjust" | "revoke";
+
+const UNIT_BINDING_STATUS_LABEL: Record<string, string> = {
+  active: "有效",
+  inactive: "已停用",
+  "pending-review": "待复核",
+};
+
+const UNIT_BINDING_OPERATION_LABEL: Record<UnitBindingOperationV1, string> = {
+  create: "新建",
+  adjust: "调整",
+  revoke: "撤销",
+};
+
+const UNIT_BINDING_NOUN_LABEL: Record<UnitBindingKindV1, string> = {
+  "bind-process": "工序绑定",
+  "bind-segment": "资料段绑定",
+  "bind-monitoring-series": "监测序列绑定",
+};
+
+export const unitBindingConfirmationContentV1 = (input: {
+  readonly kind: UnitBindingKindV1;
+  readonly operation: UnitBindingOperationV1;
+  readonly scopeLabel: string;
+  readonly processLabel: string;
+  readonly contentLabel: string;
+  readonly reason: string;
+}) => {
+  const action = `${UNIT_BINDING_OPERATION_LABEL[input.operation]}${UNIT_BINDING_NOUN_LABEL[input.kind]}`;
+  return {
+    summary: {
+      action,
+      target: `${input.scopeLabel} · ${input.processLabel}`,
+      impact: `${input.contentLabel}；维护理由：${input.reason}`,
+    },
+    expectedFacts: [
+      `当前空间：${input.scopeLabel}`,
+      `工程工序：${input.processLabel}`,
+      `${UNIT_BINDING_NOUN_LABEL[input.kind]}：${input.contentLabel}`,
+      `操作：${action}`,
+      `维护理由：${input.reason}`,
+    ],
+    externalEffects: [`${action}，保留原有版本与审计记录。`],
+  };
+};
+
+export const unitBindingRelationLabelV1 = (input: {
+  readonly scopeLabel: string;
+  readonly processLabel: string;
+  readonly contentLabel: string;
+}): string => `${input.scopeLabel} · ${input.processLabel} → ${input.contentLabel}`;
 
 const readPublishedProcessModel = async (
   projectId: string,
@@ -52,16 +173,39 @@ const readPublishedProcessModel = async (
   const release = await readKnowledgeRelease(projectId, member.releaseRef, signal);
   return release.definitionType === "process-model" ? release : null;
 };
-export function ScopeBindings({
+export function ScopeBindings(props: {
+  readonly spatialScopeRef: SpatialScopeRefV1;
+  readonly accessScope: SpatialScopeRefV1 | undefined;
+  readonly readOnly?: boolean;
+  readonly onAppended: () => void;
+}) {
+  const { selector } = useEngineering();
+  const { metadata } = useSession();
+  const projectId = selector.projectId ?? "";
+  const draftKey =
+    metadata?.accountRef.entityId && projectId
+      ? scopeProcessDraftKeyV1(
+          metadata.accountRef.entityId,
+          projectId,
+          selector.revisionId,
+          props.spatialScopeRef,
+        )
+      : null;
+  return <ScopeBindingsForm key={draftKey ?? "anonymous"} {...props} draftKey={draftKey} />;
+}
+
+function ScopeBindingsForm({
   spatialScopeRef,
   accessScope,
   readOnly = false,
   onAppended,
+  draftKey,
 }: {
   readonly spatialScopeRef: SpatialScopeRefV1;
   readonly accessScope: SpatialScopeRefV1 | undefined;
   readonly readOnly?: boolean;
   readonly onAppended: () => void;
+  readonly draftKey: string | null;
 }) {
   const { selector, reload } = useEngineering();
   const projectId = selector.projectId ?? "";
@@ -121,6 +265,30 @@ export function ScopeBindings({
     : [];
   const modelNodes =
     facts?.release?.body.definitionType === "process-model" ? facts.release.body.nodes : [];
+  const scopeLabelFor = (scopeId: string): string => {
+    const node = facts?.context.spatialScopes.find(
+      (item) => item.spatialScopeRef.reference.entityId === scopeId,
+    );
+    const current = facts?.context.spatial;
+    const registeredName =
+      scopeId === spatialScopeRef.reference.entityId ? current?.name : node?.name;
+    const parent =
+      node?.parentSpatialScopeRef ??
+      (scopeId === spatialScopeRef.reference.entityId ? current?.parentScopeRef : undefined);
+    return spatialScopeLabelV1({
+      ...(registeredName === undefined ? {} : { registeredName }),
+      relationship:
+        node === undefined && current == null ? "unknown" : parent === undefined ? "root" : "child",
+      scopeId,
+    });
+  };
+  const processLabelFor = (processId: string): string => {
+    const processes = facts?.context.spatialScopes.flatMap((scope) => scope.processes ?? []) ?? [];
+    return (
+      processes.find((process) => process.processRef.reference.entityId === processId)?.name ??
+      "工序名称未登记"
+    );
+  };
   const [processChoice, setProcessChoice] = useState("");
   const [nodeChoice, setNodeChoice] = useState("");
   const [processBindingChoice, setProcessBindingChoice] = useState("");
@@ -131,12 +299,42 @@ export function ScopeBindings({
   const [seriesBindingChoice, setSeriesBindingChoice] = useState("");
   const [reason, setReason] = useState("");
   const [processPosition, setProcessPosition] = useState("0");
-  const [newProcessName, setNewProcessName] = useState("");
-  const [newProcessKind, setNewProcessKind] = useState("");
-  const [ownership, setOwnership] = useState("project");
-  const [newMissing, setNewMissing] = useState("");
-  const [newReason, setNewReason] = useState("");
+  const [processDraft, setProcessDraft] = useState(() => readScopeProcessDraftV1(draftKey));
+  const { newProcessName, newProcessKind, ownership, newMissing, newReason } = processDraft;
+  const updateProcessDraft = (patch: Partial<ScopeProcessDraftV1>) =>
+    setProcessDraft((current) => ({ ...current, ...patch }));
+  const setNewProcessName = (value: string) => updateProcessDraft({ newProcessName: value });
+  const setNewProcessKind = (value: string) => updateProcessDraft({ newProcessKind: value });
+  const setOwnership = (value: string) => updateProcessDraft({ ownership: value });
+  const setNewMissing = (value: string) => updateProcessDraft({ newMissing: value });
+  const setNewReason = (value: string) => updateProcessDraft({ newReason: value });
   const [missingMaterials, setMissingMaterials] = useState("");
+  useEffect(() => {
+    if (draftKey === null) return;
+    try {
+      if (
+        Object.entries(emptyScopeProcessDraftV1).every(
+          ([key, value]) => processDraft[key as keyof ScopeProcessDraftV1] === value,
+        )
+      ) {
+        window.sessionStorage.removeItem(draftKey);
+      } else {
+        window.sessionStorage.setItem(draftKey, JSON.stringify(processDraft));
+      }
+    } catch {
+      // 浏览器存储不可用时，当前页面中的表单仍可继续办理。
+    }
+  }, [draftKey, processDraft]);
+  const clearProcessDraft = () => {
+    setProcessDraft(emptyScopeProcessDraftV1);
+    if (draftKey !== null) {
+      try {
+        window.sessionStorage.removeItem(draftKey);
+      } catch {
+        // 服务端成功回执不受浏览器存储状态影响。
+      }
+    }
+  };
   const chosenProcess = processCandidates.find((item) => refKey(item.processRef) === processChoice);
   const processPlanEntry = processOptions.find((item) => refKey(item.processRef) === processChoice);
   const chosenSource = sourceItems.find((item) => refKey(item.sourceVersionRef) === sourceChoice);
@@ -210,11 +408,27 @@ export function ScopeBindings({
     engineeringProcessRef: process,
   });
   const bindingPlan = (
-    kind: "bind-process" | "bind-segment" | "bind-monitoring-series",
+    kind: UnitBindingKindV1,
     payload: Record<string, unknown>,
     unit?: EvaluationUnitRefV1,
   ) => {
     const request = commit(kind, payload, unit);
+    const operation = payload.operation as UnitBindingOperationV1;
+    const nodeId = typeof payload.nodeId === "string" ? payload.nodeId : "";
+    const contentLabel =
+      kind === "bind-process"
+        ? `工序模型节点 ${modelNodes.find((node) => node.nodeId === nodeId)?.processKind ?? "名称未登记"}`
+        : kind === "bind-segment"
+          ? `资料 ${chosenSource?.sourceName ?? "名称未登记"} · ${chosenSegment?.label ?? "资料段未选定"}`
+          : `监测 ${chosenSeries?.monitoringObject ?? "对象未登记"} · ${chosenSeries?.monitoringIndicator ?? "指标未登记"}`;
+    const confirmation = unitBindingConfirmationContentV1({
+      kind,
+      operation,
+      scopeLabel: scopeLabelFor(spatialScopeRef.reference.entityId),
+      processLabel: chosenProcess?.name ?? "工序名称未登记",
+      contentLabel,
+      reason: commonReason,
+    });
     return {
       confirmationId: request.envelope.commandId,
       operationId: `engineering-data.${kind}` as
@@ -224,8 +438,11 @@ export function ScopeBindings({
       scope: confirmationScope!,
       targets: [],
       inputVersions: [],
-      expectedFacts: [],
-      externalEffects: [],
+      ...confirmation,
+      summary: {
+        ...confirmation.summary,
+        ...(facts?.context.project ? { project: facts.context.project.name } : {}),
+      },
       impact: "standard" as const,
       commandId: request.envelope.commandId,
       idempotencyKey: request.envelope.idempotencyKey,
@@ -274,14 +491,13 @@ export function ScopeBindings({
   };
   const submit = async (plan: { request: ReturnType<typeof commit> }) => {
     await sendUnitBinding(plan.request);
-    setReason("");
     return { kind: "command-result" as const, result: { kind: "unit-binding" } };
   };
   const submitProcessPlan = async (plan: {
     request: ReturnType<typeof prepareUnitProcessMaintenance>;
   }) => {
     await sendUnitProcessMaintenance(plan.request);
-    setReason("");
+    if (plan.request.envelope.payload.operation === "save") clearProcessDraft();
     reload();
     onAppended();
     return { kind: "command-result" as const, result: { kind: "engineering-process" } };
@@ -310,8 +526,19 @@ export function ScopeBindings({
       scope: confirmationScope,
       targets: [chosenProcess.processRef],
       inputVersions: [spatialScopeRef.reference, chosenProcess.processRef.reference],
-      expectedFacts: [],
-      externalEffects: [],
+      summary: {
+        action: processPlanEntry ? "更新工程工序" : "登记工程工序",
+        target: `${scopeLabelFor(spatialScopeRef.reference.entityId)} · ${chosenProcess.name}`,
+        ...(facts?.context.project ? { project: facts.context.project.name } : {}),
+        impact: `顺序 ${processPositionValue}；${materialLines(missingMaterials).length > 0 ? `尚缺 ${materialLines(missingMaterials).join("、")}` : "未登记资料缺口"}；维护理由：${commonReason}`,
+      },
+      expectedFacts: [
+        `当前空间：${scopeLabelFor(spatialScopeRef.reference.entityId)}`,
+        `工程工序：${chosenProcess.name}`,
+        `工序顺序：${processPositionValue}`,
+        `维护理由：${commonReason}`,
+      ],
+      externalEffects: ["更新当前空间工序计划，原有工序版本与审计记录保留。"],
       impact: "standard" as const,
       commandId: request.envelope.commandId,
       idempotencyKey: request.envelope.idempotencyKey,
@@ -352,7 +579,9 @@ export function ScopeBindings({
       ],
       summary: {
         action: "新增工序",
-        target: [newProcessName.trim(), facts?.context.spatial?.name].filter(Boolean).join(" · "),
+        target: [scopeLabelFor(spatialScopeRef.reference.entityId), newProcessName.trim()].join(
+          " · ",
+        ),
         ...(facts?.context.project && { project: facts.context.project.name }),
         impact: [
           ownership === "project" ? "工程通用" : "仅本区段",
@@ -362,7 +591,16 @@ export function ScopeBindings({
           .filter(Boolean)
           .join(" · "),
       },
-      expectedFacts: [newReason.trim()],
+      expectedFacts: [
+        `当前空间：${scopeLabelFor(spatialScopeRef.reference.entityId)}`,
+        `工序名称：${newProcessName.trim()}`,
+        `适用范围：${ownership === "project" ? "工程通用" : "仅本区段"}`,
+        ...(chosenNewProcessKind === undefined
+          ? []
+          : [`工序种类：${chosenNewProcessKind.subjectKey}`]),
+        ...(missing.length === 0 ? [] : [`尚缺资料：${missing.join("、")}`]),
+        `登记理由：${newReason.trim()}`,
+      ],
       externalEffects: ["将工序加入当前区段，生成新的区段版本。"],
       impact: "standard" as const,
       commandId: request.envelope.commandId,
@@ -372,15 +610,29 @@ export function ScopeBindings({
   };
   const bindingLine = (binding: UnitBindingRevisionV1) => (
     <li key={`${binding.bindingRef.reference.entityId}@${binding.versionNumber}`}>
-      {binding.kind === "bind-process"
-        ? `工序 ${refKey(binding.processRef)} → ${binding.nodeId}`
-        : binding.kind === "bind-segment"
-          ? `资料段 ${binding.sourceSegmentId} → ${refKey(binding.unit.businessSpatialScopeRef)} × ${refKey(binding.unit.engineeringProcessRef)}`
-          : `监测序列 ${refKey(binding.monitoringSeriesRef)} → ${refKey(binding.unit.businessSpatialScopeRef)} × ${refKey(binding.unit.engineeringProcessRef)}`}
+      {unitBindingRelationLabelV1({
+        scopeLabel: scopeLabelFor(
+          binding.kind === "bind-process"
+            ? spatialScopeRef.reference.entityId
+            : binding.unit.businessSpatialScopeRef.reference.entityId,
+        ),
+        processLabel: processLabelFor(
+          binding.kind === "bind-process"
+            ? binding.processRef.reference.entityId
+            : binding.unit.engineeringProcessRef.reference.entityId,
+        ),
+        contentLabel:
+          binding.kind === "bind-process"
+            ? `工序模型节点 ${modelNodes.find((node) => node.nodeId === binding.nodeId)?.processKind ?? "名称未登记"}`
+            : binding.kind === "bind-segment"
+              ? `资料 ${chosenSource?.sourceName ?? "名称未登记"} · ${segmentOptions?.find((segment) => segment.id === binding.sourceSegmentId)?.label ?? "资料段名称未登记"}`
+              : `监测 ${chosenSeries?.monitoringObject ?? "对象名称未登记"} · ${chosenSeries?.monitoringIndicator ?? "指标名称未登记"}`,
+      })}
       <span>
         {" "}
-        · {binding.status} · v{binding.versionNumber}
+        · {UNIT_BINDING_STATUS_LABEL[binding.status] ?? binding.status} · v{binding.versionNumber}
       </span>
+      <TechnicalDetails items={[{ label: "绑定版本", value: byVersion(binding) }]} />
     </li>
   );
   const targetNode = modelNodes.find((node) => node.nodeId === nodeChoice);
@@ -408,6 +660,22 @@ export function ScopeBindings({
 
   return (
     <Card title="工程绑定">
+      <dl className="pjwf-facts" data-binding-scope="true">
+        <dt>工程</dt>
+        <dd>{facts.context.project?.name ?? "工程名称未登记"}</dd>
+        <dt>当前空间</dt>
+        <dd>{scopeLabelFor(spatialScopeRef.reference.entityId)}</dd>
+        <dt>维护权限</dt>
+        <dd>
+          {writable
+            ? "当前账号可以维护本空间的工序、资料段和监测序列绑定。"
+            : readOnly
+              ? "当前地址指向历史修订，本页保持只读。"
+              : access.state.kind === "ready"
+                ? "当前账号仅可查看；请联系项目管理员核对本空间的维护授权。"
+                : "正在核对当前空间的维护授权。"}
+        </dd>
+      </dl>
       {writable ? (
         <section>
           <h3>新增工序</h3>
@@ -496,7 +764,7 @@ export function ScopeBindings({
           </div>
         </section>
       ) : null}
-      {!writable ? <p className="pjwf-note">当前区段只读。</p> : null}
+      {!writable ? <p className="pjwf-note">当前空间只读。</p> : null}
       {processCandidates.length > 0 ? (
         <div className="pjwf-form">
           <label className="pjwf-field">

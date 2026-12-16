@@ -7,6 +7,7 @@ import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
+import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
 import { RuleFactRunContinuation } from "../agent/AgentTaskContent";
 import { RUN_STATUS_LABEL } from "./identificationShared";
 import { pages } from "../app/pageAddressTable";
@@ -245,7 +246,7 @@ export default function AssessmentRunPage() {
                       <TechnicalDetails items={[{ label: "发起主体", value: value.actorRef }]} />
                     </FieldRow>
                     <FieldRow label="登记时间">
-                      <span className="mono">{value.startedAt}</span>
+                      <span>{formatLocalDateTimeV1(value.startedAt)}</span>
                     </FieldRow>
                     <FieldRow label="状态版本">
                       <VersionRefText reference={value.stateVersion} />

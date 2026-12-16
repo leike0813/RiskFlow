@@ -1419,6 +1419,13 @@ describe.sequential("工程规则编制会话持久化", () => {
       f.store.readRuntimeRules({ ...v2Read, spatialScopeRefs: [] }),
     ).rejects.toMatchObject({ code: "BUSINESS_BLOCKED" });
     const manual = members.find((member) => member.rule.purpose === "manual-check")!.rule;
+    const pending = () =>
+      f.store.pendingManualChecks({
+        ...v2Read,
+        spatialScopeRef,
+        nodeIds: [subject.nodeId],
+      });
+    expect(await pending()).toMatchObject([{ name: manual.name, ready: false, checkRefs: [] }]);
     const requestCheck = async (
       id: string,
       result: "unknown" | "satisfied",
@@ -1478,6 +1485,15 @@ describe.sequential("工程规则编制会话持久化", () => {
       unknown.resultRef.reference,
     ]);
     const corrected = await f.store.recordManualCheck(correctionRequest);
+    expect(await pending()).toMatchObject([
+      {
+        ready: true,
+        checkRefs: expect.arrayContaining([
+          unknown.resultRef.reference,
+          corrected.resultRef.reference,
+        ]),
+      },
+    ]);
     expect(await f.store.readRuntimeReadiness(v2Read)).toMatchObject({
       contexts: [{ ready: false }],
     });

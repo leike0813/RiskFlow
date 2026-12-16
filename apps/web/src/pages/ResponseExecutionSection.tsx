@@ -37,7 +37,13 @@ import {
   type SourceSegmentSetView,
   type SourceSegmentView,
 } from "../api/operations";
-import { FieldCard, FieldRow, NextPageButton, VersionRefText } from "./assessmentResponseShared";
+import {
+  FieldCard,
+  FieldRow,
+  NextPageButton,
+  VersionRefText,
+  useResponseReceipt,
+} from "./assessmentResponseShared";
 import { responseLocatedRecordPath } from "./responseShared";
 import "./assessment-response.css";
 
@@ -196,7 +202,7 @@ export function ResponseMonitoringPicker({
   );
 }
 
-interface SelectedEvidenceView {
+export interface SelectedEvidenceView {
   readonly reference: EvidenceReference;
   readonly sourceLabel: string;
   readonly heading: string;
@@ -223,10 +229,12 @@ const SEGMENT_KIND_LABEL: Readonly<Record<string, string>> = {
 };
 
 /** 来源资料有界分页；选中来源后再读该资料的一页段结构，不扫描全库。 */
-function ResponseEvidencePicker({
+export function SourceEvidencePicker({
   value,
   onChange,
+  label = "执行证据",
 }: {
+  readonly label?: string;
   readonly value: readonly SelectedEvidenceView[];
   readonly onChange: (next: readonly SelectedEvidenceView[]) => void;
 }) {
@@ -276,9 +284,9 @@ function ResponseEvidencePicker({
   };
   return (
     <fieldset className="ar-form-field">
-      <legend>执行证据</legend>
+      <legend>{label}</legend>
       {value.length === 0 ? (
-        <p className="ar-note">尚未选择执行证据。</p>
+        <p className="ar-note">尚未选择{label}。</p>
       ) : (
         <ul className="ar-ref-list">
           {value.map((selected) => (
@@ -442,6 +450,14 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
   const [measureCursor, setMeasureCursor] = useState<string>();
   const [assessmentCursor, setAssessmentCursor] = useState<string>();
   const executionRef = recordRef === undefined ? null : (context?.executionRef ?? recordRef);
+  const receipt = useResponseReceipt(
+    JSON.stringify(executionRef),
+    sendResponseFeedback,
+    (ref) => {
+      if ("reference" in ref) go(recordPath("feedback", ref.reference));
+    },
+    "反馈已登记，后续分段尚未完成。",
+  );
   const artifacts = usePageQuery(
     (projectId, signal) =>
       executionRef === null
@@ -868,7 +884,7 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
                           onChange={(event) => setExecutedAt(event.target.value)}
                         />
                       </label>
-                      <ResponseEvidencePicker
+                      <SourceEvidencePicker
                         value={selectedEvidence}
                         onChange={setSelectedEvidence}
                       />
@@ -1133,41 +1149,35 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
                       <p className="ar-note">
                         反馈引用正式执行、已登记工件、处置后监测和实际评估；偏差由领域侧计算。
                       </p>
-                      <ConfirmButton
-                        label="登记反馈"
-                        availability={availabilityFromBusiness(
-                          actionAvailability(
-                            feedbackActions,
-                            "warning-response.record-feedback",
-                          ) === "allowed" && feedbackComplete
-                            ? "allowed"
-                            : "business-unavailable",
-                          { kind: "business", actions: ["record-execution-and-feedback"] },
-                        )}
-                        requiredPermission={{
-                          kind: "business",
-                          actions: ["record-execution-and-feedback"],
-                        }}
-                        scope={scope}
-                        intentRevision={JSON.stringify([
-                          executionRef,
-                          feedbackArtifact,
-                          snapshotRef,
-                          assessmentRef,
-                          feedbackAt,
-                        ])}
-                        createPlan={() => feedbackPlan(value.executionRecordRef)}
-                        submit={async (plan) => ({
-                          kind: "reference",
-                          resultRef: asContractReference(
-                            (await sendResponseFeedback(plan.request)).feedbackRef,
-                          ),
-                        })}
-                        onSucceeded={(result) => {
-                          if (result.kind === "reference" && "reference" in result.resultRef)
-                            go(recordPath("feedback", result.resultRef.reference));
-                        }}
-                      />
+                      {receipt.notice || (
+                        <ConfirmButton
+                          label="登记反馈"
+                          availability={availabilityFromBusiness(
+                            actionAvailability(
+                              feedbackActions,
+                              "warning-response.record-feedback",
+                            ) === "allowed" && feedbackComplete
+                              ? "allowed"
+                              : "business-unavailable",
+                            { kind: "business", actions: ["record-execution-and-feedback"] },
+                          )}
+                          requiredPermission={{
+                            kind: "business",
+                            actions: ["record-execution-and-feedback"],
+                          }}
+                          scope={scope}
+                          intentRevision={JSON.stringify([
+                            executionRef,
+                            feedbackArtifact,
+                            snapshotRef,
+                            assessmentRef,
+                            feedbackAt,
+                          ])}
+                          createPlan={() => feedbackPlan(value.executionRecordRef)}
+                          submit={receipt.submit}
+                          onSucceeded={receipt.onSucceeded}
+                        />
+                      )}
                     </FieldCard>
                   </div>
                 </>

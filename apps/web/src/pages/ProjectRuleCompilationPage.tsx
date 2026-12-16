@@ -161,6 +161,7 @@ export function compilationConfirmAction(
     text(session.session.currentDraftRef) !== text(revision.reference)
   )
     throw new Error("STALE_DRAFT");
+  if (header.data.counts.clauses === 0) throw new Error("CLAUSE_INVENTORY_EMPTY");
   const candidates = [
     revision.draftArtifactRef,
     ...(revision.scoringCandidateArtifacts ?? []).map((item) => item.artifactRef),
@@ -1615,7 +1616,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
         <h1>工程规则</h1>
         <Space wrap>
           <a href={projectPath("/knowledge/rules")}>评分规则</a>
-          <a href={pages.F6.path + "/adoption"}>公共资料采用</a>
+          <a href={projectPath(pages.F6.path + "/adoption")}>公共资料采用</a>
           <Button onClick={refresh}>刷新</Button>
           <Button
             disabled={list.state.kind !== "ready"}
@@ -1716,6 +1717,9 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                       {headerData.counts.sources} · 缺项 {headerData.counts.issues}
                     </p>
                   )}
+                  {headerData?.counts.clauses === 0 && (
+                    <p role="status">当前修订没有可核对条款，先补充条款清单并重新编制，再发布。</p>
+                  )}
                   {draftRef && (
                     <p>
                       正在查看草稿
@@ -1752,6 +1756,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                       <Button
                         disabled={
                           revision.status !== "ready" ||
+                          headerData?.counts.clauses === 0 ||
                           revision.readyScopeIds?.length === 0 ||
                           !draftRef ||
                           text(draftRef) !== text(revision.reference)
@@ -2105,7 +2110,21 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                   />
                 </label>
                 {value.processModelReleaseRef && (
-                  <p>工序模型发布 {text(value.processModelReleaseRef.reference)}</p>
+                  <>
+                    <p>
+                      工序模型第 {value.processModelReleaseRef.reference.versionId} 版
+                      {value.process?.body.definitionType === "process-model" &&
+                        ` · ${value.process.body.nodes.length} 道工序`}
+                    </p>
+                    <TechnicalDetails
+                      items={[
+                        {
+                          label: "工序模型发布",
+                          value: text(value.processModelReleaseRef.reference),
+                        },
+                      ]}
+                    />
+                  </>
                 )}
                 <label>
                   规则用途
@@ -2117,8 +2136,12 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                     options={[...PURPOSES]}
                   />
                 </label>
+                <p>
+                  自动纳入所选范围内的<a href={projectPath("/projects/documents")}>工程资料</a>
+                  和已采用规范。缺少原文权限时，请联系项目管理员授权。
+                </p>
                 <label>
-                  参考资料
+                  补充参考资料
                   <Select
                     mode="multiple"
                     value={referenceIds}
@@ -2330,6 +2353,8 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
             text(session.session.currentDraftRef) === text(revision.reference) &&
             header.state.kind === "ready" &&
             header.state.value?.kind === "draft" &&
+            header.state.value.data.section === "header" &&
+            header.state.value.data.counts.clauses > 0 &&
             publishReason.trim() &&
             publishScopes.length &&
             publishScopes.every((id) => revision.readyScopeIds?.includes(id) !== false) &&

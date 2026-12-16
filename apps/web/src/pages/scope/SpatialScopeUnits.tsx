@@ -22,7 +22,6 @@ import {
   readEngineeringWorkspaceContext,
   sendEngineeringWorkspaceRevision,
   spatialRevisionBelongsToProjectRevision,
-  spatialRevisionSelectionLabel,
   type EngineeringWorkspaceContextView,
   type KindRefView,
   type PreparedEngineeringWorkspaceRevisionV1,
@@ -41,7 +40,7 @@ import {
   useWorkspaceDirectory,
   type WorkspaceDirectoryV1,
 } from "../project/ProjectMembershipForm";
-import { ScopeBindings } from "./ScopeBindings";
+import { ScopeBindings, spatialScopeLabelV1 } from "./ScopeBindings";
 
 /**
  * 评估单元区（design D-05）。
@@ -125,6 +124,7 @@ export interface UnitRowV1 {
   readonly applicability: readonly (readonly [ApplicabilityKey, string])[];
   readonly status: string | undefined;
   readonly hasRevision: boolean;
+  readonly scopeKindLabel: string;
 }
 
 /** 里程呈现：单位与量程在呈现层说明，模型只保留数值。 */
@@ -146,6 +146,10 @@ export const unitRowsFor = (
   return [...scopeIds].map((scopeId) => {
     const revision = current.get(scopeId);
     const access = authorized.find((item) => item.scopeRef.entityId === scopeId);
+    const isRoot =
+      access !== undefined
+        ? access.parentScopeRef === undefined
+        : revision?.parentScopeRef === undefined;
     const chainage =
       revision?.chainage === undefined
         ? undefined
@@ -166,6 +170,7 @@ export const unitRowsFor = (
       applicability,
       status: revision?.status ?? access?.status,
       hasRevision: revision !== undefined,
+      scopeKindLabel: isRoot ? "整个工程" : "子空间",
     });
   });
 };
@@ -200,6 +205,10 @@ export function UnitCard({
   return (
     <li className="sou-unit" data-unit-scope={unit.scopeId}>
       <dl className="pjwf-facts">
+        <dt>空间归属</dt>
+        <dd data-fact="空间归属" data-unit-field="scope-kind">
+          {unit.scopeKindLabel}
+        </dd>
         {unit.name === undefined ? null : (
           <>
             <dt>名称</dt>
@@ -365,8 +374,19 @@ export function SpatialScopeUnits({
   // 同名单元靠工点、里程与业务版本区分：父范围选项沿既有精确标签。
   const scopeLabel = (id: string): string => {
     const revision = businessScopes.get(id);
-    if (revision !== undefined) return spatialRevisionSelectionLabel(revision);
-    return id;
+    const access = authorized.find((item) => item.scopeRef.entityId === id);
+    if (revision !== undefined)
+      return spatialScopeLabelV1({
+        registeredName: revision.name,
+        relationship: revision.parentScopeRef === undefined ? "root" : "child",
+        scopeId: id,
+      });
+    if (access !== undefined)
+      return spatialScopeLabelV1({
+        relationship: access.parentScopeRef === undefined ? "root" : "child",
+        scopeId: id,
+      });
+    return spatialScopeLabelV1({ relationship: "unknown", scopeId: id });
   };
 
   return (

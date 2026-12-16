@@ -174,7 +174,13 @@ function QueueItems({
                     request: requests,
                   };
                 }}
-                submit={(plan) => submitCommandBatch(plan.request, results.current, sendApproval)}
+                submit={(plan) =>
+                  submitCommandBatch(
+                    plan.request,
+                    results.current,
+                    async (request) => (await sendApproval(request)).resultRef,
+                  )
+                }
                 onSucceeded={() => {
                   setSelected([]);
                   retry();

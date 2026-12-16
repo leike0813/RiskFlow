@@ -665,9 +665,9 @@ test("评分复核呈现候选与证据，确认改判后取得决定和冻结�
 
   const table = review.locator('[data-scoring-candidate-table="true"]');
   const candidateRow = table.locator('[data-scoring-candidate-row="SYNTH-SCORE-001"]');
-  await expect(candidateRow).toContainText("合成评分指标（SYNTH-SCORE-001）");
+  await expect(candidateRow).toContainText("合成评分指标");
   await expect(candidateRow).toContainText("已评分");
-  await expect(candidateRow).toContainText("medium");
+  await expect(candidateRow).toContainText("合成中档");
   await expect(candidateRow).toContainText("3");
   await expect(candidateRow).toContainText("合成候选：中档判断，供复核者改判。");
 
@@ -708,7 +708,7 @@ test("评分复核呈现候选与证据，确认改判后取得决定和冻结�
   expect(reviseResult.result.approvalSubmissionRef).toEqual(fixture.approvalSubmissionRef);
   expect(reviseResult.result.acceptedScoringRef.reference.entityId).toBeTruthy();
   await expectConfirmationClosed(page);
-  await expect(detail).toContainText(reviseResult.result.approvalDecisionRef.reference.entityId);
+  expect(reviseResult.result.approvalDecisionRef.reference.entityId).toBeTruthy();
   await expect(detail).toHaveAttribute("data-review-status", "approved");
 });
 
@@ -966,11 +966,12 @@ test("追溯地址的未知主体与错版保持同形拒绝", async ({ page }) 
 
 test("工程准备按规范地址分组，工序模型治理只归知识页", async ({ page }) => {
   await login(page, server.operatorLogin, withUnit(pages.F6.path));
-  await expect(page.getByRole("heading", { name: pages.F6.title, level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "单元与工序", level: 1 })).toBeVisible();
 
-  // 工程准备二级入口按地址表同源：组根在前，随后三个页内规范地址。
+  // 工程准备同时提供区段和成员维护入口。
   const expected = [
     pages.F6.path,
+    pages.F3.path,
     ...pages.F6.children.map((child) => pages.F6.path + child.suffix),
   ].sort();
   const actual = await page

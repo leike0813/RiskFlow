@@ -32,6 +32,7 @@ import {
   type SourceIngestionSliceView,
 } from "../api/sourceIngestion";
 import { Card } from "../components/Card";
+import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { PageStateView } from "../components/PageStateView";
 import type { CommandConfirmationPlanV1 } from "../shared/confirmation";
@@ -256,14 +257,45 @@ const withOptionalTableField = <K extends "timezone" | "dateOrder" | "unitSource
   return next;
 };
 
+const ingestionFailureMessage = (code?: string): string =>
+  code === "AGENT_AUTHORIZATION_DENIED" || code === "NOT_FOUND"
+    ? "资料整理未能读取所选来源，请让项目管理员核对当前账号的工程、区段和资料权限后重试。"
+    : "资料整理操作失败，请重新读取结果；若仍失败，请联系项目管理员。";
+
 const errorMessage = (error: unknown): string => {
-  if (error instanceof C09HttpError) return `操作失败（${error.error.code}）`;
+  if (error instanceof C09HttpError) return ingestionFailureMessage(error.error.code);
   if (typeof error === "object" && error !== null && "issues" in error) {
-    const issues = (error as { readonly issues?: readonly { readonly message?: string }[] }).issues;
-    const message = issues?.[0]?.message;
-    if (message !== undefined) return `方案不完整：${message}`;
+    return "方案不完整，请核对每张观测表的测点、时间、数值和单位。";
   }
   return "操作失败，请重试。";
+};
+
+export const excludeSourceIngestionTable = (
+  draft: SourceIngestionReviewDraftV1,
+  index: number,
+): SourceIngestionReviewDraftV1 => {
+  const table = draft.plan.tables[index];
+  if (table === undefined) return draft;
+  const matchesTable = (location: SourceIngestionLocationV1) =>
+    location.kind === "cell" &&
+    location.sourceKey === table.sourceKey &&
+    location.tableId === table.tableId;
+  const corrections = draft.plan.corrections.filter(
+    (correction) => !matchesTable(correction.target) && !matchesTable(correction.replacement),
+  );
+  const correctionIds = new Set(corrections.map((correction) => correction.id));
+  return {
+    ...draft,
+    plan: {
+      ...draft.plan,
+      tables: draft.plan.tables.filter((_, current) => current !== index),
+      corrections,
+      issues: draft.plan.issues.filter(
+        (issue) => !issue.evidence.length || !issue.evidence.every(matchesTable),
+      ),
+    },
+    decisions: draft.decisions.filter((decision) => correctionIds.has(decision.correctionId)),
+  };
 };
 
 function BaselinePlanEditor({
@@ -466,8 +498,11 @@ function IssueList({
             <Tag color={issue.severity === "blocking" ? "error" : "warning"}>
               {issue.severity === "blocking" ? "阻断" : "提醒"}
             </Tag>
-            <strong>{issue.message}</strong>
-            <small>{issue.code}</small>
+            <strong>
+              {/\p{Script=Han}/u.test(issue.message)
+                ? issue.message
+                : "请对照来源核对测点、时间和读数。文字表可从观测映射中移除。"}
+            </strong>
           </div>
           {issue.pointId === undefined ? null : <span>测点：{issue.pointId}</span>}
           {issue.evidence.length === 0 ? null : (
@@ -777,7 +812,7 @@ function PreviewTable({
             {rows.map((row) => (
               <tr key={row.sourceSampleKey}>
                 <th scope="row">{row.pointId}</th>
-                <td>{row.sampledAt}</td>
+                <td>{formatLocalDateTimeV1(row.sampledAt)}</td>
                 <td>
                   {row.original.value} {row.original.unit}
                 </td>
@@ -882,7 +917,9 @@ function SourceOriginalViewer({
           kind: "failed",
           message:
             cause instanceof C09HttpError
-              ? `读取原件失败（${cause.error.code}）。`
+              ? cause.error.code === "NOT_FOUND"
+                ? "未找到原件或没有读取权限，请让项目管理员核对工程、区段和资料权限。"
+                : "原件读取失败，请重新读取；若仍失败，请联系项目管理员。"
               : "读取原件失败，请稍后重试。",
         });
       }
@@ -1175,6 +1212,7 @@ export function SourceIngestionReview({
   const pending = plan === undefined ? 0 : pendingCorrectionCount(plan, decisions);
   const reviewReady = workspace?.review !== undefined && !dirty;
   const canConfirm =
+    workspace?.status === "review" &&
     writable &&
     plan !== undefined &&
     pending === 0 &&
@@ -1186,7 +1224,7 @@ export function SourceIngestionReview({
     : { kind: "unavailable", reason: "context-incomplete" };
 
   const editPlan = (change: (current: SourceIngestionPlanV1) => SourceIngestionPlanV1): void => {
-    if (currentDraft === undefined) return;
+    if (currentDraft === undefined || workspace?.status === "confirmed") return;
     setDraft({ ...currentDraft, plan: change(currentDraft.plan) });
     setDirty(true);
     setOperationError(undefined);
@@ -1329,7 +1367,7 @@ export function SourceIngestionReview({
                 type="error"
                 showIcon
                 message="资料理解失败"
-                description={current.error?.message ?? current.error?.code ?? "请核对配置后重试。"}
+                description={ingestionFailureMessage(current.error?.code)}
               />
             ) : current.status === "pending" || current.status === "running" ? (
               <Alert
@@ -1423,7 +1461,11 @@ export function SourceIngestionReview({
                                 rows={value.rows}
                                 baselines={value.baselines}
                                 onExclude={(pointId) => {
-                                  if (excludedPointIds.includes(pointId)) return;
+                                  if (
+                                    current.status === "confirmed" ||
+                                    excludedPointIds.includes(pointId)
+                                  )
+                                    return;
                                   setDraft({
                                     ...currentDraft,
                                     excludedPointIds: [...excludedPointIds, pointId],
@@ -1502,7 +1544,7 @@ export function SourceIngestionReview({
                               value={activeTableIndex}
                               options={plan.tables.map((table, index) => ({
                                 value: index,
-                                label: `${table.sourceKey} · ${table.tableId} · ${table.layout === "long" ? "长表" : "宽表"}`,
+                                label: `${current.sources.find((source) => source.sourceKey === table.sourceKey)?.fileName ?? "来源资料"} · 表格 ${table.tableId} · ${table.layout === "long" ? "长表" : "宽表"}`,
                               }))}
                               onChange={(index) => {
                                 setActiveTableIndex(index);
@@ -1511,6 +1553,26 @@ export function SourceIngestionReview({
                               }}
                             />
                           </label>
+                          <Button
+                            disabled={current.status === "confirmed" || activeTable === undefined}
+                            onClick={() => {
+                              const next = excludeSourceIngestionTable(
+                                currentDraft,
+                                activeTableIndex,
+                              );
+                              setDraft(next);
+                              setDirty(true);
+                              setOperationError(undefined);
+                              setActiveTableIndex((index) =>
+                                Math.max(0, Math.min(index, plan.tables.length - 2)),
+                              );
+                            }}
+                          >
+                            将此表排除数值观测
+                          </Button>
+                          <span className="sir-note">
+                            文字日志或说明表可排除；操作只移除当前表方案及其更正，不影响来源资料。
+                          </span>
                         </div>
                         {activeTable === undefined ? null : (
                           <>
@@ -1724,7 +1786,10 @@ export function SourceIngestionReview({
                   </Card>
 
                   <Card title="4. 疑点与来源更正">
-                    <IssueList issues={plan.issues} workspace={current} />
+                    <IssueList
+                      issues={reviewReady && previewValue ? previewValue.issues : plan.issues}
+                      workspace={current}
+                    />
                     {plan.corrections.length === 0 ? (
                       <Empty description="没有来源更正建议" />
                     ) : (
@@ -1788,53 +1853,62 @@ export function SourceIngestionReview({
                     )}
                   </Card>
 
-                  <div className="sir-actions">
-                    <div>
-                      <Button
-                        type="primary"
-                        loading={saving}
-                        disabled={!writable || current.status !== "review"}
-                        onClick={() => void saveReview()}
-                      >
-                        保存核对方案
-                      </Button>
-                      <span className="sir-note">
-                        {dirty
-                          ? "尚有未保存修改。"
-                          : pending > 0
-                            ? `还有 ${pending} 项更正未决定。`
-                            : previewValue?.valid === true
-                              ? "方案与预览已核对，可最终确认。"
-                              : "保存后等待预览校验通过。"}
-                      </span>
-                    </div>
-                    <ConfirmButton
-                      label="确认资料整理结果"
-                      availability={availability}
-                      requiredPermission={{
-                        kind: "business",
-                        actions: ["register-source-and-monitoring"],
-                      }}
-                      createPlan={createConfirmPlan}
-                      submit={submitConfirm}
-                      scope={confirmationScope}
-                      intentRevision={JSON.stringify([
-                        savedRevision,
-                        currentDraft.plan,
-                        currentDraft.decisions,
-                        currentDraft.excludedPointIds,
-                        previewValue?.valid,
-                      ])}
-                      onClosed={() => {
-                        const confirmed = confirmedWorkspace.current;
-                        if (confirmed !== undefined) {
-                          confirmedWorkspace.current = undefined;
-                          onConfirmed?.(confirmed);
-                          workspaceQuery.retry();
-                        }
-                      }}
+                  {current.status === "confirmed" ? (
+                    <Alert
+                      type="success"
+                      showIcon
+                      message="本次资料整理已确认"
+                      description="当前整理版本只读，可继续设置测点并预览导入结果。"
                     />
-                  </div>
+                  ) : (
+                    <div className="sir-actions">
+                      <div>
+                        <Button
+                          type="primary"
+                          loading={saving}
+                          disabled={!writable || current.status !== "review"}
+                          onClick={() => void saveReview()}
+                        >
+                          保存核对方案
+                        </Button>
+                        <span className="sir-note">
+                          {dirty
+                            ? "尚有未保存修改。"
+                            : pending > 0
+                              ? `还有 ${pending} 项更正未决定。`
+                              : previewValue?.valid === true
+                                ? "方案与预览已核对，可最终确认。"
+                                : "保存后等待预览校验通过。"}
+                        </span>
+                      </div>
+                      <ConfirmButton
+                        label="确认资料整理结果"
+                        availability={availability}
+                        requiredPermission={{
+                          kind: "business",
+                          actions: ["register-source-and-monitoring"],
+                        }}
+                        createPlan={createConfirmPlan}
+                        submit={submitConfirm}
+                        scope={confirmationScope}
+                        intentRevision={JSON.stringify([
+                          savedRevision,
+                          currentDraft.plan,
+                          currentDraft.decisions,
+                          currentDraft.excludedPointIds,
+                          previewValue?.valid,
+                        ])}
+                        onClosed={() => {
+                          const confirmed = confirmedWorkspace.current;
+                          if (confirmed !== undefined) {
+                            confirmedWorkspace.current = undefined;
+                            onConfirmed?.(confirmed);
+                            workspaceQuery.retry();
+                          }
+                        }}
+                      />
+                    </div>
+                  )}
                 </>
               )}
             </>

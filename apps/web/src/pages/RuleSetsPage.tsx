@@ -3,6 +3,7 @@ import { AssociatedObjects } from "../components/AssociatedObjects";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { EvidenceLink } from "../components/EvidenceLink";
 import { TechnicalDetails } from "../components/TechnicalDetails";
+import { useProjectPath } from "../api/engineering";
 import { useSearchParams } from "react-router-dom";
 import type {
   GovernanceBodyView,
@@ -63,6 +64,7 @@ const intervalText = (intervals: readonly GradeIntervalView[]): string =>
     .join("；");
 
 const REVIEW_STATUS_LABEL: Record<string, string> = {
+  published: "已发布",
   pending: "待复核",
   approved: "已复核",
   rejected: "复核未通过",
@@ -212,6 +214,7 @@ const scoringRuleColumns: DataTableColumn[] = [
 
 export default function RuleSetsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const projectPath = useProjectPath();
   // 规则页的正文类型只有两类；精确选择与类型成套，不同时拼两套正文身份。
   const selectedType = searchParams.get("definitionType") ?? "structured-scoring-rule";
 
@@ -221,7 +224,7 @@ export default function RuleSetsPage() {
         <header className="page-header">
           <div>
             <h1 className="page-title">评分规则</h1>
-            <a href={pages.F6.path + "/rules"}>工程规则编制</a>
+            <a href={projectPath(pages.F6.path + "/rules")}>工程规则编制</a>
           </div>
         </header>
 
@@ -263,8 +266,8 @@ export default function RuleSetsPage() {
           basePath="/knowledge/rules"
           renderBody={(body: GovernanceBodyView, ref) => (
             <>
-              <RuleBody body={body} />
-              <AssociatedObjects subjectRef={ref} />
+              <RuleBody body={body} published={ref.kind === "knowledge-release"} />
+              {ref.kind === "knowledge-release" && <AssociatedObjects subjectRef={ref} />}
             </>
           )}
         />
@@ -274,7 +277,13 @@ export default function RuleSetsPage() {
 }
 
 /** 当前发布与历史精确版本共用同一正文呈现：字段、成员、筛选决定与快照都不省略。 */
-export function RuleBody({ body }: { readonly body: GovernanceBodyView }) {
+export function RuleBody({
+  body,
+  published = false,
+}: {
+  readonly body: GovernanceBodyView;
+  readonly published?: boolean;
+}) {
   switch (body.definitionType) {
     case "structured-scoring-rule":
       return (
@@ -282,14 +291,20 @@ export function RuleBody({ body }: { readonly body: GovernanceBodyView }) {
           <GovernanceStats
             items={[
               { label: "成员规则", value: body.members.length },
-              {
-                label: "已复核",
-                value: body.members.filter((item) => item.rule.reviewStatus === "approved").length,
-              },
-              {
-                label: "待复核",
-                value: body.members.filter((item) => item.rule.reviewStatus === "pending").length,
-              },
+              ...(published
+                ? []
+                : [
+                    {
+                      label: "已复核",
+                      value: body.members.filter((item) => item.rule.reviewStatus === "approved")
+                        .length,
+                    },
+                    {
+                      label: "待复核",
+                      value: body.members.filter((item) => item.rule.reviewStatus === "pending")
+                        .length,
+                    },
+                  ]),
               {
                 label: "例外条款",
                 value: body.members.reduce(
@@ -301,12 +316,12 @@ export function RuleBody({ body }: { readonly body: GovernanceBodyView }) {
           />
           <DataTable
             columns={scoringRuleColumns}
-            rows={body.members.map((member) => ({
+            rows={body.members.map((member, index) => ({
               ruleId: member.rule.ruleId,
               indicatorItem: member.rule.indicatorItem,
-              indicatorName: member.indicatorName,
+              indicatorName: member.indicatorName ?? `指标 ${index + 1}（名称未登记）`,
               applicability: member.rule.applicability,
-              reviewStatus: member.rule.reviewStatus,
+              reviewStatus: published ? "published" : member.rule.reviewStatus,
               ruleVersion: member.rule.ruleVersion,
               ruleDetail: {
                 scoringThresholds: member.rule.scoringThresholds,

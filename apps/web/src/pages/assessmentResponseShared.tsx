@@ -4,7 +4,8 @@
  * 共享规则：引用一律呈现 entityId · versionId；写动作一律取精确读的 `actions` 门控；
  * 关系集合各自续页，不在页面上合并或穷尽；页面不推导领域结论。
  */
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import type { PreparedCommandV1 } from "../api/client";
 import { Link } from "react-router-dom";
 import type { ContractReferenceV1 } from "@riskflow/contracts/ports";
 import type { AssessmentEvidenceCoverageV1 } from "@riskflow/contracts/records";
@@ -19,6 +20,56 @@ import { Card } from "../components/Card";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { assessmentPreparationMissingLabel } from "./assessmentShared.js";
 import { permissionLabel, requiredActionsForBranch } from "../shared/actions";
+
+/** 已提交的决定只重送原命令，不能从编辑中的表单重建。 */
+export function useResponseReceipt(
+  key: string,
+  send: (
+    request: PreparedCommandV1,
+  ) => Promise<{ resultRef: ContractReferenceV1; followUpPending: boolean }>,
+  onComplete: (ref: ContractReferenceV1) => void,
+  message = "采纳决定已登记，预测尚未继续。",
+) {
+  const [pending, setPending] = useState<{ key: string; request: PreparedCommandV1 }>();
+  const [status, setStatus] = useState<"idle" | "running" | "failed">("idle");
+  const submit = async ({ request }: { request: PreparedCommandV1 }) => {
+    const { resultRef, followUpPending } = await send(request);
+    if (followUpPending) {
+      setPending({ key, request });
+      setStatus("idle");
+      return { kind: "command-result" as const, result: { kind: "follow-up-pending", resultRef } };
+    }
+    return { kind: "reference" as const, resultRef };
+  };
+  const onSucceeded = (result: import("../shared/confirmation").CommandConfirmationResultV1) => {
+    if (result.kind === "reference") onComplete(result.resultRef);
+  };
+  const notice = pending?.key === key && (
+    <div role="status" className="ar-note">
+      {message}
+      {status === "failed" && "仍未完成，请检查权限和运行状态后重试。"}
+      <button
+        type="button"
+        className="ar-chip"
+        disabled={status === "running"}
+        onClick={async () => {
+          setStatus("running");
+          try {
+            const result = await send(pending.request);
+            if (result.followUpPending) return setStatus("failed");
+            setPending(undefined);
+            onComplete(result.resultRef);
+          } catch {
+            setStatus("failed");
+          }
+        }}
+      >
+        {status === "running" ? "正在继续…" : "继续未完成步骤"}
+      </button>
+    </div>
+  );
+  return { notice, submit, onSucceeded };
+}
 
 /**
  * 表格边界取行：DataTable 的行类型是弱记录，解码后的条目已由 operations 校验过形状，
@@ -285,11 +336,20 @@ export function AssessmentRunResults({ run }: { run: AssessmentRunView }) {
   const outcomes = run.outcomes;
   if (!outcomes) return null;
   const partial = outcomes.assessmentRecordCount > 0 && run.status !== "completed";
+  const stage = outcomes.selectedAssessment ?? run;
   return (
     <Card title={partial ? "评估部分完成" : "已登记业务结果"}>
       <p>
         已出评分 {outcomes.assessmentRecordCount} 条，已登记预警 {outcomes.warningRecordCount} 条
       </p>
+      {outcomes.assessmentRecordCount > 0 &&
+        stage.stage === "A8" &&
+        (stage.status === "terminal-failure" || stage.status === "retryable-failure") && (
+          <p role="status">
+            处置建议未生成，已登记的评分和预警仍可查看。请项目管理员核对现场工况、监测映射和可用措施，
+            <Link to={projectPath("/warnings/tasks")}>查看处置任务和校验结果</Link>。
+          </p>
+        )}
       <ul className="ar-ref-list">
         {[...outcomes.assessmentRecordRefs, ...outcomes.warningRecordRefs].map((ref) => {
           const { entityId, versionId } = ref.reference;

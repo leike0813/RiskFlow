@@ -5416,8 +5416,10 @@ export class PostgresRiskAssessmentEngine
     for (const candidate of candidates.items) {
       if (
         scope !== undefined &&
-        !candidate.spatialScopeRefs.some(
-          (item) => versionKey(item.reference) === versionKey(scope.reference),
+        !candidate.spatialScopeRefs.some((item) =>
+          command.unit && candidate.riskInput.kind === "external-risk-event"
+            ? item.reference.entityId === scope.reference.entityId
+            : versionKey(item.reference) === versionKey(scope.reference),
         )
       ) {
         continue;
@@ -5679,6 +5681,7 @@ export class PostgresRiskAssessmentEngine
       requestedAt: command.requestedAt,
       authorization,
       kind: "read-assessment-entry-context",
+      unit: command.unit,
       payload,
     });
     if (result.kind === "failed") throw new RiskAssessmentReadFailure(result.error);

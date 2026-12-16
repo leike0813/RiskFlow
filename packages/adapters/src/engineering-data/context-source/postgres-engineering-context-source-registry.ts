@@ -723,6 +723,7 @@ const ENTRY_CONTEXT_READ_BRANCH = "engineering-data.source-catalog" as const;
 
 const entryContextCursorBindingV1 = (input: {
   readonly operation: AssessmentEntryContextOperationV1;
+  readonly unit?: AssessmentEntryContextReadQueryV1["unit"];
   readonly projectId: string;
   readonly projectRevisionRef?: unknown;
   readonly spatialScopeRef: unknown;
@@ -1518,15 +1519,23 @@ export class PostgresEngineeringContextSourceRegistry
       const current = await readUnitRun?.(request);
       if (current !== "idle") {
         preflight.canStart = false;
-        if (typeof current === "object") preflight.resumeKnowledge = current.resumeKnowledge;
-        preflight.missing = [
-          !current
-            ? "工程尚未配置识别运行策略"
-            : current === "active"
-              ? "本单元已有在途运行"
-              : "原任务正在等待知识准备",
-          ...preflight.missing,
-        ].slice(0, 256);
+        let message = current ? "本单元已有在途运行" : "工程尚未配置识别运行策略";
+        if (typeof current === "object") {
+          if ("blocked" in current) message = current.blocked;
+          else if ("resumeKnowledge" in current) {
+            preflight.resumeKnowledge = current.resumeKnowledge;
+            message = "原任务正在等待知识准备";
+          } else {
+            if (current.waiting.kind === "project-rule-check")
+              preflight.identificationRunRef = current.identificationRunRef;
+            preflight.resumeWaiting = current.resumeWaiting;
+            message =
+              current.waiting.kind === "project-rule-check"
+                ? "请在识别任务详情核对现场依据并继续。"
+                : "原任务已有处理结果，可以继续。";
+          }
+        }
+        preflight.missing = [message, ...preflight.missing].slice(0, 256);
       }
       return { kind: "succeeded", result: preflight };
     } catch (error) {
@@ -1563,12 +1572,32 @@ export class PostgresEngineeringContextSourceRegistry
             blockerKind: "entry-run-policy-unavailable",
           }),
         };
-      if (payload.resumeKnowledge) {
+      const resume = payload.resumeKnowledge ?? payload.resumeWaiting;
+      if (resume) {
         await assertUnitScope(this.#db, request);
         const current = await readUnitRun(request);
         if (
           typeof current !== "object" ||
-          !isDeepStrictEqual(current.resumeKnowledge, payload.resumeKnowledge)
+          "blocked" in current ||
+          !("resumeKnowledge" in current
+            ? isDeepStrictEqual(current.resumeKnowledge, payload.resumeKnowledge)
+            : isDeepStrictEqual(current.resumeWaiting, payload.resumeWaiting))
+        )
+          throw preserveDomainError(
+            moduleError("STALE_VERSION", commandId, { targetRef: unit.engineeringProcessRef }),
+          );
+        const resumeCause =
+          "resumeKnowledge" in current
+            ? {
+                kind: "knowledge-ready",
+                knowledgePreparationTaskRef: current.knowledgePreparationTaskRef,
+              }
+            : current.waiting.kind === "project-rule-check" && payload.selections
+              ? { kind: "project-rule-checks-ready", selections: payload.selections }
+              : current.cause;
+        if (
+          !resumeCause ||
+          (payload.selections && resumeCause.kind !== "project-rule-checks-ready")
         )
           throw preserveDomainError(
             moduleError("STALE_VERSION", commandId, { targetRef: unit.engineeringProcessRef }),
@@ -1601,11 +1630,8 @@ export class PostgresEngineeringContextSourceRegistry
             unit,
             payload: {
               workflowRunRef: current.workflowRunRef,
-              expectedStateVersion: current.resumeKnowledge.versionId,
-              resumeCause: {
-                kind: "knowledge-ready",
-                knowledgePreparationTaskRef: current.knowledgePreparationTaskRef,
-              },
+              expectedStateVersion: resume.versionId,
+              resumeCause,
             },
           }),
         );
@@ -2352,6 +2378,7 @@ export class PostgresEngineeringContextSourceRegistry
       if (decision.redacted) return denied();
       binding = entryContextCursorBindingV1({
         operation: payload.operation,
+        ...(valid.unit ? { unit: valid.unit } : {}),
         projectId: valid.projectId,
         ...(payload.operation === "applicability-catalog"
           ? { projectRevisionRef: payload.projectRevisionRef }
@@ -2446,7 +2473,15 @@ export class PostgresEngineeringContextSourceRegistry
       kind: "failed",
       error: readAuthorizationDenied(query.queryId),
     });
-    const scope = JSON.stringify(query.payload.spatialScopeRef);
+    const requested = query.payload.spatialScopeRef;
+    if (query.unit) {
+      if (!sameVersion(query.unit.businessSpatialScopeRef, requested)) return denied();
+      await assertCurrentUnit(this.#db, query.projectId, query.unit, query.queryId, false);
+    }
+    // 维护工序会修订区段。当前单元按区段查找，历史查询仍精确到修订。
+    const scope = JSON.stringify(
+      query.unit ? { reference: { entityId: requested.reference.entityId } } : requested,
+    );
     let page = this.#db
       .selectFrom("business.external_risk_events")
       .where("project_id", "=", query.projectId)
@@ -2505,13 +2540,8 @@ export class PostgresEngineeringContextSourceRegistry
       );
       if (sourceVersionRefs === undefined || evidence === undefined || scopes === undefined)
         return { kind: "failed", error: moduleError("TERMINAL_FAILURE", query.queryId) };
-      // 身份按 entityId 判定，与 #verifyRead 的空间归一规则一致；DB 侧的 @> 包含已保证
-      // 登记集合中存在与请求语义相等的空间，不能因 jsonb 键序差异漏判为“没有”。
-      const requestedScopeEntityId = query.payload.spatialScopeRef.reference.entityId;
-      const scopeRef = scopes.find(
-        (ref) =>
-          ref.reference.entityId === requestedScopeEntityId &&
-          ref.reference.versionId === query.payload.spatialScopeRef.reference.versionId,
+      const scopeRef = scopes.find((ref) =>
+        query.unit ? sameEntity(ref, requested) : sameVersion(ref, requested),
       );
       if (scopeRef === undefined)
         return { kind: "failed", error: moduleError("TERMINAL_FAILURE", query.queryId) };

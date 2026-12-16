@@ -77,15 +77,23 @@ export const safeErrorFields = (error: SafeHttpErrorV1): string => {
   }
 };
 
-const reasonCodes = (reasons: readonly SafeReasonV1[]): ReactNode => (
-  <ul>
-    {reasons.map((reason) => (
-      <li key={reason.code}>
-        <code>{reason.code}</code>
-      </li>
-    ))}
-  </ul>
-);
+const unavailableMessages = new Map([
+  ["not-found", "页面不存在，请从导航重新进入。"],
+  ["route-missing", "该页面暂未开放。"],
+  ["permission-required", "请使用有权限的账号访问。"],
+  ["redirect-pending", "正在跳转…"],
+  ["MATRIX_DEFINITION_MISSING", "尚未配置风险矩阵，请联系管理员。"],
+  ["record-version-unresolved", "未找到该版本，请从记录列表重新选择。"],
+  ["run-version-unresolved", "未找到该版本，请从运行列表重新选择。"],
+  ["scope-required", "请先选择评估单元和工序。"],
+]);
+
+export function unavailableMessage(reasons: readonly SafeReasonV1[]) {
+  const messages = new Set(
+    reasons.map(({ code }) => unavailableMessages.get(code)).filter(Boolean),
+  );
+  return [...messages].join(" ") || "当前暂不可用，请稍后重试或联系管理员。";
+}
 
 const renderAction = (action: WebActionV1, index: number): ReactNode => {
   // CH-2 D-09：hidden 完全不渲染，不用 disabled 透露目标存在。
@@ -189,8 +197,7 @@ export const PageFrame = <T,>({
   } else if (state.kind === "unavailable") {
     body = (
       <div data-page-state="unavailable">
-        <p>当前不可用</p>
-        {reasonCodes(state.reasons)}
+        <p>{unavailableMessage(state.reasons)}</p>
       </div>
     );
   } else {

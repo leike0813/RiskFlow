@@ -174,7 +174,7 @@ const emptyGroup = (
   observation?: Pick<SourceIngestionObservationV1, "sampledAt" | "unit">,
 ): MonitoringGroupDraftV1 => ({
   pointId,
-  seriesId: binding?.entityId ?? "",
+  seriesId: binding?.entityId ?? pointId,
   seriesVersion: binding === undefined ? "1" : "",
   expectedSeriesVersion: binding?.versionId ?? "",
   monitoringObject: "",
@@ -437,6 +437,34 @@ export const monitoringGroupFromPreviewPoint = (
   binding?: { readonly entityId: string; readonly versionId: string },
 ): MonitoringGroupDraftV1 => emptyGroup(pointId, binding, observation);
 
+/** 同单位且指标、参数相容时补齐空白字段。序列身份、时间与换算仍按测点独立设置。 */
+export const copyMonitoringGroupDefaults = (
+  groups: readonly MonitoringGroupDraftV1[],
+  sourceIndex: number,
+): MonitoringGroupDraftV1[] => {
+  const source = groups[sourceIndex];
+  if (source === undefined) return [...groups];
+  return groups.map((group, index) => {
+    if (
+      index === sourceIndex ||
+      !source.canonicalUnit ||
+      group.canonicalUnit !== source.canonicalUnit ||
+      (group.monitoringIndicator && group.monitoringIndicator !== source.monitoringIndicator) ||
+      (group.parameterCode && group.parameterCode !== source.parameterCode)
+    )
+      return group;
+    return {
+      ...group,
+      monitoringObject: group.monitoringObject || source.monitoringObject,
+      monitoringIndicator: group.monitoringIndicator || source.monitoringIndicator,
+      parameterCode: group.parameterCode || source.parameterCode,
+      ...(group.sourceValueKind === undefined && source.sourceValueKind !== undefined
+        ? { sourceValueKind: source.sourceValueKind }
+        : {}),
+    };
+  });
+};
+
 export const buildMonitoringPreparedImportRequest = (
   workspace: Pick<SourceIngestionWorkspaceV1, "workspaceId" | "revision">,
   draft: Readonly<{
@@ -501,17 +529,35 @@ export const buildMonitoringPreparedImportRequest = (
     excludedPointIds,
   });
   if (!parsed.success) {
-    const points = new Set<string>();
+    const points = new Map<string, Set<string>>();
+    const fieldLabels: Record<string, string> = {
+      monitoringObject: "监测对象",
+      monitoringIndicator: "监测指标",
+      parameterCode: "参数码",
+      canonicalUnit: "规范单位",
+      validFrom: "起始时间",
+      monitoringSeriesRef: "序列及版本",
+      expectedVersion: "绑定版本",
+      unitConversions: "单位换算",
+      sourceValueKind: "读数类型",
+    };
     for (const { path } of parsed.error.issues) {
       const index = path[1];
-      if (path[0] === "groups" && typeof index === "number")
-        points.add(setups[index]?.pointId || String(index + 1));
+      if (path[0] === "groups" && typeof index === "number") {
+        const point = setups[index]?.pointId || String(index + 1);
+        const fields = points.get(point) ?? new Set<string>();
+        fields.add(fieldLabels[String(path[2])] ?? "测点设置");
+        points.set(point, fields);
+      }
     }
     return {
       kind: "invalid",
       errors: [
         points.size
-          ? `还有 ${points.size} 个测点需要完善设置。请点击${[...points].slice(0, 3).join("、")}${points.size > 3 ? " 等测点" : ""}旁的“编辑设置”。`
+          ? `请编辑 ${points.size} 个测点的设置。${[...points]
+              .slice(0, 3)
+              .map(([id, fields]) => id + " 缺少或需要核对" + [...fields].join("、"))
+              .join("。")}`
           : "请核对整理结果、区段和测点设置。",
       ],
     };
@@ -1453,14 +1499,20 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
     {
       title: "操作",
       key: "action",
-      width: 150,
+      width: 230,
       fixed: "right",
       render: (_value, group) => {
         const index = groups.indexOf(group);
         return (
-          <Space size="small">
+          <Space size="small" wrap>
             <Button size="small" onClick={() => openGroup(index)}>
               编辑设置
+            </Button>
+            <Button
+              size="small"
+              onClick={() => setGroups((current) => copyMonitoringGroupDefaults(current, index))}
+            >
+              补齐同类测点
             </Button>
             <Button size="small" danger onClick={() => removeGroup(index)}>
               移除
@@ -1560,7 +1612,13 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
     NonNullable<typeof sourcePreviewValue>["rows"][number]
   > = [
     { title: "测点", dataIndex: "pointId", key: "pointId", width: 130 },
-    { title: "观测时间", dataIndex: "sampledAt", key: "sampledAt", width: 190 },
+    {
+      title: "观测时间",
+      dataIndex: "sampledAt",
+      key: "sampledAt",
+      width: 190,
+      render: formatLocalDateTimeV1,
+    },
     {
       title: "原始值",
       key: "original",
@@ -1590,7 +1648,13 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
     NonNullable<typeof preparedPreview>["rows"][number]
   > = [
     { title: "测点", dataIndex: "pointId", key: "pointId", width: 130 },
-    { title: "观测时间", dataIndex: "sampledAt", key: "sampledAt", width: 190 },
+    {
+      title: "观测时间",
+      dataIndex: "sampledAt",
+      key: "sampledAt",
+      width: 190,
+      render: formatLocalDateTimeV1,
+    },
     {
       title: "有效输入",
       key: "effective",
@@ -2120,7 +2184,11 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
                           failed: "失败",
                         })[status],
                     },
-                    { title: "创建时间", dataIndex: "createdAt" },
+                    {
+                      title: "创建时间",
+                      dataIndex: "createdAt",
+                      render: formatLocalDateTimeV1,
+                    },
                     {
                       title: "操作",
                       key: "open",

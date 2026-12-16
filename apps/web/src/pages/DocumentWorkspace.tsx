@@ -64,6 +64,8 @@ import {
 } from "../api/sourceUpload";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { PageStateView } from "../components/PageStateView";
+import { TechnicalDetails } from "../components/TechnicalDetails";
+import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
 import type { CommandConfirmationPlanV1 } from "../shared/confirmation";
 import { SourceDocumentContent } from "./SourceDocumentContent";
 import { DocumentLibraryPane } from "./documents/DocumentLibraryPane";
@@ -255,6 +257,35 @@ const localTime = (value?: string): string => {
     .toISOString()
     .slice(0, 16);
 };
+
+export const sourceRegistrationModeV1 = (
+  items: readonly Pick<SourceImportItemV1, "parseStatus">[],
+): Readonly<{ label: string; parse: boolean }> => {
+  const alreadyParsed = items.length > 0 && items.every((item) => item.parseStatus === "succeeded");
+  return alreadyParsed
+    ? { label: "登记为工程资料", parse: false }
+    : { label: "登记并解析", parse: true };
+};
+
+export interface RegistrationConfirmationFactItemV1 {
+  readonly fileName: string;
+  readonly documentTypeLabel: string;
+  readonly deliveredAtLabel: string;
+  readonly scopeLabel: string;
+}
+
+export const registrationConfirmationFactsV1 = (
+  items: readonly RegistrationConfirmationFactItemV1[],
+): readonly string[] =>
+  items.flatMap((item) => [
+    `资料：${item.fileName}`,
+    `资料类型：${item.documentTypeLabel}`,
+    `交付时间：${item.deliveredAtLabel}`,
+    `覆盖区段：${item.scopeLabel}`,
+  ]);
+
+const documentTypeLabel = (value: string | undefined): string =>
+  documentTypeOptions(value).find((option) => option.value === value)?.label ?? "未填写";
 const parseView = (value: string | null): WorkspaceView =>
   value === "parsed" || value === "compare" ? value : "original";
 const parseSection = (value: string | null): WorkspaceSection =>
@@ -775,6 +806,7 @@ function Workspace() {
     selectedDrafts.every((entry) => entry.uploaded) &&
     selectedMetadata.every(metadataComplete) &&
     confirmationScopes.state.kind === "ready";
+  const registrationMode = sourceRegistrationModeV1(selectedDrafts);
 
   useEffect(() => {
     if (imports.state.kind !== "ready") return;
@@ -945,13 +977,23 @@ function Workspace() {
           `${entry.fileName}${entry.byteLength === undefined ? "" : ` · ${entry.byteLength} 字节`} · 覆盖区段：${entry.metadata.spatialScopeRef ? (scopeNames.get(entry.metadata.spatialScopeRef.reference.entityId) ?? "待核对") : "尚未填写"}`,
       )
       .join("；");
+    const registrationFacts = registrationConfirmationFactsV1(
+      [...affectedFiles.values()].map((entry) => ({
+        fileName: entry.fileName,
+        documentTypeLabel: documentTypeLabel(entry.metadata.documentType),
+        deliveredAtLabel: localTime(entry.metadata.occurredAt) || "未填写",
+        scopeLabel: entry.metadata.spatialScopeRef
+          ? (scopeNames.get(entry.metadata.spatialScopeRef.reference.entityId) ?? "区段名称未登记")
+          : "尚未填写",
+      })),
+    );
     return {
       confirmationId: `confirm-${first.commandId}`,
       operationId: "engineering-data.source-import",
       scope: confirmationScope,
       targets: targetRef ? [targetRef] : [],
       inputVersions: targetRef ? [targetRef.reference] : [],
-      expectedFacts: [action],
+      expectedFacts: [action, ...registrationFacts],
       summary: {
         action,
         target,
@@ -1282,10 +1324,17 @@ function Workspace() {
         blocks?.state === "ready" ? (
           <>
             {blocks.parseResultRef && (
-              <p>
-                解析 {blocks.parseResultRef.reference.entityId}@
-                {blocks.parseResultRef.reference.versionId}
-              </p>
+              <TechnicalDetails
+                items={[
+                  {
+                    label: "解析版本",
+                    value:
+                      blocks.parseResultRef.reference.entityId +
+                      "@" +
+                      blocks.parseResultRef.reference.versionId,
+                  },
+                ]}
+              />
             )}
             <SourceDocumentContent
               blocks={blocks.blocks}
@@ -1466,7 +1515,7 @@ function Workspace() {
                       }}
                       options={batches.map((entry) => ({
                         value: entry.batchId,
-                        label: `${new Date(entry.createdAt).toLocaleString()} · ${entry.items.length} 个文件`,
+                        label: `批次创建 ${localTime(entry.createdAt)} · ${entry.items.length} 个文件`,
                       }))}
                     />
                     {fileError && (
@@ -1511,7 +1560,7 @@ function Workspace() {
                         编辑信息
                       </Button>
                       {action(
-                        "登记并解析",
+                        registrationMode.label,
                         () => {
                           if (!projectId || !batch) throw new Error("BATCH_REQUIRED");
                           return plan(
@@ -1522,11 +1571,11 @@ function Workspace() {
                                   batchId: batch.batchId,
                                   expectedRevision: batch.revision,
                                   itemIds: selectedDrafts.map((entry) => entry.itemId),
-                                  parse: true,
+                                  parse: registrationMode.parse,
                                 }),
                               ],
                             },
-                            "登记并解析所选资料",
+                            registrationMode.label,
                             `${selectedDrafts.length} 个文件`,
                           );
                         },
@@ -1724,6 +1773,9 @@ function Workspace() {
             item && (
               <>
                 <span>版本 {item.versionSequence}</span>
+                {material && (
+                  <span>登记于 {formatLocalDateTimeV1(material.original.recordedAt)}</span>
+                )}
                 <Tag>
                   {item.parseStatus === "parsed"
                     ? "已解析"
@@ -1868,8 +1920,8 @@ function Workspace() {
                   {parseHistoryPage?.items.map((parse) => (
                     <li key={JSON.stringify(parse.parseResultRef)}>
                       <span>
-                        {parse.parseResultRef.reference.entityId}@
-                        {parse.parseResultRef.reference.versionId} ·{" "}
+                        第 {parse.requestSequence} 次解析 ·{" "}
+                        {formatLocalDateTimeV1(parse.requestedAt)} ·{" "}
                         {parse.status === "succeeded"
                           ? "成功"
                           : parse.status === "failed"
@@ -2288,11 +2340,11 @@ function Workspace() {
                 writable && selectedDrafts.length > 0 && dirty,
               )}
               {action(
-                "保存并解析",
+                registrationMode.label,
                 () =>
                   plan(
-                    { commands: batchCommands(true) },
-                    "登记并解析所选资料",
+                    { commands: batchCommands(registrationMode.parse) },
+                    registrationMode.label,
                     `${selectedDrafts.length} 个文件`,
                   ),
                 writable && canCommitSelected,

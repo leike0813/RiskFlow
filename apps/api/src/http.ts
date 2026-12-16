@@ -136,6 +136,7 @@ import {
   SystemKnowledgeGovernanceCommandV1Schema,
   type SystemKnowledgeGovernanceCommandV1,
   KnowledgeGovernanceCommandV1Schema,
+  KnowledgeReleaseRefV1Schema,
   KnowledgeGovernanceReadQueryV1Schema,
   KnowledgeGovernanceReadResultV1Schema,
   KnowledgeGovernanceResultV1Schema,
@@ -315,6 +316,7 @@ import {
 } from "@riskflow/contracts/engineering-workspace";
 import {
   ContextSourceResultV1Schema,
+  ExternalRiskEventFactsArtifactV1Schema,
   EngineeringWorkspaceReadResultV1Schema,
   type EngineeringWorkspacePortV1,
 } from "@riskflow/core/engineering-data/context-source";
@@ -520,6 +522,11 @@ const payloadSchemaFor = (schema: ZodType, kind: string): ZodType => {
   return payload as ZodType;
 };
 
+export const ExternalEventImportSchema = z.strictObject({
+  event: ExternalRiskEventFactsArtifactV1Schema,
+  occurredAt: IsoDateTimeSchema,
+});
+
 export const KnowledgeDraftPayloadSchema = z.union([
   z.strictObject({
     candidatePackage: ScoringRuleConfigurationPackageV1Schema.refine(
@@ -537,6 +544,7 @@ export const KnowledgeDraftPayloadSchema = z.union([
   }),
   z.strictObject({
     candidatePackage: AssessmentConfigurationDocumentV1Schema,
+    baseReleaseRef: KnowledgeReleaseRefV1Schema.optional(),
     evidenceReferences: z.array(EvidenceReferenceSchema).min(1),
   }),
 ]);
@@ -555,7 +563,9 @@ const commandTransportSchemaFor = (schema: ZodType, kind: string, requiresUnit: 
     payload:
       kind === "submit-revision"
         ? z.union([payloadSchemaFor(schema, kind), KnowledgeDraftPayloadSchema])
-        : payloadSchemaFor(schema, kind),
+        : kind === "register-external-risk-event"
+          ? z.union([payloadSchemaFor(schema, kind), ExternalEventImportSchema])
+          : payloadSchemaFor(schema, kind),
   });
 
 const queryTransportSchemaFor = (schema: ZodType, kind: string): ZodType =>
@@ -638,7 +648,9 @@ export interface ApiPortsV1 {
       sources: readonly SourceVersionRefV1[],
     ): Promise<SpatialScopeRefV1[] | undefined>;
     store: (input: {
-      candidatePackage: z.infer<typeof KnowledgeDraftPayloadSchema>["candidatePackage"];
+      candidatePackage:
+        | z.infer<typeof KnowledgeDraftPayloadSchema>["candidatePackage"]
+        | z.infer<typeof ExternalRiskEventFactsArtifactV1Schema>;
       commandId: string;
       idempotencyKey: string;
       issuedAt: string;

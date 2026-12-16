@@ -278,7 +278,7 @@ describe("共享数据表格", () => {
 });
 
 describe("页面不可用状态", () => {
-  it("只披露已脱敏的原因码并保留重试入口", () => {
+  it("说明缺失的配置并保留重试入口，不展示内部代号", () => {
     const markup = withTheme(
       <PageStateView
         state={{ kind: "unavailable", reasons: [{ code: "MATRIX_DEFINITION_MISSING" }] }}
@@ -288,7 +288,8 @@ describe("页面不可用状态", () => {
         {() => <div>ready</div>}
       </PageStateView>,
     );
-    expect(markup).toContain("MATRIX_DEFINITION_MISSING");
+    expect(markup).not.toContain("MATRIX_DEFINITION_MISSING");
+    expect(markup).toContain("配置风险矩阵");
     expect(markup).toContain("重试");
     expect(markup).not.toContain("ready");
   });

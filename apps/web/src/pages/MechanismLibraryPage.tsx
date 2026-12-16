@@ -98,12 +98,13 @@ export function MechanismItems({
           </button>
         </p>
       ) : null}
-      {mechanisms.map((item) => (
+      {mechanisms.map((item, index) => (
         <MechanismCard
           key={item.mechanismId}
+          index={index}
           mechanism={item}
           processNames={item.nodeIds.map(
-            (id) => nodes.find((node) => node.nodeId === id)?.processKind ?? id,
+            (id) => nodes.find((node) => node.nodeId === id)?.processKind ?? "工序名称暂不可读",
           )}
         />
       ))}
@@ -113,14 +114,19 @@ export function MechanismItems({
 
 function MechanismCard({
   mechanism,
+  index,
   processNames,
 }: {
   mechanism: MechanismView;
+  index: number;
   processNames: readonly string[];
 }) {
   return (
     <section className="kme-item">
-      <h2 className="kme-item-title">{mechanism.mechanismType}</h2>
+      <h2 className="kme-item-title">
+        {index + 1}. {mechanism.mechanismType} ·{" "}
+        {processNames.join("、") || mechanism.triggeringFactors[0]}
+      </h2>
       <div className="kme-detail-grid">
         <div className="kme-field">
           <div className="kme-field-label">可能后果</div>

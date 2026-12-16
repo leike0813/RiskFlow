@@ -57,9 +57,18 @@ import {
 } from "./assessmentShared";
 import "./assessment-response.css";
 import AssessmentSourceFields from "./AssessmentSourceFields";
+import { ExternalEventImport } from "./ExternalEventImport";
 
 /** 变化引用总量上限：结构化选项与粘贴共用同一份边界。 */
 const CHANGED_INPUT_MAX = 64;
+
+const reasonLabels: Record<AssessmentReasonV1, string> = {
+  "monitoring-snapshot": "监测快照",
+  "applicability-metadata": "适用条件",
+  "applicable-rule-set": "适用规则集",
+  "weight-or-strategy": "权重或评分策略",
+  "risk-matrix": "风险矩阵",
+};
 
 /** 业务类型文案：目录只给领域种类时，页面按种类给出可读类型，原始种类留在辅助详情。 */
 const RISK_KIND_LABEL: Readonly<Record<string, string>> = {
@@ -600,7 +609,10 @@ export default function AssessmentStartSection() {
   ].some((value) => value.kind === "unavailable");
 
   const [riskKindFilter, setRiskKindFilter] = useState<"risk-record" | "external-risk-event">(
-    "risk-record",
+    selection.riskInput.kind === "selected" &&
+      selection.riskInput.value.kind === "external-risk-event"
+      ? "external-risk-event"
+      : "risk-record",
   );
   const [riskCursor, setRiskCursor] = useState<string | undefined>(undefined);
   const [applicabilityCursor, setApplicabilityCursor] = useState<string | undefined>(undefined);
@@ -619,12 +631,14 @@ export default function AssessmentStartSection() {
   const [pasteError, setPasteError] = useState<string | null>(null);
   const [reason, setReason] = useState<AssessmentReasonV1>("applicability-metadata");
   const [historicalBackfill, setHistoricalBackfill] = useState(false);
-  const [effectiveAt, setEffectiveAt] = useState(() => new Date().toISOString().slice(0, 16));
+  const [effectiveAt, setEffectiveAt] = useState("");
 
   const entryMode: "assess" | "reassess" =
     selection.entryMode.kind === "selected" ? selection.entryMode.value : "assess";
   const scope: KindRef | null =
-    selection.spatialScope.kind === "selected" ? selection.spatialScope.value : null;
+    selection.spatialScope.kind === "selected"
+      ? selection.spatialScope.value
+      : (unit?.businessSpatialScopeRef ?? null);
   const riskInput: KindRef | null =
     selection.riskInput.kind === "selected" ? selection.riskInput.value : null;
   const applicability: KindRef | null =
@@ -729,7 +743,7 @@ export default function AssessmentStartSection() {
   ]);
 
   useEffect(() => {
-    if (invalidSelection || scope === null) return;
+    if (invalidSelection || scope === null || selection.spatialScope.kind !== "selected") return;
     if (context.state.kind === "loading" || context.state.kind === "idle") return;
     if (context.state.kind === "ready") {
       const known = context.state.value.spatialScopes.some(
@@ -741,7 +755,13 @@ export default function AssessmentStartSection() {
     }
     // 当前工程读不到已登记空间，或选中的空间不属于当前工程：这条选择失效。
     clearScopeBoundSelection();
-  }, [invalidSelection, scope, context.state, clearScopeBoundSelection]);
+  }, [
+    invalidSelection,
+    selection.spatialScope.kind,
+    scope,
+    context.state,
+    clearScopeBoundSelection,
+  ]);
 
   // 入口上下文只在工程修订与空间都精确可用时才发查询：缺空间时不发外部事件的非法查询。
   const entry = usePageQuery<EntryContextView | null>(
@@ -875,44 +895,37 @@ export default function AssessmentStartSection() {
     setPasteError(null);
   }, [reassessPrefillKey, predecessorRecord.state, previousRecord, updateSelection]);
 
-  // 补充字段或评分依据冻结还需要风险原证据的精确来源；不从全工程目录补齐。
   const riskSources = usePageQuery<readonly KindRef[] | null>(
     async (projectId, signal) => {
-      if (!hasPreparationEvidence || riskInput === null || scope === null || revisionRef === null)
-        return null;
-      if (riskInput.kind === "standardized-risk-record") {
-        const detail = await readRiskRecord(projectId, { riskRecordRef: riskInput }, signal);
-        return detail.evidenceReferences.map((ref) => ({
-          kind: "source-version",
-          reference: ref.sourceVersionRef,
-        }));
-      }
-      const value = await readAssessmentEntryContext(
-        projectId,
-        {
-          projectRevisionRef: revisionRef,
-          spatialScopeRef: scope,
-          riskInput,
-          ...(unit === undefined ? {} : { unit }),
-        },
-        signal,
-      );
-      return (
-        value.externalEventItems.find(
-          (item) => referenceKey(item.riskInput) === referenceKey(riskInput),
-        )?.sourceVersionRefs ?? null
-      );
+      if (!hasPreparationEvidence || riskInput?.kind !== "standardized-risk-record") return null;
+      const detail = await readRiskRecord(projectId, { riskRecordRef: riskInput }, signal);
+      return detail.evidenceReferences.map((ref) => ({
+        kind: "source-version",
+        reference: ref.sourceVersionRef,
+      }));
     },
-    [
-      hasPreparationEvidence,
-      riskInput?.kind,
-      riskInput?.reference.entityId,
-      riskInput?.reference.versionId,
-      fieldScopeKey,
-      unitKey,
-    ],
+    [hasPreparationEvidence, fieldScopeKey, unitKey],
   );
-  const riskSourceVersionRefs = riskSources.state.kind === "ready" ? riskSources.state.value : null;
+  // 外部事件直接取本页获准的登记证据，续页选择也不必重新扫描目录。
+  const external =
+    riskInput?.kind === "external-risk-event" && pending.state.kind === "ready"
+      ? pending.state.value?.items.find(
+          (item) => referenceKey(item.riskInput) === referenceKey(riskInput),
+        )
+      : undefined;
+  const riskSourceVersionRefs =
+    riskInput?.kind === "external-risk-event"
+      ? (external?.evidenceReferences.flatMap((evidence) =>
+          "kind" in evidence ? [] : [{ kind: "source-version", reference: evidence.sourceVersion }],
+        ) ??
+        (entry.state.kind === "ready"
+          ? entry.state.value?.externalEventItems.find(
+              (item) => referenceKey(item.riskInput) === referenceKey(riskInput),
+            )?.sourceVersionRefs
+          : undefined))
+      : riskSources.state.kind === "ready"
+        ? riskSources.state.value
+        : null;
 
   const preparationMissingKinds =
     entry.state.kind === "ready" ? (entry.state.value?.preparationMissingKinds ?? []) : [];
@@ -949,6 +962,7 @@ export default function AssessmentStartSection() {
     revisionRef === null ||
     riskInput === null ||
     applicability === null ||
+    (historicalBackfill && !effectiveAt) ||
     (entryMode === "reassess" && (!predecessorReady || !changedComplete));
   const runnable =
     unit !== undefined &&
@@ -957,7 +971,8 @@ export default function AssessmentStartSection() {
     !invalidSelection &&
     availability === "allowed" &&
     sourceFieldDraft === "" &&
-    (!hasPreparationEvidence || (riskSourceVersionRefs?.length ?? 0) > 0) &&
+    ((!hasPreparationEvidence && riskInput?.kind !== "external-risk-event") ||
+      (riskSourceVersionRefs?.length ?? 0) > 0) &&
     !missing &&
     preparationMissingKinds.length === 0;
 
@@ -1111,13 +1126,13 @@ export default function AssessmentStartSection() {
                       <p className="ar-note">该空间下暂无已登记的适用性快照。</p>
                     ) : (
                       <ul className="ar-ref-list">
-                        {value.applicabilityItems.map((item) => (
-                          <li key={item.snapshotRef.reference.entityId}>
+                        {value.applicabilityItems.map((item, index) => (
+                          <li key={referenceKey(item.snapshotRef)}>
                             <button
                               type="button"
                               className={`ar-chip${
-                                applicability?.reference.entityId ===
-                                item.snapshotRef.reference.entityId
+                                applicability &&
+                                referenceKey(applicability) === referenceKey(item.snapshotRef)
                                   ? " ar-chip--active"
                                   : ""
                               }`}
@@ -1128,7 +1143,8 @@ export default function AssessmentStartSection() {
                               }
                             >
                               {item.metadata.constructionMethod} · {item.metadata.stratumCondition}{" "}
-                              · {item.metadata.engineeringStage}
+                              · {item.metadata.engineeringStage} · 快照 {index + 1}（第{" "}
+                              {item.snapshotRef.reference.versionId} 版）
                             </button>
                             <TechnicalDetails
                               items={[
@@ -1175,7 +1191,14 @@ export default function AssessmentStartSection() {
                   type="button"
                   className={`wc-chip${riskKindFilter === value ? " wc-chip--active" : ""}`}
                   onClick={() => {
+                    if (value === riskKindFilter) return;
                     setRiskKindFilter(value);
+                    updateSelection({
+                      ...assessmentRiskInputUpdate(null),
+                      ...assessmentRefUpdate("previous", null),
+                      riskInput: undefined,
+                    });
+                    setChangedRefs([]);
                     setRiskCursor(undefined);
                   }}
                 >
@@ -1190,6 +1213,21 @@ export default function AssessmentStartSection() {
                 历史回填
               </button>
             </div>
+            {riskKindFilter === "external-risk-event" && scope && (
+              <ExternalEventImport
+                key={referenceKey(scope)}
+                spatialScope={scope}
+                onSaved={(ref) => {
+                  setRiskCursor(undefined);
+                  pending.retry();
+                  updateSelection({
+                    ...assessmentRiskInputUpdate(ref),
+                    ...assessmentRefUpdate("previous", null),
+                    riskInput: undefined,
+                  });
+                }}
+              />
+            )}
             <label className="ar-form-field">
               评估依据
               <select
@@ -1198,7 +1236,7 @@ export default function AssessmentStartSection() {
               >
                 {ASSESSMENT_REASON_V1_VALUES.map((value) => (
                   <option key={value} value={value}>
-                    {value}
+                    {reasonLabels[value]}
                   </option>
                 ))}
               </select>
@@ -1225,7 +1263,7 @@ export default function AssessmentStartSection() {
                 ) : (
                   <>
                     <ul className="ar-ref-list">
-                      {page.items.map((item) => (
+                      {page.items.map((item, index) => (
                         <li key={item.riskInput.reference.entityId}>
                           <button
                             type="button"
@@ -1243,7 +1281,10 @@ export default function AssessmentStartSection() {
                               });
                             }}
                           >
-                            {item.riskEventSummary ?? "风险名称未登记"}
+                            {item.riskEventSummary ??
+                              (item.riskInput.kind === "external-risk-event"
+                                ? `外部事件 ${index + 1} · ${item.evidenceReferences.length} 条依据`
+                                : "风险名称未登记")}
                           </button>
                           <span className="ar-note">
                             {" "}
@@ -1388,7 +1429,12 @@ export default function AssessmentStartSection() {
             evidenceReferences={supplementaryEvidenceReferences}
             onEvidenceChange={(evidence) => updateSourceInput({ evidence })}
           />
-          {hasPreparationEvidence && (
+          {riskInput?.kind === "external-risk-event" &&
+            pending.state.kind === "ready" &&
+            !riskSourceVersionRefs?.length && (
+              <p role="alert">当前范围未读到该事件的依据，请核对区段、资料权限并重新选择事件。</p>
+            )}
+          {hasPreparationEvidence && riskInput?.kind === "standardized-risk-record" && (
             <PageStateView
               state={riskSources.state}
               title="风险证据来源"
@@ -1458,7 +1504,7 @@ export default function AssessmentStartSection() {
 
           <Card title="提交" style={{ marginTop: 16 }}>
             {availability !== null && availability !== "allowed" && (
-              <p className="ar-note">当前不可启动运行（{availability}）。</p>
+              <p className="ar-note">请先核对当前范围、评估依据和启动权限。</p>
             )}
             <ConfirmButton
               label="启动评估"
@@ -1497,13 +1543,13 @@ export default function AssessmentStartSection() {
                   projectRevisionRef: revisionRef,
                   applicabilityMetadataSnapshotRef: applicability,
                   ...(monitoringSnapshotRefs.length === 0 ? {} : { monitoringSnapshotRefs }),
+                  ...(riskSourceVersionRefs?.length ? { riskSourceVersionRefs } : {}),
                   ...(hasPreparationEvidence
                     ? {
                         ...(sourceFieldFacts.length === 0 ? {} : { sourceFieldFacts }),
                         ...(supplementaryEvidenceReferences.length === 0
                           ? {}
                           : { supplementaryEvidenceReferences }),
-                        riskSourceVersionRefs: riskSourceVersionRefs ?? [],
                       }
                     : {}),
                   ...(entryMode === "reassess" && previousRecord !== null

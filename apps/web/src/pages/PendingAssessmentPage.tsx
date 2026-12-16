@@ -137,7 +137,7 @@ function PendingAssessmentQueue() {
   const pending = usePageQuery<PendingCatalogView | null>(
     (projectId, signal) =>
       currentUnit === undefined ||
-      (riskInputKind === "external-risk-event" && spatialScope === null && !allScopes)
+      (riskInputKind === "external-risk-event" && spatialScope === null)
         ? Promise.resolve(null)
         : readPendingRiskCatalog(
             projectId,
@@ -534,7 +534,9 @@ function PendingAssessmentQueue() {
             <Card title="待评估队列">
               {page === null ? (
                 <p className="ar-note">
-                  请先在启动表单中选择空间范围。
+                  {allScopes
+                    ? "查看外部风险事件请取消全部范围，选择具体单元。"
+                    : "请先选择评估单元和工序。"}
                   {!formOpen && !allScopes && (
                     <Link to={projectPath(`${pages.S4.path}?mode=start`)}>选择空间</Link>
                   )}

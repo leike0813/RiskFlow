@@ -93,6 +93,7 @@ import {
   type WorkflowRunStatusV1,
 } from "@riskflow/contracts/ports";
 import { EvidenceReferenceSchema } from "@riskflow/contracts/common";
+import type { PostgresProjectRuleStoreV1 } from "../../project-rules/index.js";
 import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 import { StandardizedRiskRecordEnvelopeSchema } from "@riskflow/contracts/records";
 
@@ -503,6 +504,7 @@ const isDeniedError = (error: unknown): boolean =>
     error.details.code !== "ACCESS_TERMINAL_FAILURE");
 
 export interface PostgresRiskIdentificationReadAdapterOptionsV1 {
+  readonly projectRules?: Pick<PostgresProjectRuleStoreV1, "pendingManualChecks">;
   /** 传 `runtime.db` 即可；类型为 `Kysely<PostgresDatabase & 本模块只读行形状>`。 */
   readonly db: unknown;
   /** C04 工件存储：run-state/work-plan/acceptance-route-set 正文只经 C04 有界读取。 */
@@ -546,6 +548,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
   readonly #authorization: PostgresRiskIdentificationReadAdapterOptionsV1["authorization"];
   readonly #knowledgeGovernanceRead: KnowledgeGovernanceReadPortV1 | undefined;
   readonly #authorizeKnowledgeRead: ProcessNodeNameAuthorizationV1 | undefined;
+  readonly #projectRules: PostgresRiskIdentificationReadAdapterOptionsV1["projectRules"];
   readonly #now: () => Date;
 
   constructor(options: PostgresRiskIdentificationReadAdapterOptionsV1) {
@@ -554,6 +557,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     this.#authorization = options.authorization;
     this.#knowledgeGovernanceRead = options.knowledgeGovernanceRead;
     this.#authorizeKnowledgeRead = options.authorizeKnowledgeRead;
+    this.#projectRules = options.projectRules;
     this.#now = options.now ?? (() => new Date());
   }
 
@@ -1746,8 +1750,55 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
     }
 
     const process = workPlan?.processWorkItem;
+    const snapshot =
+      workPlan && "projectRuleSnapshot" in workPlan.inputSnapshot
+        ? workPlan.inputSnapshot.projectRuleSnapshot
+        : undefined;
+    let manualChecks: RiskIdentificationRunReadSuccessV1["manualChecks"];
+    if (
+      waitingRef?.kind === "project-rule-check" &&
+      workPlan?.inputSnapshot.unit &&
+      snapshot?.schemaVersion === "2" &&
+      this.#projectRules &&
+      this.#authorizeKnowledgeRead &&
+      "runId" in query.payload
+    ) {
+      const spatialScopeRef = workPlan.inputSnapshot.unit.businessSpatialScopeRef;
+      const requestId = query.queryId + ":checks";
+      const waiting = waitingRef.workItemRefs;
+      try {
+        const authorization = await this.#authorizeKnowledgeRead({
+          projectId: query.projectId,
+          actorId: query.actorId,
+          requestedAt: query.requestedAt,
+          branch: "knowledge-modeling.governance-read",
+          invocationId: requestId,
+          requestedSpatialScopeRefs: [spatialScopeRef],
+        });
+        if (authorization)
+          manualChecks = await this.#projectRules.pendingManualChecks({
+            projectId: query.projectId,
+            requestId,
+            snapshot,
+            spatialScopeRef,
+            authorization,
+            nodeIds: workItems
+              .filter(
+                (item) =>
+                  !waiting ||
+                  waiting.some(
+                    (ref) => refKey(ref.reference) === refKey(item.workItemRef.reference),
+                  ),
+              )
+              .map((item) => item.nodeId),
+          });
+      } catch (error) {
+        if (!(error instanceof DeploymentAuthorizationError || isDeniedError(error))) throw error;
+      }
+    }
     return succeeded({
       kind: "run-read",
+      ...(manualChecks ? { manualChecks } : {}),
       ...(process && workPlan?.inputSnapshot.unit
         ? {
             processWorkItem: {

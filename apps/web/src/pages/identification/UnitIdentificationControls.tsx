@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button, Checkbox, Space } from "antd";
+import { Link } from "react-router-dom";
 
 import { clientError, C09HttpError } from "../../api/client";
 import { safeErrorFields } from "../../shared/page-shells/PageFrame";
 import { Card } from "../../components/Card";
-import { useCurrentUnit, useEngineering } from "../../api/engineering";
+import { useCurrentUnit, useEngineering, useProjectPath } from "../../api/engineering";
 import {
   prepareUnitIdentification,
   prepareUnitPreflight,
@@ -58,6 +59,7 @@ export function UnitIdentificationControls({
 }) {
   const { context, selector, state } = useEngineering();
   const currentUnit = useCurrentUnit();
+  const projectPath = useProjectPath();
   const confirmationScope = useProjectConfirmationScope();
   const options = useMemo(
     () => identificationUnitOptions(state.kind === "ready" ? state.value.spatialScopes : []),
@@ -110,16 +112,16 @@ export function UnitIdentificationControls({
     setChecking(false);
   };
 
-  const createPlan = (option: UnitOption, resumeKnowledge?: VersionReference) => {
+  const createPlan = (option: UnitOption, resume?: VersionReference, knowledge = false) => {
     if (confirmationScope?.kind !== "project" || revisionRef === null)
       throw new Error("识别范围不可用");
     const request = prepareUnitIdentification(
       confirmationScope.projectId,
       option.unit,
       revisionRef,
-      resumeKnowledge,
+      knowledge || !resume ? resume : { resumeWaiting: resume },
     );
-    const resuming = resumeKnowledge !== undefined;
+    const resuming = resume !== undefined;
     return {
       confirmationId: `confirm-${request.envelope.commandId}`,
       operationId: "risk-identification.start-unit" as const,
@@ -129,16 +131,14 @@ export function UnitIdentificationControls({
         revisionRef.reference,
         option.unit.businessSpatialScopeRef.reference,
         option.unit.engineeringProcessRef.reference,
-        ...(resumeKnowledge === undefined ? [] : [resumeKnowledge]),
+        ...(resume === undefined ? [] : [resume]),
       ],
       expectedFacts: ["workflow-run"],
       summary: {
         action: resuming ? "继续原风险识别" : "启动风险识别",
         target: option.label,
       },
-      externalEffects: [
-        resuming ? "确认知识准备完成后继续原识别运行" : "按所选单元启动独立识别运行",
-      ],
+      externalEffects: [resuming ? "沿原任务和剩余额度继续识别" : "按所选单元启动独立识别运行"],
       impact: "standard" as const,
       commandId: request.envelope.commandId,
       idempotencyKey: request.envelope.idempotencyKey,
@@ -172,7 +172,8 @@ export function UnitIdentificationControls({
       {selectedOptions.map((option) => {
         const check = preflights.get(option.key);
         if (check === undefined) return null;
-        const resumeKnowledge = check.result?.resumeKnowledge;
+        const resume = check.result?.resumeKnowledge ?? check.result?.resumeWaiting;
+        const manualRun = check.result?.identificationRunRef;
         return (
           <div key={option.key} data-unit-preflight={option.key} style={{ marginTop: 16 }}>
             <h3>{option.label}</h3>
@@ -185,15 +186,42 @@ export function UnitIdentificationControls({
                 ) : (
                   <>
                     <p>
-                      {resumeKnowledge === undefined
-                        ? check.result.canStart
-                          ? "可启动"
-                          : "暂不可启动"
-                        : "可续办"}{" "}
+                      {manualRun
+                        ? "待现场核查"
+                        : resume === undefined
+                          ? check.result.canStart
+                            ? "可启动"
+                            : "暂不可启动"
+                          : "可续办"}{" "}
                       · 清洗后可读段落 {check.result.readableSegmentCount} · 未绑定段落{" "}
                       {check.result.unboundSegmentCount}
                     </p>
-                    {resumeKnowledge === undefined ? null : (
+                    {check.result.sources?.length ? (
+                      <ul>
+                        {check.result.sources.map((source, index) => (
+                          <li key={index}>
+                            {source.name} · 第 {source.version} 版 ·{" "}
+                            {source.segmentCount
+                              ? `${source.segmentCount} 段`
+                              : "已绑定，本次未纳入"}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                    {(check.result.readableSegmentCount === 0 ||
+                      check.result.sources?.some((source) => !source.segmentCount)) && (
+                      <Link to={projectPath("/projects/documents")}>检查资料范围和清洗结果</Link>
+                    )}
+                    {manualRun && (
+                      <Link
+                        to={projectPath(
+                          `identification/runs/${encodeURIComponent(manualRun.reference.entityId)}`,
+                        )}
+                      >
+                        查看核查要求和依据
+                      </Link>
+                    )}
+                    {!check.result.resumeKnowledge ? null : (
                       <div role="status">
                         <p>请在任务详情查看等待原因。确认就绪后，可在此单元单独继续原识别。</p>
                       </div>
@@ -205,9 +233,9 @@ export function UnitIdentificationControls({
                         ))}
                       </ul>
                     ) : null}
-                    {check.result.canStart || resumeKnowledge !== undefined ? (
+                    {check.result.canStart || (resume && !manualRun) ? (
                       <ConfirmButton
-                        label={resumeKnowledge === undefined ? "确认启动此单元" : "确认继续原识别"}
+                        label={resume === undefined ? "确认启动此单元" : "确认继续原识别"}
                         availability={
                           allScopes || !confirmationScope
                             ? { kind: "unavailable", reason: "context-incomplete" }
@@ -215,8 +243,15 @@ export function UnitIdentificationControls({
                         }
                         requiredPermission={{ kind: "business", actions: ["start-identification"] }}
                         scope={confirmationScope}
-                        intentRevision={`${context.revision}|${allScopes}|${option.key}|${check.result.canStart}|${resumeKnowledge?.entityId ?? ""}@${resumeKnowledge?.versionId ?? ""}`}
-                        createPlan={() => createPlan(option, resumeKnowledge)}
+                        intentRevision={JSON.stringify([
+                          context.revision,
+                          allScopes,
+                          option.key,
+                          resume,
+                        ])}
+                        createPlan={() =>
+                          createPlan(option, resume, !!check.result?.resumeKnowledge)
+                        }
                         onSucceeded={(response) => {
                           if (
                             response.kind === "command-result" &&

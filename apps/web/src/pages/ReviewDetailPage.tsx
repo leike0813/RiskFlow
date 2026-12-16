@@ -16,6 +16,7 @@ import { ConfirmButton, useProjectConfirmationScope } from "../components/Confir
 import { PageStateView } from "../components/PageStateView";
 import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
+import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
 import { usePageQuery, useProjectPath, type PageState } from "../api/engineering";
 import { clientError, prepareCommand, type PreparedCommandV1 } from "../api/client";
 import { availabilityFromBusiness } from "../shared/actions.js";
@@ -31,6 +32,7 @@ import {
   type IdentificationReviewCandidateView,
   type KindRef,
 } from "../api/operations";
+import { useResponseReceipt } from "./assessmentResponseShared";
 import { ResponseMonitoringPicker } from "./ResponseExecutionSection";
 import { AssessmentScoringReview } from "./AssessmentScoringReview";
 import { calibrationOperationSummary } from "./ResponseCalibrationSection";
@@ -185,6 +187,26 @@ export function ApprovalPanel({
   const ref = detail.approvalSubmissionRef;
   const revision = revisions[index];
   const withdrawn = detail.status === "withdrawn";
+  const actionLabel = (kind: string) =>
+    ref.approvalPoint === "scoring-acceptance" && kind === "return-for-revision"
+      ? "退回补资料"
+      : decisionLabels[kind]!;
+  const receipt = useResponseReceipt(
+    JSON.stringify([detail.projectId, ref]),
+    (request) => sendApproval(request, setCalibrationIssue),
+    (resultRef) => {
+      if (withdrawn && resultRef.kind === "approval-submission") {
+        const { entityId, versionId } = resultRef.reference;
+        navigate(
+          path(
+            objectPath(pages.F1.path + pages.F1.children[0].suffix, entityId) +
+              "?version=" +
+              encodeURIComponent(versionId),
+          ),
+        );
+      } else onDecided();
+    },
+  );
   if (readOnly || (!withdrawn && detail.status !== "submitted")) return null;
   const actions = (withdrawn ? ["resubmit"] : [...options[ref.approvalPoint], "withdraw"]).filter(
     (kind) =>
@@ -227,12 +249,13 @@ export function ApprovalPanel({
       ],
       externalEffects: [impact],
       impact: "standard",
-      summary: { action: decisionLabels[kind]!, target: approvalLabels[ref.approvalPoint], impact },
+      summary: { action: actionLabel(kind), target: approvalLabels[ref.approvalPoint], impact },
       commandId,
       idempotencyKey,
       request,
     };
   };
+  if (receipt.notice) return receipt.notice;
   if (calibrationIssue)
     return (
       <p role="alert">
@@ -271,7 +294,7 @@ export function ApprovalPanel({
           return (
             <li key={kind} className="rv-decision-item" data-review-decision={kind}>
               <ConfirmButton
-                label={decisionLabels[kind]!}
+                label={actionLabel(kind)}
                 scope={scope}
                 requiredPermission={permission(branch)}
                 availability={
@@ -282,26 +305,8 @@ export function ApprovalPanel({
                 }
                 intentRevision={JSON.stringify([ref, reason, revision, snapshot])}
                 createPlan={() => plan(kind)}
-                submit={async (frozen) => ({
-                  kind: "reference",
-                  resultRef: await sendApproval(frozen.request, setCalibrationIssue),
-                })}
-                onSucceeded={(result) => {
-                  if (
-                    withdrawn &&
-                    result.kind === "reference" &&
-                    result.resultRef.kind === "approval-submission"
-                  ) {
-                    const { entityId, versionId } = result.resultRef.reference;
-                    navigate(
-                      path(
-                        objectPath(pages.F1.path + pages.F1.children[0].suffix, entityId) +
-                          "?version=" +
-                          encodeURIComponent(versionId),
-                      ),
-                    );
-                  } else onDecided();
-                }}
+                submit={receipt.submit}
+                onSucceeded={receipt.onSucceeded}
               />
             </li>
           );
@@ -609,20 +614,23 @@ export function ApprovalBody({ detail, onDecided, readOnly = false }: BodyProps)
     >
       <Card title={approvalLabels[ref.approvalPoint]}>
         <p>
-          {statusLabels[detail.status]} · {detail.submittedByActorId} · {detail.submittedAt}
-        </p>
-        <p>
-          对象 {ref.targetRef.reference.entityId} · {ref.targetRef.reference.versionId}
+          {statusLabels[detail.status]} · {formatLocalDateTimeV1(detail.submittedAt)}
         </p>
         {detail.submissionReason && <p>提交理由 · {detail.submissionReason}</p>}
         {decision && (
           <p>
             {decisionLabels[decision.decision.kind] ?? decision.decision.kind} ·{" "}
-            {decision.decidedByActorId} · {decision.decidedAt} {decision.reason}
+            {formatLocalDateTimeV1(decision.decidedAt)} {decision.reason}
           </p>
         )}
         <TechnicalDetails
           items={[
+            { label: "提交人", value: detail.submittedByActorId },
+            {
+              label: "对象",
+              value: ref.targetRef.reference.entityId + " · " + ref.targetRef.reference.versionId,
+            },
+            ...(decision ? [{ label: "决定人", value: decision.decidedByActorId }] : []),
             { label: "审批提交", value: ref.reference.entityId + " · " + ref.reference.versionId },
             ...(detail.waitingRunRef
               ? [{ label: "等待运行", value: detail.waitingRunRef.reference.entityId }]

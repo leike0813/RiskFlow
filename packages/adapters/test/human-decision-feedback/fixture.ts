@@ -192,6 +192,8 @@ export class C30WriteStandIn implements WorkflowPortV1 {
   readonly waitingRunRefs: WorkflowRunRefV1[] = [];
   /** 后续反馈分段（`record-response-feedback`）启动调用，供「只以精确引用启动」断言。 */
   readonly segmentStartCalls: StartWorkflowRunCommandV1[] = [];
+  resumeError?: Error;
+  segmentError?: Error;
   /**
    * 测试可控的 `startRun` 处置：`waiting` 为真实等待登记（默认）；`already-advanced` 模拟运行在
    * 人工采纳前已被推进（非等待态），用于「绑定尚未成立即失败关闭」的用例。
@@ -227,6 +229,7 @@ export class C30WriteStandIn implements WorkflowPortV1 {
     // 反馈分段入口：只记录精确引用并返回已启动运行，不重做人工录入（design D4）。
     if (payload.entryMode === "record-response-feedback") {
       this.segmentStartCalls.push(parsed);
+      if (this.segmentError !== undefined) throw this.segmentError;
       return {
         kind: "succeeded",
         result: {
@@ -355,6 +358,7 @@ export class C30WriteStandIn implements WorkflowPortV1 {
       return { kind: "failed", error: unsupportedError(command.commandId) };
     }
     this.resumeCalls.push(command);
+    if (this.resumeError !== undefined) throw this.resumeError;
     // 恢复只把既有等待运行推进一格：替身不执行预测、不改写登记事实。
     return {
       kind: "succeeded",

@@ -359,6 +359,22 @@ describe("source document maintenance reads", () => {
       status: "active",
     });
     expect(detail.result.item.revision).toBe(detail.result.material?.item.revision);
+    const target = {
+      kind: "file-source" as const,
+      originalRef: original.originalRef,
+      parseResultRef: fixture.materialSources.projectFact.parseResultRef,
+    };
+    expect(await makeReader().read(request("frozen", target))).toMatchObject({
+      result: { kind: "file-source", sourceVersionRef },
+    });
+    await expect(
+      makeReader().read(
+        request("mismatch", {
+          ...target,
+          parseResultRef: fixture.materialSources.standard.parseResultRef,
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "ARTIFACT_ACCESS_DENIED" });
   });
 
   it("rejects an inconsistent source mapping instead of guessing", async () => {

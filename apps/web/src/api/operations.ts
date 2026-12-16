@@ -1810,7 +1810,8 @@ export const readConfigurationDrafts = async (projectRevision: VersionRef, file:
     )
       throw clientError("CONTRACT_INVALID");
     types.add(definitionType);
-    return { definitionType, candidatePackage, evidenceReferences };
+    const baseReleaseRef = KnowledgeReleaseRefV1Schema.optional().parse(record.baseReleaseRef);
+    return { definitionType, candidatePackage, evidenceReferences, baseReleaseRef };
   });
 };
 
@@ -1837,12 +1838,21 @@ export const prepareKnowledgeDraft = (
   {
     candidatePackage,
     evidenceReferences,
-  }: { candidatePackage: Record<string, unknown>; evidenceReferences?: EvidenceReference[] },
+    baseReleaseRef,
+  }: {
+    candidatePackage: Record<string, unknown>;
+    evidenceReferences?: EvidenceReference[];
+    baseReleaseRef?: KnowledgeReleaseRefV1 | undefined;
+  },
 ) =>
   prepareCommand({
     projectId,
     branch: "knowledge-modeling.submit-revision",
-    payload: evidenceReferences ? { candidatePackage, evidenceReferences } : { candidatePackage },
+    payload: {
+      candidatePackage,
+      ...(evidenceReferences && { evidenceReferences }),
+      ...(baseReleaseRef && { baseReleaseRef }),
+    },
   });
 
 export const prepareRetrievalBasis = (
@@ -2370,6 +2380,7 @@ export interface IdentificationRunDetailView {
     RiskIdentificationRunReadSuccessV1["retrievalResultRefs"]
   >;
   readonly processWorkItem?: RiskIdentificationRunReadSuccessV1["processWorkItem"];
+  readonly manualChecks?: RiskIdentificationRunReadSuccessV1["manualChecks"];
   readonly runRef: KindRef;
   readonly stage: string;
   readonly status: string;
@@ -2423,6 +2434,9 @@ export const readIdentificationRun = async (
   if (result.kind !== "run-read") throw drift();
   const counts = asRecord(result.resultCounts);
   return {
+    manualChecks: RiskIdentificationRunReadSuccessV1Schema.shape.manualChecks.parse(
+      result.manualChecks,
+    ),
     ...(result.processWorkItem === undefined
       ? {}
       : {
@@ -2748,6 +2762,11 @@ export const readApprovalSubmission = async (
   return detail;
 };
 
+const responseReceipt = (ref: unknown, pending: unknown = undefined) => {
+  if (pending !== undefined && pending !== true) throw drift();
+  return { resultRef: asContractReference(ref), followUpPending: pending === true };
+};
+
 export const sendApproval = async (
   request: PreparedCommandV1,
   onCalibrationPending?: (ref: KindRef) => void,
@@ -2755,7 +2774,7 @@ export const sendApproval = async (
   const result = asRecord(unwrapQueryResult(await sendPreparedCommand(request)));
   if (result.kind === "withdrawn" || result.kind === "resubmitted") {
     const { kind, reference } = ApprovalSubmissionRefV1Schema.parse(result.approvalSubmissionRef);
-    return { kind, reference };
+    return responseReceipt({ kind, reference });
   }
   if (
     request.branch === "warning-response.approve-calibration" ||
@@ -2770,12 +2789,14 @@ export const sendApproval = async (
     )
       throw drift();
     try {
-      return await sendCalibrationOutcome(
-        prepareCalibrationOutcome(
-          request.projectId,
-          targetRef,
-          asKindRef(result.approvalDecisionRef),
-          outcome,
+      return responseReceipt(
+        await sendCalibrationOutcome(
+          prepareCalibrationOutcome(
+            request.projectId,
+            targetRef,
+            asKindRef(result.approvalDecisionRef),
+            outcome,
+          ),
         ),
       );
     } catch (error) {
@@ -2783,7 +2804,10 @@ export const sendApproval = async (
       throw error;
     }
   }
-  return asContractReference(result.approvalDecisionRef ?? result.routeDecisionRef);
+  return responseReceipt(
+    result.approvalDecisionRef ?? result.routeDecisionRef,
+    result.followUpPending,
+  );
 };
 
 // ------------------------------------------------------------------ 投影类型化读取（追溯链 / 关联图 / 运行记录页）
@@ -5299,11 +5323,12 @@ export const prepareRecommendationSubmission = (
 
 export const sendRecommendationSubmission = async (request: PreparedCommandV1) => {
   const result = asRecord(unwrapQueryResult(await sendPreparedCommand(request)));
-  if (result.kind === "adoption") return asContractReference(result.routeDecisionRef);
+  if (result.kind === "adoption")
+    return responseReceipt(result.routeDecisionRef, result.followUpPending);
   if (result.kind !== "submitted") throw drift();
   const ref = ApprovalSubmissionRefV1Schema.parse(result.approvalSubmissionRef);
   if (ref.approvalPoint !== "response-adoption") throw drift();
-  return { kind: ref.kind, reference: ref.reference };
+  return responseReceipt({ kind: ref.kind, reference: ref.reference });
 };
 
 /** 证据引用按公共 Schema 组装：`{locator, sourceVersion}`，页面传入已登记的精确来源段与来源版本。 */
@@ -5383,12 +5408,9 @@ export const prepareResponseFeedback = (
     },
   });
 
-export const sendResponseFeedback = async (
-  prepared: PreparedCommandV1,
-  signal?: AbortSignal,
-): Promise<{ readonly feedbackRef: KindRef }> => {
+export const sendResponseFeedback = async (prepared: PreparedCommandV1, signal?: AbortSignal) => {
   const result = asRecord(unwrapQueryResult(await sendPreparedCommand(prepared, signal)));
-  return { feedbackRef: asKindRef(result.feedbackRef) };
+  return responseReceipt(result.feedbackRef, result.followUpPending);
 };
 
 export type CalibrationReviewOutcomeV1 =

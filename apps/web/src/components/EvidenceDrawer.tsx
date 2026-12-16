@@ -165,10 +165,10 @@ export function EvidenceAccessBody({
   const withoutSourceRef = target.sourceVersionRef === undefined;
   return (
     <div className="evidence-access-body" data-evidence-state={state.kind}>
-      <div className="evidence-field" data-evidence-field="segment-id">
-        <div className="evidence-field-label">资料段标识</div>
+      <details className="evidence-field" data-evidence-field="segment-id">
+        <summary>资料段标识</summary>
         <div className="evidence-field-value mono">{target.segmentId}</div>
-      </div>
+      </details>
       {target.name !== undefined && (
         <div className="evidence-field" data-evidence-field="name">
           <div className="evidence-field-label">名称</div>
@@ -203,9 +203,7 @@ export function EvidenceAccessBody({
       )}
       {state.kind === "error" && (
         <div className="evidence-field" data-evidence-field="error">
-          <div className="evidence-field-value">
-            证据定位读取失败（{state.code}），请关闭后重试。
-          </div>
+          <div className="evidence-field-value">证据定位读取失败，请关闭后重试。</div>
         </div>
       )}
       {state.kind === "ready" && (
@@ -214,13 +212,13 @@ export function EvidenceAccessBody({
             <div className="evidence-field-label">章节路径</div>
             <div className="evidence-field-value">{state.item.segment.headingPath.join(" / ")}</div>
           </div>
-          <div className="evidence-field" data-evidence-field="source-version">
-            <div className="evidence-field-label">资料版本</div>
+          <details className="evidence-field" data-evidence-field="source-version">
+            <summary>资料版本</summary>
             <div className="evidence-field-value mono">
               {state.item.sourceVersionRef.reference.entityId} ·{" "}
               {state.item.sourceVersionRef.reference.versionId}
             </div>
-          </div>
+          </details>
           <div className="evidence-field" data-evidence-field="source-link">
             <div className="evidence-field-value">
               <Link
@@ -229,7 +227,7 @@ export function EvidenceAccessBody({
                     encodeURIComponent(state.item.sourceVersionRef.reference.entityId) +
                     "?version=" +
                     encodeURIComponent(state.item.sourceVersionRef.reference.versionId) +
-                    "&segment=" +
+                    "&view=compare&segment=" +
                     encodeURIComponent(target.segmentId) +
                     (state.item.segment.pageNumber === undefined
                       ? ""
@@ -245,12 +243,12 @@ export function EvidenceAccessBody({
       )}
 
       {target.referencedBy !== undefined && (
-        <div className="evidence-field" data-evidence-field="referenced-by">
-          <div className="evidence-field-label">引用该证据的业务对象</div>
+        <details className="evidence-field" data-evidence-field="referenced-by">
+          <summary>引用该证据的业务对象</summary>
           <div className="evidence-refs">
             <span className="evidence-ref mono">{target.referencedBy}</span>
           </div>
-        </div>
+        </details>
       )}
     </div>
   );

@@ -12,6 +12,7 @@ import {
 } from "@riskflow/contracts/ports";
 
 import { clientError } from "../../api/client";
+import { readAgentTaskDetail } from "../../api/agentAuditOperations";
 import { useEngineering, usePageQuery } from "../../api/engineering";
 import { C09_CLIENT_V1 } from "../../api/http";
 import {
@@ -78,6 +79,48 @@ const actionRowStyle: CSSProperties = {
 const refText = (ref: { readonly entityId: string; readonly versionId: string }): string =>
   `${ref.entityId}@${ref.versionId}`;
 
+export const cleaningTaskActionStateV1 = (status: string | undefined) => {
+  switch (status) {
+    case "completed":
+      return {
+        label: "清洗完成，可以确认准备",
+        tone: "success" as const,
+        canComplete: true,
+        canRestart: false,
+      };
+    case "failed":
+    case "cancelled":
+      return {
+        label: status === "failed" ? "清洗失败，可以重新发起" : "清洗已取消，可以重新发起",
+        tone: "failed" as const,
+        canComplete: false,
+        canRestart: true,
+      };
+    case "pending":
+    case "running":
+      return {
+        label: "清洗进行中",
+        tone: "running" as const,
+        canComplete: false,
+        canRestart: false,
+      };
+    case "waiting":
+      return {
+        label: "清洗等待后续处理",
+        tone: "review" as const,
+        canComplete: false,
+        canRestart: false,
+      };
+    default:
+      return {
+        label: "清洗状态待核对",
+        tone: "neutral" as const,
+        canComplete: false,
+        canRestart: false,
+      };
+  }
+};
+
 /** 任务详情既接受公开的精确版本参数，也读取既有任务深链参数。 */
 const taskPath = (projectId: string, taskRef: AgentTaskRefV1): string => {
   const params = new URLSearchParams({
@@ -108,12 +151,23 @@ export function SourceProcessingActions({
         readSourceProcessing(id, sourceVersionRef, signal, additionalSourceVersionRefs),
         C09_CLIENT_V1.readProjectAccessPresentation(id, signal),
       ]);
-      return { view, actions: access.actions };
+      const taskRef = view.cleaning.preparationTaskRef ?? started;
+      const task =
+        taskRef === undefined
+          ? null
+          : await readAgentTaskDetail(
+              id,
+              { kind: "agent-task", reference: taskRef.reference },
+              signal,
+            );
+      return { view, actions: access.actions, task };
     },
     [
       sourceVersionRef.reference.entityId,
       sourceVersionRef.reference.versionId,
       JSON.stringify(additionalSourceVersionRefs),
+      started?.reference.entityId,
+      started?.reference.versionId,
     ],
   );
 
@@ -193,7 +247,7 @@ export function SourceProcessingActions({
         forbiddenHint="无权读取该资料的处理状态"
         onRetry={processing.retry}
       >
-        {({ view, actions }) => {
+        {({ view, actions, task }) => {
           const canParse =
             !additionalSourceVersionRefs && actions.includes("register-source-and-monitoring");
           const sources = [view.sourceVersionRef, ...(additionalSourceVersionRefs ?? [])];
@@ -205,10 +259,10 @@ export function SourceProcessingActions({
           const cleaningPolicyRef = view.cleaning.policyRef;
           const taskRef = view.cleaning.preparationTaskRef;
           const detailTask = taskRef ?? started;
+          const taskAction = cleaningTaskActionStateV1(task?.summary.status);
           const canClean =
             canFreeze &&
-            !taskRef &&
-            !started &&
+            (taskRef === undefined && started === undefined ? true : taskAction.canRestart) &&
             view.cleaning.available &&
             additionalDocuments?.length === additionalSourceVersionRefs?.length &&
             conversion !== undefined &&
@@ -237,18 +291,16 @@ export function SourceProcessingActions({
                 <span>清洗</span>
                 <StatusTag
                   tone={
-                    view.cleaning.available
-                      ? "success"
-                      : view.cleaning.reason === "parse-required"
-                        ? "neutral"
-                        : "review"
+                    task === null
+                      ? view.cleaning.available
+                        ? "success"
+                        : view.cleaning.reason === "parse-required"
+                          ? "neutral"
+                          : "review"
+                      : taskAction.tone
                   }
                 >
-                  {taskRef
-                    ? "清洗完成，待确认"
-                    : started
-                      ? "已发起清洗"
-                      : CLEANING_REASON_LABEL[view.cleaning.reason]}
+                  {detailTask ? taskAction.label : CLEANING_REASON_LABEL[view.cleaning.reason]}
                 </StatusTag>
               </div>
               {!additionalSourceVersionRefs && view.parse.reason === "unsupported-format" ? (
@@ -259,6 +311,9 @@ export function SourceProcessingActions({
               ) : null}
               {view.cleaning.reason === "cleaning-not-configured" ? (
                 <p>联系系统管理员配置清洗策略、模型和任务运行服务。</p>
+              ) : null}
+              {taskAction.canRestart ? (
+                <p>上次清洗任务未完成，既有结果已保留；可重新发起清洗，完成后再确认准备。</p>
               ) : null}
 
               <div style={actionRowStyle}>
@@ -371,7 +426,7 @@ export function SourceProcessingActions({
                     onClosed={close}
                   />
                 ) : null}
-                {canFreeze && taskRef ? (
+                {canFreeze && taskRef && taskAction.canComplete ? (
                   <ConfirmButton<PreparedSourceProcessingCommandV1>
                     label="确认完成清洗准备"
                     availability={availability}

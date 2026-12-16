@@ -1,12 +1,13 @@
 import { randomId } from "../../shared/randomId.js";
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 
 import { Card } from "../../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../../components/ConfirmButton";
 import { DataTable, type DataTableColumn } from "../../components/DataTable";
 import { PageStateView } from "../../components/PageStateView";
 import { StatusTag } from "../../components/StatusTag";
-import { useEngineering, usePageQuery } from "../../api/engineering";
+import { useEngineering, usePageQuery, useProjectPath } from "../../api/engineering";
 import {
   listWorkspaceMemberOptions,
   listWorkspaceMemberships,
@@ -37,6 +38,7 @@ import {
 } from "./ProjectMembershipForm";
 import { ProjectNavigationGroups } from "./ProjectNavigationGroups";
 import { GovernanceGroupNav } from "../GovernanceGroupNav";
+import { spatialScopeLabelV1 } from "../scope/ScopeBindings";
 import "./ProjectWorkspace.css";
 
 /**
@@ -114,7 +116,7 @@ const kindScopeRef = (ref: {
 const newScopeId = (): string => `spatial-scope-${randomId()}`;
 
 export default function ProjectMembersPage() {
-  const { selector } = useEngineering();
+  const { selector, state } = useEngineering();
   const projectId = selector.projectId ?? "";
   const confirmationScope = useProjectConfirmationScope();
 
@@ -137,6 +139,41 @@ export default function ProjectMembersPage() {
     (id, signal, cursor) => listSourceCatalog(id, cursor === undefined ? {} : { cursor }, signal),
     [projectId],
   );
+
+  const registeredScopeNames = new Map(
+    state.kind === "ready"
+      ? state.value.spatialScopes.map((scope) => [
+          scope.spatialScopeRef.reference.entityId,
+          scope.name,
+        ])
+      : [],
+  );
+  const scopeLabel = (scopeId: string): string => {
+    const directoryScope =
+      scopes.state.kind === "ready"
+        ? scopes.state.value.find((scope) => scope.scopeRef.entityId === scopeId)
+        : undefined;
+    const contextScope =
+      state.kind === "ready"
+        ? state.value.spatialScopes.find(
+            (scope) => scope.spatialScopeRef.reference.entityId === scopeId,
+          )
+        : undefined;
+    const hasParent =
+      directoryScope?.parentScopeRef !== undefined ||
+      contextScope?.parentSpatialScopeRef !== undefined;
+    const registeredName = registeredScopeNames.get(scopeId);
+    return spatialScopeLabelV1({
+      ...(registeredName === undefined ? {} : { registeredName }),
+      relationship:
+        directoryScope === undefined && contextScope === undefined
+          ? "unknown"
+          : hasParent
+            ? "child"
+            : "root",
+      scopeId,
+    });
+  };
 
   const [pending, setPending] = useState<WorkspaceMembershipInputV1 | null>(null);
   const [source, setSource] = useState<SourceCatalogItemView | null>(null);
@@ -180,7 +217,7 @@ export default function ProjectMembersPage() {
       expectedFacts: [
         `对象：工程成员 ${pending.accountId}`,
         `工程角色：${ROLE_LABEL[pending.role] ?? pending.role}`,
-        `空间范围：${pending.spatialScopeRefs.map((ref) => ref.reference.entityId).join("、")}`,
+        `空间范围：${pending.spatialScopeRefs.map((ref) => scopeLabel(ref.reference.entityId)).join("、")}`,
         `成员状态：${pending.status === "removed" ? "移除" : "有效"}`,
         "预计结果：新请求立即按新的空间范围与角色决定",
         "副作用：历史身份保留，撤权不删除历史审计",
@@ -229,7 +266,7 @@ export default function ProjectMembersPage() {
                     displayName: item.displayName,
                     accountRef: item.accountRef.entityId,
                     role: ROLE_LABEL[item.role] ?? item.role,
-                    scopes: item.spatialScopeRefs.map((ref) => ref.reference.entityId),
+                    scopes: item.spatialScopeRefs.map((ref) => scopeLabel(ref.reference.entityId)),
                     status: item.status,
                   }))}
                 />
@@ -338,6 +375,7 @@ export default function ProjectMembersPage() {
                   status: item.status,
                 }))}
                 confirmationScope={confirmationScope}
+                scopeLabel={scopeLabel}
                 onSucceeded={scopes.retry}
               />
             ) : (
@@ -711,11 +749,13 @@ function SourceAccessEditor({
 function SpatialScopeForms({
   projectId,
   scopes,
+  scopeLabel,
   confirmationScope,
   onSucceeded,
 }: {
   readonly projectId: string;
   readonly scopes: readonly WorkspaceScopeOptionV1[];
+  readonly scopeLabel: (scopeId: string) => string;
   readonly confirmationScope: CommandConfirmationScopeV1 | undefined;
   readonly onSucceeded: () => void;
 }) {
@@ -724,12 +764,14 @@ function SpatialScopeForms({
       <CreateSpatialScopeForm
         projectId={projectId}
         scopes={scopes}
+        scopeLabel={scopeLabel}
         confirmationScope={confirmationScope}
         onSucceeded={onSucceeded}
       />
       <ReviseSpatialScopeForm
         projectId={projectId}
         scopes={scopes}
+        scopeLabel={scopeLabel}
         confirmationScope={confirmationScope}
         onSucceeded={onSucceeded}
       />
@@ -740,14 +782,18 @@ function SpatialScopeForms({
 function CreateSpatialScopeForm({
   projectId,
   scopes,
+  scopeLabel,
   confirmationScope,
   onSucceeded,
 }: {
   readonly projectId: string;
   readonly scopes: readonly WorkspaceScopeOptionV1[];
+  readonly scopeLabel: (scopeId: string) => string;
   readonly confirmationScope: CommandConfirmationScopeV1 | undefined;
   readonly onSucceeded: () => void;
 }) {
+  const navigate = useNavigate();
+  const projectPath = useProjectPath();
   const [scopeId, setScopeId] = useState(newScopeId);
   const [parentScopeId, setParentScopeId] = useState("");
   const [touched, setTouched] = useState(false);
@@ -774,14 +820,14 @@ function CreateSpatialScopeForm({
       targets: [],
       inputVersions: [parent.scopeRef],
       expectedFacts: [
-        `对象：新授权空间 ${scopeId}`,
-        `父空间：${parent.scopeRef.entityId}`,
+        `对象：新建授权空间（待命名，${scopeId}）`,
+        `父空间：${scopeLabel(parent.scopeRef.entityId)}`,
         "预计结果：新增独立空间身份，不改变已有空间版本",
       ],
       summary: {
         action: "新建授权空间",
-        target: "授权空间（名称未登记）",
-        impact: "挂接到父授权空间（名称未登记）；新增独立空间身份，不改变已有空间版本。",
+        target: "新建子空间（待命名）",
+        impact: `挂接到 ${scopeLabel(parent.scopeRef.entityId)}；创建后进入该空间填写名称、里程和适用性。`,
       },
       externalEffects: ["新建工程授权空间"],
       impact: "standard",
@@ -808,7 +854,7 @@ function CreateSpatialScopeForm({
             <option value="">请选择有效父空间</option>
             {parents.map((scope) => (
               <option key={scope.scopeRef.entityId} value={scope.scopeRef.entityId}>
-                {scope.scopeRef.entityId}
+                {scopeLabel(scope.scopeRef.entityId)}
               </option>
             ))}
           </select>
@@ -842,10 +888,12 @@ function CreateSpatialScopeForm({
           return { kind: "command-result", result: { kind: "access-spatial-scope" } };
         }}
         onSucceeded={() => {
+          const createdScopeId = scopeId;
           setScopeId(newScopeId());
           setParentScopeId("");
           setTouched(false);
           onSucceeded();
+          navigate(projectPath(`/scope?scope=${encodeURIComponent(createdScopeId)}`));
         }}
       />
     </div>
@@ -855,11 +903,13 @@ function CreateSpatialScopeForm({
 function ReviseSpatialScopeForm({
   projectId,
   scopes,
+  scopeLabel,
   confirmationScope,
   onSucceeded,
 }: {
   readonly projectId: string;
   readonly scopes: readonly WorkspaceScopeOptionV1[];
+  readonly scopeLabel: (scopeId: string) => string;
   readonly confirmationScope: CommandConfirmationScopeV1 | undefined;
   readonly onSucceeded: () => void;
 }) {
@@ -903,14 +953,16 @@ function ReviseSpatialScopeForm({
       targets: [],
       inputVersions: [selected.scopeRef],
       expectedFacts: [
-        `对象：授权空间 ${selected.scopeRef.entityId}`,
+        `对象：${scopeLabel(selected.scopeRef.entityId)}`,
         `空间状态：${status === "inactive" ? "已停用" : "进行中"}`,
-        ...(rootScope || parent === undefined ? [] : [`父空间：${parent.scopeRef.entityId}`]),
+        ...(rootScope || parent === undefined
+          ? []
+          : [`父空间：${scopeLabel(parent.scopeRef.entityId)}`]),
         "预计结果：新请求立即按新授权决定；历史版本与审计保留",
       ],
       summary: {
         action: status === "inactive" ? "停用授权空间" : "修订授权空间",
-        target: "授权空间（名称未登记）",
+        target: scopeLabel(selected.scopeRef.entityId),
         impact: `状态由“${selected.status === "inactive" ? "已停用" : "进行中"}”调整为“${
           status === "inactive" ? "已停用" : "进行中"
         }”${rootScope ? "" : "，父授权空间按本次选择更新"}；新授权对后续请求生效，历史版本与审计保留。`,
@@ -943,7 +995,7 @@ function ReviseSpatialScopeForm({
             <option value="">请选择授权空间</option>
             {scopes.map((scope) => (
               <option key={scope.scopeRef.entityId} value={scope.scopeRef.entityId}>
-                {scope.scopeRef.entityId}
+                {scopeLabel(scope.scopeRef.entityId)}
                 {scope.status === "inactive" ? "（已停用）" : ""}
               </option>
             ))}
@@ -979,12 +1031,12 @@ function ReviseSpatialScopeForm({
               <option value="">请选择有效父空间</option>
               {parents.map((scope) => (
                 <option key={scope.scopeRef.entityId} value={scope.scopeRef.entityId}>
-                  {scope.scopeRef.entityId}
+                  {scopeLabel(scope.scopeRef.entityId)}
                 </option>
               ))}
               {parentScopeId !== "" &&
               !parents.some((scope) => scope.scopeRef.entityId === parentScopeId) ? (
-                <option value={parentScopeId}>{parentScopeId}</option>
+                <option value={parentScopeId}>{scopeLabel(parentScopeId)}</option>
               ) : null}
             </select>
           </div>

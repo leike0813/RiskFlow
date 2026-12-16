@@ -1293,6 +1293,80 @@ const appFor = (ports: ApiPortsV1 = {}) =>
 const jsonHeaders = { origin: ORIGIN, "content-type": "application/json" };
 
 describe("C09 HTTP shell", () => {
+  it("外部事件从事实解析授权来源，拒绝跨工程后再登记工件", async () => {
+    const externalSourceRef = { entityId: "source", versionId: "1" };
+    const evidenceReferences = [
+      { sourceVersion: externalSourceRef, locator: { sourceSegmentId: "s1" } },
+    ];
+    const event = {
+      schemaVersion: "1",
+      projectId: "project",
+      externalSourceRef,
+      externalEventKey: "event-1",
+      fields: [
+        {
+          documentType: "site",
+          fieldPath: ["risk"],
+          value: "合成样本，待甲方复核",
+          evidenceReferences,
+        },
+      ],
+    };
+    const commands: unknown[] = [];
+    const stored: unknown[] = [];
+    const app = appFor({
+      knowledgeDraft: {
+        resolveScopes: async (_, sources) => {
+          expect(sources).toEqual([{ kind: "source-version", reference: externalSourceRef }]);
+          return [scope];
+        },
+        store: async (input) => {
+          stored.push(input.candidatePackage);
+          return sourceBody().payload.sourceArtifactRef;
+        },
+      },
+      engineeringData: {
+        ...engineeringPort(() => undefined),
+        async apply(command) {
+          commands.push(command);
+          return {
+            kind: "succeeded",
+            result: {
+              kind: "register-external-risk-event",
+              externalRiskEventRef: { kind: "external-risk-event", reference: externalSourceRef },
+            },
+          };
+        },
+      },
+    });
+    const submit = (projectId: string) =>
+      app.inject({
+        method: "POST",
+        url: "/api/v1/projects/project/commands/engineering-data.register-external-risk-event",
+        headers: { ...jsonHeaders, cookie: `${HTTP_COOKIE_NAME_V1}=opaque-token` },
+        payload: { ...sourceBody(), payload: { event: { ...event, projectId }, occurredAt: NOW } },
+      });
+    try {
+      expect((await submit("other")).statusCode).toBe(400);
+      const saved = await submit("project");
+      expect(saved.statusCode, saved.body).toBe(200);
+      expect(stored).toEqual([event]);
+      expect(commands).toMatchObject([
+        {
+          payload: {
+            externalSourceRef,
+            externalEventKey: event.externalEventKey,
+            evidenceReferences,
+            eventArtifactRef: sourceBody().payload.sourceArtifactRef,
+            occurredAt: NOW,
+          },
+        },
+      ]);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("受权首版知识包按来源严格转为工件修订且不发布", async () => {
     const sourceVersion = { entityId: "source", versionId: "1" };
     const evidence = [{ sourceVersion, locator: { sourceSegmentId: "segment" } }];
@@ -1450,6 +1524,9 @@ describe("C09 HTTP shell", () => {
         kind: "submit-revision",
         payload: { definitionType: configuration.definitionType, evidenceReferences: evidence },
       });
+      const revised = await submit({ ...configDraft, baseReleaseRef: release }, "revision");
+      expect(revised.statusCode, revised.body).toBe(200);
+      expect(commands.at(-1)).toMatchObject({ payload: { baseReleaseRef: release } });
       const sourceVersionRef = { kind: "source-version", reference: sourceVersion };
       const member = {
         rule: {

@@ -62,7 +62,14 @@ export async function inspectUnit(
       snapshot_id: string;
       version_id: string;
       snapshot_payload: unknown;
-      segments: { index: number; ids: string[]; unbound: string[] }[];
+      segments: {
+        index: number;
+        sourceId: string;
+        name: string;
+        version: number;
+        ids: string[];
+        unbound: string[];
+      }[];
       bindings: unknown;
     }>`
  WITH preparation AS (
@@ -76,12 +83,13 @@ export async function inspectUnit(
  ORDER BY (p.snapshot_payload->>'createdAt')::timestamptz DESC,p.snapshot_id DESC LIMIT 1
  )
  SELECT snapshot_id,version_id,snapshot_payload,(
-   SELECT jsonb_agg(jsonb_build_object('index',position-1,'ids',ids,'unbound',unbound) ORDER BY position)
+   SELECT jsonb_agg(jsonb_build_object('index',position-1,'sourceId',source_version_id,'ids',ids,'unbound',unbound,'name',source_name,'version',source_version_sequence) ORDER BY position)
    FROM (
-     SELECT position,jsonb_agg(seg.segment_id ORDER BY ordinal) AS ids,coalesce(jsonb_agg(seg.segment_id ORDER BY ordinal) FILTER (WHERE member IS NULL),'[]'::jsonb) AS unbound
+     SELECT position,v.source_version_id,d.source_name,v.source_version_sequence,jsonb_agg(seg.segment_id ORDER BY ordinal) AS ids,coalesce(jsonb_agg(seg.segment_id ORDER BY ordinal) FILTER (WHERE member IS NULL),'[]'::jsonb) AS unbound
      FROM jsonb_array_elements(snapshot_payload->'sourceVersionRefs') WITH ORDINALITY AS versions(source,position)
      JOIN jsonb_array_elements(result_payload->'inputs') AS input ON input->'sourceVersionRef'=source
      JOIN business.source_versions v ON v.project_id=${projectId} AND v.source_version_ref=source AND v.access_status='ready'
+     JOIN business.source_deliveries d ON d.project_id=v.project_id AND d.source_delivery_ref=v.source_delivery_ref
      CROSS JOIN LATERAL jsonb_array_elements_text(input->'retainedSegmentIds') WITH ORDINALITY AS seg(segment_id,ordinal)
      JOIN business.source_segments s ON s.project_id=v.project_id AND s.source_version_id=v.source_version_id
       AND s.source_segment_id=seg.segment_id AND s.source_segment_set_id=snapshot_payload->'includedSourceSegmentSetRefs'->(position::int-1)->'reference'->>'entityId'
@@ -91,7 +99,7 @@ export async function inspectUnit(
        AND NOT EXISTS (SELECT 1 FROM business.source_segment_unit_bindings n WHERE n.project_id=b.project_id AND n.binding_id=b.binding_id AND n.version_number>b.version_number)
      ) binding
      WHERE input->>'availability'<>'unavailable' AND member IS NOT FALSE AND ${visible(sql`'[]'::jsonb`, sql`s.spatial_scope_refs`)}
-     GROUP BY position
+     GROUP BY position,v.source_version_id,d.source_name,v.source_version_sequence
    ) readable
  ) AS segments,(
    SELECT jsonb_agg(jsonb_build_object('processModelReleaseRef',b.process_model_release_ref,'nodeId',b.node_id) ORDER BY b.binding_id)
@@ -101,10 +109,31 @@ export async function inspectUnit(
   ).rows[0];
   const segments = source?.segments ?? [];
   if (!segments.length) missing.push(source ? "没有可读资料段落" : "尚无可用的资料清洗准备");
+  const sources = segments.map(({ name, version, ids }) => ({
+    name,
+    version,
+    segmentCount: ids.length,
+  }));
+  if (command.kind === "preflight-unit") {
+    // 显示本单元已有绑定但本次没有可用段落的资料，不改变实际送入流程的准备快照。
+    const omitted = await sql<{ name: string; version: number }>`
+      SELECT DISTINCT d.source_name AS name,v.source_version_sequence AS version,v.source_version_id
+      FROM business.source_segment_unit_bindings b
+      JOIN business.source_versions v ON v.project_id=b.project_id AND v.source_version_ref=b.source_version_ref AND v.access_status='ready'
+      JOIN business.source_deliveries d ON d.project_id=v.project_id AND d.source_delivery_ref=v.source_delivery_ref
+      JOIN business.source_segments s ON s.project_id=b.project_id AND s.source_version_id=v.source_version_id AND s.source_segment_id=b.source_segment_id
+      WHERE b.project_id=${projectId} AND b.unit=${JSON.stringify(unit)}::jsonb AND b.status<>'inactive'
+        AND NOT EXISTS(SELECT 1 FROM business.source_segment_unit_bindings n WHERE n.project_id=b.project_id AND n.binding_id=b.binding_id AND n.version_number>b.version_number)
+        AND NOT (v.source_version_id = ANY(${segments.map((x) => x.sourceId)}::text[]))
+        AND ${visible(sql`jsonb_build_array(b.source_version_ref)`, sql`s.spatial_scope_refs`)}
+      ORDER BY name,version,v.source_version_id LIMIT 50`.execute(db);
+    for (const { name, version } of omitted.rows) sources.push({ name, version, segmentCount: 0 });
+  }
   const preflight = UnitPreflightV1Schema.parse({
     unit,
     canStart: !missing.length,
     missing: missing.slice(0, 256),
+    sources,
     readableSegmentCount: segments.reduce((n, x) => n + x.ids.length, 0),
     unboundSegmentCount: segments.reduce((n, x) => n + x.unbound.length, 0),
   });

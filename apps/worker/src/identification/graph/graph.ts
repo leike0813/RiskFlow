@@ -2802,7 +2802,7 @@ const submitGroupAcceptance = async (input: {
     readonly kind: "acceptance-route-set";
     readonly reference: VersionReference;
   };
-  /** 本轮验收动作身份后缀（由已决决定集派生）。 */
+  /** 本轮验收动作身份后缀（由路线和已决决定集派生）。 */
   readonly acceptanceSuffix: string;
   readonly routes: readonly AcceptanceRouteV1[];
   readonly decisionRefs: readonly (RouteDecisionRefV1 | ApprovalDecisionRefV1)[];
@@ -2887,7 +2887,7 @@ const submitGroupAcceptance = async (input: {
  * 提交；被封闭的组（拒绝、退回上游）与待定组都由 C24 按 route set +
  * 已提交决定自行推导并登记，不依赖 C22 回传 `skippedGroupRefs`。
  *
- * 动作身份按「已决决定集」内容派生：第二轮验收（新决组）得到新身份与新登记行，已入库组在 C22
+ * 动作身份按路线与已决决定集派生：新路线或新决组得到新身份与新登记行，已入库组在 C22
  * 侧按决定引用幂等重放为 no-op，不产生重复记录、事件或审计。
  */
 const acceptWithCurrentDecisions = async (
@@ -2928,7 +2928,7 @@ const acceptWithCurrentDecisions = async (
       authorization: await identificationAuthorizationFor({
         ports,
         run,
-        branch: "review-audit.trace",
+        branch: "risk-identification.run-read",
         invocationId: actionIdFor(run, `I8:${route.groupVersionId}`),
       }),
       invocationId: actionIdFor(run, `I8:${route.groupVersionId}`),
@@ -2959,10 +2959,8 @@ const acceptWithCurrentDecisions = async (
     }
     decisionRefs.push(read.approvalDecisionRef);
   }
-  // 验收动作身份只取决于「本轮提交的决定集」：同决定集重放同一身份，新决定集得到新身份。
-  const acceptanceSuffix = `I8:${sha256CanonicalJson(
-    decisionRefs.map((ref) => `${ref.kind}/${ref.reference.entityId}/${ref.reference.versionId}`),
-  ).slice(0, 32)}`;
+  // 修正后即使已决集合不变，新的验收路线也要独立登记。
+  const acceptanceSuffix = `I8:${sha256CanonicalJson({ acceptanceRouteSetRef, decisionRefs }).slice(0, 32)}`;
   const submitted = await submitGroupAcceptance({
     ports,
     run,

@@ -976,7 +976,7 @@ export const KNOWLEDGE_MODELING_ASSESSMENT_BASIS_REQUIRED_ACTIONS = [
   "start-assessment",
 ] as const satisfies readonly ActionV1[];
 export const RISK_IDENTIFICATION_ACCEPT_GROUPS_REQUIRED_ACTIONS = [
-  "accept-identification-results",
+  "start-identification",
 ] as const satisfies readonly ActionV1[];
 export const RISK_IDENTIFICATION_APPROVE_ACCEPTANCE_REQUIRED_ACTIONS = [
   "accept-identification-results",

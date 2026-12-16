@@ -469,7 +469,6 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       return { kind: "failed", code: "ENTITY_NOT_FOUND", detailCode: "model-context-missing" };
     if (
       row.resultKind !== "model-context" ||
-      row.actorRef !== input.actorId ||
       !sameRef(row.workItemRef.reference, input.workItemRef.reference) ||
       (contextRef
         ? !sameRef(row.modelContextArtifactSetRef.reference, contextRef.reference)

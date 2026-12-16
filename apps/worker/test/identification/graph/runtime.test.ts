@@ -1481,6 +1481,35 @@ describe("C24 识别子图运行时（真实 LangGraph + PostgreSQL checkpointer
     );
   }, 120_000);
 
+  it("修正后新旧路线都暂无决定时，等待新组且不重复入库", async () => {
+    const { world } = harness;
+    const run = harness.scope("revised-pending");
+    const original = reviewRouteFor(WORK_PLAN_ENTITY_ID, REVIEW_GROUP, run.runRef);
+    const revised = reviewRouteFor(WORK_PLAN_ENTITY_ID, SECOND_REVIEW_GROUP, run.runRef);
+    world.routes = [original];
+    world.reroutedRoutes = [revised];
+    const started = await harness.runtime.start(harness.startCommand(run));
+    expect(started.state.status).toBe("waiting");
+    const ref = reviewDecisionRefFor(REVIEW_GROUP);
+    world.reviewDecisions.set(original.groupRef.reference.entityId, {
+      kind: "approve-revised-candidate",
+      ref,
+    });
+    const resumed = await harness.runtime.resume(
+      harness.resumeCommand(run, {
+        expectedRunVersionId: (await harness.latestRunState(run)).runVersionId,
+        resumeCause: {
+          kind: "review-resolved",
+          approvalSubmissionRef: original.approvalSubmissionRef,
+          approvalDecisionRef: ref,
+        },
+      }),
+    );
+    expect(resumed.state.status).toBe("waiting");
+    expect((await harness.latestRunState(run)).state.pendingGroupRefs).toEqual([revised.groupRef]);
+    expect(world.acceptedGroups.size).toBe(0);
+  }, 120_000);
+
   it("I8 收集后到达的新决定在原预算内重读，合格组与拒绝组正常收口", async () => {
     const { world } = harness;
     const run = harness.scope("decision-arrives-during-acceptance");

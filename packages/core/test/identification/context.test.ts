@@ -1406,9 +1406,11 @@ describe("C21 relationship-context and retrieval review", () => {
     const taskRefValue = taskRef();
     const completed: { current?: AgentTaskSnapshotV1 } = {};
     let readable = true;
+    let reader = authorization();
     const harness = makeHarness({
       task: () => completed.current,
-      verifyCurrent: async () => (readable ? authorization() : undefined),
+      issueReadContext: async () => reader,
+      verifyCurrent: async () => (readable ? reader : undefined),
     });
     const candidateSetRef = await harness.putValue(
       `retrieval-review-candidate-set-${taskRefValue.reference.entityId}`,
@@ -1496,8 +1498,14 @@ describe("C21 relationship-context and retrieval review", () => {
         actorId: "another-actor",
       }),
     ).toMatchObject({ kind: "failed", code: "AUTHORIZATION_DENIED" });
+    reader = authorization({ actorId: "project-admin" });
+    const approvalRead = { ...readInput, actorId: reader.actorId, authorization: reader };
+    expect(await harness.service.modelContextReader.readExact(approvalRead)).toMatchObject({
+      kind: "succeeded",
+      read: { payload: assembled.payload },
+    });
     readable = false;
-    expect(await harness.service.modelContextReader.readExact(readInput)).toMatchObject({
+    expect(await harness.service.modelContextReader.readExact(approvalRead)).toMatchObject({
       kind: "failed",
       code: "AUTHORIZATION_DENIED",
     });

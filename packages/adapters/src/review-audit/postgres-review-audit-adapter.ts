@@ -930,7 +930,7 @@ export class PostgresReviewAuditAdapter
     )
       return;
     if (row.status === "withdrawn") {
-      if (branch !== "review-audit.trace" || stored.originalSubmission) return;
+      if (branch !== "risk-identification.run-read" || stored.originalSubmission) return;
       const successor = await readApprovalForWaiting(
         this.#db,
         input.projectId,
@@ -957,7 +957,7 @@ export class PostgresReviewAuditAdapter
     readonly requestedAt: string;
   }): Promise<IdentificationGroupDecisionReadV1> {
     try {
-      const current = await this.#identificationSubmission(input, "review-audit.trace");
+      const current = await this.#identificationSubmission(input, "risk-identification.run-read");
       if (!current || !versionedRefEquals(current.groupRef, input.groupRef))
         return { kind: "blocked", detailCode: "review-task-stale" };
       if (current.row.status === "submitted") return { kind: "pending" };

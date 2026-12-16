@@ -366,6 +366,9 @@ describe("审批契约", () => {
   });
 
   it("识别验收以审批决定引用收口", () => {
+    expect(requiredActionsForBranchV1("risk-identification.accept-groups")).toEqual([
+      "start-identification",
+    ]);
     const approvalDecisionRef = { kind: "approval-decision", reference: versionRef("decision-01") };
     expect(
       IdentificationFinalizationCommandV1Schema.safeParse(

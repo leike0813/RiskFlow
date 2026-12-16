@@ -307,10 +307,13 @@ describe.sequential("PostgreSQL calibration adapter", () => {
     });
     const evidenceCount = fact.evidenceReferences.length;
     fact.evidenceReferences.push(fact.evidenceReferences[0]!);
-    const first = await fixture!.prepareInput({
-      requestId: "c29-prepare-exceeded",
-      deviationFactRef: fact.deviationFactRef,
-    });
+    fixture!.access.denyDownstream("knowledge-modeling.submit-revision");
+    const first = await fixture!
+      .prepareInput({
+        requestId: "c29-prepare-exceeded",
+        deviationFactRef: fact.deviationFactRef,
+      })
+      .finally(() => fixture!.access.allow());
     expect(first.kind).toBe("succeeded");
     if (first.kind !== "succeeded") return;
     expect(first.result.targetDefinitionType).toBe(fixture!.targetDefinitionType);

@@ -222,6 +222,12 @@ C28 偏差事实 MUST 只追加且可按稳定身份和精确版本读取，并�
 - **WHEN** 输入清单缺失、来源为空、用途/ref/工程不符，或当前用户无权读取任一真实来源
 - **THEN** 不启动任务，运行中的任务亦不能越过来源上界，原反馈/偏差和失败事实保持
 
+#### Scenario: 操作员提交校准建议不要求知识修订权限
+
+- **WHEN** 能提交校准建议的操作员对本工程已授权来源的越限偏差发起校准
+- **THEN** 系统 MUST 按校准建议提交权限冻结输入并沿用基准和证据的来源限制
+- **AND** 审批与创建知识修订草稿仍分别检查各自权限
+
 ### Requirement: 校准整体策略与Agent校验身份按同一精确版本对应
 
 校准阶段calibrationValidationPolicyRef MUST 引用CalibrationValidationPolicyV1.policyRef；C08信封validationPolicyRef MUST 引用该bundle内的validationPolicyRef。任务读取 MUST 按冻结工程、calibration类型及外层精确ref解析同一bundle并核验两身份对应，继续执行当前权限、工件、模型/提示/工具/预算及任务绑定。不得将两种身份直接要求相等或因不相等删去信任校验。

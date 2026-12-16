@@ -423,7 +423,11 @@ export class PostgresCalibrationAdapter
     command: CalibrationPrepareInputCommandV1,
   ): Promise<CalibrationPrepareInputResultV1> {
     try {
-      await this.#verify(command.authorization, command.projectId, command.requestId);
+      const verified = await this.#verify(
+        command.authorization,
+        command.projectId,
+        command.requestId,
+      );
       const agentPolicy = CalibrationValidationPolicyV1Schema.safeParse(command.agentPolicy);
       if (
         !agentPolicy.success ||
@@ -440,7 +444,7 @@ export class PostgresCalibrationAdapter
           requestedAt: command.requestedAt,
           spatialScopeRefs: command.authorization.spatialScopeRefs,
         },
-        ["deviationFact", "basis", "governance"],
+        ["deviationFact", "basis"],
       );
       const fact = await this.#readDeviationFact(command, downstream.deviationFact);
       if (!fact.thresholdExceeded) {
@@ -524,7 +528,8 @@ export class PostgresCalibrationAdapter
       const frozenInputRef = await this.#putArtifact({
         commandId: command.requestId,
         issuedAt: command.requestedAt,
-        authorization: downstream.governance,
+        authorization: verified,
+        requiredAction: requiredActionsForBranchV1(CALIBRATION_BRANCH_V1)[0],
         artifactId: snapshotRef.reference.entityId,
         purposeCode: CALIBRATION_INPUT_PURPOSE_CODE_V1,
         mediaType: CALIBRATION_INPUT_MEDIA_TYPE_V1,
@@ -1309,6 +1314,7 @@ export class PostgresCalibrationAdapter
       commandId: command.commandId,
       issuedAt: command.issuedAt,
       authorization: downstream.governance,
+      requiredAction: requiredActionsForBranchV1(GOVERNANCE_BRANCH_V1)[0],
       artifactId: `calibration-candidate-${row.candidate_digest.slice(0, 32)}`,
       purposeCode:
         snapshot.targetDefinitionType === "structured-scoring-rule"
@@ -2266,6 +2272,7 @@ export class PostgresCalibrationAdapter
     readonly commandId: string;
     readonly issuedAt: string;
     readonly authorization: AuthorizationContextV2;
+    readonly requiredAction: ActionV1;
     readonly artifactId: string;
     readonly purposeCode: string;
     readonly mediaType: string;
@@ -2284,7 +2291,7 @@ export class PostgresCalibrationAdapter
         actorId: input.authorization.actorId,
         issuedAt: input.issuedAt,
         authorization: input.authorization,
-        requiredAction: "submit-rule-and-knowledge-revision",
+        requiredAction: input.requiredAction,
         artifactId: input.artifactId,
         artifactKind: "content",
         purposeCode: input.purposeCode,

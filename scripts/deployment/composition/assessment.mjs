@@ -1656,12 +1656,11 @@ export const createDeploymentAssessmentV1 = (options) => {
         },
         input.frozenInputRef,
       );
-      const source = await access.readDeploymentAuthorizationSource({
-        projectId: input.run.projectId,
-        actorId: input.run.actorId,
-        authorizationContextRef: authorization.authorizationContextRef,
-      });
-      if (source === undefined)
+      const manifest = await foundation.readArtifactManifest(
+        input.run.projectId,
+        input.frozenInputRef,
+      );
+      if (manifest === undefined)
         return { kind: "failed", reasonCode: "assessment-scoring-source-missing" };
       return startEmbeddedTask({
         tasks: agentTasks,
@@ -1671,7 +1670,7 @@ export const createDeploymentAssessmentV1 = (options) => {
         taskType: "assessment-scoring",
         frozenInputRef: input.frozenInputRef,
         sourceScope: {
-          requestedSourceVersionRefs: source.sourceVersionRefs,
+          requestedSourceAccessGrantRefs: manifest.access.sourceAccessGrantRefs,
         },
       });
     },

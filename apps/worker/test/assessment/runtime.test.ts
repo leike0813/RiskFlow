@@ -2218,6 +2218,8 @@ describe("C30 评估子图运行时（真实 PostgreSQL + 真实 LangGraph）", 
 
     // 人工复核决定：接受时带回精确复核引用，接受后才进入确定性评估。
     harness.world.scoringReview = "resolved";
+    // 决定已成立，即使原模型任务不可再调用，也应按送审版本继续评估。
+    harness.world.scoringTask = "failed";
     const completed = await harness.runtime.resume(
       resumeCommand({
         expectedRunVersionId: reviewed.runVersionId,

@@ -3158,6 +3158,27 @@ const stageA3: StageHandlerV1 = async ({ ports, run, state }) => {
   }
   let scoringFallbackReason: string | undefined;
   scoring: if (ports.riskAssessment.scoring !== undefined) {
+    const waiting = cursor?.lastWaitingRef;
+    if (
+      waiting?.kind === "approval" &&
+      waiting.approvalSubmissionRef.approvalPoint === "scoring-acceptance" &&
+      state.scoringContextRef &&
+      ports.scoringAgent
+    ) {
+      const acceptedScoringRef = await ports.scoringAgent.readAccepted({
+        run,
+        approvalSubmissionRef: waiting.approvalSubmissionRef,
+        candidateRef: waiting.approvalSubmissionRef.targetRef,
+        contextRef: state.scoringContextRef,
+      });
+      if (!acceptedScoringRef)
+        return parseAssessmentGraphState(
+          { ...state, status: "waiting", waitingRef: waiting },
+          occurredAt,
+        );
+      state = { ...state, acceptedScoringRef };
+      break scoring;
+    }
     const scoringAction = actionIdFor(run, "A3:scoring");
     const authorization = await downstreamAuthorizationFor({
       ports,

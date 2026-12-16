@@ -1555,7 +1555,6 @@ describe("模型宿主的当前权限复验", () => {
     const sourceAccessGrantRefs = [{ kind: "source-access-grant", reference: ref("model-source") }];
     const contextGrant = { kind: "source-access-grant", reference: ref("review-source") };
     const request = structuredClone(requests[method]);
-    if (method === "embed") request.requiredAction = "accept-identification-results";
     request.authorization = {
       ...request.authorization,
       grantedActions: [request.requiredAction],

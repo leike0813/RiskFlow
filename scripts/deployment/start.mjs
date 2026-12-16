@@ -1756,8 +1756,8 @@ export const createDeploymentAuthorizedModelGatewayV1 = ({
         : [];
       const grants = [...request.authorization.sourceAccessGrantRefs];
       if (
-        (request.requiredAction === "start-identification" && "outputSchemaRef" in request) ||
-        (request.requiredAction === "accept-identification-results" && "texts" in request)
+        request.requiredAction === "start-identification" &&
+        ("outputSchemaRef" in request || "texts" in request)
       )
         for (const manifest of manifests)
           if (manifest.access.projectId === request.projectId)

@@ -1152,6 +1152,9 @@ export const createRiskFlowGraphRuntime = (
       threadId,
       entryMode: cursorBefore.entryMode,
       entryIdentity: cursorBefore.entryIdentity,
+      ...(cursorBefore.reassessmentEntry === undefined
+        ? {}
+        : { reassessmentEntry: cursorBefore.reassessmentEntry }),
       // 恢复不重新选定图版本：沿用该运行启动时已登记的精确版本（design D-04）。
       graphVersion: cursorBefore.graphVersion ?? provisional.graphVersion,
       frozenRefs,

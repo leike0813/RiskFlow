@@ -1370,9 +1370,10 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
     }
   });
 
-  it.each(["matched", "wrong-task", "wrong-version"] as const)(
+  it.each(["matched", "reassess", "wrong-task", "wrong-version"] as const)(
     "D131 公开完成通知恢复原评估等待：%s",
     async (match) => {
+      const matched = match === "matched" || match === "reassess";
       const fixture = completedAgentTaskResultFixture();
       const agentTaskRef = AgentTaskRefV1Schema.parse({
         ...fixture.agentTaskRef,
@@ -1393,13 +1394,27 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
       harness.assessment.setStatus("waiting", waiting);
       const run = startCommandFor({
         runKey: `agent-assessment-${match}`,
-        entryMode: "assess",
+        entryMode: match === "reassess" ? "reassess" : "assess",
         frozenRefs: IDENTIFY_FROZEN_REFS,
         pairing: [
           pairingOf({ space: SPACE_A, applicability: APPLICABILITY_A, monitoring: MONITORING_A }),
         ],
       });
-      const started = await harness.riskFlowRuntime.start(run);
+      const started = await harness.riskFlowRuntime.start(
+        match === "reassess"
+          ? {
+              ...run,
+              reassessmentEntry: {
+                previousAssessmentRecordRef: {
+                  kind: "risk-assessment-record",
+                  reference: { entityId: "previous-assessment", versionId: "1" },
+                },
+                reason: "monitoring-snapshot",
+                changedInputRefs: [MONITORING_A],
+              },
+            }
+          : run,
+      );
       expect(started.lastWaitingRef).toEqual(waiting);
       const child = harness.assessment.commands[0]!;
       const childState = await latestStateOf(child.runRef);
@@ -1432,9 +1447,9 @@ describe("C30 父运行图运行时（真实 PostgreSQL + 真实 LangGraph + 真
           resumeCause: { kind: "agent-task-completed", agentTaskResultRef: notification },
         });
         const outcome = await harness.riskFlowRuntime.workflowPort.resumeRun(command);
-        expect(outcome.kind).toBe(match === "matched" ? "waiting" : "failed");
-        expect(resumed).toHaveBeenCalledTimes(match === "matched" ? 1 : 0);
-        if (match === "matched")
+        expect(outcome.kind).toBe(matched ? "waiting" : "failed");
+        expect(resumed).toHaveBeenCalledTimes(matched ? 1 : 0);
+        if (matched)
           expect(resumed.mock.calls[0]?.[0]).toMatchObject({
             runRef: child.runRef,
             parentRunRef: run.runRef,

@@ -1,0 +1,67 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "operator": "助手使用 gb-admin，通过待办进入联合预警并确认。",
+  "rows": [
+    {
+      "warning_record_id": "24d3cfa7-c4bd-41d0-9643-88c564ba0ae5",
+      "version_id": "1",
+      "trigger_type": "监测指标越限",
+      "risk_level_id": "level-3",
+      "task_id": "28d104ab-055f-42af-8138-c5440d383074",
+      "current_version_id": "1",
+      "status": "open",
+      "task_version_id": "1",
+      "acknowledged_by_actor_id": "account-b904ab25-bfc7-4042-b5f9-759d7727b372",
+      "acknowledged_at": "2026-12-15T19:04:39.019+00:00",
+      "command_id": "demo-ack-24d3cfa7-c4bd-41d0-9643-88c564ba0ae5-1",
+      "audit_entry_id": "audit-demo-ack-24d3cfa7-c4bd-41d0-9643-88c564ba0ae5-1:warning-acknowledgement"
+    },
+    {
+      "warning_record_id": "557f3cd7-056c-46df-b79e-829f7a3b1589",
+      "version_id": "1",
+      "trigger_type": "多指标联合规则命中",
+      "risk_level_id": "level-3",
+      "task_id": "28d104ab-055f-42af-8138-c5440d383074",
+      "current_version_id": "1",
+      "status": "open",
+      "task_version_id": "1",
+      "acknowledged_by_actor_id": "account-b904ab25-bfc7-4042-b5f9-759d7727b372",
+      "acknowledged_at": "2026-12-15T19:12:30.163+00:00",
+      "command_id": "demo-ack-557f3cd7-056c-46df-b79e-829f7a3b1589-1",
+      "audit_entry_id": "audit-demo-ack-557f3cd7-056c-46df-b79e-829f7a3b1589-1:warning-acknowledgement"
+    }
+  ],
+  "audit": [
+    {
+      "command_id": "demo-ack-24d3cfa7-c4bd-41d0-9643-88c564ba0ae5-1",
+      "warning_record_id": "24d3cfa7-c4bd-41d0-9643-88c564ba0ae5",
+      "task_id": "28d104ab-055f-42af-8138-c5440d383074",
+      "action": "warning-response.acknowledge",
+      "actor_ref": "account-b904ab25-bfc7-4042-b5f9-759d7727b372",
+      "audit_entry_id": "audit-demo-ack-24d3cfa7-c4bd-41d0-9643-88c564ba0ae5-1:warning-acknowledgement",
+      "completed_at": "2026-12-15T19:04:39.846581+00:00",
+      "event_ids": [
+        "warning-acknowledged-24d3cfa7-c4bd-41d0-9643-88c564ba0ae5-1-28d104ab-055f-42af-8138-c5440d383074-1"
+      ],
+      "event_id": "warning-acknowledged-24d3cfa7-c4bd-41d0-9643-88c564ba0ae5-1-28d104ab-055f-42af-8138-c5440d383074-1",
+      "event_type": "warning.warning-acknowledged.v1",
+      "status": "published"
+    },
+    {
+      "command_id": "demo-ack-557f3cd7-056c-46df-b79e-829f7a3b1589-1",
+      "warning_record_id": "557f3cd7-056c-46df-b79e-829f7a3b1589",
+      "task_id": "28d104ab-055f-42af-8138-c5440d383074",
+      "action": "warning-response.acknowledge",
+      "actor_ref": "account-b904ab25-bfc7-4042-b5f9-759d7727b372",
+      "audit_entry_id": "audit-demo-ack-557f3cd7-056c-46df-b79e-829f7a3b1589-1:warning-acknowledgement",
+      "completed_at": "2026-12-15T19:12:30.961478+00:00",
+      "event_ids": [
+        "warning-acknowledged-557f3cd7-056c-46df-b79e-829f7a3b1589-1-28d104ab-055f-42af-8138-c5440d383074-1"
+      ],
+      "event_id": "warning-acknowledged-557f3cd7-056c-46df-b79e-829f7a3b1589-1-28d104ab-055f-42af-8138-c5440d383074-1",
+      "event_type": "warning.warning-acknowledged.v1",
+      "status": "published"
+    }
+  ],
+  "previous": "S07-first-ack.json"
+}

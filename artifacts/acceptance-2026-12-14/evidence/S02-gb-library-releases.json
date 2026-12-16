@@ -1,0 +1,59 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "records": [
+    {
+      "type": "standard-library",
+      "revision": {
+        "kind": "knowledge-revision",
+        "reference": {
+          "entityId": "knowledge-revision-0313bc6b-b5e4-4f94-ae16-fda0565ee4e0",
+          "versionId": "1"
+        }
+      },
+      "release": "knowledge-release-2c73390c-07a2-4932-82ad-6a8310f9802e",
+      "version": "1",
+      "recorded": "2026-12-15T09:16:47.193+00:00",
+      "effective": "2026-12-15T09:16:46.33+00:00",
+      "command": "web-knowledge-modeling.publish-approved-release-gb-simulation-project-246e4bfe-bd63-4292-ba81-7867163f2226",
+      "audit": "audit-a07e51f4-4a0f-4d77-b361-f7fe6e189174",
+      "action": "knowledge.publish-approved-release",
+      "target": {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-2c73390c-07a2-4932-82ad-6a8310f9802e",
+          "versionId": "1"
+        }
+      },
+      "actorMatches": true,
+      "reasonPresent": true,
+      "origin": null
+    },
+    {
+      "type": "case-library",
+      "revision": {
+        "kind": "knowledge-revision",
+        "reference": {
+          "entityId": "knowledge-revision-8254d037-e744-4246-9811-550b42b9be63",
+          "versionId": "1"
+        }
+      },
+      "release": "knowledge-release-4530554e-0a29-4dc9-854c-3458d4c4cc69",
+      "version": "1",
+      "recorded": "2026-12-15T09:16:54.428+00:00",
+      "effective": "2026-12-15T09:16:53.44+00:00",
+      "command": "web-knowledge-modeling.publish-approved-release-gb-simulation-project-9f8c6b37-dfde-4ade-89a8-07346793edf0",
+      "audit": "audit-7518e938-e2e2-4d35-bef8-c2b47e198501",
+      "action": "knowledge.publish-approved-release",
+      "target": {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-4530554e-0a29-4dc9-854c-3458d4c4cc69",
+          "versionId": "1"
+        }
+      },
+      "actorMatches": true,
+      "reasonPresent": true,
+      "origin": null
+    }
+  ]
+}

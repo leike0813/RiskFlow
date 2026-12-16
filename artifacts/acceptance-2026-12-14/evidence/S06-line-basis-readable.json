@@ -1,0 +1,127 @@
+{
+  "sample": "合成样本，待甲方复核",
+  "method": "助手代办。gb-operator 在主线模拟断面选择同一外部事件。对照修复前的 S06-line-entry-recheck.json。六份适用性快照具有相同三维取值、工程版本和空间版本，形成时间不全相同。这里只验证授权和准备页面。",
+  "web": "d6b038f2b578838c38354df9178054a3b52002636d841934fd010e8308b82ca1",
+  "audit": [
+    {
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "request_ref": "knowledge-resolve-715fd589e119b2dacfcecfc24eab3a160c0b97cc6117e3168ec126acacb3345e",
+      "occurred_at": "2026-12-15T18:15:04.104+00:00",
+      "branch": "knowledge-modeling.assessment-basis",
+      "actions": [
+        "start-assessment"
+      ],
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "grants": 3
+    },
+    {
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "request_ref": "knowledge-resolve-b1e5bfce701a74b3b074c9b535a23a3151d7d6803d54db41e532f3c572aadded",
+      "occurred_at": "2026-12-15T18:15:04.119+00:00",
+      "branch": "knowledge-modeling.assessment-basis",
+      "actions": [
+        "start-assessment"
+      ],
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "grants": 3
+    },
+    {
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "request_ref": "knowledge-resolve-715fd589e119b2dacfcecfc24eab3a160c0b97cc6117e3168ec126acacb3345e",
+      "occurred_at": "2026-12-15T18:15:04.126+00:00",
+      "branch": "knowledge-modeling.assessment-basis",
+      "actions": [
+        "start-assessment"
+      ],
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "grants": 3
+    },
+    {
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "request_ref": "knowledge-resolve-b1e5bfce701a74b3b074c9b535a23a3151d7d6803d54db41e532f3c572aadded",
+      "occurred_at": "2026-12-15T18:15:04.141+00:00",
+      "branch": "knowledge-modeling.assessment-basis",
+      "actions": [
+        "start-assessment"
+      ],
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "grants": 3
+    },
+    {
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "request_ref": "knowledge-resolve-63f7fe5a2cbff100187d5e1bfe16d4f6b07dca5404d228089b1e9eda5062ba69",
+      "occurred_at": "2026-12-15T18:15:26.086+00:00",
+      "branch": "knowledge-modeling.assessment-basis",
+      "actions": [
+        "start-assessment"
+      ],
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "grants": 3
+    },
+    {
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "request_ref": "knowledge-resolve-63f7fe5a2cbff100187d5e1bfe16d4f6b07dca5404d228089b1e9eda5062ba69",
+      "occurred_at": "2026-12-15T18:15:26.126+00:00",
+      "branch": "knowledge-modeling.assessment-basis",
+      "actions": [
+        "start-assessment"
+      ],
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "grants": 3
+    }
+  ]
+}

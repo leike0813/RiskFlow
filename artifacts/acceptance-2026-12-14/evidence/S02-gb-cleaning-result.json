@@ -1,0 +1,173 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "purpose": "清洗运行和已保留正文定位核对。准备快照、知识发布各自另记。",
+  "task": "agent-task:gb-simulation-project:data-cleaning-task-a41855f53a755626c543a9f6fb286480fe98624f",
+  "usage": {
+    "objects": 58,
+    "candidates": 1,
+    "inputBytes": 26303,
+    "corrections": 0,
+    "inputTokens": 12892,
+    "outputBytes": 10670,
+    "outputTokens": 1113,
+    "contextTokens": 14005,
+    "toolInvocations": 2,
+    "modelInvocations": 3,
+    "transientRetries": 0,
+    "supplementarySearches": 0
+  },
+  "inputs": [
+    {
+      "inputKey": "document:s_a111a84d67ed3d5c0d2625b4f3c9c513@1",
+      "inputKind": "text-plain",
+      "totalCount": 58,
+      "reasonCodes": [],
+      "availability": "available",
+      "retainedCount": 58,
+      "retainedRatio": 1,
+      "sourceVersionRef": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+          "versionId": "1"
+        }
+      },
+      "protectedRetained": true,
+      "excludedSegmentIds": [],
+      "baselineAvailability": "available",
+      "excludedSampleVersionRefs": [],
+      "retainedSampleVersionRefs": [],
+      "missingRequiredSegmentKinds": []
+    }
+  ],
+  "result": {
+    "kind": "content-artifact",
+    "reference": {
+      "entityId": "data-cleaning-result-a41855f53a755626c543a9f6fb286480fe98624f",
+      "versionId": "sha256:1cdde5b2b44d599b4eddc96a747435c08ec2bfbaf3be535c7cb87a34025846e7"
+    }
+  },
+  "scopes": [
+    {
+      "kind": "spatial-scope",
+      "reference": {
+        "entityId": "scope-e2605c86-807e-4b4a-b20d-3ee2dfb6ed96",
+        "versionId": "scope-revision-ac6d6b4d-f7ed-4fe9-aeeb-21f33950e6dc"
+      }
+    },
+    {
+      "kind": "spatial-scope",
+      "reference": {
+        "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+        "versionId": "scope-revision-625fa397-c7d3-4175-ac01-9b74b3e84491"
+      }
+    }
+  ],
+  "status": "completed",
+  "created": "2026-12-14T17:20:40.549+00:00",
+  "business": [
+    {
+      "kind": "spatial-scope",
+      "reference": {
+        "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+        "versionId": "3"
+      }
+    }
+  ],
+  "completed": "2026-12-14T17:20:54.188+00:00",
+  "deployment": {
+    "entityId": "deepseek-flash-acceptance",
+    "versionId": "20261214-v1"
+  },
+  "sourceSets": [
+    {
+      "kind": "source-segment-set",
+      "reference": {
+        "entityId": "segment-set-source-parse-d0825891fac0d3f3923a857336d81bac3d146ec82c78d513d4dc7875949ff283",
+        "versionId": "1"
+      }
+    }
+  ],
+  "retainedEvidence": [
+    {
+      "key": "GB-KB-PROCESS-01",
+      "line": 7,
+      "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_7_7"
+    },
+    {
+      "key": "GB-KB-PROCESS-02",
+      "line": 11,
+      "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_11_11"
+    },
+    {
+      "key": "GB-KB-PROCESS-03",
+      "line": 15,
+      "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_15_15"
+    },
+    {
+      "key": "GB-KB-PROCESS-04",
+      "line": 19,
+      "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_19_19"
+    },
+    {
+      "key": "GB-KB-PROCESS-05",
+      "line": 23,
+      "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_23_23"
+    },
+    {
+      "key": "GB-KB-PROCESS-EDGE-01",
+      "line": 27,
+      "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_27_27"
+    },
+    {
+      "key": "GB-KB-PROCESS-EDGE-02",
+      "line": 31,
+      "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_31_31"
+    },
+    {
+      "key": "GB-KB-PROCESS-EDGE-03",
+      "line": 35,
+      "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_35_35"
+    },
+    {
+      "key": "GB-KB-PROCESS-EDGE-04",
+      "line": 39,
+      "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_39_39"
+    },
+    {
+      "key": "GB-KB-PROCESS-EDGE-FORCE",
+      "line": 43,
+      "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_43_43"
+    },
+    {
+      "key": "GB-KB-MECHANISM-01",
+      "line": 47,
+      "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_47_47"
+    },
+    {
+      "key": "GB-KB-MECHANISM-02",
+      "line": 51,
+      "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_51_51"
+    },
+    {
+      "key": "GB-KB-MECHANISM-03",
+      "line": 55,
+      "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_55_55"
+    },
+    {
+      "key": "GB-KB-MECHANISM-04",
+      "line": 59,
+      "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_59_59"
+    },
+    {
+      "key": "GB-KB-MECHANISM-05",
+      "line": 63,
+      "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_63_63"
+    },
+    {
+      "key": "GB-KB-MECHANISM-06",
+      "line": 67,
+      "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_67_67"
+    }
+  ]
+}

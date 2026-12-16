@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "广白业务验收判定表",
+  "type": "object",
+  "properties": {
+    "batch": {
+      "type": "string",
+      "minLength": 1
+    },
+    "head": {
+      "type": "string",
+      "minLength": 1
+    },
+    "host": {
+      "type": "string",
+      "minLength": 1
+    },
+    "commands": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 1
+    },
+    "qualification": {
+      "const": "合成样本，待甲方复核"
+    },
+    "executors": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 1
+    },
+    "verifier": {
+      "type": "string",
+      "minLength": 1
+    },
+    "signedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "requirement": {
+            "type": "string",
+            "minLength": 1
+          },
+          "scenario": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ipId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "conclusion": {
+            "enum": [
+              "PASS",
+              "FAIL",
+              "BLOCKED",
+              "未执行"
+            ]
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1
+          },
+          "verifiedParts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "notReachedParts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "requirement",
+          "scenario",
+          "ipId",
+          "conclusion",
+          "evidence",
+          "verifiedParts",
+          "notReachedParts",
+          "note"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "overall": {
+      "type": "object",
+      "properties": {
+        "conclusion": {
+          "enum": [
+            "通过",
+            "不通过"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "conclusion",
+        "reason"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "batch",
+    "head",
+    "host",
+    "commands",
+    "qualification",
+    "executors",
+    "verifier",
+    "signedAt",
+    "items",
+    "overall"
+  ],
+  "additionalProperties": false
+}

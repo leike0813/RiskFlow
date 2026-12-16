@@ -1,0 +1,362 @@
+{
+  "sample": "合成样本，待甲方复核",
+  "scope": "000080 副本。助手代办。操作员办理评估、确认预警、提交采纳、登记模拟执行与反馈。项目管理员决定采纳。时间为 UTC。",
+  "trace": "trace-af234ccb-fdb3-41f3-b05e-d1fb171c7996.json",
+  "method": "按 12-扩径准备沉降单项越限.md 独立模拟。原计划末点后补录，实操提前至北京时间 13:40:30，以便 13:41 的窗口可看到迟报。未改 13:40 缺测快照。偏差来自同窗末点独立复测，无法由此推断漏测导致沉降。",
+  "assessments": [
+    {
+      "record_id": "risk-assessment-record-3744dfe71d757592e610cc1f5f3079f29c67fca8980b773733abc448f630d6df",
+      "version_id": "1",
+      "risk_record_id": "identification-risk-record:gb-simulation-project:identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-b34f87f7a437d345c8b8d4313fac0c8526afa63e:4282c44582d2b075bb28a6fd5aa818700cd7be8000ea9a3a075cb714c00e8bc1",
+      "input_snapshot_ref": {
+        "kind": "assessment-input-snapshot",
+        "reference": {
+          "entityId": "assessment-input-c511e69db4629366a59be2317f255366d0c39b96b3f3ba34be914769041b17b4",
+          "versionId": "1"
+        }
+      },
+      "likelihood_score_canonical": "1",
+      "consequence_score_canonical": "8",
+      "risk_level_id": "level-2",
+      "audit_entry_id": "audit-83dfa6b703904c9dcc0ba4a6f040e50a1fe904cb1f09f99c15fc0e12a7d57758:evaluate:assessment-record",
+      "occurred_at": "2026-12-16T05:27:07.209+00:00"
+    },
+    {
+      "record_id": "risk-assessment-record-8038b5d21ee19d4feeff74a0a72ae78ad91c6d7b294c30044b8329d6f1b90263",
+      "version_id": "1",
+      "risk_record_id": "identification-risk-record:gb-simulation-project:identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-b34f87f7a437d345c8b8d4313fac0c8526afa63e:4282c44582d2b075bb28a6fd5aa818700cd7be8000ea9a3a075cb714c00e8bc1",
+      "input_snapshot_ref": {
+        "kind": "assessment-input-snapshot",
+        "reference": {
+          "entityId": "assessment-input-7f6a56b83b7a484e61a8f05424d0960c5e91b59c39fab2ebb50f39aee5050526",
+          "versionId": "1"
+        }
+      },
+      "likelihood_score_canonical": "1",
+      "consequence_score_canonical": "8",
+      "risk_level_id": "level-2",
+      "audit_entry_id": "audit-cb94f57f9346970cd4b0a007efe716c95a5b8d041f39d4a4325ef2f08aa4db39:evaluate:assessment-record",
+      "occurred_at": "2026-12-16T05:41:04.109+00:00"
+    }
+  ],
+  "validations": [
+    {
+      "candidate_id": "recommendation-candidate-e3b326e957464beae1119dada7a79ef2",
+      "trigger_consistency_passed": true,
+      "standards_compliance_passed": true,
+      "site_feasibility_passed": true,
+      "occurred_at": "2026-12-16T05:27:38.218+00:00",
+      "audit_entry_id": "audit-83dfa6b703904c9dcc0ba4a6f040e50a1fe904cb1f09f99c15fc0e12a7d57758:A8:recommendation-record:recommendation-validation"
+    },
+    {
+      "candidate_id": "recommendation-candidate-ea68299830eb97856cdb9a62e97cad65",
+      "trigger_consistency_passed": true,
+      "standards_compliance_passed": true,
+      "site_feasibility_passed": true,
+      "occurred_at": "2026-12-16T05:43:57.2+00:00",
+      "audit_entry_id": "audit-cb94f57f9346970cd4b0a007efe716c95a5b8d041f39d4a4325ef2f08aa4db39:A8:recommendation-record:recommendation-validation"
+    }
+  ],
+  "adoption": [
+    {
+      "approval_submission_ref": {
+        "kind": "approval-submission",
+        "reference": {
+          "entityId": "approval-submission-55493f3d-5977-44e6-a162-867b1df5983c",
+          "versionId": "1"
+        },
+        "targetRef": {
+          "kind": "recommendation-candidate",
+          "reference": {
+            "entityId": "recommendation-candidate-e3b326e957464beae1119dada7a79ef2",
+            "versionId": "1"
+          }
+        },
+        "approvalPoint": "response-adoption"
+      },
+      "approval_decision_ref": {
+        "kind": "approval-decision",
+        "reference": {
+          "entityId": "approval-decision-3c0dad86-4c1d-41a4-bcab-f54c34c133e4",
+          "versionId": "1"
+        }
+      },
+      "status": "approved",
+      "submitted_at": "2026-12-16T05:28:16.32+00:00",
+      "decided_at": "2026-12-16T05:28:16.99+00:00"
+    }
+  ],
+  "execution": [
+    {
+      "execution_id": "execution-record-084e59cf73b4c6979516c13fec53d31b",
+      "version_id": "1",
+      "recommendation_id": "response-recommendation-d523f90b8baaf950534d27975f352758",
+      "recommendation_version_id": "1",
+      "measure_release_refs": null,
+      "occurred_at": "2026-12-16T05:30:00.348+00:00",
+      "audit_entry_id": "audit-62b292fb-a214-4a13-b4aa-c0570e838bfa:response-execution"
+    }
+  ],
+  "snapshots": [
+    {
+      "snapshot_id": "monitoring-snapshot:9b921acd448b7c6cd8625dfdec444644633f44aa",
+      "version_id": "1",
+      "series_id": "series-GB-DEV-010-ground-settlement",
+      "cutoff": "2026-12-16T05:26:00+00:00",
+      "recorded_at": "2026-12-16T05:26:39.854+00:00",
+      "coverage_ratio": 1,
+      "availability": "partial",
+      "availability_reasons": [
+        "no-dominant-frequency"
+      ],
+      "audit_entry_id": "audit:4459b55d-fe10-4197-9437-0b380be27382"
+    },
+    {
+      "snapshot_id": "monitoring-snapshot:dfab42b97f6c3d4fa44bcd1c5720e1d5b62a1d72",
+      "version_id": "1",
+      "series_id": "series-GB-DEV-010-slurry-chamber-pressure",
+      "cutoff": "2026-12-16T05:26:00+00:00",
+      "recorded_at": "2026-12-16T05:26:39.96+00:00",
+      "coverage_ratio": 1,
+      "availability": "partial",
+      "availability_reasons": [
+        "no-dominant-frequency"
+      ],
+      "audit_entry_id": "audit:02897b87-4fbc-4c51-b364-6f401755b8f0"
+    },
+    {
+      "snapshot_id": "monitoring-snapshot:19709775e1cb6aad3aa68bac4909102944496c2b",
+      "version_id": "1",
+      "series_id": "series-GB-DEV-010-ground-settlement",
+      "cutoff": "2026-12-16T05:40:00+00:00",
+      "recorded_at": "2026-12-16T05:40:00.355+00:00",
+      "coverage_ratio": 0.3333333333333333,
+      "availability": "unavailable",
+      "availability_reasons": [
+        "missing-grid-points",
+        "coverage-below-threshold",
+        "insufficient-continuous-points",
+        "insufficient-baseline-points"
+      ],
+      "audit_entry_id": "audit:33c9db3a-840f-40b0-a62c-36de0e8522d3"
+    },
+    {
+      "snapshot_id": "monitoring-snapshot:3faa38409e1315edbc94eb2edfb42b061a30abb9",
+      "version_id": "1",
+      "series_id": "series-GB-DEV-010-ground-settlement",
+      "cutoff": "2026-12-16T05:41:00+00:00",
+      "recorded_at": "2026-12-16T05:41:00.442+00:00",
+      "coverage_ratio": 1,
+      "availability": "available",
+      "availability_reasons": [],
+      "audit_entry_id": "audit:2024f686-931f-425a-84b7-4001556f4318"
+    },
+    {
+      "snapshot_id": "monitoring-snapshot:82886c849897ae4104627a678e08d03f5efe6e08",
+      "version_id": "1",
+      "series_id": "series-GB-DEV-010-slurry-chamber-pressure",
+      "cutoff": "2026-12-16T05:41:00+00:00",
+      "recorded_at": "2026-12-16T05:41:00.551+00:00",
+      "coverage_ratio": 1,
+      "availability": "partial",
+      "availability_reasons": [
+        "no-dominant-frequency"
+      ],
+      "audit_entry_id": "audit:aa5c2fea-d343-4812-8ef8-72d5e2301404"
+    }
+  ],
+  "forecast": [
+    {
+      "forecast_id": "effect-forecast-f9111539e6bd1a1d80b942f1dcf7497b",
+      "version_id": "1",
+      "recommendation_id": "response-recommendation-d523f90b8baaf950534d27975f352758",
+      "baseline_assessment_record_id": "risk-assessment-record-3744dfe71d757592e610cc1f5f3079f29c67fca8980b773733abc448f630d6df",
+      "pre_action_snapshot_id": "monitoring-snapshot:9b921acd448b7c6cd8625dfdec444644633f44aa",
+      "forecast_policy_entity_id": "knowledge-release-f0a859b9-8158-44e9-bfc3-965d9ed57e0d",
+      "forecast_policy_version_id": "1",
+      "horizon_steps": 15,
+      "method": "monitoring-trend",
+      "availability": "available",
+      "predicted_value_canonical": "6.9",
+      "unit": "mm",
+      "computed_at": "2026-12-16T05:29:35.527+00:00",
+      "audit_entry_id": "audit-52037ab43f6416114bf03476000c6f291919bfbc5da7b7578c6baff4b3b9c709:A2:forecast:response-forecast"
+    }
+  ],
+  "feedback": [
+    {
+      "feedback_id": "feedback-437ef9655fde3ce8dfe2552c383cb10e",
+      "version_id": "1",
+      "execution_id": "execution-record-084e59cf73b4c6979516c13fec53d31b",
+      "effect_forecast_id": "effect-forecast-f9111539e6bd1a1d80b942f1dcf7497b",
+      "actual_assessment_record_id": "risk-assessment-record-8038b5d21ee19d4feeff74a0a72ae78ad91c6d7b294c30044b8329d6f1b90263",
+      "post_action_snapshot_id": "monitoring-snapshot:3faa38409e1315edbc94eb2edfb42b061a30abb9",
+      "occurred_at": "2026-12-16T05:44:22.897+00:00",
+      "audit_entry_id": "audit-d05c529a-c80c-4790-afb2-8f5d140ac915:response-feedback"
+    }
+  ],
+  "deviation": [
+    {
+      "deviation_id": "response-deviation-f7b69fbfa7f93ccdecf59141b7d01b50",
+      "version_id": "1",
+      "feedback_id": "feedback-437ef9655fde3ce8dfe2552c383cb10e",
+      "execution_id": "execution-record-084e59cf73b4c6979516c13fec53d31b",
+      "effect_forecast_id": "effect-forecast-f9111539e6bd1a1d80b942f1dcf7497b",
+      "deviation_policy_entity_id": "knowledge-release-8626c976-6061-4279-b136-cd0a7d067b13",
+      "deviation_policy_version_id": "1",
+      "basis": "absolute",
+      "predicted_value_canonical": "6.9",
+      "actual_value_canonical": "9.3",
+      "deviation_value_canonical": "2.4",
+      "unit": "mm",
+      "threshold_exceeded": true,
+      "actual_risk_state": {
+        "riskLevel": "level-2",
+        "likelihoodScore": 1,
+        "consequenceScore": 8
+      },
+      "actual_evidence": {
+        "kind": "manual",
+        "recordKey": "follow26c-ST",
+        "deliveryRef": {
+          "kind": "monitoring-delivery",
+          "reference": {
+            "entityId": "d9a93dc7-b117-44b1-9b29-de11982dca64",
+            "versionId": "1"
+          }
+        }
+      },
+      "computed_at": "2026-12-16T05:44:28.24+00:00",
+      "audit_entry_id": "audit-1bb02ead9361fe1509c1a4b2f693377449561d38126e83491de781f5b757cc97:A2:deviation:response-deviation"
+    }
+  ],
+  "calibration": [
+    {
+      "deviation_record_id": "deviation-record-4ed777ef34c942258254fc360c1194c4",
+      "version_id": "1",
+      "deviation_fact_id": "response-deviation-f7b69fbfa7f93ccdecf59141b7d01b50",
+      "suggestion_id": "calibration-suggestion-ac42cc116efe9a89dbdebdfef38bb8a9",
+      "suggestion_version_id": "1",
+      "review_status": "pending"
+    }
+  ],
+  "audits": [
+    {
+      "action": "warning-response.acknowledge",
+      "audit_entry_id": "audit-1d48d998-df9a-4383-af84-a0b43af58d5f:warning-acknowledgement",
+      "occurred_at": "2026-12-16T05:28:15.492+00:00"
+    },
+    {
+      "action": "approval.submit",
+      "audit_entry_id": "audit-eb719afc-adf2-4492-9280-3e39628bf830",
+      "occurred_at": "2026-12-16T05:28:16.32+00:00"
+    },
+    {
+      "action": "approval.decide",
+      "audit_entry_id": "audit-9e688933-540f-4db9-bd4c-a5f3154f1a9f",
+      "occurred_at": "2026-12-16T05:28:16.546+00:00"
+    },
+    {
+      "action": "warning-response.adopt-recommendation",
+      "audit_entry_id": "audit-cc860f67-1fd2-48b3-b90d-2459f1c3e2d1:response-adoption-decision",
+      "occurred_at": "2026-12-16T05:28:16.546+00:00"
+    },
+    {
+      "action": "warning-response.create-calibration-suggestion",
+      "audit_entry_id": "audit-1bb02ead9361fe1509c1a4b2f693377449561d38126e83491de781f5b757cc97:A4:calibration-suggestion:calibration-suggestion",
+      "occurred_at": "2026-12-16T05:45:27.75+00:00"
+    }
+  ],
+  "observations": [
+    {
+      "deliveryRef": {
+        "kind": "monitoring-delivery",
+        "reference": {
+          "entityId": "c7741f5c-beba-4178-95cf-1ed4ab1e815a",
+          "versionId": "1"
+        }
+      },
+      "recordedAt": "2026-12-16T05:39:00.116Z",
+      "observations": [
+        {
+          "recordKey": "follow26a-ST",
+          "observedAt": "2026-12-16T05:39:00.000Z",
+          "value": 8.2,
+          "unit": "mm",
+          "availableAt": "2026-12-16T05:39:00.000Z"
+        },
+        {
+          "recordKey": "follow26a-CP",
+          "observedAt": "2026-12-16T05:39:00.000Z",
+          "value": 171,
+          "unit": "kPa",
+          "availableAt": "2026-12-16T05:39:00.000Z"
+        }
+      ]
+    },
+    {
+      "deliveryRef": {
+        "kind": "monitoring-delivery",
+        "reference": {
+          "entityId": "b3c9036b-5c47-4eb7-8c4b-f6b5f6a86b67",
+          "versionId": "1"
+        }
+      },
+      "recordedAt": "2026-12-16T05:40:00.056Z",
+      "observations": [
+        {
+          "recordKey": "follow26b-CP",
+          "observedAt": "2026-12-16T05:40:00.000Z",
+          "value": 170,
+          "unit": "kPa",
+          "availableAt": "2026-12-16T05:40:00.000Z"
+        }
+      ]
+    },
+    {
+      "deliveryRef": {
+        "kind": "monitoring-delivery",
+        "reference": {
+          "entityId": "9fd6fca2-43ae-4adb-93f6-25fd914b431c",
+          "versionId": "1"
+        }
+      },
+      "recordedAt": "2026-12-16T05:40:30.060Z",
+      "observations": [
+        {
+          "recordKey": "follow26late-ST",
+          "observedAt": "2026-12-16T05:40:00.000Z",
+          "value": 8.8,
+          "unit": "mm",
+          "availableAt": "2026-12-16T05:40:30.000Z"
+        }
+      ]
+    },
+    {
+      "deliveryRef": {
+        "kind": "monitoring-delivery",
+        "reference": {
+          "entityId": "d9a93dc7-b117-44b1-9b29-de11982dca64",
+          "versionId": "1"
+        }
+      },
+      "recordedAt": "2026-12-16T05:41:00.061Z",
+      "observations": [
+        {
+          "recordKey": "follow26c-ST",
+          "observedAt": "2026-12-16T05:41:00.000Z",
+          "value": 9.3,
+          "unit": "mm",
+          "availableAt": "2026-12-16T05:41:00.000Z"
+        },
+        {
+          "recordKey": "follow26c-CP",
+          "observedAt": "2026-12-16T05:41:00.000Z",
+          "value": 169,
+          "unit": "kPa",
+          "availableAt": "2026-12-16T05:41:00.000Z"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,168 @@
+{
+  "sample": "合成样本，待甲方复核",
+  "basis": "references/acceptance/芳白城际广白区间-v3/02-工程资料与监测/评估单元/工序与泛化工序绑定.json",
+  "expected": [
+    {
+      "process": "盾构掘进",
+      "node": "node-05-缩径转换",
+      "source": "GB-EPB-01"
+    },
+    {
+      "process": "同步注浆",
+      "node": "node-02-变径空间扩挖",
+      "source": "GB-EPB-02"
+    },
+    {
+      "process": "同步注浆",
+      "node": "node-04-盾体扩径",
+      "source": "GB-EPB-02"
+    }
+  ],
+  "bindings": [
+    {
+      "id": "a3e64039-6478-4b3e-a74a-7c0ccc235e81",
+      "version": "ec1fb7b6-453e-4891-ba0e-5c01a4d12e82",
+      "no": 1,
+      "status": "active",
+      "process": "盾构掘进",
+      "node": "node-05-缩径转换",
+      "ref": {
+        "kind": "engineering-process",
+        "reference": {
+          "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+          "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+        }
+      },
+      "model": {
+        "kind": "process-model-release",
+        "reference": {
+          "entityId": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+          "versionId": "1"
+        }
+      },
+      "reason": "GB-EPB-01 缩径转换，合成样本，待甲方复核",
+      "at": "2026-12-15T13:30:28.2086+00:00",
+      "audit": "audit-web-bind-process-gb-simulation-project-8cda8189-810d-4c81-ac3a-a08c5b76ee5f",
+      "audited": true,
+      "action": "engineering-data.bind-process",
+      "releaseMatch": true
+    },
+    {
+      "id": "8b898bf6-4ab4-47f8-a663-3bf09e38a569",
+      "version": "11a3d6a5-e7c0-461a-bf21-a87171a286e2",
+      "no": 1,
+      "status": "active",
+      "process": "同步注浆",
+      "node": "node-02-变径空间扩挖",
+      "ref": {
+        "kind": "engineering-process",
+        "reference": {
+          "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+          "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+        }
+      },
+      "model": {
+        "kind": "process-model-release",
+        "reference": {
+          "entityId": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+          "versionId": "1"
+        }
+      },
+      "reason": "GB-EPB-02 扩挖，合成样本，待甲复核",
+      "at": "2026-12-15T13:31:33.466054+00:00",
+      "audit": "audit-web-bind-process-gb-simulation-project-beed5804-a3c6-45b7-a811-1ab165c91c88",
+      "audited": true,
+      "action": "engineering-data.bind-process",
+      "releaseMatch": true
+    },
+    {
+      "id": "bf923207-cc15-405e-9912-afee7599101d",
+      "version": "de193bd2-7ae9-497b-87f8-0e12fc090196",
+      "no": 1,
+      "status": "active",
+      "process": "同步注浆",
+      "node": "node-04-盾体扩径",
+      "ref": {
+        "kind": "engineering-process",
+        "reference": {
+          "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+          "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+        }
+      },
+      "model": {
+        "kind": "process-model-release",
+        "reference": {
+          "entityId": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+          "versionId": "1"
+        }
+      },
+      "reason": "GB-EPB-02 盾体扩径，合成样本，待甲方复核",
+      "at": "2026-12-15T13:32:08.341025+00:00",
+      "audit": "audit-web-bind-process-gb-simulation-project-43db080e-984b-4ba5-a0d0-7dee4f9c5bee",
+      "audited": true,
+      "action": "engineering-data.bind-process",
+      "releaseMatch": true
+    }
+  ],
+  "note": "第一笔本人提交，其余两笔助手代办。扩挖的维护理由原样保留，标注漏了“方”字。",
+  "preflightContext": {
+    "scope": {
+      "kind": "spatial-scope",
+      "reference": {
+        "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+        "versionId": "3"
+      }
+    },
+    "project": {
+      "kind": "project-revision",
+      "reference": {
+        "entityId": "gb-simulation-project",
+        "versionId": "1"
+      }
+    },
+    "plan": [
+      {
+        "processRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+            "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+          }
+        },
+        "missingMaterials": []
+      },
+      {
+        "processRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+            "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+          }
+        },
+        "missingMaterials": [
+          "下穿铁路段同步注浆专项方案"
+        ]
+      }
+    ],
+    "snapshot": {
+      "kind": "identification-preparation-snapshot",
+      "reference": {
+        "entityId": "identification-preparation-a41855f53a755626c543a9f6fb286480fe98624f",
+        "versionId": "1"
+      }
+    },
+    "sources": [
+      {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+          "versionId": "1"
+        }
+      }
+    ],
+    "cleaned": 58,
+    "matchingBindings": 0,
+    "unitPreparations": 0,
+    "checkedAt": "2026-12-15T13:33:57.09248+00:00"
+  }
+}

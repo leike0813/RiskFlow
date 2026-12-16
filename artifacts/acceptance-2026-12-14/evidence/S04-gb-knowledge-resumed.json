@@ -1,0 +1,103 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "operator": "助手使用 gb-operator 续办",
+  "previous": "S04-gb-operator-frozen-unit.json",
+  "unitSnapshots": 6,
+  "runs": 6,
+  "current": "37d24164ff40adc8fb12282017e38b5f4e7fb0a9b962e0b394071259d0d813f7",
+  "unit": {
+    "businessSpatialScopeRef": {
+      "kind": "spatial-scope",
+      "reference": {
+        "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+        "versionId": "4"
+      }
+    },
+    "engineeringProcessRef": {
+      "kind": "engineering-process",
+      "reference": {
+        "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+        "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+      }
+    }
+  },
+  "preparation": {
+    "kind": "identification-preparation-snapshot",
+    "reference": {
+      "entityId": "unit-preparation-5f3137fc692a40160009309400c050112652ef3f",
+      "versionId": "1"
+    }
+  },
+  "model": {
+    "entityId": "deepseek-flash-acceptance",
+    "versionId": "20261214-v1"
+  },
+  "audit": [
+    {
+      "action": "identification-graph.i1",
+      "command_id": "05b90f111cabfeb7bfecf03151f15fcf82fefaa90ced8e6b96a9c80ab0147921:I1",
+      "recorded_at": "2026-12-15T16:42:51.353+00:00",
+      "audit_entry_id": "05b90f111cabfeb7bfecf03151f15fcf82fefaa90ced8e6b96a9c80ab0147921:I1:audit"
+    },
+    {
+      "action": "identification-graph.i2",
+      "command_id": "05b90f111cabfeb7bfecf03151f15fcf82fefaa90ced8e6b96a9c80ab0147921:I2",
+      "recorded_at": "2026-12-15T16:42:52.63+00:00",
+      "audit_entry_id": "05b90f111cabfeb7bfecf03151f15fcf82fefaa90ced8e6b96a9c80ab0147921:I2:audit"
+    },
+    {
+      "action": "identification-graph.wait",
+      "command_id": "05b90f111cabfeb7bfecf03151f15fcf82fefaa90ced8e6b96a9c80ab0147921:I3:rules:2ac341cd0523585280153e493b3083bdb72d7c4578c530ac89054ae5eeb2a96e:waiting",
+      "recorded_at": "2026-12-15T16:42:53.749+00:00",
+      "audit_entry_id": "05b90f111cabfeb7bfecf03151f15fcf82fefaa90ced8e6b96a9c80ab0147921:I3:rules:2ac341cd0523585280153e493b3083bdb72d7c4578c530ac89054ae5eeb2a96e:waiting:audit"
+    },
+    {
+      "action": "risk-flow-graph.identification",
+      "command_id": "risk-flow-run:gb-simulation-project:identify-and-assess:66dcf171a40cee7fa737555d4df6e85a:identification:aaf257e8395235d556d31bcb7075bad5",
+      "recorded_at": "2026-12-15T16:42:54.122+00:00",
+      "audit_entry_id": "risk-flow-run:gb-simulation-project:identify-and-assess:66dcf171a40cee7fa737555d4df6e85a:identification:aaf257e8395235d556d31bcb7075bad5:audit"
+    }
+  ],
+  "status": {
+    "schemaVersion": "1",
+    "runId": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:66dcf171a40cee7fa737555d4df6e85a",
+    "runVersionId": "57ce73a0a06e00e499232b75ca37979ce286acb0d32a81d44b0a371ebcf4ed47",
+    "stage": "I3",
+    "status": "waiting",
+    "completedWorkItemRefs": [],
+    "pendingWorkItemRefs": [
+      {
+        "kind": "identification-work-item",
+        "reference": {
+          "entityId": "identification-work-item:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-5f3137fc692a40160009309400c050112652ef3f:node-05-缩径转换",
+          "versionId": "eed9423f4aa9d61dcc4833c48fc603ce4828dbb6856c87167157c482fe0f6c40"
+        }
+      }
+    ],
+    "validatedCandidateSetRefs": [],
+    "failedWorkItemRefs": [],
+    "zeroResults": [],
+    "acceptedRiskRecordRefs": [],
+    "rejectedGroupRefs": [],
+    "pendingGroupRefs": [],
+    "lastWaitingRef": {
+      "kind": "project-rule-check",
+      "inputSnapshotRef": {
+        "kind": "identification-input-snapshot",
+        "reference": {
+          "entityId": "identification-input-snapshot:gb-simulation-project:unit-preparation-5f3137fc692a40160009309400c050112652ef3f",
+          "versionId": "9c21810bbd9b63bd183b71699fe87076ac600633e6c1cff87790089b13e7c10d"
+        }
+      },
+      "workItemRefs": [
+        {
+          "kind": "identification-work-item",
+          "reference": {
+            "entityId": "identification-work-item:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-5f3137fc692a40160009309400c050112652ef3f:node-05-缩径转换",
+            "versionId": "eed9423f4aa9d61dcc4833c48fc603ce4828dbb6856c87167157c482fe0f6c40"
+          }
+        }
+      ]
+    }
+  }
+}

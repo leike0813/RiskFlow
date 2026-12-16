@@ -1,0 +1,405 @@
+{
+  "sample": "合成样本，待甲方复核",
+  "project": {
+    "revision": "gb-simulation-project:1",
+    "applicability": {
+      "engineeringStage": "扩准备",
+      "stratumCondition": "粉质黏土",
+      "constructionMethod": "原位变径盾构"
+    },
+    "audit": "audit-web-workspace-revision-gb-simulation-project-e91e5c95-f203-44d7-8924-5f2603b69ab4"
+  },
+  "snapshot": {
+    "ref": {
+      "kind": "applicability-metadata-snapshot",
+      "reference": {
+        "entityId": "applicability-gb-simulation-project-spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1-web-rule-compilation-gb-simulation-project-b568106d-1b50-466b-8b8a-f2f6098ba704:selection-applicability:0",
+        "versionId": "1"
+      }
+    },
+    "metadata": {
+      "engineeringStage": "扩准备",
+      "stratumCondition": "粉质黏土",
+      "constructionMethod": "原位变径盾构"
+    },
+    "sources": {
+      "engineeringStage": {
+        "source": "project-revision",
+        "revisionRef": {
+          "kind": "project-revision",
+          "reference": {
+            "entityId": "gb-simulation-project",
+            "versionId": "1"
+          }
+        }
+      },
+      "stratumCondition": {
+        "source": "project-revision",
+        "revisionRef": {
+          "kind": "project-revision",
+          "reference": {
+            "entityId": "gb-simulation-project",
+            "versionId": "1"
+          }
+        }
+      },
+      "constructionMethod": {
+        "source": "project-revision",
+        "revisionRef": {
+          "kind": "project-revision",
+          "reference": {
+            "entityId": "gb-simulation-project",
+            "versionId": "1"
+          }
+        }
+      }
+    },
+    "scope": {
+      "kind": "spatial-scope",
+      "reference": {
+        "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+        "versionId": "3"
+      }
+    },
+    "audit": "audit-web-rule-compilation-gb-simulation-project-b568106d-1b50-466b-8b8a-f2f6098ba704:selection-applicability:0"
+  },
+  "revision": {
+    "id": "project-rule-draft:agent-task:gb-simulation-project:web-rule-compilation-gb-simulation-project-36bae885-8079-4fa1-b04e-9d10c282b1c1:task",
+    "status": "ready",
+    "recordedAt": "2026-12-15T12:49:25.862+00:00",
+    "ref": {
+      "kind": "content-artifact",
+      "reference": {
+        "entityId": "web-rule-compilation-gb-simulation-project-36bae885-8079-4fa1-b04e-9d10c282b1c1:task:1:knowledge-modeling.project-rule-draft",
+        "versionId": "sha256:f1a7c6148243e24ced74ad9e59dc2c26ce092e838897f8ebf3de37532991accd"
+      }
+    }
+  },
+  "revisionAudit": "7e6f0595-ee49-446f-bbc7-98255fe331ad",
+  "events": [
+    {
+      "type": "model-invocation",
+      "status": "completed",
+      "turn": 1,
+      "error": null
+    },
+    {
+      "type": "domain-tool",
+      "status": "completed",
+      "turn": 1,
+      "error": null
+    },
+    {
+      "type": "model-invocation",
+      "status": "completed",
+      "turn": 1,
+      "error": null
+    },
+    {
+      "type": "domain-tool",
+      "status": "completed",
+      "turn": 1,
+      "error": null
+    },
+    {
+      "type": "model-invocation",
+      "status": "completed",
+      "turn": 1,
+      "error": null
+    },
+    {
+      "type": "domain-tool",
+      "status": "completed",
+      "turn": 1,
+      "error": null
+    },
+    {
+      "type": "model-invocation",
+      "status": "failed",
+      "turn": 1,
+      "error": "AGENT_VALIDATION_REJECTED"
+    },
+    {
+      "type": "model-invocation",
+      "status": "completed",
+      "turn": 2,
+      "error": null
+    },
+    {
+      "type": "domain-tool",
+      "status": "completed",
+      "turn": 2,
+      "error": null
+    },
+    {
+      "type": "model-invocation",
+      "status": "completed",
+      "turn": 2,
+      "error": null
+    },
+    {
+      "type": "domain-tool",
+      "status": "completed",
+      "turn": 2,
+      "error": null
+    },
+    {
+      "type": "model-invocation",
+      "status": "completed",
+      "turn": 2,
+      "error": null
+    }
+  ],
+  "published": 0,
+  "knowledge": [
+    {
+      "source_kind": "risk-mechanism",
+      "stages": [
+        "刀盘扩径",
+        "变径空间扩挖",
+        "扩径准备",
+        "盾体扩径",
+        "缩径转换"
+      ],
+      "entries": 6
+    },
+    {
+      "source_kind": "standard-library",
+      "stages": [
+        "刀盘扩径",
+        "变径空间扩挖",
+        "扩径准备",
+        "盾体扩径",
+        "缩径转换"
+      ],
+      "entries": 3
+    },
+    {
+      "source_kind": "case-library",
+      "stages": [
+        "刀盘扩径",
+        "变径空间扩挖",
+        "扩径准备",
+        "盾体扩径",
+        "缩径转换"
+      ],
+      "entries": 6
+    }
+  ],
+  "scoring": {
+    "artifact": {
+      "kind": "content-artifact",
+      "reference": {
+        "entityId": "draft-web-knowledge-modeling.submit-revision-gb-simulation-project-787064d0-7096-4a97-ae2f-f8cde947a0de",
+        "versionId": "sha256:6b06ad353b5a0ca2a6c8fe10fd86e94dacb963088efbe82a0b581f08e6eba6df"
+      }
+    },
+    "rules": [
+      {
+        "rule": "rule-face-pressure-score",
+        "stages": [
+          "刀盘扩径",
+          "变径空间扩挖",
+          "扩径准备",
+          "盾体扩径",
+          "缩径转换"
+        ]
+      },
+      {
+        "rule": "rule-settlement-score",
+        "stages": [
+          "刀盘扩径",
+          "变径空间扩挖",
+          "扩径准备",
+          "盾体扩径",
+          "缩径转换"
+        ]
+      },
+      {
+        "rule": "rule-stratum-grade-score",
+        "stages": [
+          "刀盘扩径",
+          "变径空间扩挖",
+          "扩径准备",
+          "盾体扩径",
+          "缩径转换"
+        ]
+      }
+    ]
+  },
+  "review": [
+    {
+      "id": "GB-CHECK-01",
+      "name": "扩径准备",
+      "target": "node-01-扩径准备",
+      "targetCorrect": true,
+      "purpose": "manual-check",
+      "location": {
+        "kind": "table",
+        "sheet": "markdown",
+        "table": "markdown_table_1",
+        "rowRange": {
+          "start": 2,
+          "end": 2
+        },
+        "columnRange": {
+          "start": 1,
+          "end": 5
+        }
+      },
+      "sourceCorrect": true,
+      "requirement": "在冻结范围 spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1（原位变径盾构、粉质黏土、扩准备）的 node-01-扩径准备 作业时点，核对模拟作业面的地层类别、压力基准、量测起算时点和设备检查状态；逐项回引地质分层条目、压力记录、测点台账、准备日志，确认记录时间与起算时点一致。缺起算记录时，补原测回或请求人工核查并保留原记录时间；在缺项未补齐、依据不可回引或记录时点不能对应前，不得放行该工序，补齐并核对一致后按人工签认放行。",
+      "originalCheck": "核对模拟作业面的地层类别、压力基准、量测起算时点和设备检查状态。",
+      "originalMissingAction": "缺起算记录时补原测回或请求人工核查，保留原记录时间。",
+      "originalEvidence": "地质分层条目、压力记录、测点台账、准备日志",
+      "requiredEvidence": [
+        "地质分层条目",
+        "压力记录",
+        "测点台账",
+        "准备日志"
+      ],
+      "stage": [
+        "扩准备"
+      ]
+    },
+    {
+      "id": "GB-CHECK-02",
+      "name": "变径空间扩挖",
+      "target": "node-02-变径空间扩挖",
+      "targetCorrect": true,
+      "purpose": "manual-check",
+      "location": {
+        "kind": "table",
+        "sheet": "markdown",
+        "table": "markdown_table_1",
+        "rowRange": {
+          "start": 3,
+          "end": 3
+        },
+        "columnRange": {
+          "start": 1,
+          "end": 5
+        }
+      },
+      "sourceCorrect": true,
+      "requirement": "在冻结范围 spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1（原位变径盾构、粉质黏土、扩准备）的 node-02-变径空间扩挖 作业时点，对同一循环配对开挖量、出土观察和压力读数，检查支护状态及地表沉降变化；回引扩挖日志、对应时点舱压与沉降样本。对不上循环时登记范围差异并暂停依赖该对照的判断；在循环不能对应、缺少对应时点样本或支护与沉降异常未复核前暂停放行，配对核对并记录后方可继续。",
+      "originalCheck": "同一循环配对开挖量、出土观察和压力读数，检查支护状态及地表沉降变化。",
+      "originalMissingAction": "对不上循环时登记范围差异，暂停依赖该对照的判断。",
+      "originalEvidence": "扩挖日志、对应时点舱压与沉降样本",
+      "requiredEvidence": [
+        "扩挖日志",
+        "对应时点舱压与沉降样本"
+      ],
+      "stage": [
+        "扩准备"
+      ]
+    },
+    {
+      "id": "GB-CHECK-03",
+      "name": "刀盘扩径",
+      "target": "node-03-刀盘扩径",
+      "targetCorrect": true,
+      "purpose": "manual-check",
+      "location": {
+        "kind": "table",
+        "sheet": "markdown",
+        "table": "markdown_table_1",
+        "rowRange": {
+          "start": 4,
+          "end": 4
+        },
+        "columnRange": {
+          "start": 1,
+          "end": 5
+        }
+      },
+      "sourceCorrect": true,
+      "requirement": "在冻结范围 spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1（原位变径盾构、粉质黏土、扩准备）的 node-03-刀盘扩径 作业时点，核对行程同步记录、排出物和相邻监测变化，记录测量复核能否解释异常；回引刀盘日志、复测或交接记录、同工况观测。无行程或复测资料时标明缺项并保留已观察到的其他证据；在行程或复测资料缺失、异常未解释前暂停依赖该判断的作业，补齐并说明后方可放行。",
+      "originalCheck": "核对行程同步记录、排出物和相邻监测变化，记录测量复核能否解释异常。",
+      "originalMissingAction": "无行程或复测资料时标明缺项，保留已观察到的其他证据。",
+      "originalEvidence": "刀盘日志、复测或交接记录、同工况观测",
+      "requiredEvidence": [
+        "刀盘日志",
+        "复测或交接记录",
+        "同工况观测"
+      ],
+      "stage": [
+        "扩准备"
+      ]
+    },
+    {
+      "id": "GB-CHECK-04",
+      "name": "盾体扩径",
+      "target": "node-04-盾体扩径",
+      "targetCorrect": true,
+      "purpose": "manual-check",
+      "location": {
+        "kind": "table",
+        "sheet": "markdown",
+        "table": "markdown_table_1",
+        "rowRange": {
+          "start": 5,
+          "end": 5
+        },
+        "columnRange": {
+          "start": 1,
+          "end": 5
+        }
+      },
+      "sourceCorrect": true,
+      "requirement": "在冻结范围 spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1（原位变径盾构、粉质黏土、扩准备）的 node-04-盾体扩径 作业时点，把拼装、支护及密封观察与工序、测点和当班读数对应，核查驱动动作是否完成；回引盾体日志、支护/设备检查、同断面监测。缺少独立量测的情况单独送审，不使用类比案例替代该项观测；在独立量测缺失或驱动动作未确认前暂停放行，补测送审并确认后方可继续。",
+      "originalCheck": "把拼装、支护及密封观察与工序、测点和当班读数对应，核查驱动动作是否完成。",
+      "originalMissingAction": "缺少独立量测的情况单独送审，不使用类比案例替代该项观测。",
+      "originalEvidence": "盾体日志、支护/设备检查、同断面监测",
+      "requiredEvidence": [
+        "盾体日志",
+        "支护/设备检查",
+        "同断面监测"
+      ],
+      "stage": [
+        "扩准备"
+      ]
+    },
+    {
+      "id": "GB-CHECK-05",
+      "name": "缩径转换",
+      "target": "node-05-缩径转换",
+      "targetCorrect": true,
+      "purpose": "manual-check",
+      "location": {
+        "kind": "table",
+        "sheet": "markdown",
+        "table": "markdown_table_1",
+        "rowRange": {
+          "start": 6,
+          "end": 6
+        },
+        "columnRange": {
+          "start": 1,
+          "end": 5
+        }
+      },
+      "sourceCorrect": true,
+      "requirement": "在冻结范围 spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1（原位变径盾构、粉质黏土、扩准备）的 node-05-缩径转换 作业时点，核对转换后的连接状态、压力恢复、累计沉降及复测增量，追踪前阶段待办事项；回引缩径日志、前后测回、处置决定与复查记录。保留超限历史，后续恢复、原因与人工决定各自登记；在待办事项未闭环、连接/压力/沉降复测未完成或超限未登记前暂停放行，补齐并人工确认后方可继续。",
+      "originalCheck": "核对转换后的连接状态、压力恢复、累计沉降及复测增量，追踪前阶段待办事项。",
+      "originalMissingAction": "保留超限历史；后续恢复、原因与人工决定各自登记。",
+      "originalEvidence": "缩径日志、前后测回、处置决定与复查记录",
+      "requiredEvidence": [
+        "缩径日志",
+        "前后测回",
+        "处置决定与复查记录"
+      ],
+      "stage": [
+        "扩准备"
+      ]
+    }
+  ],
+  "finding": "未发布。工程首版和编制快照的工程阶段均为“扩准备”，不在三条评分规则所列的适用阶段内。五条正文都添加了来源没有规定的作业放行条件。仅核对工件和现有代码，未运行识别或评估。",
+  "bindingCheck": {
+    "scopeVersion": 3,
+    "segmentFile": "S03-gb-segment-bindings.json",
+    "monitoringFile": "S03-gb-bindings.json",
+    "verified": 38,
+    "checked": "最新生效绑定的版本、来源段或监测序列、工序、审计引用均与两份清单相符。"
+  }
+}

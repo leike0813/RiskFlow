@@ -1,0 +1,102 @@
+{
+  "qualification": "合成样本，待甲方复核",
+  "method": "助手代办。独立操作员回环 HTTP 会话，网页默认空范围，原单元与候选保持一致。",
+  "unit": {
+    "businessSpatialScopeRef": {
+      "kind": "spatial-scope",
+      "reference": {
+        "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+        "versionId": "2"
+      }
+    },
+    "engineeringProcessRef": {
+      "kind": "engineering-process",
+      "reference": {
+        "entityId": "fab901bf-7a10-44e9-8c79-523322f7a02e",
+        "versionId": "d1afdc80-1922-400e-ba04-6f42e68cf016"
+      }
+    }
+  },
+  "after": {
+    "commandId": "gb-check-30e21ad8-5418-432f-a560-a435da76ccbf",
+    "status": 422,
+    "body": {
+      "schemaVersion": "1",
+      "requestId": "eae0cf75-1875-43e3-8352-8bb3c2876eb1",
+      "code": "BUSINESS_BLOCKED",
+      "retryable": false,
+      "occurredAt": "2026-12-15T20:15:04.453Z",
+      "references": [
+        {
+          "kind": "recommendation-candidate",
+          "reference": {
+            "entityId": "recommendation-candidate-7fc83fe5fd1d4f546df9d5c83e814051",
+            "versionId": "1"
+          }
+        }
+      ]
+    }
+  },
+  "authorizations": [
+    {
+      "branch": "warning-response.submit-recommendation",
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "decided_at": "2026-12-15T20:15:04.408+00:00"
+    },
+    {
+      "branch": "warning-response.submit-recommendation",
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "decided_at": "2026-12-15T20:10:46.952+00:00"
+    },
+    {
+      "branch": "warning-response.submit-recommendation",
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "scope-e2605c86-807e-4b4a-b20d-3ee2dfb6ed96",
+            "versionId": "scope-revision-ac6d6b4d-f7ed-4fe9-aeeb-21f33950e6dc"
+          }
+        }
+      ],
+      "decided_at": "2026-12-15T20:10:09.247+00:00"
+    }
+  ],
+  "counts": [
+    {
+      "command_id": "gb-line-s03-create-v6",
+      "command_kind": "warning-response.create-candidate",
+      "idempotency_key": "gb-line-s03-create-v6",
+      "result_ref": {
+        "kind": "recommendation-candidate",
+        "reference": {
+          "entityId": "recommendation-candidate-7fc83fe5fd1d4f546df9d5c83e814051",
+          "versionId": "1"
+        }
+      },
+      "audit_entry_id": "audit-gb-line-s03-create-v6:recommendation-candidate",
+      "completed_at": "2026-12-15T20:08:14.202723+00:00",
+      "candidates": 1,
+      "validations": 3,
+      "formal": 0,
+      "submitted": 0,
+      "tasks": 2
+    }
+  ]
+}

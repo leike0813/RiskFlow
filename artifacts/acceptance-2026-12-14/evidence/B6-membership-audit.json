@@ -1,0 +1,37 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "operator": "助手只读核对本批 PostgreSQL 当前成员修订和审批事实",
+  "actors": [
+    {
+      "login_name": "gb-admin",
+      "system_administrator": false,
+      "account_id": "account-b904ab25-bfc7-4042-b5f9-759d7727b372",
+      "project_id": "gb-simulation-project",
+      "revision_no": 1,
+      "status": "active",
+      "role": "project-administrator"
+    },
+    {
+      "login_name": "gb-operator",
+      "system_administrator": false,
+      "account_id": "account-d4b83634-e635-4788-ad96-cc6175a669f0",
+      "project_id": "gb-simulation-project",
+      "revision_no": 1,
+      "status": "active",
+      "role": "operator"
+    }
+  ],
+  "counts": [
+    {
+      "observed_at": "2026-12-15T18:53:29.740028+00:00",
+      "submissions": 0,
+      "decisions": 0
+    }
+  ],
+  "related": [
+    "S00-members-active.png",
+    "S03-gb-operator-metadata-denied.json",
+    "S02-line-rule-published.json"
+  ],
+  "limitation": "已核实账号分属单个不同角色和操作员修改资料被拒。未改动现有成员，未提交双角色授权或对本人提交作决定。"
+}

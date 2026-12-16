@@ -1,0 +1,435 @@
+{
+  "qualification": "合成样本，待甲方复核",
+  "method": "助手代办。评估完成后由独立操作员会话按原父运行授权调用部署组合根。未重跑评估。V5 按 12:10 复核材料仅给本外部事件绑定演练类别，V6 仅追加三个独立演练现场工件。",
+  "input": {
+    "assessmentRecordRef": {
+      "kind": "risk-assessment-record",
+      "reference": {
+        "entityId": "risk-assessment-record-38d0d32679c825016249a11d43e8f5012a30ffea5060a985dbee01a914317d82",
+        "versionId": "1"
+      }
+    },
+    "warningResponseTaskRef": {
+      "kind": "warning-response-task",
+      "reference": {
+        "entityId": "28d104ab-055f-42af-8138-c5440d383074",
+        "versionId": "1"
+      }
+    }
+  },
+  "v4": {
+    "queryId": "gb-s03-check-eff4f250-d42e-41ee-9467-223ff88768d0",
+    "at": "2026-12-15T19:50:24.034Z",
+    "kind": "failed",
+    "code": "BUSINESS_BLOCKED",
+    "reason": "measure-category-unbound",
+    "ref": {
+      "kind": "external-risk-event",
+      "reference": {
+        "entityId": "external-risk-event:976eaaa619bffd0b85a5ba475d8da2a314954cf9",
+        "versionId": "1"
+      }
+    },
+    "retryable": false
+  },
+  "v5": {
+    "queryId": "gb-s03-check-640b909e-0533-453a-8e9e-8c1063b99175",
+    "at": "2026-12-15T19:52:34.056Z",
+    "kind": "succeeded",
+    "ref": {
+      "kind": "knowledge-query-result",
+      "reference": {
+        "entityId": "measure-candidates-fdadd42a865c99871e3780eb18f0cf01",
+        "versionId": "1"
+      }
+    }
+  },
+  "receipts": [
+    {
+      "command_kind": "knowledge.resolve-assessment-configuration-set.v1",
+      "command_id": "gb-s03-check-640b909e-0533-453a-8e9e-8c1063b99175:response-configuration",
+      "result_ref": {
+        "kind": "knowledge-query-result",
+        "reference": {
+          "entityId": "assessment-configuration-release-set-c478b7c4c85ab8fe65537fc1e3b3f4104d2e20641741621780b7acce9ccae4f8",
+          "versionId": "1"
+        }
+      },
+      "audit_entry_id": "assessment-configuration-set-6e17739165099eb7f304c448aa87c0934719589edfd2a22a3eec7e2fbeb49adc",
+      "completed_at": "2026-12-15T19:52:35.976688+00:00"
+    },
+    {
+      "command_kind": "artifact.put.v1",
+      "command_id": "gb-s03-check-640b909e-0533-453a-8e9e-8c1063b99175:artifact",
+      "result_ref": {
+        "kind": "content-artifact",
+        "reference": {
+          "entityId": "measure-candidate-set-fdadd42a865c99871e3780eb18f0cf01",
+          "versionId": "sha256:125af6ae0d0e74f0a092cb980a513528dece6d55ddd9622e898252be61101e84"
+        }
+      },
+      "audit_entry_id": "artifact-audit-gb-s03-check-640b909e-0533-453a-8e9e-8c1063b99175:artifact",
+      "completed_at": "2026-12-15T19:52:36.651022+00:00"
+    },
+    {
+      "command_kind": "knowledge-modeling.measure-candidates",
+      "command_id": "gb-s03-check-640b909e-0533-453a-8e9e-8c1063b99175",
+      "result_ref": {
+        "kind": "knowledge-query-result",
+        "reference": {
+          "entityId": "measure-candidates-fdadd42a865c99871e3780eb18f0cf01",
+          "versionId": "1"
+        }
+      },
+      "audit_entry_id": "audit-gb-s03-check-640b909e-0533-453a-8e9e-8c1063b99175:measure-candidates",
+      "completed_at": "2026-12-15T19:52:36.699913+00:00"
+    }
+  ],
+  "record": {
+    "query_result_id": "measure-candidates-fdadd42a865c99871e3780eb18f0cf01",
+    "version_id": "1",
+    "project_id": "gb-simulation-project",
+    "warning_response_task_id": "28d104ab-055f-42af-8138-c5440d383074",
+    "warning_response_task_version_id": "1",
+    "risk_input_kind": "external-risk-event",
+    "risk_input_entity_id": "external-risk-event:976eaaa619bffd0b85a5ba475d8da2a314954cf9",
+    "risk_input_version_id": "1",
+    "spatial_scope_entity_id": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+    "spatial_scope_version_id": "2",
+    "risk_event_category": "渗流突涌",
+    "generation_policy_entity_id": "physical-response-generation-policy",
+    "generation_policy_version_id": "20261216-gb-s03-v5",
+    "measure_library_release_id": "knowledge-release-cdc3ac39-0af3-4d60-802a-67b6d76029d8",
+    "measure_library_release_version_id": "1",
+    "candidate_count": 1,
+    "command_id": "gb-s03-check-640b909e-0533-453a-8e9e-8c1063b99175",
+    "audit_entry_id": "audit-gb-s03-check-640b909e-0533-453a-8e9e-8c1063b99175:measure-candidates",
+    "persisted_at": "2026-12-15T19:52:36.687469+00:00"
+  },
+  "measures": [
+    {
+      "measure": {
+        "steps": [
+          {
+            "instruction": "复核观测孔水位变化和集水样中细颗粒",
+            "stepOrdinal": 1
+          },
+          {
+            "instruction": "保存复测水位与排水巡查记录",
+            "stepOrdinal": 2
+          }
+        ],
+        "measureId": "measure-03",
+        "triggerTypes": [
+          "多指标联合规则命中",
+          "监测指标越限"
+        ],
+        "contraindications": [
+          "unverified-trigger-indicator"
+        ],
+        "riskEventCategory": "渗流突涌",
+        "targetIndicatorIds": [
+          "indicator-consequence-settlement",
+          "indicator-possibility-excavation",
+          "indicator-possibility-stratum"
+        ],
+        "evidenceRequirements": [
+          "monitoring-record",
+          "shift-log"
+        ],
+        "resourceRequirements": [
+          "inspection-crew",
+          "synthetic-material-kit"
+        ],
+        "applicabilityConditions": [
+          {
+            "values": [
+              "刀盘扩径",
+              "扩径准备",
+              "盾体扩径"
+            ],
+            "dimension": "工程阶段数据"
+          },
+          {
+            "values": [
+              "原位变径盾构"
+            ],
+            "dimension": "施工工法数据"
+          }
+        ]
+      },
+      "triggerTypes": [
+        "多指标联合规则命中",
+        "监测指标越限"
+      ],
+      "warningRecordRefs": [
+        {
+          "kind": "warning-record",
+          "reference": {
+            "entityId": "24d3cfa7-c4bd-41d0-9643-88c564ba0ae5",
+            "versionId": "1"
+          }
+        },
+        {
+          "kind": "warning-record",
+          "reference": {
+            "entityId": "557f3cd7-056c-46df-b79e-829f7a3b1589",
+            "versionId": "1"
+          }
+        }
+      ]
+    }
+  ],
+  "warnings": [
+    {
+      "triggerType": "监测指标越限",
+      "warningRecordRef": {
+        "kind": "warning-record",
+        "reference": {
+          "entityId": "24d3cfa7-c4bd-41d0-9643-88c564ba0ae5",
+          "versionId": "1"
+        }
+      },
+      "resolvedTargetIndicatorIds": [
+        "indicator-consequence-settlement"
+      ],
+      "unresolvedTriggerItems": [
+        "threshold-slurry-pressure-value"
+      ],
+      "run": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "assessment-run:gb-simulation-project:risk-flow-run:gb-simulation-project:assess:1177b174bd4587000764a53dc2b43a7b:dc2ce9b8e2a89b207dbb25e4f520989e",
+          "versionId": "280bc0e395020c3e2d50ce26391e6bec9c7275278c01c321343833a1e0f2470d"
+        }
+      }
+    },
+    {
+      "triggerType": "多指标联合规则命中",
+      "warningRecordRef": {
+        "kind": "warning-record",
+        "reference": {
+          "entityId": "557f3cd7-056c-46df-b79e-829f7a3b1589",
+          "versionId": "1"
+        }
+      },
+      "resolvedTargetIndicatorIds": [
+        "indicator-consequence-settlement"
+      ],
+      "unresolvedTriggerItems": [
+        "joint-settlement-pressure"
+      ],
+      "run": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "assessment-run:gb-simulation-project:risk-flow-run:gb-simulation-project:assess:1177b174bd4587000764a53dc2b43a7b:dc2ce9b8e2a89b207dbb25e4f520989e",
+          "versionId": "280bc0e395020c3e2d50ce26391e6bec9c7275278c01c321343833a1e0f2470d"
+        }
+      }
+    }
+  ],
+  "siteSource": {
+    "source_version_ref": {
+      "kind": "source-version",
+      "reference": {
+        "entityId": "s_e37a19363631efc207dc5ed4f79e2c13",
+        "versionId": "1"
+      }
+    },
+    "spatial_scope_refs": [
+      {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+          "versionId": "2"
+        }
+      }
+    ],
+    "access_status": "ready",
+    "registered_by": "account-d4b83634-e635-4788-ad96-cc6175a669f0",
+    "audit_entry_id": "audit-source-import-register-a738c070fa5a123970e31f26a28ea594b9a8804b",
+    "recorded_at": "2026-12-15T19:56:17.448+00:00",
+    "parse_audit": "audit-source-parse-fc53f71b33a7fb26ffffd5da375e86d6d48a531b252fbb5d80e12e058c248556",
+    "source_segment_set_ref": {
+      "kind": "source-segment-set",
+      "reference": {
+        "entityId": "segment-set-source-parse-fc53f71b33a7fb26ffffd5da375e86d6d48a531b252fbb5d80e12e058c248556",
+        "versionId": "1"
+      }
+    },
+    "ids": [
+      "s_e37a19363631efc207dc5ed4f79e2c13-pbc21457dc73f7c1124e95dca2f994abd0ef5c389bb7ff7c3017f20634c0036be_document-lines_1_1",
+      "s_e37a19363631efc207dc5ed4f79e2c13-pbc21457dc73f7c1124e95dca2f994abd0ef5c389bb7ff7c3017f20634c0036be_document-lines_11_11",
+      "s_e37a19363631efc207dc5ed4f79e2c13-pbc21457dc73f7c1124e95dca2f994abd0ef5c389bb7ff7c3017f20634c0036be_document-lines_13_13",
+      "s_e37a19363631efc207dc5ed4f79e2c13-pbc21457dc73f7c1124e95dca2f994abd0ef5c389bb7ff7c3017f20634c0036be_document-lines_15_15",
+      "s_e37a19363631efc207dc5ed4f79e2c13-pbc21457dc73f7c1124e95dca2f994abd0ef5c389bb7ff7c3017f20634c0036be_document-lines_17_17",
+      "s_e37a19363631efc207dc5ed4f79e2c13-pbc21457dc73f7c1124e95dca2f994abd0ef5c389bb7ff7c3017f20634c0036be_document-lines_19_19",
+      "s_e37a19363631efc207dc5ed4f79e2c13-pbc21457dc73f7c1124e95dca2f994abd0ef5c389bb7ff7c3017f20634c0036be_document-lines_21_21",
+      "s_e37a19363631efc207dc5ed4f79e2c13-pbc21457dc73f7c1124e95dca2f994abd0ef5c389bb7ff7c3017f20634c0036be_document-lines_23_23",
+      "s_e37a19363631efc207dc5ed4f79e2c13-pbc21457dc73f7c1124e95dca2f994abd0ef5c389bb7ff7c3017f20634c0036be_document-lines_25_25",
+      "s_e37a19363631efc207dc5ed4f79e2c13-pbc21457dc73f7c1124e95dca2f994abd0ef5c389bb7ff7c3017f20634c0036be_document-lines_3_3",
+      "s_e37a19363631efc207dc5ed4f79e2c13-pbc21457dc73f7c1124e95dca2f994abd0ef5c389bb7ff7c3017f20634c0036be_document-lines_5_5",
+      "s_e37a19363631efc207dc5ed4f79e2c13-pbc21457dc73f7c1124e95dca2f994abd0ef5c389bb7ff7c3017f20634c0036be_document-lines_7_7",
+      "s_e37a19363631efc207dc5ed4f79e2c13-pbc21457dc73f7c1124e95dca2f994abd0ef5c389bb7ff7c3017f20634c0036be_document-lines_9_9"
+    ]
+  },
+  "sites": [
+    {
+      "schemaVersion": "1",
+      "projectId": "gb-simulation-project",
+      "siteContextRef": {
+        "entityId": "gb-line-s03-site-context-node-03-resourced",
+        "versionId": "1"
+      },
+      "spatialScopeRef": {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+          "versionId": "2"
+        }
+      },
+      "processNodeRef": {
+        "entityId": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+        "versionId": "1"
+      },
+      "processStatus": "刀盘扩径-资源齐备",
+      "availableResources": [
+        "小盾构",
+        "扩径模块",
+        "钢管片",
+        "刀盘扩径作业参数",
+        "开挖面控制压力记录",
+        "inspection-crew",
+        "synthetic-material-kit"
+      ],
+      "constraints": [],
+      "evidenceReferences": [
+        {
+          "locator": {
+            "sourceSegmentId": "s_e37a19363631efc207dc5ed4f79e2c13-pbc21457dc73f7c1124e95dca2f994abd0ef5c389bb7ff7c3017f20634c0036be_document-lines_17_17"
+          },
+          "sourceVersion": {
+            "entityId": "s_e37a19363631efc207dc5ed4f79e2c13",
+            "versionId": "1"
+          }
+        }
+      ],
+      "observedAt": "2026-03-04T08:00:00.000Z"
+    },
+    {
+      "schemaVersion": "1",
+      "projectId": "gb-simulation-project",
+      "siteContextRef": {
+        "entityId": "gb-line-s03-site-context-node-03-understaffed",
+        "versionId": "1"
+      },
+      "spatialScopeRef": {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+          "versionId": "2"
+        }
+      },
+      "processNodeRef": {
+        "entityId": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+        "versionId": "1"
+      },
+      "processStatus": "刀盘扩径-资源不足",
+      "availableResources": [
+        "小盾构"
+      ],
+      "constraints": [
+        "刀盘扩径作业参数未标定",
+        "主驱动伸出量量测未接入"
+      ],
+      "evidenceReferences": [
+        {
+          "locator": {
+            "sourceSegmentId": "s_e37a19363631efc207dc5ed4f79e2c13-pbc21457dc73f7c1124e95dca2f994abd0ef5c389bb7ff7c3017f20634c0036be_document-lines_21_21"
+          },
+          "sourceVersion": {
+            "entityId": "s_e37a19363631efc207dc5ed4f79e2c13",
+            "versionId": "1"
+          }
+        }
+      ],
+      "observedAt": "2026-03-04T09:00:00.000Z"
+    },
+    {
+      "schemaVersion": "1",
+      "projectId": "gb-simulation-project",
+      "siteContextRef": {
+        "entityId": "gb-line-s03-site-context-node-03-taboo",
+        "versionId": "1"
+      },
+      "spatialScopeRef": {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+          "versionId": "2"
+        }
+      },
+      "processNodeRef": {
+        "entityId": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+        "versionId": "1"
+      },
+      "processStatus": "刀盘扩径-禁忌约束",
+      "availableResources": [
+        "小盾构",
+        "扩径模块",
+        "钢管片",
+        "inspection-crew",
+        "synthetic-material-kit"
+      ],
+      "constraints": [
+        "承压水未确认时禁止推进刀盘",
+        "岩溶发育灰岩段须先完成超前探测",
+        "unverified-trigger-indicator"
+      ],
+      "evidenceReferences": [
+        {
+          "locator": {
+            "sourceSegmentId": "s_e37a19363631efc207dc5ed4f79e2c13-pbc21457dc73f7c1124e95dca2f994abd0ef5c389bb7ff7c3017f20634c0036be_document-lines_25_25"
+          },
+          "sourceVersion": {
+            "entityId": "s_e37a19363631efc207dc5ed4f79e2c13",
+            "versionId": "1"
+          }
+        }
+      ],
+      "observedAt": "2026-03-04T10:00:00.000Z"
+    }
+  ],
+  "bindings": [
+    {
+      "siteContextRef": {
+        "entityId": "gb-line-s03-site-context-node-03-resourced",
+        "versionId": "1"
+      },
+      "artifactRef": {
+        "entityId": "gb-line-s03-site-context-node-03-resourced",
+        "versionId": "sha256:c6bb285c9e34121e3babddd292534e442ba95bcf055e67bd2f4d0cd62a9b51a4"
+      }
+    },
+    {
+      "siteContextRef": {
+        "entityId": "gb-line-s03-site-context-node-03-understaffed",
+        "versionId": "1"
+      },
+      "artifactRef": {
+        "entityId": "gb-line-s03-site-context-node-03-understaffed",
+        "versionId": "sha256:f096245c7b46064a359f8c193a120a98d1bd784e8ba3642dae4d33efc52b7f42"
+      }
+    },
+    {
+      "siteContextRef": {
+        "entityId": "gb-line-s03-site-context-node-03-taboo",
+        "versionId": "1"
+      },
+      "artifactRef": {
+        "entityId": "gb-line-s03-site-context-node-03-taboo",
+        "versionId": "sha256:4739914210773c6b5b8833d27de64c4e407a44821a3ec619bfe18d34de60a34f"
+      }
+    }
+  ]
+}

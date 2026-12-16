@@ -1,0 +1,96 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "purpose": "广白工程评分包登记后、人工发布前核对",
+  "record": {
+    "type": "structured-scoring-rule",
+    "revision": "knowledge-revision-0d0cd09f-d83f-4507-abd9-f2173683bd2a",
+    "version": "1",
+    "recorded": "2026-12-15T10:11:25.107+00:00",
+    "audit": "audit-034ada03-2d81-4f47-8a14-c59fede28e8e",
+    "command": "web-knowledge-modeling.submit-revision-gb-simulation-project-787064d0-7096-4a97-ae2f-f8cde947a0de",
+    "action": "knowledge.submit-revision",
+    "target": {
+      "kind": "knowledge-revision",
+      "reference": {
+        "entityId": "knowledge-revision-0d0cd09f-d83f-4507-abd9-f2173683bd2a",
+        "versionId": "1"
+      }
+    },
+    "actorMatches": true,
+    "evidence": [
+      {
+        "locator": {
+          "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_107_107"
+        },
+        "sourceVersion": {
+          "entityId": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+          "versionId": "1"
+        }
+      },
+      {
+        "locator": {
+          "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_111_111"
+        },
+        "sourceVersion": {
+          "entityId": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+          "versionId": "1"
+        }
+      },
+      {
+        "locator": {
+          "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_115_115"
+        },
+        "sourceVersion": {
+          "entityId": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+          "versionId": "1"
+        }
+      }
+    ],
+    "evidenceMatches": true,
+    "artifact": {
+      "kind": "content-artifact",
+      "reference": {
+        "entityId": "draft-web-knowledge-modeling.submit-revision-gb-simulation-project-787064d0-7096-4a97-ae2f-f8cde947a0de",
+        "versionId": "sha256:6b06ad353b5a0ca2a6c8fe10fd86e94dacb963088efbe82a0b581f08e6eba6df"
+      }
+    },
+    "hash": "6b06ad353b5a0ca2a6c8fe10fd86e94dacb963088efbe82a0b581f08e6eba6df",
+    "purpose": "knowledge-modeling.structured-scoring-rule",
+    "package": {
+      "kind": "content-artifact",
+      "reference": {
+        "entityId": "scoring-package-web-knowledge-modeling.submit-revision-gb-simulation-project-787064d0-7096-4a97-ae2f-f8cde947a0de",
+        "versionId": "sha256:5db7cf92781f54821b88dc111783f614323626dadee26efd1a70254e864f414e"
+      }
+    },
+    "packageDigest": "5db7cf92781f54821b88dc111783f614323626dadee26efd1a70254e864f414e",
+    "packagePurpose": "knowledge-modeling.scoring-rule-configuration-package",
+    "projectRevision": {
+      "kind": "project-revision",
+      "reference": {
+        "entityId": "gb-simulation-project",
+        "versionId": "1"
+      }
+    },
+    "compatibility": {
+      "entityId": "scoring-compatibility",
+      "versionId": "physical-20261014-v1"
+    },
+    "items": 3,
+    "relationCount": 0,
+    "released": false
+  },
+  "configurationSet": {
+    "entityId": "gb-simulation-assessment-20261215",
+    "versionId": "1"
+  },
+  "policy": {
+    "entityId": "physical-scoring-rules-policy",
+    "versionId": "20261215-gb-v1"
+  },
+  "indicators": [
+    "indicator-possibility-excavation",
+    "indicator-consequence-settlement",
+    "indicator-possibility-stratum"
+  ]
+}

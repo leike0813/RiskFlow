@@ -1,0 +1,116 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "operator": "助手使用 gb-operator 操作",
+  "preparation": [
+    {
+      "result_id": "data-cleaning-result-abfd2dba1ad94e11035a725ce9896c58fb833a22",
+      "agent_task_ref": {
+        "kind": "agent-task",
+        "taskType": "data-cleaning",
+        "reference": {
+          "entityId": "agent-task:gb-simulation-project:data-cleaning-task-abfd2dba1ad94e11035a725ce9896c58fb833a22",
+          "versionId": "1"
+        },
+        "triggerMode": "embedded",
+        "toolPolicyRef": {
+          "entityId": "cleaning-tools",
+          "versionId": "physical-20261015-d35-v1"
+        },
+        "budgetPolicyRef": {
+          "entityId": "cleaning-budget",
+          "versionId": "20261215-gb-v1"
+        },
+        "promptTemplateRef": {
+          "entityId": "cleaning-prompt",
+          "versionId": "physical-20261016-d99-v1"
+        },
+        "incrementSchemaRef": {
+          "entityId": "cleaning-increment",
+          "versionId": "physical-20261014-v1"
+        },
+        "modelDeploymentRef": {
+          "entityId": "deepseek-flash-acceptance",
+          "versionId": "20261214-v1"
+        },
+        "validationPolicyRef": {
+          "entityId": "cleaning-validation",
+          "versionId": "physical-20261014-v1"
+        }
+      },
+      "overall_availability": "available",
+      "exclusions": [],
+      "model": {
+        "entityId": "deepseek-flash-acceptance",
+        "versionId": "20261214-v1"
+      },
+      "audit_entry_id": "audit-agent-task:gb-simulation-project:data-cleaning-task-abfd2dba1ad94e11035a725ce9896c58fb833a22:cleaning-result",
+      "snapshot_ref": {
+        "kind": "identification-preparation-snapshot",
+        "reference": {
+          "entityId": "identification-preparation-abfd2dba1ad94e11035a725ce9896c58fb833a22",
+          "versionId": "1"
+        }
+      },
+      "sources": [
+        {
+          "kind": "source-version",
+          "reference": {
+            "entityId": "s_ab9603028abdc8889848de129e55ba01",
+            "versionId": "1"
+          }
+        },
+        {
+          "kind": "source-version",
+          "reference": {
+            "entityId": "s_f0f648e42c1926ec27bf1b59820d74da",
+            "versionId": "1"
+          }
+        },
+        {
+          "kind": "source-version",
+          "reference": {
+            "entityId": "s_f1afecce8a93942d605607f3f659addc",
+            "versionId": "1"
+          }
+        }
+      ],
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "2"
+          }
+        }
+      ],
+      "snapshot_audit": "audit-web-engineering-data.source-processing-complete-cleaning-gb-simulation-project-7f5f5265-04ad-481c-ba9f-aa980623cfda",
+      "created_at": "2026-12-15T17:17:34.740882+00:00"
+    }
+  ],
+  "identification": {
+    "schemaVersion": "1",
+    "runId": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:35102dd2e732f1659e81038223caa402",
+    "runVersionId": "0a3249e6a68609fffe93a72ee4542d02e7fada677d8e612d60c84cefaab9c7c0",
+    "stage": "I1",
+    "status": "waiting",
+    "completedWorkItemRefs": [],
+    "pendingWorkItemRefs": [],
+    "validatedCandidateSetRefs": [],
+    "failedWorkItemRefs": [],
+    "zeroResults": [],
+    "acceptedRiskRecordRefs": [],
+    "rejectedGroupRefs": [],
+    "pendingGroupRefs": [],
+    "lastWaitingRef": {
+      "kind": "knowledge-preparation",
+      "preparationSnapshotRef": {
+        "kind": "identification-preparation-snapshot",
+        "reference": {
+          "entityId": "unit-preparation-61efff64fb784af034fb04bd643acef7aa4189dd",
+          "versionId": "1"
+        }
+      },
+      "reasonCode": "project-rules-not-ready"
+    }
+  }
+}

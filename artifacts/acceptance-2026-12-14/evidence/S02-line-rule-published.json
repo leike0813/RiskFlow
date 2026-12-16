@@ -1,0 +1,192 @@
+{
+  "sample": "合成样本，待甲方复核",
+  "actor": "助手获授权代办 gb-admin，未代填现场核查",
+  "unit": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+  "source": "GB-LINE 截至 12:04 三份资料和逐字核对的《五工序核查条款.md》补充说明。未引用另一空间的私有原件。",
+  "initialAttempt": {
+    "draft": {
+      "entityId": "project-rule-draft:agent-task:gb-simulation-project:web-rule-compilation-gb-simulation-project-5ca475c4-bda0-4690-ba9f-8ce169197695:task",
+      "versionId": "1"
+    },
+    "members": 5,
+    "coverage": 0,
+    "published": false,
+    "diagnosis": "首稿没有条款清单，发布被阻断。"
+  },
+  "corrected": {
+    "revision": {
+      "entityId": "project-rule-draft:agent-task:gb-simulation-project:web-rule-compilation-gb-simulation-project-dc9a23bb-07cd-41d3-93cb-c16a3a059e49:task",
+      "versionId": "1"
+    },
+    "inventory": 5,
+    "coverage": [
+      {
+        "coverageId": "COV-GB-CHECK-01",
+        "clauseId": "GB-CHECK-01",
+        "sourceId": "user-f03781db-cf2f-4d2e-812c-07435bc4b3c6",
+        "clause": "GB-CHECK-01 扩径准备：核对模拟作业面的地层类别、压力基准、量测起算时点和设备检查状态；回引地质分层条目、压力记录、测点台账、准备日志；缺起算记录时补原测回或请求人工核查，保留原记录时间。",
+        "scopeIds": [
+          "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f"
+        ],
+        "status": "manual-check",
+        "ruleRefs": [
+          {
+            "entityId": "GB-CHECK-01",
+            "versionId": "1"
+          }
+        ]
+      },
+      {
+        "coverageId": "COV-GB-CHECK-02",
+        "clauseId": "GB-CHECK-02",
+        "sourceId": "user-f03781db-cf2f-4d2e-812c-07435bc4b3c6",
+        "clause": "GB-CHECK-02 变径空间扩挖：同一循环配对开挖量、出土观察和压力读数，检查支护状态及地表沉降变化；回引扩挖日志、对应时点舱压与沉降样本；对不上循环时登记范围差异，暂停依赖该对照的判断。",
+        "scopeIds": [
+          "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f"
+        ],
+        "status": "manual-check",
+        "ruleRefs": [
+          {
+            "entityId": "GB-CHECK-02",
+            "versionId": "1"
+          }
+        ]
+      },
+      {
+        "coverageId": "COV-GB-CHECK-03",
+        "clauseId": "GB-CHECK-03",
+        "sourceId": "user-f03781db-cf2f-4d2e-812c-07435bc4b3c6",
+        "clause": "GB-CHECK-03 刀盘扩径：核对行程同步记录、排出物和相邻监测变化，记录测量复核能否解释异常；回引刀盘日志、复测或交接记录、同工况观测；无行程或复测资料时标明缺项，保留已观察到的其他证据。",
+        "scopeIds": [
+          "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f"
+        ],
+        "status": "manual-check",
+        "ruleRefs": [
+          {
+            "entityId": "GB-CHECK-03",
+            "versionId": "1"
+          }
+        ]
+      },
+      {
+        "coverageId": "COV-GB-CHECK-04",
+        "clauseId": "GB-CHECK-04",
+        "sourceId": "user-f03781db-cf2f-4d2e-812c-07435bc4b3c6",
+        "clause": "GB-CHECK-04 盾体扩径：把拼装、支护及密封观察与工序、测点和当班读数对应，核查驱动动作是否完成；回引盾体日志、支护/设备检查、同断面监测；缺少独立量测的情况单独送审，不使用类比案例替代该项观测。",
+        "scopeIds": [
+          "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f"
+        ],
+        "status": "manual-check",
+        "ruleRefs": [
+          {
+            "entityId": "GB-CHECK-04",
+            "versionId": "1"
+          }
+        ]
+      },
+      {
+        "coverageId": "COV-GB-CHECK-05",
+        "clauseId": "GB-CHECK-05",
+        "sourceId": "user-f03781db-cf2f-4d2e-812c-07435bc4b3c6",
+        "clause": "GB-CHECK-05 缩径转换：核对转换后的连接状态、压力恢复、累计沉降及复测增量，追踪前阶段待办事项；回引缩径日志、前后测回、处置决定与复查记录；保留超限历史，后续恢复、原因与人工决定各自登记。",
+        "scopeIds": [
+          "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f"
+        ],
+        "status": "manual-check",
+        "ruleRefs": [
+          {
+            "entityId": "GB-CHECK-05",
+            "versionId": "1"
+          }
+        ]
+      }
+    ],
+    "rules": [
+      {
+        "ruleId": "GB-CHECK-01",
+        "name": "扩径准备",
+        "requiredEvidence": [
+          "地质分层条目",
+          "压力记录",
+          "测点台账",
+          "准备日志"
+        ]
+      },
+      {
+        "ruleId": "GB-CHECK-02",
+        "name": "变径空间扩挖",
+        "requiredEvidence": [
+          "扩挖日志",
+          "对应时点舱压与沉降样本"
+        ]
+      },
+      {
+        "ruleId": "GB-CHECK-03",
+        "name": "刀盘扩径",
+        "requiredEvidence": [
+          "刀盘日志",
+          "复测或交接记录",
+          "同工况观测"
+        ]
+      },
+      {
+        "ruleId": "GB-CHECK-04",
+        "name": "盾体扩径",
+        "requiredEvidence": [
+          "盾体日志",
+          "支护/设备检查",
+          "同断面监测"
+        ]
+      },
+      {
+        "ruleId": "GB-CHECK-05",
+        "name": "缩径转换",
+        "requiredEvidence": [
+          "缩径日志",
+          "前后测回",
+          "处置决定与复查记录"
+        ]
+      }
+    ],
+    "sameManualChecks": true,
+    "confirmedDraftMatchesPublishedArtifact": true
+  },
+  "batch": {
+    "batch_id": "web-rule-compilation-gb-simulation-project-1eaf555c-a445-48a8-bfb6-bf3033c9a3f7",
+    "project_id": "gb-simulation-project",
+    "session_id": "web-rule-compilation-gb-simulation-project-ca7c87aa-75b0-4ffd-9af2-15bee8798be2",
+    "revision_id": "project-rule-draft:agent-task:gb-simulation-project:web-rule-compilation-gb-simulation-project-dc9a23bb-07cd-41d3-93cb-c16a3a059e49:task",
+    "revision_version_id": "1",
+    "selection_artifact_ref": {
+      "kind": "content-artifact",
+      "reference": {
+        "entityId": "web-rule-compilation-gb-simulation-project-1eaf555c-a445-48a8-bfb6-bf3033c9a3f7:selection:3a3c6c60ad209fffe8bb5cbdfa8f111ca17cd1210a13652f713736ae26f6d12d",
+        "versionId": "sha256:ab34add09b9473a0fcc3fa030b799cf35a18ed30d85b864949134c45bedea55f"
+      }
+    },
+    "decision_refs": [],
+    "release_refs": [
+      {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-a2f68df9-a319-4431-8025-35537476f251",
+          "versionId": "1"
+        }
+      }
+    ],
+    "audit_entry_id": "09b94a96-a647-4fc9-aa2a-5a24c7890842"
+  },
+  "release": {
+    "release_id": "knowledge-release-a2f68df9-a319-4431-8025-35537476f251",
+    "definition_type": "project-rule-set",
+    "revision_ref": {
+      "kind": "knowledge-revision",
+      "reference": {
+        "entityId": "knowledge-revision-4bdc2346-794b-42eb-961a-ce2255b2e3eb",
+        "versionId": "1"
+      }
+    },
+    "confirmation_reason": "助手获授权代办。合成样本，待甲方复核。仅限广白主线模拟断面，五条条款与五条核查规则逐行核对，证据清单和缺项处理均与原表一致。现场核查另行登记。",
+    "occurred_at": "2026-12-15T17:36:01.222+00:00"
+  }
+}

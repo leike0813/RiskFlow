@@ -1,0 +1,45 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "purpose": "仅用于本批检索质量测试。保留案例包查询与分级标注，未使用论文实验结果，未运行索引或测评。",
+  "input": "05-论文实验与复现/实验/检索原始查询与分级标注.json",
+  "inputSha256": "675c6b95e736647628afddec55da435254796852c09f3752202086706a389571",
+  "datasetSha256": "833bf8fc6941a4949418489aaddd9a8912d5451025217682d514e3e0a1cf5c22",
+  "projectId": "gb-simulation-project",
+  "datasetRef": {
+    "entityId": "gb-retrieval-quality",
+    "versionId": "20261215-v1"
+  },
+  "evidenceBaseReleaseRef": {
+    "kind": "retrieval-evidence-base-release",
+    "reference": {
+      "entityId": "derived-release:a68d8e0fff3b618459d89b04343fca98767c6a116db0998ae0f7e178a73c499c",
+      "versionId": "1"
+    }
+  },
+  "sourceReleases": {
+    "risk-mechanism": {
+      "kind": "knowledge-release",
+      "reference": {
+        "entityId": "knowledge-release-43d56d85-9c9e-4354-8735-45e10ba25817",
+        "versionId": "1"
+      }
+    },
+    "case-library": {
+      "kind": "knowledge-release",
+      "reference": {
+        "entityId": "knowledge-release-4530554e-0a29-4dc9-854c-3458d4c4cc69",
+        "versionId": "1"
+      }
+    },
+    "standard-library": {
+      "kind": "knowledge-release",
+      "reference": {
+        "entityId": "knowledge-release-2c73390c-07a2-4932-82ad-6a8310f9802e",
+        "versionId": "1"
+      }
+    }
+  },
+  "queryCount": 6,
+  "relevanceCount": 21,
+  "uniqueEntries": 15
+}

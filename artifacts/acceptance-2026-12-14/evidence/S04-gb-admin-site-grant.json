@@ -1,0 +1,74 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "operator": "助手经授权在 gb-admin 窗口提交",
+  "onlyExpectedChange": true,
+  "policyCount": 16,
+  "old": {
+    "grant": "source-grant-75c6b517-9ac2-4dd5-86bb-22332146b8f3",
+    "scopes": [
+      "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1"
+    ],
+    "source": "s_f31d22c0001038eb6769d7f6e65465f3",
+    "version": "1",
+    "accounts": [
+      "gb-admin"
+    ],
+    "revision": "source-access-revision-acff329f-a9de-4c60-bd26-c76b1ac59b0f",
+    "visibility": "restricted"
+  },
+  "next": {
+    "grant": "source-grant-75c6b517-9ac2-4dd5-86bb-22332146b8f3",
+    "scopes": [
+      "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1"
+    ],
+    "source": "s_f31d22c0001038eb6769d7f6e65465f3",
+    "version": "1",
+    "accounts": [
+      "gb-admin",
+      "gb-operator"
+    ],
+    "revision": "source-access-revision-5e0073f5-ae79-41e1-9256-57d8aad40366",
+    "visibility": "restricted"
+  },
+  "changed": [
+    "source-grant-75c6b517-9ac2-4dd5-86bb-22332146b8f3"
+  ],
+  "releases": [
+    {
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "scope-revision-625fa397-c7d3-4175-ac01-9b74b3e84491"
+          }
+        }
+      ],
+      "purpose": "knowledge-modeling.project-rule-set",
+      "sources": [
+        {
+          "kind": "source-access-grant",
+          "reference": {
+            "entityId": "source-grant-61decc78-baf8-4741-ae02-2ce0a33225dd",
+            "versionId": "source-access-revision-e4332a97-cbad-480a-9b48-444fe940ce16"
+          }
+        },
+        {
+          "kind": "source-access-grant",
+          "reference": {
+            "entityId": "source-grant-c90a34f0-4a77-4a2d-9e7c-0c365bfd8a80",
+            "versionId": "source-access-revision-b03843b1-3a73-4281-aad5-93183688cf2a"
+          }
+        }
+      ],
+      "version": "sha256:a40c5751558dca991e5df97c56cc21a95254b6faacd58880e52babaf99a6cfd3",
+      "artifact": "web-rule-compilation-gb-simulation-project-4aba8972-6391-4873-bee8-69ebe1aa8171:formal:16ff7aaed73320d6d777d2c3032c1563ab4d43984da952a8f34f027ec0134ab1"
+    }
+  ],
+  "audit": {
+    "id": "audit-8dd62868-9c62-41c5-ae93-c2a7d70e10e9",
+    "time": "2026-12-15T16:04:04.886+00:00",
+    "action": "access.revise-source-access",
+    "command": "web-workspace-access-gb-simulation-project-41ed3053-a9c2-452a-a843-028f8122e866"
+  }
+}

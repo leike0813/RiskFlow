@@ -1,0 +1,73 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "project": "gb-simulation-project",
+  "processModelReleaseRef": {
+    "kind": "process-model-release",
+    "reference": {
+      "entityId": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+      "versionId": "1"
+    }
+  },
+  "validations": [
+    {
+      "validation": "c17-validation-15903e9c-7191-4d35-ae13-1fa93c7a44c7",
+      "result": "rejected",
+      "checks": 15,
+      "accepted": 9,
+      "digest": "400c7239e17eef069e092be1a7d14f0a1c6378b12c653dfd07fb505894c809ec",
+      "snapshot": {
+        "kind": "identification-preparation-snapshot",
+        "reference": {
+          "entityId": "identification-preparation-a41855f53a755626c543a9f6fb286480fe98624f",
+          "versionId": "1"
+        }
+      },
+      "scopeCount": 1,
+      "recorded": "2026-12-15T08:44:22.773+00:00",
+      "audit": "audit-4a923a84-bec4-4767-b353-87b041a2c169",
+      "command": "web-knowledge-modeling.submit-revision-gb-simulation-project-77380053-9e8c-4b06-97f7-40d89fc158c2:validation"
+    },
+    {
+      "validation": "c17-validation-95eac3fc-d0b6-44be-b9a5-9652fa6755cd",
+      "result": "accepted",
+      "checks": 15,
+      "accepted": 15,
+      "digest": "400c7239e17eef069e092be1a7d14f0a1c6378b12c653dfd07fb505894c809ec",
+      "snapshot": {
+        "kind": "identification-preparation-snapshot",
+        "reference": {
+          "entityId": "identification-preparation-a41855f53a755626c543a9f6fb286480fe98624f",
+          "versionId": "1"
+        }
+      },
+      "scopeCount": 2,
+      "recorded": "2026-12-15T08:48:45.997+00:00",
+      "audit": "audit-6b4a5e24-604b-4688-a899-96a63915064b",
+      "command": "web-knowledge-modeling.submit-revision-gb-simulation-project-ee64fa63-2466-498d-9c13-3bf812a320ff:validation"
+    }
+  ],
+  "draft": {
+    "revision": "knowledge-revision-beed8e32-58b5-40bd-8bab-1363c02460ad",
+    "version": "1",
+    "recorded": "2026-12-15T08:48:46.021+00:00",
+    "evidenceCount": 6,
+    "artifact": {
+      "kind": "content-artifact",
+      "reference": {
+        "entityId": "draft-web-knowledge-modeling.submit-revision-gb-simulation-project-ee64fa63-2466-498d-9c13-3bf812a320ff",
+        "versionId": "sha256:22551563057c4e542dae12f34b4aee04ee2fd9552b2f5eabb0b9b926fbd6e528"
+      }
+    },
+    "audit": "audit-90de77e1-9653-464a-be1b-e048947a8fbf",
+    "command": "web-knowledge-modeling.submit-revision-gb-simulation-project-ee64fa63-2466-498d-9c13-3bf812a320ff",
+    "action": "knowledge.submit-revision",
+    "target": {
+      "kind": "knowledge-revision",
+      "reference": {
+        "entityId": "knowledge-revision-beed8e32-58b5-40bd-8bab-1363c02460ad",
+        "versionId": "1"
+      }
+    },
+    "releaseCount": 0
+  }
+}

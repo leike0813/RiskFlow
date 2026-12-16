@@ -1,0 +1,85 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "observed": "12月16日03:10助手代办。核对工程成员页与全期成员修订。",
+  "roles": [
+    {
+      "account_id": "account-b904ab25-bfc7-4042-b5f9-759d7727b372",
+      "revision_no": 1,
+      "created_at": "2026-12-14T07:51:01.818+00:00",
+      "status": "active",
+      "roles": [
+        "project-administrator"
+      ],
+      "scopes": [
+        "scope-e2605c86-807e-4b4a-b20d-3ee2dfb6ed96"
+      ]
+    },
+    {
+      "account_id": "account-d4b83634-e635-4788-ad96-cc6175a669f0",
+      "revision_no": 1,
+      "created_at": "2026-12-14T08:19:06.381+00:00",
+      "status": "active",
+      "roles": [
+        "operator"
+      ],
+      "scopes": [
+        "scope-e2605c86-807e-4b4a-b20d-3ee2dfb6ed96"
+      ]
+    }
+  ],
+  "audit": [
+    {
+      "action": "access.open-project",
+      "actor_ref": "account-885f7a96-0ccd-4ad8-aedb-3e8c884da37b",
+      "command_id": "demo-ui-open-project-mxmz42x8-2",
+      "recorded_at": "2026-12-14T07:51:01.838+00:00"
+    },
+    {
+      "action": "access.revise-membership",
+      "actor_ref": "account-885f7a96-0ccd-4ad8-aedb-3e8c884da37b",
+      "command_id": "demo-ui-revise-membership-mxn00vde-1",
+      "recorded_at": "2026-12-14T08:19:06.396+00:00"
+    },
+    {
+      "action": "warning-response.acknowledge",
+      "actor_ref": "account-b904ab25-bfc7-4042-b5f9-759d7727b372",
+      "command_id": "demo-ack-24d3cfa7-c4bd-41d0-9643-88c564ba0ae5-1",
+      "recorded_at": "2026-12-15T19:04:39.801+00:00"
+    }
+  ],
+  "contract": "只在本机对当前生产载荷 Schema 的合成测试，未向实机提交成员修订。",
+  "probes": [
+    {
+      "fields": {
+        "role": "operator"
+      },
+      "accepted": true
+    },
+    {
+      "fields": {
+        "role": "project-administrator"
+      },
+      "accepted": true
+    },
+    {
+      "fields": {
+        "role": [
+          "operator",
+          "project-administrator"
+        ]
+      },
+      "accepted": false
+    },
+    {
+      "fields": {
+        "role": "operator",
+        "roles": [
+          "operator",
+          "project-administrator"
+        ]
+      },
+      "accepted": false
+    }
+  ],
+  "scope": "07 design 第 3 节与票据 05、14 的工程角色互斥。未验证同一自然人分别使用两个账号；没有额外按提交人身份禁止决定的规则，管理员可持有提交和决定权限。"
+}

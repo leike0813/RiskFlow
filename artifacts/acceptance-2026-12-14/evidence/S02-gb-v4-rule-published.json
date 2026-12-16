@@ -1,0 +1,87 @@
+{
+  "sample": "合成样本，待甲方复核",
+  "batch": {
+    "batch_id": "web-rule-compilation-gb-simulation-project-4aba8972-6391-4873-bee8-69ebe1aa8171",
+    "project_id": "gb-simulation-project",
+    "session_id": "web-rule-compilation-gb-simulation-project-e9a07329-c784-40ee-816b-82fcb3acbf6b",
+    "revision_id": "project-rule-draft:agent-task:gb-simulation-project:web-rule-compilation-gb-simulation-project-f71c1551-12b3-4ab0-a64d-c2690cc7c299:task",
+    "revision_version_id": "1",
+    "selection_artifact_ref": {
+      "kind": "content-artifact",
+      "reference": {
+        "entityId": "web-rule-compilation-gb-simulation-project-4aba8972-6391-4873-bee8-69ebe1aa8171:selection:1ed306085b7a44b8c0ebf9ea354635006237ae7f486edea6db601fddce04cf18",
+        "versionId": "sha256:dc830570b43d118b2795713dd3ff73c5d8d8cfbd708b1a06f71c0fd118509a5b"
+      }
+    },
+    "decision_refs": [],
+    "release_refs": [
+      {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-15949c30-d4b6-4a3a-867b-c7d51aa8f1af",
+          "versionId": "1"
+        }
+      }
+    ],
+    "audit_entry_id": "d8140e76-b76f-4530-83b1-f2b8b685dc82"
+  },
+  "operation": "knowledge.project-rule.confirm-and-publish",
+  "recordedAt": "2026-12-15T14:01:43.267+00:00",
+  "actor": "account-b904ab25-bfc7-4042-b5f9-759d7727b372",
+  "target": {
+    "kind": "knowledge-release",
+    "reference": {
+      "entityId": "knowledge-release-15949c30-d4b6-4a3a-867b-c7d51aa8f1af",
+      "versionId": "1"
+    }
+  },
+  "publishedArtifact": {
+    "kind": "content-artifact",
+    "reference": {
+      "entityId": "web-rule-compilation-gb-simulation-project-4aba8972-6391-4873-bee8-69ebe1aa8171:formal:16ff7aaed73320d6d777d2c3032c1563ab4d43984da952a8f34f027ec0134ab1",
+      "versionId": "sha256:a40c5751558dca991e5df97c56cc21a95254b6faacd58880e52babaf99a6cfd3"
+    }
+  },
+  "reason": "合成样本，待甲方复核。依据五工序核查条款，在下穿铁路段核查现场资料和缺项，不变更评分规则。",
+  "command": "web-rule-compilation-gb-simulation-project-4aba8972-6391-4873-bee8-69ebe1aa8171",
+  "effective": "2026-12-15T14:00:12.14+00:00",
+  "sameActor": true,
+  "sameCommand": true,
+  "sources": 16,
+  "rules": 5,
+  "draft": {
+    "kind": "content-artifact",
+    "reference": {
+      "entityId": "web-rule-compilation-gb-simulation-project-f71c1551-12b3-4ab0-a64d-c2690cc7c299:task:1:knowledge-modeling.project-rule-draft",
+      "versionId": "sha256:a40c5751558dca991e5df97c56cc21a95254b6faacd58880e52babaf99a6cfd3"
+    }
+  },
+  "targets": [
+    {
+      "rule": "rule-gb-check-01",
+      "process": "node-01-扩径准备",
+      "purpose": "manual-check"
+    },
+    {
+      "rule": "rule-gb-check-02",
+      "process": "node-02-变径空间扩挖",
+      "purpose": "manual-check"
+    },
+    {
+      "rule": "rule-gb-check-03",
+      "process": "node-03-刀盘扩径",
+      "purpose": "manual-check"
+    },
+    {
+      "rule": "rule-gb-check-04",
+      "process": "node-04-盾体扩径",
+      "purpose": "manual-check"
+    },
+    {
+      "rule": "rule-gb-check-05",
+      "process": "node-05-缩径转换",
+      "purpose": "manual-check"
+    }
+  ],
+  "sameDocument": true
+}

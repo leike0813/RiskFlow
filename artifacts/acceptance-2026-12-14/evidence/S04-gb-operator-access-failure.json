@@ -1,0 +1,67 @@
+{
+  "run": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:7c075a910603ef0793f337a5ce9b8e04",
+  "audit": "audit-web-risk-identification.start-unit-gb-simulation-project-b9cfd979-485d-4152-9700-9174d9f1e6ec",
+  "stage": "53f3a17dffb1489beea5a044ea995b19f577999458b97692ac11dbdd58d93a67:I1:governed-input",
+  "action": "risk-identification.start-unit",
+  "notice": "合成样本，待甲方复核",
+  "reason": "AUTHORIZED",
+  "command": "web-risk-identification.start-unit-gb-simulation-project-b9cfd979-485d-4152-9700-9174d9f1e6ec",
+  "failure": {
+    "kind": "workflow-error",
+    "reference": {
+      "entityId": "identification-graph-workflow-error:I1:ARTIFACT_ACCESS_DENIED",
+      "versionId": "da5dea0648086ba928c99cad0fcc1afb2d436ad46799b8b4cbb0082919bda21a"
+    }
+  },
+  "issuedAt": "2026-12-15T15:58:58.403+00:00",
+  "operator": "gb-operator",
+  "recordedAt": "2026-12-15T15:58:58.403+00:00",
+  "preparation": null,
+  "failureAudit": "53f3a17dffb1489beea5a044ea995b19f577999458b97692ac11dbdd58d93a67:I1:failure:ARTIFACT_ACCESS_DENIED:attempt-1:audit",
+  "failureCommand": "53f3a17dffb1489beea5a044ea995b19f577999458b97692ac11dbdd58d93a67:I1:failure:ARTIFACT_ACCESS_DENIED:attempt-1",
+  "authorizationTime": "2026-12-15T15:59:10.184+00:00",
+  "authorizationOutcome": "success",
+  "rule": {
+    "scopes": [
+      {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+          "versionId": "scope-revision-625fa397-c7d3-4175-ac01-9b74b3e84491"
+        }
+      }
+    ],
+    "purpose": "knowledge-modeling.project-rule-set",
+    "sources": [
+      {
+        "kind": "source-access-grant",
+        "reference": {
+          "entityId": "source-grant-61decc78-baf8-4741-ae02-2ce0a33225dd",
+          "versionId": "source-access-revision-e4332a97-cbad-480a-9b48-444fe940ce16"
+        }
+      },
+      {
+        "kind": "source-access-grant",
+        "reference": {
+          "entityId": "source-grant-c90a34f0-4a77-4a2d-9e7c-0c365bfd8a80",
+          "versionId": "source-access-revision-b03843b1-3a73-4281-aad5-93183688cf2a"
+        }
+      }
+    ],
+    "version": "sha256:a40c5751558dca991e5df97c56cc21a95254b6faacd58880e52babaf99a6cfd3",
+    "artifact": "web-rule-compilation-gb-simulation-project-4aba8972-6391-4873-bee8-69ebe1aa8171:formal:16ff7aaed73320d6d777d2c3032c1563ab4d43984da952a8f34f027ec0134ab1"
+  },
+  "additionalBasis": {
+    "grant": "source-grant-61decc78-baf8-4741-ae02-2ce0a33225dd",
+    "scopes": [
+      "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1"
+    ],
+    "source": "s_9b51fd3c1a0d0dc6df40724790cb181e",
+    "version": "1",
+    "accounts": [
+      "gb-admin"
+    ],
+    "revision": "source-access-revision-e4332a97-cbad-480a-9b48-444fe940ce16",
+    "visibility": "restricted"
+  }
+}

@@ -1,0 +1,1004 @@
+{
+  "sample": "合成样本，待甲方复核",
+  "projectId": "gb-simulation-project",
+  "scope": "本批隔离功能验收。与原始论文题集分开记录。",
+  "sourceEventId": "identification-basis-published-derived-release:a68d8e0fff3b618459d89b04343fca98767c6a116db0998ae0f7e178a73c499c",
+  "originalReprojection": {
+    "operationId": "gb-reprojection-20261215-v2",
+    "firstFailedGate": "dense-recall-at-5",
+    "activated": false,
+    "transactionRolledBack": true
+  },
+  "originalDiagnostics": {
+    "datasetRef": {
+      "entityId": "gb-retrieval-quality",
+      "versionId": "20261215-v1"
+    },
+    "collectionName": "riskflow-retrieval-8649cabd0d7c8a4eb435f05b55f2b471",
+    "generationRef": {
+      "kind": "retrieval-generation",
+      "reference": {
+        "entityId": "retrieval-generation:gb-simulation-project:derived-release:a68d8e0fff3b618459d89b04343fca98767c6a116db0998ae0f7e178a73c499c",
+        "versionId": "sha256:8649cabd0d7c8a4eb435f05b55f2b47107e1b24c8f6e079778123576dd0f13e5"
+      }
+    },
+    "recalls": {
+      "denseRoute": 0.5833333333333335,
+      "bm25Route": 0.6250000000000001,
+      "fused": 0.6250000000000001
+    },
+    "ndcg": 0.884101462040645,
+    "samples": [
+      {
+        "queryId": "query-mechanism-01-face-stability",
+        "relevant": [
+          "mechanism-01",
+          "case-entry-01",
+          "standard-03-shield-construction",
+          "standard-01-risk-management"
+        ],
+        "hits": {
+          "denseRoute": {
+            "top": [
+              "mechanism-01",
+              "case-entry-01",
+              "mechanism-04",
+              "mechanism-02",
+              "mechanism-03"
+            ],
+            "misses": [
+              "standard-03-shield-construction",
+              "standard-01-risk-management"
+            ],
+            "recallAt5": 0.5
+          },
+          "bm25Route": {
+            "top": [
+              "mechanism-01",
+              "case-entry-01",
+              "case-entry-04",
+              "case-entry-03",
+              "mechanism-04"
+            ],
+            "misses": [
+              "standard-03-shield-construction",
+              "standard-01-risk-management"
+            ],
+            "recallAt5": 0.5
+          },
+          "fused": {
+            "top": [
+              "mechanism-01",
+              "case-entry-01",
+              "mechanism-04",
+              "case-entry-04",
+              "mechanism-03"
+            ],
+            "misses": [
+              "standard-03-shield-construction",
+              "standard-01-risk-management"
+            ],
+            "recallAt5": 0.5
+          }
+        },
+        "ndcg": 0.855349530090474
+      },
+      {
+        "queryId": "query-mechanism-02-support-failure",
+        "relevant": [
+          "mechanism-02",
+          "case-entry-02",
+          "standard-02-monitoring",
+          "standard-01-risk-management"
+        ],
+        "hits": {
+          "denseRoute": {
+            "top": [
+              "mechanism-02",
+              "case-entry-02",
+              "mechanism-06",
+              "mechanism-01",
+              "mechanism-04"
+            ],
+            "misses": [
+              "standard-02-monitoring",
+              "standard-01-risk-management"
+            ],
+            "recallAt5": 0.5
+          },
+          "bm25Route": {
+            "top": [
+              "mechanism-02",
+              "case-entry-02",
+              "mechanism-06",
+              "mechanism-01",
+              "mechanism-04"
+            ],
+            "misses": [
+              "standard-02-monitoring",
+              "standard-01-risk-management"
+            ],
+            "recallAt5": 0.5
+          },
+          "fused": {
+            "top": [
+              "mechanism-02",
+              "case-entry-02",
+              "mechanism-06",
+              "mechanism-01",
+              "mechanism-04"
+            ],
+            "misses": [
+              "standard-02-monitoring",
+              "standard-01-risk-management"
+            ],
+            "recallAt5": 0.5
+          }
+        },
+        "ndcg": 0.855349530090474
+      },
+      {
+        "queryId": "query-mechanism-03-water-inrush",
+        "relevant": [
+          "mechanism-03",
+          "case-entry-03",
+          "standard-02-monitoring"
+        ],
+        "hits": {
+          "denseRoute": {
+            "top": [
+              "mechanism-03",
+              "case-entry-03",
+              "case-entry-01",
+              "mechanism-01",
+              "case-entry-04"
+            ],
+            "misses": [
+              "standard-02-monitoring"
+            ],
+            "recallAt5": 0.6666666666666667
+          },
+          "bm25Route": {
+            "top": [
+              "mechanism-03",
+              "case-entry-03",
+              "mechanism-01",
+              "case-entry-01",
+              "mechanism-05"
+            ],
+            "misses": [
+              "standard-02-monitoring"
+            ],
+            "recallAt5": 0.6666666666666667
+          },
+          "fused": {
+            "top": [
+              "mechanism-03",
+              "case-entry-03",
+              "case-entry-01",
+              "mechanism-01",
+              "mechanism-04"
+            ],
+            "misses": [
+              "standard-02-monitoring"
+            ],
+            "recallAt5": 0.6666666666666667
+          }
+        },
+        "ndcg": 0.8838695436828513
+      },
+      {
+        "queryId": "query-mechanism-04-over-excavation-settlement",
+        "relevant": [
+          "mechanism-04",
+          "case-entry-04",
+          "standard-02-monitoring",
+          "standard-03-shield-construction"
+        ],
+        "hits": {
+          "denseRoute": {
+            "top": [
+              "mechanism-04",
+              "case-entry-04",
+              "mechanism-01",
+              "mechanism-02",
+              "mechanism-03"
+            ],
+            "misses": [
+              "standard-02-monitoring",
+              "standard-03-shield-construction"
+            ],
+            "recallAt5": 0.5
+          },
+          "bm25Route": {
+            "top": [
+              "mechanism-04",
+              "case-entry-04",
+              "standard-02-monitoring",
+              "mechanism-01",
+              "mechanism-02"
+            ],
+            "misses": [
+              "standard-03-shield-construction"
+            ],
+            "recallAt5": 0.75
+          },
+          "fused": {
+            "top": [
+              "mechanism-04",
+              "case-entry-04",
+              "mechanism-01",
+              "mechanism-02",
+              "standard-02-monitoring"
+            ],
+            "misses": [
+              "standard-03-shield-construction"
+            ],
+            "recallAt5": 0.75
+          }
+        },
+        "ndcg": 0.942301081014368
+      },
+      {
+        "queryId": "query-mechanism-05-equipment-failure",
+        "relevant": [
+          "mechanism-05",
+          "case-entry-05",
+          "standard-03-shield-construction"
+        ],
+        "hits": {
+          "denseRoute": {
+            "top": [
+              "mechanism-05",
+              "mechanism-06",
+              "case-entry-05",
+              "mechanism-01",
+              "mechanism-02"
+            ],
+            "misses": [
+              "standard-03-shield-construction"
+            ],
+            "recallAt5": 0.6666666666666667
+          },
+          "bm25Route": {
+            "top": [
+              "mechanism-05",
+              "case-entry-05",
+              "mechanism-06",
+              "mechanism-01",
+              "mechanism-02"
+            ],
+            "misses": [
+              "standard-03-shield-construction"
+            ],
+            "recallAt5": 0.6666666666666667
+          },
+          "fused": {
+            "top": [
+              "mechanism-05",
+              "case-entry-05",
+              "mechanism-06",
+              "mechanism-01",
+              "mechanism-02"
+            ],
+            "misses": [
+              "standard-03-shield-construction"
+            ],
+            "recallAt5": 0.6666666666666667
+          }
+        },
+        "ndcg": 0.8838695436828513
+      },
+      {
+        "queryId": "query-mechanism-06-assembly-connection",
+        "relevant": [
+          "mechanism-06",
+          "case-entry-06",
+          "standard-02-monitoring"
+        ],
+        "hits": {
+          "denseRoute": {
+            "top": [
+              "mechanism-06",
+              "case-entry-06",
+              "mechanism-02",
+              "mechanism-01",
+              "mechanism-05"
+            ],
+            "misses": [
+              "standard-02-monitoring"
+            ],
+            "recallAt5": 0.6666666666666667
+          },
+          "bm25Route": {
+            "top": [
+              "mechanism-06",
+              "case-entry-06",
+              "mechanism-01",
+              "mechanism-02",
+              "case-entry-02"
+            ],
+            "misses": [
+              "standard-02-monitoring"
+            ],
+            "recallAt5": 0.6666666666666667
+          },
+          "fused": {
+            "top": [
+              "mechanism-06",
+              "case-entry-06",
+              "mechanism-01",
+              "mechanism-02",
+              "case-entry-02"
+            ],
+            "misses": [
+              "standard-02-monitoring"
+            ],
+            "recallAt5": 0.6666666666666667
+          }
+        },
+        "ndcg": 0.8838695436828513
+      }
+    ]
+  },
+  "functionalDataset": {
+    "schemaVersion": "1",
+    "projectId": "gb-simulation-project",
+    "datasetRef": {
+      "entityId": "gb-retrieval-functional",
+      "versionId": "20261215-v1"
+    },
+    "evidenceBaseReleaseRef": {
+      "kind": "retrieval-evidence-base-release",
+      "reference": {
+        "entityId": "derived-release:a68d8e0fff3b618459d89b04343fca98767c6a116db0998ae0f7e178a73c499c",
+        "versionId": "1"
+      }
+    },
+    "syntheticSample": true,
+    "sampleNotice": "合成样本、待甲方复核",
+    "queries": [
+      {
+        "queryId": "query-mechanism-01-face-stability",
+        "queryText": "变径扩挖过程中开挖面控制压力低于地层自稳能力，土体抗剪不足导致局部塌方并伴随地表塌陷，应识别哪类风险机理？",
+        "relevance": [
+          {
+            "sourceKind": "risk-mechanism",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-43d56d85-9c9e-4354-8735-45e10ba25817",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "mechanism-01",
+            "grade": 3
+          },
+          {
+            "sourceKind": "case-library",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-4530554e-0a29-4dc9-854c-3458d4c4cc69",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "case-entry-01",
+            "grade": 3
+          }
+        ]
+      },
+      {
+        "queryId": "query-mechanism-02-support-failure",
+        "queryText": "扩挖段支护时机与刚度不匹配，管片拼装偏差累积后侵限，如何判断支护结构失效风险？",
+        "relevance": [
+          {
+            "sourceKind": "risk-mechanism",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-43d56d85-9c9e-4354-8735-45e10ba25817",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "mechanism-02",
+            "grade": 3
+          },
+          {
+            "sourceKind": "case-library",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-4530554e-0a29-4dc9-854c-3458d4c4cc69",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "case-entry-02",
+            "grade": 3
+          }
+        ]
+      },
+      {
+        "queryId": "query-mechanism-03-water-inrush",
+        "queryText": "承压水沿盾尾密封或开挖面薄弱带突破并携砂涌入舱内，识别渗流突涌机理及其适用工序。",
+        "relevance": [
+          {
+            "sourceKind": "risk-mechanism",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-43d56d85-9c9e-4354-8735-45e10ba25817",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "mechanism-03",
+            "grade": 3
+          },
+          {
+            "sourceKind": "case-library",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-4530554e-0a29-4dc9-854c-3458d4c4cc69",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "case-entry-03",
+            "grade": 3
+          }
+        ]
+      },
+      {
+        "queryId": "query-mechanism-04-over-excavation-settlement",
+        "queryText": "扩挖量超出设计控制值，地表累计沉降与变化速率同步增大，对应哪条过挖与地表沉降机理？",
+        "relevance": [
+          {
+            "sourceKind": "risk-mechanism",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-43d56d85-9c9e-4354-8735-45e10ba25817",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "mechanism-04",
+            "grade": 3
+          },
+          {
+            "sourceKind": "case-library",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-4530554e-0a29-4dc9-854c-3458d4c4cc69",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "case-entry-04",
+            "grade": 3
+          }
+        ]
+      },
+      {
+        "queryId": "query-mechanism-05-equipment-failure",
+        "queryText": "变径驱动或制动回路异常，装备在坡道段失去动力或制停能力，应识别何种施工装备故障机理？",
+        "relevance": [
+          {
+            "sourceKind": "risk-mechanism",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-43d56d85-9c9e-4354-8735-45e10ba25817",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "mechanism-05",
+            "grade": 3
+          },
+          {
+            "sourceKind": "case-library",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-4530554e-0a29-4dc9-854c-3458d4c4cc69",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "case-entry-05",
+            "grade": 3
+          }
+        ]
+      },
+      {
+        "queryId": "query-mechanism-06-assembly-connection",
+        "queryText": "狭小空间内拼装构件错位、连接件未紧固导致接缝承载能力不足，识别装配连接失效机理。",
+        "relevance": [
+          {
+            "sourceKind": "risk-mechanism",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-43d56d85-9c9e-4354-8735-45e10ba25817",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "mechanism-06",
+            "grade": 3
+          },
+          {
+            "sourceKind": "case-library",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-4530554e-0a29-4dc9-854c-3458d4c4cc69",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "case-entry-06",
+            "grade": 3
+          }
+        ]
+      },
+      {
+        "queryId": "gb-functional-standard-01-risk-management",
+        "queryText": "地下工程的风险等级依据哪些因素划分？哪份规范给出了风险分级和风险接受原则？",
+        "relevance": [
+          {
+            "sourceKind": "standard-library",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-2c73390c-07a2-4932-82ad-6a8310f9802e",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "standard-01-risk-management",
+            "grade": 3
+          }
+        ]
+      },
+      {
+        "queryId": "gb-functional-standard-02-monitoring",
+        "queryText": "盾构隧道管片结构与周围岩土体的监测项目，以及管片位移、收敛和地表沉降的控制值，应查哪些条款？",
+        "relevance": [
+          {
+            "sourceKind": "standard-library",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-2c73390c-07a2-4932-82ad-6a8310f9802e",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "standard-02-monitoring",
+            "grade": 3
+          }
+        ]
+      },
+      {
+        "queryId": "gb-functional-standard-03-shield-construction",
+        "queryText": "制定盾构施工监测预警标准与等级时要考虑哪些因素？警情报送条件在哪一条？",
+        "relevance": [
+          {
+            "sourceKind": "standard-library",
+            "sourceReleaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-2c73390c-07a2-4932-82ad-6a8310f9802e",
+                "versionId": "1"
+              }
+            },
+            "sourceEntryId": "standard-03-shield-construction",
+            "grade": 3
+          }
+        ]
+      }
+    ]
+  },
+  "functionalPrecheck": {
+    "datasetRef": {
+      "entityId": "gb-retrieval-functional",
+      "versionId": "20261215-v1"
+    },
+    "collectionName": "riskflow-retrieval-8649cabd0d7c8a4eb435f05b55f2b471",
+    "generationRef": {
+      "kind": "retrieval-generation",
+      "reference": {
+        "entityId": "retrieval-generation:gb-simulation-project:derived-release:a68d8e0fff3b618459d89b04343fca98767c6a116db0998ae0f7e178a73c499c",
+        "versionId": "sha256:8649cabd0d7c8a4eb435f05b55f2b47107e1b24c8f6e079778123576dd0f13e5"
+      }
+    },
+    "recalls": {
+      "denseRoute": 1,
+      "bm25Route": 1,
+      "fused": 1
+    },
+    "ndcg": 1,
+    "samples": [
+      {
+        "queryId": "query-mechanism-01-face-stability",
+        "relevant": [
+          "mechanism-01",
+          "case-entry-01"
+        ],
+        "hits": {
+          "denseRoute": {
+            "top": [
+              "mechanism-01",
+              "case-entry-01",
+              "mechanism-04",
+              "mechanism-02",
+              "mechanism-03"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          },
+          "bm25Route": {
+            "top": [
+              "mechanism-01",
+              "case-entry-01",
+              "case-entry-04",
+              "case-entry-03",
+              "mechanism-04"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          },
+          "fused": {
+            "top": [
+              "mechanism-01",
+              "case-entry-01",
+              "mechanism-04",
+              "case-entry-04",
+              "mechanism-03"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          }
+        },
+        "ndcg": 1
+      },
+      {
+        "queryId": "query-mechanism-02-support-failure",
+        "relevant": [
+          "mechanism-02",
+          "case-entry-02"
+        ],
+        "hits": {
+          "denseRoute": {
+            "top": [
+              "mechanism-02",
+              "case-entry-02",
+              "mechanism-06",
+              "mechanism-01",
+              "mechanism-04"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          },
+          "bm25Route": {
+            "top": [
+              "mechanism-02",
+              "case-entry-02",
+              "mechanism-06",
+              "mechanism-01",
+              "mechanism-04"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          },
+          "fused": {
+            "top": [
+              "mechanism-02",
+              "case-entry-02",
+              "mechanism-06",
+              "mechanism-01",
+              "mechanism-04"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          }
+        },
+        "ndcg": 1
+      },
+      {
+        "queryId": "query-mechanism-03-water-inrush",
+        "relevant": [
+          "mechanism-03",
+          "case-entry-03"
+        ],
+        "hits": {
+          "denseRoute": {
+            "top": [
+              "mechanism-03",
+              "case-entry-03",
+              "case-entry-01",
+              "mechanism-01",
+              "case-entry-04"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          },
+          "bm25Route": {
+            "top": [
+              "mechanism-03",
+              "case-entry-03",
+              "mechanism-01",
+              "case-entry-01",
+              "mechanism-05"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          },
+          "fused": {
+            "top": [
+              "mechanism-03",
+              "case-entry-03",
+              "case-entry-01",
+              "mechanism-01",
+              "mechanism-04"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          }
+        },
+        "ndcg": 1
+      },
+      {
+        "queryId": "query-mechanism-04-over-excavation-settlement",
+        "relevant": [
+          "mechanism-04",
+          "case-entry-04"
+        ],
+        "hits": {
+          "denseRoute": {
+            "top": [
+              "mechanism-04",
+              "case-entry-04",
+              "mechanism-01",
+              "mechanism-02",
+              "mechanism-03"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          },
+          "bm25Route": {
+            "top": [
+              "mechanism-04",
+              "case-entry-04",
+              "standard-02-monitoring",
+              "mechanism-01",
+              "mechanism-02"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          },
+          "fused": {
+            "top": [
+              "mechanism-04",
+              "case-entry-04",
+              "mechanism-01",
+              "mechanism-02",
+              "standard-02-monitoring"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          }
+        },
+        "ndcg": 1
+      },
+      {
+        "queryId": "query-mechanism-05-equipment-failure",
+        "relevant": [
+          "mechanism-05",
+          "case-entry-05"
+        ],
+        "hits": {
+          "denseRoute": {
+            "top": [
+              "mechanism-05",
+              "mechanism-06",
+              "case-entry-05",
+              "mechanism-01",
+              "mechanism-02"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          },
+          "bm25Route": {
+            "top": [
+              "mechanism-05",
+              "case-entry-05",
+              "mechanism-06",
+              "mechanism-01",
+              "mechanism-02"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          },
+          "fused": {
+            "top": [
+              "mechanism-05",
+              "case-entry-05",
+              "mechanism-06",
+              "mechanism-01",
+              "mechanism-02"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          }
+        },
+        "ndcg": 1
+      },
+      {
+        "queryId": "query-mechanism-06-assembly-connection",
+        "relevant": [
+          "mechanism-06",
+          "case-entry-06"
+        ],
+        "hits": {
+          "denseRoute": {
+            "top": [
+              "mechanism-06",
+              "case-entry-06",
+              "mechanism-02",
+              "mechanism-01",
+              "mechanism-05"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          },
+          "bm25Route": {
+            "top": [
+              "mechanism-06",
+              "case-entry-06",
+              "mechanism-01",
+              "mechanism-02",
+              "case-entry-02"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          },
+          "fused": {
+            "top": [
+              "mechanism-06",
+              "case-entry-06",
+              "mechanism-01",
+              "mechanism-02",
+              "case-entry-02"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          }
+        },
+        "ndcg": 1
+      },
+      {
+        "queryId": "gb-functional-standard-01-risk-management",
+        "relevant": [
+          "standard-01-risk-management"
+        ],
+        "hits": {
+          "denseRoute": {
+            "top": [
+              "standard-01-risk-management",
+              "standard-03-shield-construction",
+              "case-entry-01",
+              "standard-02-monitoring",
+              "case-entry-03"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          },
+          "bm25Route": {
+            "top": [
+              "standard-01-risk-management",
+              "standard-03-shield-construction",
+              "standard-02-monitoring",
+              "case-entry-03",
+              "case-entry-01"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          },
+          "fused": {
+            "top": [
+              "standard-01-risk-management",
+              "standard-03-shield-construction",
+              "standard-02-monitoring",
+              "case-entry-01",
+              "case-entry-03"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          }
+        },
+        "ndcg": 1
+      },
+      {
+        "queryId": "gb-functional-standard-02-monitoring",
+        "relevant": [
+          "standard-02-monitoring"
+        ],
+        "hits": {
+          "denseRoute": {
+            "top": [
+              "standard-02-monitoring",
+              "mechanism-04",
+              "standard-03-shield-construction",
+              "case-entry-04",
+              "case-entry-01"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          },
+          "bm25Route": {
+            "top": [
+              "standard-02-monitoring",
+              "standard-03-shield-construction",
+              "mechanism-04",
+              "case-entry-04",
+              "case-entry-02"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          },
+          "fused": {
+            "top": [
+              "standard-02-monitoring",
+              "mechanism-04",
+              "standard-03-shield-construction",
+              "case-entry-04",
+              "case-entry-02"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          }
+        },
+        "ndcg": 1
+      },
+      {
+        "queryId": "gb-functional-standard-03-shield-construction",
+        "relevant": [
+          "standard-03-shield-construction"
+        ],
+        "hits": {
+          "denseRoute": {
+            "top": [
+              "standard-03-shield-construction",
+              "standard-02-monitoring",
+              "mechanism-03",
+              "standard-01-risk-management",
+              "case-entry-01"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          },
+          "bm25Route": {
+            "top": [
+              "standard-03-shield-construction",
+              "standard-01-risk-management",
+              "mechanism-05",
+              "standard-02-monitoring",
+              "mechanism-01"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          },
+          "fused": {
+            "top": [
+              "standard-03-shield-construction",
+              "standard-01-risk-management",
+              "standard-02-monitoring",
+              "case-entry-05",
+              "mechanism-05"
+            ],
+            "misses": [],
+            "recallAt5": 1
+          }
+        },
+        "ndcg": 1
+      }
+    ]
+  },
+  "method": "两组诊断均只读查询第 2 版未激活集合的全部 15 个点，调用本机 qwen3-embedding:4b 和正式双路检索适配器。仅复算召回和排序，未计入正式激活。按用户决定保留前六题原文与机理、案例原分级。三份规范摘编分别考查风险分级、监测项目与控制值、预警标准与报送。每份规范直接对应一道题，按 3 级记录。按已知历史漏项调整了题集，结果不能用于论文准确性结论或独立泛化评测。"
+}

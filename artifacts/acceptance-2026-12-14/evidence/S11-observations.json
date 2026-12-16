@@ -1,0 +1,1170 @@
+{
+  "qualification": "合成样本，待甲方复核",
+  "method": "S06、S07 由助手使用正式交付接口，操作员独立会话均登出 204。只读核对四次回执与批次、来源。Chrome 按两序列分别展开选项。",
+  "scope": "仅监测读数。未据此登记执行、反馈、偏差或推断现场因果。",
+  "samples": [
+    {
+      "source_metadata": {
+        "availableAt": "2026-05-12T00:03:00.000Z",
+        "sourceProvenance": {
+          "origins": [
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 2,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 4,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 5,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 1,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 3,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 6,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            }
+          ],
+          "original": {
+            "unit": "kPa",
+            "value": "148.0",
+            "observedAt": "2026-05-12T08:00:00+08:00"
+          },
+          "reviewRef": {
+            "entityId": "ingestion-b589ade22518568f389216769b1581532c4a8ed1",
+            "versionId": "sha256:02e2dc36b865ab9291f4bbd90f543c3574f79181a312dbba4f73be3979878077"
+          },
+          "correctionIds": [],
+          "preparedWorkspaceRef": {
+            "kind": "source-ingestion-workspace",
+            "reference": {
+              "entityId": "source-ingestion-2d747a65-19b9-493d-9040-6da1466f4d99",
+              "versionId": "3"
+            }
+          }
+        }
+      },
+      "evidence_references": [
+        {
+          "kind": "file",
+          "locator": {
+            "location": {
+              "kind": "table",
+              "sheet": "csv",
+              "table": "csv_1",
+              "rowRange": {
+                "end": 4,
+                "start": 1
+              },
+              "columnRange": {
+                "end": 6,
+                "start": 1
+              }
+            },
+            "sourceSegmentId": "s_ab9603028abdc8889848de129e55ba01-p65ffb8d1185720e6b6998df70f052cda5baa9a606624681ce1ea1591ede5061a_csv_1-csv_1"
+          },
+          "originalRef": {
+            "kind": "material-original",
+            "reference": {
+              "entityId": "import-item-94f3835b1b161c7cfa329236093e989d8150722bb7edebfda23f46421712c882",
+              "versionId": "sha256:85153722ef69b981164140e829d68f3242135cdd07b8b7b0bab82d22e837cad0"
+            }
+          },
+          "parseResultRef": {
+            "kind": "material-parse-result",
+            "reference": {
+              "entityId": "source-parse-38808a6b0b36fad02404cb54ef15e406e325b5ca4a588efc9eaa5f8a676c1783",
+              "versionId": "1"
+            }
+          }
+        }
+      ],
+      "series_id": "series-GB-LINE-CP-01",
+      "source_sample_key": "GB-LINE-S01",
+      "sampled_at": "2026-05-12T00:00:00+00:00",
+      "value": 148,
+      "unit": "kPa",
+      "batch_id": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90",
+      "sample_version_id": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S01",
+      "relation_kind": "original",
+      "previous_sample_version_id": null,
+      "recorded_at": "2026-12-15T17:06:32.32+00:00",
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_ab9603028abdc8889848de129e55ba01",
+          "versionId": "1"
+        }
+      }
+    },
+    {
+      "source_metadata": {
+        "availableAt": "2026-05-12T00:03:00.000Z",
+        "sourceProvenance": {
+          "origins": [
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 2,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 4,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 5,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 1,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 3,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 6,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            }
+          ],
+          "original": {
+            "unit": "mm",
+            "value": "2.1",
+            "observedAt": "2026-05-12T08:00:00+08:00"
+          },
+          "reviewRef": {
+            "entityId": "ingestion-cdae5a81228cfa4b7e453fe871df0bf746d6e635",
+            "versionId": "sha256:3f54be146316363af7518750ebc415f68c3ff862cac6b4060313b510a950577e"
+          },
+          "correctionIds": [],
+          "preparedWorkspaceRef": {
+            "kind": "source-ingestion-workspace",
+            "reference": {
+              "entityId": "source-ingestion-63443547-4245-4982-8979-e0717bc53b48",
+              "versionId": "3"
+            }
+          }
+        }
+      },
+      "evidence_references": [
+        {
+          "kind": "file",
+          "locator": {
+            "location": {
+              "kind": "table",
+              "sheet": "csv",
+              "table": "csv_1",
+              "rowRange": {
+                "end": 4,
+                "start": 1
+              },
+              "columnRange": {
+                "end": 6,
+                "start": 1
+              }
+            },
+            "sourceSegmentId": "s_f0f648e42c1926ec27bf1b59820d74da-p4e0c454dc6c2c6f51874d08338a57174880d2e9254a3b4101ab4d2fda1309b41_csv_1-csv_1"
+          },
+          "originalRef": {
+            "kind": "material-original",
+            "reference": {
+              "entityId": "import-item-d38edfc51fa4b6de6858165d9659bf764727b7fa5d50a821dfe7479d3b46f8f0",
+              "versionId": "sha256:7548baf80d617eb8e563c2a4ac5fa72ec264404dbea78efdbde5303aae8523e4"
+            }
+          },
+          "parseResultRef": {
+            "kind": "material-parse-result",
+            "reference": {
+              "entityId": "source-parse-9e6c9dd84d5614942d29fe9c906a4a597650767908ed391c1ed56064547072b4",
+              "versionId": "1"
+            }
+          }
+        }
+      ],
+      "series_id": "series-GB-LINE-ST-01",
+      "source_sample_key": "GB-LINE-S01",
+      "sampled_at": "2026-05-12T00:00:00+00:00",
+      "value": 2.1,
+      "unit": "mm",
+      "batch_id": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae",
+      "sample_version_id": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S01",
+      "relation_kind": "original",
+      "previous_sample_version_id": null,
+      "recorded_at": "2026-12-15T17:09:26.507+00:00",
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_f0f648e42c1926ec27bf1b59820d74da",
+          "versionId": "1"
+        }
+      }
+    },
+    {
+      "source_metadata": {
+        "availableAt": "2026-05-12T02:03:00.000Z",
+        "sourceProvenance": {
+          "origins": [
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 2,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 4,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 5,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 1,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 3,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 6,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            }
+          ],
+          "original": {
+            "unit": "kPa",
+            "value": "156.0",
+            "observedAt": "2026-05-12T10:00:00+08:00"
+          },
+          "reviewRef": {
+            "entityId": "ingestion-b589ade22518568f389216769b1581532c4a8ed1",
+            "versionId": "sha256:02e2dc36b865ab9291f4bbd90f543c3574f79181a312dbba4f73be3979878077"
+          },
+          "correctionIds": [],
+          "preparedWorkspaceRef": {
+            "kind": "source-ingestion-workspace",
+            "reference": {
+              "entityId": "source-ingestion-2d747a65-19b9-493d-9040-6da1466f4d99",
+              "versionId": "3"
+            }
+          }
+        }
+      },
+      "evidence_references": [
+        {
+          "kind": "file",
+          "locator": {
+            "location": {
+              "kind": "table",
+              "sheet": "csv",
+              "table": "csv_1",
+              "rowRange": {
+                "end": 4,
+                "start": 1
+              },
+              "columnRange": {
+                "end": 6,
+                "start": 1
+              }
+            },
+            "sourceSegmentId": "s_ab9603028abdc8889848de129e55ba01-p65ffb8d1185720e6b6998df70f052cda5baa9a606624681ce1ea1591ede5061a_csv_1-csv_1"
+          },
+          "originalRef": {
+            "kind": "material-original",
+            "reference": {
+              "entityId": "import-item-94f3835b1b161c7cfa329236093e989d8150722bb7edebfda23f46421712c882",
+              "versionId": "sha256:85153722ef69b981164140e829d68f3242135cdd07b8b7b0bab82d22e837cad0"
+            }
+          },
+          "parseResultRef": {
+            "kind": "material-parse-result",
+            "reference": {
+              "entityId": "source-parse-38808a6b0b36fad02404cb54ef15e406e325b5ca4a588efc9eaa5f8a676c1783",
+              "versionId": "1"
+            }
+          }
+        }
+      ],
+      "series_id": "series-GB-LINE-CP-01",
+      "source_sample_key": "GB-LINE-S02",
+      "sampled_at": "2026-05-12T02:00:00+00:00",
+      "value": 156,
+      "unit": "kPa",
+      "batch_id": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90",
+      "sample_version_id": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S02",
+      "relation_kind": "original",
+      "previous_sample_version_id": null,
+      "recorded_at": "2026-12-15T17:06:32.32+00:00",
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_ab9603028abdc8889848de129e55ba01",
+          "versionId": "1"
+        }
+      }
+    },
+    {
+      "source_metadata": {
+        "availableAt": "2026-05-12T02:03:00.000Z",
+        "sourceProvenance": {
+          "origins": [
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 2,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 4,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 5,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 1,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 3,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 6,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            }
+          ],
+          "original": {
+            "unit": "mm",
+            "value": "3.2",
+            "observedAt": "2026-05-12T10:00:00+08:00"
+          },
+          "reviewRef": {
+            "entityId": "ingestion-cdae5a81228cfa4b7e453fe871df0bf746d6e635",
+            "versionId": "sha256:3f54be146316363af7518750ebc415f68c3ff862cac6b4060313b510a950577e"
+          },
+          "correctionIds": [],
+          "preparedWorkspaceRef": {
+            "kind": "source-ingestion-workspace",
+            "reference": {
+              "entityId": "source-ingestion-63443547-4245-4982-8979-e0717bc53b48",
+              "versionId": "3"
+            }
+          }
+        }
+      },
+      "evidence_references": [
+        {
+          "kind": "file",
+          "locator": {
+            "location": {
+              "kind": "table",
+              "sheet": "csv",
+              "table": "csv_1",
+              "rowRange": {
+                "end": 4,
+                "start": 1
+              },
+              "columnRange": {
+                "end": 6,
+                "start": 1
+              }
+            },
+            "sourceSegmentId": "s_f0f648e42c1926ec27bf1b59820d74da-p4e0c454dc6c2c6f51874d08338a57174880d2e9254a3b4101ab4d2fda1309b41_csv_1-csv_1"
+          },
+          "originalRef": {
+            "kind": "material-original",
+            "reference": {
+              "entityId": "import-item-d38edfc51fa4b6de6858165d9659bf764727b7fa5d50a821dfe7479d3b46f8f0",
+              "versionId": "sha256:7548baf80d617eb8e563c2a4ac5fa72ec264404dbea78efdbde5303aae8523e4"
+            }
+          },
+          "parseResultRef": {
+            "kind": "material-parse-result",
+            "reference": {
+              "entityId": "source-parse-9e6c9dd84d5614942d29fe9c906a4a597650767908ed391c1ed56064547072b4",
+              "versionId": "1"
+            }
+          }
+        }
+      ],
+      "series_id": "series-GB-LINE-ST-01",
+      "source_sample_key": "GB-LINE-S02",
+      "sampled_at": "2026-05-12T02:00:00+00:00",
+      "value": 3.2,
+      "unit": "mm",
+      "batch_id": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae",
+      "sample_version_id": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S02",
+      "relation_kind": "original",
+      "previous_sample_version_id": null,
+      "recorded_at": "2026-12-15T17:09:26.507+00:00",
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_f0f648e42c1926ec27bf1b59820d74da",
+          "versionId": "1"
+        }
+      }
+    },
+    {
+      "source_metadata": {
+        "availableAt": "2026-05-12T04:04:00.000Z",
+        "sourceProvenance": {
+          "origins": [
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 2,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 4,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 5,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 1,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 3,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 6,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            }
+          ],
+          "original": {
+            "unit": "kPa",
+            "value": "188.0",
+            "observedAt": "2026-05-12T12:00:00+08:00"
+          },
+          "reviewRef": {
+            "entityId": "ingestion-b589ade22518568f389216769b1581532c4a8ed1",
+            "versionId": "sha256:02e2dc36b865ab9291f4bbd90f543c3574f79181a312dbba4f73be3979878077"
+          },
+          "correctionIds": [],
+          "preparedWorkspaceRef": {
+            "kind": "source-ingestion-workspace",
+            "reference": {
+              "entityId": "source-ingestion-2d747a65-19b9-493d-9040-6da1466f4d99",
+              "versionId": "3"
+            }
+          }
+        }
+      },
+      "evidence_references": [
+        {
+          "kind": "file",
+          "locator": {
+            "location": {
+              "kind": "table",
+              "sheet": "csv",
+              "table": "csv_1",
+              "rowRange": {
+                "end": 4,
+                "start": 1
+              },
+              "columnRange": {
+                "end": 6,
+                "start": 1
+              }
+            },
+            "sourceSegmentId": "s_ab9603028abdc8889848de129e55ba01-p65ffb8d1185720e6b6998df70f052cda5baa9a606624681ce1ea1591ede5061a_csv_1-csv_1"
+          },
+          "originalRef": {
+            "kind": "material-original",
+            "reference": {
+              "entityId": "import-item-94f3835b1b161c7cfa329236093e989d8150722bb7edebfda23f46421712c882",
+              "versionId": "sha256:85153722ef69b981164140e829d68f3242135cdd07b8b7b0bab82d22e837cad0"
+            }
+          },
+          "parseResultRef": {
+            "kind": "material-parse-result",
+            "reference": {
+              "entityId": "source-parse-38808a6b0b36fad02404cb54ef15e406e325b5ca4a588efc9eaa5f8a676c1783",
+              "versionId": "1"
+            }
+          }
+        }
+      ],
+      "series_id": "series-GB-LINE-CP-01",
+      "source_sample_key": "GB-LINE-S03",
+      "sampled_at": "2026-05-12T04:00:00+00:00",
+      "value": 188,
+      "unit": "kPa",
+      "batch_id": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90",
+      "sample_version_id": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S03",
+      "relation_kind": "original",
+      "previous_sample_version_id": null,
+      "recorded_at": "2026-12-15T17:06:32.32+00:00",
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_ab9603028abdc8889848de129e55ba01",
+          "versionId": "1"
+        }
+      }
+    },
+    {
+      "source_metadata": {
+        "availableAt": "2026-05-12T04:04:00.000Z",
+        "sourceProvenance": {
+          "origins": [
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 2,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 4,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 5,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 1,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 3,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 6,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            }
+          ],
+          "original": {
+            "unit": "mm",
+            "value": "5.4",
+            "observedAt": "2026-05-12T12:00:00+08:00"
+          },
+          "reviewRef": {
+            "entityId": "ingestion-cdae5a81228cfa4b7e453fe871df0bf746d6e635",
+            "versionId": "sha256:3f54be146316363af7518750ebc415f68c3ff862cac6b4060313b510a950577e"
+          },
+          "correctionIds": [],
+          "preparedWorkspaceRef": {
+            "kind": "source-ingestion-workspace",
+            "reference": {
+              "entityId": "source-ingestion-63443547-4245-4982-8979-e0717bc53b48",
+              "versionId": "3"
+            }
+          }
+        }
+      },
+      "evidence_references": [
+        {
+          "kind": "file",
+          "locator": {
+            "location": {
+              "kind": "table",
+              "sheet": "csv",
+              "table": "csv_1",
+              "rowRange": {
+                "end": 4,
+                "start": 1
+              },
+              "columnRange": {
+                "end": 6,
+                "start": 1
+              }
+            },
+            "sourceSegmentId": "s_f0f648e42c1926ec27bf1b59820d74da-p4e0c454dc6c2c6f51874d08338a57174880d2e9254a3b4101ab4d2fda1309b41_csv_1-csv_1"
+          },
+          "originalRef": {
+            "kind": "material-original",
+            "reference": {
+              "entityId": "import-item-d38edfc51fa4b6de6858165d9659bf764727b7fa5d50a821dfe7479d3b46f8f0",
+              "versionId": "sha256:7548baf80d617eb8e563c2a4ac5fa72ec264404dbea78efdbde5303aae8523e4"
+            }
+          },
+          "parseResultRef": {
+            "kind": "material-parse-result",
+            "reference": {
+              "entityId": "source-parse-9e6c9dd84d5614942d29fe9c906a4a597650767908ed391c1ed56064547072b4",
+              "versionId": "1"
+            }
+          }
+        }
+      ],
+      "series_id": "series-GB-LINE-ST-01",
+      "source_sample_key": "GB-LINE-S03",
+      "sampled_at": "2026-05-12T04:00:00+00:00",
+      "value": 5.4,
+      "unit": "mm",
+      "batch_id": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae",
+      "sample_version_id": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S03",
+      "relation_kind": "original",
+      "previous_sample_version_id": null,
+      "recorded_at": "2026-12-15T17:09:26.507+00:00",
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_f0f648e42c1926ec27bf1b59820d74da",
+          "versionId": "1"
+        }
+      }
+    },
+    {
+      "source_metadata": {
+        "availableAt": "2026-05-12T06:06:00.000Z"
+      },
+      "evidence_references": [
+        {
+          "kind": "manual",
+          "recordKey": "GB-LINE-S04",
+          "deliveryRef": {
+            "kind": "monitoring-delivery",
+            "reference": {
+              "entityId": "web-monitoring-delivery-gb-simulation-project-03365f0d-2e86-43a0-b552-4b3bdf05a2f0",
+              "versionId": "1"
+            }
+          }
+        }
+      ],
+      "series_id": "series-GB-LINE-CP-01",
+      "source_sample_key": "GB-LINE-S04",
+      "sampled_at": "2026-05-12T06:00:00+00:00",
+      "value": 193,
+      "unit": "kPa",
+      "batch_id": "monitoring-batch:series-GB-LINE-CP-01:de58ee354db73158cc88bbf7fac4b30f",
+      "sample_version_id": "monitoring-batch:series-GB-LINE-CP-01:de58ee354db73158cc88bbf7fac4b30f:GB-LINE-S04",
+      "relation_kind": "original",
+      "previous_sample_version_id": null,
+      "recorded_at": "2026-12-15T20:21:15.193+00:00",
+      "source_version_ref": null
+    },
+    {
+      "source_metadata": {
+        "availableAt": "2026-05-12T06:06:00.000Z"
+      },
+      "evidence_references": [
+        {
+          "kind": "manual",
+          "recordKey": "GB-LINE-S04",
+          "deliveryRef": {
+            "kind": "monitoring-delivery",
+            "reference": {
+              "entityId": "web-monitoring-delivery-gb-simulation-project-2b1c9f74-c0ca-4d9b-b80c-4ad309493474",
+              "versionId": "1"
+            }
+          }
+        }
+      ],
+      "series_id": "series-GB-LINE-ST-01",
+      "source_sample_key": "GB-LINE-S04",
+      "sampled_at": "2026-05-12T06:00:00+00:00",
+      "value": 7,
+      "unit": "mm",
+      "batch_id": "monitoring-batch:series-GB-LINE-ST-01:41c46a0bd2adbdbd9d882b2a439bb8a4",
+      "sample_version_id": "monitoring-batch:series-GB-LINE-ST-01:41c46a0bd2adbdbd9d882b2a439bb8a4:GB-LINE-S04",
+      "relation_kind": "original",
+      "previous_sample_version_id": null,
+      "recorded_at": "2026-12-15T20:20:19.763+00:00",
+      "source_version_ref": null
+    },
+    {
+      "source_metadata": {
+        "availableAt": "2026-05-12T08:05:00.000Z"
+      },
+      "evidence_references": [
+        {
+          "kind": "manual",
+          "recordKey": "GB-LINE-S05",
+          "deliveryRef": {
+            "kind": "monitoring-delivery",
+            "reference": {
+              "entityId": "web-monitoring-delivery-gb-simulation-project-13386a0b-190c-49a0-b816-fc811cca129a",
+              "versionId": "1"
+            }
+          }
+        }
+      ],
+      "series_id": "series-GB-LINE-CP-01",
+      "source_sample_key": "GB-LINE-S05",
+      "sampled_at": "2026-05-12T08:00:00+00:00",
+      "value": 182,
+      "unit": "kPa",
+      "batch_id": "monitoring-batch:series-GB-LINE-CP-01:759b80093a83982196430734268fd94b",
+      "sample_version_id": "monitoring-batch:series-GB-LINE-CP-01:759b80093a83982196430734268fd94b:GB-LINE-S05",
+      "relation_kind": "original",
+      "previous_sample_version_id": null,
+      "recorded_at": "2026-12-15T20:29:33.24+00:00",
+      "source_version_ref": null
+    },
+    {
+      "source_metadata": {
+        "availableAt": "2026-05-12T08:20:00.000Z"
+      },
+      "evidence_references": [
+        {
+          "kind": "manual",
+          "recordKey": "GB-LINE-S05",
+          "deliveryRef": {
+            "kind": "monitoring-delivery",
+            "reference": {
+              "entityId": "web-monitoring-delivery-gb-simulation-project-674bd4c3-8d9f-4bbd-afbc-93ca6dda16c6",
+              "versionId": "1"
+            }
+          }
+        }
+      ],
+      "series_id": "series-GB-LINE-CP-01",
+      "source_sample_key": "GB-LINE-S05",
+      "sampled_at": "2026-05-12T08:00:00+00:00",
+      "value": 174,
+      "unit": "kPa",
+      "batch_id": "monitoring-batch:series-GB-LINE-CP-01:e7894222161bbe4a3c83f2a27b45e502",
+      "sample_version_id": "monitoring-batch:series-GB-LINE-CP-01:e7894222161bbe4a3c83f2a27b45e502:GB-LINE-S05",
+      "relation_kind": "correction",
+      "previous_sample_version_id": "monitoring-batch:series-GB-LINE-CP-01:759b80093a83982196430734268fd94b:GB-LINE-S05",
+      "recorded_at": "2026-12-15T20:32:51.143+00:00",
+      "source_version_ref": null
+    },
+    {
+      "source_metadata": {
+        "availableAt": "2026-05-12T08:05:00.000Z"
+      },
+      "evidence_references": [
+        {
+          "kind": "manual",
+          "recordKey": "GB-LINE-S05",
+          "deliveryRef": {
+            "kind": "monitoring-delivery",
+            "reference": {
+              "entityId": "web-monitoring-delivery-gb-simulation-project-7f651cd8-492a-4731-a27c-db56420a4e7e",
+              "versionId": "1"
+            }
+          }
+        }
+      ],
+      "series_id": "series-GB-LINE-ST-01",
+      "source_sample_key": "GB-LINE-S05",
+      "sampled_at": "2026-05-12T08:00:00+00:00",
+      "value": 7.7,
+      "unit": "mm",
+      "batch_id": "monitoring-batch:series-GB-LINE-ST-01:2e35ad629fa0077ef6d2538af03ae3be",
+      "sample_version_id": "monitoring-batch:series-GB-LINE-ST-01:2e35ad629fa0077ef6d2538af03ae3be:GB-LINE-S05",
+      "relation_kind": "original",
+      "previous_sample_version_id": null,
+      "recorded_at": "2026-12-15T20:29:59.27+00:00",
+      "source_version_ref": null
+    },
+    {
+      "source_metadata": {
+        "availableAt": "2026-05-12T10:06:00.000Z"
+      },
+      "evidence_references": [
+        {
+          "kind": "manual",
+          "recordKey": "GB-LINE-S06",
+          "deliveryRef": {
+            "kind": "monitoring-delivery",
+            "reference": {
+              "entityId": "gb-line-manual-GB-LINE-S06-series-GB-LINE-CP-01",
+              "versionId": "1"
+            }
+          }
+        }
+      ],
+      "series_id": "series-GB-LINE-CP-01",
+      "source_sample_key": "GB-LINE-S06",
+      "sampled_at": "2026-05-12T10:00:00+00:00",
+      "value": 169,
+      "unit": "kPa",
+      "batch_id": "monitoring-batch:series-GB-LINE-CP-01:ba6ae0337cd680c39a5db0feb963d809",
+      "sample_version_id": "monitoring-batch:series-GB-LINE-CP-01:ba6ae0337cd680c39a5db0feb963d809:GB-LINE-S06",
+      "relation_kind": "original",
+      "previous_sample_version_id": null,
+      "recorded_at": "2026-12-15T20:36:29.286+00:00",
+      "source_version_ref": null
+    },
+    {
+      "source_metadata": {
+        "availableAt": "2026-05-12T10:06:00.000Z"
+      },
+      "evidence_references": [
+        {
+          "kind": "manual",
+          "recordKey": "GB-LINE-S06",
+          "deliveryRef": {
+            "kind": "monitoring-delivery",
+            "reference": {
+              "entityId": "gb-line-manual-GB-LINE-S06-series-GB-LINE-ST-01",
+              "versionId": "1"
+            }
+          }
+        }
+      ],
+      "series_id": "series-GB-LINE-ST-01",
+      "source_sample_key": "GB-LINE-S06",
+      "sampled_at": "2026-05-12T10:00:00+00:00",
+      "value": 7.9,
+      "unit": "mm",
+      "batch_id": "monitoring-batch:series-GB-LINE-ST-01:7013372365763d043231736f893efd28",
+      "sample_version_id": "monitoring-batch:series-GB-LINE-ST-01:7013372365763d043231736f893efd28:GB-LINE-S06",
+      "relation_kind": "original",
+      "previous_sample_version_id": null,
+      "recorded_at": "2026-12-15T20:36:29.037+00:00",
+      "source_version_ref": null
+    },
+    {
+      "source_metadata": {
+        "availableAt": "2026-05-12T12:04:00.000Z"
+      },
+      "evidence_references": [
+        {
+          "kind": "manual",
+          "recordKey": "GB-LINE-S07",
+          "deliveryRef": {
+            "kind": "monitoring-delivery",
+            "reference": {
+              "entityId": "gb-line-manual-GB-LINE-S07-series-GB-LINE-CP-01",
+              "versionId": "1"
+            }
+          }
+        }
+      ],
+      "series_id": "series-GB-LINE-CP-01",
+      "source_sample_key": "GB-LINE-S07",
+      "sampled_at": "2026-05-12T12:00:00+00:00",
+      "value": 166,
+      "unit": "kPa",
+      "batch_id": "monitoring-batch:series-GB-LINE-CP-01:6db9e7491d840f64f08b4001a9047770",
+      "sample_version_id": "monitoring-batch:series-GB-LINE-CP-01:6db9e7491d840f64f08b4001a9047770:GB-LINE-S07",
+      "relation_kind": "original",
+      "previous_sample_version_id": null,
+      "recorded_at": "2026-12-15T20:37:08.352+00:00",
+      "source_version_ref": null
+    },
+    {
+      "source_metadata": {
+        "availableAt": "2026-05-12T12:04:00.000Z"
+      },
+      "evidence_references": [
+        {
+          "kind": "manual",
+          "recordKey": "GB-LINE-S07",
+          "deliveryRef": {
+            "kind": "monitoring-delivery",
+            "reference": {
+              "entityId": "gb-line-manual-GB-LINE-S07-series-GB-LINE-ST-01",
+              "versionId": "1"
+            }
+          }
+        }
+      ],
+      "series_id": "series-GB-LINE-ST-01",
+      "source_sample_key": "GB-LINE-S07",
+      "sampled_at": "2026-05-12T12:00:00+00:00",
+      "value": 8,
+      "unit": "mm",
+      "batch_id": "monitoring-batch:series-GB-LINE-ST-01:c150ccd3dbf38e6915e6d45622ccb5e6",
+      "sample_version_id": "monitoring-batch:series-GB-LINE-ST-01:c150ccd3dbf38e6915e6d45622ccb5e6:GB-LINE-S07",
+      "relation_kind": "original",
+      "previous_sample_version_id": null,
+      "recorded_at": "2026-12-15T20:37:08.141+00:00",
+      "source_version_ref": null
+    }
+  ],
+  "receipts": [
+    {
+      "status": 200,
+      "body": {
+        "deliveryRef": {
+          "kind": "monitoring-delivery",
+          "reference": {
+            "entityId": "gb-line-manual-GB-LINE-S06-series-GB-LINE-ST-01",
+            "versionId": "1"
+          }
+        },
+        "sourceRef": {
+          "kind": "manual",
+          "recordedBy": "account-d4b83634-e635-4788-ad96-cc6175a669f0",
+          "recordedAt": "2026-12-15T20:36:28.833Z"
+        },
+        "recordedBy": "account-d4b83634-e635-4788-ad96-cc6175a669f0",
+        "recordedAt": "2026-12-15T20:36:28.833Z",
+        "sequences": [
+          {
+            "monitoringSeriesRef": {
+              "kind": "monitoring-series",
+              "reference": {
+                "entityId": "series-GB-LINE-ST-01",
+                "versionId": "1"
+              }
+            },
+            "status": "succeeded",
+            "monitoringBatchRefs": [
+              {
+                "kind": "monitoring-batch",
+                "reference": {
+                  "entityId": "monitoring-batch:series-GB-LINE-ST-01:7013372365763d043231736f893efd28",
+                  "versionId": "1"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "status": 200,
+      "body": {
+        "deliveryRef": {
+          "kind": "monitoring-delivery",
+          "reference": {
+            "entityId": "gb-line-manual-GB-LINE-S06-series-GB-LINE-CP-01",
+            "versionId": "1"
+          }
+        },
+        "sourceRef": {
+          "kind": "manual",
+          "recordedBy": "account-d4b83634-e635-4788-ad96-cc6175a669f0",
+          "recordedAt": "2026-12-15T20:36:29.115Z"
+        },
+        "recordedBy": "account-d4b83634-e635-4788-ad96-cc6175a669f0",
+        "recordedAt": "2026-12-15T20:36:29.115Z",
+        "sequences": [
+          {
+            "monitoringSeriesRef": {
+              "kind": "monitoring-series",
+              "reference": {
+                "entityId": "series-GB-LINE-CP-01",
+                "versionId": "1"
+              }
+            },
+            "status": "succeeded",
+            "monitoringBatchRefs": [
+              {
+                "kind": "monitoring-batch",
+                "reference": {
+                  "entityId": "monitoring-batch:series-GB-LINE-CP-01:ba6ae0337cd680c39a5db0feb963d809",
+                  "versionId": "1"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "status": 200,
+      "body": {
+        "deliveryRef": {
+          "kind": "monitoring-delivery",
+          "reference": {
+            "entityId": "gb-line-manual-GB-LINE-S07-series-GB-LINE-ST-01",
+            "versionId": "1"
+          }
+        },
+        "sourceRef": {
+          "kind": "manual",
+          "recordedBy": "account-d4b83634-e635-4788-ad96-cc6175a669f0",
+          "recordedAt": "2026-12-15T20:37:07.914Z"
+        },
+        "recordedBy": "account-d4b83634-e635-4788-ad96-cc6175a669f0",
+        "recordedAt": "2026-12-15T20:37:07.914Z",
+        "sequences": [
+          {
+            "monitoringSeriesRef": {
+              "kind": "monitoring-series",
+              "reference": {
+                "entityId": "series-GB-LINE-ST-01",
+                "versionId": "1"
+              }
+            },
+            "status": "succeeded",
+            "monitoringBatchRefs": [
+              {
+                "kind": "monitoring-batch",
+                "reference": {
+                  "entityId": "monitoring-batch:series-GB-LINE-ST-01:c150ccd3dbf38e6915e6d45622ccb5e6",
+                  "versionId": "1"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "status": 200,
+      "body": {
+        "deliveryRef": {
+          "kind": "monitoring-delivery",
+          "reference": {
+            "entityId": "gb-line-manual-GB-LINE-S07-series-GB-LINE-CP-01",
+            "versionId": "1"
+          }
+        },
+        "sourceRef": {
+          "kind": "manual",
+          "recordedBy": "account-d4b83634-e635-4788-ad96-cc6175a669f0",
+          "recordedAt": "2026-12-15T20:37:08.201Z"
+        },
+        "recordedBy": "account-d4b83634-e635-4788-ad96-cc6175a669f0",
+        "recordedAt": "2026-12-15T20:37:08.201Z",
+        "sequences": [
+          {
+            "monitoringSeriesRef": {
+              "kind": "monitoring-series",
+              "reference": {
+                "entityId": "series-GB-LINE-CP-01",
+                "versionId": "1"
+              }
+            },
+            "status": "succeeded",
+            "monitoringBatchRefs": [
+              {
+                "kind": "monitoring-batch",
+                "reference": {
+                  "entityId": "monitoring-batch:series-GB-LINE-CP-01:6db9e7491d840f64f08b4001a9047770",
+                  "versionId": "1"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "currentVersions": [
+    "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S01",
+    "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S01",
+    "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S02",
+    "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S02",
+    "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S03",
+    "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S03",
+    "monitoring-batch:series-GB-LINE-CP-01:de58ee354db73158cc88bbf7fac4b30f:GB-LINE-S04",
+    "monitoring-batch:series-GB-LINE-ST-01:41c46a0bd2adbdbd9d882b2a439bb8a4:GB-LINE-S04",
+    "monitoring-batch:series-GB-LINE-CP-01:e7894222161bbe4a3c83f2a27b45e502:GB-LINE-S05",
+    "monitoring-batch:series-GB-LINE-ST-01:2e35ad629fa0077ef6d2538af03ae3be:GB-LINE-S05",
+    "monitoring-batch:series-GB-LINE-CP-01:ba6ae0337cd680c39a5db0feb963d809:GB-LINE-S06",
+    "monitoring-batch:series-GB-LINE-ST-01:7013372365763d043231736f893efd28:GB-LINE-S06",
+    "monitoring-batch:series-GB-LINE-CP-01:6db9e7491d840f64f08b4001a9047770:GB-LINE-S07",
+    "monitoring-batch:series-GB-LINE-ST-01:c150ccd3dbf38e6915e6d45622ccb5e6:GB-LINE-S07"
+  ],
+  "lastTwoSettlementDeltasMm": [
+    0.2,
+    0.1
+  ]
+}

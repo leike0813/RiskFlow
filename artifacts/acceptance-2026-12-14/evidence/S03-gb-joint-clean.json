@@ -1,0 +1,163 @@
+{
+  "task": "agent-task:gb-simulation-project:data-cleaning-task-2dae8af2bd3fa5b534a5fa0ca651600baf221a04",
+  "audit": "audit-web-engineering-data.source-processing-complete-cleaning-gb-simulation-project-435e47de-a364-4b00-b691-e859d4944ef5",
+  "model": {
+    "entityId": "deepseek-flash-acceptance",
+    "versionId": "20261214-v1"
+  },
+  "scope": [
+    {
+      "kind": "spatial-scope",
+      "reference": {
+        "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+        "versionId": "3"
+      }
+    }
+  ],
+  "turns": 1,
+  "usage": {
+    "objects": 0,
+    "candidates": 1,
+    "inputBytes": 2960,
+    "corrections": 0,
+    "inputTokens": 2594,
+    "outputBytes": 125,
+    "outputTokens": 886,
+    "contextTokens": 3480,
+    "toolInvocations": 0,
+    "modelInvocations": 1,
+    "transientRetries": 0,
+    "supplementarySearches": 0
+  },
+  "inputs": [
+    {
+      "ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_bb867a0573a1fcacc7dc2576fdedfc24",
+          "versionId": "1"
+        }
+      },
+      "name": "01-GB-DEV-专项施工方案.pdf",
+      "total": 20,
+      "retained": 20,
+      "availability": "available"
+    },
+    {
+      "ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_815b27bb0f26b36670c5499fb51cbce8",
+          "versionId": "1"
+        }
+      },
+      "name": "02-GB-DEV-地质说明.pdf",
+      "total": 33,
+      "retained": 33,
+      "availability": "available"
+    },
+    {
+      "ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_5be53fad9a263e402d034b666984f4f6",
+          "versionId": "1"
+        }
+      },
+      "name": "03-02-GB-DEV-工序日志-变径空间扩挖.pdf",
+      "total": 9,
+      "retained": 9,
+      "availability": "available"
+    },
+    {
+      "ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_250996cc639475f579318c8f5b10b97b",
+          "versionId": "1"
+        }
+      },
+      "name": "03-04-GB-DEV-工序日志-盾体扩径.pdf",
+      "total": 13,
+      "retained": 13,
+      "availability": "available"
+    },
+    {
+      "ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_86e6a47fa2ea02a8e19e0f121cc531a7",
+          "versionId": "1"
+        }
+      },
+      "name": "03-05-GB-DEV-工序日志-缩径转换.pdf",
+      "total": 13,
+      "retained": 13,
+      "availability": "available"
+    },
+    {
+      "ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_232a11fb79af337df219161a2be69291",
+          "versionId": "1"
+        }
+      },
+      "name": "09-GB-DEV-测点监测表.csv",
+      "total": 1,
+      "retained": 1,
+      "availability": "available"
+    }
+  ],
+  "notice": "合成样本，待甲方复核",
+  "result": {
+    "kind": "content-artifact",
+    "reference": {
+      "entityId": "data-cleaning-result-2dae8af2bd3fa5b534a5fa0ca651600baf221a04",
+      "versionId": "sha256:fbf8b1e0ab56593e263fa6692dd81d114190614094775037730d9d881a989ada"
+    }
+  },
+  "status": "completed",
+  "command": "web-engineering-data.source-processing-complete-cleaning-gb-simulation-project-435e47de-a364-4b00-b691-e859d4944ef5",
+  "started": "2026-12-15T14:25:19.188+00:00",
+  "snapshot": {
+    "kind": "identification-preparation-snapshot",
+    "reference": {
+      "entityId": "identification-preparation-2dae8af2bd3fa5b534a5fa0ca651600baf221a04",
+      "versionId": "1"
+    }
+  },
+  "preparedAt": "2026-12-15T14:26:17.994783+00:00",
+  "auditAction": "engineering-data.complete-identification-preparation",
+  "resultAudit": "engineering-data.data-cleaning-result",
+  "sameSources": true,
+  "availability": "available",
+  "weightedTokens": 6138,
+  "inputsReadyEvents": 1,
+  "bindings": {
+    "bound": 18,
+    "total": 89,
+    "shared": 1,
+    "shield": 8,
+    "unbound": 71,
+    "bindings": 19,
+    "grouting": 11
+  },
+  "preflightReadOnly": {
+    "role": "项目管理员",
+    "businessScopeVersion": "4",
+    "shield": {
+      "canStart": true,
+      "readable": 79,
+      "unbound": 71
+    },
+    "grouting": {
+      "canStart": false,
+      "readable": 82,
+      "unbound": 71,
+      "missing": [
+        "下穿铁路段同步注浆专项方案"
+      ]
+    }
+  }
+}

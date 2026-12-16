@@ -1,0 +1,148 @@
+{
+  "sample": "合成样本，待甲方复核",
+  "method": "助手获授权，以 gb-operator 新会话调用部署组合的授权、工件写入和外部事件登记端口，随即登出该临时会话。网页无从零登记入口。未使用识别结果，未写入分数。",
+  "source": "按规则映射将舱压 CSV 第四行和观察日志地层段转为外部事件字段。字段类型来自配置，原始证据仍指向 CSV 和观察日志。沉降从监测读取。",
+  "record": {
+    "external_risk_event_ref": {
+      "kind": "external-risk-event",
+      "reference": {
+        "entityId": "external-risk-event:976eaaa619bffd0b85a5ba475d8da2a314954cf9",
+        "versionId": "1"
+      }
+    },
+    "external_event_key": "GB-LINE-SEC01-S03-OBS-03-independent",
+    "event_artifact_ref": {
+      "kind": "content-artifact",
+      "reference": {
+        "entityId": "gb07-agent-GB-LINE-SEC01-S03-OBS-03-independent-body",
+        "versionId": "sha256:1e63e3805ea6f0837fc7800cddc5c3f7e036d61601d9dcb3def55681855cde60"
+      }
+    },
+    "occurred_at": "2026-05-12T04:04:00+00:00",
+    "recorded_at": "2026-12-15T17:50:36.464+00:00",
+    "actor_id": "account-d4b83634-e635-4788-ad96-cc6175a669f0",
+    "audit_entry_id": "audit-gb07-agent-GB-LINE-SEC01-S03-OBS-03-independent",
+    "source_version_refs": [
+      {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_ab9603028abdc8889848de129e55ba01",
+          "versionId": "1"
+        }
+      },
+      {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_f1afecce8a93942d605607f3f659addc",
+          "versionId": "1"
+        }
+      }
+    ],
+    "spatial_scope_refs": [
+      {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+          "versionId": "2"
+        }
+      }
+    ],
+    "evidence_references": [
+      {
+        "locator": {
+          "sourceSegmentId": "s_f1afecce8a93942d605607f3f659addc-pbec6c3c918c94f49c223cd736291b9772da1602c880977644111ad707320ac68_markdown_table_1-markdown_table_1"
+        },
+        "sourceVersion": {
+          "entityId": "s_f1afecce8a93942d605607f3f659addc",
+          "versionId": "1"
+        }
+      },
+      {
+        "locator": {
+          "sourceSegmentId": "s_ab9603028abdc8889848de129e55ba01-p65ffb8d1185720e6b6998df70f052cda5baa9a606624681ce1ea1591ede5061a_csv_1-csv_1"
+        },
+        "sourceVersion": {
+          "entityId": "s_ab9603028abdc8889848de129e55ba01",
+          "versionId": "1"
+        }
+      },
+      {
+        "locator": {
+          "sourceSegmentId": "s_f1afecce8a93942d605607f3f659addc-pbec6c3c918c94f49c223cd736291b9772da1602c880977644111ad707320ac68_document-lines_3_3"
+        },
+        "sourceVersion": {
+          "entityId": "s_f1afecce8a93942d605607f3f659addc",
+          "versionId": "1"
+        }
+      }
+    ]
+  },
+  "verifiedContent": {
+    "schemaVersion": "1",
+    "projectId": "gb-simulation-project",
+    "externalSourceRef": {
+      "entityId": "gb-line-independent-simulation",
+      "versionId": "1"
+    },
+    "externalEventKey": "GB-LINE-SEC01-S03-OBS-03-independent",
+    "fields": [
+      {
+        "documentType": "construction-log",
+        "fieldPath": [
+          "riskEvent"
+        ],
+        "value": "合成样本，待甲方复核。刀盘扩径时观测孔水位较上一轮上升，集水样可见细颗粒，排水浑浊。",
+        "evidenceReferences": [
+          {
+            "locator": {
+              "sourceSegmentId": "s_f1afecce8a93942d605607f3f659addc-pbec6c3c918c94f49c223cd736291b9772da1602c880977644111ad707320ac68_markdown_table_1-markdown_table_1"
+            },
+            "sourceVersion": {
+              "entityId": "s_f1afecce8a93942d605607f3f659addc",
+              "versionId": "1"
+            }
+          }
+        ]
+      },
+      {
+        "documentType": "construction-log",
+        "fieldPath": [
+          "support",
+          "facePressureKpa"
+        ],
+        "value": 188,
+        "evidenceReferences": [
+          {
+            "locator": {
+              "sourceSegmentId": "s_ab9603028abdc8889848de129e55ba01-p65ffb8d1185720e6b6998df70f052cda5baa9a606624681ce1ea1591ede5061a_csv_1-csv_1"
+            },
+            "sourceVersion": {
+              "entityId": "s_ab9603028abdc8889848de129e55ba01",
+              "versionId": "1"
+            }
+          }
+        ]
+      },
+      {
+        "documentType": "geology-report",
+        "fieldPath": [
+          "strata",
+          "layer",
+          "grade"
+        ],
+        "value": "粉质黏土",
+        "evidenceReferences": [
+          {
+            "locator": {
+              "sourceSegmentId": "s_f1afecce8a93942d605607f3f659addc-pbec6c3c918c94f49c223cd736291b9772da1602c880977644111ad707320ac68_document-lines_3_3"
+            },
+            "sourceVersion": {
+              "entityId": "s_f1afecce8a93942d605607f3f659addc",
+              "versionId": "1"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

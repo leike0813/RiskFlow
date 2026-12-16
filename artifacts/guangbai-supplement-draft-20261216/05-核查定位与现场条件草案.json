@@ -1,0 +1,125 @@
+{
+  "notice": "合成样本，待甲方复核。草案，未核准，不含人工结论和注册回执。",
+  "identification": {
+    "input": {
+      "kind": "identification-preparation-snapshot",
+      "reference": {
+        "entityId": "unit-preparation-5f3137fc692a40160009309400c050112652ef3f",
+        "versionId": "1"
+      }
+    },
+    "scope": {
+      "kind": "spatial-scope",
+      "reference": {
+        "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+        "versionId": "4"
+      }
+    },
+    "ruleSetReleaseRef": {
+      "kind": "knowledge-release",
+      "reference": {
+        "entityId": "knowledge-release-15949c30-d4b6-4a3a-867b-c7d51aa8f1af",
+        "versionId": "1"
+      }
+    },
+    "ruleRef": {
+      "entityId": "rule-gb-check-05",
+      "versionId": "1"
+    },
+    "targetRef": {
+      "kind": "process-node",
+      "processModelReleaseRef": {
+        "kind": "process-model-release",
+        "reference": {
+          "entityId": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+          "versionId": "1"
+        }
+      },
+      "nodeId": "node-05-缩径转换"
+    },
+    "observedAt": "2026-12-15T16:04:47.040Z",
+    "requiredManifestRef": {
+      "kind": "content-artifact",
+      "reference": {
+        "entityId": "rule-required:99120d350f1cb222f24f04cf71597dc5efd0c3220243acaf63d84b2d2f2df75d",
+        "versionId": "sha256:7bcbea8b86c9bc7b7508fa0d8d1567da00bf28686503b807cc4d7172321006dc"
+      }
+    },
+    "sourceSections": [
+      "GB-DEV-SEG-006-LOG",
+      "GB-DEV-SEG-006-LEDGER",
+      "DEV006-R1",
+      "DEV006-D1",
+      "DEV006-R2"
+    ]
+  },
+  "response": {
+    "replacesValidationPolicyInIsolatedRunOnly": {
+      "entityId": "physical-response-validation-policy",
+      "versionId": "20261215-gb-full-v3"
+    },
+    "scope": {
+      "kind": "spatial-scope",
+      "reference": {
+        "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+        "versionId": "2"
+      }
+    },
+    "process": {
+      "entityId": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+      "versionId": "1"
+    },
+    "stage": "刀盘扩径",
+    "sampleKey": "GB-LINE-S03",
+    "assessmentCutoff": "2026-05-12T12:04:00+08:00",
+    "observedAt": "2026-05-12T12:10:00+08:00",
+    "sources": [
+      "S03-M",
+      "S03-H",
+      "S03-C",
+      "S03-S"
+    ],
+    "scenarios": [
+      {
+        "name": "resourced",
+        "siteContextRef": {
+          "entityId": "gb07-s03-may12-resourced",
+          "versionId": "1"
+        },
+        "processStatus": "S03-刀盘扩径-已核对",
+        "availableResources": [
+          "inspection-crew",
+          "synthetic-material-kit"
+        ],
+        "constraints": []
+      },
+      {
+        "name": "understaffed",
+        "siteContextRef": {
+          "entityId": "gb07-s03-may12-understaffed",
+          "versionId": "1"
+        },
+        "processStatus": "S03-刀盘扩径-已核对",
+        "availableResources": [
+          "synthetic-material-kit"
+        ],
+        "constraints": []
+      },
+      {
+        "name": "taboo",
+        "siteContextRef": {
+          "entityId": "gb07-s03-may12-taboo",
+          "versionId": "1"
+        },
+        "processStatus": "S03-刀盘扩径-读数存疑",
+        "availableResources": [
+          "inspection-crew",
+          "synthetic-material-kit"
+        ],
+        "constraints": [
+          "unverified-trigger-indicator"
+        ]
+      }
+    ]
+  }
+}

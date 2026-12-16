@@ -1,0 +1,26 @@
+{
+  "sample": "合成样本，待甲方复核",
+  "session": {
+    "session_id": "web-rule-compilation-gb-simulation-project-b568106d-1b50-466b-8b8a-f2f6098ba704",
+    "revision": 1,
+    "input_manifest_ref": {
+      "kind": "content-artifact",
+      "reference": {
+        "entityId": "web-rule-compilation-gb-simulation-project-b568106d-1b50-466b-8b8a-f2f6098ba704:input",
+        "versionId": "sha256:17e7a3a8a639c682e533fa2d0b9123c754d7d157f59ad4bf9fb3598762ea92c8"
+      }
+    },
+    "created_at": "2026-12-15T12:45:01.953+00:00",
+    "created_by": "account-b904ab25-bfc7-4042-b5f9-759d7727b372",
+    "audit_entry_id": "8d035e0a-e225-46f0-a354-ff58063e66d4",
+    "target_ref": {
+      "kind": "rule-compilation-session",
+      "reference": {
+        "entityId": "web-rule-compilation-gb-simulation-project-b568106d-1b50-466b-8b8a-f2f6098ba704",
+        "versionId": "1"
+      }
+    },
+    "sources": 16,
+    "successfulreads": 16
+  }
+}

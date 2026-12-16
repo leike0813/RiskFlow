@@ -1,0 +1,164 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "checkedAt": "2026-12-16T01:10:14.771Z",
+  "scope": "只读对照原库及恢复库。按工程和审计标识关联 audit.entries，再按工程、审计标识与命令号关联 command_receipts。同一审计可覆盖多行。按精确版本串联 S03 外部事件、准备、输入、评估、两条预警和确认。没有识别风险、正式建议、执行、反馈或校准。",
+  "count": 119,
+  "uniqueAudits": 118,
+  "summary": [
+    {
+      "fact": "source_versions",
+      "total": 20,
+      "audit": 20,
+      "receipt": 20
+    },
+    {
+      "fact": "monitoring_batches",
+      "total": 43,
+      "audit": 43,
+      "receipt": 43
+    },
+    {
+      "fact": "monitoring_snapshots",
+      "total": 9,
+      "audit": 9,
+      "receipt": 9
+    },
+    {
+      "fact": "engineering_process_bindings",
+      "total": 4,
+      "audit": 4,
+      "receipt": 4
+    },
+    {
+      "fact": "knowledge_releases",
+      "total": 20,
+      "audit": 20,
+      "receipt": 20
+    },
+    {
+      "fact": "identification_preparation_snapshots",
+      "total": 10,
+      "audit": 10,
+      "receipt": 10
+    },
+    {
+      "fact": "external_risk_events",
+      "total": 1,
+      "audit": 1,
+      "receipt": 1
+    },
+    {
+      "fact": "assessment_preparation_snapshots",
+      "total": 2,
+      "audit": 2,
+      "receipt": 2
+    },
+    {
+      "fact": "assessment_input_snapshots",
+      "total": 1,
+      "audit": 1,
+      "receipt": 1
+    },
+    {
+      "fact": "risk_assessment_records",
+      "total": 1,
+      "audit": 1,
+      "receipt": 1
+    },
+    {
+      "fact": "warning_records",
+      "total": 2,
+      "audit": 2,
+      "receipt": 2
+    },
+    {
+      "fact": "warning_acknowledgements",
+      "total": 2,
+      "audit": 2,
+      "receipt": 2
+    },
+    {
+      "fact": "recommendation_candidates",
+      "total": 1,
+      "audit": 1,
+      "receipt": 1
+    },
+    {
+      "fact": "recommendation_validations",
+      "total": 3,
+      "audit": 3,
+      "receipt": 3
+    }
+  ],
+  "trace": [
+    {
+      "external_risk_event_id": "external-risk-event:976eaaa619bffd0b85a5ba475d8da2a314954cf9",
+      "event_version": "1",
+      "preparation": "assessment-preparation-8d00b5d79a67e18cbbb11da83d2af3129dbde44f",
+      "input_snapshot_id": "assessment-input-de0577d13a78e8cbd24e5d462e227573de303a4f59390cb7471d25aaa82b970c",
+      "record_id": "risk-assessment-record-38d0d32679c825016249a11d43e8f5012a30ffea5060a985dbee01a914317d82",
+      "record_version": "1",
+      "warning_record_id": "24d3cfa7-c4bd-41d0-9643-88c564ba0ae5",
+      "trigger_type": "监测指标越限",
+      "task_id": "28d104ab-055f-42af-8138-c5440d383074",
+      "event_audit": "audit-gb07-agent-GB-LINE-SEC01-S03-OBS-03-independent",
+      "preparation_audit": "audit-dc2ce9b8e2a89b207dbb25e4f520989e08a2c9265a7c9a249e80c75f0ad418eb:A0:assessment-preparation:assessment-preparation",
+      "input_audit": "audit-dc2ce9b8e2a89b207dbb25e4f520989e08a2c9265a7c9a249e80c75f0ad418eb:A2:prepare:assessment-input",
+      "record_audit": "audit-dc2ce9b8e2a89b207dbb25e4f520989e08a2c9265a7c9a249e80c75f0ad418eb:evaluate:assessment-record",
+      "warning_audit": "audit-dc2ce9b8e2a89b207dbb25e4f520989e08a2c9265a7c9a249e80c75f0ad418eb:A6:warning-open:warning-open",
+      "ack_audit": "audit-demo-ack-24d3cfa7-c4bd-41d0-9643-88c564ba0ae5-1:warning-acknowledgement"
+    },
+    {
+      "external_risk_event_id": "external-risk-event:976eaaa619bffd0b85a5ba475d8da2a314954cf9",
+      "event_version": "1",
+      "preparation": "assessment-preparation-8d00b5d79a67e18cbbb11da83d2af3129dbde44f",
+      "input_snapshot_id": "assessment-input-de0577d13a78e8cbd24e5d462e227573de303a4f59390cb7471d25aaa82b970c",
+      "record_id": "risk-assessment-record-38d0d32679c825016249a11d43e8f5012a30ffea5060a985dbee01a914317d82",
+      "record_version": "1",
+      "warning_record_id": "557f3cd7-056c-46df-b79e-829f7a3b1589",
+      "trigger_type": "多指标联合规则命中",
+      "task_id": "28d104ab-055f-42af-8138-c5440d383074",
+      "event_audit": "audit-gb07-agent-GB-LINE-SEC01-S03-OBS-03-independent",
+      "preparation_audit": "audit-dc2ce9b8e2a89b207dbb25e4f520989e08a2c9265a7c9a249e80c75f0ad418eb:A0:assessment-preparation:assessment-preparation",
+      "input_audit": "audit-dc2ce9b8e2a89b207dbb25e4f520989e08a2c9265a7c9a249e80c75f0ad418eb:A2:prepare:assessment-input",
+      "record_audit": "audit-dc2ce9b8e2a89b207dbb25e4f520989e08a2c9265a7c9a249e80c75f0ad418eb:evaluate:assessment-record",
+      "warning_audit": "audit-dc2ce9b8e2a89b207dbb25e4f520989e08a2c9265a7c9a249e80c75f0ad418eb:A6:warning-open:warning-open",
+      "ack_audit": "audit-demo-ack-557f3cd7-056c-46df-b79e-829f7a3b1589-1:warning-acknowledgement"
+    }
+  ],
+  "scoreItems": [
+    {
+      "indicator": "indicator-consequence-settlement",
+      "judgmentPresent": false
+    },
+    {
+      "indicator": "indicator-possibility-excavation",
+      "judgmentPresent": false
+    },
+    {
+      "indicator": "indicator-possibility-stratum",
+      "judgmentPresent": false
+    }
+  ],
+  "N08": {
+    "method": "用 RiskAssessmentRecordSchema 解析已落库 S03 记录通过，内存加入另一来源后被拒。RiskInputReferenceSchema 同样拒绝另一方向冲突。未向原站提交冲突载荷。",
+    "record": [
+      {
+        "code": "custom",
+        "path": [
+          "riskRecordId"
+        ],
+        "message": "conflicting risk input"
+      }
+    ],
+    "input": [
+      {
+        "code": "custom",
+        "path": [
+          "externalRiskEventId"
+        ],
+        "message": "conflicting risk input"
+      }
+    ]
+  }
+}

@@ -1,0 +1,262 @@
+{
+  "sample": "合成样本，待甲方复核",
+  "method": "实机选择 GB-LINE 日志、舱压、沉降三份资料。修复后事件和适用性子目录均通过来源授权，外部事件列表一条，三条证据。读取已发布评分配置时另因权限被拒。",
+  "audit": [
+    {
+      "outcome": "rejected",
+      "reason_code": "AUTHORIZATION_DENIED",
+      "request_ref": "knowledge-resolve-e5fc0ceaec94e848bb6ece2f87a7814a759760617697fd660eac2ac4dbff8b9b",
+      "occurred_at": "2026-12-15T18:03:43.536+00:00",
+      "branch": null,
+      "scopes": null,
+      "grants": null
+    },
+    {
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "request_ref": "web-risk-assessment.read-gb-simulation-project-mxp0g658-9",
+      "occurred_at": "2026-12-15T18:03:56.102+00:00",
+      "branch": "risk-assessment.read",
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "grants": 3
+    },
+    {
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "request_ref": "web-risk-assessment.read-gb-simulation-project-mxp0g658-9",
+      "occurred_at": "2026-12-15T18:03:56.136+00:00",
+      "branch": "risk-assessment.read",
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "grants": 3
+    },
+    {
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "request_ref": "web-risk-assessment.read-gb-simulation-project-mxp0g658-9:pending-external-events",
+      "occurred_at": "2026-12-15T18:03:56.169+00:00",
+      "branch": "engineering-data.source-catalog",
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "grants": 3
+    },
+    {
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "request_ref": "web-risk-assessment.read-gb-simulation-project-mxp0g658-9:pending-external-events",
+      "occurred_at": "2026-12-15T18:03:56.199+00:00",
+      "branch": "engineering-data.source-catalog",
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "grants": 3
+    },
+    {
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "request_ref": "web-risk-assessment.read-gb-simulation-project-mxp0g658-9:pending-external-events",
+      "occurred_at": "2026-12-15T18:03:56.227+00:00",
+      "branch": "engineering-data.source-catalog",
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "grants": 3
+    },
+    {
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "request_ref": "web-risk-assessment.read-gb-simulation-project-mxp0g658-9:action:risk-assessment.initial",
+      "occurred_at": "2026-12-15T18:03:56.258+00:00",
+      "branch": "risk-assessment.initial",
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "grants": 3
+    },
+    {
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "request_ref": "web-risk-assessment.read-gb-simulation-project-mxp0g658-9:action:risk-assessment.reassessment",
+      "occurred_at": "2026-12-15T18:03:56.284+00:00",
+      "branch": "risk-assessment.reassessment",
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "grants": 3
+    },
+    {
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "request_ref": "web-risk-assessment.read-gb-simulation-project-mxp0gszm-17",
+      "occurred_at": "2026-12-15T18:04:25.706+00:00",
+      "branch": "risk-assessment.read",
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "grants": 3
+    },
+    {
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "request_ref": "web-risk-assessment.read-gb-simulation-project-mxp0gszm-17",
+      "occurred_at": "2026-12-15T18:04:25.741+00:00",
+      "branch": "risk-assessment.read",
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "grants": 3
+    },
+    {
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "request_ref": "web-risk-assessment.read-gb-simulation-project-mxp0gszm-17:entry-context:applicability-catalog",
+      "occurred_at": "2026-12-15T18:04:25.779+00:00",
+      "branch": "engineering-data.source-catalog",
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "grants": 3
+    },
+    {
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "request_ref": "web-risk-assessment.read-gb-simulation-project-mxp0gszm-17:entry-context:external-event-catalog",
+      "occurred_at": "2026-12-15T18:04:25.803+00:00",
+      "branch": "engineering-data.source-catalog",
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "grants": 3
+    },
+    {
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "request_ref": "web-risk-assessment.read-gb-simulation-project-mxp0gszm-17:entry-context:applicability-catalog",
+      "occurred_at": "2026-12-15T18:04:25.81+00:00",
+      "branch": "engineering-data.source-catalog",
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "grants": 3
+    },
+    {
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "request_ref": "web-risk-assessment.read-gb-simulation-project-mxp0gszm-17:entry-context:external-event-catalog",
+      "occurred_at": "2026-12-15T18:04:25.829+00:00",
+      "branch": "engineering-data.source-catalog",
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "grants": 3
+    },
+    {
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "request_ref": "web-risk-assessment.read-gb-simulation-project-mxp0gszm-17:entry-context:external-event-catalog",
+      "occurred_at": "2026-12-15T18:04:25.853+00:00",
+      "branch": "engineering-data.source-catalog",
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "grants": 3
+    },
+    {
+      "outcome": "rejected",
+      "reason_code": "AUTHORIZATION_DENIED",
+      "request_ref": "knowledge-resolve-4ab27d35bdb132a4869850b591d1d940d5377c4d475a9c186b327197900c1710",
+      "occurred_at": "2026-12-15T18:04:25.864+00:00",
+      "branch": null,
+      "scopes": null,
+      "grants": null
+    }
+  ]
+}

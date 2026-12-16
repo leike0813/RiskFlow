@@ -1,0 +1,66 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "operator": "助手代办 gb-operator",
+  "records": [
+    {
+      "run": "risk-flow-run:gb-simulation-project:identify-and-assess:66dcf171a40cee7fa737555d4df6e85a",
+      "time": "2026-12-15T16:04:58.57+00:00",
+      "audit": "44f043ff7b0257031e36d41b0be37f8c02feca4f4a1aad5fcaf53c59a152d736",
+      "action": "workflow.start-run-bound",
+      "command": "web-risk-identification.start-unit-gb-simulation-project-2d6b9ce8-1cd4-46f7-8834-246d16b50580:start-run"
+    },
+    {
+      "run": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:66dcf171a40cee7fa737555d4df6e85a",
+      "time": "2026-12-15T16:04:59.264+00:00",
+      "audit": "05b90f111cabfeb7bfecf03151f15fcf82fefaa90ced8e6b96a9c80ab0147921:I0:audit",
+      "action": "identification-graph.i0",
+      "command": "05b90f111cabfeb7bfecf03151f15fcf82fefaa90ced8e6b96a9c80ab0147921:I0"
+    },
+    {
+      "run": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:66dcf171a40cee7fa737555d4df6e85a",
+      "time": "2026-12-15T16:05:01.771+00:00",
+      "audit": "05b90f111cabfeb7bfecf03151f15fcf82fefaa90ced8e6b96a9c80ab0147921:I1:waiting:audit",
+      "action": "identification-graph.wait",
+      "command": "05b90f111cabfeb7bfecf03151f15fcf82fefaa90ced8e6b96a9c80ab0147921:I1:waiting"
+    },
+    {
+      "run": "risk-flow-run:gb-simulation-project:identify-and-assess:66dcf171a40cee7fa737555d4df6e85a",
+      "time": "2026-12-15T16:05:02.046+00:00",
+      "audit": "risk-flow-run:gb-simulation-project:identify-and-assess:66dcf171a40cee7fa737555d4df6e85a:identification:9e774a877a46c022f94ba19cb6268b96:audit",
+      "action": "risk-flow-graph.identification",
+      "command": "risk-flow-run:gb-simulation-project:identify-and-assess:66dcf171a40cee7fa737555d4df6e85a:identification:9e774a877a46c022f94ba19cb6268b96"
+    },
+    {
+      "count": 16,
+      "reason": "AUTHORIZED",
+      "outcome": "success",
+      "rejected": null
+    }
+  ],
+  "status": {
+    "schemaVersion": "1",
+    "runId": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:66dcf171a40cee7fa737555d4df6e85a",
+    "runVersionId": "449384eeabf0176d0e38820c77462b63f763fc4a23d1d053fbee990bf012fb38",
+    "stage": "I1",
+    "status": "waiting",
+    "completedWorkItemRefs": [],
+    "pendingWorkItemRefs": [],
+    "validatedCandidateSetRefs": [],
+    "failedWorkItemRefs": [],
+    "zeroResults": [],
+    "acceptedRiskRecordRefs": [],
+    "rejectedGroupRefs": [],
+    "pendingGroupRefs": [],
+    "lastWaitingRef": {
+      "kind": "knowledge-preparation",
+      "preparationSnapshotRef": {
+        "kind": "identification-preparation-snapshot",
+        "reference": {
+          "entityId": "unit-preparation-5f3137fc692a40160009309400c050112652ef3f",
+          "versionId": "1"
+        }
+      },
+      "reasonCode": "retrieval-index-not-ready"
+    }
+  }
+}

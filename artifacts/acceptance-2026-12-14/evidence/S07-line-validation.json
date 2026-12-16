@@ -1,0 +1,771 @@
+{
+  "qualification": "合成样本，待甲方复核",
+  "method": "助手代办。经部署组合根调用独立操作员授权和正式 C08 任务。第一笔只含主线区段及四份主线资料，未覆盖措施库来源，写动作工件前失败。第二笔按原候选集工件实际区段和来源重新申请，由权限服务核准。未改空间、成员和资料可见范围。三组校验均有独立命令，按结构核对各证据工件与登记内容一致。",
+  "tasks": [
+    {
+      "agent_task_id": "agent-task:gb-simulation-project:gb-line-s03-response-fdadd42a865c99871e3780eb18f0cf01",
+      "task_type": "response-recommendation",
+      "trigger_mode": "embedded",
+      "status": "terminal-failure",
+      "task_version": 3,
+      "candidate_ref": null,
+      "code": "AGENT_AUTHORIZATION_DENIED",
+      "stage": "deployment-context",
+      "budget_policy_ref": {
+        "entityId": "response-budget",
+        "versionId": "20261215-gb-full-v3"
+      },
+      "budget_ledger": {
+        "used": {
+          "objects": 0,
+          "candidates": 0,
+          "inputBytes": 0,
+          "corrections": 0,
+          "inputTokens": 0,
+          "outputBytes": 0,
+          "outputTokens": 0,
+          "contextTokens": 0,
+          "toolInvocations": 0,
+          "modelInvocations": 0,
+          "transientRetries": 0,
+          "supplementarySearches": 0
+        },
+        "reserved": {
+          "objects": 0,
+          "candidates": 0,
+          "inputBytes": 0,
+          "corrections": 0,
+          "inputTokens": 0,
+          "outputBytes": 0,
+          "outputTokens": 0,
+          "contextTokens": 0,
+          "toolInvocations": 0,
+          "modelInvocations": 0,
+          "transientRetries": 0,
+          "supplementarySearches": 0
+        },
+        "changedAt": "2026-12-15T20:04:40.670Z",
+        "startedTurns": 1,
+        "usageQuality": "reported",
+        "ledgerVersion": 2,
+        "schemaVersion": "2",
+        "activeWallClockMs": 0,
+        "currentConcurrency": 0,
+        "usedWeightedTokens": 0,
+        "reservedWeightedTokens": 0
+      },
+      "parent_run_ref": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "assessment-run:gb-simulation-project:risk-flow-run:gb-simulation-project:assess:1177b174bd4587000764a53dc2b43a7b:dc2ce9b8e2a89b207dbb25e4f520989e",
+          "versionId": "280bc0e395020c3e2d50ce26391e6bec9c7275278c01c321343833a1e0f2470d"
+        }
+      },
+      "frozen_input_ref": {
+        "kind": "knowledge-query-result",
+        "reference": {
+          "entityId": "measure-candidates-fdadd42a865c99871e3780eb18f0cf01",
+          "versionId": "1"
+        }
+      },
+      "created_at": "2026-12-15T20:04:40.175+00:00",
+      "updated_at": "2026-12-15T20:04:40.732+00:00",
+      "model": {
+        "entityId": "deepseek-flash-acceptance",
+        "versionId": "20261214-v1"
+      }
+    },
+    {
+      "agent_task_id": "agent-task:gb-simulation-project:gb-line-s03-response-bound-fdadd42a865c99871e3780eb18f0cf01",
+      "task_type": "response-recommendation",
+      "trigger_mode": "embedded",
+      "status": "completed",
+      "task_version": 4,
+      "candidate_ref": {
+        "kind": "recommendation-candidate",
+        "reference": {
+          "entityId": "recommendation-candidate-7fc83fe5fd1d4f546df9d5c83e814051",
+          "versionId": "1"
+        }
+      },
+      "code": null,
+      "stage": null,
+      "budget_policy_ref": {
+        "entityId": "response-budget",
+        "versionId": "20261215-gb-full-v3"
+      },
+      "budget_ledger": {
+        "used": {
+          "objects": 1,
+          "candidates": 1,
+          "inputBytes": 13154,
+          "corrections": 0,
+          "inputTokens": 4482,
+          "outputBytes": 73,
+          "outputTokens": 77,
+          "contextTokens": 4559,
+          "toolInvocations": 0,
+          "modelInvocations": 1,
+          "transientRetries": 0,
+          "supplementarySearches": 0
+        },
+        "reserved": {
+          "objects": 0,
+          "candidates": 0,
+          "inputBytes": 0,
+          "corrections": 0,
+          "inputTokens": 0,
+          "outputBytes": 0,
+          "outputTokens": 0,
+          "contextTokens": 0,
+          "toolInvocations": 0,
+          "modelInvocations": 0,
+          "transientRetries": 0,
+          "supplementarySearches": 0
+        },
+        "changedAt": "2026-12-15T20:07:31.739Z",
+        "startedTurns": 1,
+        "usageQuality": "reported",
+        "ledgerVersion": 4,
+        "schemaVersion": "2",
+        "activeWallClockMs": 2133,
+        "currentConcurrency": 0,
+        "usedWeightedTokens": 4790,
+        "reservedWeightedTokens": 0
+      },
+      "parent_run_ref": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "assessment-run:gb-simulation-project:risk-flow-run:gb-simulation-project:assess:1177b174bd4587000764a53dc2b43a7b:dc2ce9b8e2a89b207dbb25e4f520989e",
+          "versionId": "280bc0e395020c3e2d50ce26391e6bec9c7275278c01c321343833a1e0f2470d"
+        }
+      },
+      "frozen_input_ref": {
+        "kind": "knowledge-query-result",
+        "reference": {
+          "entityId": "measure-candidates-fdadd42a865c99871e3780eb18f0cf01",
+          "versionId": "1"
+        }
+      },
+      "created_at": "2026-12-15T20:07:28.895+00:00",
+      "updated_at": "2026-12-15T20:07:31.771+00:00",
+      "model": {
+        "entityId": "deepseek-flash-acceptance",
+        "versionId": "20261214-v1"
+      }
+    }
+  ],
+  "audit": [
+    {
+      "request_ref": "agent-task:gb-simulation-project:gb-line-s03-response-bound-fdadd42a865c99871e3780eb18f0cf01:action:1",
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "occurrences": 12
+    },
+    {
+      "request_ref": "agent-task:gb-simulation-project:gb-line-s03-response-fdadd42a865c99871e3780eb18f0cf01:action:1",
+      "outcome": "rejected",
+      "reason_code": "AUTHORIZATION_DENIED",
+      "occurrences": 1
+    },
+    {
+      "request_ref": "agent-task:gb-simulation-project:gb-line-s03-response-fdadd42a865c99871e3780eb18f0cf01:action:1",
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "occurrences": 5
+    }
+  ],
+  "requested": {
+    "scopes": [
+      {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+          "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+        }
+      },
+      {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "scope-e2605c86-807e-4b4a-b20d-3ee2dfb6ed96",
+          "versionId": "scope-revision-ac6d6b4d-f7ed-4fe9-aeeb-21f33950e6dc"
+        }
+      },
+      {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+          "versionId": "scope-revision-625fa397-c7d3-4175-ac01-9b74b3e84491"
+        }
+      }
+    ],
+    "src": [
+      {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_ab9603028abdc8889848de129e55ba01",
+          "versionId": "1"
+        }
+      },
+      {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_f0f648e42c1926ec27bf1b59820d74da",
+          "versionId": "1"
+        }
+      },
+      {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_f1afecce8a93942d605607f3f659addc",
+          "versionId": "1"
+        }
+      },
+      {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_9b51fd3c1a0d0dc6df40724790cb181e",
+          "versionId": "1"
+        }
+      }
+    ]
+  },
+  "unit": {
+    "businessSpatialScopeRef": {
+      "kind": "spatial-scope",
+      "reference": {
+        "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+        "versionId": "2"
+      }
+    },
+    "engineeringProcessRef": {
+      "kind": "engineering-process",
+      "reference": {
+        "entityId": "fab901bf-7a10-44e9-8c79-523322f7a02e",
+        "versionId": "d1afdc80-1922-400e-ba04-6f42e68cf016"
+      }
+    }
+  },
+  "placements": [
+    {
+      "project_id": "gb-simulation-project",
+      "fact_kind": "warning-response-task",
+      "fact_entity_id": "28d104ab-055f-42af-8138-c5440d383074",
+      "fact_version_id": "1",
+      "business_spatial_scope_entity_id": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+      "business_spatial_scope_version_id": "2",
+      "engineering_process_entity_id": "fab901bf-7a10-44e9-8c79-523322f7a02e",
+      "engineering_process_version_id": "d1afdc80-1922-400e-ba04-6f42e68cf016",
+      "command_id": "dc2ce9b8e2a89b207dbb25e4f520989e08a2c9265a7c9a249e80c75f0ad418eb:A6:warning-open",
+      "recorded_at": "2026-12-15T18:23:07.099515+00:00"
+    },
+    {
+      "project_id": "gb-simulation-project",
+      "fact_kind": "recommendation-candidate",
+      "fact_entity_id": "recommendation-candidate-7fc83fe5fd1d4f546df9d5c83e814051",
+      "fact_version_id": "1",
+      "business_spatial_scope_entity_id": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+      "business_spatial_scope_version_id": "2",
+      "engineering_process_entity_id": "fab901bf-7a10-44e9-8c79-523322f7a02e",
+      "engineering_process_version_id": "d1afdc80-1922-400e-ba04-6f42e68cf016",
+      "command_id": "gb-line-s03-create-v6",
+      "recorded_at": "2026-12-15T20:08:14.19856+00:00"
+    }
+  ],
+  "candidate": [
+    {
+      "candidate_id": "recommendation-candidate-7fc83fe5fd1d4f546df9d5c83e814051",
+      "query_result_id": "measure-candidates-fdadd42a865c99871e3780eb18f0cf01",
+      "agent_task_id": "agent-task:gb-simulation-project:gb-line-s03-response-bound-fdadd42a865c99871e3780eb18f0cf01",
+      "selections": [
+        {
+          "order": 1,
+          "measureId": "measure-03"
+        }
+      ],
+      "audit_entry_id": "audit-agent-task:gb-simulation-project:gb-line-s03-response-bound-fdadd42a865c99871e3780eb18f0cf01:recommendation-candidate",
+      "recorded_at": "2026-12-15T20:07:31.672+00:00",
+      "formal_count": 0,
+      "submitted_count": 0
+    }
+  ],
+  "results": [
+    {
+      "kind": "completed",
+      "ref": {
+        "entityId": "agent-task:gb-simulation-project:gb-line-s03-response-bound-fdadd42a865c99871e3780eb18f0cf01",
+        "versionId": "1"
+      },
+      "candidate": {
+        "kind": "recommendation-candidate",
+        "reference": {
+          "entityId": "recommendation-candidate-7fc83fe5fd1d4f546df9d5c83e814051",
+          "versionId": "1"
+        }
+      }
+    },
+    {
+      "id": "gb-line-s03-create-v6",
+      "kind": "succeeded",
+      "result": {
+        "kind": "candidate",
+        "recommendationCandidateRef": {
+          "kind": "recommendation-candidate",
+          "reference": {
+            "entityId": "recommendation-candidate-7fc83fe5fd1d4f546df9d5c83e814051",
+            "versionId": "1"
+          }
+        }
+      }
+    },
+    {
+      "id": "gb-line-s03-validate-v6-gb-line-s03-site-context-node-03-resourced",
+      "kind": "succeeded",
+      "result": {
+        "kind": "candidate",
+        "recommendationCandidateRef": {
+          "kind": "recommendation-candidate",
+          "reference": {
+            "entityId": "recommendation-candidate-7fc83fe5fd1d4f546df9d5c83e814051",
+            "versionId": "1"
+          }
+        }
+      }
+    },
+    {
+      "id": "gb-line-s03-validate-v6-gb-line-s03-site-context-node-03-understaffed",
+      "kind": "succeeded",
+      "result": {
+        "kind": "candidate",
+        "recommendationCandidateRef": {
+          "kind": "recommendation-candidate",
+          "reference": {
+            "entityId": "recommendation-candidate-7fc83fe5fd1d4f546df9d5c83e814051",
+            "versionId": "1"
+          }
+        }
+      }
+    },
+    {
+      "id": "gb-line-s03-validate-v6-gb-line-s03-site-context-node-03-taboo",
+      "kind": "succeeded",
+      "result": {
+        "kind": "candidate",
+        "recommendationCandidateRef": {
+          "kind": "recommendation-candidate",
+          "reference": {
+            "entityId": "recommendation-candidate-7fc83fe5fd1d4f546df9d5c83e814051",
+            "versionId": "1"
+          }
+        }
+      }
+    }
+  ],
+  "validations": [
+    {
+      "validation_id": "recommendation-validation-6f593ee43b84758ed553addacd0fa2b6",
+      "site_context_entity_id": "gb-line-s03-site-context-node-03-resourced",
+      "trigger_consistency_passed": false,
+      "standards_compliance_passed": false,
+      "site_feasibility_passed": true,
+      "validation_payload": {
+        "results": {
+          "siteFeasibility": {
+            "issues": [],
+            "passed": true
+          },
+          "triggerConsistency": {
+            "issues": [
+              "trigger-mapping-unavailable: 24d3cfa7-c4bd-41d0-9643-88c564ba0ae5/threshold-slurry-pressure-value",
+              "trigger-mapping-unavailable: 557f3cd7-056c-46df-b79e-829f7a3b1589/joint-settlement-pressure"
+            ],
+            "passed": false
+          },
+          "standardsCompliance": {
+            "issues": [
+              "standard-evidence-unavailable: measure-03/monitoring-record",
+              "standard-evidence-unavailable: measure-03/shift-log",
+              "contraindication-triggered: measure-03/unverified-trigger-indicator"
+            ],
+            "passed": false
+          }
+        },
+        "projectId": "gb-simulation-project",
+        "diagnostics": [
+          {
+            "passed": false,
+            "checkId": "trigger-consistency",
+            "reasonCode": "trigger-mapping-unavailable",
+            "references": [
+              {
+                "kind": "warning-record",
+                "reference": {
+                  "entityId": "24d3cfa7-c4bd-41d0-9643-88c564ba0ae5",
+                  "versionId": "1"
+                }
+              }
+            ]
+          },
+          {
+            "passed": false,
+            "checkId": "trigger-consistency",
+            "reasonCode": "trigger-mapping-unavailable",
+            "references": [
+              {
+                "kind": "warning-record",
+                "reference": {
+                  "entityId": "557f3cd7-056c-46df-b79e-829f7a3b1589",
+                  "versionId": "1"
+                }
+              }
+            ]
+          }
+        ],
+        "validatedAt": "2026-12-15T20:08:15.377Z",
+        "validatedBy": "account-d4b83634-e635-4788-ad96-cc6175a669f0",
+        "candidateRef": {
+          "kind": "recommendation-candidate",
+          "reference": {
+            "entityId": "recommendation-candidate-7fc83fe5fd1d4f546df9d5c83e814051",
+            "versionId": "1"
+          }
+        },
+        "schemaVersion": "1",
+        "siteContextRef": {
+          "entityId": "gb-line-s03-site-context-node-03-resourced",
+          "versionId": "1"
+        },
+        "targetIndicators": [
+          {
+            "targetValue": "0",
+            "indicatorItem": "indicator-consequence-settlement"
+          },
+          {
+            "targetValue": "0",
+            "indicatorItem": "indicator-possibility-excavation"
+          },
+          {
+            "targetValue": "1",
+            "indicatorItem": "indicator-possibility-stratum"
+          }
+        ],
+        "validationPolicyRef": {
+          "entityId": "physical-response-validation-policy",
+          "versionId": "20261215-gb-full-v3"
+        },
+        "resourceRequirements": [
+          "inspection-crew",
+          "synthetic-material-kit"
+        ]
+      },
+      "evidence_artifact_id": "recommendation-evidence-recommendation-validation-6f593ee43b84758ed553addacd0fa2b6",
+      "evidence_artifact_version_id": "sha256:c22954782f29e0fc61754f0c1a36164cb0ccb53450f43922271910b421a9950b",
+      "audit_entry_id": "audit-gb-line-s03-validate-v6-gb-line-s03-site-context-node-03-resourced:recommendation-validation",
+      "command_id": "gb-line-s03-validate-v6-gb-line-s03-site-context-node-03-resourced",
+      "recorded_at": "2026-12-15T20:08:15.465+00:00"
+    },
+    {
+      "validation_id": "recommendation-validation-7eb8a52139dfa51024935ef031846560",
+      "site_context_entity_id": "gb-line-s03-site-context-node-03-understaffed",
+      "trigger_consistency_passed": false,
+      "standards_compliance_passed": false,
+      "site_feasibility_passed": false,
+      "validation_payload": {
+        "results": {
+          "siteFeasibility": {
+            "issues": [
+              "resource-unavailable: measure-03/inspection-crew",
+              "resource-unavailable: measure-03/synthetic-material-kit",
+              "process-not-executable: 刀盘扩径-资源不足"
+            ],
+            "passed": false
+          },
+          "triggerConsistency": {
+            "issues": [
+              "trigger-mapping-unavailable: 24d3cfa7-c4bd-41d0-9643-88c564ba0ae5/threshold-slurry-pressure-value",
+              "trigger-mapping-unavailable: 557f3cd7-056c-46df-b79e-829f7a3b1589/joint-settlement-pressure"
+            ],
+            "passed": false
+          },
+          "standardsCompliance": {
+            "issues": [
+              "standard-evidence-unavailable: measure-03/monitoring-record",
+              "standard-evidence-unavailable: measure-03/shift-log",
+              "contraindication-triggered: measure-03/unverified-trigger-indicator"
+            ],
+            "passed": false
+          }
+        },
+        "projectId": "gb-simulation-project",
+        "diagnostics": [
+          {
+            "passed": false,
+            "checkId": "trigger-consistency",
+            "reasonCode": "trigger-mapping-unavailable",
+            "references": [
+              {
+                "kind": "warning-record",
+                "reference": {
+                  "entityId": "24d3cfa7-c4bd-41d0-9643-88c564ba0ae5",
+                  "versionId": "1"
+                }
+              }
+            ]
+          },
+          {
+            "passed": false,
+            "checkId": "trigger-consistency",
+            "reasonCode": "trigger-mapping-unavailable",
+            "references": [
+              {
+                "kind": "warning-record",
+                "reference": {
+                  "entityId": "557f3cd7-056c-46df-b79e-829f7a3b1589",
+                  "versionId": "1"
+                }
+              }
+            ]
+          }
+        ],
+        "validatedAt": "2026-12-15T20:08:16.522Z",
+        "validatedBy": "account-d4b83634-e635-4788-ad96-cc6175a669f0",
+        "candidateRef": {
+          "kind": "recommendation-candidate",
+          "reference": {
+            "entityId": "recommendation-candidate-7fc83fe5fd1d4f546df9d5c83e814051",
+            "versionId": "1"
+          }
+        },
+        "schemaVersion": "1",
+        "siteContextRef": {
+          "entityId": "gb-line-s03-site-context-node-03-understaffed",
+          "versionId": "1"
+        },
+        "targetIndicators": [
+          {
+            "targetValue": "0",
+            "indicatorItem": "indicator-consequence-settlement"
+          },
+          {
+            "targetValue": "0",
+            "indicatorItem": "indicator-possibility-excavation"
+          },
+          {
+            "targetValue": "1",
+            "indicatorItem": "indicator-possibility-stratum"
+          }
+        ],
+        "validationPolicyRef": {
+          "entityId": "physical-response-validation-policy",
+          "versionId": "20261215-gb-full-v3"
+        },
+        "resourceRequirements": [
+          "inspection-crew",
+          "synthetic-material-kit"
+        ]
+      },
+      "evidence_artifact_id": "recommendation-evidence-recommendation-validation-7eb8a52139dfa51024935ef031846560",
+      "evidence_artifact_version_id": "sha256:d89718c7a8f67a9b13f085aecd3f29b6886cbe2cdb406ae5d91f5dfd0e62240d",
+      "audit_entry_id": "audit-gb-line-s03-validate-v6-gb-line-s03-site-context-node-03-understaffed:recommendation-validation",
+      "command_id": "gb-line-s03-validate-v6-gb-line-s03-site-context-node-03-understaffed",
+      "recorded_at": "2026-12-15T20:08:16.594+00:00"
+    },
+    {
+      "validation_id": "recommendation-validation-9fd1427b9ef2bd1580943ae1016c0133",
+      "site_context_entity_id": "gb-line-s03-site-context-node-03-taboo",
+      "trigger_consistency_passed": false,
+      "standards_compliance_passed": false,
+      "site_feasibility_passed": false,
+      "validation_payload": {
+        "results": {
+          "siteFeasibility": {
+            "issues": [
+              "process-not-executable: 刀盘扩径-禁忌约束",
+              "site-constraint-hit: measure-03/unverified-trigger-indicator"
+            ],
+            "passed": false
+          },
+          "triggerConsistency": {
+            "issues": [
+              "trigger-mapping-unavailable: 24d3cfa7-c4bd-41d0-9643-88c564ba0ae5/threshold-slurry-pressure-value",
+              "trigger-mapping-unavailable: 557f3cd7-056c-46df-b79e-829f7a3b1589/joint-settlement-pressure"
+            ],
+            "passed": false
+          },
+          "standardsCompliance": {
+            "issues": [
+              "standard-evidence-unavailable: measure-03/monitoring-record",
+              "standard-evidence-unavailable: measure-03/shift-log",
+              "contraindication-triggered: measure-03/unverified-trigger-indicator"
+            ],
+            "passed": false
+          }
+        },
+        "projectId": "gb-simulation-project",
+        "diagnostics": [
+          {
+            "passed": false,
+            "checkId": "trigger-consistency",
+            "reasonCode": "trigger-mapping-unavailable",
+            "references": [
+              {
+                "kind": "warning-record",
+                "reference": {
+                  "entityId": "24d3cfa7-c4bd-41d0-9643-88c564ba0ae5",
+                  "versionId": "1"
+                }
+              }
+            ]
+          },
+          {
+            "passed": false,
+            "checkId": "trigger-consistency",
+            "reasonCode": "trigger-mapping-unavailable",
+            "references": [
+              {
+                "kind": "warning-record",
+                "reference": {
+                  "entityId": "557f3cd7-056c-46df-b79e-829f7a3b1589",
+                  "versionId": "1"
+                }
+              }
+            ]
+          }
+        ],
+        "validatedAt": "2026-12-15T20:08:17.642Z",
+        "validatedBy": "account-d4b83634-e635-4788-ad96-cc6175a669f0",
+        "candidateRef": {
+          "kind": "recommendation-candidate",
+          "reference": {
+            "entityId": "recommendation-candidate-7fc83fe5fd1d4f546df9d5c83e814051",
+            "versionId": "1"
+          }
+        },
+        "schemaVersion": "1",
+        "siteContextRef": {
+          "entityId": "gb-line-s03-site-context-node-03-taboo",
+          "versionId": "1"
+        },
+        "targetIndicators": [
+          {
+            "targetValue": "0",
+            "indicatorItem": "indicator-consequence-settlement"
+          },
+          {
+            "targetValue": "0",
+            "indicatorItem": "indicator-possibility-excavation"
+          },
+          {
+            "targetValue": "1",
+            "indicatorItem": "indicator-possibility-stratum"
+          }
+        ],
+        "validationPolicyRef": {
+          "entityId": "physical-response-validation-policy",
+          "versionId": "20261215-gb-full-v3"
+        },
+        "resourceRequirements": [
+          "inspection-crew",
+          "synthetic-material-kit"
+        ]
+      },
+      "evidence_artifact_id": "recommendation-evidence-recommendation-validation-9fd1427b9ef2bd1580943ae1016c0133",
+      "evidence_artifact_version_id": "sha256:79176a6bd979b149614cb89271517c0e9d38335b46725f22d0d2e33c5d9e861c",
+      "audit_entry_id": "audit-gb-line-s03-validate-v6-gb-line-s03-site-context-node-03-taboo:recommendation-validation",
+      "command_id": "gb-line-s03-validate-v6-gb-line-s03-site-context-node-03-taboo",
+      "recorded_at": "2026-12-15T20:08:17.722+00:00"
+    }
+  ],
+  "replay": {
+    "before": [
+      {
+        "command_id": "gb-line-s03-create-v6",
+        "command_kind": "warning-response.create-candidate",
+        "idempotency_key": "gb-line-s03-create-v6",
+        "result_ref": {
+          "kind": "recommendation-candidate",
+          "reference": {
+            "entityId": "recommendation-candidate-7fc83fe5fd1d4f546df9d5c83e814051",
+            "versionId": "1"
+          }
+        },
+        "audit_entry_id": "audit-gb-line-s03-create-v6:recommendation-candidate",
+        "completed_at": "2026-12-15T20:08:14.202723+00:00",
+        "candidates": 1,
+        "validations": 3,
+        "formal": 0,
+        "submitted": 0,
+        "tasks": 2
+      }
+    ],
+    "after": [
+      {
+        "command_id": "gb-line-s03-create-v6",
+        "command_kind": "warning-response.create-candidate",
+        "idempotency_key": "gb-line-s03-create-v6",
+        "result_ref": {
+          "kind": "recommendation-candidate",
+          "reference": {
+            "entityId": "recommendation-candidate-7fc83fe5fd1d4f546df9d5c83e814051",
+            "versionId": "1"
+          }
+        },
+        "audit_entry_id": "audit-gb-line-s03-create-v6:recommendation-candidate",
+        "completed_at": "2026-12-15T20:08:14.202723+00:00",
+        "candidates": 1,
+        "validations": 3,
+        "formal": 0,
+        "submitted": 0,
+        "tasks": 2
+      }
+    ],
+    "result": {
+      "id": "gb-line-s03-create-v6",
+      "kind": "succeeded",
+      "result": {
+        "kind": "candidate",
+        "recommendationCandidateRef": {
+          "kind": "recommendation-candidate",
+          "reference": {
+            "entityId": "recommendation-candidate-7fc83fe5fd1d4f546df9d5c83e814051",
+            "versionId": "1"
+          }
+        }
+      }
+    }
+  },
+  "submission": {
+    "defaultScope": {
+      "commandId": "gb-check-721050f0-82c3-4e92-ad2a-76b775ba1c03",
+      "status": 404,
+      "body": {
+        "schemaVersion": "1",
+        "requestId": "b91a32bc-7594-4a03-b844-c5f70d1ba7b0",
+        "code": "NOT_FOUND",
+        "retryable": false,
+        "occurredAt": "2026-12-15T20:10:09.296Z",
+        "references": []
+      }
+    },
+    "explicitScope": {
+      "commandId": "gb-check-d51f692f-c151-4b10-a7c4-c1ee44da5a1d",
+      "status": 422,
+      "body": {
+        "schemaVersion": "1",
+        "requestId": "daeece2f-c8b7-4456-a8b4-b91d4ec424a1",
+        "code": "BUSINESS_BLOCKED",
+        "retryable": false,
+        "occurredAt": "2026-12-15T20:10:46.992Z",
+        "references": [
+          {
+            "kind": "recommendation-candidate",
+            "reference": {
+              "entityId": "recommendation-candidate-7fc83fe5fd1d4f546df9d5c83e814051",
+              "versionId": "1"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

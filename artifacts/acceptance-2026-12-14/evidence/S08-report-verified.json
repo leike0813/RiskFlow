@@ -1,0 +1,237 @@
+{
+  "qualification": "合成样本，待甲方复核",
+  "header": {
+    "bodyKind": "riskflow-report",
+    "schemaVersion": "1",
+    "projectId": "gb-simulation-project",
+    "queryResultRef": {
+      "kind": "query-result",
+      "reference": {
+        "entityId": "query-result:gb-simulation-project:web-projection.query-gb-simulation-project-mxp3d6x7-11",
+        "versionId": "39097c745f0173bd659954e7117521ded44049257643c07f5bace2799623f8c1"
+      }
+    },
+    "exportPolicyRef": {
+      "entityId": "physical-report-export-policy",
+      "versionId": "20261215-gb-full-v3"
+    },
+    "scope": {
+      "projectRevisionRef": {
+        "kind": "project-revision",
+        "reference": {
+          "entityId": "gb-simulation-project",
+          "versionId": "1"
+        }
+      },
+      "spatialScopeRefs": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "asOfRecordedAt": "2026-12-15T19:25:35.947Z"
+    },
+    "format": "json",
+    "sections": [
+      "run-summary",
+      "report-fact",
+      "report-absence"
+    ],
+    "generationAuditRef": {
+      "entityId": "riskflow-report-generated:4b48ff660eb9967e9ab8822b9d41e02cf4345020d2767bbe0cd2fee4450f3dc1",
+      "versionId": "1"
+    }
+  },
+  "download": {
+    "bytes": 14272,
+    "sha256": "54b93fee578624e228cf481e262e2bdd29c92cf9afb4bbb46ac46fba431b7642",
+    "historyByteIdentical": true
+  },
+  "pages": [
+    5,
+    5
+  ],
+  "runs": [
+    {
+      "kind": "run-summary",
+      "workflowRunRef": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "assessment-run:gb-simulation-project:risk-flow-run:gb-simulation-project:assess:1177b174bd4587000764a53dc2b43a7b:dc2ce9b8e2a89b207dbb25e4f520989e",
+          "versionId": "280bc0e395020c3e2d50ce26391e6bec9c7275278c01c321343833a1e0f2470d"
+        }
+      },
+      "parentRunRef": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "risk-flow-run:gb-simulation-project:assess:1177b174bd4587000764a53dc2b43a7b",
+          "versionId": "1177b174bd4587000764a53dc2b43a7b2d88fdd84ff38487e621c674ccbf8bb0"
+        }
+      },
+      "status": "completed",
+      "entryIdentity": {
+        "entityId": "assessment-preparation-8d00b5d79a67e18cbbb11da83d2af3129dbde44f",
+        "versionId": "1"
+      },
+      "latestResultRef": {
+        "kind": "assessment-run-result",
+        "reference": {
+          "entityId": "assessment-run-result:gb-simulation-project:assessment-run:gb-simulation-project:risk-flow-run:gb-simulation-project:assess:1177b174bd4587000764a53dc2b43a7b:dc2ce9b8e2a89b207dbb25e4f520989e",
+          "versionId": "fdd4a2e9b3486005c2cc59cd7b0d05faf6fe4bde4c0f4252809ac91b712c9f2c"
+        }
+      },
+      "auditTrailRef": {
+        "kind": "audit-trail",
+        "reference": {
+          "entityId": "dc2ce9b8e2a89b207dbb25e4f520989e08a2c9265a7c9a249e80c75f0ad418eb:A9:fdd4a2e9b3486005c2cc59cd7b0d05fa:audit",
+          "versionId": "1"
+        }
+      }
+    },
+    {
+      "kind": "run-summary",
+      "workflowRunRef": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "risk-flow-run:gb-simulation-project:assess:1177b174bd4587000764a53dc2b43a7b",
+          "versionId": "41bab7bff75593170216bf7e1358c60ace47bd60fc9ba43287f2236e21bde325"
+        }
+      },
+      "status": "completed",
+      "entryIdentity": {
+        "entityId": "workflow-entry:gb-simulation-project:assess",
+        "versionId": "4b7bd75fd898e5a49aac26756f6ba37ee4ff17ca4bc0ed8372d9c487ecd1730d"
+      },
+      "latestResultRef": {
+        "kind": "risk-flow-run-result",
+        "reference": {
+          "entityId": "risk-flow-run-result:risk-flow-run:gb-simulation-project:assess:1177b174bd4587000764a53dc2b43a7b",
+          "versionId": "3c22498babd736612b88aa0f39af030464afe6802a542636476b0864c29ea5ef"
+        }
+      },
+      "auditTrailRef": {
+        "kind": "audit-trail",
+        "reference": {
+          "entityId": "risk-flow-run:gb-simulation-project:assess:1177b174bd4587000764a53dc2b43a7b:result-summary:d1f29c0995a357f53a978e9c0cc60b6a:audit",
+          "versionId": "1"
+        }
+      }
+    }
+  ],
+  "uniqueFacts": [
+    {
+      "kind": "risk-assessment-record",
+      "reference": {
+        "entityId": "risk-assessment-record-38d0d32679c825016249a11d43e8f5012a30ffea5060a985dbee01a914317d82",
+        "versionId": "1"
+      }
+    },
+    {
+      "kind": "warning-record",
+      "reference": {
+        "entityId": "24d3cfa7-c4bd-41d0-9643-88c564ba0ae5",
+        "versionId": "1"
+      }
+    },
+    {
+      "kind": "warning-record",
+      "reference": {
+        "entityId": "557f3cd7-056c-46df-b79e-829f7a3b1589",
+        "versionId": "1"
+      }
+    }
+  ],
+  "perRun": [
+    [
+      "run-summary",
+      "completed"
+    ],
+    [
+      "assessment-run:gb-simulation-project:risk-flow-run:gb-simulation-project:assess:1177b174bd4587000764a53dc2b43a7b:dc2ce9b8e2a89b207dbb25e4f520989e",
+      "risk-assessment-record-38d0d32679c825016249a11d43e8f5012a30ffea5060a985dbee01a914317d82",
+      [
+        "current"
+      ]
+    ],
+    [
+      "assessment-run:gb-simulation-project:risk-flow-run:gb-simulation-project:assess:1177b174bd4587000764a53dc2b43a7b:dc2ce9b8e2a89b207dbb25e4f520989e",
+      "24d3cfa7-c4bd-41d0-9643-88c564ba0ae5",
+      [
+        "current"
+      ]
+    ],
+    [
+      "assessment-run:gb-simulation-project:risk-flow-run:gb-simulation-project:assess:1177b174bd4587000764a53dc2b43a7b:dc2ce9b8e2a89b207dbb25e4f520989e",
+      "557f3cd7-056c-46df-b79e-829f7a3b1589",
+      [
+        "current"
+      ]
+    ],
+    [
+      "report-absence",
+      "measure-candidates-failed"
+    ],
+    [
+      "run-summary",
+      "completed"
+    ],
+    [
+      "risk-flow-run:gb-simulation-project:assess:1177b174bd4587000764a53dc2b43a7b",
+      "risk-assessment-record-38d0d32679c825016249a11d43e8f5012a30ffea5060a985dbee01a914317d82",
+      [
+        "current"
+      ]
+    ],
+    [
+      "risk-flow-run:gb-simulation-project:assess:1177b174bd4587000764a53dc2b43a7b",
+      "24d3cfa7-c4bd-41d0-9643-88c564ba0ae5",
+      [
+        "current"
+      ]
+    ],
+    [
+      "risk-flow-run:gb-simulation-project:assess:1177b174bd4587000764a53dc2b43a7b",
+      "557f3cd7-056c-46df-b79e-829f7a3b1589",
+      [
+        "current"
+      ]
+    ],
+    [
+      "report-absence",
+      "measure-candidates-failed"
+    ]
+  ],
+  "audit": [
+    {
+      "action": "projection.export.requested",
+      "command_id": "web-projection.export-gb-simulation-project-mxp3eeq5-26",
+      "audit_entry_id": "riskflow-report-requested:4b48ff660eb9967e9ab8822b9d41e02cf4345020d2767bbe0cd2fee4450f3dc1",
+      "recorded_at": "2026-12-15T19:25:35.947+00:00",
+      "completed_at": "2026-12-15T19:26:41.561344+00:00"
+    },
+    {
+      "action": "projection.export.generated",
+      "command_id": "riskflow-report-complete:4b48ff660eb9967e9ab8822b9d41e02cf4345020d2767bbe0cd2fee4450f3dc1",
+      "audit_entry_id": "riskflow-report-generated:4b48ff660eb9967e9ab8822b9d41e02cf4345020d2767bbe0cd2fee4450f3dc1",
+      "recorded_at": "2026-12-15T19:25:35.947+00:00",
+      "completed_at": "2026-12-15T19:26:44.867285+00:00"
+    },
+    {
+      "action": "artifact.read-succeeded",
+      "command_id": "c35-report-read:web-projection.report-read-gb-simulation-project-mxp3f407-28:artifact-body:sha256:54b93fee578624e228cf481e262e2bdd29c92cf9afb4bbb46ac46fba431b7642",
+      "audit_entry_id": "artifact-access-e4acc45e-5776-477e-b4ce-928bdbb71496-succeeded",
+      "recorded_at": "2026-12-15T19:27:05.479+00:00",
+      "completed_at": null
+    },
+    {
+      "action": "artifact.read-succeeded",
+      "command_id": "c35-report-read:web-projection.report-read-gb-simulation-project-mxp3geui-29:artifact-body:sha256:54b93fee578624e228cf481e262e2bdd29c92cf9afb4bbb46ac46fba431b7642",
+      "audit_entry_id": "artifact-access-aa7b9c19-bdb4-41df-8794-0dbf512312da-succeeded",
+      "recorded_at": "2026-12-15T19:28:06.186+00:00",
+      "completed_at": null
+    }
+  ]
+}

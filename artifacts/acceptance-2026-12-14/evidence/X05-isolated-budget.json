@@ -1,0 +1,139 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "scope": "独立临时 PostgreSQL，使用 source-ingestion.test.mjs 的正式迁移、资料入队、生产 Worker 和 DeepSeek-Flash 网关配置。冻结 3 个加权 token，每个输出 token 权重 4。未调用外部模型。原键重发暂存命令并再跑 Worker，任务与两笔回执完全相同。非广白原批识别任务。",
+  "head": "2311586c",
+  "checkedAt": "2026-12-16T01:06:20.478Z",
+  "finalMigrationVersion": "000080",
+  "taskId": "agent-task:project-source-ingestion:source-ingestion-start-9bb5984f8a00691bb4bff5d7bc70ef18f4f079b7",
+  "policy": {
+    "schemaVersion": "2",
+    "policyRef": {
+      "entityId": "source-ingestion-budget",
+      "versionId": "gb07-small-budget-3"
+    },
+    "modelDeploymentRef": {
+      "entityId": "deepseek-flash-acceptance",
+      "versionId": "20261214-v1"
+    },
+    "promptTemplateRef": {
+      "entityId": "source-ingestion-prompt",
+      "versionId": "v2"
+    },
+    "toolPolicyRef": {
+      "entityId": "source-ingestion-tools",
+      "versionId": "v1"
+    },
+    "harnessPolicyRef": {
+      "entityId": "agent-harness-policy",
+      "versionId": "v1"
+    },
+    "maxTurns": 3,
+    "maxWeightedTokens": 3,
+    "outputTokenWeight": 4,
+    "maxCandidates": 3,
+    "maxObjects": 65536,
+    "maxTransientRetries": 1,
+    "maxConcurrentActions": 1,
+    "maxWallClockMs": 1800000
+  },
+  "ledger": {
+    "schemaVersion": "2",
+    "reserved": {
+      "modelInvocations": 0,
+      "toolInvocations": 0,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "contextTokens": 0,
+      "inputBytes": 0,
+      "outputBytes": 0,
+      "candidates": 0,
+      "objects": 0,
+      "supplementarySearches": 0,
+      "corrections": 0,
+      "transientRetries": 0
+    },
+    "used": {
+      "modelInvocations": 0,
+      "toolInvocations": 2,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "contextTokens": 0,
+      "inputBytes": 150,
+      "outputBytes": 513,
+      "candidates": 0,
+      "objects": 17,
+      "supplementarySearches": 0,
+      "corrections": 0,
+      "transientRetries": 0
+    },
+    "activeWallClockMs": 951,
+    "currentConcurrency": 0,
+    "ledgerVersion": 6,
+    "changedAt": "2026-12-16T01:06:19.720Z",
+    "startedTurns": 1,
+    "usedWeightedTokens": 0,
+    "reservedWeightedTokens": 0,
+    "usageQuality": "reported"
+  },
+  "status": "terminal-failure",
+  "code": "AGENT_BUDGET_EXHAUSTED",
+  "retryable": false,
+  "stage": "worker.model.output-budget",
+  "attempts": 1,
+  "actions": [
+    {
+      "action_type": "domain-tool",
+      "status": "completed",
+      "sequence": 1,
+      "usage": {
+        "objects": 2,
+        "candidates": 0,
+        "inputBytes": 67,
+        "corrections": 0,
+        "inputTokens": 0,
+        "outputBytes": 256,
+        "outputTokens": 0,
+        "contextTokens": 0,
+        "toolInvocations": 1,
+        "modelInvocations": 0,
+        "transientRetries": 0,
+        "supplementarySearches": 0
+      },
+      "error_code": null
+    },
+    {
+      "action_type": "domain-tool",
+      "status": "completed",
+      "sequence": 2,
+      "usage": {
+        "objects": 15,
+        "candidates": 0,
+        "inputBytes": 83,
+        "corrections": 0,
+        "inputTokens": 0,
+        "outputBytes": 257,
+        "outputTokens": 0,
+        "contextTokens": 0,
+        "toolInvocations": 1,
+        "modelInvocations": 0,
+        "transientRetries": 0,
+        "supplementarySearches": 0
+      },
+      "error_code": null
+    }
+  ],
+  "receipts": [
+    {
+      "command_kind": "engineering-data.source-import.stage-file.v1",
+      "command_id": "stage-file-runner",
+      "audit_entry_id": "source-import-audit-11e94aeb7a37f27f689dd8b36adeed6c080cb542",
+      "completed_at": "2026-12-16T01:06:17.157Z"
+    },
+    {
+      "command_kind": "agent-task.task-fail",
+      "auditRecorded": true,
+      "note": "失败命令及审计编号包含临时租约，原值不外带。按本任务唯一执行尝试及完成时刻核对。",
+      "completed_at": "2026-12-16T01:06:20.339Z"
+    }
+  ]
+}

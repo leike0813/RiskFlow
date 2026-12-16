@@ -1,0 +1,145 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "purpose": "两库草稿登记后、人工发布前核对",
+  "records": [
+    {
+      "type": "case-library",
+      "revision": "knowledge-revision-8254d037-e744-4246-9811-550b42b9be63",
+      "version": "1",
+      "recorded": "2026-12-15T09:08:09.05+00:00",
+      "command": "web-knowledge-modeling.submit-revision-gb-simulation-project-a6dcd4ff-ce4c-4b7a-872a-f01bdfc43466",
+      "audit": "audit-00ea78e2-feb2-4cb5-9f9b-b4a4b97ac459",
+      "action": "knowledge.submit-revision",
+      "target": {
+        "kind": "knowledge-revision",
+        "reference": {
+          "entityId": "knowledge-revision-8254d037-e744-4246-9811-550b42b9be63",
+          "versionId": "1"
+        }
+      },
+      "actorMatches": true,
+      "validation": "accepted",
+      "preparation": {
+        "kind": "identification-preparation-snapshot",
+        "reference": {
+          "entityId": "identification-preparation-a41855f53a755626c543a9f6fb286480fe98624f",
+          "versionId": "1"
+        }
+      },
+      "decisions": 9,
+      "evidence": [
+        {
+          "locator": {
+            "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_103_103"
+          },
+          "sourceVersion": {
+            "entityId": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+            "versionId": "1"
+          }
+        },
+        {
+          "locator": {
+            "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_83_83"
+          },
+          "sourceVersion": {
+            "entityId": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+            "versionId": "1"
+          }
+        },
+        {
+          "locator": {
+            "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_87_87"
+          },
+          "sourceVersion": {
+            "entityId": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+            "versionId": "1"
+          }
+        },
+        {
+          "locator": {
+            "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_91_91"
+          },
+          "sourceVersion": {
+            "entityId": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+            "versionId": "1"
+          }
+        },
+        {
+          "locator": {
+            "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_95_95"
+          },
+          "sourceVersion": {
+            "entityId": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+            "versionId": "1"
+          }
+        },
+        {
+          "locator": {
+            "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_99_99"
+          },
+          "sourceVersion": {
+            "entityId": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+            "versionId": "1"
+          }
+        }
+      ],
+      "release": null
+    },
+    {
+      "type": "standard-library",
+      "revision": "knowledge-revision-0313bc6b-b5e4-4f94-ae16-fda0565ee4e0",
+      "version": "1",
+      "recorded": "2026-12-15T09:08:47.1+00:00",
+      "command": "web-knowledge-modeling.submit-revision-gb-simulation-project-bdf51471-7993-4cb1-8392-31c4b9d81775",
+      "audit": "audit-541a42fe-c8cd-46bb-aee8-ef05145dd1a6",
+      "action": "knowledge.submit-revision",
+      "target": {
+        "kind": "knowledge-revision",
+        "reference": {
+          "entityId": "knowledge-revision-0313bc6b-b5e4-4f94-ae16-fda0565ee4e0",
+          "versionId": "1"
+        }
+      },
+      "actorMatches": true,
+      "validation": "accepted",
+      "preparation": {
+        "kind": "identification-preparation-snapshot",
+        "reference": {
+          "entityId": "identification-preparation-a41855f53a755626c543a9f6fb286480fe98624f",
+          "versionId": "1"
+        }
+      },
+      "decisions": 6,
+      "evidence": [
+        {
+          "locator": {
+            "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_71_71"
+          },
+          "sourceVersion": {
+            "entityId": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+            "versionId": "1"
+          }
+        },
+        {
+          "locator": {
+            "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_75_75"
+          },
+          "sourceVersion": {
+            "entityId": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+            "versionId": "1"
+          }
+        },
+        {
+          "locator": {
+            "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_79_79"
+          },
+          "sourceVersion": {
+            "entityId": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+            "versionId": "1"
+          }
+        }
+      ],
+      "release": null
+    }
+  ]
+}

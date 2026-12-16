@@ -1,0 +1,291 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "records": [
+    {
+      "type": "indicator-system",
+      "id": "knowledge-release-4a488265-47c6-4f15-9743-1db1bfa31c14",
+      "version": "1",
+      "recorded": "2026-12-15T10:09:54.147+00:00",
+      "revision": {
+        "kind": "knowledge-revision",
+        "reference": {
+          "entityId": "knowledge-revision-ba79d899-43c5-40e8-b46e-7fb18f9be8bf",
+          "versionId": "1"
+        }
+      },
+      "origin": null,
+      "reasonRecorded": true,
+      "audit": "audit-988d2b04-f42b-4dae-80e7-1b29094f2679",
+      "command": "web-knowledge-modeling.publish-approved-release-gb-simulation-project-351ad4e0-1839-47a4-b753-9fa543173656",
+      "action": "knowledge.publish-approved-release",
+      "target": {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-4a488265-47c6-4f15-9743-1db1bfa31c14",
+          "versionId": "1"
+        }
+      },
+      "actorMatches": true
+    },
+    {
+      "type": "indicator-field-mapping",
+      "id": "knowledge-release-045ba331-483b-4a95-a09d-4ed39519bf9d",
+      "version": "1",
+      "recorded": "2026-12-15T10:09:54.261+00:00",
+      "revision": {
+        "kind": "knowledge-revision",
+        "reference": {
+          "entityId": "knowledge-revision-4c78d39f-fbe1-4907-88c7-bbec5ba71690",
+          "versionId": "1"
+        }
+      },
+      "origin": null,
+      "reasonRecorded": true,
+      "audit": "audit-1eb64146-916a-49ea-855b-708f2c1de878",
+      "command": "web-knowledge-modeling.publish-approved-release-gb-simulation-project-07ca181f-626d-4b2e-af63-da48bd2ae543",
+      "action": "knowledge.publish-approved-release",
+      "target": {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-045ba331-483b-4a95-a09d-4ed39519bf9d",
+          "versionId": "1"
+        }
+      },
+      "actorMatches": true
+    },
+    {
+      "type": "weight-set",
+      "id": "knowledge-release-df472412-c44a-4002-8ea8-ff98823efba5",
+      "version": "1",
+      "recorded": "2026-12-15T10:09:54.37+00:00",
+      "revision": {
+        "kind": "knowledge-revision",
+        "reference": {
+          "entityId": "knowledge-revision-fbcf3cd3-c8f7-4262-bdd2-5ce74b693ad1",
+          "versionId": "1"
+        }
+      },
+      "origin": null,
+      "reasonRecorded": true,
+      "audit": "audit-6fc2ae1d-6145-451b-8560-0d3589e8c90d",
+      "command": "web-knowledge-modeling.publish-approved-release-gb-simulation-project-eb2e5ceb-0d82-4944-801e-c098b72036fc",
+      "action": "knowledge.publish-approved-release",
+      "target": {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-df472412-c44a-4002-8ea8-ff98823efba5",
+          "versionId": "1"
+        }
+      },
+      "actorMatches": true
+    },
+    {
+      "type": "scoring-strategy",
+      "id": "knowledge-release-b9876163-3462-4f5d-bf13-3a8d973e9c41",
+      "version": "1",
+      "recorded": "2026-12-15T10:09:54.465+00:00",
+      "revision": {
+        "kind": "knowledge-revision",
+        "reference": {
+          "entityId": "knowledge-revision-d6ed1d34-f87b-40b2-82c0-1b9a9e8e64de",
+          "versionId": "1"
+        }
+      },
+      "origin": null,
+      "reasonRecorded": true,
+      "audit": "audit-51a2fe30-04fb-4829-a71b-8aa76a6f699a",
+      "command": "web-knowledge-modeling.publish-approved-release-gb-simulation-project-4a593f46-52f9-4216-ab92-ac60aa874623",
+      "action": "knowledge.publish-approved-release",
+      "target": {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-b9876163-3462-4f5d-bf13-3a8d973e9c41",
+          "versionId": "1"
+        }
+      },
+      "actorMatches": true
+    },
+    {
+      "type": "risk-acceptance-threshold",
+      "id": "knowledge-release-7bd0e282-88a1-405a-98a4-9dc45a470c8b",
+      "version": "1",
+      "recorded": "2026-12-15T10:09:54.556+00:00",
+      "revision": {
+        "kind": "knowledge-revision",
+        "reference": {
+          "entityId": "knowledge-revision-02916890-8bc1-49d7-8ddb-97ddb38cb416",
+          "versionId": "1"
+        }
+      },
+      "origin": null,
+      "reasonRecorded": true,
+      "audit": "audit-6b03ed3f-96b1-4e7c-8dcb-284602e0a509",
+      "command": "web-knowledge-modeling.publish-approved-release-gb-simulation-project-d81984f3-0f13-431b-b8d9-cd22c21b8a50",
+      "action": "knowledge.publish-approved-release",
+      "target": {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-7bd0e282-88a1-405a-98a4-9dc45a470c8b",
+          "versionId": "1"
+        }
+      },
+      "actorMatches": true
+    },
+    {
+      "type": "monitoring-warning-threshold",
+      "id": "knowledge-release-05cec08e-e4e4-452a-a64b-83ef17f603c4",
+      "version": "1",
+      "recorded": "2026-12-15T10:09:54.635+00:00",
+      "revision": {
+        "kind": "knowledge-revision",
+        "reference": {
+          "entityId": "knowledge-revision-827ea46b-ed16-4acb-aa12-d3e3285c581d",
+          "versionId": "1"
+        }
+      },
+      "origin": null,
+      "reasonRecorded": true,
+      "audit": "audit-b4aa3d7e-5c02-4801-bc00-ce15c15dcde8",
+      "command": "web-knowledge-modeling.publish-approved-release-gb-simulation-project-1db47388-f909-4722-8bb9-f821ae29917f",
+      "action": "knowledge.publish-approved-release",
+      "target": {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-05cec08e-e4e4-452a-a64b-83ef17f603c4",
+          "versionId": "1"
+        }
+      },
+      "actorMatches": true
+    },
+    {
+      "type": "joint-trigger-policy",
+      "id": "knowledge-release-4e0a4e5c-46d7-4f11-b137-16f1ab652501",
+      "version": "1",
+      "recorded": "2026-12-15T10:09:54.727+00:00",
+      "revision": {
+        "kind": "knowledge-revision",
+        "reference": {
+          "entityId": "knowledge-revision-119d5940-2669-4151-94b1-8451c7ffba1e",
+          "versionId": "1"
+        }
+      },
+      "origin": null,
+      "reasonRecorded": true,
+      "audit": "audit-85c50ca7-c879-4323-b142-7c09237a9040",
+      "command": "web-knowledge-modeling.publish-approved-release-gb-simulation-project-10a2866f-c111-4f37-97c8-57e56596cbb2",
+      "action": "knowledge.publish-approved-release",
+      "target": {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-4e0a4e5c-46d7-4f11-b137-16f1ab652501",
+          "versionId": "1"
+        }
+      },
+      "actorMatches": true
+    },
+    {
+      "type": "forecast-policy",
+      "id": "knowledge-release-884d0bbe-c2e2-45c0-bc70-31580c53a102",
+      "version": "1",
+      "recorded": "2026-12-15T10:09:54.809+00:00",
+      "revision": {
+        "kind": "knowledge-revision",
+        "reference": {
+          "entityId": "knowledge-revision-6b118a45-86d8-4349-b6dc-140fb93a0e40",
+          "versionId": "1"
+        }
+      },
+      "origin": null,
+      "reasonRecorded": true,
+      "audit": "audit-a27a8c29-55b6-4840-a8fe-89c551b2795c",
+      "command": "web-knowledge-modeling.publish-approved-release-gb-simulation-project-0b9209f4-707a-4043-9856-343ff1caf241",
+      "action": "knowledge.publish-approved-release",
+      "target": {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-884d0bbe-c2e2-45c0-bc70-31580c53a102",
+          "versionId": "1"
+        }
+      },
+      "actorMatches": true
+    },
+    {
+      "type": "deviation-policy",
+      "id": "knowledge-release-c4635786-6a15-473d-b7a9-3ac988b7c6f9",
+      "version": "1",
+      "recorded": "2026-12-15T10:09:54.889+00:00",
+      "revision": {
+        "kind": "knowledge-revision",
+        "reference": {
+          "entityId": "knowledge-revision-7cf6c179-20df-4021-b9d4-d04ae0da84e6",
+          "versionId": "1"
+        }
+      },
+      "origin": null,
+      "reasonRecorded": true,
+      "audit": "audit-cf92cc18-7612-4b2e-b880-7bc1c73aa60c",
+      "command": "web-knowledge-modeling.publish-approved-release-gb-simulation-project-5a498805-b388-4dd5-889f-a41035530aa8",
+      "action": "knowledge.publish-approved-release",
+      "target": {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-c4635786-6a15-473d-b7a9-3ac988b7c6f9",
+          "versionId": "1"
+        }
+      },
+      "actorMatches": true
+    },
+    {
+      "type": "risk-matrix",
+      "id": "knowledge-release-b3b68237-b947-4bd0-9ec0-95c661be35f8",
+      "version": "1",
+      "recorded": "2026-12-15T10:09:54.982+00:00",
+      "revision": {
+        "kind": "knowledge-revision",
+        "reference": {
+          "entityId": "knowledge-revision-e73c1f2f-6ad9-40f0-8925-f7f1fa59aae9",
+          "versionId": "1"
+        }
+      },
+      "origin": null,
+      "reasonRecorded": true,
+      "audit": "audit-0ce7df03-0903-4cd8-934b-133723af3dc5",
+      "command": "web-knowledge-modeling.publish-approved-release-gb-simulation-project-3c0f684b-ad00-4739-bce3-98563c73c411",
+      "action": "knowledge.publish-approved-release",
+      "target": {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-b3b68237-b947-4bd0-9ec0-95c661be35f8",
+          "versionId": "1"
+        }
+      },
+      "actorMatches": true
+    },
+    {
+      "type": "measure-library",
+      "id": "knowledge-release-cdc3ac39-0af3-4d60-802a-67b6d76029d8",
+      "version": "1",
+      "recorded": "2026-12-15T10:09:55.083+00:00",
+      "revision": {
+        "kind": "knowledge-revision",
+        "reference": {
+          "entityId": "knowledge-revision-6da60166-7bca-45f5-b0cd-c9e35b92ba69",
+          "versionId": "1"
+        }
+      },
+      "origin": null,
+      "reasonRecorded": true,
+      "audit": "audit-26e81737-04c1-415f-92c9-db6f947c1116",
+      "command": "web-knowledge-modeling.publish-approved-release-gb-simulation-project-1eb22124-f7b8-4baa-a7bd-93abcc7d7b8f",
+      "action": "knowledge.publish-approved-release",
+      "target": {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-cdc3ac39-0af3-4d60-802a-67b6d76029d8",
+          "versionId": "1"
+        }
+      },
+      "actorMatches": true
+    }
+  ]
+}

@@ -1,0 +1,514 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "checkedAt": "2026-12-16T01:02:19.848Z",
+  "scope": "N04、N05 只读核对。原库和同机恢复库比对 15 个测值版本、审计引用和 9 份快照。以 GB-LINE 四张上传表核对时刻、单位和测值。按 availableAt 截取后用 selectMonitoringObservations 选版本。14:05、14:06 为离线重建，未冻结两份新快照。16:10、16:20 核对原快照成员。全部快照网格缺点，不能据此认定序列特征可用。",
+  "cutoffs": [
+    {
+      "t": "14:05",
+      "pressureAndSettlement": [
+        null,
+        null
+      ]
+    },
+    {
+      "t": "14:06",
+      "pressureAndSettlement": [
+        193,
+        7
+      ]
+    },
+    {
+      "t": "16:10",
+      "pressureAndSettlement": [
+        182,
+        7.7
+      ]
+    },
+    {
+      "t": "16:20",
+      "pressureAndSettlement": [
+        174,
+        7.7
+      ]
+    }
+  ],
+  "line": [
+    {
+      "key": "GB-LINE-S01",
+      "series": "series-GB-LINE-CP-01",
+      "sampled": "2026-05-12T00:00:00+00:00",
+      "available": "2026-05-12T00:03:00.000Z",
+      "value": 148,
+      "unit": "kPa",
+      "id": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S01",
+      "ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S01",
+          "versionId": "1"
+        }
+      },
+      "previous": null,
+      "batch_id": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90",
+      "prior_batch_id": null,
+      "kind": "original",
+      "audit_entry_id": "audit:monitoring-delivery-sequence:01a0b01a75b14902c68d41cb2015f5e813809ec5"
+    },
+    {
+      "key": "GB-LINE-S01",
+      "series": "series-GB-LINE-ST-01",
+      "sampled": "2026-05-12T00:00:00+00:00",
+      "available": "2026-05-12T00:03:00.000Z",
+      "value": 2.1,
+      "unit": "mm",
+      "id": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S01",
+      "ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S01",
+          "versionId": "1"
+        }
+      },
+      "previous": null,
+      "batch_id": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae",
+      "prior_batch_id": null,
+      "kind": "original",
+      "audit_entry_id": "audit:monitoring-delivery-sequence:cbcd1bdec3f5b504c0882f1ff96746026fde9bb7"
+    },
+    {
+      "key": "GB-LINE-S02",
+      "series": "series-GB-LINE-CP-01",
+      "sampled": "2026-05-12T02:00:00+00:00",
+      "available": "2026-05-12T02:03:00.000Z",
+      "value": 156,
+      "unit": "kPa",
+      "id": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S02",
+      "ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S02",
+          "versionId": "1"
+        }
+      },
+      "previous": null,
+      "batch_id": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90",
+      "prior_batch_id": null,
+      "kind": "original",
+      "audit_entry_id": "audit:monitoring-delivery-sequence:01a0b01a75b14902c68d41cb2015f5e813809ec5"
+    },
+    {
+      "key": "GB-LINE-S02",
+      "series": "series-GB-LINE-ST-01",
+      "sampled": "2026-05-12T02:00:00+00:00",
+      "available": "2026-05-12T02:03:00.000Z",
+      "value": 3.2,
+      "unit": "mm",
+      "id": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S02",
+      "ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S02",
+          "versionId": "1"
+        }
+      },
+      "previous": null,
+      "batch_id": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae",
+      "prior_batch_id": null,
+      "kind": "original",
+      "audit_entry_id": "audit:monitoring-delivery-sequence:cbcd1bdec3f5b504c0882f1ff96746026fde9bb7"
+    },
+    {
+      "key": "GB-LINE-S03",
+      "series": "series-GB-LINE-CP-01",
+      "sampled": "2026-05-12T04:00:00+00:00",
+      "available": "2026-05-12T04:04:00.000Z",
+      "value": 188,
+      "unit": "kPa",
+      "id": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S03",
+      "ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S03",
+          "versionId": "1"
+        }
+      },
+      "previous": null,
+      "batch_id": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90",
+      "prior_batch_id": null,
+      "kind": "original",
+      "audit_entry_id": "audit:monitoring-delivery-sequence:01a0b01a75b14902c68d41cb2015f5e813809ec5"
+    },
+    {
+      "key": "GB-LINE-S03",
+      "series": "series-GB-LINE-ST-01",
+      "sampled": "2026-05-12T04:00:00+00:00",
+      "available": "2026-05-12T04:04:00.000Z",
+      "value": 5.4,
+      "unit": "mm",
+      "id": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S03",
+      "ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S03",
+          "versionId": "1"
+        }
+      },
+      "previous": null,
+      "batch_id": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae",
+      "prior_batch_id": null,
+      "kind": "original",
+      "audit_entry_id": "audit:monitoring-delivery-sequence:cbcd1bdec3f5b504c0882f1ff96746026fde9bb7"
+    },
+    {
+      "key": "GB-LINE-S04",
+      "series": "series-GB-LINE-CP-01",
+      "sampled": "2026-05-12T06:00:00+00:00",
+      "available": "2026-05-12T06:06:00.000Z",
+      "value": 193,
+      "unit": "kPa",
+      "id": "monitoring-batch:series-GB-LINE-CP-01:de58ee354db73158cc88bbf7fac4b30f:GB-LINE-S04",
+      "ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-CP-01:de58ee354db73158cc88bbf7fac4b30f:GB-LINE-S04",
+          "versionId": "1"
+        }
+      },
+      "previous": null,
+      "batch_id": "monitoring-batch:series-GB-LINE-CP-01:de58ee354db73158cc88bbf7fac4b30f",
+      "prior_batch_id": null,
+      "kind": "original",
+      "audit_entry_id": "audit:monitoring-delivery-sequence:76ae683eb363ae2ef11f466b5c2d3efb26a0f654"
+    },
+    {
+      "key": "GB-LINE-S04",
+      "series": "series-GB-LINE-ST-01",
+      "sampled": "2026-05-12T06:00:00+00:00",
+      "available": "2026-05-12T06:06:00.000Z",
+      "value": 7,
+      "unit": "mm",
+      "id": "monitoring-batch:series-GB-LINE-ST-01:41c46a0bd2adbdbd9d882b2a439bb8a4:GB-LINE-S04",
+      "ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-ST-01:41c46a0bd2adbdbd9d882b2a439bb8a4:GB-LINE-S04",
+          "versionId": "1"
+        }
+      },
+      "previous": null,
+      "batch_id": "monitoring-batch:series-GB-LINE-ST-01:41c46a0bd2adbdbd9d882b2a439bb8a4",
+      "prior_batch_id": null,
+      "kind": "original",
+      "audit_entry_id": "audit:monitoring-delivery-sequence:bddbc33d8bb58547227c4b4e68e5d0599e35f3fb"
+    },
+    {
+      "key": "GB-LINE-S05",
+      "series": "series-GB-LINE-CP-01",
+      "sampled": "2026-05-12T08:00:00+00:00",
+      "available": "2026-05-12T08:05:00.000Z",
+      "value": 182,
+      "unit": "kPa",
+      "id": "monitoring-batch:series-GB-LINE-CP-01:759b80093a83982196430734268fd94b:GB-LINE-S05",
+      "ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-CP-01:759b80093a83982196430734268fd94b:GB-LINE-S05",
+          "versionId": "1"
+        }
+      },
+      "previous": null,
+      "batch_id": "monitoring-batch:series-GB-LINE-CP-01:759b80093a83982196430734268fd94b",
+      "prior_batch_id": null,
+      "kind": "original",
+      "audit_entry_id": "audit:monitoring-delivery-sequence:c5b904bd126179c5c3f873b7085e2bb77cf99076"
+    },
+    {
+      "key": "GB-LINE-S05",
+      "series": "series-GB-LINE-CP-01",
+      "sampled": "2026-05-12T08:00:00+00:00",
+      "available": "2026-05-12T08:20:00.000Z",
+      "value": 174,
+      "unit": "kPa",
+      "id": "monitoring-batch:series-GB-LINE-CP-01:e7894222161bbe4a3c83f2a27b45e502:GB-LINE-S05",
+      "ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-CP-01:e7894222161bbe4a3c83f2a27b45e502:GB-LINE-S05",
+          "versionId": "1"
+        }
+      },
+      "previous": "monitoring-batch:series-GB-LINE-CP-01:759b80093a83982196430734268fd94b:GB-LINE-S05",
+      "batch_id": "monitoring-batch:series-GB-LINE-CP-01:e7894222161bbe4a3c83f2a27b45e502",
+      "prior_batch_id": "monitoring-batch:series-GB-LINE-CP-01:759b80093a83982196430734268fd94b",
+      "kind": "correction",
+      "audit_entry_id": "audit:monitoring-delivery-sequence:a857f0ccd777cee1b2baad9037a028f041463dcc"
+    },
+    {
+      "key": "GB-LINE-S05",
+      "series": "series-GB-LINE-ST-01",
+      "sampled": "2026-05-12T08:00:00+00:00",
+      "available": "2026-05-12T08:05:00.000Z",
+      "value": 7.7,
+      "unit": "mm",
+      "id": "monitoring-batch:series-GB-LINE-ST-01:2e35ad629fa0077ef6d2538af03ae3be:GB-LINE-S05",
+      "ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-ST-01:2e35ad629fa0077ef6d2538af03ae3be:GB-LINE-S05",
+          "versionId": "1"
+        }
+      },
+      "previous": null,
+      "batch_id": "monitoring-batch:series-GB-LINE-ST-01:2e35ad629fa0077ef6d2538af03ae3be",
+      "prior_batch_id": null,
+      "kind": "original",
+      "audit_entry_id": "audit:monitoring-delivery-sequence:5cb42178f79b2e5ecd4d469eb861ebe5c43e1ace"
+    },
+    {
+      "key": "GB-LINE-S06",
+      "series": "series-GB-LINE-CP-01",
+      "sampled": "2026-05-12T10:00:00+00:00",
+      "available": "2026-05-12T10:06:00.000Z",
+      "value": 169,
+      "unit": "kPa",
+      "id": "monitoring-batch:series-GB-LINE-CP-01:ba6ae0337cd680c39a5db0feb963d809:GB-LINE-S06",
+      "ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-CP-01:ba6ae0337cd680c39a5db0feb963d809:GB-LINE-S06",
+          "versionId": "1"
+        }
+      },
+      "previous": null,
+      "batch_id": "monitoring-batch:series-GB-LINE-CP-01:ba6ae0337cd680c39a5db0feb963d809",
+      "prior_batch_id": null,
+      "kind": "original",
+      "audit_entry_id": "audit:monitoring-delivery-sequence:8cdcf9ceb034503db98f45ebf3cf814f236df963"
+    },
+    {
+      "key": "GB-LINE-S06",
+      "series": "series-GB-LINE-ST-01",
+      "sampled": "2026-05-12T10:00:00+00:00",
+      "available": "2026-05-12T10:06:00.000Z",
+      "value": 7.9,
+      "unit": "mm",
+      "id": "monitoring-batch:series-GB-LINE-ST-01:7013372365763d043231736f893efd28:GB-LINE-S06",
+      "ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-ST-01:7013372365763d043231736f893efd28:GB-LINE-S06",
+          "versionId": "1"
+        }
+      },
+      "previous": null,
+      "batch_id": "monitoring-batch:series-GB-LINE-ST-01:7013372365763d043231736f893efd28",
+      "prior_batch_id": null,
+      "kind": "original",
+      "audit_entry_id": "audit:monitoring-delivery-sequence:abe5754bfba10766158f01c159e1e5e255f72726"
+    },
+    {
+      "key": "GB-LINE-S07",
+      "series": "series-GB-LINE-CP-01",
+      "sampled": "2026-05-12T12:00:00+00:00",
+      "available": "2026-05-12T12:04:00.000Z",
+      "value": 166,
+      "unit": "kPa",
+      "id": "monitoring-batch:series-GB-LINE-CP-01:6db9e7491d840f64f08b4001a9047770:GB-LINE-S07",
+      "ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-CP-01:6db9e7491d840f64f08b4001a9047770:GB-LINE-S07",
+          "versionId": "1"
+        }
+      },
+      "previous": null,
+      "batch_id": "monitoring-batch:series-GB-LINE-CP-01:6db9e7491d840f64f08b4001a9047770",
+      "prior_batch_id": null,
+      "kind": "original",
+      "audit_entry_id": "audit:monitoring-delivery-sequence:76aed869baf7d6bf07f65fe5b3dcaad50533aa25"
+    },
+    {
+      "key": "GB-LINE-S07",
+      "series": "series-GB-LINE-ST-01",
+      "sampled": "2026-05-12T12:00:00+00:00",
+      "available": "2026-05-12T12:04:00.000Z",
+      "value": 8,
+      "unit": "mm",
+      "id": "monitoring-batch:series-GB-LINE-ST-01:c150ccd3dbf38e6915e6d45622ccb5e6:GB-LINE-S07",
+      "ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-ST-01:c150ccd3dbf38e6915e6d45622ccb5e6:GB-LINE-S07",
+          "versionId": "1"
+        }
+      },
+      "previous": null,
+      "batch_id": "monitoring-batch:series-GB-LINE-ST-01:c150ccd3dbf38e6915e6d45622ccb5e6",
+      "prior_batch_id": null,
+      "kind": "original",
+      "audit_entry_id": "audit:monitoring-delivery-sequence:a5cca06ca9aa50738f7b06bd76ec923109ad8608"
+    }
+  ],
+  "snaps": [
+    {
+      "snapshot_id": "monitoring-snapshot:6914fd8e0cfdf3f29ef496ec79d723ff338b9f6a",
+      "series_id": "series-GB-LINE-CP-01",
+      "cutoff": "2026-05-12T04:04:00+00:00",
+      "availability": "unavailable",
+      "availability_reasons": [
+        "no-valid-samples",
+        "missing-grid-points",
+        "coverage-below-threshold",
+        "insufficient-continuous-points",
+        "insufficient-baseline-points"
+      ],
+      "members": [
+        "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S01",
+        "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S02",
+        "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S03"
+      ]
+    },
+    {
+      "snapshot_id": "monitoring-snapshot:270bfbd883e128a107c6d9f4b402ab63229bc36c",
+      "series_id": "series-GB-LINE-ST-01",
+      "cutoff": "2026-05-12T04:04:00+00:00",
+      "availability": "unavailable",
+      "availability_reasons": [
+        "no-valid-samples",
+        "missing-grid-points",
+        "coverage-below-threshold",
+        "insufficient-continuous-points",
+        "insufficient-baseline-points"
+      ],
+      "members": [
+        "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S01",
+        "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S02",
+        "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S03"
+      ]
+    },
+    {
+      "snapshot_id": "monitoring-snapshot:c18f8cf3b70e8b072a7f97b4a6756daa191ecdbc",
+      "series_id": "series-GB-LINE-CP-01",
+      "cutoff": "2026-05-12T05:50:00+00:00",
+      "availability": "unavailable",
+      "availability_reasons": [
+        "no-valid-samples",
+        "missing-grid-points",
+        "coverage-below-threshold",
+        "insufficient-continuous-points",
+        "insufficient-baseline-points"
+      ],
+      "members": [
+        "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S01",
+        "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S02",
+        "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S03"
+      ]
+    },
+    {
+      "snapshot_id": "monitoring-snapshot:ba2a8ada137b4002fb9daf06b708ee5ce44cfd1a",
+      "series_id": "series-GB-LINE-ST-01",
+      "cutoff": "2026-05-12T05:50:00+00:00",
+      "availability": "unavailable",
+      "availability_reasons": [
+        "no-valid-samples",
+        "missing-grid-points",
+        "coverage-below-threshold",
+        "insufficient-continuous-points",
+        "insufficient-baseline-points"
+      ],
+      "members": [
+        "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S01",
+        "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S02",
+        "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S03"
+      ]
+    },
+    {
+      "snapshot_id": "monitoring-snapshot:16e60ff55c176388a6892bfb01057506d45c9734",
+      "series_id": "series-GB-LINE-ST-01",
+      "cutoff": "2026-05-12T06:00:00+00:00",
+      "availability": "unavailable",
+      "availability_reasons": [
+        "missing-grid-points",
+        "coverage-below-threshold",
+        "insufficient-continuous-points",
+        "insufficient-baseline-points"
+      ],
+      "members": [
+        "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S02",
+        "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S03"
+      ]
+    },
+    {
+      "snapshot_id": "monitoring-snapshot:1d69711e99762dbe197cea6094a5245ee18d7fcf",
+      "series_id": "series-GB-LINE-CP-01",
+      "cutoff": "2026-05-12T08:10:00+00:00",
+      "availability": "unavailable",
+      "availability_reasons": [
+        "no-valid-samples",
+        "missing-grid-points",
+        "coverage-below-threshold",
+        "insufficient-continuous-points",
+        "insufficient-baseline-points"
+      ],
+      "members": [
+        "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S03",
+        "monitoring-batch:series-GB-LINE-CP-01:de58ee354db73158cc88bbf7fac4b30f:GB-LINE-S04",
+        "monitoring-batch:series-GB-LINE-CP-01:759b80093a83982196430734268fd94b:GB-LINE-S05"
+      ]
+    },
+    {
+      "snapshot_id": "monitoring-snapshot:9ba1237fb67b7dae61c0d1d196e306393b0e3b16",
+      "series_id": "series-GB-LINE-ST-01",
+      "cutoff": "2026-05-12T08:10:00+00:00",
+      "availability": "unavailable",
+      "availability_reasons": [
+        "no-valid-samples",
+        "missing-grid-points",
+        "coverage-below-threshold",
+        "insufficient-continuous-points",
+        "insufficient-baseline-points"
+      ],
+      "members": [
+        "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S03",
+        "monitoring-batch:series-GB-LINE-ST-01:41c46a0bd2adbdbd9d882b2a439bb8a4:GB-LINE-S04",
+        "monitoring-batch:series-GB-LINE-ST-01:2e35ad629fa0077ef6d2538af03ae3be:GB-LINE-S05"
+      ]
+    },
+    {
+      "snapshot_id": "monitoring-snapshot:c4d091782c6c9b1142155287b260a93a961d7b00",
+      "series_id": "series-GB-LINE-CP-01",
+      "cutoff": "2026-05-12T08:20:00+00:00",
+      "availability": "unavailable",
+      "availability_reasons": [
+        "no-valid-samples",
+        "missing-grid-points",
+        "coverage-below-threshold",
+        "insufficient-continuous-points",
+        "insufficient-baseline-points"
+      ],
+      "members": [
+        "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S03",
+        "monitoring-batch:series-GB-LINE-CP-01:de58ee354db73158cc88bbf7fac4b30f:GB-LINE-S04",
+        "monitoring-batch:series-GB-LINE-CP-01:e7894222161bbe4a3c83f2a27b45e502:GB-LINE-S05"
+      ]
+    },
+    {
+      "snapshot_id": "monitoring-snapshot:9a4a2762576474994d094805460cbc1f0440cfbf",
+      "series_id": "series-GB-LINE-ST-01",
+      "cutoff": "2026-05-12T08:20:00+00:00",
+      "availability": "unavailable",
+      "availability_reasons": [
+        "no-valid-samples",
+        "missing-grid-points",
+        "coverage-below-threshold",
+        "insufficient-continuous-points",
+        "insufficient-baseline-points"
+      ],
+      "members": [
+        "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S03",
+        "monitoring-batch:series-GB-LINE-ST-01:41c46a0bd2adbdbd9d882b2a439bb8a4:GB-LINE-S04",
+        "monitoring-batch:series-GB-LINE-ST-01:2e35ad629fa0077ef6d2538af03ae3be:GB-LINE-S05"
+      ]
+    }
+  ]
+}

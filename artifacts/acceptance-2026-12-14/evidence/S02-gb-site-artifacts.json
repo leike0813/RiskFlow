@@ -1,0 +1,254 @@
+{
+  "sample": "合成样本，待甲方复核",
+  "projectId": "gb-simulation-project",
+  "runId": "gb-20261215-site-v1",
+  "purpose": "recommendation-site-context",
+  "actor": "account-b904ab25-bfc7-4042-b5f9-759d7727b372",
+  "spatialScopes": [
+    {
+      "kind": "spatial-scope",
+      "reference": {
+        "entityId": "scope-e2605c86-807e-4b4a-b20d-3ee2dfb6ed96",
+        "versionId": "scope-revision-ac6d6b4d-f7ed-4fe9-aeeb-21f33950e6dc"
+      }
+    },
+    {
+      "kind": "spatial-scope",
+      "reference": {
+        "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+        "versionId": "scope-revision-625fa397-c7d3-4175-ac01-9b74b3e84491"
+      }
+    }
+  ],
+  "source": {
+    "entityId": "s_f31d22c0001038eb6769d7f6e65465f3",
+    "versionId": "1"
+  },
+  "records": [
+    {
+      "siteContextRef": {
+        "entityId": "site-context-node-01-resourced",
+        "versionId": "1"
+      },
+      "artifactRef": {
+        "entityId": "gb-20261215-site-context-node-01-resourced",
+        "versionId": "sha256:06804a1271599fd7a6035f5dcd312906c8c59128b52120627b1ba75defc178ed"
+      },
+      "byteLength": 1085,
+      "segmentId": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_7_7",
+      "command": "gb-20261215-site-v1-site-context-node-01-resourced",
+      "audit": "artifact-audit-gb-20261215-site-v1-site-context-node-01-resourced",
+      "recordedAt": "2026-12-15T10:53:56.694+00:00"
+    },
+    {
+      "siteContextRef": {
+        "entityId": "site-context-node-01-understaffed",
+        "versionId": "1"
+      },
+      "artifactRef": {
+        "entityId": "gb-20261215-site-context-node-01-understaffed",
+        "versionId": "sha256:78484a13ca4250bf024a6f1c24d29f6f9d2661448cd8c7486417e995e17cb7ae"
+      },
+      "byteLength": 1052,
+      "segmentId": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_11_11",
+      "command": "gb-20261215-site-v1-site-context-node-01-understaffed",
+      "audit": "artifact-audit-gb-20261215-site-v1-site-context-node-01-understaffed",
+      "recordedAt": "2026-12-15T10:53:56.978+00:00"
+    },
+    {
+      "siteContextRef": {
+        "entityId": "site-context-node-01-taboo",
+        "versionId": "1"
+      },
+      "artifactRef": {
+        "entityId": "gb-20261215-site-context-node-01-taboo",
+        "versionId": "sha256:0c6dfa68fcf75a715368f830a108542c030705f6e0ec65b0a890647863566697"
+      },
+      "byteLength": 1151,
+      "segmentId": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_15_15",
+      "command": "gb-20261215-site-v1-site-context-node-01-taboo",
+      "audit": "artifact-audit-gb-20261215-site-v1-site-context-node-01-taboo",
+      "recordedAt": "2026-12-15T10:53:57.149+00:00"
+    },
+    {
+      "siteContextRef": {
+        "entityId": "site-context-node-02-resourced",
+        "versionId": "1"
+      },
+      "artifactRef": {
+        "entityId": "gb-20261215-site-context-node-02-resourced",
+        "versionId": "sha256:b182d12cd0569121d362c5f9fcfae82a642a5d8013710e4e38ecdfc3c7978562"
+      },
+      "byteLength": 1122,
+      "segmentId": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_19_19",
+      "command": "gb-20261215-site-v1-site-context-node-02-resourced",
+      "audit": "artifact-audit-gb-20261215-site-v1-site-context-node-02-resourced",
+      "recordedAt": "2026-12-15T10:53:57.279+00:00"
+    },
+    {
+      "siteContextRef": {
+        "entityId": "site-context-node-02-understaffed",
+        "versionId": "1"
+      },
+      "artifactRef": {
+        "entityId": "gb-20261215-site-context-node-02-understaffed",
+        "versionId": "sha256:1ef75afda44115e47b0ea4f3f64b663c76e434afc1c580b5705680f0bf796603"
+      },
+      "byteLength": 1081,
+      "segmentId": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_23_23",
+      "command": "gb-20261215-site-v1-site-context-node-02-understaffed",
+      "audit": "artifact-audit-gb-20261215-site-v1-site-context-node-02-understaffed",
+      "recordedAt": "2026-12-15T10:53:57.417+00:00"
+    },
+    {
+      "siteContextRef": {
+        "entityId": "site-context-node-02-taboo",
+        "versionId": "1"
+      },
+      "artifactRef": {
+        "entityId": "gb-20261215-site-context-node-02-taboo",
+        "versionId": "sha256:c2f3a6bb6aa676a86fdd3abdaac0fc774fc481bca1cbe960139326aa282c6ad0"
+      },
+      "byteLength": 1205,
+      "segmentId": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_27_27",
+      "command": "gb-20261215-site-v1-site-context-node-02-taboo",
+      "audit": "artifact-audit-gb-20261215-site-v1-site-context-node-02-taboo",
+      "recordedAt": "2026-12-15T10:53:57.552+00:00"
+    },
+    {
+      "siteContextRef": {
+        "entityId": "site-context-node-03-resourced",
+        "versionId": "1"
+      },
+      "artifactRef": {
+        "entityId": "gb-20261215-site-context-node-03-resourced",
+        "versionId": "sha256:6a817bc0f29140b983fc79fb68ecb3a6029070610cd6f8fcf31a19ff6cd0adc0"
+      },
+      "byteLength": 1119,
+      "segmentId": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_31_31",
+      "command": "gb-20261215-site-v1-site-context-node-03-resourced",
+      "audit": "artifact-audit-gb-20261215-site-v1-site-context-node-03-resourced",
+      "recordedAt": "2026-12-15T10:53:57.664+00:00"
+    },
+    {
+      "siteContextRef": {
+        "entityId": "site-context-node-03-understaffed",
+        "versionId": "1"
+      },
+      "artifactRef": {
+        "entityId": "gb-20261215-site-context-node-03-understaffed",
+        "versionId": "sha256:8606b517f282ba7fcf50f07fff3b6b3189a41a6b17fa63b5829a5faeed623a20"
+      },
+      "byteLength": 1049,
+      "segmentId": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_35_35",
+      "command": "gb-20261215-site-v1-site-context-node-03-understaffed",
+      "audit": "artifact-audit-gb-20261215-site-v1-site-context-node-03-understaffed",
+      "recordedAt": "2026-12-15T10:53:57.789+00:00"
+    },
+    {
+      "siteContextRef": {
+        "entityId": "site-context-node-03-taboo",
+        "versionId": "1"
+      },
+      "artifactRef": {
+        "entityId": "gb-20261215-site-context-node-03-taboo",
+        "versionId": "sha256:7fed88be936083fa3c230c6fcd81ee50619f5292825c500dcd9f2b08d82a74a3"
+      },
+      "byteLength": 1186,
+      "segmentId": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_39_39",
+      "command": "gb-20261215-site-v1-site-context-node-03-taboo",
+      "audit": "artifact-audit-gb-20261215-site-v1-site-context-node-03-taboo",
+      "recordedAt": "2026-12-15T10:53:57.912+00:00"
+    },
+    {
+      "siteContextRef": {
+        "entityId": "site-context-node-04-resourced",
+        "versionId": "1"
+      },
+      "artifactRef": {
+        "entityId": "gb-20261215-site-context-node-04-resourced",
+        "versionId": "sha256:2e1a4363d386eebe0639acf17b943ee3e18f0a66b5a8a4793d9ea9c05f697d7a"
+      },
+      "byteLength": 1116,
+      "segmentId": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_43_43",
+      "command": "gb-20261215-site-v1-site-context-node-04-resourced",
+      "audit": "artifact-audit-gb-20261215-site-v1-site-context-node-04-resourced",
+      "recordedAt": "2026-12-15T10:53:58.017+00:00"
+    },
+    {
+      "siteContextRef": {
+        "entityId": "site-context-node-04-understaffed",
+        "versionId": "1"
+      },
+      "artifactRef": {
+        "entityId": "gb-20261215-site-context-node-04-understaffed",
+        "versionId": "sha256:031eff87b13f2273ef9c9bbc06a2bc2fb28827d6e2a0467cd97e32d537544e62"
+      },
+      "byteLength": 1061,
+      "segmentId": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_47_47",
+      "command": "gb-20261215-site-v1-site-context-node-04-understaffed",
+      "audit": "artifact-audit-gb-20261215-site-v1-site-context-node-04-understaffed",
+      "recordedAt": "2026-12-15T10:53:58.15+00:00"
+    },
+    {
+      "siteContextRef": {
+        "entityId": "site-context-node-04-taboo",
+        "versionId": "1"
+      },
+      "artifactRef": {
+        "entityId": "gb-20261215-site-context-node-04-taboo",
+        "versionId": "sha256:dc39365203bd5e5127cd4c1afac65cd33fce977a5b4ee20c3814c51b19a499a6"
+      },
+      "byteLength": 1224,
+      "segmentId": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_51_51",
+      "command": "gb-20261215-site-v1-site-context-node-04-taboo",
+      "audit": "artifact-audit-gb-20261215-site-v1-site-context-node-04-taboo",
+      "recordedAt": "2026-12-15T10:53:58.282+00:00"
+    },
+    {
+      "siteContextRef": {
+        "entityId": "site-context-node-05-resourced",
+        "versionId": "1"
+      },
+      "artifactRef": {
+        "entityId": "gb-20261215-site-context-node-05-resourced",
+        "versionId": "sha256:4bb58dee170b42fd6df4fc4274fb66c10aa1af090e170c2095ea593fa128646b"
+      },
+      "byteLength": 1110,
+      "segmentId": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_55_55",
+      "command": "gb-20261215-site-v1-site-context-node-05-resourced",
+      "audit": "artifact-audit-gb-20261215-site-v1-site-context-node-05-resourced",
+      "recordedAt": "2026-12-15T10:53:58.385+00:00"
+    },
+    {
+      "siteContextRef": {
+        "entityId": "site-context-node-05-understaffed",
+        "versionId": "1"
+      },
+      "artifactRef": {
+        "entityId": "gb-20261215-site-context-node-05-understaffed",
+        "versionId": "sha256:11707c6a1f5e68a67de9cacd328b4f5c6b639b925938397f7c3b8317b3b32bbd"
+      },
+      "byteLength": 1037,
+      "segmentId": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_59_59",
+      "command": "gb-20261215-site-v1-site-context-node-05-understaffed",
+      "audit": "artifact-audit-gb-20261215-site-v1-site-context-node-05-understaffed",
+      "recordedAt": "2026-12-15T10:53:58.504+00:00"
+    },
+    {
+      "siteContextRef": {
+        "entityId": "site-context-node-05-taboo",
+        "versionId": "1"
+      },
+      "artifactRef": {
+        "entityId": "gb-20261215-site-context-node-05-taboo",
+        "versionId": "sha256:c75a3bf474e16b6ad5c4d5f821e2f189ceea73f0ca47aa7affc32d56726a1b33"
+      },
+      "byteLength": 1212,
+      "segmentId": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_63_63",
+      "command": "gb-20261215-site-v1-site-context-node-05-taboo",
+      "audit": "artifact-audit-gb-20261215-site-v1-site-context-node-05-taboo",
+      "recordedAt": "2026-12-15T10:53:58.625+00:00"
+    }
+  ]
+}

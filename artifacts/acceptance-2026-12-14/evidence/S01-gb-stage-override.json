@@ -1,0 +1,57 @@
+{
+  "sample": "合成样本，待甲方复核",
+  "checked": "区段第 3、4 版的名称、位置、状态、里程、生效时间、工序、缺件、所属工程修订和父范围逐项相符。单独指定区段工序阶段，工程首版默认值仍为“扩准备”。",
+  "scope": {
+    "kind": "spatial-scope",
+    "reference": {
+      "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+      "versionId": "4"
+    }
+  },
+  "project": {
+    "kind": "project-revision",
+    "reference": {
+      "entityId": "gb-simulation-project",
+      "versionId": "1"
+    }
+  },
+  "previous": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1:3",
+  "createdAt": "2026-12-15T13:35:08.984+00:00",
+  "overrides": {
+    "engineeringStage": "扩径准备"
+  },
+  "plan": [
+    {
+      "processRef": {
+        "kind": "engineering-process",
+        "reference": {
+          "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+          "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+        }
+      },
+      "missingMaterials": []
+    },
+    {
+      "processRef": {
+        "kind": "engineering-process",
+        "reference": {
+          "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+          "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+        }
+      },
+      "missingMaterials": [
+        "下穿铁路段同步注浆专项方案"
+      ]
+    }
+  ],
+  "audit": "audit-web-workspace-revision-gb-simulation-project-1fbf0fc8-2422-49e4-9a09-2f7c42906489",
+  "sameDetails": true,
+  "action": "engineering-data.revise-spatial-context",
+  "target": {
+    "kind": "spatial-scope",
+    "reference": {
+      "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+      "versionId": "4"
+    }
+  }
+}

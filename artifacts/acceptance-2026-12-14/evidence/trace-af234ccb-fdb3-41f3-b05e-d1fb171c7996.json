@@ -1,0 +1,300 @@
+{
+  "schemaVersion": "1",
+  "collectedAt": "2026-12-16T05:45:45.059Z",
+  "projectId": "gb-simulation-project",
+  "recordRef": {
+    "kind": "standardized-risk-record",
+    "reference": {
+      "entityId": "identification-risk-record:gb-simulation-project:identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-b34f87f7a437d345c8b8d4313fac0c8526afa63e:4282c44582d2b075bb28a6fd5aa818700cd7be8000ea9a3a075cb714c00e8bc1",
+      "versionId": "83eb4d6d4e496516a54a0bbfab179edee71ba1d06431e58bb41af286ca70afe4"
+    }
+  },
+  "status": "PASS",
+  "failures": [],
+  "stages": [
+    {
+      "order": 1,
+      "kind": "资料段标识",
+      "sourceSegmentIds": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_67_67"
+      ],
+      "sourceVersions": [
+        {
+          "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_67_67",
+          "sourceVersionRef": {
+            "kind": "source-version",
+            "reference": {
+              "entityId": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+              "versionId": "1"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "order": 2,
+      "kind": "工序节点",
+      "processNodeId": "node-04-盾体扩径"
+    },
+    {
+      "order": 3,
+      "kind": "风险机理条目",
+      "mechanismEntryIds": [
+        "mechanism-06"
+      ],
+      "releaseRef": {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-43d56d85-9c9e-4354-8735-45e10ba25817",
+          "versionId": "1"
+        }
+      }
+    },
+    {
+      "order": 4,
+      "kind": "标准化风险记录",
+      "recordRef": {
+        "kind": "standardized-risk-record",
+        "reference": {
+          "entityId": "identification-risk-record:gb-simulation-project:identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-b34f87f7a437d345c8b8d4313fac0c8526afa63e:4282c44582d2b075bb28a6fd5aa818700cd7be8000ea9a3a075cb714c00e8bc1",
+          "versionId": "83eb4d6d4e496516a54a0bbfab179edee71ba1d06431e58bb41af286ca70afe4"
+        }
+      }
+    },
+    {
+      "order": 5,
+      "kind": "风险评估记录",
+      "reference": {
+        "kind": "risk-assessment-record",
+        "reference": {
+          "entityId": "risk-assessment-record-3744dfe71d757592e610cc1f5f3079f29c67fca8980b773733abc448f630d6df",
+          "versionId": "1"
+        }
+      },
+      "frozen": {
+        "applicability": {
+          "constructionMethod": "原位变径盾构",
+          "stratumCondition": "粉质黏土",
+          "engineeringStage": "扩径准备"
+        },
+        "configurationRefs": {
+          "indicatorSystemRef": {
+            "entityId": "knowledge-release-4a488265-47c6-4f15-9743-1db1bfa31c14",
+            "versionId": "1"
+          },
+          "indicatorFieldMappingRef": {
+            "entityId": "knowledge-release-4f9952a6-f91f-4717-a4c7-388ac8a62ae9",
+            "versionId": "1"
+          },
+          "weightSetRef": {
+            "entityId": "knowledge-release-df472412-c44a-4002-8ea8-ff98823efba5",
+            "versionId": "1"
+          },
+          "scoringStrategyRef": {
+            "entityId": "knowledge-release-b9876163-3462-4f5d-bf13-3a8d973e9c41",
+            "versionId": "1"
+          },
+          "riskAcceptanceThresholdRef": {
+            "entityId": "knowledge-release-7bd0e282-88a1-405a-98a4-9dc45a470c8b",
+            "versionId": "1"
+          },
+          "monitoringWarningThresholdRef": {
+            "entityId": "knowledge-release-05cec08e-e4e4-452a-a64b-83ef17f603c4",
+            "versionId": "1"
+          },
+          "jointTriggerPolicyRef": {
+            "entityId": "knowledge-release-4e0a4e5c-46d7-4f11-b137-16f1ab652501",
+            "versionId": "1"
+          }
+        },
+        "applicableRuleSetVersion": {
+          "entityId": "derived-release:3686ce8846468c00c9908d4f9ba36f6bdc22f0b691f7040925557114072c7134",
+          "versionId": "1"
+        },
+        "weightVersion": {
+          "entityId": "knowledge-release-df472412-c44a-4002-8ea8-ff98823efba5",
+          "versionId": "1"
+        },
+        "riskMatrixVersion": {
+          "entityId": "knowledge-release-b3b68237-b947-4bd0-9ec0-95c661be35f8",
+          "versionId": "1"
+        },
+        "riskMatrixRef": {
+          "entityId": "knowledge-release-b3b68237-b947-4bd0-9ec0-95c661be35f8",
+          "versionId": "1"
+        },
+        "likelihoodScore": 1,
+        "consequenceScore": 8,
+        "riskLevel": "level-2",
+        "triggerCount": 1,
+        "assessmentRecordRef": {
+          "kind": "risk-assessment-record",
+          "reference": {
+            "entityId": "risk-assessment-record-3744dfe71d757592e610cc1f5f3079f29c67fca8980b773733abc448f630d6df",
+            "versionId": "1"
+          }
+        },
+        "inputSnapshotRef": {
+          "kind": "assessment-input-snapshot",
+          "reference": {
+            "entityId": "assessment-input-c511e69db4629366a59be2317f255366d0c39b96b3f3ba34be914769041b17b4",
+            "versionId": "1"
+          }
+        },
+        "preparationSnapshotRef": {
+          "kind": "assessment-preparation-snapshot",
+          "reference": {
+            "entityId": "assessment-preparation-b5dd4a1e2c607c1cf4aa32f390c1cd8995392ce5",
+            "versionId": "1"
+          }
+        }
+      }
+    },
+    {
+      "order": 6,
+      "kind": "预警信息",
+      "warnings": [
+        {
+          "warningRef": {
+            "kind": "warning-record",
+            "reference": {
+              "entityId": "bafa620c-5060-491b-bfb4-70c0672b186b",
+              "versionId": "1"
+            }
+          },
+          "taskRef": {
+            "kind": "warning-response-task",
+            "reference": {
+              "entityId": "601b18bb-5145-42fa-9258-a33498962f96",
+              "versionId": "1"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "order": 7,
+      "kind": "处置建议",
+      "tasks": [
+        {
+          "taskRef": {
+            "kind": "warning-response-task",
+            "reference": {
+              "entityId": "601b18bb-5145-42fa-9258-a33498962f96",
+              "versionId": "1"
+            }
+          },
+          "recommendations": [
+            {
+              "kind": "response-recommendation",
+              "reference": {
+                "entityId": "response-recommendation-d523f90b8baaf950534d27975f352758",
+                "versionId": "1"
+              }
+            }
+          ],
+          "feedbackRefs": [
+            {
+              "kind": "feedback",
+              "reference": {
+                "entityId": "feedback-437ef9655fde3ce8dfe2552c383cb10e",
+                "versionId": "1"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "order": 8,
+      "kind": "偏差记录与校准建议",
+      "feedback": [
+        {
+          "feedbackRef": {
+            "kind": "feedback",
+            "reference": {
+              "entityId": "feedback-437ef9655fde3ce8dfe2552c383cb10e",
+              "versionId": "1"
+            }
+          },
+          "executionRef": {
+            "kind": "execution-record",
+            "reference": {
+              "entityId": "execution-record-084e59cf73b4c6979516c13fec53d31b",
+              "versionId": "1"
+            }
+          },
+          "deviationRef": {
+            "kind": "deviation-record",
+            "reference": {
+              "entityId": "deviation-record-4ed777ef34c942258254fc360c1194c4",
+              "versionId": "1"
+            }
+          },
+          "calibrationRefs": [
+            {
+              "kind": "calibration-suggestion",
+              "reference": {
+                "entityId": "calibration-suggestion-ac42cc116efe9a89dbdebdfef38bb8a9",
+                "versionId": "1"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "traceEdges": [
+    {
+      "fromRef": {
+        "kind": "standardized-risk-record",
+        "reference": {
+          "entityId": "identification-risk-record:gb-simulation-project:identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-b34f87f7a437d345c8b8d4313fac0c8526afa63e:4282c44582d2b075bb28a6fd5aa818700cd7be8000ea9a3a075cb714c00e8bc1",
+          "versionId": "83eb4d6d4e496516a54a0bbfab179edee71ba1d06431e58bb41af286ca70afe4"
+        }
+      },
+      "toRef": {
+        "kind": "risk-assessment-record",
+        "reference": {
+          "entityId": "risk-assessment-record-3744dfe71d757592e610cc1f5f3079f29c67fca8980b773733abc448f630d6df",
+          "versionId": "1"
+        }
+      },
+      "relation": "risk-assessment"
+    },
+    {
+      "fromRef": {
+        "kind": "standardized-risk-record",
+        "reference": {
+          "entityId": "identification-risk-record:gb-simulation-project:identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-b34f87f7a437d345c8b8d4313fac0c8526afa63e:4282c44582d2b075bb28a6fd5aa818700cd7be8000ea9a3a075cb714c00e8bc1",
+          "versionId": "83eb4d6d4e496516a54a0bbfab179edee71ba1d06431e58bb41af286ca70afe4"
+        }
+      },
+      "toRef": {
+        "kind": "risk-assessment-record",
+        "reference": {
+          "entityId": "risk-assessment-record-8038b5d21ee19d4feeff74a0a72ae78ad91c6d7b294c30044b8329d6f1b90263",
+          "versionId": "1"
+        }
+      },
+      "relation": "risk-assessment"
+    },
+    {
+      "fromRef": {
+        "kind": "risk-assessment-record",
+        "reference": {
+          "entityId": "risk-assessment-record-3744dfe71d757592e610cc1f5f3079f29c67fca8980b773733abc448f630d6df",
+          "versionId": "1"
+        }
+      },
+      "toRef": {
+        "kind": "warning-record",
+        "reference": {
+          "entityId": "bafa620c-5060-491b-bfb4-70c0672b186b",
+          "versionId": "1"
+        }
+      },
+      "relation": "assessment-warning"
+    }
+  ]
+}

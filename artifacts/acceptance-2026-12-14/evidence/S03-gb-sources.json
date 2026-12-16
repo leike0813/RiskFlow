@@ -1,0 +1,476 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "role": "操作员",
+  "operator": "用户登录后助手代办资料导入",
+  "project": "gb-simulation-project",
+  "sources": [
+    {
+      "batch": "import-0c4de3c5-5e9e-4671-8544-8beedb8ebba8",
+      "file": "01-GB-DEV-专项施工方案.pdf",
+      "finished_at": "2026-12-14T13:59:19.829+00:00",
+      "status": "succeeded",
+      "document_type": "construction-handover",
+      "delivered_at": "2026-12-14T13:52:00.000Z",
+      "reused_draft": true,
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_bb867a0573a1fcacc7dc2576fdedfc24",
+          "versionId": "1"
+        }
+      },
+      "spatial_scope_refs": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "3"
+          }
+        }
+      ],
+      "access_status": "ready",
+      "registration_audit": "audit-source-import-register-bda0c338d0c3e91f8d66e31e249d6eaa3148f945",
+      "source_segment_set_ref": {
+        "kind": "source-segment-set",
+        "reference": {
+          "entityId": "segment-set-source-parse-f35983b3b67068367c5fd872af514a1bb4212a16e2427a3baafae466b7cde752",
+          "versionId": "1"
+        }
+      },
+      "segments_audit": "audit-source-parse-f35983b3b67068367c5fd872af514a1bb4212a16e2427a3baafae466b7cde752",
+      "segments": 20,
+      "visibility": "restricted",
+      "allowed_accounts": 1,
+      "only_registrant": true
+    },
+    {
+      "batch": "import-0c4de3c5-5e9e-4671-8544-8beedb8ebba8",
+      "file": "02-GB-DEV-地质说明.pdf",
+      "finished_at": "2026-12-14T13:59:14.653+00:00",
+      "status": "succeeded",
+      "document_type": "geotechnical-environment",
+      "delivered_at": "2026-12-14T13:52:00.000Z",
+      "reused_draft": true,
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_815b27bb0f26b36670c5499fb51cbce8",
+          "versionId": "1"
+        }
+      },
+      "spatial_scope_refs": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "3"
+          }
+        }
+      ],
+      "access_status": "ready",
+      "registration_audit": "audit-source-import-register-a9370ec1d167d8922742862df70881888b157a18",
+      "source_segment_set_ref": {
+        "kind": "source-segment-set",
+        "reference": {
+          "entityId": "segment-set-source-parse-7c82dfd39230fbe6ff5a33ea8d3d077fec1af546acc311e0f9430a88da51812a",
+          "versionId": "1"
+        }
+      },
+      "segments_audit": "audit-source-parse-7c82dfd39230fbe6ff5a33ea8d3d077fec1af546acc311e0f9430a88da51812a",
+      "segments": 33,
+      "visibility": "restricted",
+      "allowed_accounts": 1,
+      "only_registrant": true
+    },
+    {
+      "batch": "import-0c4de3c5-5e9e-4671-8544-8beedb8ebba8",
+      "file": "03-02-GB-DEV-工序日志-变径空间扩挖.pdf",
+      "finished_at": "2026-12-14T13:59:18.696+00:00",
+      "status": "succeeded",
+      "document_type": "construction-handover",
+      "delivered_at": "2026-12-14T13:52:00.000Z",
+      "reused_draft": true,
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_5be53fad9a263e402d034b666984f4f6",
+          "versionId": "1"
+        }
+      },
+      "spatial_scope_refs": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "3"
+          }
+        }
+      ],
+      "access_status": "ready",
+      "registration_audit": "audit-source-import-register-64a5149e5f5bd3134859b2ebf398543f0278b381",
+      "source_segment_set_ref": {
+        "kind": "source-segment-set",
+        "reference": {
+          "entityId": "segment-set-source-parse-e031113e6abfbb29b73a9deea6606a6f266e574a75eef5d14100f9b2a2a0c122",
+          "versionId": "1"
+        }
+      },
+      "segments_audit": "audit-source-parse-e031113e6abfbb29b73a9deea6606a6f266e574a75eef5d14100f9b2a2a0c122",
+      "segments": 9,
+      "visibility": "restricted",
+      "allowed_accounts": 1,
+      "only_registrant": true
+    },
+    {
+      "batch": "import-0c4de3c5-5e9e-4671-8544-8beedb8ebba8",
+      "file": "03-04-GB-DEV-工序日志-盾体扩径.pdf",
+      "finished_at": "2026-12-14T13:59:16.609+00:00",
+      "status": "succeeded",
+      "document_type": "construction-handover",
+      "delivered_at": "2026-12-14T13:52:00.000Z",
+      "reused_draft": true,
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_250996cc639475f579318c8f5b10b97b",
+          "versionId": "1"
+        }
+      },
+      "spatial_scope_refs": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "3"
+          }
+        }
+      ],
+      "access_status": "ready",
+      "registration_audit": "audit-source-import-register-a9df0793ac43936837de2dea85d82a35d0dde7e6",
+      "source_segment_set_ref": {
+        "kind": "source-segment-set",
+        "reference": {
+          "entityId": "segment-set-source-parse-56e021ce0c55ba54531a534fc738e7cb85aacfa96ef30df9628ad6161be7e52c",
+          "versionId": "1"
+        }
+      },
+      "segments_audit": "audit-source-parse-56e021ce0c55ba54531a534fc738e7cb85aacfa96ef30df9628ad6161be7e52c",
+      "segments": 13,
+      "visibility": "restricted",
+      "allowed_accounts": 1,
+      "only_registrant": true
+    },
+    {
+      "batch": "import-0c4de3c5-5e9e-4671-8544-8beedb8ebba8",
+      "file": "03-05-GB-DEV-工序日志-缩径转换.pdf",
+      "finished_at": "2026-12-14T13:59:17.707+00:00",
+      "status": "succeeded",
+      "document_type": "construction-handover",
+      "delivered_at": "2026-12-14T13:52:00.000Z",
+      "reused_draft": true,
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_86e6a47fa2ea02a8e19e0f121cc531a7",
+          "versionId": "1"
+        }
+      },
+      "spatial_scope_refs": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "3"
+          }
+        }
+      ],
+      "access_status": "ready",
+      "registration_audit": "audit-source-import-register-8a5188163de06d37ba3e81b1c2ff693a1431f092",
+      "source_segment_set_ref": {
+        "kind": "source-segment-set",
+        "reference": {
+          "entityId": "segment-set-source-parse-47939e5bf24ae1c2ae303c50a38d1d28142282b537cdc70b95c932c6a1c3e027",
+          "versionId": "1"
+        }
+      },
+      "segments_audit": "audit-source-parse-47939e5bf24ae1c2ae303c50a38d1d28142282b537cdc70b95c932c6a1c3e027",
+      "segments": 13,
+      "visibility": "restricted",
+      "allowed_accounts": 1,
+      "only_registrant": true
+    },
+    {
+      "batch": "import-0c4de3c5-5e9e-4671-8544-8beedb8ebba8",
+      "file": "09-GB-DEV-测点监测表.csv",
+      "finished_at": "2026-12-14T13:59:15.587+00:00",
+      "status": "succeeded",
+      "document_type": "monitoring-observations",
+      "delivered_at": "2026-12-14T13:52:00.000Z",
+      "reused_draft": true,
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_232a11fb79af337df219161a2be69291",
+          "versionId": "1"
+        }
+      },
+      "spatial_scope_refs": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "3"
+          }
+        }
+      ],
+      "access_status": "ready",
+      "registration_audit": "audit-source-import-register-a09cb758a142611cfa4e16f40bd9e84b19e72897",
+      "source_segment_set_ref": {
+        "kind": "source-segment-set",
+        "reference": {
+          "entityId": "segment-set-source-parse-a493ce91489391d0b63051e99300e9aae14dbfedbffb3b4d348a3c79c9f3fa67",
+          "versionId": "1"
+        }
+      },
+      "segments_audit": "audit-source-parse-a493ce91489391d0b63051e99300e9aae14dbfedbffb3b4d348a3c79c9f3fa67",
+      "segments": 1,
+      "visibility": "restricted",
+      "allowed_accounts": 1,
+      "only_registrant": true
+    },
+    {
+      "batch": "import-5fc4d989-cb4c-4180-9634-be7a307f3b4e",
+      "file": "地下水位-01.csv",
+      "finished_at": "2026-12-14T14:06:13.715+00:00",
+      "status": "succeeded",
+      "document_type": "monitoring-observations",
+      "delivered_at": "2026-12-14T14:05:00.000Z",
+      "reused_draft": true,
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_d8fe50eccb507188a46bd4865b171969",
+          "versionId": "1"
+        }
+      },
+      "spatial_scope_refs": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "3"
+          }
+        }
+      ],
+      "access_status": "ready",
+      "registration_audit": "audit-source-import-register-0aa8586cccaadbdb3146d1df069f9317b840a938",
+      "source_segment_set_ref": {
+        "kind": "source-segment-set",
+        "reference": {
+          "entityId": "segment-set-source-parse-60aea0f8e3c7262a708ce93b4d5e6b245f853467286c4546a075edd02e54c1ba",
+          "versionId": "1"
+        }
+      },
+      "segments_audit": "audit-source-parse-60aea0f8e3c7262a708ce93b4d5e6b245f853467286c4546a075edd02e54c1ba",
+      "segments": 1,
+      "visibility": "restricted",
+      "allowed_accounts": 1,
+      "only_registrant": true
+    },
+    {
+      "batch": "import-5fc4d989-cb4c-4180-9634-be7a307f3b4e",
+      "file": "地表沉降-01.csv",
+      "finished_at": "2026-12-14T14:06:11.005+00:00",
+      "status": "succeeded",
+      "document_type": "monitoring-observations",
+      "delivered_at": "2026-12-14T14:05:00.000Z",
+      "reused_draft": true,
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_317b6cbbdac9e71d1efab43177f767d0",
+          "versionId": "1"
+        }
+      },
+      "spatial_scope_refs": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "3"
+          }
+        }
+      ],
+      "access_status": "ready",
+      "registration_audit": "audit-source-import-register-f931fc763fe7a5f312106beb62cd94917935b628",
+      "source_segment_set_ref": {
+        "kind": "source-segment-set",
+        "reference": {
+          "entityId": "segment-set-source-parse-9dddd0843b7f074a70005dbe78a2c7cda751b01a782bc660f57a820d8edb56bc",
+          "versionId": "1"
+        }
+      },
+      "segments_audit": "audit-source-parse-9dddd0843b7f074a70005dbe78a2c7cda751b01a782bc660f57a820d8edb56bc",
+      "segments": 1,
+      "visibility": "restricted",
+      "allowed_accounts": 1,
+      "only_registrant": true
+    },
+    {
+      "batch": "import-5fc4d989-cb4c-4180-9634-be7a307f3b4e",
+      "file": "支护结构变形-01.csv",
+      "finished_at": "2026-12-14T14:06:11.88+00:00",
+      "status": "succeeded",
+      "document_type": "monitoring-observations",
+      "delivered_at": "2026-12-14T14:05:00.000Z",
+      "reused_draft": true,
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_da3adb0dd4baf820d2564bacf291989a",
+          "versionId": "1"
+        }
+      },
+      "spatial_scope_refs": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "3"
+          }
+        }
+      ],
+      "access_status": "ready",
+      "registration_audit": "audit-source-import-register-a3a571a8a142b511b4dca7e65ffe69792bf86af9",
+      "source_segment_set_ref": {
+        "kind": "source-segment-set",
+        "reference": {
+          "entityId": "segment-set-source-parse-31934030e2a8bcba8398ebf78756721d9150bc3b2604ad5ed6cfbc77c6b92c61",
+          "versionId": "1"
+        }
+      },
+      "segments_audit": "audit-source-parse-31934030e2a8bcba8398ebf78756721d9150bc3b2604ad5ed6cfbc77c6b92c61",
+      "segments": 1,
+      "visibility": "restricted",
+      "allowed_accounts": 1,
+      "only_registrant": true
+    },
+    {
+      "batch": "import-5fc4d989-cb4c-4180-9634-be7a307f3b4e",
+      "file": "泥水压力-01.csv",
+      "finished_at": "2026-12-14T14:06:12.849+00:00",
+      "status": "succeeded",
+      "document_type": "monitoring-observations",
+      "delivered_at": "2026-12-14T14:05:00.000Z",
+      "reused_draft": true,
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_62c77328f90ce3939cc465d55373b776",
+          "versionId": "1"
+        }
+      },
+      "spatial_scope_refs": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "3"
+          }
+        }
+      ],
+      "access_status": "ready",
+      "registration_audit": "audit-source-import-register-79363d8cf246f86bb7c6068c012559c0c3d240ad",
+      "source_segment_set_ref": {
+        "kind": "source-segment-set",
+        "reference": {
+          "entityId": "segment-set-source-parse-8336a5f1390eca10c54ad50de4d0aeab87bf4572fbc2586395e19b4ee0b89039",
+          "versionId": "1"
+        }
+      },
+      "segments_audit": "audit-source-parse-8336a5f1390eca10c54ad50de4d0aeab87bf4572fbc2586395e19b4ee0b89039",
+      "segments": 1,
+      "visibility": "restricted",
+      "allowed_accounts": 1,
+      "only_registrant": true
+    },
+    {
+      "batch": "import-5fc4d989-cb4c-4180-9634-be7a307f3b4e",
+      "file": "注浆压力-01.csv",
+      "finished_at": "2026-12-14T14:06:14.588+00:00",
+      "status": "succeeded",
+      "document_type": "monitoring-observations",
+      "delivered_at": "2026-12-14T14:05:00.000Z",
+      "reused_draft": true,
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_12e672ff3a008dd3c492f7f23c4562fc",
+          "versionId": "1"
+        }
+      },
+      "spatial_scope_refs": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "3"
+          }
+        }
+      ],
+      "access_status": "ready",
+      "registration_audit": "audit-source-import-register-ab3fab00ee7df65bd6a43914412d6afa1baf6a81",
+      "source_segment_set_ref": {
+        "kind": "source-segment-set",
+        "reference": {
+          "entityId": "segment-set-source-parse-b6a484d6569494bec56e7aa3451f823d8dee9c53e3796cb1d97f8d6a3674f128",
+          "versionId": "1"
+        }
+      },
+      "segments_audit": "audit-source-parse-b6a484d6569494bec56e7aa3451f823d8dee9c53e3796cb1d97f8d6a3674f128",
+      "segments": 1,
+      "visibility": "restricted",
+      "allowed_accounts": 1,
+      "only_registrant": true
+    },
+    {
+      "batch": "import-5fc4d989-cb4c-4180-9634-be7a307f3b4e",
+      "file": "盾构姿态参数-01.csv",
+      "finished_at": "2026-12-14T14:06:10.094+00:00",
+      "status": "succeeded",
+      "document_type": "monitoring-observations",
+      "delivered_at": "2026-12-14T14:05:00.000Z",
+      "reused_draft": true,
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_9ecd311340ebb4161c531c6076684d14",
+          "versionId": "1"
+        }
+      },
+      "spatial_scope_refs": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "3"
+          }
+        }
+      ],
+      "access_status": "ready",
+      "registration_audit": "audit-source-import-register-223a20e30321a10d783921c26243cb5baca5a86c",
+      "source_segment_set_ref": {
+        "kind": "source-segment-set",
+        "reference": {
+          "entityId": "segment-set-source-parse-8f7366a0ab50363c2b9a5ee35f6742dbc980c46977e33c5dab504ee149247884",
+          "versionId": "1"
+        }
+      },
+      "segments_audit": "audit-source-parse-8f7366a0ab50363c2b9a5ee35f6742dbc980c46977e33c5dab504ee149247884",
+      "segments": 1,
+      "visibility": "restricted",
+      "allowed_accounts": 1,
+      "only_registrant": true
+    }
+  ]
+}

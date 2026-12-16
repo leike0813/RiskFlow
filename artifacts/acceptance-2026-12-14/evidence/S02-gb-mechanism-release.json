@@ -1,0 +1,33 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "project": "gb-simulation-project",
+  "release": {
+    "kind": "knowledge-release",
+    "reference": {
+      "entityId": "knowledge-release-43d56d85-9c9e-4354-8735-45e10ba25817",
+      "versionId": "1"
+    }
+  },
+  "revision": {
+    "kind": "knowledge-revision",
+    "reference": {
+      "entityId": "knowledge-revision-beed8e32-58b5-40bd-8bab-1363c02460ad",
+      "versionId": "1"
+    }
+  },
+  "definitionType": "risk-mechanism",
+  "effective": "2026-12-15T08:58:56.003+00:00",
+  "recorded": "2026-12-15T08:59:00.601+00:00",
+  "audit": "audit-15aaa412-15dc-483d-81bb-2ace494a5796",
+  "action": "knowledge.publish-approved-release",
+  "target": {
+    "kind": "knowledge-release",
+    "reference": {
+      "entityId": "knowledge-release-43d56d85-9c9e-4354-8735-45e10ba25817",
+      "versionId": "1"
+    }
+  },
+  "command": "web-knowledge-modeling.publish-approved-release-gb-simulation-project-5665f75b-fc24-454a-80e3-8f609855fada",
+  "actorMatches": true,
+  "reasonPresent": true
+}

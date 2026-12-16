@@ -1,0 +1,278 @@
+{
+  "sample": "合成样本，待甲方复核",
+  "method": "助手代办。两序列按 2 小时采样，选用最近三个测次，6 小时窗口，2 小时观测有效期，禁插值，要求网格全覆盖。本批演练选择，不作现场判据。核对冻结成员顺序、规范值及可见时间。12:04 倒推的特征网格与整点采样错开，特征不可用。",
+  "policies": [
+    {
+      "policy_id": "GB-LINE-CP01-S03:1",
+      "policy": {
+        "audit": {
+          "action": "register-monitoring-policy",
+          "actorId": "account-d4b83634-e635-4788-ad96-cc6175a669f0",
+          "recordedAt": "2026-12-15T18:18:38.955Z"
+        },
+        "projectId": "gb-simulation-project",
+        "intervalMs": 7200000,
+        "recordedAt": "2026-12-15T18:18:38.955Z",
+        "slopeWindowSize": 3,
+        "windowDurationMs": 21600000,
+        "algorithmVersions": {
+          "slope": "least-squares-v1",
+          "anomaly": "mad-v1",
+          "alignment": "linear-v1",
+          "frequency": "dft-v1",
+          "acceleration": "slope-difference-v1"
+        },
+        "anomalyScaleFloor": 1,
+        "anomalyBaselineSize": 2,
+        "frequencyPowerFloor": 0,
+        "frequencyWindowSize": 3,
+        "maxFrequencySamples": 3,
+        "maxObservationAgeMs": 7200000,
+        "monitoringSeriesRef": {
+          "kind": "monitoring-series",
+          "reference": {
+            "entityId": "series-GB-LINE-CP-01",
+            "versionId": "1"
+          }
+        },
+        "minimumCoverageRatio": 1,
+        "availabilityPolicyRef": {
+          "entityId": "GB-LINE-CP01-S03",
+          "versionId": "1"
+        },
+        "maxInterpolationGapMs": 0,
+        "accelerationWindowSize": 3
+      },
+      "audit_entry_id": "audit:web-monitoring-workspace-gb-simulation-project-c36bec2d-8ea1-48dd-bc24-5035ac24914e"
+    },
+    {
+      "policy_id": "GB-LINE-ST01-S03:1",
+      "policy": {
+        "audit": {
+          "action": "register-monitoring-policy",
+          "actorId": "account-d4b83634-e635-4788-ad96-cc6175a669f0",
+          "recordedAt": "2026-12-15T18:20:34.407Z"
+        },
+        "projectId": "gb-simulation-project",
+        "intervalMs": 7200000,
+        "recordedAt": "2026-12-15T18:20:34.407Z",
+        "slopeWindowSize": 3,
+        "windowDurationMs": 21600000,
+        "algorithmVersions": {
+          "slope": "least-squares-v1",
+          "anomaly": "mad-v1",
+          "alignment": "linear-v1",
+          "frequency": "dft-v1",
+          "acceleration": "slope-difference-v1"
+        },
+        "anomalyScaleFloor": 1,
+        "anomalyBaselineSize": 2,
+        "frequencyPowerFloor": 0,
+        "frequencyWindowSize": 3,
+        "maxFrequencySamples": 3,
+        "maxObservationAgeMs": 7200000,
+        "monitoringSeriesRef": {
+          "kind": "monitoring-series",
+          "reference": {
+            "entityId": "series-GB-LINE-ST-01",
+            "versionId": "1"
+          }
+        },
+        "minimumCoverageRatio": 1,
+        "availabilityPolicyRef": {
+          "entityId": "GB-LINE-ST01-S03",
+          "versionId": "1"
+        },
+        "maxInterpolationGapMs": 0,
+        "accelerationWindowSize": 3
+      },
+      "audit_entry_id": "audit:web-monitoring-workspace-gb-simulation-project-076e19b8-7d2e-4fd4-9bc5-94a39a79d725"
+    }
+  ],
+  "snaps": [
+    {
+      "series_id": "series-GB-LINE-CP-01",
+      "monitoring_snapshot_ref": {
+        "kind": "monitoring-snapshot",
+        "reference": {
+          "entityId": "monitoring-snapshot:6914fd8e0cfdf3f29ef496ec79d723ff338b9f6a",
+          "versionId": "1"
+        }
+      },
+      "cutoff": "2026-05-12T04:04:00+00:00",
+      "recorded_at": "2026-12-15T18:19:26.393+00:00",
+      "availability": "unavailable",
+      "availability_reasons": [
+        "no-valid-samples",
+        "missing-grid-points",
+        "coverage-below-threshold",
+        "insufficient-continuous-points",
+        "insufficient-baseline-points"
+      ],
+      "coverage_ratio": 0,
+      "sample_version_refs": [
+        {
+          "kind": "monitoring-sample-version",
+          "reference": {
+            "entityId": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S01",
+            "versionId": "1"
+          }
+        },
+        {
+          "kind": "monitoring-sample-version",
+          "reference": {
+            "entityId": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S02",
+            "versionId": "1"
+          }
+        },
+        {
+          "kind": "monitoring-sample-version",
+          "reference": {
+            "entityId": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S03",
+            "versionId": "1"
+          }
+        }
+      ],
+      "availability_policy_ref": {
+        "entityId": "GB-LINE-CP01-S03",
+        "versionId": "1"
+      },
+      "audit_entry_id": "audit:web-monitoring-workspace-gb-simulation-project-4d4c3dff-37c4-474a-af4e-d73c2223c9a7"
+    },
+    {
+      "series_id": "series-GB-LINE-ST-01",
+      "monitoring_snapshot_ref": {
+        "kind": "monitoring-snapshot",
+        "reference": {
+          "entityId": "monitoring-snapshot:270bfbd883e128a107c6d9f4b402ab63229bc36c",
+          "versionId": "1"
+        }
+      },
+      "cutoff": "2026-05-12T04:04:00+00:00",
+      "recorded_at": "2026-12-15T18:21:06.176+00:00",
+      "availability": "unavailable",
+      "availability_reasons": [
+        "no-valid-samples",
+        "missing-grid-points",
+        "coverage-below-threshold",
+        "insufficient-continuous-points",
+        "insufficient-baseline-points"
+      ],
+      "coverage_ratio": 0,
+      "sample_version_refs": [
+        {
+          "kind": "monitoring-sample-version",
+          "reference": {
+            "entityId": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S01",
+            "versionId": "1"
+          }
+        },
+        {
+          "kind": "monitoring-sample-version",
+          "reference": {
+            "entityId": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S02",
+            "versionId": "1"
+          }
+        },
+        {
+          "kind": "monitoring-sample-version",
+          "reference": {
+            "entityId": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S03",
+            "versionId": "1"
+          }
+        }
+      ],
+      "availability_policy_ref": {
+        "entityId": "GB-LINE-ST01-S03",
+        "versionId": "1"
+      },
+      "audit_entry_id": "audit:web-monitoring-workspace-gb-simulation-project-6e6eb8a9-e7b0-408a-b8a0-9e9bc37ff085"
+    }
+  ],
+  "samples": [
+    {
+      "series_id": "series-GB-LINE-CP-01",
+      "sample_version_ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S01",
+          "versionId": "1"
+        }
+      },
+      "sampled_at": "2026-05-12T00:00:00+00:00",
+      "available_at": "2026-05-12T00:03:00.000Z",
+      "canonical_value": 148,
+      "canonical_unit": "kPa"
+    },
+    {
+      "series_id": "series-GB-LINE-CP-01",
+      "sample_version_ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S02",
+          "versionId": "1"
+        }
+      },
+      "sampled_at": "2026-05-12T02:00:00+00:00",
+      "available_at": "2026-05-12T02:03:00.000Z",
+      "canonical_value": 156,
+      "canonical_unit": "kPa"
+    },
+    {
+      "series_id": "series-GB-LINE-CP-01",
+      "sample_version_ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S03",
+          "versionId": "1"
+        }
+      },
+      "sampled_at": "2026-05-12T04:00:00+00:00",
+      "available_at": "2026-05-12T04:04:00.000Z",
+      "canonical_value": 188,
+      "canonical_unit": "kPa"
+    },
+    {
+      "series_id": "series-GB-LINE-ST-01",
+      "sample_version_ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S01",
+          "versionId": "1"
+        }
+      },
+      "sampled_at": "2026-05-12T00:00:00+00:00",
+      "available_at": "2026-05-12T00:03:00.000Z",
+      "canonical_value": 2.1,
+      "canonical_unit": "mm"
+    },
+    {
+      "series_id": "series-GB-LINE-ST-01",
+      "sample_version_ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S02",
+          "versionId": "1"
+        }
+      },
+      "sampled_at": "2026-05-12T02:00:00+00:00",
+      "available_at": "2026-05-12T02:03:00.000Z",
+      "canonical_value": 3.2,
+      "canonical_unit": "mm"
+    },
+    {
+      "series_id": "series-GB-LINE-ST-01",
+      "sample_version_ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S03",
+          "versionId": "1"
+        }
+      },
+      "sampled_at": "2026-05-12T04:00:00+00:00",
+      "available_at": "2026-05-12T04:04:00.000Z",
+      "canonical_value": 5.4,
+      "canonical_unit": "mm"
+    }
+  ]
+}

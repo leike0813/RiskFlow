@@ -1,0 +1,140 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "use": "独立功能验收，沿用九题十五条标注，与论文原六题分开。",
+  "operation": "gb-acceptance-shared-v4-01",
+  "sourceEvent": "identification-basis-published-derived-release:a68d8e0fff3b618459d89b04343fca98767c6a116db0998ae0f7e178a73c499c",
+  "activations": [
+    {
+      "audit": "retrieval-audit:generation-activate:gb-simulation-project:derived-release:a68d8e0fff3b618459d89b04343fca98767c6a116db0998ae0f7e178a73c499c:1:sha256:80b49f65730012d40e72ddc03f5f0d8645ffa186ac13befc7f72f21ded152f0b:1:2026-12-15T12:27:28.059Z",
+      "schema": "1",
+      "members": 15,
+      "collection": "riskflow-retrieval-80b49f65730012d40e72ddc03f5f0d86",
+      "generation": "sha256:80b49f65730012d40e72ddc03f5f0d8645ffa186ac13befc7f72f21ded152f0b",
+      "policyVersion": "20261215-gb-full-v3"
+    },
+    {
+      "audit": "retrieval-audit:generation-activate:gb-simulation-project:derived-release:a68d8e0fff3b618459d89b04343fca98767c6a116db0998ae0f7e178a73c499c:1:riskflow-retrieval-v2-be7810f37cf5771768a95377bb7cbc4d:sha256:f6b15e041a4c1d9698a5e8e7a62d430d5759f772c543756d7ceb4f2bce0e9b4d:1:2026-12-15T16:16:29.605Z",
+      "schema": "2",
+      "members": 15,
+      "collection": "riskflow-retrieval-v2-be7810f37cf5771768a95377bb7cbc4d",
+      "generation": "sha256:f6b15e041a4c1d9698a5e8e7a62d430d5759f772c543756d7ceb4f2bce0e9b4d",
+      "policyVersion": "20261216-gb-full-v4"
+    }
+  ],
+  "report": {
+    "schemaVersion": 1,
+    "instanceId": "guangbai-f163ad2dcb4a9f49",
+    "releaseId": "guangbai-release-b3c9ce162c0069c8",
+    "configRef": "gb-full-acceptance-v4",
+    "report": {
+      "schemaVersion": "1",
+      "acceptancePolicyRef": {
+        "entityId": "physical-retrieval-acceptance-policy",
+        "versionId": "20261216-gb-full-v4"
+      },
+      "datasetRef": {
+        "entityId": "gb-retrieval-functional",
+        "versionId": "20261216-v2"
+      },
+      "syntheticSample": true,
+      "sampleNotice": "合成样本、待甲方复核",
+      "environment": {
+        "nodeVersion": "v24.12.0",
+        "containerRuntime": "docker-29.9.2",
+        "qdrantServiceRef": "1.19.0",
+        "cpuModel": "Intel(R) Xeon(R) CPU E5-2697A v4 @ 2.60GHz",
+        "platform": "linux/x64"
+      },
+      "gates": [
+        {
+          "gateId": "dense-recall-at-5",
+          "threshold": 0.8,
+          "observed": 1,
+          "passed": true,
+          "sampleCount": 9,
+          "boundaryNote": "Recall@5 on the fixed dataset"
+        },
+        {
+          "gateId": "bm25-recall-at-5",
+          "threshold": 0.8,
+          "observed": 1,
+          "passed": true,
+          "sampleCount": 9,
+          "boundaryNote": "Recall@5 on the fixed dataset"
+        },
+        {
+          "gateId": "rrf-recall-at-5",
+          "threshold": 0.9,
+          "observed": 1,
+          "passed": true,
+          "sampleCount": 9,
+          "boundaryNote": "Recall@5 on the fixed dataset"
+        },
+        {
+          "gateId": "rrf-ndcg-at-5",
+          "threshold": 0.8,
+          "observed": 0.9910800876831318,
+          "passed": true,
+          "sampleCount": 9,
+          "boundaryNote": "nDCG@5 on the fixed dataset"
+        },
+        {
+          "gateId": "dual-index-reconciliation",
+          "threshold": 1,
+          "observed": 1,
+          "passed": true,
+          "sampleCount": 15,
+          "boundaryNote": "member identity/vector/payload parity against the projected manifest"
+        },
+        {
+          "gateId": "authorization-leakage",
+          "threshold": 0,
+          "observed": 0,
+          "passed": true,
+          "sampleCount": 9,
+          "boundaryNote": "leaked protected candidates or body content across authorization boundaries"
+        },
+        {
+          "gateId": "qdrant-query-p95-ms",
+          "threshold": 2000,
+          "observed": 8.094076000001223,
+          "passed": true,
+          "sampleCount": 3,
+          "boundaryNote": "serial dual-route RRF requests after the query dense vector is ready"
+        }
+      ],
+      "overall": "passed",
+      "measuredAt": "2026-12-15T16:16:29.589Z"
+    },
+    "qualityContext": {
+      "schemaVersion": "2",
+      "datasetRef": {
+        "entityId": "gb-retrieval-functional",
+        "versionId": "20261216-v2"
+      },
+      "policyRef": {
+        "entityId": "physical-hybrid-retrieval-policy",
+        "versionId": "20261216-gb-full-v4"
+      },
+      "modelDeploymentRef": {
+        "entityId": "gb-ollama-embedding",
+        "versionId": "20261215-gb-full-v1"
+      },
+      "projectionCompatibilityRef": {
+        "entityId": "retrieval-projection-compatibility",
+        "versionId": "qdrant-1.19-a35df8ab021ee0bf48494d0659bfd7aa"
+      },
+      "collectionName": "riskflow-retrieval-v2-be7810f37cf5771768a95377bb7cbc4d",
+      "generationRefs": [
+        {
+          "kind": "retrieval-generation",
+          "reference": {
+            "entityId": "retrieval-generation:55936084f70e00bec69660a3343d91b1a6484bf1f0ee855ffb1daed370b29233",
+            "versionId": "sha256:f6b15e041a4c1d9698a5e8e7a62d430d5759f772c543756d7ceb4f2bce0e9b4d"
+          }
+        }
+      ],
+      "serviceVersion": "1.19.0"
+    }
+  }
+}

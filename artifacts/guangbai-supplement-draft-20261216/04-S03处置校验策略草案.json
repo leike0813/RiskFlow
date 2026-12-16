@@ -1,0 +1,44 @@
+{
+  "schemaVersion": "1",
+  "policyRef": {
+    "entityId": "physical-response-validation-policy",
+    "versionId": "gb07-s03-draft-20261216-01"
+  },
+  "projectId": "gb-simulation-project",
+  "targetIndicators": [
+    {
+      "indicatorItem": "indicator-consequence-settlement",
+      "targetValue": "0"
+    },
+    {
+      "indicatorItem": "indicator-possibility-excavation",
+      "targetValue": "0"
+    },
+    {
+      "indicatorItem": "indicator-possibility-stratum",
+      "targetValue": "1"
+    }
+  ],
+  "reviewedStandardEvidence": [
+    {
+      "measureId": "measure-03",
+      "evidenceItem": "monitoring-record"
+    },
+    {
+      "measureId": "measure-03",
+      "evidenceItem": "shift-log"
+    }
+  ],
+  "contraindicationRules": [
+    {
+      "contraindicationId": "unverified-trigger-indicator",
+      "triggerTypes": [
+        "风险等级超过风险可接受阈值",
+        "趋势/加速度/异常评分越限"
+      ]
+    }
+  ],
+  "executableProcessStatuses": [
+    "S03-刀盘扩径-已核对"
+  ]
+}

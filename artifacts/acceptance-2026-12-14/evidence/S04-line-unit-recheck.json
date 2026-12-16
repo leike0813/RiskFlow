@@ -1,0 +1,78 @@
+{
+  "sample": "合成样本，待甲方复核",
+  "registered": [
+    {
+      "business_spatial_scope_entity_id": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+      "business_spatial_scope_version_id": "4",
+      "engineering_process_entity_id": "d2f86743-4e52-4b3c-826a-2726532eea04",
+      "engineering_process_version_id": "5e6694da-53d4-455e-83d2-b6f69780090b",
+      "runs": 6
+    },
+    {
+      "business_spatial_scope_entity_id": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+      "business_spatial_scope_version_id": "2",
+      "engineering_process_entity_id": "fab901bf-7a10-44e9-8c79-523322f7a02e",
+      "engineering_process_version_id": "d1afdc80-1922-400e-ba04-6f42e68cf016",
+      "runs": 1
+    }
+  ],
+  "chrome": {
+    "line": 1,
+    "shield": 6,
+    "grouting": 0,
+    "all": 7
+  },
+  "before": {
+    "schemaVersion": "1",
+    "runId": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:35102dd2e732f1659e81038223caa402",
+    "runVersionId": "5d1e15d3e45f2a31045e3536827f2a539f78abe860c406819a637dfe792a02b3",
+    "stage": "I1",
+    "status": "waiting",
+    "completedWorkItemRefs": [],
+    "pendingWorkItemRefs": [],
+    "validatedCandidateSetRefs": [],
+    "failedWorkItemRefs": [],
+    "zeroResults": [],
+    "acceptedRiskRecordRefs": [],
+    "rejectedGroupRefs": [],
+    "pendingGroupRefs": [],
+    "lastWaitingRef": {
+      "kind": "knowledge-preparation",
+      "preparationSnapshotRef": {
+        "kind": "identification-preparation-snapshot",
+        "reference": {
+          "entityId": "unit-preparation-61efff64fb784af034fb04bd643acef7aa4189dd",
+          "versionId": "1"
+        }
+      },
+      "reasonCode": "retrieval-index-not-ready"
+    }
+  },
+  "after": {
+    "schemaVersion": "1",
+    "runId": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:35102dd2e732f1659e81038223caa402",
+    "runVersionId": "ac7cc235abe94125aa668a87e57363237d0257086103f16508155fd8f9349716",
+    "stage": "I1",
+    "status": "waiting",
+    "completedWorkItemRefs": [],
+    "pendingWorkItemRefs": [],
+    "validatedCandidateSetRefs": [],
+    "failedWorkItemRefs": [],
+    "zeroResults": [],
+    "acceptedRiskRecordRefs": [],
+    "rejectedGroupRefs": [],
+    "pendingGroupRefs": [],
+    "lastWaitingRef": {
+      "kind": "knowledge-preparation",
+      "preparationSnapshotRef": {
+        "kind": "identification-preparation-snapshot",
+        "reference": {
+          "entityId": "unit-preparation-61efff64fb784af034fb04bd643acef7aa4189dd",
+          "versionId": "1"
+        }
+      },
+      "reasonCode": "retrieval-no-visible-members"
+    }
+  },
+  "access": "未改动下穿铁路段的资料空间或授权。"
+}

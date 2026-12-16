@@ -1,0 +1,86 @@
+{
+  "sample": "合成样本，待甲方复核",
+  "before": {
+    "schemaVersion": "1",
+    "runId": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:35102dd2e732f1659e81038223caa402",
+    "runVersionId": "0a3249e6a68609fffe93a72ee4542d02e7fada677d8e612d60c84cefaab9c7c0",
+    "stage": "I1",
+    "status": "waiting",
+    "completedWorkItemRefs": [],
+    "pendingWorkItemRefs": [],
+    "validatedCandidateSetRefs": [],
+    "failedWorkItemRefs": [],
+    "zeroResults": [],
+    "acceptedRiskRecordRefs": [],
+    "rejectedGroupRefs": [],
+    "pendingGroupRefs": [],
+    "lastWaitingRef": {
+      "kind": "knowledge-preparation",
+      "preparationSnapshotRef": {
+        "kind": "identification-preparation-snapshot",
+        "reference": {
+          "entityId": "unit-preparation-61efff64fb784af034fb04bd643acef7aa4189dd",
+          "versionId": "1"
+        }
+      },
+      "reasonCode": "project-rules-not-ready"
+    }
+  },
+  "after": {
+    "schemaVersion": "1",
+    "runId": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:35102dd2e732f1659e81038223caa402",
+    "runVersionId": "5d1e15d3e45f2a31045e3536827f2a539f78abe860c406819a637dfe792a02b3",
+    "stage": "I1",
+    "status": "waiting",
+    "completedWorkItemRefs": [],
+    "pendingWorkItemRefs": [],
+    "validatedCandidateSetRefs": [],
+    "failedWorkItemRefs": [],
+    "zeroResults": [],
+    "acceptedRiskRecordRefs": [],
+    "rejectedGroupRefs": [],
+    "pendingGroupRefs": [],
+    "lastWaitingRef": {
+      "kind": "knowledge-preparation",
+      "preparationSnapshotRef": {
+        "kind": "identification-preparation-snapshot",
+        "reference": {
+          "entityId": "unit-preparation-61efff64fb784af034fb04bd643acef7aa4189dd",
+          "versionId": "1"
+        }
+      },
+      "reasonCode": "retrieval-index-not-ready"
+    }
+  },
+  "unit": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+  "activationAndEntrySources": [
+    {
+      "schema_version": "2",
+      "generation_id": "retrieval-generation:55936084f70e00bec69660a3343d91b1a6484bf1f0ee855ffb1daed370b29233",
+      "activated_at": "2026-12-15T16:16:29.605+00:00",
+      "source_entity_id": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+      "scope_id": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+      "source_kind": "case-library",
+      "count": 6
+    },
+    {
+      "schema_version": "2",
+      "generation_id": "retrieval-generation:55936084f70e00bec69660a3343d91b1a6484bf1f0ee855ffb1daed370b29233",
+      "activated_at": "2026-12-15T16:16:29.605+00:00",
+      "source_entity_id": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+      "scope_id": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+      "source_kind": "risk-mechanism",
+      "count": 6
+    },
+    {
+      "schema_version": "2",
+      "generation_id": "retrieval-generation:55936084f70e00bec69660a3343d91b1a6484bf1f0ee855ffb1daed370b29233",
+      "activated_at": "2026-12-15T16:16:29.605+00:00",
+      "source_entity_id": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+      "scope_id": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+      "source_kind": "standard-library",
+      "count": 3
+    }
+  ],
+  "finding": "原运行原准备引用。激活索引中的工程知识来源均在另一空间。原等待码合并了未激活与无可见条目，具体分支待复测。未更改来源空间。"
+}

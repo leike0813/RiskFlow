@@ -1,0 +1,246 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "name": "广白区间处置现场条件.md",
+  "project": {
+    "kind": "project-revision",
+    "reference": {
+      "entityId": "gb-simulation-project",
+      "versionId": "1"
+    }
+  },
+  "source": {
+    "kind": "source-version",
+    "reference": {
+      "entityId": "s_f31d22c0001038eb6769d7f6e65465f3",
+      "versionId": "1"
+    }
+  },
+  "artifact": {
+    "kind": "content-artifact",
+    "reference": {
+      "entityId": "source-import-original-89d03692be61f83e95e114d3829de99e3c7ab1bc",
+      "versionId": "sha256:a6c0c16c2ed542244375f63fe0173d52099cdb0a4d936b79d20996e6406e2c17"
+    }
+  },
+  "set": {
+    "kind": "source-segment-set",
+    "reference": {
+      "entityId": "segment-set-source-parse-a0658a306c073de20e07cc1f60c46124804357bb31ac6fa01ca36d1088377a5d",
+      "versionId": "1"
+    }
+  },
+  "recorded": "2026-12-15T10:28:58.395+00:00",
+  "audit": "audit-source-import-register-ac6739f9f8f5f85b0bcea3d960df9dc133e99210",
+  "originalSha256": "d06dbee92fa771fd8794989838776aad2b339bb8af0de2ca7c3244bcdd24a252",
+  "scope": {
+    "kind": "spatial-scope",
+    "reference": {
+      "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+      "versionId": "3"
+    }
+  },
+  "processModel": {
+    "kind": "knowledge-release",
+    "reference": {
+      "entityId": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+      "versionId": "1"
+    }
+  },
+  "locations": [
+    {
+      "segment": {
+        "id": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_7_7",
+        "key": "lines:7-7"
+      },
+      "nodeId": "node-01-扩径准备",
+      "siteContextRef": {
+        "entityId": "site-context-node-01-resourced",
+        "versionId": "1"
+      },
+      "processStatus": "扩径准备-资源齐备",
+      "observedAt": "2026-03-02T08:00:00.000Z"
+    },
+    {
+      "segment": {
+        "id": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_11_11",
+        "key": "lines:11-11"
+      },
+      "nodeId": "node-01-扩径准备",
+      "siteContextRef": {
+        "entityId": "site-context-node-01-understaffed",
+        "versionId": "1"
+      },
+      "processStatus": "扩径准备-资源不足",
+      "observedAt": "2026-03-02T09:00:00.000Z"
+    },
+    {
+      "segment": {
+        "id": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_15_15",
+        "key": "lines:15-15"
+      },
+      "nodeId": "node-01-扩径准备",
+      "siteContextRef": {
+        "entityId": "site-context-node-01-taboo",
+        "versionId": "1"
+      },
+      "processStatus": "扩径准备-禁忌约束",
+      "observedAt": "2026-03-02T10:00:00.000Z"
+    },
+    {
+      "segment": {
+        "id": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_19_19",
+        "key": "lines:19-19"
+      },
+      "nodeId": "node-02-变径空间扩挖",
+      "siteContextRef": {
+        "entityId": "site-context-node-02-resourced",
+        "versionId": "1"
+      },
+      "processStatus": "变径空间扩挖-资源齐备",
+      "observedAt": "2026-03-03T08:00:00.000Z"
+    },
+    {
+      "segment": {
+        "id": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_23_23",
+        "key": "lines:23-23"
+      },
+      "nodeId": "node-02-变径空间扩挖",
+      "siteContextRef": {
+        "entityId": "site-context-node-02-understaffed",
+        "versionId": "1"
+      },
+      "processStatus": "变径空间扩挖-资源不足",
+      "observedAt": "2026-03-03T09:00:00.000Z"
+    },
+    {
+      "segment": {
+        "id": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_27_27",
+        "key": "lines:27-27"
+      },
+      "nodeId": "node-02-变径空间扩挖",
+      "siteContextRef": {
+        "entityId": "site-context-node-02-taboo",
+        "versionId": "1"
+      },
+      "processStatus": "变径空间扩挖-禁忌约束",
+      "observedAt": "2026-03-03T10:00:00.000Z"
+    },
+    {
+      "segment": {
+        "id": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_31_31",
+        "key": "lines:31-31"
+      },
+      "nodeId": "node-03-刀盘扩径",
+      "siteContextRef": {
+        "entityId": "site-context-node-03-resourced",
+        "versionId": "1"
+      },
+      "processStatus": "刀盘扩径-资源齐备",
+      "observedAt": "2026-03-04T08:00:00.000Z"
+    },
+    {
+      "segment": {
+        "id": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_35_35",
+        "key": "lines:35-35"
+      },
+      "nodeId": "node-03-刀盘扩径",
+      "siteContextRef": {
+        "entityId": "site-context-node-03-understaffed",
+        "versionId": "1"
+      },
+      "processStatus": "刀盘扩径-资源不足",
+      "observedAt": "2026-03-04T09:00:00.000Z"
+    },
+    {
+      "segment": {
+        "id": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_39_39",
+        "key": "lines:39-39"
+      },
+      "nodeId": "node-03-刀盘扩径",
+      "siteContextRef": {
+        "entityId": "site-context-node-03-taboo",
+        "versionId": "1"
+      },
+      "processStatus": "刀盘扩径-禁忌约束",
+      "observedAt": "2026-03-04T10:00:00.000Z"
+    },
+    {
+      "segment": {
+        "id": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_43_43",
+        "key": "lines:43-43"
+      },
+      "nodeId": "node-04-盾体扩径",
+      "siteContextRef": {
+        "entityId": "site-context-node-04-resourced",
+        "versionId": "1"
+      },
+      "processStatus": "盾体扩径-资源齐备",
+      "observedAt": "2026-03-05T08:00:00.000Z"
+    },
+    {
+      "segment": {
+        "id": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_47_47",
+        "key": "lines:47-47"
+      },
+      "nodeId": "node-04-盾体扩径",
+      "siteContextRef": {
+        "entityId": "site-context-node-04-understaffed",
+        "versionId": "1"
+      },
+      "processStatus": "盾体扩径-资源不足",
+      "observedAt": "2026-03-05T09:00:00.000Z"
+    },
+    {
+      "segment": {
+        "id": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_51_51",
+        "key": "lines:51-51"
+      },
+      "nodeId": "node-04-盾体扩径",
+      "siteContextRef": {
+        "entityId": "site-context-node-04-taboo",
+        "versionId": "1"
+      },
+      "processStatus": "盾体扩径-禁忌约束",
+      "observedAt": "2026-03-05T10:00:00.000Z"
+    },
+    {
+      "segment": {
+        "id": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_55_55",
+        "key": "lines:55-55"
+      },
+      "nodeId": "node-05-缩径转换",
+      "siteContextRef": {
+        "entityId": "site-context-node-05-resourced",
+        "versionId": "1"
+      },
+      "processStatus": "缩径转换-资源齐备",
+      "observedAt": "2026-03-06T08:00:00.000Z"
+    },
+    {
+      "segment": {
+        "id": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_59_59",
+        "key": "lines:59-59"
+      },
+      "nodeId": "node-05-缩径转换",
+      "siteContextRef": {
+        "entityId": "site-context-node-05-understaffed",
+        "versionId": "1"
+      },
+      "processStatus": "缩径转换-资源不足",
+      "observedAt": "2026-03-06T09:00:00.000Z"
+    },
+    {
+      "segment": {
+        "id": "s_f31d22c0001038eb6769d7f6e65465f3-pc382be44bd3a31b73032245cbc29600f80661ca0de4f892cfd1455868904f119_document-lines_63_63",
+        "key": "lines:63-63"
+      },
+      "nodeId": "node-05-缩径转换",
+      "siteContextRef": {
+        "entityId": "site-context-node-05-taboo",
+        "versionId": "1"
+      },
+      "processStatus": "缩径转换-禁忌约束",
+      "observedAt": "2026-03-06T10:00:00.000Z"
+    }
+  ]
+}

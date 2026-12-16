@@ -1,0 +1,95 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "name": "广白演练评估配置汇编.md",
+  "project": {
+    "kind": "project-revision",
+    "reference": {
+      "entityId": "gb-simulation-project",
+      "versionId": "1"
+    }
+  },
+  "source": {
+    "kind": "source-version",
+    "reference": {
+      "entityId": "s_9b51fd3c1a0d0dc6df40724790cb181e",
+      "versionId": "1"
+    }
+  },
+  "artifact": {
+    "kind": "content-artifact",
+    "reference": {
+      "entityId": "source-import-original-6efc02fb4c2e2bba70a8bb58a3237b7f0a31e336",
+      "versionId": "sha256:93acd3392a18d4d96659105a74757c8eefb032bb6168ad0c54424c9452ec4b2b"
+    }
+  },
+  "set": {
+    "kind": "source-segment-set",
+    "reference": {
+      "entityId": "segment-set-source-parse-4faa7b892ddc54a633b127c531d3fb9c7a6423c32b54ab2e41fdf2050a48a93e",
+      "versionId": "1"
+    }
+  },
+  "recorded": "2026-12-15T09:35:29.653+00:00",
+  "audit": "audit-source-import-register-1d378a6d15a908bd5d2e172670aed6d798b0f70a",
+  "configurationSetRef": {
+    "entityId": "gb-simulation-assessment-20261215",
+    "versionId": "1"
+  },
+  "locations": [
+    {
+      "id": "s_9b51fd3c1a0d0dc6df40724790cb181e-p2eacf4ede7a04aacf70299bbeb2aa71789ae19a188383f04ebd5fa95d73036ad_document-lines_7_7",
+      "key": "lines:7-7",
+      "definitionType": "deviation-policy"
+    },
+    {
+      "id": "s_9b51fd3c1a0d0dc6df40724790cb181e-p2eacf4ede7a04aacf70299bbeb2aa71789ae19a188383f04ebd5fa95d73036ad_document-lines_11_11",
+      "key": "lines:11-11",
+      "definitionType": "forecast-policy"
+    },
+    {
+      "id": "s_9b51fd3c1a0d0dc6df40724790cb181e-p2eacf4ede7a04aacf70299bbeb2aa71789ae19a188383f04ebd5fa95d73036ad_document-lines_15_15",
+      "key": "lines:15-15",
+      "definitionType": "indicator-field-mapping"
+    },
+    {
+      "id": "s_9b51fd3c1a0d0dc6df40724790cb181e-p2eacf4ede7a04aacf70299bbeb2aa71789ae19a188383f04ebd5fa95d73036ad_document-lines_19_19",
+      "key": "lines:19-19",
+      "definitionType": "indicator-system"
+    },
+    {
+      "id": "s_9b51fd3c1a0d0dc6df40724790cb181e-p2eacf4ede7a04aacf70299bbeb2aa71789ae19a188383f04ebd5fa95d73036ad_document-lines_23_23",
+      "key": "lines:23-23",
+      "definitionType": "joint-trigger-policy"
+    },
+    {
+      "id": "s_9b51fd3c1a0d0dc6df40724790cb181e-p2eacf4ede7a04aacf70299bbeb2aa71789ae19a188383f04ebd5fa95d73036ad_document-lines_27_27",
+      "key": "lines:27-27",
+      "definitionType": "measure-library"
+    },
+    {
+      "id": "s_9b51fd3c1a0d0dc6df40724790cb181e-p2eacf4ede7a04aacf70299bbeb2aa71789ae19a188383f04ebd5fa95d73036ad_document-lines_31_31",
+      "key": "lines:31-31",
+      "definitionType": "monitoring-warning-threshold"
+    },
+    {
+      "id": "s_9b51fd3c1a0d0dc6df40724790cb181e-p2eacf4ede7a04aacf70299bbeb2aa71789ae19a188383f04ebd5fa95d73036ad_document-lines_35_35",
+      "key": "lines:35-35",
+      "definitionType": "risk-acceptance-threshold"
+    },
+    {
+      "id": "s_9b51fd3c1a0d0dc6df40724790cb181e-p2eacf4ede7a04aacf70299bbeb2aa71789ae19a188383f04ebd5fa95d73036ad_document-lines_39_39",
+      "key": "lines:39-39",
+      "definitionType": "risk-matrix"
+    },
+    {
+      "id": "s_9b51fd3c1a0d0dc6df40724790cb181e-p2eacf4ede7a04aacf70299bbeb2aa71789ae19a188383f04ebd5fa95d73036ad_document-lines_43_43",
+      "key": "lines:43-43",
+      "definitionType": "scoring-strategy"
+    },
+    {
+      "id": "s_9b51fd3c1a0d0dc6df40724790cb181e-p2eacf4ede7a04aacf70299bbeb2aa71789ae19a188383f04ebd5fa95d73036ad_document-lines_47_47",
+      "key": "lines:47-47",
+      "definitionType": "weight-set"
+    }
+  ]
+}

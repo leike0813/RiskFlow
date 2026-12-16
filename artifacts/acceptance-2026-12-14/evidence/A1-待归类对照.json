@@ -1,0 +1,348 @@
+{
+  "sample": "合成样本，待甲方复核",
+  "batch": "000080 隔离副本，助手代办。操作员上传并启动，项目管理员核查、审批和对照请求。使用生产 API 与部署组合根续办。",
+  "source": "11-跨单元交接摘记.md 第5行，主线刀盘扩径异常不属于下穿盾体扩径。",
+  "run": {
+    "run_id": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:668a6858cc8d5f55620cfb57a15685c6",
+    "run_version_id": "0da26db2ff1882dc60d588ce9bc831fc2a2d8bc6478b0171e224337971fdcf9c",
+    "artifact_ref": {
+      "kind": "content-artifact",
+      "reference": {
+        "entityId": "identification-graph-run-state:identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:668a6858cc8d5f55620cfb57a15685c6:I9:222eceeb3580b221a0dee771a1fdabba:ee5e411b5b22fa64f149ef93f19ed6079df7131d3a296f027381670963c944af",
+        "versionId": "sha256:3c40a293f416898945f12b8051991c115816ef0d2c4b9a1964521630d59b41c1"
+      }
+    },
+    "audit_entry_id": "e3bfc27de8a87ae4268ca26b61dbd77e70b7f17b4b83e7ed4f6050f11747439b:I9:222eceeb3580b221a0dee771a1fdabba:audit",
+    "recorded_at": "2026-12-16T05:31:34.306+00:00",
+    "stage": "I9",
+    "status": "completed"
+  },
+  "records": [
+    {
+      "risk_record_ref": {
+        "kind": "standardized-risk-record",
+        "reference": {
+          "entityId": "identification-risk-record:gb-simulation-project:identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-75c619b566b7a466db8d7dcc06468bb8ba3739ae:d7462358fe6911cee2be65ab234295364d43e80d1dc0cd7f3afed3878b3fcaf0",
+          "versionId": "e468b1b5f041498139c52ec8f49db74cbc063709a97c2f35259fd4888b584a15"
+        }
+      },
+      "classification": "pending",
+      "approval_decision_ref": {
+        "kind": "approval-decision",
+        "reference": {
+          "entityId": "approval-decision-ccaa559d-867e-4d7b-9903-bffa0333383e",
+          "versionId": "1"
+        }
+      },
+      "audit_entry_id": "e3bfc27de8a87ae4268ca26b61dbd77e70b7f17b4b83e7ed4f6050f11747439b:I8:e124bd972c751123c23a8bbc4106030b:accept:audit",
+      "created_at": "2026-12-16T05:31:05.843+00:00",
+      "snapshot_id": null,
+      "preparation_audit": null,
+      "recorded_at": null
+    },
+    {
+      "risk_record_ref": {
+        "kind": "standardized-risk-record",
+        "reference": {
+          "entityId": "identification-risk-record:gb-simulation-project:identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-75c619b566b7a466db8d7dcc06468bb8ba3739ae:22692073e29148360e2847681f2591d0d6f4442bc9b40d07546b2eb169f1eda0",
+          "versionId": "fc41156f350f71ab18ac905a6411369fd266f635c4ad770b4c7ca20f0acc704d"
+        }
+      },
+      "classification": "assigned",
+      "approval_decision_ref": {
+        "kind": "approval-decision",
+        "reference": {
+          "entityId": "approval-decision-7b359055-fdf5-48cb-adfe-eb9d6c3b64f5",
+          "versionId": "1"
+        }
+      },
+      "audit_entry_id": "e3bfc27de8a87ae4268ca26b61dbd77e70b7f17b4b83e7ed4f6050f11747439b:I8:411a887cd0f1eaeb017bf5f93ed96e5d:accept:audit",
+      "created_at": "2026-12-16T05:31:30.137+00:00",
+      "snapshot_id": "assessment-preparation-d01bbe30155d58566e071f72978eedf9aeb61371",
+      "preparation_audit": "audit-91f67d1b-4cca-40c6-a278-2cb03b9f76ee:assessment-preparation",
+      "recorded_at": "2026-12-16T05:32:01.027+00:00"
+    }
+  ],
+  "catalog": {
+    "riskRecordRef": {
+      "kind": "standardized-risk-record",
+      "reference": {
+        "entityId": "identification-risk-record:gb-simulation-project:identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-75c619b566b7a466db8d7dcc06468bb8ba3739ae:d7462358fe6911cee2be65ab234295364d43e80d1dc0cd7f3afed3878b3fcaf0",
+        "versionId": "e468b1b5f041498139c52ec8f49db74cbc063709a97c2f35259fd4888b584a15"
+      }
+    },
+    "processNodeId": "node-04-盾体扩径",
+    "riskEventSummary": "预测可能发生过挖与地表沉降，进而造成结构损伤或功能受损及工期与成本影响；该现场异常记录指向另一评估单元，本单元未见此异常",
+    "processNodeName": "盾体扩径",
+    "placement": {
+      "unit": {
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "5"
+          }
+        },
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "ecbef51f-a73d-486e-89d8-18e3ca802bc8",
+            "versionId": "fdde1eb9-77df-4523-bc3e-340df9b20325"
+          }
+        }
+      },
+      "processModelReleaseRef": {
+        "kind": "process-model-release",
+        "reference": {
+          "entityId": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+          "versionId": "1"
+        }
+      },
+      "engineeringProcessName": "盾体扩径（GB-DEV-008）",
+      "bindingStatus": "bound",
+      "classification": "pending"
+    },
+    "engineeringProcessName": "盾体扩径（GB-DEV-008）",
+    "compositeConfidence": {
+      "value": 0.7514,
+      "basis": [
+        "model-confidence:0.4200",
+        "rule-consistency:1.0000",
+        "simulation-constraint:0.0000",
+        "multi-source-merge:0.0000"
+      ]
+    },
+    "acceptanceKind": "review",
+    "spatialScopeRefs": [
+      {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+          "versionId": "5"
+        }
+      }
+    ],
+    "sourceVersionRefs": [
+      {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+          "versionId": "1"
+        }
+      },
+      {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_dc474c121e4989864e18dcae811f62aa",
+          "versionId": "1"
+        }
+      }
+    ],
+    "evidenceReferences": [
+      {
+        "locator": {
+          "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_59_59"
+        },
+        "sourceVersion": {
+          "entityId": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+          "versionId": "1"
+        }
+      },
+      {
+        "locator": {
+          "sourceSegmentId": "s_dc474c121e4989864e18dcae811f62aa-p8a0afa934bf76df18f265737db83b7a047041dd9d766de8d4559d792819ede34_document-lines_5_5"
+        },
+        "sourceVersion": {
+          "entityId": "s_dc474c121e4989864e18dcae811f62aa",
+          "versionId": "1"
+        }
+      }
+    ]
+  },
+  "branch": "engineering-data.assessment-preparation",
+  "pending": {
+    "request": {
+      "schemaVersion": "1",
+      "commandId": "94954c57-5343-44d3-a812-862c53216750",
+      "idempotencyKey": "94954c57-5343-44d3-a812-862c53216750",
+      "issuedAt": "2026-12-16T05:32:00.598Z",
+      "payload": {
+        "riskInput": {
+          "kind": "standardized-risk-record",
+          "reference": {
+            "entityId": "identification-risk-record:gb-simulation-project:identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-75c619b566b7a466db8d7dcc06468bb8ba3739ae:d7462358fe6911cee2be65ab234295364d43e80d1dc0cd7f3afed3878b3fcaf0",
+            "versionId": "e468b1b5f041498139c52ec8f49db74cbc063709a97c2f35259fd4888b584a15"
+          }
+        },
+        "projectRevisionRef": {
+          "kind": "project-revision",
+          "reference": {
+            "entityId": "gb-simulation-project",
+            "versionId": "1"
+          }
+        },
+        "spatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "5"
+          }
+        },
+        "applicabilityMetadataSnapshotRef": {
+          "kind": "applicability-metadata-snapshot",
+          "reference": {
+            "entityId": "applicability-gb-simulation-project-spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1-c7b47b2a-9281-45a6-b950-41b9d2091f32",
+            "versionId": "1"
+          }
+        },
+        "entryMode": "assess",
+        "triggerReasonCode": "manual-assessment"
+      },
+      "unit": {
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "5"
+          }
+        },
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "ecbef51f-a73d-486e-89d8-18e3ca802bc8",
+            "versionId": "fdde1eb9-77df-4523-bc3e-340df9b20325"
+          }
+        }
+      },
+      "requestedSpatialScopeRefs": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "5"
+          }
+        }
+      ],
+      "requestedSourceVersionRefs": [
+        {
+          "kind": "source-version",
+          "reference": {
+            "entityId": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+            "versionId": "1"
+          }
+        },
+        {
+          "kind": "source-version",
+          "reference": {
+            "entityId": "s_dc474c121e4989864e18dcae811f62aa",
+            "versionId": "1"
+          }
+        }
+      ]
+    },
+    "status": 404,
+    "body": {
+      "schemaVersion": "1",
+      "requestId": "3a80de4b-9da4-4f12-b8b8-366c1f09797e",
+      "code": "NOT_FOUND",
+      "retryable": false,
+      "occurredAt": "2026-12-16T05:32:00.803Z",
+      "references": []
+    }
+  },
+  "assigned": {
+    "request": {
+      "schemaVersion": "1",
+      "commandId": "91f67d1b-4cca-40c6-a278-2cb03b9f76ee",
+      "idempotencyKey": "91f67d1b-4cca-40c6-a278-2cb03b9f76ee",
+      "issuedAt": "2026-12-16T05:32:00.863Z",
+      "payload": {
+        "riskInput": {
+          "kind": "standardized-risk-record",
+          "reference": {
+            "entityId": "identification-risk-record:gb-simulation-project:identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-75c619b566b7a466db8d7dcc06468bb8ba3739ae:22692073e29148360e2847681f2591d0d6f4442bc9b40d07546b2eb169f1eda0",
+            "versionId": "fc41156f350f71ab18ac905a6411369fd266f635c4ad770b4c7ca20f0acc704d"
+          }
+        },
+        "projectRevisionRef": {
+          "kind": "project-revision",
+          "reference": {
+            "entityId": "gb-simulation-project",
+            "versionId": "1"
+          }
+        },
+        "spatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "5"
+          }
+        },
+        "applicabilityMetadataSnapshotRef": {
+          "kind": "applicability-metadata-snapshot",
+          "reference": {
+            "entityId": "applicability-gb-simulation-project-spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1-c7b47b2a-9281-45a6-b950-41b9d2091f32",
+            "versionId": "1"
+          }
+        },
+        "entryMode": "assess",
+        "triggerReasonCode": "manual-assessment"
+      },
+      "unit": {
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "5"
+          }
+        },
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "ecbef51f-a73d-486e-89d8-18e3ca802bc8",
+            "versionId": "fdde1eb9-77df-4523-bc3e-340df9b20325"
+          }
+        }
+      },
+      "requestedSpatialScopeRefs": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "5"
+          }
+        }
+      ],
+      "requestedSourceVersionRefs": [
+        {
+          "kind": "source-version",
+          "reference": {
+            "entityId": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+            "versionId": "1"
+          }
+        },
+        {
+          "kind": "source-version",
+          "reference": {
+            "entityId": "s_dc474c121e4989864e18dcae811f62aa",
+            "versionId": "1"
+          }
+        }
+      ]
+    },
+    "status": 200,
+    "body": {
+      "kind": "succeeded",
+      "result": {
+        "kind": "assessment-preparation",
+        "assessmentPreparationSnapshotRef": {
+          "kind": "assessment-preparation-snapshot",
+          "reference": {
+            "entityId": "assessment-preparation-d01bbe30155d58566e071f72978eedf9aeb61371",
+            "versionId": "1"
+          }
+        }
+      }
+    }
+  }
+}

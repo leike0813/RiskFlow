@@ -1,0 +1,138 @@
+{
+  "run": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:491f940f62d0860d12b6ea2fb84a968d",
+  "audit": "audit-web-risk-identification.start-unit-gb-simulation-project-75a41f9e-c9fb-4b38-a1a2-07eab6a4e406",
+  "stage": "190283c6cd8d6779f1a9ef8744c09c9f6a3af98aadf578b66001d2f10eed8c97:I1:basis",
+  "action": "risk-identification.start-unit",
+  "notice": "合成样本，待甲方复核",
+  "reason": "AUTHORIZED",
+  "command": "web-risk-identification.start-unit-gb-simulation-project-75a41f9e-c9fb-4b38-a1a2-07eab6a4e406",
+  "failure": {
+    "kind": "workflow-error",
+    "reference": {
+      "entityId": "identification-graph-workflow-error:I1:AUTHORIZATION_DENIED",
+      "versionId": "943a38be52baaca9387021954b23af9a22de68f0eb4f966e395ebe3443a8dcac"
+    }
+  },
+  "issuedAt": "2026-12-15T14:56:31.567+00:00",
+  "operator": "gb-operator",
+  "recordedAt": "2026-12-15T14:56:31.567+00:00",
+  "preparation": {
+    "space": [
+      {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+          "versionId": "4"
+        }
+      }
+    ],
+    "frozenAt": "2026-12-15T14:56:31.567Z",
+    "snapshot": {
+      "kind": "identification-preparation-snapshot",
+      "reference": {
+        "entityId": "unit-preparation-ee3dae4b6d00c237e5dcafc4687303ccbab71604",
+        "versionId": "1"
+      }
+    },
+    "sourceCount": 6
+  },
+  "failureAudit": "190283c6cd8d6779f1a9ef8744c09c9f6a3af98aadf578b66001d2f10eed8c97:I1:failure:AUTHORIZATION_DENIED:attempt-1:audit",
+  "failureCommand": "190283c6cd8d6779f1a9ef8744c09c9f6a3af98aadf578b66001d2f10eed8c97:I1:failure:AUTHORIZATION_DENIED:attempt-1",
+  "authorizationTime": "2026-12-15T14:56:41.786+00:00",
+  "authorizationOutcome": "success",
+  "authorizationScopes": [
+    {
+      "branch": "engineering-data.evidence-access",
+      "scope": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+      "grants": 6
+    },
+    {
+      "branch": "knowledge-modeling.identification-basis",
+      "scope": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+      "grants": 6
+    },
+    {
+      "branch": "risk-identification.plan",
+      "scope": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+      "grants": 6
+    },
+    {
+      "branch": "risk-identification.start-unit",
+      "scope": "scope-e2605c86-807e-4b4a-b20d-3ee2dfb6ed96",
+      "grants": 0
+    },
+    {
+      "branch": "workflow.start-run",
+      "scope": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+      "grants": 0
+    },
+    {
+      "branch": "workflow.start-run",
+      "scope": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+      "grants": 6
+    }
+  ],
+  "readAudit": {
+    "audit": "340e5d49-0af4-41a3-adae-4d731f2c9828",
+    "action": "engineering-data.read-identification-preparation",
+    "target": {
+      "kind": "identification-preparation-snapshot",
+      "reference": {
+        "entityId": "unit-preparation-ee3dae4b6d00c237e5dcafc4687303ccbab71604",
+        "versionId": "1"
+      }
+    }
+  },
+  "knowledge": [
+    {
+      "type": "case-library",
+      "source": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+      "release": "knowledge-release-4530554e-0a29-4dc9-854c-3458d4c4cc69",
+      "version": "1",
+      "visibility": "restricted",
+      "allowedAccounts": [
+        "gb-admin"
+      ]
+    },
+    {
+      "type": "process-model",
+      "source": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+      "release": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+      "version": "1",
+      "visibility": "restricted",
+      "allowedAccounts": [
+        "gb-admin"
+      ]
+    },
+    {
+      "type": "retrieval-evidence-base",
+      "source": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+      "release": "derived-release:a68d8e0fff3b618459d89b04343fca98767c6a116db0998ae0f7e178a73c499c",
+      "version": "1",
+      "visibility": "restricted",
+      "allowedAccounts": [
+        "gb-admin"
+      ]
+    },
+    {
+      "type": "risk-mechanism",
+      "source": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+      "release": "knowledge-release-43d56d85-9c9e-4354-8735-45e10ba25817",
+      "version": "1",
+      "visibility": "restricted",
+      "allowedAccounts": [
+        "gb-admin"
+      ]
+    },
+    {
+      "type": "standard-library",
+      "source": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+      "release": "knowledge-release-2c73390c-07a2-4932-82ad-6a8310f9802e",
+      "version": "1",
+      "visibility": "restricted",
+      "allowedAccounts": [
+        "gb-admin"
+      ]
+    }
+  ]
+}

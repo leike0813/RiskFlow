@@ -1,0 +1,41 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "operator": "助手使用 gb-operator 提交资料改名，随后放弃本地编辑",
+  "before": {
+    "materialId": "import-item-2f54b3febd2d5c39c5c9c0f837866ea4a5a7e61f70c419238acbf9b67d36338d",
+    "revision": 1,
+    "name": "注浆压力-01.csv",
+    "metadataVersion": 1,
+    "recordedAt": "2026-12-14T14:06:13.995+00:00",
+    "source": {
+      "kind": "source-version",
+      "reference": {
+        "entityId": "s_12e672ff3a008dd3c492f7f23c4562fc",
+        "versionId": "1"
+      }
+    }
+  },
+  "events": [
+    {
+      "event_id": "security-0cc5dbc9-c20c-4b21-88de-ccb16b75e89b",
+      "outcome": "rejected",
+      "reason_code": "AUTHORIZATION_DENIED",
+      "request_ref": "web-source-import-gb-simulation-project-3ff17498-bb74-4b25-879e-cc8372653cab",
+      "occurred_at": "2026-12-15T16:32:16.962+00:00"
+    }
+  ],
+  "after": {
+    "materialId": "import-item-2f54b3febd2d5c39c5c9c0f837866ea4a5a7e61f70c419238acbf9b67d36338d",
+    "revision": 1,
+    "name": "注浆压力-01.csv",
+    "metadataVersion": 1,
+    "recordedAt": "2026-12-14T14:06:13.995+00:00",
+    "source": {
+      "kind": "source-version",
+      "reference": {
+        "entityId": "s_12e672ff3a008dd3c492f7f23c4562fc",
+        "versionId": "1"
+      }
+    }
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "description": "合成样本，待甲方复核。端点独立核对，不计入系统整理或入库。",
+  "startedAt": "2026-12-14T14:21:11.889Z",
+  "finishedAt": "2026-12-14T14:21:19.894Z",
+  "base": "https://api.minimax.cn/v1",
+  "model": "DeepSeek-Flash",
+  "reasoningEffort": "low",
+  "status": 200,
+  "finishReason": "stop",
+  "usage": {
+    "prompt": 2111,
+    "completion": 2184
+  },
+  "comparedColumns": [
+    "sourceSampleKey",
+    "pointId",
+    "sampledAt",
+    "value (number)",
+    "unit",
+    "note"
+  ],
+  "equalToCsv": true,
+  "tables": [
+    {
+      "file": "地下水位-01.csv",
+      "rowCount": 2
+    },
+    {
+      "file": "地表沉降-01.csv",
+      "rowCount": 12
+    },
+    {
+      "file": "支护结构变形-01.csv",
+      "rowCount": 2
+    },
+    {
+      "file": "泥水压力-01.csv",
+      "rowCount": 12
+    },
+    {
+      "file": "注浆压力-01.csv",
+      "rowCount": 2
+    },
+    {
+      "file": "盾构姿态参数-01.csv",
+      "rowCount": 2
+    }
+  ]
+}

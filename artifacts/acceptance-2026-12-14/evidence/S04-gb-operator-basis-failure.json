@@ -1,0 +1,65 @@
+{
+  "run": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:3d892b381f631306f5ba03ce4b19e17d",
+  "audit": "audit-web-risk-identification.start-unit-gb-simulation-project-4597a2b5-1284-4df1-935a-dc822935345e",
+  "stage": "c9c07bba17ddf864d242366dc607388a10e2ceef5b386cc7bf8e8a9ee50ccd97:I1:basis",
+  "action": "risk-identification.start-unit",
+  "notice": "合成样本，待甲方复核",
+  "reason": "AUTHORIZED",
+  "command": "web-risk-identification.start-unit-gb-simulation-project-4597a2b5-1284-4df1-935a-dc822935345e",
+  "failure": {
+    "kind": "workflow-error",
+    "reference": {
+      "entityId": "identification-graph-workflow-error:I1:AUTHORIZATION_DENIED",
+      "versionId": "91c9ad30ee9c90ad46966cc2bdd1e6b7037c9a66dd7f014b1b51dce824898381"
+    }
+  },
+  "issuedAt": "2026-12-15T14:50:53.858+00:00",
+  "operator": "gb-operator",
+  "recordedAt": "2026-12-15T14:50:53.858+00:00",
+  "preparation": {
+    "space": [
+      {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+          "versionId": "4"
+        }
+      }
+    ],
+    "frozenAt": "2026-12-15T14:50:53.858Z",
+    "snapshot": {
+      "kind": "identification-preparation-snapshot",
+      "reference": {
+        "entityId": "unit-preparation-432e9e90a1c6a8a35ce2c06233122578667260a2",
+        "versionId": "1"
+      }
+    },
+    "sourceCount": 6
+  },
+  "failureAudit": "c9c07bba17ddf864d242366dc607388a10e2ceef5b386cc7bf8e8a9ee50ccd97:I1:failure:AUTHORIZATION_DENIED:attempt-1:audit",
+  "failureCommand": "c9c07bba17ddf864d242366dc607388a10e2ceef5b386cc7bf8e8a9ee50ccd97:I1:failure:AUTHORIZATION_DENIED:attempt-1",
+  "authorizationTime": "2026-12-15T14:51:05.341+00:00",
+  "authorizationOutcome": "success",
+  "authorizationScopes": [
+    {
+      "branch": "engineering-data.evidence-access",
+      "scope": "scope-e2605c86-807e-4b4a-b20d-3ee2dfb6ed96",
+      "grants": 0
+    },
+    {
+      "branch": "knowledge-modeling.identification-basis",
+      "scope": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+      "grants": 0
+    },
+    {
+      "branch": "risk-identification.plan",
+      "scope": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+      "grants": 0
+    },
+    {
+      "branch": "workflow.start-run",
+      "scope": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+      "grants": 6
+    }
+  ]
+}

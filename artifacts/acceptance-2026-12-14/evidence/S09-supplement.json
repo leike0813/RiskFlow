@@ -1,0 +1,110 @@
+{
+  "qualification": "合成样本，待甲方复核",
+  "method": "助手代办。14:00 冻结 ST-01，网格只命中 10:00、12:00。14:06 按两份时间截取表手工录入原序列，采样时刻 14:00。此前此刻无值，两笔均为新观测。录后重读两份 13:50 快照引用和全部成员未变。",
+  "missingAt14": [
+    {
+      "series_id": "series-GB-LINE-ST-01",
+      "monitoring_snapshot_ref": {
+        "kind": "monitoring-snapshot",
+        "reference": {
+          "entityId": "monitoring-snapshot:16e60ff55c176388a6892bfb01057506d45c9734",
+          "versionId": "1"
+        }
+      },
+      "cutoff": "2026-05-12T06:00:00+00:00",
+      "recorded_at": "2026-12-15T20:18:00.503+00:00",
+      "availability": "unavailable",
+      "availability_reasons": [
+        "missing-grid-points",
+        "coverage-below-threshold",
+        "insufficient-continuous-points",
+        "insufficient-baseline-points"
+      ],
+      "coverage_ratio": 0.6666666666666666,
+      "sample_version_refs": [
+        {
+          "kind": "monitoring-sample-version",
+          "reference": {
+            "entityId": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S02",
+            "versionId": "1"
+          }
+        },
+        {
+          "kind": "monitoring-sample-version",
+          "reference": {
+            "entityId": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S03",
+            "versionId": "1"
+          }
+        }
+      ],
+      "availability_policy_ref": {
+        "entityId": "GB-LINE-ST01-S03",
+        "versionId": "1"
+      },
+      "audit_entry_id": "audit:web-monitoring-workspace-gb-simulation-project-c52bd3c0-2d23-4b7a-af49-2725cc4b54d2"
+    }
+  ],
+  "samples": [
+    {
+      "source_metadata": {
+        "availableAt": "2026-05-12T06:06:00.000Z"
+      },
+      "evidence_references": [
+        {
+          "kind": "manual",
+          "recordKey": "GB-LINE-S04",
+          "deliveryRef": {
+            "kind": "monitoring-delivery",
+            "reference": {
+              "entityId": "web-monitoring-delivery-gb-simulation-project-03365f0d-2e86-43a0-b552-4b3bdf05a2f0",
+              "versionId": "1"
+            }
+          }
+        }
+      ],
+      "series_id": "series-GB-LINE-CP-01",
+      "source_sample_key": "GB-LINE-S04",
+      "sampled_at": "2026-05-12T06:00:00+00:00",
+      "value": 193,
+      "unit": "kPa",
+      "batch_id": "monitoring-batch:series-GB-LINE-CP-01:de58ee354db73158cc88bbf7fac4b30f",
+      "sample_version_id": "monitoring-batch:series-GB-LINE-CP-01:de58ee354db73158cc88bbf7fac4b30f:GB-LINE-S04",
+      "relation_kind": "original",
+      "previous_sample_version_id": null,
+      "recorded_at": "2026-12-15T20:21:15.193+00:00",
+      "source_version_ref": null
+    },
+    {
+      "source_metadata": {
+        "availableAt": "2026-05-12T06:06:00.000Z"
+      },
+      "evidence_references": [
+        {
+          "kind": "manual",
+          "recordKey": "GB-LINE-S04",
+          "deliveryRef": {
+            "kind": "monitoring-delivery",
+            "reference": {
+              "entityId": "web-monitoring-delivery-gb-simulation-project-2b1c9f74-c0ca-4d9b-b80c-4ad309493474",
+              "versionId": "1"
+            }
+          }
+        }
+      ],
+      "series_id": "series-GB-LINE-ST-01",
+      "source_sample_key": "GB-LINE-S04",
+      "sampled_at": "2026-05-12T06:00:00+00:00",
+      "value": 7,
+      "unit": "mm",
+      "batch_id": "monitoring-batch:series-GB-LINE-ST-01:41c46a0bd2adbdbd9d882b2a439bb8a4",
+      "sample_version_id": "monitoring-batch:series-GB-LINE-ST-01:41c46a0bd2adbdbd9d882b2a439bb8a4:GB-LINE-S04",
+      "relation_kind": "original",
+      "previous_sample_version_id": null,
+      "recorded_at": "2026-12-15T20:20:19.763+00:00",
+      "source_version_ref": null
+    }
+  ],
+  "baselineKept": true,
+  "observedMinusOfflineMm": -0.6,
+  "formalForecast": false
+}

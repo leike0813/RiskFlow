@@ -1,0 +1,31 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "records": [
+    {
+      "type": "structured-scoring-rule",
+      "id": "knowledge-release-84e09031-cdc4-4126-b27f-778dca3135c6",
+      "version": "1",
+      "recorded": "2026-12-15T10:25:18.42+00:00",
+      "revision": {
+        "kind": "knowledge-revision",
+        "reference": {
+          "entityId": "knowledge-revision-0d0cd09f-d83f-4507-abd9-f2173683bd2a",
+          "versionId": "1"
+        }
+      },
+      "origin": null,
+      "reasonRecorded": true,
+      "audit": "audit-05f6033a-5eb1-4b48-9772-967612e6eb86",
+      "command": "web-knowledge-modeling.publish-approved-release-gb-simulation-project-989ec24c-97d7-4751-a6ea-56c0d8085280",
+      "action": "knowledge.publish-approved-release",
+      "target": {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-84e09031-cdc4-4126-b27f-778dca3135c6",
+          "versionId": "1"
+        }
+      },
+      "actorMatches": true
+    }
+  ]
+}

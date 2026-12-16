@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "releaseId": "guangbai-release-b3c9ce162c0069c8",
+  "codeCommit": "26d39f2481e23fb62353f7eed8a15882d5952ea0",
+  "createdAt": "2026-12-14T06:05:21.317Z",
+  "serverCompatibility": {
+    "releaseId": "guangbai-release-b3c9ce162c0069c8",
+    "minDesktopReleaseId": "guangbai-release-b3c9ce162c0069c8"
+  },
+  "desktopCompatibility": {
+    "desktopReleaseId": "guangbai-release-b3c9ce162c0069c8",
+    "supportedServerReleaseIds": [
+      "guangbai-release-b3c9ce162c0069c8"
+    ],
+    "supportedElectronVersions": [
+      "acceptance"
+    ],
+    "supportedChromiumVersions": [
+      "acceptance"
+    ],
+    "supportedBundledNodeVersions": [
+      "24.12.0"
+    ]
+  },
+  "artifacts": [
+    {
+      "artifactId": "guangbai-web-entry",
+      "kind": "web-bundle",
+      "version": "26d39f2481e2",
+      "os": "linux-x64",
+      "arch": "x64",
+      "sha256": "c53ba67868b4cb4e7d13641b127489fd48f492678b5a951537d6ad51070c55eb",
+      "byteLength": 2434,
+      "relativePath": "apps/web/dist/index.html",
+      "officialSource": "local production build",
+      "licenseRef": "riskflow-project-license",
+      "sbomRef": "riskflow-local-sbom"
+    }
+  ],
+  "configTemplateRefs": [
+    "guangbai-empty-environment"
+  ],
+  "finalMigrationVersion": "000079",
+  "operationsManualRef": "guangbai-acceptance-environment"
+}

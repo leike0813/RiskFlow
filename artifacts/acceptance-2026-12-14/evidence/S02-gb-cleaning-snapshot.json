@@ -1,0 +1,64 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "task": "agent-task:gb-simulation-project:data-cleaning-task-a41855f53a755626c543a9f6fb286480fe98624f",
+  "ref": {
+    "kind": "identification-preparation-snapshot",
+    "reference": {
+      "entityId": "identification-preparation-a41855f53a755626c543a9f6fb286480fe98624f",
+      "versionId": "1"
+    }
+  },
+  "sets": [
+    {
+      "kind": "source-segment-set",
+      "reference": {
+        "entityId": "segment-set-source-parse-d0825891fac0d3f3923a857336d81bac3d146ec82c78d513d4dc7875949ff283",
+        "versionId": "1"
+      }
+    }
+  ],
+  "audit": "audit-web-engineering-data.source-processing-complete-cleaning-gb-simulation-project-813d2c17-da3a-44a4-a594-03b21b1c9485",
+  "scope": [
+    {
+      "kind": "spatial-scope",
+      "reference": {
+        "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+        "versionId": "3"
+      }
+    }
+  ],
+  "result": {
+    "kind": "content-artifact",
+    "reference": {
+      "entityId": "data-cleaning-result-a41855f53a755626c543a9f6fb286480fe98624f",
+      "versionId": "sha256:1cdde5b2b44d599b4eddc96a747435c08ec2bfbaf3be535c7cb87a34025846e7"
+    }
+  },
+  "command": "web-engineering-data.source-processing-complete-cleaning-gb-simulation-project-813d2c17-da3a-44a4-a594-03b21b1c9485",
+  "created": "2026-12-15T07:31:50.074903+00:00",
+  "sources": [
+    {
+      "kind": "source-version",
+      "reference": {
+        "entityId": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+        "versionId": "1"
+      }
+    }
+  ],
+  "auditAction": "engineering-data.complete-identification-preparation",
+  "inputsReadyEvents": 1,
+  "usage": {
+    "objects": 58,
+    "candidates": 1,
+    "inputBytes": 26303,
+    "corrections": 0,
+    "inputTokens": 12892,
+    "outputBytes": 10670,
+    "outputTokens": 1113,
+    "contextTokens": 14005,
+    "toolInvocations": 2,
+    "modelInvocations": 3,
+    "transientRetries": 0,
+    "supplementarySearches": 0
+  }
+}

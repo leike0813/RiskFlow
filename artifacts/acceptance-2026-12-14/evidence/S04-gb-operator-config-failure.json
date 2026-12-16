@@ -1,0 +1,48 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "operator": "助手代办 gb-operator",
+  "records": [
+    {
+      "run": "risk-flow-run:gb-simulation-project:identify-and-assess:b39a99290f5e5e5e33e18628af986fc4",
+      "time": "2026-12-15T16:02:26.728+00:00",
+      "audit": "af9819ec01b5232603335271435cd88b0402304f34b078aa75b56f9dc7e58c21",
+      "action": "workflow.start-run-bound",
+      "command": "web-risk-identification.start-unit-gb-simulation-project-9676e405-18e8-4323-869d-961c3fd09625:start-run"
+    },
+    {
+      "run": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:b39a99290f5e5e5e33e18628af986fc4",
+      "time": "2026-12-15T16:02:27.555+00:00",
+      "audit": "1b441575d73242279aa394997533781545c6c08b498470176ea6140cc4f9c574:I0:audit",
+      "action": "identification-graph.i0",
+      "command": "1b441575d73242279aa394997533781545c6c08b498470176ea6140cc4f9c574:I0"
+    },
+    {
+      "run": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:b39a99290f5e5e5e33e18628af986fc4",
+      "time": "2026-12-15T16:02:29.63+00:00",
+      "audit": "1b441575d73242279aa394997533781545c6c08b498470176ea6140cc4f9c574:I1:failure:unrecognized-port-failure:attempt-1:audit",
+      "action": "identification-graph.failure",
+      "command": "1b441575d73242279aa394997533781545c6c08b498470176ea6140cc4f9c574:I1:failure:unrecognized-port-failure:attempt-1"
+    },
+    {
+      "run": "risk-flow-run:gb-simulation-project:identify-and-assess:b39a99290f5e5e5e33e18628af986fc4",
+      "time": "2026-12-15T16:02:29.731+00:00",
+      "audit": "risk-flow-run:gb-simulation-project:identify-and-assess:b39a99290f5e5e5e33e18628af986fc4:identification:6f569af4747904c15e8b512865b9e377:audit",
+      "action": "risk-flow-graph.identification",
+      "command": "risk-flow-run:gb-simulation-project:identify-and-assess:b39a99290f5e5e5e33e18628af986fc4:identification:6f569af4747904c15e8b512865b9e377"
+    },
+    {
+      "count": 1,
+      "reason": "AUTHORIZATION_DENIED",
+      "outcome": "rejected",
+      "rejected": [
+        "1b441575d73242279aa394997533781545c6c08b498470176ea6140cc4f9c574:I1:governed-input:runtime-source:material:import-item-bad993c00a206f47a2f92109569113bbbe77e9ae538957be39ccbc460f8efe63"
+      ]
+    },
+    {
+      "count": 10,
+      "reason": "AUTHORIZED",
+      "outcome": "success",
+      "rejected": null
+    }
+  ]
+}

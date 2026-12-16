@@ -1,0 +1,489 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "checkedAt": "2026-12-16T01:00:42.301Z",
+  "method": "原库与同机恢复库只读对照工件标识、版本、摘要和长度。逐一校验副本内容，核对案例包原件字节、段集计数和定位字段、登记回执、序列来源行列、测点台账行、时区、原值及标准值、单位、空间、批次和审计引用。未逐段审核解析语义。未停写，未恢复索引，非正式恢复演练。",
+  "summary": {
+    "manifests": 1169,
+    "distinctObjects": 1069,
+    "manifestBytes": 11850750,
+    "sources": 12,
+    "measurements": 32,
+    "manualChecks": 0
+  },
+  "items": [
+    {
+      "file": "01-GB-DEV-专项施工方案.pdf",
+      "version": {
+        "entityId": "s_bb867a0573a1fcacc7dc2576fdedfc24",
+        "versionId": "1"
+      },
+      "segments": 20,
+      "sha256": "1fdabd2b434b2f998fc8f66d1c8db97c4be52934d840971b5684c16d1661b09c",
+      "audit": "audit-source-import-register-bda0c338d0c3e91f8d66e31e249d6eaa3148f945"
+    },
+    {
+      "file": "02-GB-DEV-地质说明.pdf",
+      "version": {
+        "entityId": "s_815b27bb0f26b36670c5499fb51cbce8",
+        "versionId": "1"
+      },
+      "segments": 33,
+      "sha256": "f6c98936b3ae9083dcdeba27fb495c7af3e8ba95482420cd9ee5aa3d59fb6a11",
+      "audit": "audit-source-import-register-a9370ec1d167d8922742862df70881888b157a18"
+    },
+    {
+      "file": "03-02-GB-DEV-工序日志-变径空间扩挖.pdf",
+      "version": {
+        "entityId": "s_5be53fad9a263e402d034b666984f4f6",
+        "versionId": "1"
+      },
+      "segments": 9,
+      "sha256": "e3666be55b7ff5ae5c511e0a9f90f500a04766f71244e3ddb133ef34cac06055",
+      "audit": "audit-source-import-register-64a5149e5f5bd3134859b2ebf398543f0278b381"
+    },
+    {
+      "file": "03-04-GB-DEV-工序日志-盾体扩径.pdf",
+      "version": {
+        "entityId": "s_250996cc639475f579318c8f5b10b97b",
+        "versionId": "1"
+      },
+      "segments": 13,
+      "sha256": "8f754b9d197e5fc7c2409c0757ab12a51adb3e2a96866757975d813f44d354bc",
+      "audit": "audit-source-import-register-a9df0793ac43936837de2dea85d82a35d0dde7e6"
+    },
+    {
+      "file": "03-05-GB-DEV-工序日志-缩径转换.pdf",
+      "version": {
+        "entityId": "s_86e6a47fa2ea02a8e19e0f121cc531a7",
+        "versionId": "1"
+      },
+      "segments": 13,
+      "sha256": "23bbda26169da6fee290567d6bebdd926b12a597900d11342b169eb3c5afab62",
+      "audit": "audit-source-import-register-8a5188163de06d37ba3e81b1c2ff693a1431f092"
+    },
+    {
+      "file": "09-GB-DEV-测点监测表.csv",
+      "version": {
+        "entityId": "s_232a11fb79af337df219161a2be69291",
+        "versionId": "1"
+      },
+      "segments": 1,
+      "sha256": "95fcdadb995c3c03d031df2c911cf830d8ea9dd1e4b255fa9ea30d250f10eb46",
+      "audit": "audit-source-import-register-a09cb758a142611cfa4e16f40bd9e84b19e72897"
+    },
+    {
+      "file": "地下水位-01.csv",
+      "version": {
+        "entityId": "s_d8fe50eccb507188a46bd4865b171969",
+        "versionId": "1"
+      },
+      "segments": 1,
+      "sha256": "224e034a72145d7f1e05c5a4097198c11b6832d4b7be2eed3168e24b0d1ba851",
+      "audit": "audit-source-import-register-0aa8586cccaadbdb3146d1df069f9317b840a938"
+    },
+    {
+      "file": "地表沉降-01.csv",
+      "version": {
+        "entityId": "s_317b6cbbdac9e71d1efab43177f767d0",
+        "versionId": "1"
+      },
+      "segments": 1,
+      "sha256": "954d04c0692a3c9d4d8a3cf135f34ce638a435849f3b97c9a4757fdb9ebfa6e7",
+      "audit": "audit-source-import-register-f931fc763fe7a5f312106beb62cd94917935b628"
+    },
+    {
+      "file": "支护结构变形-01.csv",
+      "version": {
+        "entityId": "s_da3adb0dd4baf820d2564bacf291989a",
+        "versionId": "1"
+      },
+      "segments": 1,
+      "sha256": "d24ecf33357668c1a0cc59083989f01b910fc696a3f35dac049b2697dd1b484f",
+      "audit": "audit-source-import-register-a3a571a8a142b511b4dca7e65ffe69792bf86af9"
+    },
+    {
+      "file": "泥水压力-01.csv",
+      "version": {
+        "entityId": "s_62c77328f90ce3939cc465d55373b776",
+        "versionId": "1"
+      },
+      "segments": 1,
+      "sha256": "750c1f824953c93fdfc3b348327b4d6a600efad6790d5585a658ed35de6375e4",
+      "audit": "audit-source-import-register-79363d8cf246f86bb7c6068c012559c0c3d240ad"
+    },
+    {
+      "file": "注浆压力-01.csv",
+      "version": {
+        "entityId": "s_12e672ff3a008dd3c492f7f23c4562fc",
+        "versionId": "1"
+      },
+      "segments": 1,
+      "sha256": "dbf05496c38457d8e7619ae689ba26865dfb6e6da479c63155819e941323ba40",
+      "audit": "audit-source-import-register-ab3fab00ee7df65bd6a43914412d6afa1baf6a81"
+    },
+    {
+      "file": "盾构姿态参数-01.csv",
+      "version": {
+        "entityId": "s_9ecd311340ebb4161c531c6076684d14",
+        "versionId": "1"
+      },
+      "segments": 1,
+      "sha256": "19ec4fa039b8551b85794ba25ff953e0fa02ad92509b84eb4b8a82ed9586c26e",
+      "audit": "audit-source-import-register-223a20e30321a10d783921c26243cb5baca5a86c"
+    }
+  ],
+  "checks": [
+    {
+      "key": "GB-DEV-001-groundwater-level-01",
+      "file": "地下水位-01.csv",
+      "row": 2,
+      "ledgerRow": 4,
+      "note": "GB-DEV-SEG-001-LEDGER",
+      "at": "2026-11-09T08:00:00+08:00",
+      "value": -0.56,
+      "unit": "m",
+      "audit": "audit:monitoring-delivery-sequence:3dc19c6a8804e6909a40e87f5d0fa1a9a843171e"
+    },
+    {
+      "key": "GB-DEV-012-groundwater-level-01",
+      "file": "地下水位-01.csv",
+      "row": 3,
+      "ledgerRow": 33,
+      "note": "GB-DEV-SEG-012-LEDGER",
+      "at": "2026-11-09T15:20:00+08:00",
+      "value": 0.03,
+      "unit": "m",
+      "audit": "audit:monitoring-delivery-sequence:1c36882e37813f685f3d4132abaf2e0ca1e61312"
+    },
+    {
+      "key": "GB-DEV-001-ground-settlement-01",
+      "file": "地表沉降-01.csv",
+      "row": 2,
+      "ledgerRow": 3,
+      "note": "GB-DEV-SEG-001-LEDGER",
+      "at": "2026-11-09T08:00:00+08:00",
+      "value": 2.4,
+      "unit": "mm",
+      "audit": "audit:monitoring-delivery-sequence:2054dc8e05dc3eb4e970a5c22ba95ef1823e26f9"
+    },
+    {
+      "key": "GB-DEV-002-ground-settlement-01",
+      "file": "地表沉降-01.csv",
+      "row": 3,
+      "ledgerRow": 6,
+      "note": "GB-DEV-SEG-002-LEDGER",
+      "at": "2026-11-09T08:40:00+08:00",
+      "value": 10.1,
+      "unit": "mm",
+      "audit": "audit:monitoring-delivery-sequence:7feebe3c403cbd8b337f9d41e63ad3d1bf28aaea"
+    },
+    {
+      "key": "GB-DEV-003-ground-settlement-01",
+      "file": "地表沉降-01.csv",
+      "row": 4,
+      "ledgerRow": 8,
+      "note": "GB-DEV-SEG-003-LEDGER",
+      "at": "2026-11-09T09:20:00+08:00",
+      "value": 3.3,
+      "unit": "mm",
+      "audit": "audit:monitoring-delivery-sequence:e24689575730fac99118e9e4668714fc6755a1d0"
+    },
+    {
+      "key": "GB-DEV-004-ground-settlement-01",
+      "file": "地表沉降-01.csv",
+      "row": 5,
+      "ledgerRow": 11,
+      "note": "GB-DEV-SEG-004-LEDGER",
+      "at": "2026-11-09T10:00:00+08:00",
+      "value": 10.8,
+      "unit": "mm",
+      "audit": "audit:monitoring-delivery-sequence:54b400b73c43f27fa59713f697f6a93ecb735c2f"
+    },
+    {
+      "key": "GB-DEV-005-ground-settlement-01",
+      "file": "地表沉降-01.csv",
+      "row": 6,
+      "ledgerRow": 13,
+      "note": "GB-DEV-SEG-005-LEDGER",
+      "at": "2026-11-09T10:40:00+08:00",
+      "value": 1.2,
+      "unit": "mm",
+      "audit": "audit:monitoring-delivery-sequence:a2e72766f9d35b0515998973d5d05a6f699f97c2"
+    },
+    {
+      "key": "GB-DEV-006-ground-settlement-01",
+      "file": "地表沉降-01.csv",
+      "row": 7,
+      "ledgerRow": 16,
+      "note": "GB-DEV-SEG-006-LEDGER",
+      "at": "2026-11-09T11:20:00+08:00",
+      "value": 9,
+      "unit": "mm",
+      "audit": "audit:monitoring-delivery-sequence:c02f048a56a3580d5c474e5d2ac7d8ef6af91fc8"
+    },
+    {
+      "key": "GB-DEV-007-ground-settlement-01",
+      "file": "地表沉降-01.csv",
+      "row": 8,
+      "ledgerRow": 19,
+      "note": "GB-DEV-SEG-007-LEDGER",
+      "at": "2026-11-09T12:00:00+08:00",
+      "value": 1.6,
+      "unit": "mm",
+      "audit": "audit:monitoring-delivery-sequence:01da9a5129fec55b8c33b5dbd3ef2824448cacc2"
+    },
+    {
+      "key": "GB-DEV-008-ground-settlement-01",
+      "file": "地表沉降-01.csv",
+      "row": 9,
+      "ledgerRow": 21,
+      "note": "GB-DEV-SEG-008-LEDGER",
+      "at": "2026-11-09T12:40:00+08:00",
+      "value": 5.7,
+      "unit": "mm",
+      "audit": "audit:monitoring-delivery-sequence:839cfb3a0d4a5be00f172b236a5559c3a7341297"
+    },
+    {
+      "key": "GB-DEV-009-ground-settlement-01",
+      "file": "地表沉降-01.csv",
+      "row": 10,
+      "ledgerRow": 24,
+      "note": "GB-DEV-SEG-009-LEDGER",
+      "at": "2026-11-09T13:20:00+08:00",
+      "value": 5.3,
+      "unit": "mm",
+      "audit": "audit:monitoring-delivery-sequence:549dd5776bb478505b833fd3434ca528faddae70"
+    },
+    {
+      "key": "GB-DEV-010-ground-settlement-01",
+      "file": "地表沉降-01.csv",
+      "row": 11,
+      "ledgerRow": 26,
+      "note": "GB-DEV-SEG-010-LEDGER",
+      "at": "2026-11-09T14:00:00+08:00",
+      "value": 3.3,
+      "unit": "mm",
+      "audit": "audit:monitoring-delivery-sequence:da42026fa784caaaa44e6e6b969130414515059b"
+    },
+    {
+      "key": "GB-DEV-011-ground-settlement-01",
+      "file": "地表沉降-01.csv",
+      "row": 12,
+      "ledgerRow": 29,
+      "note": "GB-DEV-SEG-011-LEDGER",
+      "at": "2026-11-09T14:40:00+08:00",
+      "value": 9.7,
+      "unit": "mm",
+      "audit": "audit:monitoring-delivery-sequence:8ac94cba68513f10c97dfa37ac3db1e8e0fb9e02"
+    },
+    {
+      "key": "GB-DEV-012-ground-settlement-01",
+      "file": "地表沉降-01.csv",
+      "row": 13,
+      "ledgerRow": 32,
+      "note": "GB-DEV-SEG-012-LEDGER",
+      "at": "2026-11-09T15:20:00+08:00",
+      "value": 6.1,
+      "unit": "mm",
+      "audit": "audit:monitoring-delivery-sequence:ee0a4dd7cde30abe68416bc8051bb27cfa2b4e45"
+    },
+    {
+      "key": "GB-DEV-008-lining-deformation-01",
+      "file": "支护结构变形-01.csv",
+      "row": 2,
+      "ledgerRow": 22,
+      "note": "GB-DEV-SEG-008-LEDGER",
+      "at": "2026-11-09T12:40:00+08:00",
+      "value": 3.2,
+      "unit": "mm",
+      "audit": "audit:monitoring-delivery-sequence:ca034fa812cbc4df7b2532935e4dde2002e2aa1e"
+    },
+    {
+      "key": "GB-DEV-011-lining-deformation-01",
+      "file": "支护结构变形-01.csv",
+      "row": 3,
+      "ledgerRow": 30,
+      "note": "GB-DEV-SEG-011-LEDGER",
+      "at": "2026-11-09T14:40:00+08:00",
+      "value": 7.6,
+      "unit": "mm",
+      "audit": "audit:monitoring-delivery-sequence:66b24e92352bca61a5a302d222130b777d0c1d1c"
+    },
+    {
+      "key": "GB-DEV-001-slurry-chamber-pressure-01",
+      "file": "泥水压力-01.csv",
+      "row": 2,
+      "ledgerRow": 2,
+      "note": "GB-DEV-SEG-001-LEDGER",
+      "at": "2026-11-09T08:00:00+08:00",
+      "value": 117.2,
+      "unit": "kPa",
+      "audit": "audit:monitoring-delivery-sequence:038e07dadcc16a14bf2bfd0f10010141d828331d"
+    },
+    {
+      "key": "GB-DEV-002-slurry-chamber-pressure-01",
+      "file": "泥水压力-01.csv",
+      "row": 3,
+      "ledgerRow": 5,
+      "note": "GB-DEV-SEG-002-LEDGER",
+      "at": "2026-11-09T08:40:00+08:00",
+      "value": 126.8,
+      "unit": "kPa",
+      "audit": "audit:monitoring-delivery-sequence:7cba51ed417bd5d5beddea278e9d9d712739b4d8"
+    },
+    {
+      "key": "GB-DEV-003-slurry-chamber-pressure-01",
+      "file": "泥水压力-01.csv",
+      "row": 4,
+      "ledgerRow": 7,
+      "note": "GB-DEV-SEG-003-LEDGER",
+      "at": "2026-11-09T09:20:00+08:00",
+      "value": 184.1,
+      "unit": "kPa",
+      "audit": "audit:monitoring-delivery-sequence:2fde49be20726ea1f271e80102a1af4ef4a97df3"
+    },
+    {
+      "key": "GB-DEV-004-slurry-chamber-pressure-01",
+      "file": "泥水压力-01.csv",
+      "row": 5,
+      "ledgerRow": 10,
+      "note": "GB-DEV-SEG-004-LEDGER",
+      "at": "2026-11-09T10:00:00+08:00",
+      "value": 167.4,
+      "unit": "kPa",
+      "audit": "audit:monitoring-delivery-sequence:e5c145c2126ef99313997275c5f97d6c9bf1a860"
+    },
+    {
+      "key": "GB-DEV-005-slurry-chamber-pressure-01",
+      "file": "泥水压力-01.csv",
+      "row": 6,
+      "ledgerRow": 12,
+      "note": "GB-DEV-SEG-005-LEDGER",
+      "at": "2026-11-09T10:40:00+08:00",
+      "value": 126.9,
+      "unit": "kPa",
+      "audit": "audit:monitoring-delivery-sequence:c2470345496793f53bb12207064e66f5ef429415"
+    },
+    {
+      "key": "GB-DEV-006-slurry-chamber-pressure-01",
+      "file": "泥水压力-01.csv",
+      "row": 7,
+      "ledgerRow": 15,
+      "note": "GB-DEV-SEG-006-LEDGER",
+      "at": "2026-11-09T11:20:00+08:00",
+      "value": 176,
+      "unit": "kPa",
+      "audit": "audit:monitoring-delivery-sequence:5c5e8473e035251a38650da30465f6946b38c754"
+    },
+    {
+      "key": "GB-DEV-007-slurry-chamber-pressure-01",
+      "file": "泥水压力-01.csv",
+      "row": 8,
+      "ledgerRow": 18,
+      "note": "GB-DEV-SEG-007-LEDGER",
+      "at": "2026-11-09T12:00:00+08:00",
+      "value": 193.1,
+      "unit": "kPa",
+      "audit": "audit:monitoring-delivery-sequence:d088687f407f8571b3dba525eefda3df6612bab6"
+    },
+    {
+      "key": "GB-DEV-008-slurry-chamber-pressure-01",
+      "file": "泥水压力-01.csv",
+      "row": 9,
+      "ledgerRow": 20,
+      "note": "GB-DEV-SEG-008-LEDGER",
+      "at": "2026-11-09T12:40:00+08:00",
+      "value": 181.7,
+      "unit": "kPa",
+      "audit": "audit:monitoring-delivery-sequence:db817a02751b494ff314bb0d2ede6994308652b1"
+    },
+    {
+      "key": "GB-DEV-009-slurry-chamber-pressure-01",
+      "file": "泥水压力-01.csv",
+      "row": 10,
+      "ledgerRow": 23,
+      "note": "GB-DEV-SEG-009-LEDGER",
+      "at": "2026-11-09T13:20:00+08:00",
+      "value": 180.2,
+      "unit": "kPa",
+      "audit": "audit:monitoring-delivery-sequence:7ed96ac007b578d464137aaf1597005e1ef02829"
+    },
+    {
+      "key": "GB-DEV-010-slurry-chamber-pressure-01",
+      "file": "泥水压力-01.csv",
+      "row": 11,
+      "ledgerRow": 25,
+      "note": "GB-DEV-SEG-010-LEDGER",
+      "at": "2026-11-09T14:00:00+08:00",
+      "value": 170.8,
+      "unit": "kPa",
+      "audit": "audit:monitoring-delivery-sequence:d91418374ed5de76d626ca73d5116f35356bc4a1"
+    },
+    {
+      "key": "GB-DEV-011-slurry-chamber-pressure-01",
+      "file": "泥水压力-01.csv",
+      "row": 12,
+      "ledgerRow": 28,
+      "note": "GB-DEV-SEG-011-LEDGER",
+      "at": "2026-11-09T14:40:00+08:00",
+      "value": 156.5,
+      "unit": "kPa",
+      "audit": "audit:monitoring-delivery-sequence:7eaf517b13f995c737dc58f4eaad98f54ba5cde2"
+    },
+    {
+      "key": "GB-DEV-012-slurry-chamber-pressure-01",
+      "file": "泥水压力-01.csv",
+      "row": 13,
+      "ledgerRow": 31,
+      "note": "GB-DEV-SEG-012-LEDGER",
+      "at": "2026-11-09T15:20:00+08:00",
+      "value": 127.6,
+      "unit": "kPa",
+      "audit": "audit:monitoring-delivery-sequence:fda0208cdd6460419fb9601c5f28b744108b91df"
+    },
+    {
+      "key": "GB-DEV-006-grouting-pressure-01",
+      "file": "注浆压力-01.csv",
+      "row": 2,
+      "ledgerRow": 17,
+      "note": "GB-DEV-SEG-006-LEDGER",
+      "at": "2026-11-09T11:20:00+08:00",
+      "value": 325.2,
+      "unit": "kPa",
+      "audit": "audit:monitoring-delivery-sequence:75e3e41b680de2f0e91e97690436f4cd7ce091d3"
+    },
+    {
+      "key": "GB-DEV-010-grouting-pressure-01",
+      "file": "注浆压力-01.csv",
+      "row": 3,
+      "ledgerRow": 27,
+      "note": "GB-DEV-SEG-010-LEDGER",
+      "at": "2026-11-09T14:00:00+08:00",
+      "value": 326.1,
+      "unit": "kPa",
+      "audit": "audit:monitoring-delivery-sequence:3e76ed6d5b002be64f0f08c97b491752028c1449"
+    },
+    {
+      "key": "GB-DEV-003-shield-attitude-frequency-01",
+      "file": "盾构姿态参数-01.csv",
+      "row": 2,
+      "ledgerRow": 9,
+      "note": "GB-DEV-SEG-003-LEDGER",
+      "at": "2026-11-09T09:20:00+08:00",
+      "value": 0.023,
+      "unit": "deg",
+      "audit": "audit:monitoring-delivery-sequence:d0e36c83e2e636cc9309d8d074196c488a32d56a"
+    },
+    {
+      "key": "GB-DEV-005-shield-attitude-frequency-01",
+      "file": "盾构姿态参数-01.csv",
+      "row": 3,
+      "ledgerRow": 14,
+      "note": "GB-DEV-SEG-005-LEDGER",
+      "at": "2026-11-09T10:40:00+08:00",
+      "value": 0.089,
+      "unit": "deg",
+      "audit": "audit:monitoring-delivery-sequence:d6590fe053843930fbe6dff00e496497a61e5611"
+    }
+  ]
+}

@@ -1,0 +1,1160 @@
+{
+  "sample": "合成样本，待甲方复核",
+  "files": [
+    "地表沉降"
+  ],
+  "rows": [
+    {
+      "series_id": "series-GB-DEV-001-ground-settlement",
+      "monitoring_object": "GB-DEV-001 地表沉降测点",
+      "parameter_code": "ground-settlement",
+      "source_sample_key": "GB-DEV-001-ground-settlement-01",
+      "sampled_at": "2026-11-09T00:00:00+00:00",
+      "value": 2.4,
+      "unit": "mm",
+      "canonical_value": 2.4,
+      "canonical_unit": "mm",
+      "source_metadata": {
+        "note": "GB-DEV-SEG-001-LEDGER",
+        "availableAt": "2026-11-09T07:20:00.000Z",
+        "sourceProvenance": {
+          "origins": [
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 2,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 4,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 5,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 1,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 3,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 6,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            }
+          ],
+          "original": {
+            "unit": "mm",
+            "value": "2.4",
+            "observedAt": "2026-11-09T08:00:00+08:00"
+          },
+          "reviewRef": {
+            "entityId": "ingestion-962291b5b23ac6256df96832365b6b3d6513d691",
+            "versionId": "sha256:1344881d23653aab69d2f951f0a7284184eadd634121c96bb54bf1c1cca156c2"
+          },
+          "correctionIds": [],
+          "preparedWorkspaceRef": {
+            "kind": "source-ingestion-workspace",
+            "reference": {
+              "entityId": "source-ingestion-56eaa451-0497-485c-b628-d2c82ef0dfd7",
+              "versionId": "3"
+            }
+          }
+        }
+      },
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_317b6cbbdac9e71d1efab43177f767d0",
+          "versionId": "1"
+        }
+      },
+      "spatial_scope_ref": {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+          "versionId": "3"
+        }
+      },
+      "batch_id": "monitoring-batch:series-GB-DEV-001-ground-settlement:9bf6f961b0a733645b08acf6839bd575",
+      "sample_count": 1,
+      "audit_entry_id": "audit:monitoring-delivery-sequence:2054dc8e05dc3eb4e970a5c22ba95ef1823e26f9",
+      "command_kind": "monitoring.delivery.sequence"
+    },
+    {
+      "series_id": "series-GB-DEV-002-ground-settlement",
+      "monitoring_object": "GB-DEV-002 地表沉降测点",
+      "parameter_code": "ground-settlement",
+      "source_sample_key": "GB-DEV-002-ground-settlement-01",
+      "sampled_at": "2026-11-09T00:40:00+00:00",
+      "value": 10.1,
+      "unit": "mm",
+      "canonical_value": 10.1,
+      "canonical_unit": "mm",
+      "source_metadata": {
+        "note": "GB-DEV-SEG-002-LEDGER",
+        "availableAt": "2026-11-09T07:20:00.000Z",
+        "sourceProvenance": {
+          "origins": [
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 2,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 4,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 5,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 1,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 3,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 6,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            }
+          ],
+          "original": {
+            "unit": "mm",
+            "value": "10.1",
+            "observedAt": "2026-11-09T08:40:00+08:00"
+          },
+          "reviewRef": {
+            "entityId": "ingestion-962291b5b23ac6256df96832365b6b3d6513d691",
+            "versionId": "sha256:1344881d23653aab69d2f951f0a7284184eadd634121c96bb54bf1c1cca156c2"
+          },
+          "correctionIds": [],
+          "preparedWorkspaceRef": {
+            "kind": "source-ingestion-workspace",
+            "reference": {
+              "entityId": "source-ingestion-56eaa451-0497-485c-b628-d2c82ef0dfd7",
+              "versionId": "3"
+            }
+          }
+        }
+      },
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_317b6cbbdac9e71d1efab43177f767d0",
+          "versionId": "1"
+        }
+      },
+      "spatial_scope_ref": {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+          "versionId": "3"
+        }
+      },
+      "batch_id": "monitoring-batch:series-GB-DEV-002-ground-settlement:70d66eae1b19482abad05d4eeb5b1961",
+      "sample_count": 1,
+      "audit_entry_id": "audit:monitoring-delivery-sequence:7feebe3c403cbd8b337f9d41e63ad3d1bf28aaea",
+      "command_kind": "monitoring.delivery.sequence"
+    },
+    {
+      "series_id": "series-GB-DEV-003-ground-settlement",
+      "monitoring_object": "GB-DEV-003 地表沉降测点",
+      "parameter_code": "ground-settlement",
+      "source_sample_key": "GB-DEV-003-ground-settlement-01",
+      "sampled_at": "2026-11-09T01:20:00+00:00",
+      "value": 3.3,
+      "unit": "mm",
+      "canonical_value": 3.3,
+      "canonical_unit": "mm",
+      "source_metadata": {
+        "note": "GB-DEV-SEG-003-LEDGER",
+        "availableAt": "2026-11-09T07:20:00.000Z",
+        "sourceProvenance": {
+          "origins": [
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 2,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 4,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 5,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 1,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 3,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 6,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            }
+          ],
+          "original": {
+            "unit": "mm",
+            "value": "3.3",
+            "observedAt": "2026-11-09T09:20:00+08:00"
+          },
+          "reviewRef": {
+            "entityId": "ingestion-962291b5b23ac6256df96832365b6b3d6513d691",
+            "versionId": "sha256:1344881d23653aab69d2f951f0a7284184eadd634121c96bb54bf1c1cca156c2"
+          },
+          "correctionIds": [],
+          "preparedWorkspaceRef": {
+            "kind": "source-ingestion-workspace",
+            "reference": {
+              "entityId": "source-ingestion-56eaa451-0497-485c-b628-d2c82ef0dfd7",
+              "versionId": "3"
+            }
+          }
+        }
+      },
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_317b6cbbdac9e71d1efab43177f767d0",
+          "versionId": "1"
+        }
+      },
+      "spatial_scope_ref": {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+          "versionId": "3"
+        }
+      },
+      "batch_id": "monitoring-batch:series-GB-DEV-003-ground-settlement:ae71c8f7a6df84c5741096c4a68b2ed0",
+      "sample_count": 1,
+      "audit_entry_id": "audit:monitoring-delivery-sequence:e24689575730fac99118e9e4668714fc6755a1d0",
+      "command_kind": "monitoring.delivery.sequence"
+    },
+    {
+      "series_id": "series-GB-DEV-004-ground-settlement",
+      "monitoring_object": "GB-DEV-004 地表沉降测点",
+      "parameter_code": "ground-settlement",
+      "source_sample_key": "GB-DEV-004-ground-settlement-01",
+      "sampled_at": "2026-11-09T02:00:00+00:00",
+      "value": 10.8,
+      "unit": "mm",
+      "canonical_value": 10.8,
+      "canonical_unit": "mm",
+      "source_metadata": {
+        "note": "GB-DEV-SEG-004-LEDGER",
+        "availableAt": "2026-11-09T07:20:00.000Z",
+        "sourceProvenance": {
+          "origins": [
+            {
+              "row": 5,
+              "kind": "cell",
+              "column": 2,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 5,
+              "kind": "cell",
+              "column": 4,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 5,
+              "kind": "cell",
+              "column": 5,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 5,
+              "kind": "cell",
+              "column": 1,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 5,
+              "kind": "cell",
+              "column": 3,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 5,
+              "kind": "cell",
+              "column": 6,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            }
+          ],
+          "original": {
+            "unit": "mm",
+            "value": "10.8",
+            "observedAt": "2026-11-09T10:00:00+08:00"
+          },
+          "reviewRef": {
+            "entityId": "ingestion-962291b5b23ac6256df96832365b6b3d6513d691",
+            "versionId": "sha256:1344881d23653aab69d2f951f0a7284184eadd634121c96bb54bf1c1cca156c2"
+          },
+          "correctionIds": [],
+          "preparedWorkspaceRef": {
+            "kind": "source-ingestion-workspace",
+            "reference": {
+              "entityId": "source-ingestion-56eaa451-0497-485c-b628-d2c82ef0dfd7",
+              "versionId": "3"
+            }
+          }
+        }
+      },
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_317b6cbbdac9e71d1efab43177f767d0",
+          "versionId": "1"
+        }
+      },
+      "spatial_scope_ref": {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+          "versionId": "3"
+        }
+      },
+      "batch_id": "monitoring-batch:series-GB-DEV-004-ground-settlement:ace573c29ecfd7c2758e3866d88dc125",
+      "sample_count": 1,
+      "audit_entry_id": "audit:monitoring-delivery-sequence:54b400b73c43f27fa59713f697f6a93ecb735c2f",
+      "command_kind": "monitoring.delivery.sequence"
+    },
+    {
+      "series_id": "series-GB-DEV-005-ground-settlement",
+      "monitoring_object": "GB-DEV-005 地表沉降测点",
+      "parameter_code": "ground-settlement",
+      "source_sample_key": "GB-DEV-005-ground-settlement-01",
+      "sampled_at": "2026-11-09T02:40:00+00:00",
+      "value": 1.2,
+      "unit": "mm",
+      "canonical_value": 1.2,
+      "canonical_unit": "mm",
+      "source_metadata": {
+        "note": "GB-DEV-SEG-005-LEDGER",
+        "availableAt": "2026-11-09T07:20:00.000Z",
+        "sourceProvenance": {
+          "origins": [
+            {
+              "row": 6,
+              "kind": "cell",
+              "column": 2,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 6,
+              "kind": "cell",
+              "column": 4,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 6,
+              "kind": "cell",
+              "column": 5,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 6,
+              "kind": "cell",
+              "column": 1,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 6,
+              "kind": "cell",
+              "column": 3,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 6,
+              "kind": "cell",
+              "column": 6,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            }
+          ],
+          "original": {
+            "unit": "mm",
+            "value": "1.2",
+            "observedAt": "2026-11-09T10:40:00+08:00"
+          },
+          "reviewRef": {
+            "entityId": "ingestion-962291b5b23ac6256df96832365b6b3d6513d691",
+            "versionId": "sha256:1344881d23653aab69d2f951f0a7284184eadd634121c96bb54bf1c1cca156c2"
+          },
+          "correctionIds": [],
+          "preparedWorkspaceRef": {
+            "kind": "source-ingestion-workspace",
+            "reference": {
+              "entityId": "source-ingestion-56eaa451-0497-485c-b628-d2c82ef0dfd7",
+              "versionId": "3"
+            }
+          }
+        }
+      },
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_317b6cbbdac9e71d1efab43177f767d0",
+          "versionId": "1"
+        }
+      },
+      "spatial_scope_ref": {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+          "versionId": "3"
+        }
+      },
+      "batch_id": "monitoring-batch:series-GB-DEV-005-ground-settlement:64033fd3db3627418bc8efe2f9c37e81",
+      "sample_count": 1,
+      "audit_entry_id": "audit:monitoring-delivery-sequence:a2e72766f9d35b0515998973d5d05a6f699f97c2",
+      "command_kind": "monitoring.delivery.sequence"
+    },
+    {
+      "series_id": "series-GB-DEV-006-ground-settlement",
+      "monitoring_object": "GB-DEV-006 地表沉降测点",
+      "parameter_code": "ground-settlement",
+      "source_sample_key": "GB-DEV-006-ground-settlement-01",
+      "sampled_at": "2026-11-09T03:20:00+00:00",
+      "value": 9,
+      "unit": "mm",
+      "canonical_value": 9,
+      "canonical_unit": "mm",
+      "source_metadata": {
+        "note": "GB-DEV-SEG-006-LEDGER",
+        "availableAt": "2026-11-09T07:20:00.000Z",
+        "sourceProvenance": {
+          "origins": [
+            {
+              "row": 7,
+              "kind": "cell",
+              "column": 2,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 7,
+              "kind": "cell",
+              "column": 4,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 7,
+              "kind": "cell",
+              "column": 5,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 7,
+              "kind": "cell",
+              "column": 1,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 7,
+              "kind": "cell",
+              "column": 3,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 7,
+              "kind": "cell",
+              "column": 6,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            }
+          ],
+          "original": {
+            "unit": "mm",
+            "value": "9.0",
+            "observedAt": "2026-11-09T11:20:00+08:00"
+          },
+          "reviewRef": {
+            "entityId": "ingestion-962291b5b23ac6256df96832365b6b3d6513d691",
+            "versionId": "sha256:1344881d23653aab69d2f951f0a7284184eadd634121c96bb54bf1c1cca156c2"
+          },
+          "correctionIds": [],
+          "preparedWorkspaceRef": {
+            "kind": "source-ingestion-workspace",
+            "reference": {
+              "entityId": "source-ingestion-56eaa451-0497-485c-b628-d2c82ef0dfd7",
+              "versionId": "3"
+            }
+          }
+        }
+      },
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_317b6cbbdac9e71d1efab43177f767d0",
+          "versionId": "1"
+        }
+      },
+      "spatial_scope_ref": {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+          "versionId": "3"
+        }
+      },
+      "batch_id": "monitoring-batch:series-GB-DEV-006-ground-settlement:7443a3b157be369d996c1e0a1e0ebbc0",
+      "sample_count": 1,
+      "audit_entry_id": "audit:monitoring-delivery-sequence:c02f048a56a3580d5c474e5d2ac7d8ef6af91fc8",
+      "command_kind": "monitoring.delivery.sequence"
+    },
+    {
+      "series_id": "series-GB-DEV-007-ground-settlement",
+      "monitoring_object": "GB-DEV-007 地表沉降测点",
+      "parameter_code": "ground-settlement",
+      "source_sample_key": "GB-DEV-007-ground-settlement-01",
+      "sampled_at": "2026-11-09T04:00:00+00:00",
+      "value": 1.6,
+      "unit": "mm",
+      "canonical_value": 1.6,
+      "canonical_unit": "mm",
+      "source_metadata": {
+        "note": "GB-DEV-SEG-007-LEDGER",
+        "availableAt": "2026-11-09T07:20:00.000Z",
+        "sourceProvenance": {
+          "origins": [
+            {
+              "row": 8,
+              "kind": "cell",
+              "column": 2,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 8,
+              "kind": "cell",
+              "column": 4,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 8,
+              "kind": "cell",
+              "column": 5,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 8,
+              "kind": "cell",
+              "column": 1,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 8,
+              "kind": "cell",
+              "column": 3,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 8,
+              "kind": "cell",
+              "column": 6,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            }
+          ],
+          "original": {
+            "unit": "mm",
+            "value": "1.6",
+            "observedAt": "2026-11-09T12:00:00+08:00"
+          },
+          "reviewRef": {
+            "entityId": "ingestion-962291b5b23ac6256df96832365b6b3d6513d691",
+            "versionId": "sha256:1344881d23653aab69d2f951f0a7284184eadd634121c96bb54bf1c1cca156c2"
+          },
+          "correctionIds": [],
+          "preparedWorkspaceRef": {
+            "kind": "source-ingestion-workspace",
+            "reference": {
+              "entityId": "source-ingestion-56eaa451-0497-485c-b628-d2c82ef0dfd7",
+              "versionId": "3"
+            }
+          }
+        }
+      },
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_317b6cbbdac9e71d1efab43177f767d0",
+          "versionId": "1"
+        }
+      },
+      "spatial_scope_ref": {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+          "versionId": "3"
+        }
+      },
+      "batch_id": "monitoring-batch:series-GB-DEV-007-ground-settlement:b29114fdb3df25f66c1a26f9c4f0b4f5",
+      "sample_count": 1,
+      "audit_entry_id": "audit:monitoring-delivery-sequence:01da9a5129fec55b8c33b5dbd3ef2824448cacc2",
+      "command_kind": "monitoring.delivery.sequence"
+    },
+    {
+      "series_id": "series-GB-DEV-008-ground-settlement",
+      "monitoring_object": "GB-DEV-008 地表沉降测点",
+      "parameter_code": "ground-settlement",
+      "source_sample_key": "GB-DEV-008-ground-settlement-01",
+      "sampled_at": "2026-11-09T04:40:00+00:00",
+      "value": 5.7,
+      "unit": "mm",
+      "canonical_value": 5.7,
+      "canonical_unit": "mm",
+      "source_metadata": {
+        "note": "GB-DEV-SEG-008-LEDGER",
+        "availableAt": "2026-11-09T07:20:00.000Z",
+        "sourceProvenance": {
+          "origins": [
+            {
+              "row": 9,
+              "kind": "cell",
+              "column": 2,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 9,
+              "kind": "cell",
+              "column": 4,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 9,
+              "kind": "cell",
+              "column": 5,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 9,
+              "kind": "cell",
+              "column": 1,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 9,
+              "kind": "cell",
+              "column": 3,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 9,
+              "kind": "cell",
+              "column": 6,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            }
+          ],
+          "original": {
+            "unit": "mm",
+            "value": "5.7",
+            "observedAt": "2026-11-09T12:40:00+08:00"
+          },
+          "reviewRef": {
+            "entityId": "ingestion-962291b5b23ac6256df96832365b6b3d6513d691",
+            "versionId": "sha256:1344881d23653aab69d2f951f0a7284184eadd634121c96bb54bf1c1cca156c2"
+          },
+          "correctionIds": [],
+          "preparedWorkspaceRef": {
+            "kind": "source-ingestion-workspace",
+            "reference": {
+              "entityId": "source-ingestion-56eaa451-0497-485c-b628-d2c82ef0dfd7",
+              "versionId": "3"
+            }
+          }
+        }
+      },
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_317b6cbbdac9e71d1efab43177f767d0",
+          "versionId": "1"
+        }
+      },
+      "spatial_scope_ref": {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+          "versionId": "3"
+        }
+      },
+      "batch_id": "monitoring-batch:series-GB-DEV-008-ground-settlement:2f2c1aa02efde728d55dd187d9bc2850",
+      "sample_count": 1,
+      "audit_entry_id": "audit:monitoring-delivery-sequence:839cfb3a0d4a5be00f172b236a5559c3a7341297",
+      "command_kind": "monitoring.delivery.sequence"
+    },
+    {
+      "series_id": "series-GB-DEV-009-ground-settlement",
+      "monitoring_object": "GB-DEV-009 地表沉降测点",
+      "parameter_code": "ground-settlement",
+      "source_sample_key": "GB-DEV-009-ground-settlement-01",
+      "sampled_at": "2026-11-09T05:20:00+00:00",
+      "value": 5.3,
+      "unit": "mm",
+      "canonical_value": 5.3,
+      "canonical_unit": "mm",
+      "source_metadata": {
+        "note": "GB-DEV-SEG-009-LEDGER",
+        "availableAt": "2026-11-09T07:20:00.000Z",
+        "sourceProvenance": {
+          "origins": [
+            {
+              "row": 10,
+              "kind": "cell",
+              "column": 2,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 10,
+              "kind": "cell",
+              "column": 4,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 10,
+              "kind": "cell",
+              "column": 5,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 10,
+              "kind": "cell",
+              "column": 1,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 10,
+              "kind": "cell",
+              "column": 3,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 10,
+              "kind": "cell",
+              "column": 6,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            }
+          ],
+          "original": {
+            "unit": "mm",
+            "value": "5.3",
+            "observedAt": "2026-11-09T13:20:00+08:00"
+          },
+          "reviewRef": {
+            "entityId": "ingestion-962291b5b23ac6256df96832365b6b3d6513d691",
+            "versionId": "sha256:1344881d23653aab69d2f951f0a7284184eadd634121c96bb54bf1c1cca156c2"
+          },
+          "correctionIds": [],
+          "preparedWorkspaceRef": {
+            "kind": "source-ingestion-workspace",
+            "reference": {
+              "entityId": "source-ingestion-56eaa451-0497-485c-b628-d2c82ef0dfd7",
+              "versionId": "3"
+            }
+          }
+        }
+      },
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_317b6cbbdac9e71d1efab43177f767d0",
+          "versionId": "1"
+        }
+      },
+      "spatial_scope_ref": {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+          "versionId": "3"
+        }
+      },
+      "batch_id": "monitoring-batch:series-GB-DEV-009-ground-settlement:37531a39747b2a0674175a867d7d0ff9",
+      "sample_count": 1,
+      "audit_entry_id": "audit:monitoring-delivery-sequence:549dd5776bb478505b833fd3434ca528faddae70",
+      "command_kind": "monitoring.delivery.sequence"
+    },
+    {
+      "series_id": "series-GB-DEV-010-ground-settlement",
+      "monitoring_object": "GB-DEV-010 地表沉降测点",
+      "parameter_code": "ground-settlement",
+      "source_sample_key": "GB-DEV-010-ground-settlement-01",
+      "sampled_at": "2026-11-09T06:00:00+00:00",
+      "value": 3.3,
+      "unit": "mm",
+      "canonical_value": 3.3,
+      "canonical_unit": "mm",
+      "source_metadata": {
+        "note": "GB-DEV-SEG-010-LEDGER",
+        "availableAt": "2026-11-09T07:20:00.000Z",
+        "sourceProvenance": {
+          "origins": [
+            {
+              "row": 11,
+              "kind": "cell",
+              "column": 2,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 11,
+              "kind": "cell",
+              "column": 4,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 11,
+              "kind": "cell",
+              "column": 5,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 11,
+              "kind": "cell",
+              "column": 1,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 11,
+              "kind": "cell",
+              "column": 3,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 11,
+              "kind": "cell",
+              "column": 6,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            }
+          ],
+          "original": {
+            "unit": "mm",
+            "value": "3.3",
+            "observedAt": "2026-11-09T14:00:00+08:00"
+          },
+          "reviewRef": {
+            "entityId": "ingestion-962291b5b23ac6256df96832365b6b3d6513d691",
+            "versionId": "sha256:1344881d23653aab69d2f951f0a7284184eadd634121c96bb54bf1c1cca156c2"
+          },
+          "correctionIds": [],
+          "preparedWorkspaceRef": {
+            "kind": "source-ingestion-workspace",
+            "reference": {
+              "entityId": "source-ingestion-56eaa451-0497-485c-b628-d2c82ef0dfd7",
+              "versionId": "3"
+            }
+          }
+        }
+      },
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_317b6cbbdac9e71d1efab43177f767d0",
+          "versionId": "1"
+        }
+      },
+      "spatial_scope_ref": {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+          "versionId": "3"
+        }
+      },
+      "batch_id": "monitoring-batch:series-GB-DEV-010-ground-settlement:90fb45b6c13e94bf5618542997ad4a27",
+      "sample_count": 1,
+      "audit_entry_id": "audit:monitoring-delivery-sequence:da42026fa784caaaa44e6e6b969130414515059b",
+      "command_kind": "monitoring.delivery.sequence"
+    },
+    {
+      "series_id": "series-GB-DEV-011-ground-settlement",
+      "monitoring_object": "GB-DEV-011 地表沉降测点",
+      "parameter_code": "ground-settlement",
+      "source_sample_key": "GB-DEV-011-ground-settlement-01",
+      "sampled_at": "2026-11-09T06:40:00+00:00",
+      "value": 9.7,
+      "unit": "mm",
+      "canonical_value": 9.7,
+      "canonical_unit": "mm",
+      "source_metadata": {
+        "note": "GB-DEV-SEG-011-LEDGER",
+        "availableAt": "2026-11-09T07:20:00.000Z",
+        "sourceProvenance": {
+          "origins": [
+            {
+              "row": 12,
+              "kind": "cell",
+              "column": 2,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 12,
+              "kind": "cell",
+              "column": 4,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 12,
+              "kind": "cell",
+              "column": 5,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 12,
+              "kind": "cell",
+              "column": 1,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 12,
+              "kind": "cell",
+              "column": 3,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 12,
+              "kind": "cell",
+              "column": 6,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            }
+          ],
+          "original": {
+            "unit": "mm",
+            "value": "9.7",
+            "observedAt": "2026-11-09T14:40:00+08:00"
+          },
+          "reviewRef": {
+            "entityId": "ingestion-962291b5b23ac6256df96832365b6b3d6513d691",
+            "versionId": "sha256:1344881d23653aab69d2f951f0a7284184eadd634121c96bb54bf1c1cca156c2"
+          },
+          "correctionIds": [],
+          "preparedWorkspaceRef": {
+            "kind": "source-ingestion-workspace",
+            "reference": {
+              "entityId": "source-ingestion-56eaa451-0497-485c-b628-d2c82ef0dfd7",
+              "versionId": "3"
+            }
+          }
+        }
+      },
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_317b6cbbdac9e71d1efab43177f767d0",
+          "versionId": "1"
+        }
+      },
+      "spatial_scope_ref": {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+          "versionId": "3"
+        }
+      },
+      "batch_id": "monitoring-batch:series-GB-DEV-011-ground-settlement:6d78ddc009a4483845cb99934473f374",
+      "sample_count": 1,
+      "audit_entry_id": "audit:monitoring-delivery-sequence:8ac94cba68513f10c97dfa37ac3db1e8e0fb9e02",
+      "command_kind": "monitoring.delivery.sequence"
+    },
+    {
+      "series_id": "series-GB-DEV-012-ground-settlement",
+      "monitoring_object": "GB-DEV-012 地表沉降测点",
+      "parameter_code": "ground-settlement",
+      "source_sample_key": "GB-DEV-012-ground-settlement-01",
+      "sampled_at": "2026-11-09T07:20:00+00:00",
+      "value": 6.1,
+      "unit": "mm",
+      "canonical_value": 6.1,
+      "canonical_unit": "mm",
+      "source_metadata": {
+        "note": "GB-DEV-SEG-012-LEDGER",
+        "availableAt": "2026-11-09T07:20:00.000Z",
+        "sourceProvenance": {
+          "origins": [
+            {
+              "row": 13,
+              "kind": "cell",
+              "column": 2,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 13,
+              "kind": "cell",
+              "column": 4,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 13,
+              "kind": "cell",
+              "column": 5,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 13,
+              "kind": "cell",
+              "column": 1,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 13,
+              "kind": "cell",
+              "column": 3,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 13,
+              "kind": "cell",
+              "column": 6,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            }
+          ],
+          "original": {
+            "unit": "mm",
+            "value": "6.1",
+            "observedAt": "2026-11-09T15:20:00+08:00"
+          },
+          "reviewRef": {
+            "entityId": "ingestion-962291b5b23ac6256df96832365b6b3d6513d691",
+            "versionId": "sha256:1344881d23653aab69d2f951f0a7284184eadd634121c96bb54bf1c1cca156c2"
+          },
+          "correctionIds": [],
+          "preparedWorkspaceRef": {
+            "kind": "source-ingestion-workspace",
+            "reference": {
+              "entityId": "source-ingestion-56eaa451-0497-485c-b628-d2c82ef0dfd7",
+              "versionId": "3"
+            }
+          }
+        }
+      },
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_317b6cbbdac9e71d1efab43177f767d0",
+          "versionId": "1"
+        }
+      },
+      "spatial_scope_ref": {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+          "versionId": "3"
+        }
+      },
+      "batch_id": "monitoring-batch:series-GB-DEV-012-ground-settlement:98be41eff4f3ad770537309ea00b3110",
+      "sample_count": 1,
+      "audit_entry_id": "audit:monitoring-delivery-sequence:ee0a4dd7cde30abe68416bc8051bb27cfa2b4e45",
+      "command_kind": "monitoring.delivery.sequence"
+    }
+  ]
+}

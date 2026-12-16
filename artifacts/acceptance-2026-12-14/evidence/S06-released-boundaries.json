@@ -1,0 +1,494 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "checkedAt": "2026-12-16T01:02:19.849Z",
+  "scope": "N06、N07、N13。以原库登记的已发布版本从同机恢复副本读取。用当前代码 evaluateScoringRule、按权重算表、mapRiskMatrixCell、evaluateAssessmentTriggers 离线复算。触发函数使用算例构造的实测值输入，未提交评估、预测、重评或实际预警。分数顺序为舱压、地层、沉降。每行对比 05-论文实验与复现 中算表的三项评分、P、C、等级、沉降、舱压、联合及超可接受等级四种触发。留出预标注未经裁决，条件评分不证明识别命中。",
+  "head": "2311586c",
+  "versions": [
+    {
+      "definition_type": "monitoring-warning-threshold",
+      "release_id": "knowledge-release-05cec08e-e4e4-452a-a64b-83ef17f603c4",
+      "content_sha256": "8649092e962137529199f83d94a908278d78bc7f129da5bd6db74c897f067690"
+    },
+    {
+      "definition_type": "joint-trigger-policy",
+      "release_id": "knowledge-release-4e0a4e5c-46d7-4f11-b137-16f1ab652501",
+      "content_sha256": "6f67d252b85fab173680425bba731eb927b9bcc28d40c9e93e5ee076ce768a37"
+    },
+    {
+      "definition_type": "risk-acceptance-threshold",
+      "release_id": "knowledge-release-7bd0e282-88a1-405a-98a4-9dc45a470c8b",
+      "content_sha256": "5bc0d51eb8f759c6de1eabba6b967e85c8c447f713ad32f712992c7de794d48a"
+    },
+    {
+      "definition_type": "structured-scoring-rule",
+      "release_id": "knowledge-release-84e09031-cdc4-4126-b27f-778dca3135c6",
+      "content_sha256": "6b06ad353b5a0ca2a6c8fe10fd86e94dacb963088efbe82a0b581f08e6eba6df"
+    },
+    {
+      "definition_type": "risk-matrix",
+      "release_id": "knowledge-release-b3b68237-b947-4bd0-9ec0-95c661be35f8",
+      "content_sha256": "74778f8ddd0c13f1ed8ec527c7b36bdb3f7edbfb3257abc1cf78fe9ca254e14c"
+    },
+    {
+      "definition_type": "weight-set",
+      "release_id": "knowledge-release-df472412-c44a-4002-8ea8-ff98823efba5",
+      "content_sha256": "db578f25465f94fb03471789c5c302738f36b7776f19410aede77350a3154445"
+    }
+  ],
+  "caseCount": 72,
+  "boundary": [
+    {
+      "stage": "扩径准备",
+      "stratum": "完整岩体",
+      "kPa": 109.9,
+      "mm": 4.9,
+      "scores": [
+        5,
+        1,
+        2
+      ],
+      "P": 3.4,
+      "C": 2,
+      "level": "level-3",
+      "triggers": [
+        "acceptance-default"
+      ]
+    },
+    {
+      "stage": "扩径准备",
+      "stratum": "完整岩体",
+      "kPa": 110,
+      "mm": 5,
+      "scores": [
+        3,
+        1,
+        8
+      ],
+      "P": 2.2,
+      "C": 8,
+      "level": "level-3",
+      "triggers": [
+        "threshold-ground-settlement-value",
+        "acceptance-default"
+      ]
+    },
+    {
+      "stage": "刀盘扩径",
+      "stratum": "中硬岩",
+      "kPa": 125,
+      "mm": 10,
+      "scores": [
+        1,
+        2,
+        15
+      ],
+      "P": 1.4,
+      "C": 15,
+      "level": "level-3",
+      "triggers": [
+        "threshold-ground-settlement-value"
+      ]
+    },
+    {
+      "stage": "盾体扩径",
+      "stratum": "上软下硬复合地层",
+      "kPa": 175,
+      "mm": 20,
+      "scores": [
+        3,
+        3.5,
+        35
+      ],
+      "P": 3.2,
+      "C": 35,
+      "level": "level-4",
+      "triggers": [
+        "threshold-ground-settlement-value",
+        "acceptance-expansion-stage"
+      ]
+    },
+    {
+      "stage": "缩径转换",
+      "stratum": "中硬岩",
+      "kPa": 180,
+      "mm": 5,
+      "scores": [
+        3,
+        2,
+        8
+      ],
+      "P": 2.6,
+      "C": 8,
+      "level": "level-3",
+      "triggers": [
+        "threshold-ground-settlement-value"
+      ]
+    },
+    {
+      "stage": "缩径转换",
+      "stratum": "中硬岩",
+      "kPa": 180.1,
+      "mm": 5,
+      "scores": [
+        3,
+        2,
+        8
+      ],
+      "P": 2.6,
+      "C": 8,
+      "level": "level-3",
+      "triggers": [
+        "joint-settlement-pressure",
+        "threshold-ground-settlement-value",
+        "threshold-slurry-pressure-value"
+      ]
+    },
+    {
+      "stage": "扩径准备",
+      "stratum": "粉质黏土",
+      "kPa": 190,
+      "mm": 30,
+      "scores": [
+        5,
+        3,
+        60
+      ],
+      "P": 4.2,
+      "C": 60,
+      "level": "level-4",
+      "triggers": [
+        "joint-settlement-pressure",
+        "threshold-ground-settlement-value",
+        "threshold-slurry-pressure-value",
+        "acceptance-default"
+      ]
+    }
+  ],
+  "timeline": [
+    {
+      "id": "GB-LINE-S01",
+      "revision": "1",
+      "stage": "扩径准备",
+      "stratum": "粉质黏土",
+      "kPa": 148,
+      "mm": 2.1,
+      "scores": [
+        1,
+        3,
+        2
+      ],
+      "P": 1.8,
+      "C": 2,
+      "level": "level-2",
+      "triggers": []
+    },
+    {
+      "id": "GB-LINE-S02",
+      "revision": "1",
+      "stage": "变径空间扩挖",
+      "stratum": "粉质黏土",
+      "kPa": 156,
+      "mm": 3.2,
+      "scores": [
+        1,
+        3,
+        2
+      ],
+      "P": 1.8,
+      "C": 2,
+      "level": "level-2",
+      "triggers": []
+    },
+    {
+      "id": "GB-LINE-S03",
+      "revision": "1",
+      "stage": "刀盘扩径",
+      "stratum": "粉质黏土",
+      "kPa": 188,
+      "mm": 5.4,
+      "scores": [
+        3,
+        3,
+        8
+      ],
+      "P": 3,
+      "C": 8,
+      "level": "level-3",
+      "triggers": [
+        "joint-settlement-pressure",
+        "threshold-ground-settlement-value",
+        "threshold-slurry-pressure-value"
+      ]
+    },
+    {
+      "id": "GB-LINE-S04",
+      "revision": "1",
+      "stage": "盾体扩径",
+      "stratum": "粉质黏土",
+      "kPa": 193,
+      "mm": 7,
+      "scores": [
+        5,
+        3,
+        8
+      ],
+      "P": 4.2,
+      "C": 8,
+      "level": "level-3",
+      "triggers": [
+        "joint-settlement-pressure",
+        "threshold-ground-settlement-value",
+        "threshold-slurry-pressure-value"
+      ]
+    },
+    {
+      "id": "GB-LINE-S05",
+      "revision": "1",
+      "stage": "缩径转换",
+      "stratum": "粉质黏土",
+      "kPa": 182,
+      "mm": 7.7,
+      "scores": [
+        3,
+        3,
+        8
+      ],
+      "P": 3,
+      "C": 8,
+      "level": "level-3",
+      "triggers": [
+        "joint-settlement-pressure",
+        "threshold-ground-settlement-value",
+        "threshold-slurry-pressure-value"
+      ]
+    },
+    {
+      "id": "GB-LINE-S05",
+      "revision": "2",
+      "stage": "缩径转换",
+      "stratum": "粉质黏土",
+      "kPa": 174,
+      "mm": 7.7,
+      "scores": [
+        1,
+        3,
+        8
+      ],
+      "P": 1.8,
+      "C": 8,
+      "level": "level-2",
+      "triggers": [
+        "threshold-ground-settlement-value"
+      ]
+    },
+    {
+      "id": "GB-LINE-S06",
+      "revision": "1",
+      "stage": "缩径转换",
+      "stratum": "粉质黏土",
+      "kPa": 169,
+      "mm": 7.9,
+      "scores": [
+        1,
+        3,
+        8
+      ],
+      "P": 1.8,
+      "C": 8,
+      "level": "level-2",
+      "triggers": [
+        "threshold-ground-settlement-value"
+      ]
+    },
+    {
+      "id": "GB-LINE-S07",
+      "revision": "1",
+      "stage": "缩径转换",
+      "stratum": "粉质黏土",
+      "kPa": 166,
+      "mm": 8,
+      "scores": [
+        1,
+        3,
+        8
+      ],
+      "P": 1.8,
+      "C": 8,
+      "level": "level-2",
+      "triggers": [
+        "threshold-ground-settlement-value"
+      ]
+    }
+  ],
+  "matrixProbes": 36,
+  "end": {
+    "possibilityBandId": "p-band-5",
+    "consequenceBandId": "c-band-5",
+    "riskLevelId": "level-4"
+  },
+  "outside": [
+    {
+      "p": "5.1",
+      "c": "100",
+      "diagnosis": "risk-matrix-value-out-of-range"
+    },
+    {
+      "p": "5",
+      "c": "100.1",
+      "diagnosis": "risk-matrix-value-out-of-range"
+    }
+  ],
+  "negativePrelabels": [
+    {
+      "id": "GB-TRIAL-001",
+      "mechanism": "施工装备故障",
+      "level": "level-2"
+    },
+    {
+      "id": "GB-TRIAL-003",
+      "mechanism": "渗流突涌",
+      "level": "level-4"
+    },
+    {
+      "id": "GB-TRIAL-005",
+      "mechanism": "施工装备故障",
+      "level": "level-2"
+    },
+    {
+      "id": "GB-TRIAL-006",
+      "mechanism": "过挖与地表沉降",
+      "level": "level-3"
+    },
+    {
+      "id": "GB-TRIAL-009",
+      "mechanism": "掌子面稳定性失效",
+      "level": "level-4"
+    },
+    {
+      "id": "GB-TRIAL-010",
+      "mechanism": "渗流突涌",
+      "level": "level-3"
+    },
+    {
+      "id": "GB-TRIAL-013",
+      "mechanism": "过挖与地表沉降",
+      "level": "level-3"
+    },
+    {
+      "id": "GB-TRIAL-015",
+      "mechanism": "支护结构失效",
+      "level": "level-3"
+    },
+    {
+      "id": "GB-TRIAL-016",
+      "mechanism": "装配连接失效",
+      "level": "level-3"
+    },
+    {
+      "id": "GB-TRIAL-021",
+      "mechanism": "装配连接失效",
+      "level": "level-2"
+    },
+    {
+      "id": "GB-TRIAL-022",
+      "mechanism": "支护结构失效",
+      "level": "level-3"
+    },
+    {
+      "id": "GB-TRIAL-026",
+      "mechanism": "支护结构失效",
+      "level": "level-3"
+    },
+    {
+      "id": "GB-TRIAL-027",
+      "mechanism": "支护结构失效",
+      "level": "level-2"
+    },
+    {
+      "id": "GB-TRIAL-029",
+      "mechanism": "施工装备故障",
+      "level": "level-3"
+    },
+    {
+      "id": "GB-TRIAL-033",
+      "mechanism": "过挖与地表沉降",
+      "level": "level-2"
+    },
+    {
+      "id": "GB-TRIAL-034",
+      "mechanism": "施工装备故障",
+      "level": "level-2"
+    },
+    {
+      "id": "GB-TRIAL-035",
+      "mechanism": "装配连接失效",
+      "level": "level-3"
+    },
+    {
+      "id": "GB-TRIAL-040",
+      "mechanism": "掌子面稳定性失效",
+      "level": "level-3"
+    },
+    {
+      "id": "GB-TRIAL-041",
+      "mechanism": "装配连接失效",
+      "level": "level-3"
+    },
+    {
+      "id": "GB-TRIAL-042",
+      "mechanism": "过挖与地表沉降",
+      "level": "level-3"
+    },
+    {
+      "id": "GB-TRIAL-044",
+      "mechanism": "渗流突涌",
+      "level": "level-3"
+    },
+    {
+      "id": "GB-TRIAL-045",
+      "mechanism": "渗流突涌",
+      "level": "level-4"
+    },
+    {
+      "id": "GB-TRIAL-050",
+      "mechanism": "掌子面稳定性失效",
+      "level": "level-2"
+    },
+    {
+      "id": "GB-TRIAL-052",
+      "mechanism": "掌子面稳定性失效",
+      "level": "level-3"
+    },
+    {
+      "id": "GB-TRIAL-053",
+      "mechanism": "支护结构失效",
+      "level": "level-3"
+    },
+    {
+      "id": "GB-TRIAL-055",
+      "mechanism": "施工装备故障",
+      "level": "level-4"
+    },
+    {
+      "id": "GB-TRIAL-056",
+      "mechanism": "掌子面稳定性失效",
+      "level": "level-4"
+    },
+    {
+      "id": "GB-TRIAL-057",
+      "mechanism": "过挖与地表沉降",
+      "level": "level-3"
+    },
+    {
+      "id": "GB-TRIAL-059",
+      "mechanism": "渗流突涌",
+      "level": "level-2"
+    },
+    {
+      "id": "GB-TRIAL-060",
+      "mechanism": "装配连接失效",
+      "level": "level-4"
+    }
+  ],
+  "level4AmongNegatives": 6
+}

@@ -1,0 +1,620 @@
+{
+  "qualification": "合成样本，待甲方复核",
+  "operator": "助手使用 gb-operator 独立临时会话，经当前实例回环接口，已登出。",
+  "worker": {
+    "config": "gb-full-config-v4.json",
+    "maxConcurrency": 4,
+    "model": "DeepSeek-Flash"
+  },
+  "commands": [
+    {
+      "file": "03-04-GB-DEV-工序日志-盾体扩径.pdf",
+      "commandId": "gb-b7-ea4cd97b-a627-4a56-a8eb-e7b0167abbef",
+      "http": 200,
+      "code": "BUSINESS_BLOCKED",
+      "reason": "data-cleaning-task-incomplete",
+      "id": "agent-task:gb-simulation-project:data-cleaning-task-2c7fbc291d1c15093717867ebfcb7a5ec5ac9d7e",
+      "model": {
+        "entityId": "deepseek-flash-acceptance",
+        "versionId": "20261214-v1"
+      }
+    },
+    {
+      "file": "01-GB-DEV-专项施工方案.pdf",
+      "commandId": "gb-b7-0614490f-390d-40e4-bb33-db524dcde962",
+      "http": 200,
+      "code": "BUSINESS_BLOCKED",
+      "reason": "data-cleaning-task-incomplete",
+      "id": "agent-task:gb-simulation-project:data-cleaning-task-ec2b6e5070948f6a3c85b6f38d27fa198e8a0feb",
+      "model": {
+        "entityId": "deepseek-flash-acceptance",
+        "versionId": "20261214-v1"
+      }
+    },
+    {
+      "file": "03-02-GB-DEV-工序日志-变径空间扩挖.pdf",
+      "commandId": "gb-b7-046119ca-b6ec-4fdd-8a15-8402ff6ac9ee",
+      "http": 200,
+      "code": "BUSINESS_BLOCKED",
+      "reason": "data-cleaning-task-incomplete",
+      "id": "agent-task:gb-simulation-project:data-cleaning-task-7e3e60ab7cd9126bfe19de100ea3ef32d57298ed",
+      "model": {
+        "entityId": "deepseek-flash-acceptance",
+        "versionId": "20261214-v1"
+      }
+    },
+    {
+      "file": "02-GB-DEV-地质说明.pdf",
+      "commandId": "gb-b7-0014c4ad-6e1c-497e-ad07-25ee7f6048b1",
+      "http": 200,
+      "code": "BUSINESS_BLOCKED",
+      "reason": "data-cleaning-task-incomplete",
+      "id": "agent-task:gb-simulation-project:data-cleaning-task-f37890b92663b0691ae263a506a771e4a77675d4",
+      "model": {
+        "entityId": "deepseek-flash-acceptance",
+        "versionId": "20261214-v1"
+      }
+    },
+    {
+      "file": "09-GB-DEV-测点监测表.csv",
+      "commandId": "gb-b7-deb1d41c-81c9-4097-8ed5-0e040266d367",
+      "http": 200,
+      "code": "BUSINESS_BLOCKED",
+      "reason": "data-cleaning-task-incomplete",
+      "id": "agent-task:gb-simulation-project:data-cleaning-task-5fe12510d7af6b317f7cd3b1cc000db57823720d",
+      "model": {
+        "entityId": "deepseek-flash-acceptance",
+        "versionId": "20261214-v1"
+      }
+    },
+    {
+      "file": "03-05-GB-DEV-工序日志-缩径转换.pdf",
+      "commandId": "gb-b7-ac7c3e6e-4490-44f5-a44e-7464c3543bb5",
+      "http": 200,
+      "code": "BUSINESS_BLOCKED",
+      "reason": "data-cleaning-task-incomplete",
+      "id": "agent-task:gb-simulation-project:data-cleaning-task-ee8b09ab51e1b5fc3b4c38e2a547f28c45b48bb3",
+      "model": {
+        "entityId": "deepseek-flash-acceptance",
+        "versionId": "20261214-v1"
+      }
+    }
+  ],
+  "cancel": {
+    "cancel": "agent-task:gb-simulation-project:data-cleaning-task-ee8b09ab51e1b5fc3b4c38e2a547f28c45b48bb3",
+    "commandId": "gb-check-30e22904-45ff-4f4f-8789-5e75f504b313",
+    "http": 200,
+    "kind": "succeeded"
+  },
+  "cancelaudit": [
+    {
+      "action": "agent-task.cancel-task",
+      "audit_entry_id": "agent-audit:gb-check-30e22904-45ff-4f4f-8789-5e75f504b313",
+      "completed_at": "2026-12-15T19:35:23.575361+00:00"
+    }
+  ],
+  "progress": [
+    {
+      "queryId": "gb-status-80e81d01-04a9-4c21-a9e2-e848a024ef96",
+      "at": "2026-12-15T19:35:22.505Z",
+      "items": [
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-2c7fbc291d1c15093717867ebfcb7a5ec5ac9d7e",
+          "status": "pending",
+          "version": 1
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-ec2b6e5070948f6a3c85b6f38d27fa198e8a0feb",
+          "status": "pending",
+          "version": 1
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-7e3e60ab7cd9126bfe19de100ea3ef32d57298ed",
+          "status": "pending",
+          "version": 1
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-5fe12510d7af6b317f7cd3b1cc000db57823720d",
+          "status": "pending",
+          "version": 1
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-f37890b92663b0691ae263a506a771e4a77675d4",
+          "status": "pending",
+          "version": 1
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-ee8b09ab51e1b5fc3b4c38e2a547f28c45b48bb3",
+          "status": "pending",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "queryId": "gb-status-677194a6-7a68-429c-aa95-f896334657f5",
+      "at": "2026-12-15T19:35:22.995Z",
+      "items": [
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-2c7fbc291d1c15093717867ebfcb7a5ec5ac9d7e",
+          "status": "running",
+          "version": 2
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-ec2b6e5070948f6a3c85b6f38d27fa198e8a0feb",
+          "status": "running",
+          "version": 2
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-7e3e60ab7cd9126bfe19de100ea3ef32d57298ed",
+          "status": "running",
+          "version": 2
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-5fe12510d7af6b317f7cd3b1cc000db57823720d",
+          "status": "running",
+          "version": 2
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-f37890b92663b0691ae263a506a771e4a77675d4",
+          "status": "pending",
+          "version": 1
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-ee8b09ab51e1b5fc3b4c38e2a547f28c45b48bb3",
+          "status": "pending",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "queryId": "gb-status-52e3c66b-b780-4a48-9b0a-bd4fc6fdb7c0",
+      "at": "2026-12-15T19:35:23.491Z",
+      "items": [
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-2c7fbc291d1c15093717867ebfcb7a5ec5ac9d7e",
+          "status": "running",
+          "version": 2
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-ec2b6e5070948f6a3c85b6f38d27fa198e8a0feb",
+          "status": "running",
+          "version": 2
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-7e3e60ab7cd9126bfe19de100ea3ef32d57298ed",
+          "status": "running",
+          "version": 2
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-5fe12510d7af6b317f7cd3b1cc000db57823720d",
+          "status": "running",
+          "version": 2
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-f37890b92663b0691ae263a506a771e4a77675d4",
+          "status": "pending",
+          "version": 1
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-ee8b09ab51e1b5fc3b4c38e2a547f28c45b48bb3",
+          "status": "pending",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "queryId": "gb-status-0e225042-d170-4480-af9d-329896a083d4",
+      "at": "2026-12-15T19:35:24.030Z",
+      "items": [
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-2c7fbc291d1c15093717867ebfcb7a5ec5ac9d7e",
+          "status": "running",
+          "version": 2
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-ec2b6e5070948f6a3c85b6f38d27fa198e8a0feb",
+          "status": "running",
+          "version": 2
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-7e3e60ab7cd9126bfe19de100ea3ef32d57298ed",
+          "status": "running",
+          "version": 2
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-5fe12510d7af6b317f7cd3b1cc000db57823720d",
+          "status": "running",
+          "version": 2
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-f37890b92663b0691ae263a506a771e4a77675d4",
+          "status": "pending",
+          "version": 1
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-ee8b09ab51e1b5fc3b4c38e2a547f28c45b48bb3",
+          "status": "cancelled",
+          "version": 2
+        }
+      ]
+    },
+    {
+      "queryId": "gb-status-89aa1e75-819d-4b75-beb4-0a4cdca2cc9d",
+      "at": "2026-12-15T19:35:29.055Z",
+      "items": [
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-2c7fbc291d1c15093717867ebfcb7a5ec5ac9d7e",
+          "status": "running",
+          "version": 2
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-ec2b6e5070948f6a3c85b6f38d27fa198e8a0feb",
+          "status": "running",
+          "version": 2
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-7e3e60ab7cd9126bfe19de100ea3ef32d57298ed",
+          "status": "running",
+          "version": 2
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-5fe12510d7af6b317f7cd3b1cc000db57823720d",
+          "status": "completed",
+          "version": 4
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-f37890b92663b0691ae263a506a771e4a77675d4",
+          "status": "running",
+          "version": 2
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-ee8b09ab51e1b5fc3b4c38e2a547f28c45b48bb3",
+          "status": "cancelled",
+          "version": 2
+        }
+      ]
+    },
+    {
+      "queryId": "gb-status-de05e451-ca71-4e46-9b2c-33398f468b19",
+      "at": "2026-12-15T19:35:31.655Z",
+      "items": [
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-2c7fbc291d1c15093717867ebfcb7a5ec5ac9d7e",
+          "status": "running",
+          "version": 2
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-ec2b6e5070948f6a3c85b6f38d27fa198e8a0feb",
+          "status": "running",
+          "version": 2
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-7e3e60ab7cd9126bfe19de100ea3ef32d57298ed",
+          "status": "completed",
+          "version": 4
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-5fe12510d7af6b317f7cd3b1cc000db57823720d",
+          "status": "completed",
+          "version": 4
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-f37890b92663b0691ae263a506a771e4a77675d4",
+          "status": "running",
+          "version": 2
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-ee8b09ab51e1b5fc3b4c38e2a547f28c45b48bb3",
+          "status": "cancelled",
+          "version": 2
+        }
+      ]
+    },
+    {
+      "queryId": "gb-status-1a163dae-6daf-4805-af86-e046a52695f5",
+      "at": "2026-12-15T19:35:34.253Z",
+      "items": [
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-2c7fbc291d1c15093717867ebfcb7a5ec5ac9d7e",
+          "status": "completed",
+          "version": 4
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-ec2b6e5070948f6a3c85b6f38d27fa198e8a0feb",
+          "status": "running",
+          "version": 2
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-7e3e60ab7cd9126bfe19de100ea3ef32d57298ed",
+          "status": "completed",
+          "version": 4
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-5fe12510d7af6b317f7cd3b1cc000db57823720d",
+          "status": "completed",
+          "version": 4
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-f37890b92663b0691ae263a506a771e4a77675d4",
+          "status": "running",
+          "version": 2
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-ee8b09ab51e1b5fc3b4c38e2a547f28c45b48bb3",
+          "status": "cancelled",
+          "version": 2
+        }
+      ]
+    },
+    {
+      "queryId": "gb-status-2cfba61f-1c65-4357-97ed-0d85143df115",
+      "at": "2026-12-15T19:35:35.545Z",
+      "items": [
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-2c7fbc291d1c15093717867ebfcb7a5ec5ac9d7e",
+          "status": "completed",
+          "version": 4
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-ec2b6e5070948f6a3c85b6f38d27fa198e8a0feb",
+          "status": "running",
+          "version": 2
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-7e3e60ab7cd9126bfe19de100ea3ef32d57298ed",
+          "status": "completed",
+          "version": 4
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-5fe12510d7af6b317f7cd3b1cc000db57823720d",
+          "status": "completed",
+          "version": 4
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-f37890b92663b0691ae263a506a771e4a77675d4",
+          "status": "completed",
+          "version": 4
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-ee8b09ab51e1b5fc3b4c38e2a547f28c45b48bb3",
+          "status": "cancelled",
+          "version": 2
+        }
+      ]
+    },
+    {
+      "queryId": "gb-status-b43b13b6-7b7a-41ce-9bd8-9e3f015ee950",
+      "at": "2026-12-15T19:35:36.845Z",
+      "items": [
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-2c7fbc291d1c15093717867ebfcb7a5ec5ac9d7e",
+          "status": "completed",
+          "version": 4
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-ec2b6e5070948f6a3c85b6f38d27fa198e8a0feb",
+          "status": "completed",
+          "version": 4
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-7e3e60ab7cd9126bfe19de100ea3ef32d57298ed",
+          "status": "completed",
+          "version": 4
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-5fe12510d7af6b317f7cd3b1cc000db57823720d",
+          "status": "completed",
+          "version": 4
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-f37890b92663b0691ae263a506a771e4a77675d4",
+          "status": "completed",
+          "version": 4
+        },
+        {
+          "id": "agent-task:gb-simulation-project:data-cleaning-task-ee8b09ab51e1b5fc3b4c38e2a547f28c45b48bb3",
+          "status": "cancelled",
+          "version": 2
+        }
+      ]
+    }
+  ],
+  "reads": [
+    {
+      "request_ref": "gb-status-80e81d01-04a9-4c21-a9e2-e848a024ef96",
+      "min": "2026-12-15T19:35:22.519+00:00",
+      "max": "2026-12-15T19:35:22.534+00:00"
+    },
+    {
+      "request_ref": "gb-status-677194a6-7a68-429c-aa95-f896334657f5",
+      "min": "2026-12-15T19:35:23.009+00:00",
+      "max": "2026-12-15T19:35:23.025+00:00"
+    },
+    {
+      "request_ref": "gb-status-52e3c66b-b780-4a48-9b0a-bd4fc6fdb7c0",
+      "min": "2026-12-15T19:35:23.504+00:00",
+      "max": "2026-12-15T19:35:23.515+00:00"
+    },
+    {
+      "request_ref": "gb-status-0e225042-d170-4480-af9d-329896a083d4",
+      "min": "2026-12-15T19:35:24.045+00:00",
+      "max": "2026-12-15T19:35:24.057+00:00"
+    },
+    {
+      "request_ref": "gb-status-f2a28142-7bc6-47e4-b9d9-5aba8ac705d3",
+      "min": "2026-12-15T19:35:24.53+00:00",
+      "max": "2026-12-15T19:35:24.538+00:00"
+    },
+    {
+      "request_ref": "gb-status-30c7aa15-2ff8-47e5-a48a-c396ace6e0d4",
+      "min": "2026-12-15T19:35:25.01+00:00",
+      "max": "2026-12-15T19:35:25.021+00:00"
+    },
+    {
+      "request_ref": "gb-status-721769a1-6823-40f0-8307-2baddbf25058",
+      "min": "2026-12-15T19:35:25.495+00:00",
+      "max": "2026-12-15T19:35:25.514+00:00"
+    },
+    {
+      "request_ref": "gb-status-2365e550-34d2-4b70-b35f-217436483225",
+      "min": "2026-12-15T19:35:25.992+00:00",
+      "max": "2026-12-15T19:35:26.007+00:00"
+    },
+    {
+      "request_ref": "gb-status-38f8e49d-1cd2-4891-9f33-984c67e543dd",
+      "min": "2026-12-15T19:35:26.486+00:00",
+      "max": "2026-12-15T19:35:26.503+00:00"
+    },
+    {
+      "request_ref": "gb-status-c3c2a432-c61d-485e-8fe8-7fdb82a76e75",
+      "min": "2026-12-15T19:35:27.778+00:00",
+      "max": "2026-12-15T19:35:27.792+00:00"
+    },
+    {
+      "request_ref": "gb-status-89aa1e75-819d-4b75-beb4-0a4cdca2cc9d",
+      "min": "2026-12-15T19:35:29.075+00:00",
+      "max": "2026-12-15T19:35:29.096+00:00"
+    },
+    {
+      "request_ref": "gb-status-ca468b5b-cc3b-4999-86fd-7c00c5c87998",
+      "min": "2026-12-15T19:35:30.376+00:00",
+      "max": "2026-12-15T19:35:30.392+00:00"
+    },
+    {
+      "request_ref": "gb-status-de05e451-ca71-4e46-9b2c-33398f468b19",
+      "min": "2026-12-15T19:35:31.674+00:00",
+      "max": "2026-12-15T19:35:31.689+00:00"
+    },
+    {
+      "request_ref": "gb-status-c62ff345-6e77-4149-9b32-5cf5bbaf22ff",
+      "min": "2026-12-15T19:35:32.973+00:00",
+      "max": "2026-12-15T19:35:32.99+00:00"
+    },
+    {
+      "request_ref": "gb-status-1a163dae-6daf-4805-af86-e046a52695f5",
+      "min": "2026-12-15T19:35:34.27+00:00",
+      "max": "2026-12-15T19:35:34.283+00:00"
+    },
+    {
+      "request_ref": "gb-status-2cfba61f-1c65-4357-97ed-0d85143df115",
+      "min": "2026-12-15T19:35:35.564+00:00",
+      "max": "2026-12-15T19:35:35.58+00:00"
+    },
+    {
+      "request_ref": "gb-status-b43b13b6-7b7a-41ce-9bd8-9e3f015ee950",
+      "min": "2026-12-15T19:35:36.866+00:00",
+      "max": "2026-12-15T19:35:36.881+00:00"
+    }
+  ],
+  "attempts": [
+    {
+      "agent_task_id": "agent-task:gb-simulation-project:data-cleaning-task-5fe12510d7af6b317f7cd3b1cc000db57823720d",
+      "created_at": "2026-12-15T19:35:22.462+00:00",
+      "updated_at": "2026-12-15T19:35:28.592+00:00",
+      "status": "completed",
+      "task_version": 4,
+      "cancel_requested": false,
+      "cancel_reason_code": null,
+      "model": {
+        "entityId": "deepseek-flash-acceptance",
+        "versionId": "20261214-v1"
+      },
+      "model_calls": 2,
+      "attempt_number": 1,
+      "started_at": "2026-12-15T19:35:22.678+00:00",
+      "finished_at": "2026-12-15T19:35:28.592+00:00",
+      "attempt_status": "completed"
+    },
+    {
+      "agent_task_id": "agent-task:gb-simulation-project:data-cleaning-task-7e3e60ab7cd9126bfe19de100ea3ef32d57298ed",
+      "created_at": "2026-12-15T19:35:22.459+00:00",
+      "updated_at": "2026-12-15T19:35:30.853+00:00",
+      "status": "completed",
+      "task_version": 4,
+      "cancel_requested": false,
+      "cancel_reason_code": null,
+      "model": {
+        "entityId": "deepseek-flash-acceptance",
+        "versionId": "20261214-v1"
+      },
+      "model_calls": 2,
+      "attempt_number": 1,
+      "started_at": "2026-12-15T19:35:22.678+00:00",
+      "finished_at": "2026-12-15T19:35:30.853+00:00",
+      "attempt_status": "completed"
+    },
+    {
+      "agent_task_id": "agent-task:gb-simulation-project:data-cleaning-task-2c7fbc291d1c15093717867ebfcb7a5ec5ac9d7e",
+      "created_at": "2026-12-15T19:35:22.422+00:00",
+      "updated_at": "2026-12-15T19:35:33.792+00:00",
+      "status": "completed",
+      "task_version": 4,
+      "cancel_requested": false,
+      "cancel_reason_code": null,
+      "model": {
+        "entityId": "deepseek-flash-acceptance",
+        "versionId": "20261214-v1"
+      },
+      "model_calls": 3,
+      "attempt_number": 1,
+      "started_at": "2026-12-15T19:35:22.678+00:00",
+      "finished_at": "2026-12-15T19:35:33.792+00:00",
+      "attempt_status": "completed"
+    },
+    {
+      "agent_task_id": "agent-task:gb-simulation-project:data-cleaning-task-ec2b6e5070948f6a3c85b6f38d27fa198e8a0feb",
+      "created_at": "2026-12-15T19:35:22.452+00:00",
+      "updated_at": "2026-12-15T19:35:36.42+00:00",
+      "status": "completed",
+      "task_version": 4,
+      "cancel_requested": false,
+      "cancel_reason_code": null,
+      "model": {
+        "entityId": "deepseek-flash-acceptance",
+        "versionId": "20261214-v1"
+      },
+      "model_calls": 3,
+      "attempt_number": 1,
+      "started_at": "2026-12-15T19:35:22.678+00:00",
+      "finished_at": "2026-12-15T19:35:36.42+00:00",
+      "attempt_status": "completed"
+    },
+    {
+      "agent_task_id": "agent-task:gb-simulation-project:data-cleaning-task-f37890b92663b0691ae263a506a771e4a77675d4",
+      "created_at": "2026-12-15T19:35:22.463+00:00",
+      "updated_at": "2026-12-15T19:35:34.453+00:00",
+      "status": "completed",
+      "task_version": 4,
+      "cancel_requested": false,
+      "cancel_reason_code": null,
+      "model": {
+        "entityId": "deepseek-flash-acceptance",
+        "versionId": "20261214-v1"
+      },
+      "model_calls": 3,
+      "attempt_number": 1,
+      "started_at": "2026-12-15T19:35:28.604+00:00",
+      "finished_at": "2026-12-15T19:35:34.453+00:00",
+      "attempt_status": "completed"
+    },
+    {
+      "agent_task_id": "agent-task:gb-simulation-project:data-cleaning-task-ee8b09ab51e1b5fc3b4c38e2a547f28c45b48bb3",
+      "created_at": "2026-12-15T19:35:22.474+00:00",
+      "updated_at": "2026-12-15T19:35:23.562+00:00",
+      "status": "cancelled",
+      "task_version": 2,
+      "cancel_requested": true,
+      "cancel_reason_code": "user-request",
+      "model": {
+        "entityId": "deepseek-flash-acceptance",
+        "versionId": "20261214-v1"
+      },
+      "model_calls": 0,
+      "attempt_number": null,
+      "started_at": null,
+      "finished_at": null,
+      "attempt_status": null
+    }
+  ],
+  "check": "两次进度读取均四运行两排队，再取消缩径转换日志的本次单独清洗，未发起执行或模型调用。监测表在 19:35:28.592Z 完成，原地质说明任务于 .604Z 进入执行。查询没有新增任务。原联合清洗与在途识别保持不变。"
+}

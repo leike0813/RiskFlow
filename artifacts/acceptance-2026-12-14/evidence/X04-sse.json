@@ -1,0 +1,55 @@
+{
+  "qualification": "合成样本，待甲方复核",
+  "method": "操作员独立 HTTP 会话。正式 API 读取实际评估的首帧，核对帧内运行、版本、事件，断开后分别通过 Last-Event-ID 与 afterEventId 从该帧续读。未知游标单独测试。无游标另起订阅。登出 204。",
+  "registeredBeforeAndAfter": [
+    {
+      "run_id": "risk-flow-run:gb-simulation-project:assess:1177b174bd4587000764a53dc2b43a7b",
+      "run_version_id": "1177b174bd4587000764a53dc2b43a7b2d88fdd84ff38487e621c674ccbf8bb0",
+      "event_order": 1,
+      "event_id": "assessment-recorded-5b7a916e2420a3e1e58081396c0f6953d6edd50792f280e062ac96ec836fe8e0",
+      "event_version": 1
+    }
+  ],
+  "outbox": [
+    {
+      "event_id": "assessment-recorded-5b7a916e2420a3e1e58081396c0f6953d6edd50792f280e062ac96ec836fe8e0",
+      "type": "assessment.recorded.v1",
+      "persisted_at": "2026-12-15T18:23:03.505393+00:00"
+    }
+  ],
+  "modes": [
+    {
+      "mode": "initial",
+      "ids": [
+        "assessment-recorded-5b7a916e2420a3e1e58081396c0f6953d6edd50792f280e062ac96ec836fe8e0"
+      ],
+      "http": 200
+    },
+    {
+      "mode": "stale",
+      "ids": [],
+      "http": 200,
+      "error": "NOT_FOUND"
+    },
+    {
+      "mode": "header",
+      "ids": [],
+      "http": 200,
+      "heartbeat": true
+    },
+    {
+      "mode": "query",
+      "ids": [],
+      "http": 200,
+      "heartbeat": true
+    },
+    {
+      "mode": "fresh",
+      "ids": [
+        "assessment-recorded-5b7a916e2420a3e1e58081396c0f6953d6edd50792f280e062ac96ec836fe8e0"
+      ],
+      "http": 200
+    }
+  ],
+  "limit": "仅一条事件，连接到心跳无重复。未获长运行多条事件或 Chrome 失效游标恢复的实机证据。"
+}

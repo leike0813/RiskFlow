@@ -1,0 +1,134 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "purpose": "本工程确定性组合发布及待投影事件，不代表索引已生成",
+  "derived": {
+    "type": "retrieval-evidence-base",
+    "revision": {
+      "kind": "knowledge-revision",
+      "reference": {
+        "entityId": "derived-revision:a68d8e0fff3b618459d89b04343fca98767c6a116db0998ae0f7e178a73c499c",
+        "versionId": "1"
+      }
+    },
+    "release": "derived-release:a68d8e0fff3b618459d89b04343fca98767c6a116db0998ae0f7e178a73c499c",
+    "version": "1",
+    "recorded": "2026-12-15T09:29:39.491+00:00",
+    "effective": "2026-12-15T09:29:06.546+00:00",
+    "command": "web-knowledge-modeling.identification-basis-gb-simulation-project-81b4be39-672b-4c9f-970d-0a5b9573f2ea:retrieval-evidence-base:publish-derived",
+    "audit": "audit-a00399da-bfb1-4638-a112-aaf4d7f9c40f",
+    "action": "knowledge.publish-derived-release",
+    "target": {
+      "kind": "knowledge-release",
+      "reference": {
+        "entityId": "derived-release:a68d8e0fff3b618459d89b04343fca98767c6a116db0998ae0f7e178a73c499c",
+        "versionId": "1"
+      }
+    },
+    "actorMatches": true,
+    "reasonPresent": null,
+    "origin": {
+      "kind": "derived-approved",
+      "contextRef": {
+        "kind": "identification-preparation-snapshot",
+        "reference": {
+          "entityId": "identification-preparation-a41855f53a755626c543a9f6fb286480fe98624f",
+          "versionId": "1"
+        }
+      },
+      "parentReleaseRefs": [
+        {
+          "kind": "knowledge-release",
+          "reference": {
+            "entityId": "knowledge-release-43d56d85-9c9e-4354-8735-45e10ba25817",
+            "versionId": "1"
+          }
+        },
+        {
+          "kind": "knowledge-release",
+          "reference": {
+            "entityId": "knowledge-release-2c73390c-07a2-4932-82ad-6a8310f9802e",
+            "versionId": "1"
+          }
+        },
+        {
+          "kind": "knowledge-release",
+          "reference": {
+            "entityId": "knowledge-release-4530554e-0a29-4dc9-854c-3458d4c4cc69",
+            "versionId": "1"
+          }
+        }
+      ],
+      "derivationPolicyRef": {
+        "entityId": "physical-knowledge-validation-policy",
+        "versionId": "20261215-gb-v1"
+      }
+    }
+  },
+  "projection": [
+    {
+      "eventId": "identification-basis-published-derived-release:a68d8e0fff3b618459d89b04343fca98767c6a116db0998ae0f7e178a73c499c",
+      "payload": {
+        "basisKind": "identification-basis",
+        "publishedReleases": [
+          {
+            "releaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+                "versionId": "1"
+              }
+            },
+            "definitionType": "process-model"
+          },
+          {
+            "releaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-43d56d85-9c9e-4354-8735-45e10ba25817",
+                "versionId": "1"
+              }
+            },
+            "definitionType": "risk-mechanism"
+          },
+          {
+            "releaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-2c73390c-07a2-4932-82ad-6a8310f9802e",
+                "versionId": "1"
+              }
+            },
+            "definitionType": "standard-library"
+          },
+          {
+            "releaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "knowledge-release-4530554e-0a29-4dc9-854c-3458d4c4cc69",
+                "versionId": "1"
+              }
+            },
+            "definitionType": "case-library"
+          },
+          {
+            "releaseRef": {
+              "kind": "knowledge-release",
+              "reference": {
+                "entityId": "derived-release:a68d8e0fff3b618459d89b04343fca98767c6a116db0998ae0f7e178a73c499c",
+                "versionId": "1"
+              }
+            },
+            "definitionType": "retrieval-evidence-base"
+          }
+        ],
+        "retrievalEvidenceBaseReleaseRef": {
+          "kind": "retrieval-evidence-base-release",
+          "reference": {
+            "entityId": "derived-release:a68d8e0fff3b618459d89b04343fca98767c6a116db0998ae0f7e178a73c499c",
+            "versionId": "1"
+          }
+        }
+      }
+    }
+  ]
+}

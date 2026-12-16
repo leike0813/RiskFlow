@@ -1,0 +1,38 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "head": "2311586c",
+  "checkedAt": "2026-12-16T01:12:29.329Z",
+  "scope": "独立 PostgreSQL，沿用 material-domain.test.mjs 的公共规范、部署授权和发布服务。工程成员无公共维护权时被拒，原发布未变。获公共维护授权的账号按同一原件和解析引用确认发布。非原批实机。",
+  "denied": "AUTHORIZATION_DENIED",
+  "unchangedAfterDenial": true,
+  "source": {
+    "kind": "material-original",
+    "reference": {
+      "entityId": "project-rule-adopted-standard",
+      "versionId": "sha256:d743b44aaa3af1dc6bbab7febbcc4f20802d9d65fae7dc2a0bb2c88c00dffe7f"
+    }
+  },
+  "parse": {
+    "kind": "material-parse-result",
+    "reference": {
+      "entityId": "synthetic-basic-material:parse",
+      "versionId": "1"
+    }
+  },
+  "publication": {
+    "kind": "knowledge-release",
+    "reference": {
+      "entityId": "knowledge-release-95d08724-7c99-4a70-b5a5-9ed31aab5f23",
+      "versionId": "1"
+    }
+  },
+  "status": "published",
+  "approval": "command-confirmed",
+  "audits": [
+    {
+      "action": "materials.publish",
+      "command_id": "synthetic-basic-material:publish",
+      "recorded_at": "2030-01-01T00:01:00.000Z"
+    }
+  ]
+}

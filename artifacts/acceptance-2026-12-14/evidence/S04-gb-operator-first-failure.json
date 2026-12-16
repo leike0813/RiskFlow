@@ -1,0 +1,38 @@
+{
+  "run": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:e81ca58d823a57db88012a6f03c070a8",
+  "audit": "audit-web-risk-identification.start-unit-gb-simulation-project-d995ffb6-5404-4489-90bf-15e80ad601b5",
+  "stage": "23e03985228511c26dbae5597075f28798314b654d2056345182861551c3d3fd:I1:basis",
+  "action": "risk-identification.start-unit",
+  "notice": "合成样本，待甲方复核",
+  "reason": "AUTHORIZATION_DENIED",
+  "command": "web-risk-identification.start-unit-gb-simulation-project-d995ffb6-5404-4489-90bf-15e80ad601b5",
+  "failure": {
+    "kind": "workflow-error",
+    "reference": {
+      "entityId": "identification-graph-workflow-error:I1:unrecognized-port-failure",
+      "versionId": "45fc227ddbcb8d4f2d963e9ab0712fbf8324617b50e8fd517c661c7c62298364"
+    }
+  },
+  "issuedAt": "2026-12-15T14:32:47.432+00:00",
+  "operator": "gb-operator",
+  "recordedAt": "2026-12-15T14:32:47.432+00:00",
+  "preparation": {
+    "process": "盾构掘进",
+    "sources": 6,
+    "unbound": 71,
+    "frozenAt": "2026-12-15T14:35:22.691231+00:00",
+    "readable": 79,
+    "snapshot": {
+      "kind": "identification-preparation-snapshot",
+      "reference": {
+        "entityId": "unit-preparation-816787974a220c492628e0959e1dc212bc84c260",
+        "versionId": "1"
+      }
+    },
+    "scopeVersion": "4"
+  },
+  "failureAudit": "23e03985228511c26dbae5597075f28798314b654d2056345182861551c3d3fd:I1:failure:unrecognized-port-failure:attempt-1:audit",
+  "failureCommand": "23e03985228511c26dbae5597075f28798314b654d2056345182861551c3d3fd:I1:failure:unrecognized-port-failure:attempt-1",
+  "authorizationTime": "2026-12-15T14:35:23.55+00:00",
+  "authorizationOutcome": "rejected"
+}

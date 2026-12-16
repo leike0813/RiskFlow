@@ -1,0 +1,393 @@
+{
+  "sample": "合成样本，待甲方复核",
+  "method": "助手按冻结输入快照和指标取值集，用 011d2008 的 risk-assessment/engine 生产实现重算。IndicatorActualValueSetV1Schema 与 AssessmentDecisionArtifactV1Schema 解析通过。scoreAvailableAssessmentAxes 两轴贡献和 mapAssessmentRiskLevel 档位、等级及矩阵发布引用与决策工件逐项相同。未调用模型，未替用户签核。",
+  "record": "risk-assessment-record-3744dfe71d757592e610cc1f5f3079f29c67fca8980b773733abc448f630d6df",
+  "version": "1",
+  "audit": "audit-83dfa6b703904c9dcc0ba4a6f040e50a1fe904cb1f09f99c15fc0e12a7d57758:evaluate:assessment-record",
+  "risk": {
+    "kind": "standardized-risk-record",
+    "reference": {
+      "entityId": "identification-risk-record:gb-simulation-project:identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-b34f87f7a437d345c8b8d4313fac0c8526afa63e:4282c44582d2b075bb28a6fd5aa818700cd7be8000ea9a3a075cb714c00e8bc1",
+      "versionId": "83eb4d6d4e496516a54a0bbfab179edee71ba1d06431e58bb41af286ca70afe4"
+    }
+  },
+  "snapshot": {
+    "kind": "assessment-input-snapshot",
+    "reference": {
+      "entityId": "assessment-input-c511e69db4629366a59be2317f255366d0c39b96b3f3ba34be914769041b17b4",
+      "versionId": "1"
+    }
+  },
+  "preparation": {
+    "kind": "assessment-preparation-snapshot",
+    "reference": {
+      "entityId": "assessment-preparation-b5dd4a1e2c607c1cf4aa32f390c1cd8995392ce5",
+      "versionId": "1"
+    }
+  },
+  "applicability": {
+    "engineeringStage": "扩径准备",
+    "stratumCondition": "粉质黏土",
+    "constructionMethod": "原位变径盾构"
+  },
+  "releaseSet": {
+    "kind": "assessment-basis-release-set",
+    "reference": {
+      "entityId": "assessment-basis-3387e7dd5d15b5999285dfbd3a5d54527198dd65b40214a2411f65340a18e3e3",
+      "versionId": "1"
+    }
+  },
+  "applicableRules": {
+    "releaseRef": {
+      "kind": "knowledge-release",
+      "reference": {
+        "entityId": "derived-release:3686ce8846468c00c9908d4f9ba36f6bdc22f0b691f7040925557114072c7134",
+        "versionId": "1"
+      }
+    },
+    "artifactRef": {
+      "kind": "content-artifact",
+      "reference": {
+        "entityId": "applicable-rule-set-fd2e2dc0793eee4e34a55a8d3760bb679135980ee6f5075f9742f76e15f24840",
+        "versionId": "sha256:ac273256c20418480ff0bfbc41ff5b224fb9c0ea554e8bbfb5eb5cc6bf356e54"
+      }
+    }
+  },
+  "scoring": [
+    {
+      "releaseRef": {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-99177556-8e23-4551-bbcb-fb762c63fc85",
+          "versionId": "1"
+        }
+      },
+      "artifactRef": {
+        "kind": "content-artifact",
+        "reference": {
+          "entityId": "draft-web-knowledge-modeling.submit-revision-gb-simulation-project-787064d0-7096-4a97-ae2f-f8cde947a0de",
+          "versionId": "sha256:6b06ad353b5a0ca2a6c8fe10fd86e94dacb963088efbe82a0b581f08e6eba6df"
+        }
+      }
+    }
+  ],
+  "configuration": [
+    {
+      "type": "indicator-field-mapping",
+      "releaseRef": {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-4f9952a6-f91f-4717-a4c7-388ac8a62ae9",
+          "versionId": "1"
+        }
+      },
+      "artifactRef": {
+        "kind": "content-artifact",
+        "reference": {
+          "entityId": "draft-15c8f3b0-c6fb-4b8a-a1e4-2f304d8c60ad",
+          "versionId": "sha256:63b1557dd9f771edfee593c098bd02b89b5b531192861a4cb58c521ff1222cd5"
+        }
+      }
+    },
+    {
+      "type": "indicator-system",
+      "releaseRef": {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-4a488265-47c6-4f15-9743-1db1bfa31c14",
+          "versionId": "1"
+        }
+      },
+      "artifactRef": {
+        "kind": "content-artifact",
+        "reference": {
+          "entityId": "draft-web-knowledge-modeling.submit-revision-gb-simulation-project-372355dd-dcb0-467d-8622-baf796fc2f8c",
+          "versionId": "sha256:e3af5b5a63879fab65e2574e7de7f60c6c7a8fa573d37ab6d47b5cf392e69e4f"
+        }
+      }
+    },
+    {
+      "type": "joint-trigger-policy",
+      "releaseRef": {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-4e0a4e5c-46d7-4f11-b137-16f1ab652501",
+          "versionId": "1"
+        }
+      },
+      "artifactRef": {
+        "kind": "content-artifact",
+        "reference": {
+          "entityId": "draft-web-knowledge-modeling.submit-revision-gb-simulation-project-2a7cd028-8b1e-4df1-a8c1-ac5b90a862e8",
+          "versionId": "sha256:6f67d252b85fab173680425bba731eb927b9bcc28d40c9e93e5ee076ce768a37"
+        }
+      }
+    },
+    {
+      "type": "monitoring-warning-threshold",
+      "releaseRef": {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-05cec08e-e4e4-452a-a64b-83ef17f603c4",
+          "versionId": "1"
+        }
+      },
+      "artifactRef": {
+        "kind": "content-artifact",
+        "reference": {
+          "entityId": "draft-web-knowledge-modeling.submit-revision-gb-simulation-project-e44cccfa-33b2-493a-a7dc-ba173348f122",
+          "versionId": "sha256:8649092e962137529199f83d94a908278d78bc7f129da5bd6db74c897f067690"
+        }
+      }
+    },
+    {
+      "type": "risk-acceptance-threshold",
+      "releaseRef": {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-7bd0e282-88a1-405a-98a4-9dc45a470c8b",
+          "versionId": "1"
+        }
+      },
+      "artifactRef": {
+        "kind": "content-artifact",
+        "reference": {
+          "entityId": "draft-web-knowledge-modeling.submit-revision-gb-simulation-project-436e684d-d176-4098-a826-91e85699dd66",
+          "versionId": "sha256:5bc0d51eb8f759c6de1eabba6b967e85c8c447f713ad32f712992c7de794d48a"
+        }
+      }
+    },
+    {
+      "type": "risk-matrix",
+      "releaseRef": {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-b3b68237-b947-4bd0-9ec0-95c661be35f8",
+          "versionId": "1"
+        }
+      },
+      "artifactRef": {
+        "kind": "content-artifact",
+        "reference": {
+          "entityId": "draft-web-knowledge-modeling.submit-revision-gb-simulation-project-c16c5e58-ab3c-488d-9b25-dbab2039e9e5",
+          "versionId": "sha256:74778f8ddd0c13f1ed8ec527c7b36bdb3f7edbfb3257abc1cf78fe9ca254e14c"
+        }
+      }
+    },
+    {
+      "type": "scoring-strategy",
+      "releaseRef": {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-b9876163-3462-4f5d-bf13-3a8d973e9c41",
+          "versionId": "1"
+        }
+      },
+      "artifactRef": {
+        "kind": "content-artifact",
+        "reference": {
+          "entityId": "draft-web-knowledge-modeling.submit-revision-gb-simulation-project-1970b1cb-6b59-4617-a50e-bdfec8e1dfe1",
+          "versionId": "sha256:b206eaee58dd9aba5d128ace31539997f159d5727d502f0e63ffc8f35c95beba"
+        }
+      }
+    },
+    {
+      "type": "weight-set",
+      "releaseRef": {
+        "kind": "knowledge-release",
+        "reference": {
+          "entityId": "knowledge-release-df472412-c44a-4002-8ea8-ff98823efba5",
+          "versionId": "1"
+        }
+      },
+      "artifactRef": {
+        "kind": "content-artifact",
+        "reference": {
+          "entityId": "draft-web-knowledge-modeling.submit-revision-gb-simulation-project-ef744ab1-a738-46ab-b74d-5e299a5866d1",
+          "versionId": "sha256:db578f25465f94fb03471789c5c302738f36b7776f19410aede77350a3154445"
+        }
+      }
+    }
+  ],
+  "values": {
+    "values": [
+      {
+        "source": {
+          "kind": "monitoring-value",
+          "sampledAt": "2026-12-16T05:26:00.000Z",
+          "sampleVersionRef": {
+            "kind": "monitoring-sample-version",
+            "reference": {
+              "entityId": "monitoring-batch:series-GB-DEV-010-ground-settlement:bb3244640a0a27ba4fdeeb0d9510ab48:pre26-ST-2",
+              "versionId": "1"
+            }
+          },
+          "monitoringSeriesRef": {
+            "kind": "monitoring-series",
+            "reference": {
+              "entityId": "series-GB-DEV-010-ground-settlement",
+              "versionId": "1"
+            }
+          },
+          "monitoringSnapshotRef": {
+            "kind": "monitoring-snapshot",
+            "reference": {
+              "entityId": "monitoring-snapshot:9b921acd448b7c6cd8625dfdec444644633f44aa",
+              "versionId": "1"
+            }
+          }
+        },
+        "rawUnit": "mm",
+        "rawValue": 5.4,
+        "mappingId": "mapping-settlement-value",
+        "valueKind": "numeric",
+        "actualValue": 5.4,
+        "indicatorId": "indicator-consequence-settlement",
+        "canonicalUnit": "mm",
+        "indicatorType": "后果严重性评估指标",
+        "canonicalValue": "5.4",
+        "evidenceReferences": [
+          {
+            "kind": "manual",
+            "recordKey": "pre26-ST-2",
+            "deliveryRef": {
+              "kind": "monitoring-delivery",
+              "reference": {
+                "entityId": "6bf68bac-34b9-439b-9030-1c31068975e2",
+                "versionId": "1"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "source": {
+          "kind": "monitoring-value",
+          "sampledAt": "2026-12-16T05:26:00.000Z",
+          "sampleVersionRef": {
+            "kind": "monitoring-sample-version",
+            "reference": {
+              "entityId": "monitoring-batch:series-GB-DEV-010-slurry-chamber-pressure:2fcf5742b9174b62778ca1b9b93cc092:pre26-CP-2",
+              "versionId": "1"
+            }
+          },
+          "monitoringSeriesRef": {
+            "kind": "monitoring-series",
+            "reference": {
+              "entityId": "series-GB-DEV-010-slurry-chamber-pressure",
+              "versionId": "1"
+            }
+          },
+          "monitoringSnapshotRef": {
+            "kind": "monitoring-snapshot",
+            "reference": {
+              "entityId": "monitoring-snapshot:dfab42b97f6c3d4fa44bcd1c5720e1d5b62a1d72",
+              "versionId": "1"
+            }
+          }
+        },
+        "rawUnit": "kPa",
+        "rawValue": 172,
+        "mappingId": "mapping-face-pressure",
+        "valueKind": "numeric",
+        "actualValue": 172,
+        "indicatorId": "indicator-possibility-excavation",
+        "canonicalUnit": "kPa",
+        "indicatorType": "发生可能性评估指标",
+        "canonicalValue": "172",
+        "evidenceReferences": [
+          {
+            "kind": "manual",
+            "recordKey": "pre26-CP-2",
+            "deliveryRef": {
+              "kind": "monitoring-delivery",
+              "reference": {
+                "entityId": "6bf68bac-34b9-439b-9030-1c31068975e2",
+                "versionId": "1"
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "projectId": "gb-simulation-project",
+    "contentDigest": "d061804fa304b1d11fb83839ad5c2830fe25b31311b1d38c1d425db936bafe8f",
+    "schemaVersion": "1",
+    "inputSnapshotRef": {
+      "kind": "assessment-input-snapshot",
+      "reference": {
+        "entityId": "assessment-input-c511e69db4629366a59be2317f255366d0c39b96b3f3ba34be914769041b17b4",
+        "versionId": "1"
+      }
+    },
+    "indicatorActualValueSetRef": {
+      "kind": "indicator-actual-value-set",
+      "reference": {
+        "entityId": "indicator-actual-value-set-d061804fa304b1d11fb83839ad5c2830fe25b31311b1d38c1d425db936bafe8f",
+        "versionId": "1"
+      }
+    }
+  },
+  "decision": {
+    "kind": "content-artifact",
+    "reference": {
+      "entityId": "assessment-decision-b1931cd120dce91233e6a603c8424e10514110f629f0ee94c6c746ccb815196f",
+      "versionId": "sha256:b1931cd120dce91233e6a603c8424e10514110f629f0ee94c6c746ccb815196f"
+    }
+  },
+  "expected": {
+    "p": 1,
+    "c": 8,
+    "level": "level-2"
+  },
+  "replay": {
+    "scores": {
+      "possibility": {
+        "kind": "weighted-average",
+        "decimalScale": 2,
+        "weightSetRef": {
+          "entityId": "knowledge-release-df472412-c44a-4002-8ea8-ff98823efba5",
+          "versionId": "1"
+        },
+        "score": "1",
+        "publicScore": 1,
+        "contributions": [
+          {
+            "indicatorId": "indicator-possibility-excavation",
+            "baseScore": "1",
+            "basisPoints": 6000,
+            "weightedScore": "1"
+          }
+        ]
+      },
+      "consequence": {
+        "kind": "maximum",
+        "score": "8",
+        "publicScore": 8,
+        "contributions": [
+          {
+            "indicatorId": "indicator-consequence-settlement",
+            "baseScore": "8",
+            "weightedScore": "8"
+          }
+        ]
+      }
+    },
+    "matrix": {
+      "possibilityBandId": "p-band-2",
+      "consequenceBandId": "c-band-2",
+      "riskLevelId": "level-2",
+      "riskLevelOrdinal": 2,
+      "riskMatrixRef": {
+        "entityId": "knowledge-release-b3b68237-b947-4bd0-9ec0-95c661be35f8",
+        "versionId": "1"
+      }
+    },
+    "excluded": [
+      {
+        "reason": "source-field-missing",
+        "indicatorId": "indicator-possibility-stratum"
+      }
+    ]
+  }
+}

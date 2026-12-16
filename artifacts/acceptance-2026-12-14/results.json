@@ -1,0 +1,376 @@
+{
+  "batch": "acceptance-2026-12-14",
+  "head": "26d39f2481e23fb62353f7eed8a15882d5952ea0",
+  "host": "host.json",
+  "commands": [
+    "node scripts/acceptance/guangbai/check-record.mjs --batch <批次目录>"
+  ],
+  "qualification": "合成样本，待甲方复核",
+  "executors": [
+    "用户本人（逐项见执行记录）",
+    "Codex 助手（获授权代办）"
+  ],
+  "verifier": "用户本人",
+  "signedAt": "2026-12-16T14:20:55+08:00",
+  "items": [
+    {
+      "id": "W1",
+      "requirement": "广白案例包端到端验收必须覆盖全部必需项",
+      "scenario": "任一必需项缺失即整体不通过",
+      "ipId": "IP-05",
+      "conclusion": "PASS",
+      "evidence": [
+        "evidence/S03-gb-sources.json",
+        "evidence/S03-gb-all-samples.json",
+        "evidence/S03-gb-v4-bindings.json",
+        "evidence/截图索引.md",
+        "evidence/S03-gb-operator-metadata-denied.json"
+      ],
+      "verifiedParts": [
+        "操作员已上传12份工程与监测资料，读回95段和32笔合成监测读数。项目管理员登记19条段落、19条序列绑定，空间第4版各有审计。",
+        "操作员尝试修订正式资料被拒，名称与版本未改变。修复后无正式修订、移动、移除及纠错入口，管理员仍能维护。"
+      ],
+      "notReachedParts": [],
+      "note": "本项为助手实机核对结论，非用户签核。合成样本，待甲方复核。操作员越权提交以元数据为代表，移动、移除和解析纠错核对两角色界面。"
+    },
+    {
+      "id": "W2",
+      "requirement": "广白案例包端到端验收必须覆盖全部必需项",
+      "scenario": "任一必需项缺失即整体不通过",
+      "ipId": "IP-05",
+      "conclusion": "PASS",
+      "evidence": [
+        "evidence/S04-gb-operator-frozen-unit.json",
+        "evidence/S04-line-wait.json",
+        "evidence/截图索引.md",
+        "evidence/S06-line-monitors.json",
+        "evidence/S06-line-replay.json"
+      ],
+      "verifiedParts": [
+        "读回盾构掘进识别冻结清单及主线刀盘扩径识别输入，分别按实际单元核对。",
+        "外部事件评估两份准备均保留模拟断面第 2 版、同一工程工序版本及两份监测快照。运行中登记的准备关联唯一评估输入。"
+      ],
+      "notReachedParts": [],
+      "note": "助手核对。合成样本，待甲方复核。初评与识别为独立运行。两次准备的时序需另查。"
+    },
+    {
+      "id": "W3",
+      "requirement": "广白案例包端到端验收必须覆盖全部必需项",
+      "scenario": "任一必需项缺失即整体不通过",
+      "ipId": "IP-05",
+      "conclusion": "PASS",
+      "evidence": [
+        "evidence/S04-gb-operator-first-failure.json",
+        "evidence/S04-gb-operator-basis-failure.json",
+        "evidence/S04-gb-operator-scope-failure.json",
+        "evidence/S04-gb-operator-config-failure.json",
+        "evidence/S04-gb-operator-access-failure.json",
+        "evidence/S04-gb-operator-rules-wait.json",
+        "evidence/S04-gb-shared-activation.json",
+        "evidence/S04-gb-knowledge-resumed.json",
+        "evidence/截图索引.md",
+        "evidence/S04-line-wait.json",
+        "evidence/S02-line-rule-published.json",
+        "evidence/S04-line-retrieval-wait.json",
+        "evidence/S04-line-unit-recheck.json",
+        "evidence/副本合并.md",
+        "evidence/W3-主线终态.json"
+      ],
+      "verifiedParts": [
+        "盾构掘进前5次失败。第6次原任务继续通过知识准备，转入工程规则核查，未重复创建运行或快照。",
+        "主线三份资料和五条工程规则已按断面登记。复测刀盘扩径 1 笔、盾构掘进 6 笔、同步注浆 0 笔，查看全部 7 笔。",
+        "隔离副本，助手代办。缩径 66dcf171 已到 I9，无合格风险。盾体扩径 96f33d2c 入库两条。",
+        "操作员原任务 35102dd2 按 v1 继续，管理员核查并验收两项潜在风险。识别到 I9，两条入库，父流程完成。"
+      ],
+      "notReachedParts": [],
+      "note": "副本临时调整《编制依据》空间，核验后已恢复。保留原批阻塞和续办 503，详见主线终态。"
+    },
+    {
+      "id": "W4",
+      "requirement": "广白案例包端到端验收必须覆盖全部必需项",
+      "scenario": "任一必需项缺失即整体不通过",
+      "ipId": "IP-05",
+      "conclusion": "PASS",
+      "evidence": [
+        "evidence/S04-gb-knowledge-resumed.json",
+        "evidence/S04-line-unit-recheck.json",
+        "evidence/S06-line-replay.json",
+        "evidence/副本合并.md"
+      ],
+      "verifiedParts": [
+        "独立外部事件已完成评估和预警。",
+        "隔离副本，助手代办。已验收的装配风险进入 cb3b82b0。记录 efe6cca0 引用原风险与冻结输入，P=1、C=2、二级。"
+      ],
+      "notReachedParts": [],
+      "note": "原批失败及阻塞见合并前判定。按副本《识别续办》核对业务行为，网页覆盖另列。"
+    },
+    {
+      "id": "W5",
+      "requirement": "广白案例包端到端验收必须覆盖全部必需项",
+      "scenario": "任一必需项缺失即整体不通过",
+      "ipId": "IP-05",
+      "conclusion": "PASS",
+      "evidence": [
+        "evidence/S06-line-external-registration.json",
+        "evidence/S06-line-monitors.json",
+        "evidence/S06-line-replay.json",
+        "evidence/截图索引.md"
+      ],
+      "verifiedParts": [
+        "合成样本，待甲方复核。确认评估实际输入、适用性和权重矩阵版本，三项均客观计分。",
+        "模拟观测沉降 5.4 mm 取自冻结成员，舱压 188 kPa 与粉质黏土取自外部事件的可定位字段。按权重与矩阵重算 P=3、C=8、三级，读回两笔预警。"
+      ],
+      "notReachedParts": [],
+      "note": "助手核对。独立外部事件不替代正式风险入库和后续人工评分审批。"
+    },
+    {
+      "id": "W6",
+      "requirement": "广白案例包端到端验收必须覆盖全部必需项",
+      "scenario": "任一必需项缺失即整体不通过",
+      "ipId": "IP-05",
+      "conclusion": "PASS",
+      "evidence": [
+        "evidence/S06-line-replay.json",
+        "evidence/S07-first-ack.json",
+        "evidence/S07-two-acknowledgements.json",
+        "evidence/截图索引.md",
+        "evidence/S07-line-measures.json",
+        "evidence/S07-line-validation.json",
+        "evidence/S07-unit-rejected.json",
+        "evidence/副本合并.md"
+      ],
+      "verifiedParts": [
+        "两笔三级预警形成一个开放任务。管理员逐条确认，独立审计、回执和事件各两条，确认后任务不变。",
+        "评估后另行按获准范围准备，真实模型组合出一份候选。三种现场条件下均未通过三项校验，送审被业务规则拒绝。",
+        "隔离副本，助手代办。操作员提交 1a3db58e，提交时无执行。管理员决定 af85a335 后，3b42cdd8 才引用已采纳建议 3c03b62c 第 1 版执行。"
+      ],
+      "notReachedParts": [],
+      "note": "原批失败及阻塞见合并前判定。按副本《处置首轮》核对业务行为，网页覆盖另列。"
+    },
+    {
+      "id": "W7",
+      "requirement": "广白案例包端到端验收必须覆盖全部必需项",
+      "scenario": "任一必需项缺失即整体不通过",
+      "ipId": "IP-05",
+      "conclusion": "PASS",
+      "evidence": [
+        "evidence/S07-line-measures.json",
+        "evidence/S07-line-validation.json",
+        "evidence/S07-unit-rejected.json",
+        "evidence/截图索引.md",
+        "evidence/S09-before-supplement.json",
+        "evidence/S09-supplement.json",
+        "evidence/S10-prior.json",
+        "evidence/S10-corrected.json",
+        "evidence/S11-observations.json",
+        "evidence/S09-S10-original-cutoffs-1216.json",
+        "evidence/副本合并.md",
+        "evidence/W7-同窗反馈.json",
+        "evidence/trace-af234ccb-fdb3-41f3-b05e-d1fb171c7996.json",
+        "evidence/装配风险重放.json"
+      ],
+      "verifiedParts": [
+        "在观测层核对漏测、补录、更正和后两时点读数，保留原快照。",
+        "12 月 16 日助手在原站以操作员身份确认六次冻结。14:05 缺 S04，14:06 可见 193 kPa、7.0 mm。16:05 与 16:10 均为 182 kPa，16:20 更正为 174 kPa。原九份快照未变。",
+        "隔离副本，助手代办。同一采纳版本可追到模拟执行、重评及反馈。操作员提交缩短巡查间隔的申请，管理员退回后另行关闭。",
+        "装配连接风险 83eb4d6d 的预测 f9111539 对应 13:41。13:40 漏测，缺测快照保留。13:40:30 补录后，13:41 独立复测值 9.3 mm 与预测 6.9 mm 相差 2.4 mm。反馈 437ef965 触发偏差 f7b69fbf 和待审校准建议 ac42cc11。"
+      ],
+      "notReachedParts": [],
+      "note": "同窗证据来自独立合成演练。S04 原缺口与另一演练超窗的 2.6 mm 记录保留。变更和关闭另见原采纳版本，不拼接事件。"
+    },
+    {
+      "id": "W8",
+      "requirement": "广白案例包端到端验收必须覆盖全部必需项",
+      "scenario": "任一必需项缺失即整体不通过",
+      "ipId": "IP-05",
+      "conclusion": "PASS",
+      "evidence": [
+        "evidence/S09-before-supplement.json",
+        "evidence/S09-supplement.json",
+        "evidence/S10-prior.json",
+        "evidence/S10-corrected.json",
+        "evidence/S11-observations.json",
+        "evidence/副本合并.md"
+      ],
+      "verifiedParts": [
+        "14 时的漏测和后续补录分时可查。",
+        "隔离副本，助手代办。偏差 0a640211 关联候选 4d7b616b，操作员提交 9ad67810。规则和旧评估未被覆盖。仅核对提交与版本关系。"
+      ],
+      "notReachedParts": [],
+      "note": "原批失败及阻塞见合并前判定。按副本《趋势演练》核对业务行为，网页覆盖另列。"
+    },
+    {
+      "id": "W9",
+      "requirement": "广白案例包端到端验收必须覆盖全部必需项",
+      "scenario": "任一必需项缺失即整体不通过",
+      "ipId": "IP-05",
+      "conclusion": "PASS",
+      "evidence": [
+        "evidence/S04-gb-knowledge-resumed.json",
+        "evidence/S04-line-unit-recheck.json",
+        "evidence/副本合并.md"
+      ],
+      "verifiedParts": [
+        "原识别任务从知识准备继续至规则核查。",
+        "隔离副本，助手代办。5d41723b 按原核查等待登记四处依据并续办。检索任务 1a3dc570 保留预算版本。操作员修正过挖表述，89a08b5f 两条重新校验通过。"
+      ],
+      "notReachedParts": [],
+      "note": "原批失败及阻塞见合并前判定。按副本《修正及验收》核对业务行为，网页覆盖另列。"
+    },
+    {
+      "id": "A1",
+      "requirement": "广白案例包端到端验收必须覆盖全部必需项",
+      "scenario": "任一必需项缺失即整体不通过",
+      "ipId": "IP-05",
+      "conclusion": "PASS",
+      "evidence": [
+        "evidence/S04-gb-knowledge-resumed.json",
+        "evidence/S04-line-unit-recheck.json",
+        "evidence/副本合并.md",
+        "evidence/A1-待归类对照.json"
+      ],
+      "verifiedParts": [
+        "隔离副本，助手代办。4696effd 批准修订版，aca44923、795aa274 对各自送审版本作决定，两条风险入库。",
+        "同一管理员以相同来源和范围对照。待归类 e468b1b5 被拒，未生成评估准备。已归类 fc41156f 取得快照 d01bbe30。"
+      ],
+      "notReachedParts": [],
+      "note": "原批失败及阻塞见合并前判定。按副本《修正及验收》核对业务行为，网页覆盖另列。"
+    },
+    {
+      "id": "A2",
+      "requirement": "广白案例包端到端验收必须覆盖全部必需项",
+      "scenario": "任一必需项缺失即整体不通过",
+      "ipId": "IP-05",
+      "conclusion": "PASS",
+      "evidence": [
+        "evidence/S06-line-replay.json",
+        "evidence/截图索引.md",
+        "evidence/副本合并.md"
+      ],
+      "verifiedParts": [
+        "隔离副本，助手代办。主线管理员按第 3 行粉质黏土和第 115 行分档接受 3 分，决定 573b49b3 对应记录 c0e2067a。下穿证据不足另行退回。"
+      ],
+      "notReachedParts": [],
+      "note": "原批失败及阻塞见合并前判定。按副本《趋势演练》《修正及验收》核对业务行为，网页覆盖另列。"
+    },
+    {
+      "id": "A3",
+      "requirement": "广白案例包端到端验收必须覆盖全部必需项",
+      "scenario": "任一必需项缺失即整体不通过",
+      "ipId": "IP-05",
+      "conclusion": "PASS",
+      "evidence": [
+        "evidence/S07-two-acknowledgements.json",
+        "evidence/S07-line-measures.json",
+        "evidence/S07-line-validation.json",
+        "evidence/S07-unit-rejected.json",
+        "evidence/截图索引.md",
+        "evidence/副本合并.md"
+      ],
+      "verifiedParts": [
+        "隔离副本，助手代办。采纳后沿用第 1 版。变更待审时关闭被拒，任务第 3 版仍开放。管理员退回变更，再关闭到第 4 版。"
+      ],
+      "notReachedParts": [],
+      "note": "原批失败及阻塞见合并前判定。按副本《处置首轮》《处置变更与关闭》核对业务行为，网页覆盖另列。"
+    },
+    {
+      "id": "A4",
+      "requirement": "广白案例包端到端验收必须覆盖全部必需项",
+      "scenario": "任一必需项缺失即整体不通过",
+      "ipId": "IP-05",
+      "conclusion": "PASS",
+      "evidence": [
+        "evidence/S09-before-supplement.json",
+        "evidence/S09-supplement.json",
+        "evidence/S10-prior.json",
+        "evidence/S10-corrected.json",
+        "evidence/S11-observations.json",
+        "evidence/副本合并.md"
+      ],
+      "verifiedParts": [
+        "隔离副本，助手代办。管理员决定 62987887 指向提交 9ad67810，仅生成草稿 8df3d4ea，未发布。原 5 mm 阈值不变。"
+      ],
+      "notReachedParts": [],
+      "note": "原批失败及阻塞见合并前判定。按副本《趋势演练》核对业务行为，网页覆盖另列。"
+    },
+    {
+      "id": "B3",
+      "requirement": "广白案例包端到端验收必须覆盖全部必需项",
+      "scenario": "任一必需项缺失即整体不通过",
+      "ipId": "IP-05",
+      "conclusion": "PASS",
+      "evidence": [
+        "evidence/截图索引.md",
+        "evidence/S04-gb-operator-frozen-unit.json",
+        "evidence/B3-inflight-rejected.json"
+      ],
+      "verifiedParts": [
+        "两单元联合预检，盾构掘进已独立启动并冻结，同步注浆有 82 个可读段但缺专项方案，未冻结或启动。",
+        "盾构掘进已有在途运行时页面禁启。以新的命令标识从正式 API 申请同一单元启动，授权成功后业务拒绝。前后仍为 6 份该单元快照，全工程 7 笔识别运行。"
+      ],
+      "notReachedParts": [],
+      "note": "合成样本，待甲方复核。助手代办。拒绝实测使用独立临时会话，已登出。按单元启动的核对不含识别结果验收。"
+    },
+    {
+      "id": "B5",
+      "requirement": "广白案例包端到端验收必须覆盖全部必需项",
+      "scenario": "任一必需项缺失即整体不通过",
+      "ipId": "IP-05",
+      "conclusion": "PASS",
+      "evidence": [
+        "evidence/S07-line-measures.json",
+        "evidence/S07-line-validation.json",
+        "evidence/S07-unit-rejected.json",
+        "evidence/截图索引.md",
+        "evidence/副本合并.md"
+      ],
+      "verifiedParts": [
+        "对未通过的候选按当前单元尝试送审，业务拒绝，未新增审批。",
+        "隔离副本，助手代办。提交冻结原候选，操作员自批被拒，管理员采纳后才执行。待审变更阻止关闭，退回后才关闭。"
+      ],
+      "notReachedParts": [],
+      "note": "原批失败及阻塞见合并前判定。按副本《处置首轮》《处置变更与关闭》核对业务行为，网页覆盖另列。"
+    },
+    {
+      "id": "B6",
+      "requirement": "广白案例包端到端验收必须覆盖全部必需项",
+      "scenario": "任一必需项缺失即整体不通过",
+      "ipId": "IP-05",
+      "conclusion": "PASS",
+      "evidence": [
+        "evidence/截图索引.md",
+        "evidence/B6-membership-audit.json",
+        "evidence/B6-role-recheck.json",
+        "evidence/S07-first-ack.json"
+      ],
+      "verifiedParts": [
+        "初始授权和本轮复核均为两个不同账号各一个有效工程角色。全期两份成员修订各只有一个角色。",
+        "实机操作员无确认授权，项目管理员确认成功。生产命令 Schema 接受两个单角色正例，拒绝双角色数组和附加角色字段。"
+      ],
+      "notReachedParts": [],
+      "note": "按 07 与票据 05、14 核验同一工程内角色互斥。双角色载荷只在本机 Schema 验证。按 02 设计未另设按提交人身份禁止自批的规则，管理员同时持有提交、决定动作，不能据此推断管理员必然不能批准本人提交。"
+    },
+    {
+      "id": "B7",
+      "requirement": "广白案例包端到端验收必须覆盖全部必需项",
+      "scenario": "任一必需项缺失即整体不通过",
+      "ipId": "IP-05",
+      "conclusion": "PASS",
+      "evidence": [
+        "evidence/B7-queue.json",
+        "evidence/截图索引.md"
+      ],
+      "verifiedParts": [
+        "运行中 Worker 并发上限为 4。六个独立资料清洗任务在两次进度读取时均为四运行、两排队，读取未占用执行名额。",
+        "首项完成后原排队任务继续并完成，另一项在排队时取消，尝试数、模型调用数均为零，有独立取消回执。",
+        "修复后实测 27 项分为 25 项和 2 项，刷新回到第一页，已选历史任务可查看。"
+      ],
+      "notReachedParts": [],
+      "note": "合成样本，待甲方复核。使用实际 DeepSeek-Flash。并发通过原部署业务接口发出，页面另行读回。"
+    }
+  ],
+  "overall": {
+    "conclusion": "通过",
+    "reason": "17/17 项业务实测通过。用户本人重放结果与冻结记录一致，并在会话中签核通过。网页抽查另列。"
+  }
+}

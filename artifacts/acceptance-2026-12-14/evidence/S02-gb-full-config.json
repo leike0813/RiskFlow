@@ -1,0 +1,102 @@
+{
+  "sample": "合成样本，待甲方复核",
+  "projectId": "gb-simulation-project",
+  "configRef": "gb-full-acceptance-v2",
+  "catalogRef": {
+    "entityId": "gb-full-policy-catalog",
+    "versionId": "20261215-gb-full-v2"
+  },
+  "policyTypes": [
+    "source-ingestion",
+    "agent-harness",
+    "cleaning",
+    "knowledge-validation",
+    "scoring-rules",
+    "hybrid-retrieval",
+    "retrieval-acceptance",
+    "retrieval-review",
+    "risk-candidate",
+    "identification-graph",
+    "retry",
+    "assessment-runtime",
+    "warning-runtime",
+    "response-generation",
+    "response-validation",
+    "response-agent",
+    "calibration",
+    "report-export",
+    "project-rule-compilation",
+    "rule-fact-extraction"
+  ],
+  "budgets": [
+    {
+      "policyRef": {
+        "entityId": "gb-project-rule-compilation-budget",
+        "versionId": "20261215-gb-full-v2"
+      },
+      "maxTurns": 4,
+      "maxWeightedTokens": 2097152,
+      "maxWallClockMs": 1800000
+    },
+    {
+      "policyRef": {
+        "entityId": "gb-rule-fact-extraction-budget",
+        "versionId": "20261215-gb-full-v2"
+      },
+      "maxTurns": 4,
+      "maxWeightedTokens": 2097152,
+      "maxWallClockMs": 1800000
+    }
+  ],
+  "modelIds": [
+    "DeepSeek-Flash",
+    "qwen3-embedding:4b"
+  ],
+  "forecast": {
+    "kind": "knowledge-release",
+    "reference": {
+      "entityId": "knowledge-release-884d0bbe-c2e2-45c0-bc70-31580c53a102",
+      "versionId": "1"
+    }
+  },
+  "calibrationTarget": {
+    "kind": "knowledge-release",
+    "reference": {
+      "entityId": "knowledge-release-05cec08e-e4e4-452a-a64b-83ef17f603c4",
+      "versionId": "1"
+    }
+  },
+  "siteContextCount": 15,
+  "datasetSha256": "833bf8fc6941a4949418489aaddd9a8912d5451025217682d514e3e0a1cf5c22",
+  "acceptance": {
+    "schemaVersion": "1",
+    "acceptancePolicyRef": {
+      "entityId": "physical-retrieval-acceptance-policy",
+      "versionId": "20261215-gb-full-v2"
+    },
+    "datasetRef": {
+      "entityId": "gb-retrieval-quality",
+      "versionId": "20261215-v1"
+    },
+    "syntheticSample": true,
+    "topK": 5,
+    "denseRecallAt5Min": 0.8,
+    "bm25RecallAt5Min": 0.8,
+    "rrfRecallAt5Min": 0.9,
+    "rrfNdcgAt5Min": 0.8,
+    "reconciliationRatioMin": 1,
+    "authorizationLeakageMax": 0,
+    "qdrantQueryP95MsMax": 2000,
+    "warmupRuns": 1,
+    "measuredRuns": 3
+  },
+  "compatibility": {
+    "entityId": "retrieval-projection-compatibility",
+    "versionId": "qdrant-1.19-a35df8ab021ee0bf48494d0659bfd7aa"
+  },
+  "policy": {
+    "entityId": "physical-hybrid-retrieval-policy",
+    "versionId": "20261215-gb-full-v2"
+  },
+  "storedProjectBindings": 1
+}

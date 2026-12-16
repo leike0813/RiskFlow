@@ -1,0 +1,577 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "checkedAt": "2026-12-16T01:06:47.461Z",
+  "method": "原库和恢复库只读比对。将 7 份单元冻结记录与工程工序绑定、已发布工序模型、机理版本及来源段逐项核对。按代际及版本分别读回检索状态，未执行未就绪与就绪代际的同题检索。",
+  "model": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+  "mechanism": "knowledge-release-43d56d85-9c9e-4354-8735-45e10ba25817",
+  "ids": [
+    "node-01-扩径准备",
+    "node-02-变径空间扩挖",
+    "node-03-刀盘扩径",
+    "node-04-盾体扩径",
+    "node-05-缩径转换"
+  ],
+  "edges": [
+    {
+      "edgeId": "edge-sequence-01",
+      "fromNodeId": "node-01-扩径准备",
+      "toNodeId": "node-02-变径空间扩挖",
+      "relationType": "时间先后关系"
+    },
+    {
+      "edgeId": "edge-sequence-02",
+      "fromNodeId": "node-02-变径空间扩挖",
+      "toNodeId": "node-03-刀盘扩径",
+      "relationType": "时间先后关系"
+    },
+    {
+      "edgeId": "edge-sequence-03",
+      "fromNodeId": "node-03-刀盘扩径",
+      "toNodeId": "node-04-盾体扩径",
+      "relationType": "时间先后关系"
+    },
+    {
+      "edgeId": "edge-sequence-04",
+      "fromNodeId": "node-04-盾体扩径",
+      "toNodeId": "node-05-缩径转换",
+      "relationType": "时间先后关系"
+    },
+    {
+      "edgeId": "edge-force-shield-to-cutter",
+      "fromNodeId": "node-03-刀盘扩径",
+      "toNodeId": "node-04-盾体扩径",
+      "relationType": "受力依赖关系"
+    }
+  ],
+  "bindings": [
+    {
+      "process_ref": {
+        "kind": "engineering-process",
+        "reference": {
+          "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+          "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+        }
+      },
+      "process_model_release_ref": {
+        "kind": "process-model-release",
+        "reference": {
+          "entityId": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+          "versionId": "1"
+        }
+      },
+      "node_id": "node-02-变径空间扩挖"
+    },
+    {
+      "process_ref": {
+        "kind": "engineering-process",
+        "reference": {
+          "entityId": "fab901bf-7a10-44e9-8c79-523322f7a02e",
+          "versionId": "d1afdc80-1922-400e-ba04-6f42e68cf016"
+        }
+      },
+      "process_model_release_ref": {
+        "kind": "process-model-release",
+        "reference": {
+          "entityId": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+          "versionId": "1"
+        }
+      },
+      "node_id": "node-03-刀盘扩径"
+    },
+    {
+      "process_ref": {
+        "kind": "engineering-process",
+        "reference": {
+          "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+          "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+        }
+      },
+      "process_model_release_ref": {
+        "kind": "process-model-release",
+        "reference": {
+          "entityId": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+          "versionId": "1"
+        }
+      },
+      "node_id": "node-04-盾体扩径"
+    },
+    {
+      "process_ref": {
+        "kind": "engineering-process",
+        "reference": {
+          "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+          "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+        }
+      },
+      "process_model_release_ref": {
+        "kind": "process-model-release",
+        "reference": {
+          "entityId": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+          "versionId": "1"
+        }
+      },
+      "node_id": "node-05-缩径转换"
+    }
+  ],
+  "frozen": [
+    {
+      "snapshot_id": "unit-preparation-432e9e90a1c6a8a35ce2c06233122578667260a2",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+            "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "nodes": [
+        {
+          "nodeId": "node-05-缩径转换",
+          "processModelReleaseRef": {
+            "kind": "process-model-release",
+            "reference": {
+              "entityId": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+              "versionId": "1"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "snapshot_id": "unit-preparation-5f3137fc692a40160009309400c050112652ef3f",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+            "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "nodes": [
+        {
+          "nodeId": "node-05-缩径转换",
+          "processModelReleaseRef": {
+            "kind": "process-model-release",
+            "reference": {
+              "entityId": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+              "versionId": "1"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "snapshot_id": "unit-preparation-61efff64fb784af034fb04bd643acef7aa4189dd",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "fab901bf-7a10-44e9-8c79-523322f7a02e",
+            "versionId": "d1afdc80-1922-400e-ba04-6f42e68cf016"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "2"
+          }
+        }
+      },
+      "nodes": [
+        {
+          "nodeId": "node-03-刀盘扩径",
+          "processModelReleaseRef": {
+            "kind": "process-model-release",
+            "reference": {
+              "entityId": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+              "versionId": "1"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "snapshot_id": "unit-preparation-816787974a220c492628e0959e1dc212bc84c260",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+            "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "nodes": [
+        {
+          "nodeId": "node-05-缩径转换",
+          "processModelReleaseRef": {
+            "kind": "process-model-release",
+            "reference": {
+              "entityId": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+              "versionId": "1"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "snapshot_id": "unit-preparation-9820b4dca4a473ea3072a87c0c3693f67e94c3fd",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+            "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "nodes": [
+        {
+          "nodeId": "node-05-缩径转换",
+          "processModelReleaseRef": {
+            "kind": "process-model-release",
+            "reference": {
+              "entityId": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+              "versionId": "1"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "snapshot_id": "unit-preparation-cda0e462bb2f001cad48f64cb9fa5e6593c4c4df",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+            "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "nodes": [
+        {
+          "nodeId": "node-05-缩径转换",
+          "processModelReleaseRef": {
+            "kind": "process-model-release",
+            "reference": {
+              "entityId": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+              "versionId": "1"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "snapshot_id": "unit-preparation-ee3dae4b6d00c237e5dcafc4687303ccbab71604",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+            "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "nodes": [
+        {
+          "nodeId": "node-05-缩径转换",
+          "processModelReleaseRef": {
+            "kind": "process-model-release",
+            "reference": {
+              "entityId": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+              "versionId": "1"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "locators": [
+    {
+      "item": "node-01-扩径准备",
+      "segments": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_7_7"
+      ]
+    },
+    {
+      "item": "node-02-变径空间扩挖",
+      "segments": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_11_11"
+      ]
+    },
+    {
+      "item": "node-03-刀盘扩径",
+      "segments": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_15_15"
+      ]
+    },
+    {
+      "item": "node-04-盾体扩径",
+      "segments": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_19_19"
+      ]
+    },
+    {
+      "item": "node-05-缩径转换",
+      "segments": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_23_23"
+      ]
+    },
+    {
+      "item": "edge-sequence-01",
+      "segments": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_27_27"
+      ]
+    },
+    {
+      "item": "edge-sequence-02",
+      "segments": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_31_31"
+      ]
+    },
+    {
+      "item": "edge-sequence-03",
+      "segments": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_35_35"
+      ]
+    },
+    {
+      "item": "edge-sequence-04",
+      "segments": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_39_39"
+      ]
+    },
+    {
+      "item": "edge-force-shield-to-cutter",
+      "segments": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_43_43"
+      ]
+    },
+    {
+      "item": "case-entry-01",
+      "kind": "case-library",
+      "nodes": null,
+      "segments": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_83_83"
+      ]
+    },
+    {
+      "item": "case-entry-02",
+      "kind": "case-library",
+      "nodes": null,
+      "segments": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_87_87"
+      ]
+    },
+    {
+      "item": "case-entry-03",
+      "kind": "case-library",
+      "nodes": null,
+      "segments": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_91_91"
+      ]
+    },
+    {
+      "item": "case-entry-04",
+      "kind": "case-library",
+      "nodes": null,
+      "segments": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_95_95"
+      ]
+    },
+    {
+      "item": "case-entry-05",
+      "kind": "case-library",
+      "nodes": null,
+      "segments": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_99_99"
+      ]
+    },
+    {
+      "item": "case-entry-06",
+      "kind": "case-library",
+      "nodes": null,
+      "segments": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_103_103"
+      ]
+    },
+    {
+      "item": "mechanism-01",
+      "kind": "risk-mechanism",
+      "nodes": [
+        "node-02-变径空间扩挖",
+        "node-03-刀盘扩径",
+        "node-05-缩径转换"
+      ],
+      "segments": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_47_47"
+      ]
+    },
+    {
+      "item": "mechanism-02",
+      "kind": "risk-mechanism",
+      "nodes": [
+        "node-02-变径空间扩挖",
+        "node-04-盾体扩径",
+        "node-05-缩径转换"
+      ],
+      "segments": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_51_51"
+      ]
+    },
+    {
+      "item": "mechanism-03",
+      "kind": "risk-mechanism",
+      "nodes": [
+        "node-03-刀盘扩径",
+        "node-04-盾体扩径",
+        "node-01-扩径准备"
+      ],
+      "segments": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_55_55"
+      ]
+    },
+    {
+      "item": "mechanism-04",
+      "kind": "risk-mechanism",
+      "nodes": [
+        "node-03-刀盘扩径",
+        "node-04-盾体扩径",
+        "node-05-缩径转换"
+      ],
+      "segments": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_59_59"
+      ]
+    },
+    {
+      "item": "mechanism-05",
+      "kind": "risk-mechanism",
+      "nodes": [
+        "node-01-扩径准备",
+        "node-04-盾体扩径",
+        "node-05-缩径转换"
+      ],
+      "segments": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_63_63"
+      ]
+    },
+    {
+      "item": "mechanism-06",
+      "kind": "risk-mechanism",
+      "nodes": [
+        "node-04-盾体扩径",
+        "node-05-缩径转换",
+        "node-01-扩径准备"
+      ],
+      "segments": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_67_67"
+      ]
+    },
+    {
+      "item": "standard-01-risk-management",
+      "kind": "standard-library",
+      "nodes": null,
+      "segments": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_71_71"
+      ]
+    },
+    {
+      "item": "standard-02-monitoring",
+      "kind": "standard-library",
+      "nodes": null,
+      "segments": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_75_75"
+      ]
+    },
+    {
+      "item": "standard-03-shield-construction",
+      "kind": "standard-library",
+      "nodes": null,
+      "segments": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_79_79"
+      ]
+    }
+  ],
+  "commonSource": {
+    "kind": "source-version",
+    "reference": {
+      "entityId": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+      "versionId": "1"
+    }
+  },
+  "scope": [
+    {
+      "kind": "spatial-scope",
+      "reference": {
+        "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+        "versionId": "3"
+      }
+    }
+  ],
+  "gen": [
+    {
+      "generation_id": "retrieval-generation:55936084f70e00bec69660a3343d91b1a6484bf1f0ee855ffb1daed370b29233",
+      "generation_version_id": "sha256:f6b15e041a4c1d9698a5e8e7a62d430d5759f772c543756d7ceb4f2bce0e9b4d",
+      "transitions": "building,ready,active",
+      "failure": null
+    },
+    {
+      "generation_id": "retrieval-generation:gb-simulation-project:derived-release:a68d8e0fff3b618459d89b04343fca98767c6a116db0998ae0f7e178a73c499c",
+      "generation_version_id": "sha256:80b49f65730012d40e72ddc03f5f0d8645ffa186ac13befc7f72f21ded152f0b",
+      "transitions": "building,ready,active",
+      "failure": null
+    },
+    {
+      "generation_id": "retrieval-generation:gb-simulation-project:derived-release:a68d8e0fff3b618459d89b04343fca98767c6a116db0998ae0f7e178a73c499c",
+      "generation_version_id": "sha256:b48efba8573ef21ebd5b63d3549be72a4d69b4f688c469fb1a47232239f5e82a",
+      "transitions": "building,failed",
+      "failure": "QUALITY_GATE_FAILED"
+    }
+  ]
+}

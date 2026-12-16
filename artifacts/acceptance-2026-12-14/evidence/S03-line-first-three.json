@@ -1,0 +1,851 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "operator": "助手使用 gb-operator 分别登记和导入",
+  "until": "2026-05-12T12:04:00+08:00",
+  "mixedWorkspace": "source-ingestion-auto-7208ac0c1a3c5e53a06e40412cf429464a8d5a1c",
+  "mixedResult": "自动整理含文字日志，预览受阻，未确认。对已登记两表单独整理。",
+  "sources": [
+    {
+      "batch_id": "import-521df8de-2a52-4493-bc7c-caa89f30a00c",
+      "file": "原始异常征兆观察日志.md",
+      "status": "succeeded",
+      "metadata": {
+        "name": "原始异常征兆观察日志.md",
+        "category": "engineering-document",
+        "occurredAt": "2026-05-12T04:04:00.000Z",
+        "documentType": "construction-handover",
+        "spatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "2"
+          }
+        },
+        "projectRevisionRef": {
+          "kind": "project-revision",
+          "reference": {
+            "entityId": "gb-simulation-project",
+            "versionId": "1"
+          }
+        }
+      },
+      "parsed_body_ref": {
+        "kind": "content-artifact",
+        "reference": {
+          "entityId": "source-import-draft-766461a58156dabf6763d76ff8c8c092d4106954:source-ingestion-draft-body",
+          "versionId": "sha256:b8ea719fab713ad205bf396db4b547eed2f58c4c591b9c8499a12592dc92dc3b"
+        }
+      },
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_f1afecce8a93942d605607f3f659addc",
+          "versionId": "1"
+        }
+      },
+      "source_artifact_ref": {
+        "kind": "content-artifact",
+        "reference": {
+          "entityId": "source-import-original-b5457789bd59de066fab6828edc231a9da1c6ef3",
+          "versionId": "sha256:156189729fa6414a37fe8fb57f4dc3acbf892a8d5c01ec792387511d53200675"
+        }
+      },
+      "spatial_scope_refs": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "2"
+          }
+        }
+      ],
+      "access_status": "ready",
+      "audit_entry_id": "audit-source-import-register-766461a58156dabf6763d76ff8c8c092d4106954",
+      "recorded_at": "2026-12-15T17:02:19.445+00:00",
+      "registered_by": "account-d4b83634-e635-4788-ad96-cc6175a669f0",
+      "source_segment_set_ref": {
+        "kind": "source-segment-set",
+        "reference": {
+          "entityId": "segment-set-source-parse-31b576cd1097aa2c399acca7ecebdd71f132720c4761b0528772ea6d2b9b3828",
+          "versionId": "1"
+        }
+      },
+      "segment_audit": "audit-source-parse-31b576cd1097aa2c399acca7ecebdd71f132720c4761b0528772ea6d2b9b3828",
+      "segments": 3
+    },
+    {
+      "batch_id": "import-521df8de-2a52-4493-bc7c-caa89f30a00c",
+      "file": "沉降_初始合法数据.csv",
+      "status": "succeeded",
+      "metadata": {
+        "name": "沉降_初始合法数据.csv",
+        "category": "engineering-document",
+        "occurredAt": "2026-05-12T04:04:00.000Z",
+        "documentType": "monitoring-observations",
+        "spatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "2"
+          }
+        },
+        "projectRevisionRef": {
+          "kind": "project-revision",
+          "reference": {
+            "entityId": "gb-simulation-project",
+            "versionId": "1"
+          }
+        }
+      },
+      "parsed_body_ref": {
+        "kind": "content-artifact",
+        "reference": {
+          "entityId": "source-import-draft-1c717ffda1347c247dc845f5d179d8c1d9980791:source-ingestion-draft-body",
+          "versionId": "sha256:a86e322dc296f6556c00cb15f1336211b4e8d9f55c22f3b176af78ae9d33f1d6"
+        }
+      },
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_f0f648e42c1926ec27bf1b59820d74da",
+          "versionId": "1"
+        }
+      },
+      "source_artifact_ref": {
+        "kind": "content-artifact",
+        "reference": {
+          "entityId": "source-import-original-5ce563911efb4e8f97e2fb6936f52f993769286b",
+          "versionId": "sha256:7548baf80d617eb8e563c2a4ac5fa72ec264404dbea78efdbde5303aae8523e4"
+        }
+      },
+      "spatial_scope_refs": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "2"
+          }
+        }
+      ],
+      "access_status": "ready",
+      "audit_entry_id": "audit-source-import-register-1c717ffda1347c247dc845f5d179d8c1d9980791",
+      "recorded_at": "2026-12-15T17:03:19.037+00:00",
+      "registered_by": "account-d4b83634-e635-4788-ad96-cc6175a669f0",
+      "source_segment_set_ref": {
+        "kind": "source-segment-set",
+        "reference": {
+          "entityId": "segment-set-source-parse-9e6c9dd84d5614942d29fe9c906a4a597650767908ed391c1ed56064547072b4",
+          "versionId": "1"
+        }
+      },
+      "segment_audit": "audit-source-parse-9e6c9dd84d5614942d29fe9c906a4a597650767908ed391c1ed56064547072b4",
+      "segments": 1
+    },
+    {
+      "batch_id": "import-521df8de-2a52-4493-bc7c-caa89f30a00c",
+      "file": "舱压_初始合法数据.csv",
+      "status": "succeeded",
+      "metadata": {
+        "name": "舱压_初始合法数据.csv",
+        "category": "engineering-document",
+        "occurredAt": "2026-05-12T04:04:00.000Z",
+        "documentType": "monitoring-observations",
+        "spatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "2"
+          }
+        },
+        "projectRevisionRef": {
+          "kind": "project-revision",
+          "reference": {
+            "entityId": "gb-simulation-project",
+            "versionId": "1"
+          }
+        }
+      },
+      "parsed_body_ref": {
+        "kind": "content-artifact",
+        "reference": {
+          "entityId": "source-import-draft-03941a7c388221a314e1c126082cfd56ce00e242:source-ingestion-draft-body",
+          "versionId": "sha256:6489d20c5572f30863dfc9a10d957fe1ab0d675cb192a4ee0bb27a84f6f58ce2"
+        }
+      },
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_ab9603028abdc8889848de129e55ba01",
+          "versionId": "1"
+        }
+      },
+      "source_artifact_ref": {
+        "kind": "content-artifact",
+        "reference": {
+          "entityId": "source-import-original-94c475bf49d9ac77fe6af5faa8d25e8a1d32f9dc",
+          "versionId": "sha256:85153722ef69b981164140e829d68f3242135cdd07b8b7b0bab82d22e837cad0"
+        }
+      },
+      "spatial_scope_refs": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "2"
+          }
+        }
+      ],
+      "access_status": "ready",
+      "audit_entry_id": "audit-source-import-register-03941a7c388221a314e1c126082cfd56ce00e242",
+      "recorded_at": "2026-12-15T17:03:20.041+00:00",
+      "registered_by": "account-d4b83634-e635-4788-ad96-cc6175a669f0",
+      "source_segment_set_ref": {
+        "kind": "source-segment-set",
+        "reference": {
+          "entityId": "segment-set-source-parse-38808a6b0b36fad02404cb54ef15e406e325b5ca4a588efc9eaa5f8a676c1783",
+          "versionId": "1"
+        }
+      },
+      "segment_audit": "audit-source-parse-38808a6b0b36fad02404cb54ef15e406e325b5ca4a588efc9eaa5f8a676c1783",
+      "segments": 1
+    }
+  ],
+  "samples": [
+    {
+      "series_id": "series-GB-LINE-CP-01",
+      "source_sample_key": "GB-LINE-S01",
+      "sampled_at": "2026-05-12T00:00:00+00:00",
+      "value": 148,
+      "unit": "kPa",
+      "canonical_value": 148,
+      "canonical_unit": "kPa",
+      "relation_kind": "original",
+      "source_metadata": {
+        "availableAt": "2026-05-12T00:03:00.000Z",
+        "sourceProvenance": {
+          "origins": [
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 2,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 4,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 5,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 1,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 3,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 6,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            }
+          ],
+          "original": {
+            "unit": "kPa",
+            "value": "148.0",
+            "observedAt": "2026-05-12T08:00:00+08:00"
+          },
+          "reviewRef": {
+            "entityId": "ingestion-b589ade22518568f389216769b1581532c4a8ed1",
+            "versionId": "sha256:02e2dc36b865ab9291f4bbd90f543c3574f79181a312dbba4f73be3979878077"
+          },
+          "correctionIds": [],
+          "preparedWorkspaceRef": {
+            "kind": "source-ingestion-workspace",
+            "reference": {
+              "entityId": "source-ingestion-2d747a65-19b9-493d-9040-6da1466f4d99",
+              "versionId": "3"
+            }
+          }
+        }
+      },
+      "spatial_scope_ref": {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+          "versionId": "2"
+        }
+      },
+      "occurred_at": "2026-12-15T17:06:32.089+00:00",
+      "audit_entry_id": "audit:monitoring-delivery-sequence:01a0b01a75b14902c68d41cb2015f5e813809ec5",
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_ab9603028abdc8889848de129e55ba01",
+          "versionId": "1"
+        }
+      },
+      "sample_version_ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S01",
+          "versionId": "1"
+        }
+      },
+      "monitoring_batch_ref": {
+        "kind": "monitoring-batch",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90",
+          "versionId": "1"
+        }
+      }
+    },
+    {
+      "series_id": "series-GB-LINE-CP-01",
+      "source_sample_key": "GB-LINE-S02",
+      "sampled_at": "2026-05-12T02:00:00+00:00",
+      "value": 156,
+      "unit": "kPa",
+      "canonical_value": 156,
+      "canonical_unit": "kPa",
+      "relation_kind": "original",
+      "source_metadata": {
+        "availableAt": "2026-05-12T02:03:00.000Z",
+        "sourceProvenance": {
+          "origins": [
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 2,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 4,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 5,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 1,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 3,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 6,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            }
+          ],
+          "original": {
+            "unit": "kPa",
+            "value": "156.0",
+            "observedAt": "2026-05-12T10:00:00+08:00"
+          },
+          "reviewRef": {
+            "entityId": "ingestion-b589ade22518568f389216769b1581532c4a8ed1",
+            "versionId": "sha256:02e2dc36b865ab9291f4bbd90f543c3574f79181a312dbba4f73be3979878077"
+          },
+          "correctionIds": [],
+          "preparedWorkspaceRef": {
+            "kind": "source-ingestion-workspace",
+            "reference": {
+              "entityId": "source-ingestion-2d747a65-19b9-493d-9040-6da1466f4d99",
+              "versionId": "3"
+            }
+          }
+        }
+      },
+      "spatial_scope_ref": {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+          "versionId": "2"
+        }
+      },
+      "occurred_at": "2026-12-15T17:06:32.089+00:00",
+      "audit_entry_id": "audit:monitoring-delivery-sequence:01a0b01a75b14902c68d41cb2015f5e813809ec5",
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_ab9603028abdc8889848de129e55ba01",
+          "versionId": "1"
+        }
+      },
+      "sample_version_ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S02",
+          "versionId": "1"
+        }
+      },
+      "monitoring_batch_ref": {
+        "kind": "monitoring-batch",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90",
+          "versionId": "1"
+        }
+      }
+    },
+    {
+      "series_id": "series-GB-LINE-CP-01",
+      "source_sample_key": "GB-LINE-S03",
+      "sampled_at": "2026-05-12T04:00:00+00:00",
+      "value": 188,
+      "unit": "kPa",
+      "canonical_value": 188,
+      "canonical_unit": "kPa",
+      "relation_kind": "original",
+      "source_metadata": {
+        "availableAt": "2026-05-12T04:04:00.000Z",
+        "sourceProvenance": {
+          "origins": [
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 2,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 4,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 5,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 1,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 3,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 6,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            }
+          ],
+          "original": {
+            "unit": "kPa",
+            "value": "188.0",
+            "observedAt": "2026-05-12T12:00:00+08:00"
+          },
+          "reviewRef": {
+            "entityId": "ingestion-b589ade22518568f389216769b1581532c4a8ed1",
+            "versionId": "sha256:02e2dc36b865ab9291f4bbd90f543c3574f79181a312dbba4f73be3979878077"
+          },
+          "correctionIds": [],
+          "preparedWorkspaceRef": {
+            "kind": "source-ingestion-workspace",
+            "reference": {
+              "entityId": "source-ingestion-2d747a65-19b9-493d-9040-6da1466f4d99",
+              "versionId": "3"
+            }
+          }
+        }
+      },
+      "spatial_scope_ref": {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+          "versionId": "2"
+        }
+      },
+      "occurred_at": "2026-12-15T17:06:32.089+00:00",
+      "audit_entry_id": "audit:monitoring-delivery-sequence:01a0b01a75b14902c68d41cb2015f5e813809ec5",
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_ab9603028abdc8889848de129e55ba01",
+          "versionId": "1"
+        }
+      },
+      "sample_version_ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90:GB-LINE-S03",
+          "versionId": "1"
+        }
+      },
+      "monitoring_batch_ref": {
+        "kind": "monitoring-batch",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-CP-01:e4a0b445c0f9d2d0080454fa704e1a90",
+          "versionId": "1"
+        }
+      }
+    },
+    {
+      "series_id": "series-GB-LINE-ST-01",
+      "source_sample_key": "GB-LINE-S01",
+      "sampled_at": "2026-05-12T00:00:00+00:00",
+      "value": 2.1,
+      "unit": "mm",
+      "canonical_value": 2.1,
+      "canonical_unit": "mm",
+      "relation_kind": "original",
+      "source_metadata": {
+        "availableAt": "2026-05-12T00:03:00.000Z",
+        "sourceProvenance": {
+          "origins": [
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 2,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 4,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 5,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 1,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 3,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 2,
+              "kind": "cell",
+              "column": 6,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            }
+          ],
+          "original": {
+            "unit": "mm",
+            "value": "2.1",
+            "observedAt": "2026-05-12T08:00:00+08:00"
+          },
+          "reviewRef": {
+            "entityId": "ingestion-cdae5a81228cfa4b7e453fe871df0bf746d6e635",
+            "versionId": "sha256:3f54be146316363af7518750ebc415f68c3ff862cac6b4060313b510a950577e"
+          },
+          "correctionIds": [],
+          "preparedWorkspaceRef": {
+            "kind": "source-ingestion-workspace",
+            "reference": {
+              "entityId": "source-ingestion-63443547-4245-4982-8979-e0717bc53b48",
+              "versionId": "3"
+            }
+          }
+        }
+      },
+      "spatial_scope_ref": {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+          "versionId": "2"
+        }
+      },
+      "occurred_at": "2026-12-15T17:09:26.27+00:00",
+      "audit_entry_id": "audit:monitoring-delivery-sequence:cbcd1bdec3f5b504c0882f1ff96746026fde9bb7",
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_f0f648e42c1926ec27bf1b59820d74da",
+          "versionId": "1"
+        }
+      },
+      "sample_version_ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S01",
+          "versionId": "1"
+        }
+      },
+      "monitoring_batch_ref": {
+        "kind": "monitoring-batch",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae",
+          "versionId": "1"
+        }
+      }
+    },
+    {
+      "series_id": "series-GB-LINE-ST-01",
+      "source_sample_key": "GB-LINE-S02",
+      "sampled_at": "2026-05-12T02:00:00+00:00",
+      "value": 3.2,
+      "unit": "mm",
+      "canonical_value": 3.2,
+      "canonical_unit": "mm",
+      "relation_kind": "original",
+      "source_metadata": {
+        "availableAt": "2026-05-12T02:03:00.000Z",
+        "sourceProvenance": {
+          "origins": [
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 2,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 4,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 5,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 1,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 3,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 3,
+              "kind": "cell",
+              "column": 6,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            }
+          ],
+          "original": {
+            "unit": "mm",
+            "value": "3.2",
+            "observedAt": "2026-05-12T10:00:00+08:00"
+          },
+          "reviewRef": {
+            "entityId": "ingestion-cdae5a81228cfa4b7e453fe871df0bf746d6e635",
+            "versionId": "sha256:3f54be146316363af7518750ebc415f68c3ff862cac6b4060313b510a950577e"
+          },
+          "correctionIds": [],
+          "preparedWorkspaceRef": {
+            "kind": "source-ingestion-workspace",
+            "reference": {
+              "entityId": "source-ingestion-63443547-4245-4982-8979-e0717bc53b48",
+              "versionId": "3"
+            }
+          }
+        }
+      },
+      "spatial_scope_ref": {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+          "versionId": "2"
+        }
+      },
+      "occurred_at": "2026-12-15T17:09:26.27+00:00",
+      "audit_entry_id": "audit:monitoring-delivery-sequence:cbcd1bdec3f5b504c0882f1ff96746026fde9bb7",
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_f0f648e42c1926ec27bf1b59820d74da",
+          "versionId": "1"
+        }
+      },
+      "sample_version_ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S02",
+          "versionId": "1"
+        }
+      },
+      "monitoring_batch_ref": {
+        "kind": "monitoring-batch",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae",
+          "versionId": "1"
+        }
+      }
+    },
+    {
+      "series_id": "series-GB-LINE-ST-01",
+      "source_sample_key": "GB-LINE-S03",
+      "sampled_at": "2026-05-12T04:00:00+00:00",
+      "value": 5.4,
+      "unit": "mm",
+      "canonical_value": 5.4,
+      "canonical_unit": "mm",
+      "relation_kind": "original",
+      "source_metadata": {
+        "availableAt": "2026-05-12T04:04:00.000Z",
+        "sourceProvenance": {
+          "origins": [
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 2,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 4,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 5,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 1,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 3,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            },
+            {
+              "row": 4,
+              "kind": "cell",
+              "column": 6,
+              "tableId": "csv_1",
+              "sourceKey": "1"
+            }
+          ],
+          "original": {
+            "unit": "mm",
+            "value": "5.4",
+            "observedAt": "2026-05-12T12:00:00+08:00"
+          },
+          "reviewRef": {
+            "entityId": "ingestion-cdae5a81228cfa4b7e453fe871df0bf746d6e635",
+            "versionId": "sha256:3f54be146316363af7518750ebc415f68c3ff862cac6b4060313b510a950577e"
+          },
+          "correctionIds": [],
+          "preparedWorkspaceRef": {
+            "kind": "source-ingestion-workspace",
+            "reference": {
+              "entityId": "source-ingestion-63443547-4245-4982-8979-e0717bc53b48",
+              "versionId": "3"
+            }
+          }
+        }
+      },
+      "spatial_scope_ref": {
+        "kind": "spatial-scope",
+        "reference": {
+          "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+          "versionId": "2"
+        }
+      },
+      "occurred_at": "2026-12-15T17:09:26.27+00:00",
+      "audit_entry_id": "audit:monitoring-delivery-sequence:cbcd1bdec3f5b504c0882f1ff96746026fde9bb7",
+      "source_version_ref": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_f0f648e42c1926ec27bf1b59820d74da",
+          "versionId": "1"
+        }
+      },
+      "sample_version_ref": {
+        "kind": "monitoring-sample-version",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae:GB-LINE-S03",
+          "versionId": "1"
+        }
+      },
+      "monitoring_batch_ref": {
+        "kind": "monitoring-batch",
+        "reference": {
+          "entityId": "monitoring-batch:series-GB-LINE-ST-01:cd63bdb8b3f0f30bfb36c888f20eeeae",
+          "versionId": "1"
+        }
+      }
+    }
+  ]
+}

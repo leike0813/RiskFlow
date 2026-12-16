@@ -1,0 +1,113 @@
+{
+  "sample": "合成样本，待甲方复核",
+  "records": [
+    {
+      "file_name": "注浆压力-01.csv",
+      "source_entity_id": "s_12e672ff3a008dd3c492f7f23c4562fc",
+      "revision_no": 2,
+      "visibility": "restricted",
+      "created_at": "2026-12-15T12:29:06.69+00:00",
+      "source_access_grant_id": "source-grant-05d84037-bf3d-494b-9856-c083970ecb81",
+      "revision_id": "source-access-revision-4ea4d78c-4d77-46c1-a1d5-0048b42b0fd7",
+      "accounts": [
+        "account-b904ab25-bfc7-4042-b5f9-759d7727b372",
+        "account-d4b83634-e635-4788-ad96-cc6175a669f0"
+      ],
+      "scopes": [
+        "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1"
+      ],
+      "audit": "audit-d75175eb-48c5-4db2-b796-b184b52542f6",
+      "actor": "account-b904ab25-bfc7-4042-b5f9-759d7727b372"
+    },
+    {
+      "file_name": "地下水位-01.csv",
+      "source_entity_id": "s_d8fe50eccb507188a46bd4865b171969",
+      "revision_no": 2,
+      "visibility": "restricted",
+      "created_at": "2026-12-15T12:29:38.951+00:00",
+      "source_access_grant_id": "source-grant-11b89ef8-760e-4850-ae34-4a5ed9195878",
+      "revision_id": "source-access-revision-af930f2c-ce6f-4c14-930d-f29e82c806ce",
+      "accounts": [
+        "account-b904ab25-bfc7-4042-b5f9-759d7727b372",
+        "account-d4b83634-e635-4788-ad96-cc6175a669f0"
+      ],
+      "scopes": [
+        "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1"
+      ],
+      "audit": "audit-5456196b-7bfe-4e01-a2fc-50742ed6c962",
+      "actor": "account-b904ab25-bfc7-4042-b5f9-759d7727b372"
+    },
+    {
+      "file_name": "泥水压力-01.csv",
+      "source_entity_id": "s_62c77328f90ce3939cc465d55373b776",
+      "revision_no": 2,
+      "visibility": "restricted",
+      "created_at": "2026-12-15T12:29:53.213+00:00",
+      "source_access_grant_id": "source-grant-3990fa2d-a502-408c-a9e5-471a223eda89",
+      "revision_id": "source-access-revision-5116bdf4-9160-4407-8b14-bcbd8365030c",
+      "accounts": [
+        "account-b904ab25-bfc7-4042-b5f9-759d7727b372",
+        "account-d4b83634-e635-4788-ad96-cc6175a669f0"
+      ],
+      "scopes": [
+        "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1"
+      ],
+      "audit": "audit-1f20a417-0784-4235-afa8-8ee3ed68fef4",
+      "actor": "account-b904ab25-bfc7-4042-b5f9-759d7727b372"
+    },
+    {
+      "file_name": "支护结构变形-01.csv",
+      "source_entity_id": "s_da3adb0dd4baf820d2564bacf291989a",
+      "revision_no": 2,
+      "visibility": "restricted",
+      "created_at": "2026-12-15T12:30:07.943+00:00",
+      "source_access_grant_id": "source-grant-62110457-8c7c-4ae1-b560-57cab0cec129",
+      "revision_id": "source-access-revision-633f5438-9711-4860-8a03-66d2f79b9c9e",
+      "accounts": [
+        "account-b904ab25-bfc7-4042-b5f9-759d7727b372",
+        "account-d4b83634-e635-4788-ad96-cc6175a669f0"
+      ],
+      "scopes": [
+        "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1"
+      ],
+      "audit": "audit-304b3588-7021-4ffa-954b-0aa619767980",
+      "actor": "account-b904ab25-bfc7-4042-b5f9-759d7727b372"
+    },
+    {
+      "file_name": "地表沉降-01.csv",
+      "source_entity_id": "s_317b6cbbdac9e71d1efab43177f767d0",
+      "revision_no": 2,
+      "visibility": "restricted",
+      "created_at": "2026-12-15T12:30:22.171+00:00",
+      "source_access_grant_id": "source-grant-f8afbd10-0e5b-4cca-8bcf-8329268aaf58",
+      "revision_id": "source-access-revision-efecf95d-1ae2-45ce-acfd-43ebe5ce0916",
+      "accounts": [
+        "account-b904ab25-bfc7-4042-b5f9-759d7727b372",
+        "account-d4b83634-e635-4788-ad96-cc6175a669f0"
+      ],
+      "scopes": [
+        "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1"
+      ],
+      "audit": "audit-23cf852d-68a9-4fa0-86cd-73de6e6eaabe",
+      "actor": "account-b904ab25-bfc7-4042-b5f9-759d7727b372"
+    },
+    {
+      "file_name": "盾构姿态参数-01.csv",
+      "source_entity_id": "s_9ecd311340ebb4161c531c6076684d14",
+      "revision_no": 2,
+      "visibility": "restricted",
+      "created_at": "2026-12-15T12:30:38.737+00:00",
+      "source_access_grant_id": "source-grant-1d1262ee-feab-430b-9182-3201090e9b7f",
+      "revision_id": "source-access-revision-83c70671-aab1-46f7-bf49-4ab83b62cac4",
+      "accounts": [
+        "account-b904ab25-bfc7-4042-b5f9-759d7727b372",
+        "account-d4b83634-e635-4788-ad96-cc6175a669f0"
+      ],
+      "scopes": [
+        "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1"
+      ],
+      "audit": "audit-c10b78b2-20f9-4bc3-a39d-78289de1c6f1",
+      "actor": "account-b904ab25-bfc7-4042-b5f9-759d7727b372"
+    }
+  ]
+}

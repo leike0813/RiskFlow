@@ -1,0 +1,242 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "checkedAt": "2026-12-16T01:08:13.772Z",
+  "scope": "N11。只读比对原库与恢复库，以原候选、工程规则发布、实际策略及三份现场条件重放生产校验函数。工程规则包五条均为人工核查，evaluateRuleRuntimeConstraints 未产生可计算的识别约束。未重走授权及工程规则准备流程。首次未传工程规则检查输入时多报两条缺项，按冻结版本读入后逐项匹配三笔历史结果。没有修改现场策略或提交建议。",
+  "head": "2311586c",
+  "candidate": "recommendation-candidate-7fc83fe5fd1d4f546df9d5c83e814051",
+  "catalog": {
+    "entityId": "gb-full-policy-catalog",
+    "versionId": "20261216-gb-s03-v5"
+  },
+  "validationPolicy": {
+    "schemaVersion": "1",
+    "policyRef": {
+      "entityId": "physical-response-validation-policy",
+      "versionId": "20261215-gb-full-v3"
+    },
+    "projectId": "gb-simulation-project",
+    "targetIndicators": [
+      {
+        "indicatorItem": "indicator-consequence-settlement",
+        "targetValue": "0"
+      },
+      {
+        "indicatorItem": "indicator-possibility-excavation",
+        "targetValue": "0"
+      },
+      {
+        "indicatorItem": "indicator-possibility-stratum",
+        "targetValue": "1"
+      }
+    ],
+    "reviewedStandardEvidence": [],
+    "contraindicationRules": [
+      {
+        "contraindicationId": "unverified-trigger-indicator",
+        "triggerTypes": [
+          "风险等级超过风险可接受阈值",
+          "监测指标越限",
+          "趋势/加速度/异常评分越限",
+          "多指标联合规则命中"
+        ]
+      }
+    ],
+    "executableProcessStatuses": [
+      "扩径准备-资源齐备",
+      "变径空间扩挖-资源齐备",
+      "刀盘扩径-资源齐备",
+      "盾体扩径-资源齐备",
+      "缩径转换-资源齐备"
+    ]
+  },
+  "library": "knowledge-release-cdc3ac39-0af3-4d60-802a-67b6d76029d8",
+  "constraints": [
+    {
+      "measureId": "measure-01",
+      "contraindications": [
+        "unverified-trigger-indicator"
+      ],
+      "evidenceRequirements": [
+        "monitoring-record",
+        "shift-log"
+      ],
+      "targetIndicatorIds": [
+        "indicator-consequence-settlement",
+        "indicator-possibility-excavation",
+        "indicator-possibility-stratum"
+      ]
+    },
+    {
+      "measureId": "measure-02",
+      "contraindications": [
+        "unverified-trigger-indicator"
+      ],
+      "evidenceRequirements": [
+        "monitoring-record",
+        "shift-log"
+      ],
+      "targetIndicatorIds": [
+        "indicator-consequence-settlement",
+        "indicator-possibility-excavation",
+        "indicator-possibility-stratum"
+      ]
+    },
+    {
+      "measureId": "measure-03",
+      "contraindications": [
+        "unverified-trigger-indicator"
+      ],
+      "evidenceRequirements": [
+        "monitoring-record",
+        "shift-log"
+      ],
+      "targetIndicatorIds": [
+        "indicator-consequence-settlement",
+        "indicator-possibility-excavation",
+        "indicator-possibility-stratum"
+      ]
+    },
+    {
+      "measureId": "measure-04",
+      "contraindications": [
+        "unverified-trigger-indicator"
+      ],
+      "evidenceRequirements": [
+        "monitoring-record",
+        "shift-log"
+      ],
+      "targetIndicatorIds": [
+        "indicator-consequence-settlement",
+        "indicator-possibility-excavation",
+        "indicator-possibility-stratum"
+      ]
+    },
+    {
+      "measureId": "measure-05",
+      "contraindications": [
+        "unverified-trigger-indicator"
+      ],
+      "evidenceRequirements": [
+        "monitoring-record",
+        "shift-log"
+      ],
+      "targetIndicatorIds": [
+        "indicator-consequence-settlement",
+        "indicator-possibility-excavation",
+        "indicator-possibility-stratum"
+      ]
+    },
+    {
+      "measureId": "measure-06",
+      "contraindications": [
+        "unverified-trigger-indicator"
+      ],
+      "evidenceRequirements": [
+        "monitoring-record",
+        "shift-log"
+      ],
+      "targetIndicatorIds": [
+        "indicator-consequence-settlement",
+        "indicator-possibility-excavation",
+        "indicator-possibility-stratum"
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "validationId": "recommendation-validation-6f593ee43b84758ed553addacd0fa2b6",
+      "site": {
+        "entityId": "gb-line-s03-site-context-node-03-resourced",
+        "versionId": "1"
+      },
+      "results": {
+        "triggerConsistency": {
+          "passed": false,
+          "issues": [
+            "trigger-mapping-unavailable: 24d3cfa7-c4bd-41d0-9643-88c564ba0ae5/threshold-slurry-pressure-value",
+            "trigger-mapping-unavailable: 557f3cd7-056c-46df-b79e-829f7a3b1589/joint-settlement-pressure"
+          ]
+        },
+        "standardsCompliance": {
+          "passed": false,
+          "issues": [
+            "standard-evidence-unavailable: measure-03/monitoring-record",
+            "standard-evidence-unavailable: measure-03/shift-log",
+            "contraindication-triggered: measure-03/unverified-trigger-indicator"
+          ]
+        },
+        "siteFeasibility": {
+          "passed": true,
+          "issues": []
+        }
+      },
+      "audit": "audit-gb-line-s03-validate-v6-gb-line-s03-site-context-node-03-resourced:recommendation-validation"
+    },
+    {
+      "validationId": "recommendation-validation-7eb8a52139dfa51024935ef031846560",
+      "site": {
+        "entityId": "gb-line-s03-site-context-node-03-understaffed",
+        "versionId": "1"
+      },
+      "results": {
+        "triggerConsistency": {
+          "passed": false,
+          "issues": [
+            "trigger-mapping-unavailable: 24d3cfa7-c4bd-41d0-9643-88c564ba0ae5/threshold-slurry-pressure-value",
+            "trigger-mapping-unavailable: 557f3cd7-056c-46df-b79e-829f7a3b1589/joint-settlement-pressure"
+          ]
+        },
+        "standardsCompliance": {
+          "passed": false,
+          "issues": [
+            "standard-evidence-unavailable: measure-03/monitoring-record",
+            "standard-evidence-unavailable: measure-03/shift-log",
+            "contraindication-triggered: measure-03/unverified-trigger-indicator"
+          ]
+        },
+        "siteFeasibility": {
+          "passed": false,
+          "issues": [
+            "resource-unavailable: measure-03/inspection-crew",
+            "resource-unavailable: measure-03/synthetic-material-kit",
+            "process-not-executable: 刀盘扩径-资源不足"
+          ]
+        }
+      },
+      "audit": "audit-gb-line-s03-validate-v6-gb-line-s03-site-context-node-03-understaffed:recommendation-validation"
+    },
+    {
+      "validationId": "recommendation-validation-9fd1427b9ef2bd1580943ae1016c0133",
+      "site": {
+        "entityId": "gb-line-s03-site-context-node-03-taboo",
+        "versionId": "1"
+      },
+      "results": {
+        "triggerConsistency": {
+          "passed": false,
+          "issues": [
+            "trigger-mapping-unavailable: 24d3cfa7-c4bd-41d0-9643-88c564ba0ae5/threshold-slurry-pressure-value",
+            "trigger-mapping-unavailable: 557f3cd7-056c-46df-b79e-829f7a3b1589/joint-settlement-pressure"
+          ]
+        },
+        "standardsCompliance": {
+          "passed": false,
+          "issues": [
+            "standard-evidence-unavailable: measure-03/monitoring-record",
+            "standard-evidence-unavailable: measure-03/shift-log",
+            "contraindication-triggered: measure-03/unverified-trigger-indicator"
+          ]
+        },
+        "siteFeasibility": {
+          "passed": false,
+          "issues": [
+            "process-not-executable: 刀盘扩径-禁忌约束",
+            "site-constraint-hit: measure-03/unverified-trigger-indicator"
+          ]
+        }
+      },
+      "audit": "audit-gb-line-s03-validate-v6-gb-line-s03-site-context-node-03-taboo:recommendation-validation"
+    }
+  ],
+  "recommendationCount": 0
+}

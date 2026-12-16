@@ -1,0 +1,1443 @@
+{
+  "sample": "合成样本，待甲方复核",
+  "baseline": [
+    "S03-gb-segment-bindings.json",
+    "S03-gb-bindings.json"
+  ],
+  "scope": "S01-gb-stage-override.json",
+  "checks": "原绑定标识、具体来源版本及段号或序列、工序版本、区段实体不变，区段从 3 到 4，绑定从 1 到 2，38 笔最新绑定生效，审计独立。",
+  "history": [
+    {
+      "kind": "series",
+      "no": 2,
+      "count": 19,
+      "audited": 19
+    },
+    {
+      "kind": "series",
+      "no": 1,
+      "count": 19,
+      "audited": 19
+    },
+    {
+      "kind": "segment",
+      "no": 2,
+      "count": 19,
+      "audited": 19
+    },
+    {
+      "kind": "segment",
+      "no": 1,
+      "count": 19,
+      "audited": 19
+    }
+  ],
+  "bindings": [
+    {
+      "kind": "segment",
+      "id": "0805717f-b1a2-44b7-8347-dee177d30d7e",
+      "version": "51aabf3d-51b9-4f66-b334-ae36839a57d2",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:45:16.866+00:00",
+      "action": "engineering-data.bind-segment",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+            "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_250996cc639475f579318c8f5b10b97b",
+          "versionId": "1"
+        }
+      },
+      "segment": "s_250996cc639475f579318c8f5b10b97b-p3556a9b2135989eb5f78f338a46c5955235883fde0dc97e71b8a09171d34dfd1_mineru_table_p2_b2-mineru_table_p2_b2",
+      "audit": "audit-web-bind-segment-gb-simulation-project-5110a98d-5cd1-4e48-94cc-8e07ce72a330",
+      "process": "同步注浆",
+      "audited": true
+    },
+    {
+      "kind": "segment",
+      "id": "341da949-e36d-427a-b869-b0ec54d2d488",
+      "version": "458f6e93-a1e2-4fe8-a9e8-fca624531910",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:49:24.057+00:00",
+      "action": "engineering-data.bind-segment",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+            "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_232a11fb79af337df219161a2be69291",
+          "versionId": "1"
+        }
+      },
+      "segment": "s_232a11fb79af337df219161a2be69291-p9fcb7e6f5f3b06140b73fc6f5cd1102eb7214e35e95dbcbcf232609664850260_csv_1-csv_1",
+      "audit": "audit-web-bind-segment-gb-simulation-project-82bbcfa2-ed90-4fcf-8be8-06f8e844a54c",
+      "process": "同步注浆",
+      "audited": true
+    },
+    {
+      "kind": "segment",
+      "id": "4d13d070-599d-41bd-9de2-cafef852672d",
+      "version": "97cff1ca-21fc-4aa0-a8a2-f2197bfbee07",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:48:31.693+00:00",
+      "action": "engineering-data.bind-segment",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+            "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_815b27bb0f26b36670c5499fb51cbce8",
+          "versionId": "1"
+        }
+      },
+      "segment": "s_815b27bb0f26b36670c5499fb51cbce8-pa89c671a54e0773331db7fa39f15f8ea16b2ded590a4adc5f7ad2e842993262f_mineru_table_p3_b2-mineru_table_p3_b2",
+      "audit": "audit-web-bind-segment-gb-simulation-project-5b064483-c004-442e-a5c3-b4f710302928",
+      "process": "同步注浆",
+      "audited": true
+    },
+    {
+      "kind": "segment",
+      "id": "5472091d-7ca1-42fc-9011-480574d69dd5",
+      "version": "2f27d9ce-2c7e-48ee-bd16-298adb5df939",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:47:12.383+00:00",
+      "action": "engineering-data.bind-segment",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+            "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_bb867a0573a1fcacc7dc2576fdedfc24",
+          "versionId": "1"
+        }
+      },
+      "segment": "s_bb867a0573a1fcacc7dc2576fdedfc24-pce22dec2c70bf5914ec413caffe19da79513cf9874083f0b4177072d1ec0e537_________-region_p1_b11",
+      "audit": "audit-web-bind-segment-gb-simulation-project-6dd1361e-0e6f-4694-9db0-cea197412168",
+      "process": "同步注浆",
+      "audited": true
+    },
+    {
+      "kind": "segment",
+      "id": "5948438f-cc98-41d4-8985-070a44a513ae",
+      "version": "c6036d26-fc1d-47de-8247-e610613ef8f3",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:47:58.334+00:00",
+      "action": "engineering-data.bind-segment",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+            "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_815b27bb0f26b36670c5499fb51cbce8",
+          "versionId": "1"
+        }
+      },
+      "segment": "s_815b27bb0f26b36670c5499fb51cbce8-pa89c671a54e0773331db7fa39f15f8ea16b2ded590a4adc5f7ad2e842993262f_mineru_table_p2_b2-mineru_table_p2_b2",
+      "audit": "audit-web-bind-segment-gb-simulation-project-b0901013-4cc0-4eb5-a7cb-01d38219d0e1",
+      "process": "同步注浆",
+      "audited": true
+    },
+    {
+      "kind": "segment",
+      "id": "701f0a99-e965-47ac-a961-bf5d5162d26c",
+      "version": "044563a1-2f61-4a81-aeb9-2a0a5775f4ab",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:47:21.611+00:00",
+      "action": "engineering-data.bind-segment",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+            "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_bb867a0573a1fcacc7dc2576fdedfc24",
+          "versionId": "1"
+        }
+      },
+      "segment": "s_bb867a0573a1fcacc7dc2576fdedfc24-pce22dec2c70bf5914ec413caffe19da79513cf9874083f0b4177072d1ec0e537_________-region_p1_b13",
+      "audit": "audit-web-bind-segment-gb-simulation-project-4acf1c51-13b5-4f2b-b2e8-6e2802def9cc",
+      "process": "同步注浆",
+      "audited": true
+    },
+    {
+      "kind": "segment",
+      "id": "9aabb63b-3b31-4f71-968c-8a58b20a4627",
+      "version": "d570be97-5822-4bca-85d0-9f2698597cbe",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:48:21.709+00:00",
+      "action": "engineering-data.bind-segment",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+            "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_815b27bb0f26b36670c5499fb51cbce8",
+          "versionId": "1"
+        }
+      },
+      "segment": "s_815b27bb0f26b36670c5499fb51cbce8-pa89c671a54e0773331db7fa39f15f8ea16b2ded590a4adc5f7ad2e842993262f_mineru_table_p2_b10-mineru_table_p2_b10",
+      "audit": "audit-web-bind-segment-gb-simulation-project-e94436aa-1aec-4bc0-b55a-253f14e472c8",
+      "process": "同步注浆",
+      "audited": true
+    },
+    {
+      "kind": "segment",
+      "id": "d58bdfd8-e7e9-4314-a29f-72a85637d17c",
+      "version": "2b4b78db-9ff5-4219-ac02-d895786950eb",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:44:28.948+00:00",
+      "action": "engineering-data.bind-segment",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+            "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_250996cc639475f579318c8f5b10b97b",
+          "versionId": "1"
+        }
+      },
+      "segment": "s_250996cc639475f579318c8f5b10b97b-p3556a9b2135989eb5f78f338a46c5955235883fde0dc97e71b8a09171d34dfd1_mineru_table_p1_b7-mineru_table_p1_b7",
+      "audit": "audit-web-bind-segment-gb-simulation-project-c1c696ac-72b0-4579-81cd-ecb30fd24899",
+      "process": "同步注浆",
+      "audited": true
+    },
+    {
+      "kind": "segment",
+      "id": "de22040e-efc5-4136-8cd6-5c9ef11d911a",
+      "version": "ed771a4a-39ca-4f51-9df3-28f42d3d7cf0",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:48:41.662+00:00",
+      "action": "engineering-data.bind-segment",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+            "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_815b27bb0f26b36670c5499fb51cbce8",
+          "versionId": "1"
+        }
+      },
+      "segment": "s_815b27bb0f26b36670c5499fb51cbce8-pa89c671a54e0773331db7fa39f15f8ea16b2ded590a4adc5f7ad2e842993262f_mineru_table_p3_b4-mineru_table_p3_b4",
+      "audit": "audit-web-bind-segment-gb-simulation-project-6587e5b2-b384-4720-8ad5-6814a49008d6",
+      "process": "同步注浆",
+      "audited": true
+    },
+    {
+      "kind": "segment",
+      "id": "ef6cb939-b6e5-4bdf-a352-e91f935a537d",
+      "version": "736b78c8-c360-4ebf-b7e6-eafaa208ec8a",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:45:47.395+00:00",
+      "action": "engineering-data.bind-segment",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+            "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_5be53fad9a263e402d034b666984f4f6",
+          "versionId": "1"
+        }
+      },
+      "segment": "s_5be53fad9a263e402d034b666984f4f6-p3bbc318dac238b4a1d37824af40748d403bd7200dc73f10a555b969b4c007131_mineru_table_p1_b7-mineru_table_p1_b7",
+      "audit": "audit-web-bind-segment-gb-simulation-project-c03190a3-4a57-4be9-9217-fedde8c6944c",
+      "process": "同步注浆",
+      "audited": true
+    },
+    {
+      "kind": "segment",
+      "id": "fef6c3e9-59ea-452d-a223-27f7ab6bbe9e",
+      "version": "33c6ab96-4598-4fd7-b763-74e704558543",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:45:07.646+00:00",
+      "action": "engineering-data.bind-segment",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+            "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_250996cc639475f579318c8f5b10b97b",
+          "versionId": "1"
+        }
+      },
+      "segment": "s_250996cc639475f579318c8f5b10b97b-p3556a9b2135989eb5f78f338a46c5955235883fde0dc97e71b8a09171d34dfd1_mineru_table_p2_b1-mineru_table_p2_b1",
+      "audit": "audit-web-bind-segment-gb-simulation-project-93e08467-6bc6-49cc-aa35-eb148ca65229",
+      "process": "同步注浆",
+      "audited": true
+    },
+    {
+      "kind": "segment",
+      "id": "0162ccc3-664f-448a-b57a-3bdc803aab97",
+      "version": "47d3c2c4-9677-455d-842a-30829d5a14bc",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:49:44.939+00:00",
+      "action": "engineering-data.bind-segment",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+            "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_232a11fb79af337df219161a2be69291",
+          "versionId": "1"
+        }
+      },
+      "segment": "s_232a11fb79af337df219161a2be69291-p9fcb7e6f5f3b06140b73fc6f5cd1102eb7214e35e95dbcbcf232609664850260_csv_1-csv_1",
+      "audit": "audit-web-bind-segment-gb-simulation-project-34e57aed-5a63-40c6-8c48-ac7d43afef46",
+      "process": "盾构掘进",
+      "audited": true
+    },
+    {
+      "kind": "segment",
+      "id": "1ca64a3a-5bb0-41d3-aefe-cae060547f03",
+      "version": "704770db-400d-498d-89d2-cbb573f05f1c",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:50:33.862+00:00",
+      "action": "engineering-data.bind-segment",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+            "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_815b27bb0f26b36670c5499fb51cbce8",
+          "versionId": "1"
+        }
+      },
+      "segment": "s_815b27bb0f26b36670c5499fb51cbce8-pa89c671a54e0773331db7fa39f15f8ea16b2ded590a4adc5f7ad2e842993262f_mineru_table_p3_b8-mineru_table_p3_b8",
+      "audit": "audit-web-bind-segment-gb-simulation-project-788a8e43-b886-4b71-bc87-1ceff2f9a501",
+      "process": "盾构掘进",
+      "audited": true
+    },
+    {
+      "kind": "segment",
+      "id": "46235d39-64bc-45d2-acc2-c0ac89aa3b03",
+      "version": "d39ce05c-abe0-4236-9b14-8bae6261c979",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:50:12.349+00:00",
+      "action": "engineering-data.bind-segment",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+            "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_bb867a0573a1fcacc7dc2576fdedfc24",
+          "versionId": "1"
+        }
+      },
+      "segment": "s_bb867a0573a1fcacc7dc2576fdedfc24-pce22dec2c70bf5914ec413caffe19da79513cf9874083f0b4177072d1ec0e537_________-region_p1_b14",
+      "audit": "audit-web-bind-segment-gb-simulation-project-6e93a74a-fa6f-49ec-82b0-74e299a2ef40",
+      "process": "盾构掘进",
+      "audited": true
+    },
+    {
+      "kind": "segment",
+      "id": "68c0a0d5-5060-4552-82a2-7d24ac34b6fa",
+      "version": "6c4fe36f-4324-4c9b-b3bd-af2121376631",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:51:03.7+00:00",
+      "action": "engineering-data.bind-segment",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+            "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_86e6a47fa2ea02a8e19e0f121cc531a7",
+          "versionId": "1"
+        }
+      },
+      "segment": "s_86e6a47fa2ea02a8e19e0f121cc531a7-p8a2f4b9fd522b1089256a06e660e06eb58e370caee74cd1eef2ded5430264e50_mineru_table_p2_b1-mineru_table_p2_b1",
+      "audit": "audit-web-bind-segment-gb-simulation-project-a9b60297-89ff-47c4-b646-964b3d239b79",
+      "process": "盾构掘进",
+      "audited": true
+    },
+    {
+      "kind": "segment",
+      "id": "6a1b0ee6-d3d3-493b-8340-6d4394ee1f8a",
+      "version": "1aea6ae2-1eba-4513-a146-9a6575461a33",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:50:54.362+00:00",
+      "action": "engineering-data.bind-segment",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+            "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_86e6a47fa2ea02a8e19e0f121cc531a7",
+          "versionId": "1"
+        }
+      },
+      "segment": "s_86e6a47fa2ea02a8e19e0f121cc531a7-p8a2f4b9fd522b1089256a06e660e06eb58e370caee74cd1eef2ded5430264e50_mineru_table_p1_b7-mineru_table_p1_b7",
+      "audit": "audit-web-bind-segment-gb-simulation-project-c9f2302d-5c6e-4148-ac8a-7bd674bbc123",
+      "process": "盾构掘进",
+      "audited": true
+    },
+    {
+      "kind": "segment",
+      "id": "6da751bd-b1ba-43a0-adcd-5748e1e3ef1a",
+      "version": "8d3a28e7-2d38-485e-9f05-90c501056688",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:51:13.032+00:00",
+      "action": "engineering-data.bind-segment",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+            "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_86e6a47fa2ea02a8e19e0f121cc531a7",
+          "versionId": "1"
+        }
+      },
+      "segment": "s_86e6a47fa2ea02a8e19e0f121cc531a7-p8a2f4b9fd522b1089256a06e660e06eb58e370caee74cd1eef2ded5430264e50_mineru_table_p2_b2-mineru_table_p2_b2",
+      "audit": "audit-web-bind-segment-gb-simulation-project-06ab37ac-8efe-4e73-af97-ea395335f290",
+      "process": "盾构掘进",
+      "audited": true
+    },
+    {
+      "kind": "segment",
+      "id": "7753736c-2ca0-4e00-850e-89dd510f64f3",
+      "version": "423aa56e-e818-4408-9f22-ae966a602c9a",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:50:43.721+00:00",
+      "action": "engineering-data.bind-segment",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+            "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_815b27bb0f26b36670c5499fb51cbce8",
+          "versionId": "1"
+        }
+      },
+      "segment": "s_815b27bb0f26b36670c5499fb51cbce8-pa89c671a54e0773331db7fa39f15f8ea16b2ded590a4adc5f7ad2e842993262f_mineru_table_p3_b10-mineru_table_p3_b10",
+      "audit": "audit-web-bind-segment-gb-simulation-project-e3f2de14-5144-4ccc-a5df-2c3d24aa944d",
+      "process": "盾构掘进",
+      "audited": true
+    },
+    {
+      "kind": "segment",
+      "id": "c8b50d05-3a28-48dc-99a6-bf7c98523e0a",
+      "version": "fa6f4d3a-1881-4e10-8fbb-69edebd14c0c",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:50:23.848+00:00",
+      "action": "engineering-data.bind-segment",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+            "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_815b27bb0f26b36670c5499fb51cbce8",
+          "versionId": "1"
+        }
+      },
+      "segment": "s_815b27bb0f26b36670c5499fb51cbce8-pa89c671a54e0773331db7fa39f15f8ea16b2ded590a4adc5f7ad2e842993262f_mineru_table_p3_b6-mineru_table_p3_b6",
+      "audit": "audit-web-bind-segment-gb-simulation-project-d6c825a7-991c-4140-bd61-130b67d68a79",
+      "process": "盾构掘进",
+      "audited": true
+    },
+    {
+      "kind": "series",
+      "id": "05d019ac-5dce-4d14-9231-88f1946b2876",
+      "version": "0a1f4867-b8c4-4d27-a7cf-32897e09fa95",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:42:36.51+00:00",
+      "action": "engineering-data.bind-monitoring-series",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+            "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "monitoring-series",
+        "reference": {
+          "entityId": "series-GB-DEV-008-lining-deformation",
+          "versionId": "1"
+        }
+      },
+      "segment": null,
+      "audit": "audit-web-bind-monitoring-series-gb-simulation-project-2ff17e9d-d586-4049-8b32-1b53a83d134f",
+      "process": "同步注浆",
+      "audited": true
+    },
+    {
+      "kind": "series",
+      "id": "303941dc-68f2-4590-ab65-c2d058f932a8",
+      "version": "d475f81c-7554-4bba-9e8f-1bd263822322",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:42:11.98+00:00",
+      "action": "engineering-data.bind-monitoring-series",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+            "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "monitoring-series",
+        "reference": {
+          "entityId": "series-GB-DEV-002-ground-settlement",
+          "versionId": "1"
+        }
+      },
+      "segment": null,
+      "audit": "audit-web-bind-monitoring-series-gb-simulation-project-0e8b629b-d9a9-4b40-87ef-af95d7c6729b",
+      "process": "同步注浆",
+      "audited": true
+    },
+    {
+      "kind": "series",
+      "id": "4eadbecf-3ade-4297-9735-b45a65a306de",
+      "version": "63f8f537-895d-4851-95ce-56e3114251a8",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:42:53.276+00:00",
+      "action": "engineering-data.bind-monitoring-series",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+            "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "monitoring-series",
+        "reference": {
+          "entityId": "series-GB-DEV-009-ground-settlement",
+          "versionId": "1"
+        }
+      },
+      "segment": null,
+      "audit": "audit-web-bind-monitoring-series-gb-simulation-project-86243a4f-f6e5-4485-b39d-97b4e45a80b0",
+      "process": "同步注浆",
+      "audited": true
+    },
+    {
+      "kind": "series",
+      "id": "67e19fa0-9a6b-4ba5-87c6-86c91e6ea48d",
+      "version": "172c6561-a9d8-4e4a-935e-8705e5e2085a",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:43:27.321+00:00",
+      "action": "engineering-data.bind-monitoring-series",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+            "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "monitoring-series",
+        "reference": {
+          "entityId": "series-GB-DEV-010-slurry-chamber-pressure",
+          "versionId": "1"
+        }
+      },
+      "segment": null,
+      "audit": "audit-web-bind-monitoring-series-gb-simulation-project-48a7bd76-6c6d-4618-889b-2a27a2befd66",
+      "process": "同步注浆",
+      "audited": true
+    },
+    {
+      "kind": "series",
+      "id": "75f92c9e-97f4-4b6b-bfa9-0139f20eead8",
+      "version": "1bcf5cd7-7072-4449-9477-5551a74b5244",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:43:10.204+00:00",
+      "action": "engineering-data.bind-monitoring-series",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+            "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "monitoring-series",
+        "reference": {
+          "entityId": "series-GB-DEV-010-ground-settlement",
+          "versionId": "1"
+        }
+      },
+      "segment": null,
+      "audit": "audit-web-bind-monitoring-series-gb-simulation-project-2b2adc46-1947-4b5d-95df-ba127b1c198e",
+      "process": "同步注浆",
+      "audited": true
+    },
+    {
+      "kind": "series",
+      "id": "7626251b-c3ab-409f-95e6-34de052e7de0",
+      "version": "88165121-6e9c-4944-aa28-ccaa09b89d7b",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:43:01.709+00:00",
+      "action": "engineering-data.bind-monitoring-series",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+            "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "monitoring-series",
+        "reference": {
+          "entityId": "series-GB-DEV-009-slurry-chamber-pressure",
+          "versionId": "1"
+        }
+      },
+      "segment": null,
+      "audit": "audit-web-bind-monitoring-series-gb-simulation-project-2d3ef8d9-e7bf-4a4f-b7ff-0a0d43e84819",
+      "process": "同步注浆",
+      "audited": true
+    },
+    {
+      "kind": "series",
+      "id": "7c8853cf-8800-4fda-b19e-a22401327556",
+      "version": "24e496aa-abb1-418f-9572-b7ea28d27400",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:42:28.123+00:00",
+      "action": "engineering-data.bind-monitoring-series",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+            "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "monitoring-series",
+        "reference": {
+          "entityId": "series-GB-DEV-008-ground-settlement",
+          "versionId": "1"
+        }
+      },
+      "segment": null,
+      "audit": "audit-web-bind-monitoring-series-gb-simulation-project-e981762b-c08b-4172-b026-63d671c40471",
+      "process": "同步注浆",
+      "audited": true
+    },
+    {
+      "kind": "series",
+      "id": "c3db3eb8-2b65-4787-b289-6a21c4980f3f",
+      "version": "06467cc6-6c05-4008-a600-690ead60816b",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:43:18.715+00:00",
+      "action": "engineering-data.bind-monitoring-series",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+            "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "monitoring-series",
+        "reference": {
+          "entityId": "series-GB-DEV-010-grouting-pressure",
+          "versionId": "1"
+        }
+      },
+      "segment": null,
+      "audit": "audit-web-bind-monitoring-series-gb-simulation-project-f438c0ff-3c12-45c7-836c-08943aafd458",
+      "process": "同步注浆",
+      "audited": true
+    },
+    {
+      "kind": "series",
+      "id": "d957e384-0367-4f46-a83f-fd8c0b746550",
+      "version": "4e4fb017-4447-4afa-b50d-13bb2f8f0362",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:42:44.865+00:00",
+      "action": "engineering-data.bind-monitoring-series",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+            "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "monitoring-series",
+        "reference": {
+          "entityId": "series-GB-DEV-008-slurry-chamber-pressure",
+          "versionId": "1"
+        }
+      },
+      "segment": null,
+      "audit": "audit-web-bind-monitoring-series-gb-simulation-project-71c9bdb9-3da4-4b23-be5d-643748e53c2b",
+      "process": "同步注浆",
+      "audited": true
+    },
+    {
+      "kind": "series",
+      "id": "d9ebeaf2-ee35-4822-8433-21a9c301ead9",
+      "version": "8c9b1adc-8e57-48ef-8dc0-52fe0997c969",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:42:19.798+00:00",
+      "action": "engineering-data.bind-monitoring-series",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "e5382b4b-0b9a-4101-8006-c9f73785eb16",
+            "versionId": "d8bc8ef4-7892-481a-a77d-c68a04b7eee6"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "monitoring-series",
+        "reference": {
+          "entityId": "series-GB-DEV-002-slurry-chamber-pressure",
+          "versionId": "1"
+        }
+      },
+      "segment": null,
+      "audit": "audit-web-bind-monitoring-series-gb-simulation-project-dc96f18f-ade2-43cb-86fe-903e404e7f9e",
+      "process": "同步注浆",
+      "audited": true
+    },
+    {
+      "kind": "series",
+      "id": "02a25bb8-846a-4f37-8e8c-58b47444019f",
+      "version": "a1b6cb52-10bb-4304-8b22-30d9e36f6923",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:41:30.325+00:00",
+      "action": "engineering-data.bind-monitoring-series",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+            "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "monitoring-series",
+        "reference": {
+          "entityId": "series-GB-DEV-011-slurry-chamber-pressure",
+          "versionId": "1"
+        }
+      },
+      "segment": null,
+      "audit": "audit-web-bind-monitoring-series-gb-simulation-project-5191ccd9-24e0-4226-b76e-09452ea84819",
+      "process": "盾构掘进",
+      "audited": true
+    },
+    {
+      "kind": "series",
+      "id": "27fd20fe-e938-418a-9c29-1f29a95f3b11",
+      "version": "9a831814-ef61-4ff5-8019-31473735d4e6",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:40:09.007+00:00",
+      "action": "engineering-data.bind-monitoring-series",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+            "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "monitoring-series",
+        "reference": {
+          "entityId": "series-GB-DEV-005-slurry-chamber-pressure",
+          "versionId": "1"
+        }
+      },
+      "segment": null,
+      "audit": "audit-web-bind-monitoring-series-gb-simulation-project-f48fa7a4-ad36-480c-8876-7af2da350557",
+      "process": "盾构掘进",
+      "audited": true
+    },
+    {
+      "kind": "series",
+      "id": "32a21154-2927-4b4b-8139-f604125d6951",
+      "version": "8c558c98-401a-4bb7-a29d-b6d57864baa3",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:40:48.05+00:00",
+      "action": "engineering-data.bind-monitoring-series",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+            "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "monitoring-series",
+        "reference": {
+          "entityId": "series-GB-DEV-006-ground-settlement",
+          "versionId": "1"
+        }
+      },
+      "segment": null,
+      "audit": "audit-web-bind-monitoring-series-gb-simulation-project-dbcbac48-7756-40c5-b9ce-b331747b07c1",
+      "process": "盾构掘进",
+      "audited": true
+    },
+    {
+      "kind": "series",
+      "id": "447f1220-1fc8-405d-816a-8adc63f27e2c",
+      "version": "17c08dbf-1c58-42b3-bbf3-4fc5a2a0e548",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:38:43.094+00:00",
+      "action": "engineering-data.bind-monitoring-series",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+            "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "monitoring-series",
+        "reference": {
+          "entityId": "series-GB-DEV-005-shield-attitude-frequency",
+          "versionId": "1"
+        }
+      },
+      "segment": null,
+      "audit": "audit-web-bind-monitoring-series-gb-simulation-project-90af875c-4eac-4091-ae9e-cc7d06d222f8",
+      "process": "盾构掘进",
+      "audited": true
+    },
+    {
+      "kind": "series",
+      "id": "8d39001d-9d34-48f7-8e11-1564005cb63c",
+      "version": "25c0a37f-d56e-417f-8732-b63eadf06dc1",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:41:04.417+00:00",
+      "action": "engineering-data.bind-monitoring-series",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+            "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "monitoring-series",
+        "reference": {
+          "entityId": "series-GB-DEV-006-slurry-chamber-pressure",
+          "versionId": "1"
+        }
+      },
+      "segment": null,
+      "audit": "audit-web-bind-monitoring-series-gb-simulation-project-755226d3-3d8a-4eb0-be03-ad8412b266c5",
+      "process": "盾构掘进",
+      "audited": true
+    },
+    {
+      "kind": "series",
+      "id": "ad48f15c-9555-4911-a64f-03f7bc8a747e",
+      "version": "7a513d84-654b-413b-8071-a2b4973d5aeb",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:40:56.185+00:00",
+      "action": "engineering-data.bind-monitoring-series",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+            "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "monitoring-series",
+        "reference": {
+          "entityId": "series-GB-DEV-006-grouting-pressure",
+          "versionId": "1"
+        }
+      },
+      "segment": null,
+      "audit": "audit-web-bind-monitoring-series-gb-simulation-project-58e8e3c1-28a5-412a-b468-6c9dd4549f11",
+      "process": "盾构掘进",
+      "audited": true
+    },
+    {
+      "kind": "series",
+      "id": "ce72c723-9350-461b-9a57-addbf13ff0b7",
+      "version": "844bd2b3-47c7-44e6-981d-1f9d51e9b6ee",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:37:50.748+00:00",
+      "action": "engineering-data.bind-monitoring-series",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+            "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "monitoring-series",
+        "reference": {
+          "entityId": "series-GB-DEV-005-ground-settlement",
+          "versionId": "1"
+        }
+      },
+      "segment": null,
+      "audit": "audit-web-bind-monitoring-series-gb-simulation-project-475ed544-1fbb-4d80-b4ac-b8b47f2032aa",
+      "process": "盾构掘进",
+      "audited": true
+    },
+    {
+      "kind": "series",
+      "id": "da5d0d40-0a5e-4e3b-9ea3-33ea437fee8d",
+      "version": "2bd8859c-b13b-4b6c-8849-9af3c6d221fa",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:41:13+00:00",
+      "action": "engineering-data.bind-monitoring-series",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+            "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "monitoring-series",
+        "reference": {
+          "entityId": "series-GB-DEV-011-ground-settlement",
+          "versionId": "1"
+        }
+      },
+      "segment": null,
+      "audit": "audit-web-bind-monitoring-series-gb-simulation-project-0469b1f6-6163-4956-b219-917b4bb829d6",
+      "process": "盾构掘进",
+      "audited": true
+    },
+    {
+      "kind": "series",
+      "id": "e504f68a-c7a0-4d67-b8eb-8b6001a88992",
+      "version": "80767125-e736-4085-99fe-418127019d94",
+      "no": 2,
+      "reason": "区段阶段纠正，沿用原关联",
+      "at": "2026-12-15T13:41:21.668+00:00",
+      "action": "engineering-data.bind-monitoring-series",
+      "status": "active",
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+            "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "4"
+          }
+        }
+      },
+      "source": {
+        "kind": "monitoring-series",
+        "reference": {
+          "entityId": "series-GB-DEV-011-lining-deformation",
+          "versionId": "1"
+        }
+      },
+      "segment": null,
+      "audit": "audit-web-bind-monitoring-series-gb-simulation-project-402fa158-6b5b-4a32-a678-c9077801e714",
+      "process": "盾构掘进",
+      "audited": true
+    }
+  ]
+}

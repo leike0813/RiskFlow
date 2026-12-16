@@ -1,0 +1,475 @@
+{
+  "sample": "合成样本，待甲方复核",
+  "scope": "助手在 000080 隔离副本中以操作员身份预检和续办，由项目管理员核查、发布、验收。未改原库。",
+  "failure": "原输入等待检索可见条目。2026-12-16T05:46:08.934Z 续办请求 dd6c8793-8268-4e5e-b6a7-6084fb2fb1cd 返回 503。部署组合根复现两次，检查点绑定与原流程版本不一致。保留原检查点，按其 risk-flow-graph v1 与原单元续办，沿用识别策略 gb07-isolated-single-source-7。",
+  "access": [
+    {
+      "source": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_e37a19363631efc207dc5ed4f79e2c13",
+          "versionId": "1"
+        }
+      },
+      "at": "2026-12-16T05:40:17.812Z",
+      "command": "c83ce256-ba56-44e1-a632-bc4d68c414ef",
+      "ref": {
+        "entityId": "source-grant-d051579f-3ed3-4c8e-80b1-b190a87d7d45",
+        "versionId": "2"
+      },
+      "visibility": "restricted",
+      "accountCount": 2,
+      "previousScopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "unchangedAccounts": false
+    },
+    {
+      "source": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+          "versionId": "1"
+        }
+      },
+      "at": "2026-12-16T05:46:07.419Z",
+      "command": "2487b12f-582a-4f6a-a6af-cf799210926a",
+      "ref": {
+        "entityId": "source-grant-c90a34f0-4a77-4a2d-9e7c-0c365bfd8a80",
+        "versionId": "3"
+      },
+      "visibility": "restricted",
+      "accountCount": 2,
+      "previousScopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "scope-revision-625fa397-c7d3-4175-ac01-9b74b3e84491"
+          }
+        }
+      ],
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "unchangedAccounts": true
+    },
+    {
+      "source": {
+        "kind": "source-version",
+        "reference": {
+          "entityId": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+          "versionId": "1"
+        }
+      },
+      "at": "2026-12-16T05:54:06.959Z",
+      "command": "9749bf38-37a0-49cc-9120-e00ade98149e",
+      "ref": {
+        "entityId": "source-grant-c90a34f0-4a77-4a2d-9e7c-0c365bfd8a80",
+        "versionId": "4"
+      },
+      "visibility": "restricted",
+      "accountCount": 2,
+      "previousScopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+            "versionId": "scope-revision-26c41723-b44b-4b34-9828-f9aaa3097482"
+          }
+        }
+      ],
+      "scopes": [
+        {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "scope-revision-625fa397-c7d3-4175-ac01-9b74b3e84491"
+          }
+        }
+      ],
+      "unchangedAccounts": true
+    }
+  ],
+  "decisions": [
+    {
+      "at": "2026-12-16T05:53:01.432Z",
+      "reason": "合成样本，待甲方复核。仅验收条件性风险。依据第59行与同断面沉降序列2.1、3.2、5.4 mm，等时段增量由1.1增至2.2 mm。未证实过挖。",
+      "submission": {
+        "entityId": "approval-submission-0b24ad7f-a3bd-4837-b883-bd02961da74e",
+        "versionId": "1"
+      },
+      "decision": {
+        "entityId": "approval-decision-bebf294a-d27b-46d8-a36e-23df4af1151c",
+        "versionId": "1"
+      }
+    },
+    {
+      "at": "2026-12-16T05:53:01.712Z",
+      "reason": "合成样本，待甲方复核。仅验收条件性风险。依据第55行与观察日志，水位上升、集水样有细颗粒且排水浑浊，复测不能排除风险，尚未证实突涌。",
+      "submission": {
+        "entityId": "approval-submission-248ceb1d-a423-4770-9410-06f73e1c0b61",
+        "versionId": "1"
+      },
+      "decision": {
+        "entityId": "approval-decision-582b13b5-6830-4186-a408-d78540881ae5",
+        "versionId": "1"
+      }
+    }
+  ],
+  "accessNote": "主线合成现场单只补项目管理员读取。《编制依据》仅副本从下穿段暂调为主线，保持两账号指定可见。第 4 版恢复后复读，原账号集合、登记人、空间和可见性均相同。",
+  "rules": {
+    "resultRef": {
+      "kind": "knowledge-release",
+      "reference": {
+        "entityId": "knowledge-release-9dde5125-d201-4e30-b847-bcecb4bea12c",
+        "versionId": "1"
+      }
+    },
+    "auditEntryId": "bc7fbc7e-d9e7-4d32-87ce-ff754b2d297f",
+    "eventRefs": [
+      {
+        "kind": "domain-event",
+        "eventId": "7ac54140-ff10-47b9-bb27-7d5f05b3099c",
+        "eventVersion": 1
+      }
+    ],
+    "replayed": false
+  },
+  "check": {
+    "schemaVersion": "2",
+    "ruleSetReleaseRef": {
+      "kind": "knowledge-release",
+      "reference": {
+        "entityId": "knowledge-release-9dde5125-d201-4e30-b847-bcecb4bea12c",
+        "versionId": "1"
+      }
+    },
+    "ruleRef": {
+      "entityId": "GB-CHECK-03",
+      "versionId": "1"
+    },
+    "targetRef": {
+      "kind": "process-node",
+      "processModelReleaseRef": {
+        "kind": "process-model-release",
+        "reference": {
+          "entityId": "knowledge-release-9cd06f32-2937-44ca-9491-f198c3111a28",
+          "versionId": "1"
+        }
+      },
+      "nodeId": "node-03-刀盘扩径"
+    },
+    "spatialScopeRef": {
+      "kind": "spatial-scope",
+      "reference": {
+        "entityId": "spatial-scope-cfecfee8-5355-4c40-87f3-7649c5d38e6f",
+        "versionId": "2"
+      }
+    },
+    "observedAt": "2026-12-15T17:18:15.944Z",
+    "result": "satisfied",
+    "evidence": [
+      {
+        "kind": "file",
+        "originalRef": {
+          "kind": "material-original",
+          "reference": {
+            "entityId": "import-item-8fb035f8f19d7a83af572b27871a7f9eeee8271d7f42f38f3f043e0f7adbab01",
+            "versionId": "sha256:a1a8ea41fba0fa3989b8433025915b32e8792599e078ab4130a4a38be8666134"
+          }
+        },
+        "parseResultRef": {
+          "kind": "material-parse-result",
+          "reference": {
+            "entityId": "source-parse-171088f8a6b1f90e01608b2b5e1c5e4b64255772ef818924472c36bfaecac1c1",
+            "versionId": "1"
+          }
+        },
+        "locator": {
+          "sourceSegmentId": "s_26b0ef1415a311207de8c7dc8dcc21b0-p11c7f1bda75a62592343948f28f13bb7764ad36348b01961f4edc95eb380d009_document-lines_12_12",
+          "location": {
+            "kind": "record",
+            "dataset": "markdown",
+            "stableRecordKey": "lines:12-12"
+          }
+        }
+      },
+      {
+        "kind": "file",
+        "originalRef": {
+          "kind": "material-original",
+          "reference": {
+            "entityId": "import-item-8fb035f8f19d7a83af572b27871a7f9eeee8271d7f42f38f3f043e0f7adbab01",
+            "versionId": "sha256:a1a8ea41fba0fa3989b8433025915b32e8792599e078ab4130a4a38be8666134"
+          }
+        },
+        "parseResultRef": {
+          "kind": "material-parse-result",
+          "reference": {
+            "entityId": "source-parse-171088f8a6b1f90e01608b2b5e1c5e4b64255772ef818924472c36bfaecac1c1",
+            "versionId": "1"
+          }
+        },
+        "locator": {
+          "sourceSegmentId": "s_26b0ef1415a311207de8c7dc8dcc21b0-p11c7f1bda75a62592343948f28f13bb7764ad36348b01961f4edc95eb380d009_document-lines_16_16",
+          "location": {
+            "kind": "record",
+            "dataset": "markdown",
+            "stableRecordKey": "lines:16-16"
+          }
+        }
+      },
+      {
+        "kind": "file",
+        "originalRef": {
+          "kind": "material-original",
+          "reference": {
+            "entityId": "import-item-8fb035f8f19d7a83af572b27871a7f9eeee8271d7f42f38f3f043e0f7adbab01",
+            "versionId": "sha256:a1a8ea41fba0fa3989b8433025915b32e8792599e078ab4130a4a38be8666134"
+          }
+        },
+        "parseResultRef": {
+          "kind": "material-parse-result",
+          "reference": {
+            "entityId": "source-parse-171088f8a6b1f90e01608b2b5e1c5e4b64255772ef818924472c36bfaecac1c1",
+            "versionId": "1"
+          }
+        },
+        "locator": {
+          "sourceSegmentId": "s_26b0ef1415a311207de8c7dc8dcc21b0-p11c7f1bda75a62592343948f28f13bb7764ad36348b01961f4edc95eb380d009_markdown_table_1-markdown_table_1",
+          "location": {
+            "kind": "table",
+            "sheet": "markdown",
+            "table": "markdown_table_1",
+            "rowRange": {
+              "end": 3,
+              "start": 1
+            },
+            "columnRange": {
+              "end": 4,
+              "start": 1
+            }
+          }
+        }
+      },
+      {
+        "kind": "file",
+        "originalRef": {
+          "kind": "material-original",
+          "reference": {
+            "entityId": "import-item-0fcb48971d1604536b895dcfc97500f07adca49c81bd791789b3e3d72ceb2a8f",
+            "versionId": "sha256:ab1beb5c23964167adac89eb058be0693c90cbe9241ec50617e8a6de47e8fa41"
+          }
+        },
+        "parseResultRef": {
+          "kind": "material-parse-result",
+          "reference": {
+            "entityId": "source-parse-bd847d90c708153b8145344a0a5c9baa5f1fce0da64538ee13bfa20610d27c55",
+            "versionId": "1"
+          }
+        },
+        "locator": {
+          "sourceSegmentId": "s_af0e2f2f0f1d9cccbfbfb29210bdb11d-p1be310f196a74d2dc714bc4484e684cdc3069e724489d23338fa0ee4ab70c05a_document-lines_5_5",
+          "location": {
+            "kind": "record",
+            "dataset": "markdown",
+            "stableRecordKey": "lines:5-5"
+          }
+        }
+      },
+      {
+        "kind": "file",
+        "originalRef": {
+          "kind": "material-original",
+          "reference": {
+            "entityId": "import-item-0fcb48971d1604536b895dcfc97500f07adca49c81bd791789b3e3d72ceb2a8f",
+            "versionId": "sha256:ab1beb5c23964167adac89eb058be0693c90cbe9241ec50617e8a6de47e8fa41"
+          }
+        },
+        "parseResultRef": {
+          "kind": "material-parse-result",
+          "reference": {
+            "entityId": "source-parse-bd847d90c708153b8145344a0a5c9baa5f1fce0da64538ee13bfa20610d27c55",
+            "versionId": "1"
+          }
+        },
+        "locator": {
+          "sourceSegmentId": "s_af0e2f2f0f1d9cccbfbfb29210bdb11d-p1be310f196a74d2dc714bc4484e684cdc3069e724489d23338fa0ee4ab70c05a_document-lines_7_7",
+          "location": {
+            "kind": "record",
+            "dataset": "markdown",
+            "stableRecordKey": "lines:7-7"
+          }
+        }
+      }
+    ],
+    "receipt": {
+      "resultRef": {
+        "kind": "manual-rule-check",
+        "reference": {
+          "entityId": "manual-rule-check:fc2d86a6-f780-4dc2-a6af-d57c14b9d065",
+          "versionId": "a5b3c787d50d0d444b97c1b175a1fb263ee3a1b6bc144eff07cd5fc4169d1cb3"
+        }
+      },
+      "auditEntryId": "468566a4-c669-40b5-9ae7-ebac3014ff7e",
+      "eventRefs": [],
+      "replayed": false
+    }
+  },
+  "resume": {
+    "kind": "project-rule-check",
+    "inputSnapshotRef": {
+      "kind": "identification-input-snapshot",
+      "reference": {
+        "entityId": "identification-input-snapshot:gb-simulation-project:unit-preparation-61efff64fb784af034fb04bd643acef7aa4189dd",
+        "versionId": "c41f9d7a56dccd90486148106bf978fe9f9fdef5cc26ece4a37a544845e12994"
+      }
+    },
+    "workItemRefs": [
+      {
+        "kind": "identification-work-item",
+        "reference": {
+          "entityId": "identification-work-item:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-61efff64fb784af034fb04bd643acef7aa4189dd:node-03-刀盘扩径",
+          "versionId": "92fc8866fd4e67d332f769db1dc9ad57869a8c3f57109af55c4ed9a6280367c7"
+        }
+      }
+    ]
+  },
+  "identification": {
+    "id": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:35102dd2e732f1659e81038223caa402",
+    "version": "0bd716c09f661521597514ea0ff6e911cb19399576dfe27d3931897640f3fb20",
+    "status": "completed",
+    "stage": "I9",
+    "accepted": [
+      {
+        "kind": "standardized-risk-record",
+        "reference": {
+          "entityId": "identification-risk-record:gb-simulation-project:identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-61efff64fb784af034fb04bd643acef7aa4189dd:fe5d3ff827c9eb4030532e261f3650f9edd41065b23643374db53db5f75f2980",
+          "versionId": "fecff0c2e9730493166e4fd60426982e6faa52e824980399de16c8d6880928e8"
+        }
+      },
+      {
+        "kind": "standardized-risk-record",
+        "reference": {
+          "entityId": "identification-risk-record:gb-simulation-project:identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-61efff64fb784af034fb04bd643acef7aa4189dd:fe3ac24af78f08ae67c272d1cccd2bed95ad84c07aee88f00af4b9a04dc44762",
+          "versionId": "7e21523fce98b447db25a41ca2472c82a60cb7819f9e79abffcaa0c4040087df"
+        }
+      }
+    ]
+  },
+  "parent": {
+    "id": "risk-flow-run:gb-simulation-project:identify-and-assess:35102dd2e732f1659e81038223caa402",
+    "version": "78da89ca17965fbaa9a81004076939204cc975aace4ade3b5c74bb9aa62605ee",
+    "status": "completed",
+    "stage": "result-summary",
+    "graphVersion": {
+      "entityId": "risk-flow-graph",
+      "versionId": "v1"
+    }
+  },
+  "terminal": [
+    {
+      "run_id": "risk-flow-run:gb-simulation-project:identify-and-assess:35102dd2e732f1659e81038223caa402",
+      "result_kind": "run-result",
+      "recorded_at": "2026-12-16T05:53:53.946+00:00",
+      "artifact_ref": {
+        "kind": "content-artifact",
+        "reference": {
+          "entityId": "risk-flow-graph-run-result:risk-flow-run:gb-simulation-project:identify-and-assess:35102dd2e732f1659e81038223caa402:result-summary:db371a0e9ef05eed894249bbd98105fd:2ac5be7108f82f4ef548ef790b4c1515dfdaa800771c2ba90fdf59c6992ad51d",
+          "versionId": "sha256:646b0baa33aabc4be051d61f18a377d9ebac9f40ddd6ea81ec26d5c800c02f74"
+        }
+      }
+    },
+    {
+      "run_id": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:35102dd2e732f1659e81038223caa402",
+      "result_kind": "run-result",
+      "recorded_at": "2026-12-16T05:53:08.559+00:00",
+      "artifact_ref": {
+        "kind": "content-artifact",
+        "reference": {
+          "entityId": "identification-graph-run-result:identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:35102dd2e732f1659e81038223caa402:I9:95f4998c4f2d26e585a379d17e586b7766404be5e16f72783bd653e47dd48ac7",
+          "versionId": "sha256:e6ae22944974117410780405827b31d31124c57a9319f09cd18668ab1171c276"
+        }
+      }
+    }
+  ],
+  "audits": [
+    {
+      "action": "access.revise-source-access",
+      "audit_entry_id": "audit-bab7c861-fb18-48d1-b819-663d8af5318f",
+      "occurred_at": "2026-12-16T05:40:17.881+00:00"
+    },
+    {
+      "action": "access.revise-source-access",
+      "audit_entry_id": "audit-4a5727ca-ab07-4cfc-819f-4559b4d563d2",
+      "occurred_at": "2026-12-16T05:46:07.501+00:00"
+    },
+    {
+      "action": "identification-graph.i1",
+      "audit_entry_id": "2fac925157d02498e5885f6a805f702df68c8d2617a8f332464c197015697220:I1:audit",
+      "occurred_at": "2026-12-16T05:49:04.929+00:00"
+    },
+    {
+      "action": "identification-graph.i3",
+      "audit_entry_id": "2fac925157d02498e5885f6a805f702df68c8d2617a8f332464c197015697220:I3:identification-work-item:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-61efff64fb784af034fb04bd643acef7aa4189dd:node-03-刀盘扩径:audit",
+      "occurred_at": "2026-12-16T05:51:31.372+00:00"
+    },
+    {
+      "action": "approval.submit",
+      "audit_entry_id": "audit-1fe31dea-9643-4bbe-ab36-d3d76c8d62c1",
+      "occurred_at": "2026-12-16T05:51:53.538+00:00"
+    },
+    {
+      "action": "approval.submit",
+      "audit_entry_id": "audit-20cdc7ab-58c0-446d-88ed-8fa194bcc00b",
+      "occurred_at": "2026-12-16T05:51:53.538+00:00"
+    },
+    {
+      "action": "approval.decide",
+      "audit_entry_id": "audit-b9611e18-6fe5-4de1-b600-b3ea7da37021",
+      "occurred_at": "2026-12-16T05:53:01.432+00:00"
+    },
+    {
+      "action": "approval.decide",
+      "audit_entry_id": "audit-571ffb44-fd0d-4237-a209-68fd52750ba6",
+      "occurred_at": "2026-12-16T05:53:01.712+00:00"
+    },
+    {
+      "action": "identification.accept-groups",
+      "audit_entry_id": "2fac925157d02498e5885f6a805f702df68c8d2617a8f332464c197015697220:I8:01cbf8afb313f0e373047ef7977507ff:accept:audit",
+      "occurred_at": "2026-12-16T05:53:05.672+00:00"
+    },
+    {
+      "action": "identification-graph.i9",
+      "audit_entry_id": "2fac925157d02498e5885f6a805f702df68c8d2617a8f332464c197015697220:I9:c271feb31d2bb887c53a9725a113f2dc:audit",
+      "occurred_at": "2026-12-16T05:53:08.796+00:00"
+    },
+    {
+      "action": "access.revise-source-access",
+      "audit_entry_id": "audit-e0114b0a-bfdd-4eae-80e4-65325de41b4c",
+      "occurred_at": "2026-12-16T05:54:07.027+00:00"
+    }
+  ]
+}

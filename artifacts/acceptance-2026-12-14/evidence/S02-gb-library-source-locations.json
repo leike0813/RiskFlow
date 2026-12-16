@@ -1,0 +1,61 @@
+{
+  "notice": "合成样本，待甲方复核",
+  "purpose": "工程识别库编者摘要和演练案例对应的清洗保留段。未核验外部规范原条文，不代表工程采用或公共发布。",
+  "sourceFile": "编制依据.md",
+  "digest": "sha256:48c3f3ad1c3d462c4ac662a2990f2a4e96798c4dd87a1a0bd40821452d736acc",
+  "source": {
+    "kind": "source-version",
+    "reference": {
+      "entityId": "s_a111a84d67ed3d5c0d2625b4f3c9c513",
+      "versionId": "1"
+    }
+  },
+  "set": "segment-set-source-parse-d0825891fac0d3f3923a857336d81bac3d146ec82c78d513d4dc7875949ff283",
+  "mappings": [
+    {
+      "key": "GB-KB-STANDARD-01",
+      "line": 71,
+      "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_71_71"
+    },
+    {
+      "key": "GB-KB-STANDARD-02",
+      "line": 75,
+      "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_75_75"
+    },
+    {
+      "key": "GB-KB-STANDARD-03",
+      "line": 79,
+      "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_79_79"
+    },
+    {
+      "key": "GB-KB-CASE-01",
+      "line": 83,
+      "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_83_83"
+    },
+    {
+      "key": "GB-KB-CASE-02",
+      "line": 87,
+      "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_87_87"
+    },
+    {
+      "key": "GB-KB-CASE-03",
+      "line": 91,
+      "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_91_91"
+    },
+    {
+      "key": "GB-KB-CASE-04",
+      "line": 95,
+      "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_95_95"
+    },
+    {
+      "key": "GB-KB-CASE-05",
+      "line": 99,
+      "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_99_99"
+    },
+    {
+      "key": "GB-KB-CASE-06",
+      "line": 103,
+      "sourceSegmentId": "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_103_103"
+    }
+  ]
+}

@@ -1,0 +1,153 @@
+{
+  "qualification": "合成样本，待甲方复核",
+  "operator": "助手使用 gb-operator 独立临时会话，经运行中实例的回环 API 提交，已登出。Chrome 原会话不变。",
+  "test": "预检 → 同一单元以新命令再次启动，不附任何续办字段 → 预检",
+  "branch": "risk-identification.start-unit",
+  "revision": {
+    "kind": "project-revision",
+    "reference": {
+      "entityId": "gb-simulation-project",
+      "versionId": "1"
+    }
+  },
+  "preflight": {
+    "commandId": "gb-check-239aef86-224d-407d-80e4-09112d20f057",
+    "status": 200,
+    "body": {
+      "kind": "succeeded",
+      "result": {
+        "unit": {
+          "businessSpatialScopeRef": {
+            "kind": "spatial-scope",
+            "reference": {
+              "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+              "versionId": "4"
+            }
+          },
+          "engineeringProcessRef": {
+            "kind": "engineering-process",
+            "reference": {
+              "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+              "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+            }
+          }
+        },
+        "canStart": false,
+        "missing": [
+          "本单元已有在途运行"
+        ],
+        "readableSegmentCount": 79,
+        "unboundSegmentCount": 71
+      }
+    }
+  },
+  "rejected": {
+    "commandId": "gb-check-42b398de-7061-4437-8491-a2a34baa08f8",
+    "status": 422,
+    "body": {
+      "schemaVersion": "1",
+      "requestId": "29083f75-5088-434b-af76-7edc3815e649",
+      "code": "BUSINESS_BLOCKED",
+      "retryable": false,
+      "occurredAt": "2026-12-15T19:31:48.850Z",
+      "references": [
+        {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+            "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+          }
+        }
+      ]
+    }
+  },
+  "auth": [
+    {
+      "event_id": "security-5ddbb4fb-f935-4783-93a0-e302a7cdb48b",
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "request_ref": "gb-check-42b398de-7061-4437-8491-a2a34baa08f8",
+      "occurred_at": "2026-12-15T19:31:48.616+00:00"
+    },
+    {
+      "event_id": "security-2aeba194-cd4d-424f-9357-9c16638bc56a",
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "request_ref": "gb-check-42b398de-7061-4437-8491-a2a34baa08f8",
+      "occurred_at": "2026-12-15T19:31:48.664+00:00"
+    },
+    {
+      "event_id": "security-987cc85b-4420-40a2-b625-9fc8dfa3ac4a",
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "request_ref": "gb-check-42b398de-7061-4437-8491-a2a34baa08f8",
+      "occurred_at": "2026-12-15T19:31:48.742+00:00"
+    },
+    {
+      "event_id": "security-a135673b-fdb2-4fcb-a033-304f9f84f8b1",
+      "outcome": "success",
+      "reason_code": "AUTHORIZED",
+      "request_ref": "gb-check-42b398de-7061-4437-8491-a2a34baa08f8",
+      "occurred_at": "2026-12-15T19:31:48.784+00:00"
+    }
+  ],
+  "recheck": {
+    "commandId": "gb-check-48d70cc4-9a25-4069-8efd-ef71d55e32a8",
+    "status": 200,
+    "body": {
+      "kind": "succeeded",
+      "result": {
+        "unit": {
+          "businessSpatialScopeRef": {
+            "kind": "spatial-scope",
+            "reference": {
+              "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+              "versionId": "4"
+            }
+          },
+          "engineeringProcessRef": {
+            "kind": "engineering-process",
+            "reference": {
+              "entityId": "d2f86743-4e52-4b3c-826a-2726532eea04",
+              "versionId": "5e6694da-53d4-455e-83d2-b6f69780090b"
+            }
+          }
+        },
+        "canStart": false,
+        "missing": [
+          "本单元已有在途运行"
+        ],
+        "readableSegmentCount": 79,
+        "unboundSegmentCount": 71
+      }
+    }
+  },
+  "dbBefore": {
+    "unit_snapshots": 6,
+    "project_identification_runs": 7,
+    "run_ids": [
+      "risk-flow-run:gb-simulation-project:identify-and-assess:35102dd2e732f1659e81038223caa402",
+      "risk-flow-run:gb-simulation-project:identify-and-assess:3d892b381f631306f5ba03ce4b19e17d",
+      "risk-flow-run:gb-simulation-project:identify-and-assess:491f940f62d0860d12b6ea2fb84a968d",
+      "risk-flow-run:gb-simulation-project:identify-and-assess:66dcf171a40cee7fa737555d4df6e85a",
+      "risk-flow-run:gb-simulation-project:identify-and-assess:7c075a910603ef0793f337a5ce9b8e04",
+      "risk-flow-run:gb-simulation-project:identify-and-assess:b39a99290f5e5e5e33e18628af986fc4",
+      "risk-flow-run:gb-simulation-project:identify-and-assess:e81ca58d823a57db88012a6f03c070a8"
+    ],
+    "last_result": "2026-12-15T17:54:11.47685+00:00"
+  },
+  "dbAfter": {
+    "unit_snapshots": 6,
+    "project_identification_runs": 7,
+    "run_ids": [
+      "risk-flow-run:gb-simulation-project:identify-and-assess:35102dd2e732f1659e81038223caa402",
+      "risk-flow-run:gb-simulation-project:identify-and-assess:3d892b381f631306f5ba03ce4b19e17d",
+      "risk-flow-run:gb-simulation-project:identify-and-assess:491f940f62d0860d12b6ea2fb84a968d",
+      "risk-flow-run:gb-simulation-project:identify-and-assess:66dcf171a40cee7fa737555d4df6e85a",
+      "risk-flow-run:gb-simulation-project:identify-and-assess:7c075a910603ef0793f337a5ce9b8e04",
+      "risk-flow-run:gb-simulation-project:identify-and-assess:b39a99290f5e5e5e33e18628af986fc4",
+      "risk-flow-run:gb-simulation-project:identify-and-assess:e81ca58d823a57db88012a6f03c070a8"
+    ],
+    "last_result": "2026-12-15T17:54:11.47685+00:00"
+  }
+}

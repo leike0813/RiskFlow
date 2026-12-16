@@ -1,0 +1,20 @@
+{
+  "head": "26d39f2481e23fb62353f7eed8a15882d5952ea0",
+  "createdAt": "2026-12-14T06:05:06.417Z",
+  "platform": "linux",
+  "arch": "x64",
+  "os": "Linux",
+  "kernel": "7.0.0-48-generic",
+  "hostname": "Joshua-Workstation",
+  "node": "v24.12.0",
+  "packageManager": "pnpm@11.10.0",
+  "chromiumVersion": "156.0.8078.79",
+  "chromiumExecutable": "/usr/bin/google-chrome",
+  "dependencyVersions": {
+    "playwright": "1.63.0",
+    "eslint": "10.9.1",
+    "typescript": "5.9.3"
+  },
+  "gitHeadSubject": "统一十七页业务入口，贯通按单元评估与处置审批并归档 06",
+  "gitCommitTime": "2026-12-14T04:56:50+08:00"
+}

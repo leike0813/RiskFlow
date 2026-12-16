@@ -1754,6 +1754,22 @@ export class PostgresRecommendationAdapter
 
   // ---------------------------------------------------------- submitRecommendation
 
+  #formalRecommendations(
+    projectId: string,
+    candidateRef: RecommendationCandidateRefV1,
+    scopeIds: readonly string[],
+  ) {
+    return this.#db
+      .selectFrom("business.response_recommendations")
+      .select(["recommendation_id", "version_id"])
+      .where("project_id", "=", projectId)
+      .where("candidate_id", "=", candidateRef.reference.entityId)
+      .where("candidate_version_id", "=", candidateRef.reference.versionId)
+      .where("spatial_scope_entity_id", "in", scopeIds)
+      .limit(2)
+      .execute();
+  }
+
   async readFormalRecommendationForCandidate(
     input: Parameters<
       ResponseRecommendationForCandidateReaderV1["readFormalRecommendationForCandidate"]
@@ -1784,15 +1800,11 @@ export class PostgresRecommendationAdapter
       if (verified.redacted || scopeIds.length === 0) {
         return { kind: "failed", error: { code: "AUTHORIZATION_DENIED" } };
       }
-      const rows = await this.#db
-        .selectFrom("business.response_recommendations")
-        .select(["recommendation_id", "version_id"])
-        .where("project_id", "=", input.projectId)
-        .where("candidate_id", "=", input.recommendationCandidateRef.reference.entityId)
-        .where("candidate_version_id", "=", input.recommendationCandidateRef.reference.versionId)
-        .where("spatial_scope_entity_id", "in", scopeIds)
-        .limit(2)
-        .execute();
+      const rows = await this.#formalRecommendations(
+        input.projectId,
+        input.recommendationCandidateRef,
+        scopeIds,
+      );
       if (rows.length === 0) return { kind: "absent" };
       if (rows.length !== 1) return { kind: "ambiguous" };
       const row = rows[0]!;
@@ -1833,34 +1845,16 @@ export class PostgresRecommendationAdapter
     try {
       const verified = await this.#verify(valid, route.branch);
       const candidateRef = valid.payload.recommendationCandidateRef;
-      const candidateRow = await this.#readCandidateRow(
-        valid.projectId,
-        candidateRef,
-        verified.spatialScopeRefs.map((scope) => scope.reference.entityId),
-      );
+      const scopeIds = verified.spatialScopeRefs.map((scope) => scope.reference.entityId);
+      const candidateRow = await this.#readCandidateRow(valid.projectId, candidateRef, scopeIds);
       if (candidateRow === undefined)
         failRecommendation(
           "recommendation-authorization-required",
           candidateRef,
           "AUTHORIZATION_DENIED",
         );
-      const validation = await this.#db
-        .selectFrom("business.recommendation_validations")
-        .select([
-          "trigger_consistency_passed",
-          "standards_compliance_passed",
-          "site_feasibility_passed",
-        ])
-        .where("project_id", "=", valid.projectId)
-        .where("candidate_id", "=", candidateRef.reference.entityId)
-        .where("candidate_version_id", "=", candidateRef.reference.versionId)
-        .executeTakeFirst();
-      if (
-        validation === undefined ||
-        !validation.trigger_consistency_passed ||
-        !validation.standards_compliance_passed ||
-        !validation.site_feasibility_passed
-      ) {
+      const rows = await this.#formalRecommendations(valid.projectId, candidateRef, scopeIds);
+      if (rows.length !== 1) {
         failRecommendation("recommendation-validation-rejected", candidateRef);
       }
       const outcome = await submitApprovalCommandV1(port, {

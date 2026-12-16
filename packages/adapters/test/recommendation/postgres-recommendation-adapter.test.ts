@@ -685,6 +685,15 @@ describe("C27 处置建议 PostgreSQL 链", () => {
     expect(bound.kind).toBe("succeeded");
     if (bound.kind !== "succeeded" || bound.result.kind !== "candidate") return;
     const candidateRef = bound.result.recommendationCandidateRef;
+    state.setSiteContextOverrides({ availableResources: [] });
+    const unavailable = await state.validateAndRecord({
+      commandId: "c27-submit-no-resources",
+      recommendationCandidateRef: candidateRef,
+      responseValidationPolicyRef: state.validationPolicyRef,
+      siteContextRef: { entityId: "c27-understaffed", versionId: "1" },
+    });
+    expect(unavailable).toMatchObject({ kind: "succeeded", result: { kind: "candidate" } });
+    state.setSiteContextOverrides(null);
     const recorded = await state.validateAndRecord({
       commandId: "c27-submit-validation",
       recommendationCandidateRef: candidateRef,
@@ -896,6 +905,8 @@ describe("C27 处置建议 PostgreSQL 链", () => {
       .selectFrom("business.recommendation_validations")
       .selectAll()
       .where("project_id", "=", state.projectId)
+      .where("validation_id", "=", row!.validation_id)
+      .where("version_id", "=", row!.validation_version_id)
       .executeTakeFirst();
     expect(validation?.trigger_consistency_passed).toBe(true);
     expect(validation?.standards_compliance_passed).toBe(true);

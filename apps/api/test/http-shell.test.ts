@@ -2067,13 +2067,7 @@ describe("C09 HTTP shell", () => {
       publicOrigin: ORIGIN,
       now: () => new Date(NOW),
       idGenerator: () => "request-id",
-      ssePolicy: {
-        pollIntervalMs: 1,
-        heartbeatIntervalMs: 50,
-        batchSize: 1,
-        maxConnectionMs: 5,
-        maxBufferedBytes: 1_024,
-      },
+      ssePolicy: { maxConnectionMs: 250 },
     });
     const response = await app.inject({
       method: "GET",
@@ -2133,7 +2127,7 @@ describe("C09 HTTP shell", () => {
       publicOrigin: ORIGIN,
       now: () => new Date(NOW),
       idGenerator: () => "request-id",
-      ssePolicy: { pollIntervalMs: 1, maxConnectionMs: 20 },
+      ssePolicy: { maxConnectionMs: 250 },
     });
     try {
       const response = await app.inject({

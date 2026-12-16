@@ -1,0 +1,102 @@
+{
+  "notice": "合成样本，待甲方复核。隔离演练，助手代办。",
+  "versions": [
+    {
+      "task_id": "ebf84e97-e09e-432b-82b3-bf767dc97b29",
+      "version_id": "1",
+      "status": "open",
+      "predecessor_version_id": null,
+      "closure_reason_code": null,
+      "audit_entry_id": "audit-79f5954ac24f742d2b4881278785c225658e2ea522ebff42fe3f137f61227838:A6:warning-open:warning-open",
+      "recorded_at": "2026-12-16T01:42:15.11+00:00"
+    },
+    {
+      "task_id": "ebf84e97-e09e-432b-82b3-bf767dc97b29",
+      "version_id": "2",
+      "status": "open",
+      "predecessor_version_id": null,
+      "closure_reason_code": null,
+      "audit_entry_id": "audit-582e8cee4d93440ce09bf248afaa38923175081bbb08881e718b456337c6fb19:A6:warning-open:warning-open",
+      "recorded_at": "2026-12-16T02:00:04.539+00:00"
+    },
+    {
+      "task_id": "ebf84e97-e09e-432b-82b3-bf767dc97b29",
+      "version_id": "3",
+      "status": "open",
+      "predecessor_version_id": null,
+      "closure_reason_code": null,
+      "audit_entry_id": "audit-9978487c60f2d9da70eec85252f8e655008df68a3a11133452f2b66a404a1591:A6:warning-open:warning-open",
+      "recorded_at": "2026-12-16T02:08:49.422+00:00"
+    },
+    {
+      "task_id": "ebf84e97-e09e-432b-82b3-bf767dc97b29",
+      "version_id": "4",
+      "status": "closed",
+      "predecessor_version_id": "3",
+      "closure_reason_code": "synthetic-exercise-ended",
+      "audit_entry_id": "audit-e927a8ab-3381-4368-bd32-5a939096d506:warning-task-close",
+      "recorded_at": "2026-12-16T02:35:00.715+00:00"
+    }
+  ],
+  "decisions": [
+    {
+      "approval_submission_id": "approval-submission-1a3db58e-e796-4922-9edc-2a8481c23b7d",
+      "status": "approved",
+      "submission_reason": "合成样本，待甲方复核。S03 同刻舱压与沉降均越限。交接已核对，齐备分支巡查班组和材料包到位，提交对应版本。",
+      "target_ref": {
+        "kind": "recommendation-candidate",
+        "reference": {
+          "entityId": "recommendation-candidate-5f206f5f2de74ade7456f88670f360e7",
+          "versionId": "1"
+        }
+      },
+      "approval_decision_id": "approval-decision-af85a335-23d7-47b1-a7ef-24b88fb0379b",
+      "decision": {
+        "kind": "submit-revised-candidate",
+        "reviewType": "response-candidate",
+        "revisedCandidateRef": {
+          "kind": "recommendation-candidate",
+          "reference": {
+            "entityId": "recommendation-candidate-5f206f5f2de74ade7456f88670f360e7",
+            "versionId": "1"
+          }
+        }
+      },
+      "reason": "合成样本，待甲方复核。核实 S03 同时越限、读数交接、巡查班组和材料包，采纳 measure-03，复核水位与细颗粒并留存巡查结果。",
+      "decided_at": "2026-12-16T01:52:07.635+00:00"
+    },
+    {
+      "approval_submission_id": "approval-submission-8f7e522c-ae1a-4722-a86a-8f3a93f4256e",
+      "status": "returned",
+      "submission_reason": "合成样本，待甲方复核。第3版任务的复测沉降仍越限。提交复测后形成的 measure-03 建议，并提请将演练观测间隔从 2 小时改为 1 小时。变更待定时仍按原采纳版本办理，不提前改变采样策略。",
+      "target_ref": {
+        "kind": "recommendation-candidate",
+        "reference": {
+          "entityId": "recommendation-candidate-88b993f874f642b32c6242553baa22d5",
+          "versionId": "1"
+        }
+      },
+      "approval_decision_id": "approval-decision-faa27166-62c9-483c-bf8d-b9114d7f2ad7",
+      "decision": {
+        "kind": "return-upstream",
+        "reviewType": "response-candidate"
+      },
+      "reason": "合成样本，待甲方复核。退回观测频次变更。送审的措施仍为原 measure-03，未列入一小时频次配置，保留原执行方案。",
+      "decided_at": "2026-12-16T02:34:49.364+00:00"
+    }
+  ],
+  "pending": {
+    "status": 422,
+    "code": "BUSINESS_BLOCKED"
+  },
+  "pendingState": {
+    "status": "submitted",
+    "task": "open",
+    "version": "3"
+  },
+  "afterReturn": {
+    "status": "returned",
+    "task": "open",
+    "version": "3"
+  }
+}

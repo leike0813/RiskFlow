@@ -1,0 +1,194 @@
+{
+  "notice": "合成样本，待甲方复核。仅隔离功能演练，助手代办。",
+  "reassessment": [
+    {
+      "record_id": "risk-assessment-record-09bafd4d6d1fe9d9505227eabeb17f8f97856b36fc6018e33a1c765ad86ec246",
+      "version_id": "1",
+      "external_risk_event_id": "external-risk-event:d921374984e78e6dab5471911955f70a78e841cc",
+      "scores": [
+        {
+          "baseScore": 8,
+          "actualValue": 7.2,
+          "ruleVersion": {
+            "entityId": "rule-settlement-score",
+            "versionId": "1"
+          },
+          "indicatorItem": "indicator-consequence-settlement",
+          "weightedScore": 8,
+          "evidenceReferences": [
+            {
+              "kind": "manual",
+              "recordKey": "SIM-1216-1006-ST",
+              "deliveryRef": {
+                "kind": "monitoring-delivery",
+                "reference": {
+                  "entityId": "ca4f0d69-21e3-4205-8501-6e50db33d9f6",
+                  "versionId": "1"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "baseScore": 3,
+          "actualValue": 177,
+          "ruleVersion": {
+            "entityId": "rule-face-pressure-score",
+            "versionId": "1"
+          },
+          "indicatorItem": "indicator-possibility-excavation",
+          "weightedScore": 1.8,
+          "evidenceReferences": [
+            {
+              "kind": "manual",
+              "recordKey": "SIM-1216-1006-CP",
+              "deliveryRef": {
+                "kind": "monitoring-delivery",
+                "reference": {
+                  "entityId": "ca4f0d69-21e3-4205-8501-6e50db33d9f6",
+                  "versionId": "1"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "baseScore": 3,
+          "actualValue": "粉质黏土",
+          "ruleVersion": {
+            "entityId": "rule-stratum-grade-score",
+            "versionId": "1"
+          },
+          "indicatorItem": "indicator-possibility-stratum",
+          "weightedScore": 1.2,
+          "evidenceReferences": [
+            {
+              "locator": {
+                "sourceSegmentId": "s_f1afecce8a93942d605607f3f659addc-pbec6c3c918c94f49c223cd736291b9772da1602c880977644111ad707320ac68_document-lines_3_3"
+              },
+              "sourceVersion": {
+                "entityId": "s_f1afecce8a93942d605607f3f659addc",
+                "versionId": "1"
+              }
+            }
+          ]
+        }
+      ],
+      "triggers": [
+        {
+          "actualValue": 7.2,
+          "triggerType": "监测指标越限",
+          "indicatorItem": "threshold-ground-settlement-value"
+        }
+      ],
+      "p": "3",
+      "c": "8",
+      "risk_level_id": "level-3",
+      "audit_entry_id": "audit-9978487c60f2d9da70eec85252f8e655008df68a3a11133452f2b66a404a1591:evaluate:assessment-record"
+    }
+  ],
+  "recommendations": [
+    {
+      "recommendation_id": "response-recommendation-3c03b62ca06e125f7b06786582b23e82",
+      "candidate_id": "recommendation-candidate-5f206f5f2de74ade7456f88670f360e7",
+      "warning_response_task_id": "ebf84e97-e09e-432b-82b3-bf767dc97b29",
+      "warning_response_task_version_id": "1",
+      "assessment_record_id": "risk-assessment-record-332f824bb8b0858b714778260a45f2cb191999ea9fc035cd44396b2c1f01f486",
+      "measures": [
+        {
+          "content": "复核观测孔水位变化和集水样中细颗粒 保存复测水位与排水巡查记录",
+          "measureId": "measure-03"
+        }
+      ],
+      "audit_entry_id": "audit-gb07-isolated-verify-0:recommendation-validation"
+    },
+    {
+      "recommendation_id": "response-recommendation-dae6b5f21992e85cffce120a99ac941c",
+      "candidate_id": "recommendation-candidate-88b993f874f642b32c6242553baa22d5",
+      "warning_response_task_id": "ebf84e97-e09e-432b-82b3-bf767dc97b29",
+      "warning_response_task_version_id": "3",
+      "assessment_record_id": "risk-assessment-record-17cb256500a8633dae354a4c7fdded9c2d365fced6e5f3e8f15c858786e22e9b",
+      "measures": [
+        {
+          "content": "复核观测孔水位变化和集水样中细颗粒 保存复测水位与排水巡查记录",
+          "measureId": "measure-03"
+        }
+      ],
+      "audit_entry_id": "audit-9978487c60f2d9da70eec85252f8e655008df68a3a11133452f2b66a404a1591:A8:recommendation-record:recommendation-validation"
+    }
+  ],
+  "submissions": [
+    {
+      "approval_submission_id": "approval-submission-1a3db58e-e796-4922-9edc-2a8481c23b7d",
+      "target_entity_id": "recommendation-candidate-5f206f5f2de74ade7456f88670f360e7",
+      "submitted_at": "2026-12-16T01:51:08.949+00:00",
+      "submission_reason": "合成样本，待甲方复核。S03 同刻舱压与沉降均越限。交接已核对，齐备分支巡查班组和材料包到位，提交对应版本。",
+      "status": "approved",
+      "approval_decision_ref": {
+        "kind": "approval-decision",
+        "reference": {
+          "entityId": "approval-decision-af85a335-23d7-47b1-a7ef-24b88fb0379b",
+          "versionId": "1"
+        }
+      }
+    },
+    {
+      "approval_submission_id": "approval-submission-8f7e522c-ae1a-4722-a86a-8f3a93f4256e",
+      "target_entity_id": "recommendation-candidate-88b993f874f642b32c6242553baa22d5",
+      "submitted_at": "2026-12-16T02:25:16.841+00:00",
+      "submission_reason": "合成样本，待甲方复核。第3版任务的复测沉降仍越限。提交复测后形成的 measure-03 建议，并提请将演练观测间隔从 2 小时改为 1 小时。变更待定时仍按原采纳版本办理，不提前改变采样策略。",
+      "status": "submitted",
+      "approval_decision_ref": null
+    }
+  ],
+  "feedback": [
+    {
+      "feedback_id": "feedback-f8bd19338cdef15ceb48d9f6717f66c9",
+      "version_id": "1",
+      "execution_id": "execution-record-3b42cdd812cdf0c70bba69b5a1fed81c",
+      "post_action_snapshot_id": "monitoring-snapshot:d18dd237107f492a2269f703dd9aa70f3f77a13c",
+      "actual_assessment_record_id": "risk-assessment-record-09bafd4d6d1fe9d9505227eabeb17f8f97856b36fc6018e33a1c765ad86ec246",
+      "forecast_availability": "unavailable",
+      "forecast_unavailable_reason": "no-effect-forecast",
+      "audit_entry_id": "audit-2c877510-fae8-447c-9f1c-6868d920f60b:response-feedback"
+    }
+  ],
+  "runs": [
+    {
+      "run_id": "assessment-run:gb-simulation-project:risk-flow-run:gb-simulation-project:reassess:da1895b9ec431651d6d2f347d5a3c4cf:9978487c60f2d9da70eec85252f8e655",
+      "result_version_id": "052cdf116fa0e7f0db6579efadb57cb33e821c1038f959dce6712b564c132116",
+      "hash": "sha256:167faea3134a1800ec1d3cf74481c597f8197beaa5eaac426d9efb48b9783d9d",
+      "recorded_at": "2026-12-16T02:09:20.822+00:00",
+      "status": "completed",
+      "stage": "A9",
+      "error": null
+    },
+    {
+      "run_id": "assessment-run:gb-simulation-project:risk-flow-run:gb-simulation-project:record-response-feedback:efc8810ee443687b62802779dcb8bbd1:452d57544e11c86146af9752ff59c852",
+      "result_version_id": "97d1997b47ca5c04ff4cdd0fe3fd3d0b202bf50a7aa3d17a3f4defc6c30785eb",
+      "hash": "sha256:911dbd2d41a2b3c94073e8b4bb01a01507081486bf29fca1a766cad89e0a33e7",
+      "recorded_at": "2026-12-16T02:09:47.602+00:00",
+      "status": "completed",
+      "stage": "A9",
+      "error": null
+    },
+    {
+      "run_id": "risk-flow-run:gb-simulation-project:reassess:da1895b9ec431651d6d2f347d5a3c4cf",
+      "result_version_id": "b6cc9748f307f0a196e2d20475bf92cbccb84b7b9264b83dad4670dad6dd8cab",
+      "hash": "sha256:7e2654d23f8ef3efe87524c90d1a9bdd2468a140871f4dd8edecd3c07283ac60",
+      "recorded_at": "2026-12-16T02:09:21.432+00:00",
+      "status": "completed",
+      "stage": "result-summary",
+      "error": null
+    },
+    {
+      "run_id": "risk-flow-run:gb-simulation-project:record-response-feedback:efc8810ee443687b62802779dcb8bbd1",
+      "result_version_id": "b681d540f62833ca2db7f5c2a07763d7bd7c9ed625d45e72958b8ea2ced9c385",
+      "hash": "sha256:bc270a0ab0a18f9e8355d58b76ae37de57e5d1e9f4f93fc16578492b9f99bc99",
+      "recorded_at": "2026-12-16T02:09:48.308+00:00",
+      "status": "completed",
+      "stage": "result-summary",
+      "error": null
+    }
+  ]
+}

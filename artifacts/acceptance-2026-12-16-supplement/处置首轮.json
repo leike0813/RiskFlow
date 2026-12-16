@@ -1,0 +1,481 @@
+{
+  "notice": "合成样本，待甲方复核。仅隔离功能演练，助手代办。",
+  "repair": "335aa025",
+  "checks": {
+    "kind": "manual-rule-check",
+    "reference": {
+      "entityId": "manual-rule-check:def40c1f-195a-4453-a440-c7822939c440",
+      "versionId": "06466f033da9b0c3c4d11b0822b1570cd3fa05bd427f6efcf08a07cb7e05ccfb"
+    }
+  },
+  "release": {
+    "kind": "knowledge-release",
+    "reference": {
+      "entityId": "knowledge-release-4f9952a6-f91f-4717-a4c7-388ac8a62ae9",
+      "versionId": "1"
+    }
+  },
+  "assessment": [
+    {
+      "record_id": "risk-assessment-record-332f824bb8b0858b714778260a45f2cb191999ea9fc035cd44396b2c1f01f486",
+      "external_risk_event_id": "external-risk-event:d921374984e78e6dab5471911955f70a78e841cc",
+      "scores": [
+        {
+          "baseScore": 8,
+          "actualValue": 5.4,
+          "ruleVersion": {
+            "entityId": "rule-settlement-score",
+            "versionId": "1"
+          },
+          "indicatorItem": "indicator-consequence-settlement",
+          "weightedScore": 8,
+          "evidenceReferences": [
+            {
+              "kind": "file",
+              "locator": {
+                "location": {
+                  "kind": "table",
+                  "sheet": "csv",
+                  "table": "csv_1",
+                  "rowRange": {
+                    "end": 4,
+                    "start": 1
+                  },
+                  "columnRange": {
+                    "end": 6,
+                    "start": 1
+                  }
+                },
+                "sourceSegmentId": "s_f0f648e42c1926ec27bf1b59820d74da-p4e0c454dc6c2c6f51874d08338a57174880d2e9254a3b4101ab4d2fda1309b41_csv_1-csv_1"
+              },
+              "originalRef": {
+                "kind": "material-original",
+                "reference": {
+                  "entityId": "import-item-d38edfc51fa4b6de6858165d9659bf764727b7fa5d50a821dfe7479d3b46f8f0",
+                  "versionId": "sha256:7548baf80d617eb8e563c2a4ac5fa72ec264404dbea78efdbde5303aae8523e4"
+                }
+              },
+              "parseResultRef": {
+                "kind": "material-parse-result",
+                "reference": {
+                  "entityId": "source-parse-9e6c9dd84d5614942d29fe9c906a4a597650767908ed391c1ed56064547072b4",
+                  "versionId": "1"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "baseScore": 3,
+          "actualValue": 188,
+          "ruleVersion": {
+            "entityId": "rule-face-pressure-score",
+            "versionId": "1"
+          },
+          "indicatorItem": "indicator-possibility-excavation",
+          "weightedScore": 1.8,
+          "evidenceReferences": [
+            {
+              "kind": "file",
+              "locator": {
+                "location": {
+                  "kind": "table",
+                  "sheet": "csv",
+                  "table": "csv_1",
+                  "rowRange": {
+                    "end": 4,
+                    "start": 1
+                  },
+                  "columnRange": {
+                    "end": 6,
+                    "start": 1
+                  }
+                },
+                "sourceSegmentId": "s_ab9603028abdc8889848de129e55ba01-p65ffb8d1185720e6b6998df70f052cda5baa9a606624681ce1ea1591ede5061a_csv_1-csv_1"
+              },
+              "originalRef": {
+                "kind": "material-original",
+                "reference": {
+                  "entityId": "import-item-94f3835b1b161c7cfa329236093e989d8150722bb7edebfda23f46421712c882",
+                  "versionId": "sha256:85153722ef69b981164140e829d68f3242135cdd07b8b7b0bab82d22e837cad0"
+                }
+              },
+              "parseResultRef": {
+                "kind": "material-parse-result",
+                "reference": {
+                  "entityId": "source-parse-38808a6b0b36fad02404cb54ef15e406e325b5ca4a588efc9eaa5f8a676c1783",
+                  "versionId": "1"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "baseScore": 3,
+          "actualValue": "粉质黏土",
+          "ruleVersion": {
+            "entityId": "rule-stratum-grade-score",
+            "versionId": "1"
+          },
+          "indicatorItem": "indicator-possibility-stratum",
+          "weightedScore": 1.2,
+          "evidenceReferences": [
+            {
+              "locator": {
+                "sourceSegmentId": "s_f1afecce8a93942d605607f3f659addc-pbec6c3c918c94f49c223cd736291b9772da1602c880977644111ad707320ac68_document-lines_3_3"
+              },
+              "sourceVersion": {
+                "entityId": "s_f1afecce8a93942d605607f3f659addc",
+                "versionId": "1"
+              }
+            }
+          ]
+        }
+      ],
+      "triggers": [
+        {
+          "actualValue": 2,
+          "triggerType": "多指标联合规则命中",
+          "indicatorItem": "joint-settlement-pressure"
+        },
+        {
+          "actualValue": 5.4,
+          "triggerType": "监测指标越限",
+          "indicatorItem": "threshold-ground-settlement-value"
+        },
+        {
+          "actualValue": 188,
+          "triggerType": "监测指标越限",
+          "indicatorItem": "threshold-slurry-pressure-value"
+        }
+      ],
+      "p": "3",
+      "c": "8",
+      "risk_level_id": "level-3",
+      "audit_entry_id": "audit-79f5954ac24f742d2b4881278785c225658e2ea522ebff42fe3f137f61227838:evaluate:assessment-record"
+    },
+    {
+      "record_id": "risk-assessment-record-17cb256500a8633dae354a4c7fdded9c2d365fced6e5f3e8f15c858786e22e9b",
+      "external_risk_event_id": "external-risk-event:d921374984e78e6dab5471911955f70a78e841cc",
+      "scores": [
+        {
+          "baseScore": 8,
+          "actualValue": 7,
+          "ruleVersion": {
+            "entityId": "rule-settlement-score",
+            "versionId": "1"
+          },
+          "indicatorItem": "indicator-consequence-settlement",
+          "weightedScore": 8,
+          "evidenceReferences": [
+            {
+              "kind": "manual",
+              "recordKey": "SIM-1216-0958-ST",
+              "deliveryRef": {
+                "kind": "monitoring-delivery",
+                "reference": {
+                  "entityId": "0fa65099-50c2-42ff-be68-0c36419f0499",
+                  "versionId": "1"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "baseScore": 3,
+          "actualValue": 179,
+          "ruleVersion": {
+            "entityId": "rule-face-pressure-score",
+            "versionId": "1"
+          },
+          "indicatorItem": "indicator-possibility-excavation",
+          "weightedScore": 1.8,
+          "evidenceReferences": [
+            {
+              "kind": "manual",
+              "recordKey": "SIM-1216-0958-CP",
+              "deliveryRef": {
+                "kind": "monitoring-delivery",
+                "reference": {
+                  "entityId": "0fa65099-50c2-42ff-be68-0c36419f0499",
+                  "versionId": "1"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "baseScore": 3,
+          "actualValue": "粉质黏土",
+          "ruleVersion": {
+            "entityId": "rule-stratum-grade-score",
+            "versionId": "1"
+          },
+          "indicatorItem": "indicator-possibility-stratum",
+          "weightedScore": 1.2,
+          "evidenceReferences": [
+            {
+              "locator": {
+                "sourceSegmentId": "s_f1afecce8a93942d605607f3f659addc-pbec6c3c918c94f49c223cd736291b9772da1602c880977644111ad707320ac68_document-lines_3_3"
+              },
+              "sourceVersion": {
+                "entityId": "s_f1afecce8a93942d605607f3f659addc",
+                "versionId": "1"
+              }
+            }
+          ]
+        }
+      ],
+      "triggers": [
+        {
+          "actualValue": 7,
+          "triggerType": "监测指标越限",
+          "indicatorItem": "threshold-ground-settlement-value"
+        }
+      ],
+      "p": "3",
+      "c": "8",
+      "risk_level_id": "level-3",
+      "audit_entry_id": "audit-582e8cee4d93440ce09bf248afaa38923175081bbb08881e718b456337c6fb19:evaluate:assessment-record"
+    }
+  ],
+  "ack": [
+    {
+      "kind": "acknowledgement",
+      "status": "acknowledged",
+      "warningRecordRef": {
+        "kind": "warning-record",
+        "reference": {
+          "entityId": "54186a65-043c-4cad-bffa-5f081eaa6687",
+          "versionId": "1"
+        }
+      },
+      "warningResponseTaskRef": {
+        "kind": "warning-response-task",
+        "reference": {
+          "entityId": "ebf84e97-e09e-432b-82b3-bf767dc97b29",
+          "versionId": "1"
+        }
+      }
+    },
+    {
+      "kind": "acknowledgement",
+      "status": "acknowledged",
+      "warningRecordRef": {
+        "kind": "warning-record",
+        "reference": {
+          "entityId": "5a734e49-c460-4385-a244-e1af4ac6e1ad",
+          "versionId": "1"
+        }
+      },
+      "warningResponseTaskRef": {
+        "kind": "warning-response-task",
+        "reference": {
+          "entityId": "ebf84e97-e09e-432b-82b3-bf767dc97b29",
+          "versionId": "1"
+        }
+      }
+    }
+  ],
+  "validations": [
+    {
+      "candidate_id": "recommendation-candidate-5f206f5f2de74ade7456f88670f360e7",
+      "candidate_version_id": "1",
+      "site_context_entity_id": "gb07-s03-may12-understaffed",
+      "trigger_consistency_passed": true,
+      "standards_compliance_passed": true,
+      "site_feasibility_passed": false,
+      "audit_entry_id": "audit-gb07-isolated-verify-1:recommendation-validation"
+    },
+    {
+      "candidate_id": "recommendation-candidate-5f206f5f2de74ade7456f88670f360e7",
+      "candidate_version_id": "1",
+      "site_context_entity_id": "gb07-s03-may12-taboo",
+      "trigger_consistency_passed": true,
+      "standards_compliance_passed": true,
+      "site_feasibility_passed": false,
+      "audit_entry_id": "audit-gb07-isolated-verify-2:recommendation-validation"
+    },
+    {
+      "candidate_id": "recommendation-candidate-5f206f5f2de74ade7456f88670f360e7",
+      "candidate_version_id": "1",
+      "site_context_entity_id": "gb07-s03-may12-resourced",
+      "trigger_consistency_passed": true,
+      "standards_compliance_passed": true,
+      "site_feasibility_passed": true,
+      "audit_entry_id": "audit-gb07-isolated-verify-0:recommendation-validation"
+    }
+  ],
+  "submission": {
+    "kind": "submitted",
+    "approvalSubmissionRef": {
+      "kind": "approval-submission",
+      "reference": {
+        "entityId": "approval-submission-1a3db58e-e796-4922-9edc-2a8481c23b7d",
+        "versionId": "1"
+      },
+      "approvalPoint": "response-adoption",
+      "targetRef": {
+        "kind": "recommendation-candidate",
+        "reference": {
+          "entityId": "recommendation-candidate-5f206f5f2de74ade7456f88670f360e7",
+          "versionId": "1"
+        }
+      }
+    }
+  },
+  "operatorAdoptHttp": 404,
+  "adminAdoptHttp": 500,
+  "adoption": [
+    {
+      "decision_id": "human-response-decision:response-recommendation-3c03b62ca06e125f7b06786582b23e82:1",
+      "version_id": "3a9a6d54bad2fed2423b40556d00e334a9599da19edc4663299c079133cf4f11",
+      "state": "adopted",
+      "decided_at": "2026-12-16T01:52:07.348+00:00",
+      "approval_decision_ref": {
+        "kind": "approval-decision",
+        "reference": {
+          "entityId": "approval-decision-af85a335-23d7-47b1-a7ef-24b88fb0379b",
+          "versionId": "1"
+        }
+      },
+      "audit_entry_id": "audit-f8144130-f31b-4e62-b59a-90dfe3ec56fc:c41-reserve-adoption:human-decision-feedback-reserve",
+      "forecast_run_id": "risk-flow-run:gb-simulation-project:forecast-response:fe6d77e4b82129f846eacc22352fc9c9"
+    }
+  ],
+  "execution": [
+    {
+      "execution_id": "execution-record-3b42cdd812cdf0c70bba69b5a1fed81c",
+      "version_id": "1",
+      "recommendation_id": "response-recommendation-3c03b62ca06e125f7b06786582b23e82",
+      "recommendation_version_id": "1",
+      "occurred_at": "2026-12-16T01:56:00+00:00",
+      "evidence_references": [
+        {
+          "locator": {
+            "sourceSegmentId": "s_d817c0f04380e104dd3503f0c30dfef7-p9b640c9e2f70ab45850595c4e20f233b7a6741e83a3e235782371072be529f05_document-lines_5_5"
+          },
+          "sourceVersion": {
+            "entityId": "s_d817c0f04380e104dd3503f0c30dfef7",
+            "versionId": "1"
+          }
+        }
+      ],
+      "audit_entry_id": "audit-48616595-ce11-4aa0-afcb-d317ec20c2c6:response-execution"
+    }
+  ],
+  "observations": {
+    "contractVersion": "1",
+    "deliveryId": "0fa65099-50c2-42ff-be68-0c36419f0499",
+    "sourceRef": {
+      "kind": "manual"
+    },
+    "observations": [
+      {
+        "recordKey": "SIM-1216-0958-ST",
+        "monitoringSeriesRef": {
+          "kind": "monitoring-series",
+          "reference": {
+            "entityId": "series-GB-LINE-ST-01",
+            "versionId": "1"
+          }
+        },
+        "observedAt": "2026-12-16T01:58:00.000Z",
+        "value": 7,
+        "unit": "mm",
+        "quality": {
+          "availableAt": "2026-12-16T01:58:30.000Z",
+          "note": "合成样本，待甲方复核。12月16日处置后独立模拟复测。"
+        },
+        "evidenceReferences": [
+          {
+            "kind": "manual",
+            "deliveryRef": {
+              "kind": "monitoring-delivery",
+              "reference": {
+                "entityId": "0fa65099-50c2-42ff-be68-0c36419f0499",
+                "versionId": "1"
+              }
+            },
+            "recordKey": "SIM-1216-0958-ST"
+          }
+        ]
+      },
+      {
+        "recordKey": "SIM-1216-0958-CP",
+        "monitoringSeriesRef": {
+          "kind": "monitoring-series",
+          "reference": {
+            "entityId": "series-GB-LINE-CP-01",
+            "versionId": "1"
+          }
+        },
+        "observedAt": "2026-12-16T01:58:00.000Z",
+        "value": 179,
+        "unit": "kPa",
+        "quality": {
+          "availableAt": "2026-12-16T01:58:30.000Z",
+          "note": "合成样本，待甲方复核。12月16日处置后独立模拟复测。"
+        },
+        "evidenceReferences": [
+          {
+            "kind": "manual",
+            "deliveryRef": {
+              "kind": "monitoring-delivery",
+              "reference": {
+                "entityId": "0fa65099-50c2-42ff-be68-0c36419f0499",
+                "versionId": "1"
+              }
+            },
+            "recordKey": "SIM-1216-0958-CP"
+          }
+        ]
+      }
+    ]
+  },
+  "feedbackAttempt": {
+    "http": 422,
+    "rows": 0
+  },
+  "parentRuns": [
+    {
+      "run_id": "risk-flow-run:gb-simulation-project:assess:97d193e37062dfe46ff47a2437d8966c",
+      "state": "sha256:63ab0300589c3c425be55eff7107163db45a9611df96ee663a9b46b9b7df02bc",
+      "recorded_at": "2026-12-16T01:42:16.941+00:00",
+      "stage": "assessment",
+      "status": "waiting",
+      "wait": "agent-task"
+    },
+    {
+      "run_id": "risk-flow-run:gb-simulation-project:forecast-response:fe6d77e4b82129f846eacc22352fc9c9",
+      "state": "sha256:c5486940363184299bcd8e3d877aa254c6143ad00009571f8e6ea19deac51c9e",
+      "recorded_at": "2026-12-16T01:52:10.105+00:00",
+      "stage": "result-summary",
+      "status": "terminal-failure",
+      "error": "assessment-graph-workflow-error:A2:STALE_VERSION"
+    },
+    {
+      "run_id": "risk-flow-run:gb-simulation-project:identify-and-assess:66dcf171a40cee7fa737555d4df6e85a",
+      "state": "sha256:4b8879f0a5eb195df0155c2680ea2611fa4c22911e4c5d908ded0e10d759f7d4",
+      "recorded_at": "2026-12-16T01:38:11.328+00:00",
+      "stage": "result-summary",
+      "status": "completed"
+    },
+    {
+      "run_id": "risk-flow-run:gb-simulation-project:identify-and-assess:8cf4b082ebeb6715205d7142c9c8b705",
+      "state": "sha256:09101791d3e22024004f4bad31b5a9bb49f559bf55c662c0464afc85971a61e8",
+      "recorded_at": "2026-12-16T01:49:00.862+00:00",
+      "stage": "identification",
+      "status": "waiting",
+      "wait": "knowledge-preparation"
+    },
+    {
+      "run_id": "risk-flow-run:gb-simulation-project:reassess:b89a75bcdc768fbb3bac1dfb41b85a93",
+      "state": "sha256:02ca208f4b48c4e0bfd729b3d823de3fe3e28ca132ab7ec4aec0f2d5f418731e",
+      "recorded_at": "2026-12-16T02:03:05.415+00:00",
+      "stage": "result-summary",
+      "status": "terminal-failure",
+      "error": "risk-flow-graph-workflow-error:assessment:assessment-sub-run-identity-mismatch"
+    }
+  ]
+}

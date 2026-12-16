@@ -1,0 +1,644 @@
+{
+  "notice": "合成样本，待甲方复核。隔离功能演练，助手代办。",
+  "runs": [
+    {
+      "run_id": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:66dcf171a40cee7fa737555d4df6e85a",
+      "result_version_id": "sha256:5e2fe7bf0c7b48148a045af3a621321b038a3281229d24d734eba3ba79db9dd5",
+      "hash": "sha256:5e2fe7bf0c7b48148a045af3a621321b038a3281229d24d734eba3ba79db9dd5",
+      "recorded_at": "2026-12-16T01:38:10.823+00:00",
+      "audit_entry_id": "05b90f111cabfeb7bfecf03151f15fcf82fefaa90ced8e6b96a9c80ab0147921:I9:aa3ded1cd4428fb0953e6ac24a11d967:audit",
+      "status": "completed",
+      "stage": "I9",
+      "error": null
+    },
+    {
+      "run_id": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:8cf4b082ebeb6715205d7142c9c8b705",
+      "result_version_id": "sha256:9487142bc9e6dc46f374be6c99e572949927b57e0f91b9f5431a45cb35898586",
+      "hash": "sha256:9487142bc9e6dc46f374be6c99e572949927b57e0f91b9f5431a45cb35898586",
+      "recorded_at": "2026-12-16T02:19:28.864+00:00",
+      "audit_entry_id": "4109dd5639f571dc0a7e4d84c7e1a4c173f184fce243bad06ecdd232dfa220ee:I4:failure:BUSINESS_BLOCKED:attempt-1:audit",
+      "status": "terminal-failure",
+      "stage": "I4",
+      "error": "identification-graph-workflow-error:I4:BUSINESS_BLOCKED"
+    },
+    {
+      "run_id": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:13ade4f7a25fc88c1677d70d02e15ab3",
+      "result_version_id": "sha256:9da85a278a160c4c3e256f3ea68327d99463ad34f924381d35579f26ca4e7fae",
+      "hash": "sha256:9da85a278a160c4c3e256f3ea68327d99463ad34f924381d35579f26ca4e7fae",
+      "recorded_at": "2026-12-16T02:25:58.111+00:00",
+      "audit_entry_id": "57a7201ea8cb2384edbd30d1c296aa37a5985fa63eea1286ac07fd1a1fab1198:I4:failure:unrecognized-port-failure:attempt-1:audit",
+      "status": "terminal-failure",
+      "stage": "I4",
+      "error": "identification-graph-workflow-error:I4:unrecognized-port-failure"
+    },
+    {
+      "run_id": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:8dcf595d1c78a8f00c26f66c5c438bf6",
+      "result_version_id": "sha256:d0cdd34a5d34270aa15e571e3e8e9389db97275ad548014c1f9865baca18b67b",
+      "hash": "sha256:d0cdd34a5d34270aa15e571e3e8e9389db97275ad548014c1f9865baca18b67b",
+      "recorded_at": "2026-12-16T02:28:55.535+00:00",
+      "audit_entry_id": "05996586ce130df7c0eef8718e20f67df97588e1f3f01cd6de4864f6454818c8:I6:failure:unrecognized-port-failure:attempt-1:audit",
+      "status": "terminal-failure",
+      "stage": "I6",
+      "error": "identification-graph-workflow-error:I6:unrecognized-port-failure"
+    },
+    {
+      "run_id": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:76c7440c2b894bd9ee45e644a2365092",
+      "result_version_id": "sha256:e950195223f6ea61eac664bb012625ca21285f30efe449cd6d98fc7d47832447",
+      "hash": "sha256:e950195223f6ea61eac664bb012625ca21285f30efe449cd6d98fc7d47832447",
+      "recorded_at": "2026-12-16T02:32:05.117+00:00",
+      "audit_entry_id": "857fc6a6bd9ae5550f6ebfee64b005387515ed737d62c2d1c2444f42f694b288:I6:failure:AUTHORIZATION_DENIED:attempt-1:audit",
+      "status": "terminal-failure",
+      "stage": "I6",
+      "error": "identification-graph-workflow-error:I6:AUTHORIZATION_DENIED"
+    },
+    {
+      "run_id": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:5bcd8575ea88f825bbd4c16cb62b3242",
+      "result_version_id": "sha256:1cfaa1c0869fe54df9cc95227444a640afb473cfe1655c74ff550d2b451d1b46",
+      "hash": "sha256:1cfaa1c0869fe54df9cc95227444a640afb473cfe1655c74ff550d2b451d1b46",
+      "recorded_at": "2026-12-16T02:38:07.673+00:00",
+      "audit_entry_id": "c034f8696ac34f6a06ce357324c0b62439da08d747850f7d6e98893caad8f915:I7:failure:BUSINESS_BLOCKED:attempt-1:audit",
+      "status": "terminal-failure",
+      "stage": "I7",
+      "error": "identification-graph-workflow-error:I7:BUSINESS_BLOCKED"
+    },
+    {
+      "run_id": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:d35737dd0c1a64367ed06cea23b6af22",
+      "result_version_id": "sha256:281ea3fb410c297b4fcbbe4759f8f1233f6a0009fe965f25de654d86995356e5",
+      "hash": "sha256:281ea3fb410c297b4fcbbe4759f8f1233f6a0009fe965f25de654d86995356e5",
+      "recorded_at": "2026-12-16T02:42:35.955+00:00",
+      "audit_entry_id": "2f9fc56d834387fc571ced5666ca79bee88ae251049e06d89714938715438131:I8:failure:unrecognized-port-failure:attempt-1:audit",
+      "status": "terminal-failure",
+      "stage": "I8",
+      "error": "identification-graph-workflow-error:I8:unrecognized-port-failure"
+    },
+    {
+      "run_id": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:30f6f95b9f3e4790f2c40f23ba84df74",
+      "result_version_id": "sha256:ed6be6dfa72c4a573eeb577146d12857671de96c86ed423b9898a428a62eb2af",
+      "hash": "sha256:ed6be6dfa72c4a573eeb577146d12857671de96c86ed423b9898a428a62eb2af",
+      "recorded_at": "2026-12-16T02:56:01.374+00:00",
+      "audit_entry_id": "ec9c53a1820464f3163aa6d221f9d16362dc93c7a3d3e2599d13d8f9b55ec3b5:I8:failure:BUSINESS_BLOCKED:attempt-1:audit",
+      "status": "terminal-failure",
+      "stage": "I8",
+      "error": "identification-graph-workflow-error:I6:BUSINESS_BLOCKED"
+    },
+    {
+      "run_id": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:d047e2c4a48e9b1d7dd763cf7d8248c6",
+      "result_version_id": "sha256:0a3cc7b36b3b81387b77155c02e4fdf596f298afdcb9dd963c1255584af2227e",
+      "hash": "sha256:0a3cc7b36b3b81387b77155c02e4fdf596f298afdcb9dd963c1255584af2227e",
+      "recorded_at": "2026-12-16T03:00:27.454+00:00",
+      "audit_entry_id": "4841da757dadd11b3364e04fcd0d1565f778c0ad5d232ff44f79dfe839b21c71:I8:failure:BUSINESS_BLOCKED:attempt-1:audit",
+      "status": "terminal-failure",
+      "stage": "I8",
+      "error": "identification-graph-workflow-error:I8:BUSINESS_BLOCKED"
+    },
+    {
+      "run_id": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:486cd9031703c0c72f6d3f150759f2b8",
+      "result_version_id": "sha256:d586ad28485d7395b44bdc82e74fae54b01dd62e4b5b7c8f69892392b996c850",
+      "hash": "sha256:d586ad28485d7395b44bdc82e74fae54b01dd62e4b5b7c8f69892392b996c850",
+      "recorded_at": "2026-12-16T03:10:28.017+00:00",
+      "audit_entry_id": "7700749667179b8c2757f793dc85835f0089a12c817ab3f4b45a6735e0acd9e1:I8:failure:IDEMPOTENCY_CONFLICT:attempt-1:audit",
+      "status": "terminal-failure",
+      "stage": "I8",
+      "error": "identification-graph-workflow-error:I8:IDEMPOTENCY_CONFLICT"
+    },
+    {
+      "run_id": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:96f33d2cde9df362e5c24c32b0e72c13",
+      "result_version_id": "sha256:25b8fd217d3aa5f5288997df06e89cdf715d57bca299f4e2b6788b524d398361",
+      "hash": "sha256:25b8fd217d3aa5f5288997df06e89cdf715d57bca299f4e2b6788b524d398361",
+      "recorded_at": "2026-12-16T03:21:34.923+00:00",
+      "audit_entry_id": "4308f55f3f3f9e4a964ea8d5b6bdbad2aacb584a1a1853d2b0a6cafa3d79814a:I9:7eacd3107507e39b138bf192b238f01b:audit",
+      "status": "completed",
+      "stage": "I9",
+      "error": null
+    }
+  ],
+  "submissions": [
+    {
+      "approval_submission_id": "approval-submission-9bc63425-e2e5-4a3f-9da8-1d50c16aa260",
+      "target_entity_id": "identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-1cec2e217e3329c40a2ac0b7165b1c8c6e8c7cb9:2c8627f721c8b8c2d45faf7f86e9db362e3013aa2dbc5e44d87598f6de6a8e3c",
+      "target_version_id": "141af861ab821e09f43267a5f5f35a8f1f834b8cad9ff773e70744bb65875d3d",
+      "submitted_at": "2026-12-16T02:42:34.087+00:00",
+      "status": "submitted",
+      "approval_decision_ref": null,
+      "waiting_run_ref": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:d35737dd0c1a64367ed06cea23b6af22",
+          "versionId": "2f9fc56d834387fc571ced5666ca79bee88ae251049e06d89714938715438131"
+        }
+      }
+    },
+    {
+      "approval_submission_id": "approval-submission-24efce23-6b99-4e99-854f-1bfad9335666",
+      "target_entity_id": "identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-1cec2e217e3329c40a2ac0b7165b1c8c6e8c7cb9:c735f8599ea59a1c4a87bda792abb5d77f7779e6889a0cc1b799c675e28561a3",
+      "target_version_id": "cb318e297dac6b668f29d0daf1c41d9b53b29cc31605839bf3e3a83072d45db2",
+      "submitted_at": "2026-12-16T02:42:34.087+00:00",
+      "status": "submitted",
+      "approval_decision_ref": null,
+      "waiting_run_ref": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:d35737dd0c1a64367ed06cea23b6af22",
+          "versionId": "2f9fc56d834387fc571ced5666ca79bee88ae251049e06d89714938715438131"
+        }
+      }
+    },
+    {
+      "approval_submission_id": "approval-submission-fa44b789-287f-4089-a030-36d354e89f6f",
+      "target_entity_id": "identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-67012d905b6a02bfa71d680354b5438e58e95f00:44892bda833e2a40eae8f2eeba72e3074cc41ec890d85dc743769c37ba971123",
+      "target_version_id": "0f13c8018a2ab96682b180525ad7df4a3d6f85b97f38028436d2be7712abbc81",
+      "submitted_at": "2026-12-16T02:54:04.552+00:00",
+      "status": "submitted",
+      "approval_decision_ref": null,
+      "waiting_run_ref": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:30f6f95b9f3e4790f2c40f23ba84df74",
+          "versionId": "ec9c53a1820464f3163aa6d221f9d16362dc93c7a3d3e2599d13d8f9b55ec3b5"
+        }
+      }
+    },
+    {
+      "approval_submission_id": "approval-submission-b8f770da-b95a-4df1-a42e-61f287abf06f",
+      "target_entity_id": "identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-67012d905b6a02bfa71d680354b5438e58e95f00:296a76833a2d2fa58cbf84e6d35bd2effed4b2d2534b2d051aaf80a3b41afe38",
+      "target_version_id": "12cbb02ace91222dc4cf17f8c2414407430941b08263ff6b8eb15d8b43b7ffcf",
+      "submitted_at": "2026-12-16T02:54:04.552+00:00",
+      "status": "approved",
+      "approval_decision_ref": {
+        "kind": "approval-decision",
+        "reference": {
+          "entityId": "approval-decision-d4054056-c70a-4465-bdcc-5d33b5545196",
+          "versionId": "1"
+        }
+      },
+      "waiting_run_ref": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:30f6f95b9f3e4790f2c40f23ba84df74",
+          "versionId": "ec9c53a1820464f3163aa6d221f9d16362dc93c7a3d3e2599d13d8f9b55ec3b5"
+        }
+      }
+    },
+    {
+      "approval_submission_id": "approval-submission-91593430-3d1d-44a8-8ace-68a2f655ba7b",
+      "target_entity_id": "identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-2e9bc5fe2cd44cccd8960f7004b2fbde46395262:b450fe6b9bdaccedbf2ed0d1ee111c18ed38972e88c879e7f398f7d2c6d95c73",
+      "target_version_id": "7a7407d2cd25dad41c269a3352f0a32d5cfd0a6f0ad8f46249e2af9ae4560323",
+      "submitted_at": "2026-12-16T02:59:44.184+00:00",
+      "status": "submitted",
+      "approval_decision_ref": null,
+      "waiting_run_ref": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:d047e2c4a48e9b1d7dd763cf7d8248c6",
+          "versionId": "4841da757dadd11b3364e04fcd0d1565f778c0ad5d232ff44f79dfe839b21c71"
+        }
+      }
+    },
+    {
+      "approval_submission_id": "approval-submission-5a40d98c-3880-4b22-a699-d0a1a641186c",
+      "target_entity_id": "identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-2e9bc5fe2cd44cccd8960f7004b2fbde46395262:3f9a02ec52ed28890270ceb2309685c7fdf2cea2ccf71ed9977675e3c6f8ff81",
+      "target_version_id": "c480f7d7ce582581ead06ef8d02fd96e17ed6b37bb2ff2422f98a5bbae2487d7",
+      "submitted_at": "2026-12-16T02:59:44.184+00:00",
+      "status": "approved",
+      "approval_decision_ref": {
+        "kind": "approval-decision",
+        "reference": {
+          "entityId": "approval-decision-accbe9c4-4d80-4102-92aa-0d42927bd644",
+          "versionId": "1"
+        }
+      },
+      "waiting_run_ref": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:d047e2c4a48e9b1d7dd763cf7d8248c6",
+          "versionId": "4841da757dadd11b3364e04fcd0d1565f778c0ad5d232ff44f79dfe839b21c71"
+        }
+      }
+    },
+    {
+      "approval_submission_id": "approval-submission-acbef9dd-399f-45f0-87fd-e4d7774b0254",
+      "target_entity_id": "identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-47a7a78ba7f2e4fa4a612e12e99cdb179ca07c47:d1d0134be384c5eeaca8a78e015f435d4c712190678963496d72b4e8a10a1aba",
+      "target_version_id": "647a29c9ae3568c600edc12f612b9e64d975a3ea2e20dd8fb1b1a0f2d9e6d375",
+      "submitted_at": "2026-12-16T03:08:23.419+00:00",
+      "status": "approved",
+      "approval_decision_ref": {
+        "kind": "approval-decision",
+        "reference": {
+          "entityId": "approval-decision-d309c31a-a87b-4a45-aa27-5badbb4bb672",
+          "versionId": "1"
+        }
+      },
+      "waiting_run_ref": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:486cd9031703c0c72f6d3f150759f2b8",
+          "versionId": "7700749667179b8c2757f793dc85835f0089a12c817ab3f4b45a6735e0acd9e1"
+        }
+      }
+    },
+    {
+      "approval_submission_id": "approval-submission-4889f649-54f0-4c6d-8622-16aa995ec6b2",
+      "target_entity_id": "identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-47a7a78ba7f2e4fa4a612e12e99cdb179ca07c47:08e44e4ab10aecb69201139cabdf753134feee7f4ea8f06f8a86786d2cb3c5e9",
+      "target_version_id": "94070c195fd1267cb54c959271f7a09bb1965c4dfeedb90ea63c1f38c84b6715",
+      "submitted_at": "2026-12-16T03:08:23.419+00:00",
+      "status": "approved",
+      "approval_decision_ref": {
+        "kind": "approval-decision",
+        "reference": {
+          "entityId": "approval-decision-e7c40ee4-65d1-49ed-9072-fdb2761872f2",
+          "versionId": "1"
+        }
+      },
+      "waiting_run_ref": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:486cd9031703c0c72f6d3f150759f2b8",
+          "versionId": "7700749667179b8c2757f793dc85835f0089a12c817ab3f4b45a6735e0acd9e1"
+        }
+      }
+    },
+    {
+      "approval_submission_id": "approval-submission-3ff5d019-560e-4967-8aed-e11af91a7e26",
+      "target_entity_id": "identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-47a7a78ba7f2e4fa4a612e12e99cdb179ca07c47:c7c8a75fdc30a9042763c8fcabc427a95370b4e181be038b8d81d1577a54af0e",
+      "target_version_id": "c765d4527227407a2257a80b0e44eb6d370f698bb06d5c2a28b97247c5077f7f",
+      "submitted_at": "2026-12-16T03:10:22.837+00:00",
+      "status": "submitted",
+      "approval_decision_ref": null,
+      "waiting_run_ref": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:486cd9031703c0c72f6d3f150759f2b8",
+          "versionId": "7700749667179b8c2757f793dc85835f0089a12c817ab3f4b45a6735e0acd9e1"
+        }
+      }
+    },
+    {
+      "approval_submission_id": "approval-submission-69ffa8bd-69d6-450d-96f2-fd6c32e51922",
+      "target_entity_id": "identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-b34f87f7a437d345c8b8d4313fac0c8526afa63e:4282c44582d2b075bb28a6fd5aa818700cd7be8000ea9a3a075cb714c00e8bc1",
+      "target_version_id": "04a843adee2195b908d7321288012a672550ba934c6b521f073abe04e6b0105e",
+      "submitted_at": "2026-12-16T03:20:29.802+00:00",
+      "status": "approved",
+      "approval_decision_ref": {
+        "kind": "approval-decision",
+        "reference": {
+          "entityId": "approval-decision-02f082b7-47b2-405b-a346-03781f4c7e66",
+          "versionId": "1"
+        }
+      },
+      "waiting_run_ref": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:96f33d2cde9df362e5c24c32b0e72c13",
+          "versionId": "4308f55f3f3f9e4a964ea8d5b6bdbad2aacb584a1a1853d2b0a6cafa3d79814a"
+        }
+      }
+    },
+    {
+      "approval_submission_id": "approval-submission-c65e9f1b-17db-4244-bce8-03b395af5ff2",
+      "target_entity_id": "identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-b34f87f7a437d345c8b8d4313fac0c8526afa63e:66af9d97fb1706244a0d510b717a09fafb0d9a353909d14807ba37c2d3a95d2c",
+      "target_version_id": "7a915fd807efb0a126b816d475fbe2787c0fce600addf8021e433949dbcf46a5",
+      "submitted_at": "2026-12-16T03:20:29.802+00:00",
+      "status": "approved",
+      "approval_decision_ref": {
+        "kind": "approval-decision",
+        "reference": {
+          "entityId": "approval-decision-af9e9697-638a-4a92-a9b7-1c2d04b61b4e",
+          "versionId": "1"
+        }
+      },
+      "waiting_run_ref": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:96f33d2cde9df362e5c24c32b0e72c13",
+          "versionId": "4308f55f3f3f9e4a964ea8d5b6bdbad2aacb584a1a1853d2b0a6cafa3d79814a"
+        }
+      }
+    }
+  ],
+  "decisions": [
+    {
+      "approval_submission_id": "approval-submission-b8f770da-b95a-4df1-a42e-61f287abf06f",
+      "approval_decision_id": "approval-decision-d4054056-c70a-4465-bdcc-5d33b5545196",
+      "decision": {
+        "kind": "approve-revised-candidate",
+        "reviewType": "identification-group",
+        "revisedCandidateRef": {
+          "kind": "identification-candidate-set",
+          "reference": {
+            "entityId": "identification-candidate-set:gb-simulation-project:identification-work-item:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-67012d905b6a02bfa71d680354b5438e58e95f00:node-04-盾体扩径",
+            "versionId": "989e7b3bd3b7746210f809acffeeca007b35b20cdef4733bb870b9c65ab7b18b"
+          }
+        }
+      },
+      "reason": "合成样本，待甲方复核。编制依据第67行适用于盾体扩径。按条件风险验收，模拟目视检查未发现连接失效。",
+      "decided_at": "2026-12-16T02:55:56.851+00:00"
+    },
+    {
+      "approval_submission_id": "approval-submission-5a40d98c-3880-4b22-a699-d0a1a641186c",
+      "approval_decision_id": "approval-decision-accbe9c4-4d80-4102-92aa-0d42927bd644",
+      "decision": {
+        "kind": "approve-unchanged",
+        "reviewType": "identification-group"
+      },
+      "reason": "合成样本，待甲方复核。编制依据第67行适用于盾体扩径。按条件风险验收，模拟目视检查未发现连接失效。",
+      "decided_at": "2026-12-16T03:00:23.82+00:00"
+    },
+    {
+      "approval_submission_id": "approval-submission-acbef9dd-399f-45f0-87fd-e4d7774b0254",
+      "approval_decision_id": "approval-decision-d309c31a-a87b-4a45-aa27-5badbb4bb672",
+      "decision": {
+        "kind": "approve-unchanged",
+        "reviewType": "identification-group"
+      },
+      "reason": "合成样本，待甲方复核。编制依据第67行适用于盾体扩径。按条件风险验收，模拟目视检查未发现连接失效。",
+      "decided_at": "2026-12-16T03:09:12.675+00:00"
+    },
+    {
+      "approval_submission_id": "approval-submission-4889f649-54f0-4c6d-8622-16aa995ec6b2",
+      "approval_decision_id": "approval-decision-e7c40ee4-65d1-49ed-9072-fdb2761872f2",
+      "decision": {
+        "kind": "approve-revised-candidate",
+        "reviewType": "identification-group",
+        "revisedCandidateRef": {
+          "kind": "identification-candidate-set",
+          "reference": {
+            "entityId": "identification-candidate-set:gb-simulation-project:identification-work-item:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-47a7a78ba7f2e4fa4a612e12e99cdb179ca07c47:node-04-盾体扩径",
+            "versionId": "4cc250af19ac722eb019c4492f7d0c9fabb79663ff2a952237f713aa011ecf9b"
+          }
+        }
+      },
+      "reason": "合成样本，待甲方复核。编制依据第51行覆盖盾体扩径，按支护与拼装潜在风险验收，不认定现场已发生失效。",
+      "decided_at": "2026-12-16T03:10:17.052+00:00"
+    },
+    {
+      "approval_submission_id": "approval-submission-69ffa8bd-69d6-450d-96f2-fd6c32e51922",
+      "approval_decision_id": "approval-decision-02f082b7-47b2-405b-a346-03781f4c7e66",
+      "decision": {
+        "kind": "approve-unchanged",
+        "reviewType": "identification-group"
+      },
+      "reason": "合成样本，待甲方复核。编制依据第67行适用于盾体扩径。按条件风险验收，模拟目视检查未发现连接失效。",
+      "decided_at": "2026-12-16T03:21:10.25+00:00"
+    },
+    {
+      "approval_submission_id": "approval-submission-c65e9f1b-17db-4244-bce8-03b395af5ff2",
+      "approval_decision_id": "approval-decision-af9e9697-638a-4a92-a9b7-1c2d04b61b4e",
+      "decision": {
+        "kind": "approve-unchanged",
+        "reviewType": "identification-group"
+      },
+      "reason": "合成样本，待甲方复核。编制依据第51行覆盖盾体扩径，按支护与拼装潜在风险验收，不认定现场已发生失效。",
+      "decided_at": "2026-12-16T03:21:29.54+00:00"
+    }
+  ],
+  "accepted": [
+    {
+      "risk_record_ref": {
+        "kind": "standardized-risk-record",
+        "reference": {
+          "entityId": "identification-risk-record:gb-simulation-project:identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-2e9bc5fe2cd44cccd8960f7004b2fbde46395262:3f9a02ec52ed28890270ceb2309685c7fdf2cea2ccf71ed9977675e3c6f8ff81",
+          "versionId": "bd95490225d880b27874b6dced20b31f8d55346a8c5d85ffa4642fd59561e091"
+        }
+      },
+      "identification_run_ref": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:d047e2c4a48e9b1d7dd763cf7d8248c6",
+          "versionId": "4841da757dadd11b3364e04fcd0d1565f778c0ad5d232ff44f79dfe839b21c71"
+        }
+      },
+      "source_segment_ids": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_67_67"
+      ],
+      "mechanism_entry_ids": [
+        "mechanism-06"
+      ],
+      "approval_decision_ref": {
+        "kind": "approval-decision",
+        "reference": {
+          "entityId": "approval-decision-accbe9c4-4d80-4102-92aa-0d42927bd644",
+          "versionId": "1"
+        }
+      },
+      "created_at": "2026-12-16T03:01:40.574+00:00",
+      "audit_entry_id": "b6914cae-b672-4aab-9018-431249b1acb8:audit"
+    },
+    {
+      "risk_record_ref": {
+        "kind": "standardized-risk-record",
+        "reference": {
+          "entityId": "identification-risk-record:gb-simulation-project:identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-47a7a78ba7f2e4fa4a612e12e99cdb179ca07c47:d1d0134be384c5eeaca8a78e015f435d4c712190678963496d72b4e8a10a1aba",
+          "versionId": "3c4bfb0f885c7bbc709e2e4fa4068e54eaccc76c6b99c28045e8786c9eaebce0"
+        }
+      },
+      "identification_run_ref": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:486cd9031703c0c72f6d3f150759f2b8",
+          "versionId": "7700749667179b8c2757f793dc85835f0089a12c817ab3f4b45a6735e0acd9e1"
+        }
+      },
+      "source_segment_ids": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_67_67"
+      ],
+      "mechanism_entry_ids": [
+        "mechanism-06"
+      ],
+      "approval_decision_ref": {
+        "kind": "approval-decision",
+        "reference": {
+          "entityId": "approval-decision-d309c31a-a87b-4a45-aa27-5badbb4bb672",
+          "versionId": "1"
+        }
+      },
+      "created_at": "2026-12-16T03:09:15.013+00:00",
+      "audit_entry_id": "7700749667179b8c2757f793dc85835f0089a12c817ab3f4b45a6735e0acd9e1:I8:ed753fc1fd733bc71a618480b7b9e7a7:accept:audit"
+    },
+    {
+      "risk_record_ref": {
+        "kind": "standardized-risk-record",
+        "reference": {
+          "entityId": "identification-risk-record:gb-simulation-project:identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-b34f87f7a437d345c8b8d4313fac0c8526afa63e:4282c44582d2b075bb28a6fd5aa818700cd7be8000ea9a3a075cb714c00e8bc1",
+          "versionId": "83eb4d6d4e496516a54a0bbfab179edee71ba1d06431e58bb41af286ca70afe4"
+        }
+      },
+      "identification_run_ref": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:96f33d2cde9df362e5c24c32b0e72c13",
+          "versionId": "4308f55f3f3f9e4a964ea8d5b6bdbad2aacb584a1a1853d2b0a6cafa3d79814a"
+        }
+      },
+      "source_segment_ids": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_67_67"
+      ],
+      "mechanism_entry_ids": [
+        "mechanism-06"
+      ],
+      "approval_decision_ref": {
+        "kind": "approval-decision",
+        "reference": {
+          "entityId": "approval-decision-02f082b7-47b2-405b-a346-03781f4c7e66",
+          "versionId": "1"
+        }
+      },
+      "created_at": "2026-12-16T03:21:12.339+00:00",
+      "audit_entry_id": "4308f55f3f3f9e4a964ea8d5b6bdbad2aacb584a1a1853d2b0a6cafa3d79814a:I8:6849d68b98a96a4afd6a2a7483847cab:accept:audit"
+    },
+    {
+      "risk_record_ref": {
+        "kind": "standardized-risk-record",
+        "reference": {
+          "entityId": "identification-risk-record:gb-simulation-project:identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-b34f87f7a437d345c8b8d4313fac0c8526afa63e:66af9d97fb1706244a0d510b717a09fafb0d9a353909d14807ba37c2d3a95d2c",
+          "versionId": "add3b79bb93bafd057ded6c6ace7bbddb0e1bfe7e78f22f975cc49e653c082b8"
+        }
+      },
+      "identification_run_ref": {
+        "kind": "workflow-run",
+        "reference": {
+          "entityId": "identification-run:gb-simulation-project:risk-flow-run:gb-simulation-project:identify-and-assess:96f33d2cde9df362e5c24c32b0e72c13",
+          "versionId": "4308f55f3f3f9e4a964ea8d5b6bdbad2aacb584a1a1853d2b0a6cafa3d79814a"
+        }
+      },
+      "source_segment_ids": [
+        "s_a111a84d67ed3d5c0d2625b4f3c9c513-padc477ebc1e260d0ded2af2548d56491fdd9570fe195cab9c06683187f3f1869_document-lines_51_51"
+      ],
+      "mechanism_entry_ids": [
+        "mechanism-02"
+      ],
+      "approval_decision_ref": {
+        "kind": "approval-decision",
+        "reference": {
+          "entityId": "approval-decision-af9e9697-638a-4a92-a9b7-1c2d04b61b4e",
+          "versionId": "1"
+        }
+      },
+      "created_at": "2026-12-16T03:21:31.485+00:00",
+      "audit_entry_id": "4308f55f3f3f9e4a964ea8d5b6bdbad2aacb584a1a1853d2b0a6cafa3d79814a:I8:54ac71b0a770577474ef7596dae6d547:accept:audit"
+    }
+  ],
+  "assessments": [
+    {
+      "record_id": "risk-assessment-record-efe6cca06133efcdfded64a4c8df4a9ff13ebfd687233393e81c9a91907209cd",
+      "version_id": "1",
+      "risk_record_id": "identification-risk-record:gb-simulation-project:identification-group:gb-simulation-project:identification-work-plan:gb-simulation-project:identification-input-snapshot:gb-simulation-project:unit-preparation-2e9bc5fe2cd44cccd8960f7004b2fbde46395262:3f9a02ec52ed28890270ceb2309685c7fdf2cea2ccf71ed9977675e3c6f8ff81",
+      "input_snapshot_ref": {
+        "kind": "assessment-input-snapshot",
+        "reference": {
+          "entityId": "assessment-input-9420c3cf47e9e2db6b1e4e71837daaa663b783cfe35107a6c32cb3492db2bfff",
+          "versionId": "1"
+        }
+      },
+      "scores": [
+        {
+          "baseScore": 2,
+          "actualValue": 3.3,
+          "ruleVersion": {
+            "entityId": "rule-settlement-score",
+            "versionId": "1"
+          },
+          "indicatorItem": "indicator-consequence-settlement",
+          "weightedScore": 2,
+          "evidenceReferences": [
+            {
+              "kind": "manual",
+              "recordKey": "dev-check-ST-2",
+              "deliveryRef": {
+                "kind": "monitoring-delivery",
+                "reference": {
+                  "entityId": "53e95241-342e-4c98-8bb8-e86f91df79a8",
+                  "versionId": "1"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "baseScore": 1,
+          "actualValue": 170.8,
+          "ruleVersion": {
+            "entityId": "rule-face-pressure-score",
+            "versionId": "1"
+          },
+          "indicatorItem": "indicator-possibility-excavation",
+          "weightedScore": 1,
+          "evidenceReferences": [
+            {
+              "kind": "manual",
+              "recordKey": "dev-check-CP-2",
+              "deliveryRef": {
+                "kind": "monitoring-delivery",
+                "reference": {
+                  "entityId": "53e95241-342e-4c98-8bb8-e86f91df79a8",
+                  "versionId": "1"
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "p": "1",
+      "c": "2",
+      "risk_level_id": "level-2",
+      "audit_entry_id": "audit-dd5c8443a6a8955717bec1d5bf0fcd5f1c90ff96af349703a6c7257bd10299d3:evaluate:assessment-record"
+    }
+  ],
+  "bindings": [
+    {
+      "binding_id": "28a6217f-03b2-458b-b395-8af75211f365",
+      "version_number": 1,
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "ecbef51f-a73d-486e-89d8-18e3ca802bc8",
+            "versionId": "fdde1eb9-77df-4523-bc3e-340df9b20325"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "5"
+          }
+        }
+      },
+      "monitoring_series_ref": {
+        "kind": "monitoring-series",
+        "reference": {
+          "entityId": "series-GB-DEV-010-ground-settlement",
+          "versionId": "1"
+        }
+      },
+      "status": "active"
+    },
+    {
+      "binding_id": "996f8dbe-9703-4d55-9ad6-522b124e38cf",
+      "version_number": 1,
+      "unit": {
+        "engineeringProcessRef": {
+          "kind": "engineering-process",
+          "reference": {
+            "entityId": "ecbef51f-a73d-486e-89d8-18e3ca802bc8",
+            "versionId": "fdde1eb9-77df-4523-bc3e-340df9b20325"
+          }
+        },
+        "businessSpatialScopeRef": {
+          "kind": "spatial-scope",
+          "reference": {
+            "entityId": "spatial-scope-58cf868f-daae-455e-9b9d-c776c83c13d1",
+            "versionId": "5"
+          }
+        }
+      },
+      "monitoring_series_ref": {
+        "kind": "monitoring-series",
+        "reference": {
+          "entityId": "series-GB-DEV-010-slurry-chamber-pressure",
+          "versionId": "1"
+        }
+      },
+      "status": "active"
+    }
+  ]
+}

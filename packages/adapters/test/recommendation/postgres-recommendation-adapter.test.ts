@@ -713,6 +713,13 @@ describe("C27 处置建议 PostgreSQL 链", () => {
     expect(submitted.kind).toBe("succeeded");
     if (submitted.kind !== "succeeded" || submitted.result.kind !== "submitted") return;
     const approvalSubmissionRef = submitted.result.approvalSubmissionRef;
+    const prematureClose = await state.c26.adapter.closeTask(
+      await state.c26.closeTaskCommand({
+        commandId: "c27-close-before-decision",
+        warningResponseTaskRef: opened.taskRef,
+      }),
+    );
+    expect(prematureClose).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED" } });
     const submission = await state.db
       .selectFrom("business.approval_submissions")
       .select(["submission_reason", "target_ref", "status"])

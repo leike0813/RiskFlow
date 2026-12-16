@@ -2398,7 +2398,10 @@ export class PostgresWarningLifecycleAdapter
         targetRef: taskRef,
       });
     }
-    if (taskRow.status !== "open") {
+    if (
+      taskRow.status !== "open" ||
+      (await this.#hasPendingRecommendation(executor, projectId, taskRow.task_id))
+    ) {
       return reject({
         code: "BUSINESS_BLOCKED",
         reasonCode: "warning-task-mismatch",
@@ -4032,12 +4035,26 @@ export class PostgresWarningLifecycleAdapter
     });
   }
 
-  /**
-   * 任务动作可用性（design D-02、D-06）：关闭只在当前 open 版本获权时可用；
-   * 历史版本与已关闭版本是业务不可用，不是否权——读权不是写权。
-   */
+  // 追加预警会推进任务版本，之前提交的建议仍属于同一任务。
+  async #hasPendingRecommendation(
+    executor: Kysely<WarningDatabase>,
+    projectId: string,
+    taskId: string,
+  ): Promise<boolean> {
+    const result = await sql`
+      SELECT 1 FROM business.recommendation_candidates c
+      JOIN business.approval_submissions a
+        ON a.project_id = c.project_id AND a.target_entity_id = c.candidate_id
+        AND a.target_version_id = c.version_id
+      WHERE c.project_id = ${projectId} AND c.warning_response_task_id = ${taskId}
+        AND a.approval_point = 'response-adoption' AND a.status = 'submitted'
+      LIMIT 1
+    `.execute(executor);
+    return result.rows.length > 0;
+  }
+
   async #taskActions(
-    command: WarningResponseReadQueryV1,
+    command: C26ReadCommandV1<"task-read">,
     task: {
       readonly status: "open" | "closed";
       readonly currentVersionId: string;
@@ -4048,7 +4065,14 @@ export class PostgresWarningLifecycleAdapter
       "warning-response.acknowledge",
       "warning-response.close-task",
     ]);
-    const closable = task.isCurrentVersion && task.status === "open";
+    const closable =
+      task.isCurrentVersion &&
+      task.status === "open" &&
+      !(await this.#hasPendingRecommendation(
+        this.#db,
+        command.projectId,
+        command.payload.warningResponseTaskRef.reference.entityId,
+      ));
     return actions.map((action) =>
       action.branch === "warning-response.close-task" &&
       action.availability === "allowed" &&

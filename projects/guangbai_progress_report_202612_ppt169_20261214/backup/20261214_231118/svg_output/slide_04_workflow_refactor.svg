@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">02 流程简化重构</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 78 1184 64">
+    <text x="48" y="108" font-size="24" font-weight="700" fill="#163B63">面向现场使用习惯的流程与权限简化重构</text>
+    <text x="48" y="134" font-size="14" fill="#4A5A6A">针对早期原型操作链条长、权限配置复杂的问题，本期完成了一轮减负重构，在不削弱审计与追溯前提下大幅降低使用门槛</text>
+  </g>
+
+  <!-- 左栏表头 & 右栏表头 -->
+  <g id="refactor-headers" data-pptx-bounds="48 158 1184 36">
+    <rect x="48" y="158" width="540" height="36" rx="4" fill="#ECEFF4"/>
+    <text x="70" y="181" font-size="14" font-weight="700" fill="#4A5A6A">重构前：偏技术对象视角（操作步骤繁琐）</text>
+    <rect x="692" y="158" width="540" height="36" rx="4" fill="#163B63"/>
+    <text x="714" y="181" font-size="14" font-weight="700" fill="#FFFFFF">重构后：面向工程现场视角（已落实至核心代码）</text>
+  </g>
+
+  <!-- 四组左右对照 -->
+  <g id="refactor-row-1" data-pptx-bounds="48 206 1184 102">
+    <rect x="48" y="206" width="540" height="102" rx="6" fill="#F8FAFC" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="70" y="236" font-size="15" font-weight="700" fill="#4A5A6A">1. 角色与权限分层过细</text>
+    <text x="70" y="262" font-size="13" fill="#4A5A6A">预设 5 类角色且支持叠加，叠加能力位与接口分支白名单，
+      <tspan x="70" dy="21">现场项目部难以理清谁能提交、谁能复核、谁能发布。</tspan>
+    </text>
+
+    <line x1="600" y1="257" x2="672" y2="257" stroke="#2F8F7A" stroke-width="2.5"/>
+    <polygon points="672,251 684,257 672,263" fill="#2F8F7A"/>
+
+    <rect x="692" y="206" width="540" height="102" rx="6" fill="#F4F9F7" stroke="#A6D9CB" stroke-width="1.2"/>
+    <text x="714" y="236" font-size="15" font-weight="700" fill="#163B63">三级极简角色 + 动作级判权</text>
+    <text x="714" y="262" font-size="13" fill="#1C2733">收敛为最高系统管理员、项目管理员、操作员三级；取消独立复核人，
+      <tspan x="714" dy="21">操作员负责执行提交、项目管理员负责审批发布，权责一目了然。</tspan>
+    </text>
+  </g>
+
+  <g id="refactor-row-2" data-pptx-bounds="48 320 1184 102">
+    <rect x="48" y="320" width="540" height="102" rx="6" fill="#F8FAFC" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="70" y="350" font-size="15" font-weight="700" fill="#4A5A6A">2. 范围筛选松散，易跨区段混看</text>
+    <text x="70" y="376" font-size="13" fill="#4A5A6A">各业务页独立筛选区段与工序，缺资料时容易整批失败或产生
+      <tspan x="70" dy="21">跨区段候选记录混淆，难以按工点分工推进。</tspan>
+    </text>
+
+    <line x1="600" y1="371" x2="672" y2="371" stroke="#2F8F7A" stroke-width="2.5"/>
+    <polygon points="672,365 684,371 672,377" fill="#2F8F7A"/>
+
+    <rect x="692" y="320" width="540" height="102" rx="6" fill="#F4F9F7" stroke="#A6D9CB" stroke-width="1.2"/>
+    <text x="714" y="350" font-size="15" font-weight="700" fill="#163B63">常驻「工程 × 空间单元 × 工程工序」三元组</text>
+    <text x="714" y="376" font-size="13" fill="#1C2733">所有识别、评估、预警与处置均按评估单元独立运行与归集；
+      <tspan x="714" dy="21">启动前自动预检，缺资料单元单独隔离提示，不阻塞其余单元。</tspan>
+    </text>
+  </g>
+
+  <g id="refactor-row-3" data-pptx-bounds="48 434 1184 102">
+    <rect x="48" y="434" width="540" height="102" rx="6" fill="#F8FAFC" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="70" y="464" font-size="15" font-weight="700" fill="#4A5A6A">3. 审批入口分散在四个子模块</text>
+    <text x="70" y="490" font-size="13" fill="#4A5A6A">识别验收、评分复核、处置采纳与校准批准各自独立成页，
+      <tspan x="70" dy="21">项目负责人需频繁切换页面查找待办事项。</tspan>
+    </text>
+
+    <line x1="600" y1="485" x2="672" y2="485" stroke="#2F8F7A" stroke-width="2.5"/>
+    <polygon points="672,479 684,485 672,491" fill="#2F8F7A"/>
+
+    <rect x="692" y="434" width="540" height="102" rx="6" fill="#F4F9F7" stroke="#A6D9CB" stroke-width="1.2"/>
+    <text x="714" y="464" font-size="15" font-weight="700" fill="#163B63">简洁/完整双视图 + 统一决定队列</text>
+    <text x="714" y="490" font-size="13" fill="#1C2733">操作员默认简洁视图只看结论与待办；管理员完整视图通过单一
+      <tspan x="714" dy="21">「决定队列」集中处理四类审批，并保留全链路审计追溯。</tspan>
+    </text>
+  </g>
+
+  <g id="refactor-row-4" data-pptx-bounds="48 548 1184 102">
+    <rect x="48" y="548" width="540" height="102" rx="6" fill="#F8FAFC" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="70" y="578" font-size="15" font-weight="700" fill="#4A5A6A">4. 助手交互边界偏宽，易增不确定性</text>
+    <text x="70" y="604" font-size="13" fill="#4A5A6A">早期设想支持自由对话代写命令，但工程安全软件要求操作可核对、
+      <tspan x="70" dy="21">结果可重放，自由聊天容易造成输入口径不统一。</tspan>
+    </text>
+
+    <line x1="600" y1="599" x2="672" y2="599" stroke="#2F8F7A" stroke-width="2.5"/>
+    <polygon points="672,593 684,599 672,605" fill="#2F8F7A"/>
+
+    <rect x="692" y="548" width="540" height="102" rx="6" fill="#F4F9F7" stroke="#A6D9CB" stroke-width="1.2"/>
+    <text x="714" y="578" font-size="15" font-weight="700" fill="#163B63">收敛为确定性「后台任务工作台」</text>
+    <text x="714" y="604" font-size="13" fill="#1C2733">以页面表单操作为主，右侧工作台只呈现真实后台任务进度、排队状态、
+      <tspan x="714" dy="21">必要人工回应与取消入口，严格受并发名额与资源预算约束。</tspan>
+    </text>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">04</text>
+  </g>
+</svg>

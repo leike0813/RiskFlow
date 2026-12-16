@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="ending" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">04 核验结论与下阶段协同事项</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 78 1184 42">
+    <text x="48" y="108" font-size="24" font-weight="700" fill="#163B63">近期收尾重点与下一阶段甲方协同事项</text>
+  </g>
+
+  <!-- 左栏：课题组近期重点工作（去掉嵌套套娃卡片，改为干净分隔列表） -->
+  <g id="next-self" data-pptx-bounds="48 140 572 432">
+    <rect x="48" y="140" width="572" height="38" fill="#163B63"/>
+    <text x="68" y="164" font-size="14" font-weight="700" fill="#FFFFFF">课题组近期重点推进（自研收尾）</text>
+    <rect x="48" y="178" width="572" height="394" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+
+    <text x="72" y="218" font-size="15" font-weight="700" fill="#163B63">1. 推进空白库双角色实机走查验收（进行中）</text>
+    <text x="72" y="244" font-size="13" fill="#4A5A6A">基于空白数据库，组织未参与设计的测试人员分别扮演操作员与
+      <tspan x="72" dy="21">项目管理员，按 11 步操作清单完整检验资料录入、智能识别、</tspan>
+      <tspan x="72" dy="21">四类审批及历史版本复算，排查交互与引导细节。</tspan>
+    </text>
+    <line x1="72" y1="306" x2="596" y2="306" stroke="#D5DCE4" stroke-width="1"/>
+
+    <text x="72" y="340" font-size="15" font-weight="700" fill="#163B63">2. 参照本批界面原型完成生产前端视觉统一</text>
+    <text x="72" y="366" font-size="13" fill="#4A5A6A">系统核心后端能力与业务路由已就位；下阶段以本次汇报展示的
+      <tspan x="72" dy="21">界面方案为蓝本，统一升级生产前端布局、监测图表与不同</tspan>
+      <tspan x="72" dy="21">分辨率下的桌面缩放体验。</tspan>
+    </text>
+    <line x1="72" y1="428" x2="596" y2="428" stroke="#D5DCE4" stroke-width="1"/>
+
+    <text x="72" y="462" font-size="15" font-weight="700" fill="#163B63">3. 完善内网离线部署包与课题结题成果</text>
+    <text x="72" y="488" font-size="13" fill="#4A5A6A">完善禁网环境下的安装介质、电脑端与网页端操作手册及运维
+      <tspan x="72" dy="21">核查清单，同步依托广白案例验证数据整理学术论文与软著材料。</tspan>
+    </text>
+  </g>
+
+  <!-- 右栏：下一阶段需华南公司协同确认的三项输入 -->
+  <g id="next-client" data-pptx-bounds="660 140 572 432">
+    <rect x="660" y="140" width="572" height="38" fill="#1B6E5C"/>
+    <text x="680" y="164" font-size="14" font-weight="700" fill="#FFFFFF">下一阶段需中铁建华南建设协同确认的三项输入</text>
+    <rect x="660" y="178" width="572" height="394" fill="#FFF9F2" stroke="#F2C894" stroke-width="1"/>
+
+    <text x="684" y="218" font-size="15" font-weight="700" fill="#9A3412">1. 提供审定后的正式业务规则配置包</text>
+    <text x="684" y="244" font-size="13" fill="#4A5A6A">包括甲方审定的正式风险源清单、指标体系与量化评分标准、
+      <tspan x="684" dy="21">权重配置、风险矩阵及监测预警阈值；系统支持原样导入形成</tspan>
+      <tspan x="684" dy="21">正式版本，不改变业务管理口径。</tspan>
+    </text>
+    <line x1="684" y1="306" x2="1208" y2="306" stroke="#E5D5C0" stroke-width="1"/>
+
+    <text x="684" y="340" font-size="15" font-weight="700" fill="#9A3412">2. 提供典型施工区段的脱敏方案与监测样例</text>
+    <text x="684" y="366" font-size="13" fill="#4A5A6A">选取代表性施工区段的脱敏专项方案、地勘资料与连续监测报表，
+      <tspan x="684" dy="21">开展真实工程试运行并联合领域专家完成双人盲审，补全识别</tspan>
+      <tspan x="684" dy="21">准确率、精确率及跨来源一致性指标。</tspan>
+    </text>
+    <line x1="684" y1="428" x2="1208" y2="428" stroke="#E5D5C0" stroke-width="1"/>
+
+    <text x="684" y="462" font-size="15" font-weight="700" fill="#9A3412">3. 确认项目部内网服务器与硬件验收环境</text>
+    <text x="684" y="488" font-size="13" fill="#4A5A6A">明确现场内网服务器、计算显卡资源、网络隔离规范及客户端
+      <tspan x="684" dy="21">安装要求，配合开展断网环境下的实机部署验证与课题验收。</tspan>
+    </text>
+  </g>
+
+  <!-- 底部致谢收尾条 -->
+  <g id="ending-banner" data-pptx-bounds="48 594 1184 92">
+    <rect x="48" y="594" width="1184" height="92" rx="6" fill="#163B63"/>
+    <text x="76" y="636" font-size="22" font-weight="700" fill="#FFFFFF">汇报完毕，恳请各位领导与专家批评指正！</text>
+    <text x="76" y="664" font-size="13" fill="#E2ECF5">中国铁建股份有限公司科研计划项目（合同编号：2024-W08） · 子课题一：北京交通大学 / 中铁建华南建设有限公司</text>
+    <rect x="1084" y="620" width="120" height="40" rx="4" fill="#1B6E5C"/>
+    <text x="1144" y="645" text-anchor="middle" font-size="14" font-weight="700" fill="#FFFFFF">2026 年 12 月</text>
+  </g>
+</svg>

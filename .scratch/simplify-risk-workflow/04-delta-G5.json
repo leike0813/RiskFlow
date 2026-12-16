@@ -1,0 +1,18 @@
+{
+  "knowledge/structured-scoring-rules-and-applicable-rule-sets": {
+    "added": [],
+    "modified": {
+      "评估依据准备投影由所属域提供": [
+        [
+          "内部同工程精确行读取只用于定位保存的空间及来源范围",
+          "内部同工程精确行读取只用于定位保存的评估单元及其空间与来源范围"
+        ],
+        [
+          "不进入准备投影，公开 `AssessmentPreparationSnapshotV1` 的字段集合保持不变",
+          "不进入准备投影；公开 `AssessmentPreparationSnapshotV1` 除以单值评估单元引用取代单值空间引用外，字段集合保持不变"
+        ]
+      ]
+    },
+    "removed": []
+  }
+}

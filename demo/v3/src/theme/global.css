@@ -1,0 +1,391 @@
+/* ==========================================================================
+   OD-LAYOUT-PRIMITIVES v1（承袭 .scratch/simplify-risk-workflow 最新原型防溢出结构原语）
+   ========================================================================== */
+@layer od-layout {
+  [hidden]:not([hidden="until-found" i]) {
+    display: none !important;
+  }
+
+  :where(.od-stack, .od-row, .od-row-top, .od-cluster, .od-grid, .od-field, .od-stat, .od-cell) > :where(*) {
+    min-width: 0;
+  }
+
+  .od-stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--od-gap, 10px);
+  }
+  .od-row {
+    display: flex;
+    align-items: center;
+    gap: var(--od-gap, 8px);
+  }
+  .od-row-top {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--od-gap, 10px);
+  }
+  .od-cluster {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--od-gap, 8px);
+  }
+  .od-fill {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .od-fixed {
+    flex: none;
+  }
+  .od-grid {
+    display: grid;
+    gap: var(--od-gap, 12px);
+    grid-template-columns: repeat(var(--od-cols, 2), minmax(0, 1fr));
+  }
+  .od-truncate {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .od-nowrap {
+    white-space: nowrap;
+  }
+  .od-keep {
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--font);
+  font-size: var(--text-md);
+  line-height: var(--text-md-lh);
+  color: var(--text);
+  background: var(--page-bg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  border: none;
+  background: none;
+  padding: 0;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+select,
+input:not([type="checkbox"]):not([type="radio"]),
+textarea {
+  min-height: var(--control-height);
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 10px;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+}
+
+select:focus,
+input:focus,
+textarea:focus {
+  border-color: var(--blue);
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(33, 102, 209, 0.14);
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.muted {
+  color: var(--text-2);
+}
+
+.subtle {
+  color: var(--text-3);
+}
+
+/* 通用按钮 */
+.rf-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--control-height);
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard);
+}
+
+.rf-btn:hover:not(:disabled) {
+  background: var(--surface-muted);
+  border-color: var(--border-strong);
+}
+
+.rf-btn--primary {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #ffffff;
+}
+
+.rf-btn--primary:hover:not(:disabled) {
+  background: var(--blue-hover);
+  border-color: var(--blue-hover);
+}
+
+.rf-btn--ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-2);
+}
+
+.rf-btn--ghost:hover:not(:disabled) {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
+.rf-btn--danger {
+  border-color: var(--error-border);
+  color: var(--error);
+  background: var(--error-soft);
+}
+
+.rf-btn--sm {
+  height: 26px;
+  padding: 0 9px;
+  font-size: var(--text-xs);
+}
+
+/* 通用卡片与标题 */
+.rf-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--card-radius);
+  box-shadow: var(--card-shadow);
+  padding: 14px 16px;
+}
+
+.rf-card--flush {
+  padding: 0;
+  overflow: hidden;
+}
+
+.rf-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.rf-card-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  line-height: var(--text-lg-lh);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rf-card-sub {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text-3);
+}
+
+/* 表格 */
+.rf-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+}
+
+.rf-table th {
+  text-align: left;
+  padding: 8px 10px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-2);
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.rf-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.rf-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.rf-table tbody tr:hover {
+  background: #fafbfc;
+}
+
+/* 渐进披露：查看依据 / 回到原文 / 核对 */
+.rf-disclosure {
+  margin-top: 6px;
+}
+
+.rf-disclosure-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--blue);
+  padding: 2px 0;
+}
+
+.rf-disclosure-trigger:hover {
+  text-decoration: underline;
+}
+
+.rf-disclosure-body {
+  margin-top: 6px;
+  padding: 8px 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  line-height: 18px;
+}
+
+.rf-kv-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+}
+
+.rf-kv-key {
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.rf-kv-val {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* 标签芯片 */
+.rf-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  line-height: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text-2);
+}
+
+.rf-chip--blue {
+  background: var(--blue-soft);
+  border-color: var(--blue-border);
+  color: var(--blue);
+}
+
+.rf-chip--success {
+  background: var(--success-soft);
+  border-color: #b7e4d3;
+  color: var(--success-text);
+}
+
+.rf-chip--review {
+  background: var(--review-soft);
+  border-color: #d6cee6;
+  color: var(--review);
+}
+
+.rf-chip--warn {
+  background: var(--risk-2-soft);
+  border-color: var(--risk-2-border);
+  color: var(--risk-2-text);
+}
+
+.rf-chip--danger {
+  background: var(--risk-1-soft);
+  border-color: var(--risk-1-border);
+  color: var(--risk-1-dark);
+}
+
+/* 论文/汇报纯净截图模式：隐藏演示角色切换等辅助项，滚动条静音 */
+:root[data-capture="1"] .rf-demo-only {
+  display: none !important;
+}
+
+:root[data-capture="1"] ::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+/* 自定义轻量滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #d4d4d8;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}

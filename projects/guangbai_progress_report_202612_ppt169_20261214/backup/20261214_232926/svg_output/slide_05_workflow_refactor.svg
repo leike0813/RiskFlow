@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">02 现场操作简化</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 78 1184 64">
+    <text x="48" y="108" font-size="24" font-weight="700" fill="#163B63">按施工现场习惯简化操作和权限</text>
+    <text x="48" y="134" font-size="14" fill="#4A5A6A">早期版本按软件规范拆得太细，项目部用起来步骤多；本期保留全部留痕要求，把日常操作压简</text>
+  </g>
+
+  <!-- 左栏表头 & 右栏表头 -->
+  <g id="refactor-headers" data-pptx-bounds="48 158 1184 36">
+    <rect x="48" y="158" width="540" height="36" rx="4" fill="#ECEFF4"/>
+    <text x="70" y="181" font-size="14" font-weight="700" fill="#4A5A6A">调整前：偏重软件数据管理（步骤偏多）</text>
+    <rect x="692" y="158" width="540" height="36" rx="4" fill="#163B63"/>
+    <text x="714" y="181" font-size="14" font-weight="700" fill="#FFFFFF">调整后：贴合项目部现场分工（代码已改完）</text>
+  </g>
+
+  <!-- 四组左右对照 -->
+  <g id="refactor-row-1" data-pptx-bounds="48 206 1184 102">
+    <rect x="48" y="206" width="540" height="102" rx="6" fill="#F8FAFC" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="70" y="236" font-size="15" font-weight="700" fill="#4A5A6A">1. 岗位分得太碎</text>
+    <text x="70" y="262" font-size="13" fill="#4A5A6A">原来设了 5 类角色还能互相叠加，权限组合太杂，
+      <tspan x="70" dy="21">项目部很难理清到底谁负责填报、谁负责复核、谁能发布。</tspan>
+    </text>
+
+    <line x1="600" y1="257" x2="672" y2="257" stroke="#2F8F7A" stroke-width="2.5"/>
+    <polygon points="672,251 684,257 672,263" fill="#2F8F7A"/>
+
+    <rect x="692" y="206" width="540" height="102" rx="6" fill="#F4F9F7" stroke="#A6D9CB" stroke-width="1.2"/>
+    <text x="714" y="236" font-size="15" font-weight="700" fill="#163B63">只留三级岗位，填报与审批分开</text>
+    <text x="714" y="262" font-size="13" fill="#1C2733">精简为系统管理员、项目管理员和操作员三级；取消单独的复核岗，
+      <tspan x="714" dy="21">操作员管日常填报与运行，项目管理员管审批发布，分工明确。</tspan>
+    </text>
+  </g>
+
+  <g id="refactor-row-2" data-pptx-bounds="48 320 1184 102">
+    <rect x="48" y="320" width="540" height="102" rx="6" fill="#F8FAFC" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="70" y="350" font-size="15" font-weight="700" fill="#4A5A6A">2. 区段筛选不统一，容易混看</text>
+    <text x="70" y="376" font-size="13" fill="#4A5A6A">各个页面各自选区段和工序，遇到某个工点缺资料时容易整批报错，
+      <tspan x="70" dy="21">不同区段的风险记录也容易混在一起。</tspan>
+    </text>
+
+    <line x1="600" y1="371" x2="672" y2="371" stroke="#2F8F7A" stroke-width="2.5"/>
+    <polygon points="672,365 684,371 672,377" fill="#2F8F7A"/>
+
+    <rect x="692" y="320" width="540" height="102" rx="6" fill="#F4F9F7" stroke="#A6D9CB" stroke-width="1.2"/>
+    <text x="714" y="350" font-size="15" font-weight="700" fill="#163B63">固定按“工程—区段—工序”筛选</text>
+    <text x="714" y="376" font-size="13" fill="#1C2733">识别、评估、预警和处置全按施工区段和当前工序分开跑、分开管；
+      <tspan x="714" dy="21">启动前先查资料齐不齐，缺方案的区段单独标出，不耽误其余区段。</tspan>
+    </text>
+  </g>
+
+  <g id="refactor-row-3" data-pptx-bounds="48 434 1184 102">
+    <rect x="48" y="434" width="540" height="102" rx="6" fill="#F8FAFC" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="70" y="464" font-size="15" font-weight="700" fill="#4A5A6A">3. 审批入口散在四个页面里</text>
+    <text x="70" y="490" font-size="13" fill="#4A5A6A">识别验收、评分确认、处置采纳和规则校准各占一页，
+      <tspan x="70" dy="21">项目负责人要逐个页面翻着找待审批事项。</tspan>
+    </text>
+
+    <line x1="600" y1="485" x2="672" y2="485" stroke="#2F8F7A" stroke-width="2.5"/>
+    <polygon points="672,479 684,485 672,491" fill="#2F8F7A"/>
+
+    <rect x="692" y="434" width="540" height="102" rx="6" fill="#F4F9F7" stroke="#A6D9CB" stroke-width="1.2"/>
+    <text x="714" y="464" font-size="15" font-weight="700" fill="#163B63">平时只看结论，四类审批收到一处</text>
+    <text x="714" y="490" font-size="13" fill="#1C2733">现场操作员默认只看风险结论和待办提醒；项目管理员在统一的
+      <tspan x="714" dy="21">「决定队列」里集中审批四类事项，需要查细账时再展开依据。</tspan>
+    </text>
+  </g>
+
+  <g id="refactor-row-4" data-pptx-bounds="48 548 1184 102">
+    <rect x="48" y="548" width="540" height="102" rx="6" fill="#F8FAFC" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="70" y="578" font-size="15" font-weight="700" fill="#4A5A6A">4. 自由聊天发指令不够稳妥</text>
+    <text x="70" y="604" font-size="13" fill="#4A5A6A">早期想过做自由聊天窗口来代发操作命令，但施工安全管理讲究
+      <tspan x="70" dy="21">每一步能复核、能留档，靠聊天输入容易产生歧义。</tspan>
+    </text>
+
+    <line x1="600" y1="599" x2="672" y2="599" stroke="#2F8F7A" stroke-width="2.5"/>
+    <polygon points="672,593 684,599 672,605" fill="#2F8F7A"/>
+
+    <rect x="692" y="548" width="540" height="102" rx="6" fill="#F4F9F7" stroke="#A6D9CB" stroke-width="1.2"/>
+    <text x="714" y="578" font-size="15" font-weight="700" fill="#163B63">改为右侧「任务工作台」看进度</text>
+    <text x="714" y="604" font-size="13" fill="#1C2733">所有提交都走规范表单，右侧工作台专门用来看后台计算进度、
+      <tspan x="714" dy="21">处理补数提醒和取消排队任务，过程可控、算力不超载。</tspan>
+    </text>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">05</text>
+  </g>
+</svg>

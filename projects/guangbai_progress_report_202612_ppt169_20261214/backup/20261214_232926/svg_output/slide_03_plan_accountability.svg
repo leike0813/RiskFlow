@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">01 8 月计划完成情况</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 78 1184 64">
+    <text x="48" y="108" font-size="24" font-weight="700" fill="#163B63">对照 2026 年 8 月汇报计划的完成情况</text>
+    <text x="48" y="134" font-size="14" fill="#4A5A6A">上期汇报确定的四项研发任务已基本开发完毕，并按施工现场使用习惯做了一轮流程精简</text>
+  </g>
+
+  <!-- 四行对照主表 -->
+  <g id="plan-table" data-pptx-bounds="48 158 1184 446">
+    <!-- 表头 -->
+    <rect x="48" y="158" width="1184" height="40" rx="4" fill="#163B63"/>
+    <text x="72" y="183" font-size="13" font-weight="700" fill="#FFFFFF">序号与任务</text>
+    <text x="278" y="183" font-size="13" font-weight="700" fill="#FFFFFF">2026 年 8 月原定计划</text>
+    <text x="614" y="183" font-size="13" font-weight="700" fill="#FFFFFF">本期（2026 年 12 月）实际完成情况</text>
+    <text x="1126" y="183" font-size="13" font-weight="700" fill="#FFFFFF">完成状态</text>
+
+    <!-- Row 1 -->
+    <rect x="48" y="202" width="1184" height="96" rx="4" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="72" y="236" font-size="15" font-weight="700" fill="#163B63">01 基础平台与权限</text>
+    <text x="72" y="260" font-size="12" fill="#4A5A6A">内网运行与岗位管理</text>
+    <text x="278" y="236" font-size="13" fill="#1C2733">定好底层软件框架、任务中断续算、
+      <tspan x="278" dy="22">人员权限方案和项目部内网安装方式。</tspan>
+    </text>
+    <text x="614" y="232" font-size="13" fill="#1C2733">后台服务、数据库和内网电脑端/网页端程序已经搭好，长任务中断后可接续；
+      <tspan x="614" dy="21">岗位精简成三级，填报与审批分开，每次修改和批复都同步留档，不会漏记；</tspan>
+      <tspan x="614" dy="21">已备好内网私有安装脚本和运行状态检查页面。</tspan>
+    </text>
+    <rect x="1116" y="234" width="92" height="28" rx="14" fill="#E6F5F0"/>
+    <text x="1162" y="253" text-anchor="middle" font-size="12" font-weight="700" fill="#116948">已完成</text>
+
+    <!-- Row 2 -->
+    <rect x="48" y="304" width="1184" height="96" rx="4" fill="#FFFFFF" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="72" y="338" font-size="15" font-weight="700" fill="#163B63">02 资料与监测接入</text>
+    <text x="72" y="362" font-size="12" fill="#4A5A6A">施工文档与监测台账</text>
+    <text x="278" y="338" font-size="13" fill="#1C2733">实现施工方案、地勘文档与报表解析，
+      <tspan x="278" dy="22">打通监测数据导入与版本留存。</tspan>
+    </text>
+    <text x="614" y="334" font-size="13" fill="#1C2733">支持 PDF、Word、扫描件分段读取和 Excel/CSV 监测表直接入库，保留页码和章节；
+      <tspan x="614" dy="21">文档段落和监测曲线可直接对应到具体施工区段，没对应上的单独标出来；</tspan>
+      <tspan x="614" dy="21">漏报补录和误报改数都会留下前后两版记录，不覆盖原来的历史数据。</tspan>
+    </text>
+    <rect x="1116" y="336" width="92" height="28" rx="14" fill="#E6F5F0"/>
+    <text x="1162" y="355" text-anchor="middle" font-size="12" font-weight="700" fill="#116948">已完成</text>
+
+    <!-- Row 3 -->
+    <rect x="48" y="406" width="1184" height="96" rx="4" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="72" y="440" font-size="15" font-weight="700" fill="#163B63">03 风险识别与算分</text>
+    <text x="72" y="464" font-size="12" fill="#4A5A6A">机理匹配与矩阵定级</text>
+    <text x="278" y="440" font-size="13" fill="#1C2733">完成模型选型、机理库检索排序、
+      <tspan x="278" dy="22">按规则算分和风险结果人工复核。</tspan>
+    </text>
+    <text x="614" y="436" font-size="13" fill="#1C2733">结合语义和关键词一起查风险机理库，识别记录同时对应现场工序和变径阶段；
+      <tspan x="614" dy="21">P/C 加权算分、查 5×5 风险矩阵和超限报警严格按既定公式计算，不靠模型猜数；</tspan>
+      <tspan x="614" dy="21">个别指标缺监测值时按偏保守等级暂评并提醒补测，历史版本随时能重算核对。</tspan>
+    </text>
+    <rect x="1116" y="438" width="92" height="28" rx="14" fill="#E6F5F0"/>
+    <text x="1162" y="457" text-anchor="middle" font-size="12" font-weight="700" fill="#116948">已完成</text>
+
+    <!-- Row 4 -->
+    <rect x="48" y="508" width="1184" height="96" rx="4" fill="#FFFFFF" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="72" y="542" font-size="15" font-weight="700" fill="#163B63">04 全流程联调验证</text>
+    <text x="72" y="566" font-size="12" fill="#4A5A6A">广白案例贯通测试</text>
+    <text x="278" y="542" font-size="13" fill="#1C2733">用工程案例串通识别、评估、预警、
+      <tspan x="278" dy="22">处置、反馈和全过程追溯。</tspan>
+    </text>
+    <text x="614" y="538" font-size="13" fill="#1C2733">依托广白区间背景搭建合成案例，跑通资料检查、识别、算分、联合报警、
+      <tspan x="614" dy="21">处置措施核查、集中审批以及从方案原文到偏差校准的八步回查；</tspan>
+      <tspan x="614" dy="21">72 组工况和 8 个时间点复算全部一致，正在推进清空数据后的实操走查。</tspan>
+    </text>
+    <rect x="1110" y="540" width="104" height="28" rx="14" fill="#FEF1E7"/>
+    <text x="1162" y="559" text-anchor="middle" font-size="12" font-weight="700" fill="#9A3412">走查收尾中</text>
+  </g>
+
+  <!-- 底部客观说明条 -->
+  <g id="bottom-note" data-pptx-bounds="48 614 1184 62">
+    <rect x="48" y="614" width="1184" height="60" rx="6" fill="#FFF9F2" stroke="#F2C894" stroke-width="1"/>
+    <text x="70" y="638" font-size="13" fill="#1C2733"><tspan font-weight="700" fill="#9A3412">目前进度说明：</tspan>后台计算和核心业务功能已全部通过自动测试，接下来还剩两项收尾工作：
+      <tspan x="70" dy="22">（1）清空数据，找未参与开发的人员按清单从头人工走查一遍；（2）照后面展示的界面样稿把正式系统页面修整到位。</tspan>
+    </text>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">03</text>
+  </g>
+</svg>

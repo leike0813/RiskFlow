@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="toc" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">汇报目录与总体进展</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 78 1184 68">
+    <text x="48" y="108" font-size="24" font-weight="700" fill="#163B63">本期核心结论：系统主体功能基本完成，已完成广白区间端到端验证</text>
+    <text x="48" y="136" font-size="14" fill="#4A5A6A">接续 2026 年 8 月系统设计汇报，围绕“任务交账、流程减负、功能验证、实机验收”四部分展开</text>
+  </g>
+
+  <!-- 左侧：四章目录 -->
+  <g id="toc-list" data-pptx-bounds="48 164 556 492">
+    <rect x="48" y="164" width="556" height="108" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <rect x="48" y="164" width="6" height="108" fill="#163B63"/>
+    <text x="74" y="204" font-size="24" font-weight="700" fill="#163B63">01</text>
+    <text x="124" y="200" font-size="17" font-weight="700" fill="#1C2733">上期计划逐项交账</text>
+    <text x="124" y="226" font-size="13" fill="#4A5A6A">对照 2026 年 8 月汇报提出的四项研发任务逐条核对落实结果
+      <tspan x="124" dy="20">说明系统从“设计原型”进入“可运行联调”的阶段跨越（P03）</tspan>
+    </text>
+
+    <rect x="48" y="288" width="556" height="108" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <rect x="48" y="288" width="6" height="108" fill="#2F8F7A"/>
+    <text x="74" y="328" font-size="24" font-weight="700" fill="#2F8F7A">02</text>
+    <text x="124" y="324" font-size="17" font-weight="700" fill="#1C2733">流程简化重构与广白案例设计</text>
+    <text x="124" y="350" font-size="13" fill="#4A5A6A">针对工程现场使用门槛收敛权限、业务范围、审批与后台任务
+      <tspan x="124" dy="20">基于芳白城际广白区间构建 8 单元 + 72 工况拟真验证集（P04–P05）</tspan>
+    </text>
+
+    <rect x="48" y="412" width="556" height="108" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <rect x="48" y="412" width="6" height="108" fill="#163B63"/>
+    <text x="74" y="452" font-size="24" font-weight="700" fill="#163B63">03</text>
+    <text x="124" y="448" font-size="17" font-weight="700" fill="#1C2733">系统核心功能端到端验证展示</text>
+    <text x="124" y="474" font-size="13" fill="#4A5A6A">覆盖看板、资料监测、识别、评估矩阵、预警处置、决定队列与追溯
+      <tspan x="124" dy="20">按广白区间同一风险主线完整展示全流程可核对结果（P06–P12）</tspan>
+    </text>
+
+    <rect x="48" y="536" width="556" height="108" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <rect x="48" y="536" width="6" height="108" fill="#E67E22"/>
+    <text x="74" y="576" font-size="24" font-weight="700" fill="#B45309">04</text>
+    <text x="124" y="572" font-size="17" font-weight="700" fill="#1C2733">质量核验结论与下一步计划</text>
+    <text x="124" y="598" font-size="13" fill="#4A5A6A">汇报确定性核验 100% 结果及待独立盲审指标的客观边界
+      <tspan x="124" dy="20">明确近期实机验收、界面重构与甲方配置接入协同项（P13–P14）</tspan>
+    </text>
+  </g>
+
+  <!-- 右侧：本期三项关键里程碑 -->
+  <g id="milestone-summary" data-pptx-bounds="632 164 600 480">
+    <rect x="632" y="164" width="600" height="480" rx="8" fill="#FFFFFF" stroke="#D5DCE4" stroke-width="1.2"/>
+    <rect x="632" y="164" width="600" height="44" rx="8" fill="#163B63"/>
+    <rect x="632" y="196" width="600" height="12" fill="#163B63"/>
+    <text x="656" y="192" font-size="15" font-weight="700" fill="#FFFFFF">较 2026 年 8 月汇报的三项实质推进</text>
+
+    <!-- 里程碑 1 -->
+    <rect x="656" y="228" width="552" height="114" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <rect x="672" y="244" width="84" height="22" rx="4" fill="#E6F5F0"/>
+    <text x="714" y="259" text-anchor="middle" font-size="11" font-weight="700" fill="#116948">研发进展</text>
+    <text x="768" y="260" font-size="15" font-weight="700" fill="#1C2733">从设计原型转入可运行系统，核心模块落地</text>
+    <text x="672" y="288" font-size="13" fill="#4A5A6A">完成资料解析与段落绑定、多源监测修订台账、双路检索风险识别、
+      <tspan x="672" dy="21">确定性 P/C 评估矩阵、三项约束处置校验及八段全链路追溯开发。</tspan>
+    </text>
+
+    <!-- 里程碑 2 -->
+    <rect x="656" y="358" width="552" height="114" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <rect x="672" y="374" width="84" height="22" rx="4" fill="#E8F0FC"/>
+    <text x="714" y="389" text-anchor="middle" font-size="11" font-weight="700" fill="#2166D1">使用重构</text>
+    <text x="768" y="390" font-size="15" font-weight="700" fill="#1C2733">按现场操作逻辑完成权限、范围与审批简化</text>
+    <text x="672" y="418" font-size="13" fill="#4A5A6A">以“工程 × 空间单元 × 工程工序”组织全部日常业务；收敛为三级角色、
+      <tspan x="672" dy="21">四类审批统一队列与后台任务工作台，降低现场工程师学习成本。</tspan>
+    </text>
+
+    <!-- 里程碑 3 -->
+    <rect x="656" y="488" width="552" height="132" rx="6" fill="#FFF9F2" stroke="#F2C894" stroke-width="1"/>
+    <rect x="672" y="504" width="84" height="22" rx="4" fill="#FEF1E7"/>
+    <text x="714" y="519" text-anchor="middle" font-size="11" font-weight="700" fill="#9A3412">验证现状</text>
+    <text x="768" y="520" font-size="15" font-weight="700" fill="#1C2733">广白合成案例跑通全链路，正在推进实机验收</text>
+    <text x="672" y="548" font-size="13" fill="#4A5A6A">72 组受控工况与 8 个主线时点离线复算与系统计算零偏差（100%）。
+      <tspan x="672" dy="21">当前正在开展空库双角色实机人工验收与生产界面统一重构，随后接入</tspan>
+      <tspan x="672" dy="21">甲方真实配置包与脱敏工程数据完成正式验收。</tspan>
+    </text>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">02</text>
+  </g>
+</svg>

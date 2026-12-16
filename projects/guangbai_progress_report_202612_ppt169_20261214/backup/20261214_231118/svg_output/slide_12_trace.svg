@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">03 系统核心功能端到端验证（七）</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 76 1184 64">
+    <text x="48" y="106" font-size="24" font-weight="700" fill="#163B63">八段全链路追溯：每条风险结论从资料原文到校准全程可查</text>
+    <text x="48" y="132" font-size="14" fill="#4A5A6A">同屏展示 1–8 段完整因果与证据链，缺失环节诚实标注，凭冻结配置与输入快照支持离线重放核对</text>
+  </g>
+
+  <!-- 左侧：宽屏 1.57 比例截图 -->
+  <g id="screen-frame" data-pptx-bounds="48 156 796 514">
+    <rect x="48" y="156" width="796" height="514" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1.2"/>
+    <image href="../images/07-trace-chain.png" x="55" y="163" width="782" height="500" preserveAspectRatio="xMidYMid meet"/>
+  </g>
+
+  <!-- 右侧：三条业务要点 -->
+  <g id="notes-panel" data-pptx-bounds="864 156 368 514">
+    <rect x="864" y="156" width="368" height="162" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <rect x="882" y="172" width="84" height="22" rx="4" fill="#E8F0FC"/>
+    <text x="924" y="187" text-anchor="middle" font-size="11" font-weight="700" fill="#163B63">八段贯通</text>
+    <text x="882" y="218" font-size="15" font-weight="700" fill="#1C2733">固定八段追溯链，逐段可点核查</text>
+    <text x="882" y="242" font-size="13" fill="#4A5A6A">资料段 → 工序节点 → 风险机理 →
+      <tspan x="882" dy="21">风险记录 → 评估记录 → 预警信息 →</tspan>
+      <tspan x="882" dy="21">处置建议 → 偏差与校准，8/8 段闭环。</tspan>
+    </text>
+
+    <rect x="864" y="332" width="368" height="150" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <rect x="882" y="348" width="84" height="22" rx="4" fill="#FEF1E7"/>
+    <text x="924" y="363" text-anchor="middle" font-size="11" font-weight="700" fill="#9A3412">如实显缺</text>
+    <text x="882" y="394" font-size="15" font-weight="700" fill="#1C2733">无链边明确标注，绝不留白掩盖</text>
+    <text x="882" y="418" font-size="13" fill="#4A5A6A">对于未触发预警的常规受控风险
+      <tspan x="882" dy="21">（如 R-GB-005），6–8 段显式标注</tspan>
+      <tspan x="882" dy="21">「暂无可证明的追溯链边」，清晰可辨。</tspan>
+    </text>
+
+    <rect x="864" y="496" width="368" height="174" rx="6" fill="#F4F9F7" stroke="#A6D9CB" stroke-width="1"/>
+    <rect x="882" y="512" width="84" height="22" rx="4" fill="#E6F5F0"/>
+    <text x="924" y="527" text-anchor="middle" font-size="11" font-weight="700" fill="#116948">重放一致</text>
+    <text x="882" y="558" font-size="15" font-weight="700" fill="#1C2733">冻结版本离线复算，结果零偏差</text>
+    <text x="882" y="582" font-size="13" fill="#4A5A6A">右侧面板直接列出输入快照、适用
+      <tspan x="882" dy="21">规则集、矩阵 v2 与权重集 v1 引用；</tspan>
+      <tspan x="882" dy="21">任意时刻均可独立复算得到完全一致</tspan>
+      <tspan x="882" dy="21">的 P=3.00、C=8.00 与 L3 等级。</tspan>
+    </text>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">12</text>
+  </g>
+</svg>

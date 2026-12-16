@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">03 系统核心功能端到端验证（三）</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 76 1184 64">
+    <text x="48" y="106" font-size="24" font-weight="700" fill="#163B63">风险识别：按单元预检隔离缺项，融合检索绑定双层工序</text>
+    <text x="48" y="132" font-size="14" fill="#4A5A6A">启动前按评估单元自动预检，识别结果通过结构化校验入库，并同时关联工程工序与泛化工序节点</text>
+  </g>
+
+  <!-- 左侧：标准 1.26 比例截图 -->
+  <g id="screen-frame" data-pptx-bounds="48 152 676 534">
+    <rect x="48" y="152" width="676" height="534" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1.2"/>
+    <image href="../images/03-identification.png" x="55" y="158" width="662" height="522" preserveAspectRatio="xMidYMid meet"/>
+  </g>
+
+  <!-- 右侧：三条业务要点 -->
+  <g id="notes-panel" data-pptx-bounds="744 152 488 534">
+    <rect x="744" y="152" width="488" height="162" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <rect x="764" y="168" width="96" height="22" rx="4" fill="#FEF1E7"/>
+    <text x="812" y="183" text-anchor="middle" font-size="11" font-weight="700" fill="#9A3412">多单元预检</text>
+    <text x="764" y="214" font-size="15" font-weight="700" fill="#1C2733">缺资料单元精准隔离，不拖慢全线识别</text>
+    <text x="764" y="240" font-size="13" fill="#4A5A6A">启动前只读检查各评估单元资料与机理条件：
+      <tspan x="764" dy="21">GB-EU-01 与 GB-EU-04 独立并行启动；缺方案的</tspan>
+      <tspan x="764" dy="21">GB-EU-02 与 GB-EU-06 标为未启动并列明缺项。</tspan>
+    </text>
+
+    <rect x="744" y="328" width="488" height="162" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <rect x="764" y="344" width="96" height="22" rx="4" fill="#E8F0FC"/>
+    <text x="812" y="359" text-anchor="middle" font-size="11" font-weight="700" fill="#163B63">双路检索</text>
+    <text x="764" y="390" font-size="15" font-weight="700" fill="#1C2733">向量语义 + 关键词融合召回适用机理</text>
+    <text x="764" y="416" font-size="13" fill="#4A5A6A">6 步阶段依次完成上下文准备、工序对齐、检索、
+      <tspan x="764" dy="21">机理匹配、候选生成与校验入库；按融合分排序</tspan>
+      <tspan x="764" dy="21">命中「掌子面稳定性失效」(0.89) 等核心机理。</tspan>
+    </text>
+
+    <rect x="744" y="504" width="488" height="182" rx="6" fill="#F4F9F7" stroke="#A6D9CB" stroke-width="1"/>
+    <rect x="764" y="520" width="96" height="22" rx="4" fill="#E6F5F0"/>
+    <text x="812" y="535" text-anchor="middle" font-size="11" font-weight="700" fill="#116948">标准风险记录</text>
+    <text x="764" y="566" font-size="15" font-weight="700" fill="#1C2733">双工序映射 + 资料段绑定，防越界混用</text>
+    <text x="764" y="592" font-size="13" fill="#4A5A6A">每条风险记录同时保留现场名称（盾构掘进）与
+      <tspan x="764" dy="21">泛化工序节点（缩径转换），绑定具体资料段与</tspan>
+      <tspan x="764" dy="21">监测指标；下游评估只按记录编号引用，确保</tspan>
+      <tspan x="764" dy="21">识别与评估事实口径完全统一。</tspan>
+    </text>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">08</text>
+  </g>
+</svg>

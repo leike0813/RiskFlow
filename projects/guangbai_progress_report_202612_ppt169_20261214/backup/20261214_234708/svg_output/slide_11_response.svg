@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">03 全流程核心能力演示 · 预警处置与偏差校准</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 78 1184 42">
+    <text x="48" y="108" font-size="24" font-weight="700" fill="#163B63">联合预警接管、处置三项校验与偏差校准闭环</text>
+  </g>
+
+  <!-- 左侧：大画幅原比例截图（814x520，1.565） -->
+  <g id="screen-frame" data-pptx-bounds="48 136 828 534">
+    <rect x="48" y="136" width="828" height="534" rx="4" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1.2"/>
+    <image href="../images/05-response-warning.png" x="55" y="143" width="814" height="520" preserveAspectRatio="xMidYMid meet"/>
+  </g>
+
+  <!-- 右侧：动态闭环竖轴（预警 → 推荐与硬校验 → 反馈与校准，无圆角豆腐块） -->
+  <g id="closed-loop" data-pptx-bounds="900 144 332 520">
+    <text x="900" y="166" font-size="13" font-weight="700" fill="#4A5A6A">监测超限后的动态处置与反馈机制</text>
+
+    <!-- 节点 1 -->
+    <text x="900" y="206" font-size="15" font-weight="700" fill="#9A3412">01  预警按工点与工序独立接管</text>
+    <text x="900" y="232" font-size="13" fill="#1C2733">同一风险在不同工序中拆分为独立
+      <tspan x="900" dy="21">任务单，避免责任交叉；值班工程师</tspan>
+      <tspan x="900" dy="21">确认接管后系统自动记录响应时间。</tspan>
+    </text>
+
+    <!-- 向下连接箭头 -->
+    <line x1="910" y1="292" x2="910" y2="320" stroke="#D5DCE4" stroke-width="2"/>
+    <polygon points="905,318 910,328 915,318" fill="#2F8F7A"/>
+
+    <!-- 节点 2 -->
+    <text x="900" y="352" font-size="15" font-weight="700" fill="#116948">02  智能推荐措施先过三项安全校验</text>
+    <text x="900" y="378" font-size="13" fill="#1C2733">智能体结合工况筛选并排序处置措施，
+      <tspan x="900" dy="21">但必须经规则引擎逐项核验「工况</tspan>
+      <tspan x="900" dy="21">适用、班组材料在位、无施工禁忌」</tspan>
+      <tspan x="900" dy="21">三项硬约束，全过方可提审采纳。</tspan>
+    </text>
+
+    <!-- 向下连接箭头 -->
+    <line x1="910" y1="460" x2="910" y2="488" stroke="#D5DCE4" stroke-width="2"/>
+    <polygon points="905,486 910,496 915,486" fill="#163B63"/>
+
+    <!-- 节点 3 -->
+    <text x="900" y="520" font-size="15" font-weight="700" fill="#163B63">03  复测偏差驱动新版规则校准</text>
+    <text x="900" y="546" font-size="13" fill="#1C2733">现场执行复测后回填效果。当出现如
+      <tspan x="900" dy="21">S05 舱压更正偏差（-8.0 kPa）等超限</tspan>
+      <tspan x="900" dy="21">情形，智能体整理成因并起草调参</tspan>
+      <tspan x="900" dy="21">建议，经管理员审批后方生成新版</tspan>
+      <tspan x="900" dy="21">规则，历史评估与监测数据不受改动。</tspan>
+    </text>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">11</text>
+  </g>
+</svg>

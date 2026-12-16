@@ -1,0 +1,56 @@
+{
+  "domain/contract-kernel": {
+    "added": [
+      "### Requirement: 标准化风险记录信封携带工程侧工序引用与待归类状态\n\n标准化风险记录的七项内容字段契约保持不变。记录信封 MUST 额外携带工程侧工序引用（业务侧空间引用与工程侧工序引用）与泛化工序节点引用，两者并存且不互相替代。越界产出 MUST 以记录上的待归类状态表达，MUST NOT 建立独立待归类实体；待归类记录只有管理员可见，不进简洁视图的单元结果区；归位 MUST 追加新版本行并保留原运行来源。工序名 MUST 按运行冻结的工序模型发布版本显示；冻结版本中查不到该节点时 MUST 显示节点标识并标注未登记，MUST NOT 静默留空。\n\n#### Scenario: 记录同时带工程侧工序与泛化工序节点\n\n- **WHEN** 系统登记一条识别产出的标准化风险记录\n- **THEN** 记录信封同时带工程侧工序引用与泛化工序节点引用\n- **AND** 任一缺失都不得入库\n\n#### Scenario: 越界产出以待归类状态表达\n\n- **WHEN** 识别产出落在本单元范围之外\n- **THEN** 系统把该记录登记为待归类状态，不建立独立待归类实体\n- **AND** 待归类记录只有管理员可见，不进简洁视图的单元结果区\n\n#### Scenario: 工序名按冻结版本显示\n\n- **WHEN** 读侧展示工序名而运行冻结的工序模型发布版本中没有该节点\n- **THEN** 显示节点标识并标注未登记，不静默留空",
+      "### Requirement: 三类绑定契约独立于规则范围结构且规则可用范围维持现状\n\n工程侧工序与泛化工序节点、资料段落与评估单元、监测序列与评估单元三类绑定 MUST 各自以独立契约声明并携带版本、审计、来源与依据，MUST NOT 复用缺少名称、置信度与依据字段的 `ProjectRuleScopeV1`。工序侧绑定 MUST 保存泛化工序节点的精确标识与所依据的精确工序模型发布引用。\n\n规则可用范围 MUST 维持现状：规则编制继续按泛化工序节点选择范围；识别侧按泛化工序节点生效，缺覆盖时停在 `project-rules-not-ready`；评估侧按适用性元数据与规则集版本判定。绑定到工程侧工序的泛化工序节点只决定识别取哪些机理，MUST NOT 作为评估门禁。\n\n#### Scenario: 绑定不复用规则范围结构\n\n- **WHEN** 实现方声明三类绑定的契约\n- **THEN** 三类绑定各自独立声明并携带版本、审计、来源与依据\n- **AND** 不复用 `ProjectRuleScopeV1`\n\n#### Scenario: 规则可用范围维持现状\n\n- **WHEN** 某泛化工序节点缺规则覆盖，或某工序绑定到缺评估规则的节点\n- **THEN** 识别侧按既有条件停在 `project-rules-not-ready`，评估侧仍按适用性元数据与规则集版本判定\n- **AND** 绑定不作为评估门禁"
+    ],
+    "modified": {
+      "固定领域词汇只有一个导出来源": [
+        [
+          "固定枚举包括：五项工序节点、八项装备部件、三项构件、八项状态参数描述、六项监测指标、六项风险机理类型、四项工序依赖关系类型、三项适用性元数据维度、两项风险评估指标类型、五项地下工程细分量化指标组、四项预警触发类型。",
+          "固定枚举包括：五项工序节点、八项装备部件、三项构件、八项状态参数描述、六项监测指标、六项风险机理类型、四项工序依赖关系类型、三项适用性元数据维度、两项风险评估指标类型、五项地下工程细分量化指标组、四项预警触发类型。\n\n工程侧工序种类词表不属于固定枚举：它 MUST 由受治理定义类型承载并可由系统级授予者扩充，工程侧工序 MUST 存版本化种类引用与自由名称，MUST NOT 复用泛化工序节点的封闭五值 `processKind`，也不得以其充当工序显示名。"
+        ]
+      ],
+      "MC-R07 正式规则运行快照由唯一契约声明": [
+        [
+          "实际对象沿唯一类型联合引用精确工序模型节点/装备/构件、既有监测序列或风险事件，不制造独立测点实体。",
+          "实际对象沿唯一类型联合引用精确工序模型节点/装备/构件、既有监测序列或风险事件，不制造独立测点实体。该对象联合 MUST NOT 承载工程侧工序或三类绑定；工程侧工序与三类绑定是工程侧业务对象，不得进入知识侧运行快照的对象联合，也不得被建模为独立测点实体。"
+        ]
+      ]
+    },
+    "removed": []
+  },
+  "domain/module-interfaces-events-workflows": {
+    "added": [
+      "### Requirement: 识别准备快照按单元冻结绑定段落清单\n\n识别准备快照 MUST 新增冻结项「本单元绑定的段落清单」，运行按该冻结清单读取本单元绑定的资料段落并跑完。`sourceVersionRefs` 与 `includedSourceSegmentSetRefs` 的等长一一对应 MUST 只在该单元实际绑定段落的资料版本范围内成立；没有绑定段落的资料版本 MUST NOT 进入本次段集合。未绑定段落照旧可读，预检与运行结果 MUST 标注本单元含未绑定段落并给出段落数。既有准备快照按原形状读取，历史重放语义保持不变。\n\n#### Scenario: 段集合只覆盖实际绑定段落的资料版本\n\n- **WHEN** 识别准备按单元冻结资料输入\n- **THEN** 两数组只覆盖该单元实际绑定段落的资料版本，并在该范围内按相同索引一一对应\n\n#### Scenario: 未绑定资料版本不进入本次段集合\n\n- **WHEN** 某资料版本在本单元没有绑定段落\n- **THEN** 该资料版本不进入本次段集合，也不产生对应的段集合引用\n\n#### Scenario: 绑定段落清单随运行冻结\n\n- **WHEN** 绑定在运行启动后发生变化\n- **THEN** 本次运行仍按冻结清单跑完，新绑定只影响后续运行",
+      "### Requirement: 识别计划与工作项身份纳入评估单元\n\n识别计划身份 MUST 由输入快照与评估单元共同派生。工作项身份键 MUST 由 `(projectId, workPlanRef, nodeId)` 改为 `(projectId, workPlanRef, engineeringProcessRef)`；一个工程工序 MUST 只有一个工作项，该工作项内部覆盖该工序绑定的多个泛化工序节点。节点级检索身份（以节点标识为前缀）与多来源合并规则 MUST 保持不变。\n\n#### Scenario: 工作项身份含工序且多单元并行不撞身份\n\n- **WHEN** 两个单元的工作项指向同一泛化工序节点\n- **THEN** 两者按各自的工程侧工序引用形成不同工作项身份，不互相覆盖\n\n#### Scenario: 节点级检索身份与合并规则不变\n\n- **WHEN** 同一工序内的多个节点发起检索与多来源合并\n- **THEN** 检索身份仍以节点标识为前缀，合并规则与既有行为一致",
+      "### Requirement: 评估准备快照以单值评估单元引用取代单值空间引用\n\nA0 `AssessmentPreparationSnapshotV1` MUST 以单值评估单元引用（业务侧空间引用与工程侧工序引用）取代单值空间引用；`assessment-preparation` 命令载荷、快照契约与持久化表列 MUST 同步改。表列 MUST 新增可空单元列并保留原空间列供历史行只读。存量行 MUST 留空即未绑定、照旧按空间展示与取用且不阻断运行，MUST NOT 以空集合冒充已绑定单元。\n\n#### Scenario: 准备快照保存单值单元引用\n\n- **WHEN** 系统冻结一次评估准备\n- **THEN** 快照保存一个评估单元引用，同时含业务侧空间与工程侧工序\n\n#### Scenario: 存量行留空即未绑定\n\n- **WHEN** 读取单元列为空的历史评估准备行\n- **THEN** 系统按未绑定处理并照旧按空间展示与取用，不阻断运行，也不显示为空单元集合",
+      "### Requirement: 只读预检按单元返回可启动性与缺项\n\n启动前只读预检 MUST 对每个选中单元返回可启动性、缺项、将读段落数与未绑定段落数。缺资料的单元 MUST 标为未启动并列明缺项，留在运行列表可见，补齐后可单独再发起；预检 MUST NOT 阻塞其余单元，也 MUST NOT 创建运行、绑定或其它业务事实。\n\n#### Scenario: 缺资料单元不阻塞其余单元\n\n- **WHEN** 多选单元中有一个缺少必要资料\n- **THEN** 该单元标为未启动并列明缺项，其余单元照常可启动\n\n#### Scenario: 预检不产生业务事实\n\n- **WHEN** 调用方只读预检一批单元\n- **THEN** 结果只含各单元的可启动性、缺项与段落计数，不创建运行或绑定事实",
+      "### Requirement: 按单元落位的动作命令族由闭合命令目录装配\n\n按单元启动识别、启动前只读预检、单元与工序录入及绑定采纳类命令 MUST 作为动作命令族登记在既有闭合命令目录并按单元落位；路由条目、请求与结果 Schema 由既有闭合命令目录承担，MUST NOT 建立平行命令目录或第二套幂等缓存。本 change MUST 只提供这些命令的端口装配与处理逻辑。同一单元已有在途运行时 MUST 拒绝再次发起并返回类型化失败。\n\n#### Scenario: 新增命令复用既有信封与目录\n\n- **WHEN** 调用方提交按单元落位的动作命令\n- **THEN** 命令走既有命令信封、幂等键与授权接缝，返回既有模块结果联合\n\n#### Scenario: 同单元在途运行拒绝再发起\n\n- **WHEN** 同一单元已有在途识别运行且再次请求启动\n- **THEN** 命令返回类型化失败并保持既有在途运行"
+    ],
+    "modified": {
+      "评估入口绑定精确独立准备": [
+        [
+          "精确匹配工程修订、风险、空间、适用性、入口模式、发起人与完整监测集合",
+          "精确匹配工程修订、风险、评估单元、适用性、入口模式、发起人与完整监测集合"
+        ]
+      ]
+    },
+    "removed": []
+  },
+  "platform/unified-bounded-agent-runtime": {
+    "added": [
+      "### Requirement: Agent 任务类型封闭枚举扩到十三类\n\n已登记任务类型 MUST 为封闭枚举，且恰为以下十三类：`data-cleaning`、`knowledge-authoring`、`retrieval-review`、`response-recommendation`、`calibration-suggestion`、`assessment-scoring`、`source-ingestion`、`project-rule-compilation`、`rule-fact-extraction`、`unit-establishment-assist`、`process-binding-candidate`、`segment-binding-candidate`、`series-binding-candidate`。新增四类 MUST 与既有任务类型使用同一状态机、硬预算、持久化和审计，MUST NOT 另建第二套运行时或放宽既有预算口径。\n\n#### Scenario: 十三类被接受且枚举外类型被拒绝\n\n- **WHEN** 调用方创建上述十三类之一的任务或提交枚举外类型\n- **THEN** 十三类被接受，枚举外类型在模型与工具调用前被拒绝\n\n#### Scenario: 新增任务类型复用同一运行时\n\n- **WHEN** 新增四类任务在硬预算与持久化下运行\n- **THEN** 它们与既有任务类型共享同一状态机、预算台账与审计，不另建并行运行时",
+      "### Requirement: 新增四类任务必须各自登记工具白名单、增量契约与结果族\n\n`unit-establishment-assist`、`process-binding-candidate`、`segment-binding-candidate`、`series-binding-candidate` MUST 各自登记独立的领域工具白名单、类型化增量 Schema 与结果引用族，MUST NOT 复用 `data-cleaning` 的增量契约或结果族。这四类任务的完成 MUST 只产生候选，MUST NOT 直接成立工程侧工序、三类绑定或范围归属事实；工序绑定候选的自动采纳 MUST 只在系统级授予者显式配置的置信度门槛之上发生，该门槛 MUST 默认关闭。绑定候选 MUST NOT 以名称相似度作为关联依据，置信度 MUST 来自 Agent 语义判断并附依据。`segment-binding-candidate` MUST 支持资料解析收口后顺手补绑与存量资料补绑两种触发时机，两者 MUST 共用同一套候选、草稿与采纳机制。\n\n#### Scenario: 四类任务各自登记白名单与结果族\n\n- **WHEN** 四类任务被登记\n- **THEN** 每类各有自己的领域工具白名单、类型化增量 Schema 与结果引用族\n\n#### Scenario: 任务完成只产生候选\n\n- **WHEN** 绑定候选任务完成\n- **THEN** 结果只含候选，不直接成立绑定或范围归属事实\n\n#### Scenario: 段落绑定候选两种触发时机共用机制\n\n- **WHEN** 资料解析收口或存量补绑工作流触发段落绑定候选\n- **THEN** 两者产出同形态候选并走同一套草稿与采纳机制"
+    ],
+    "modified": {
+      "统一版本化 Agent 任务信封": [
+        [
+          "系统 SHALL 接受embedded与interactive，以及data-cleaning、knowledge-authoring、retrieval-review、response-recommendation、calibration-suggestion、assessment-scoring、source-ingestion七类任务。",
+          "系统 SHALL 接受embedded与interactive两类触发模式，以及按封闭枚举登记的任务类型。"
+        ]
+      ]
+    },
+    "removed": []
+  }
+}

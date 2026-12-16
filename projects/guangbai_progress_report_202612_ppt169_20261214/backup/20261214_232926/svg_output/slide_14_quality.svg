@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">04 核验结果与口径边界</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 76 1184 64">
+    <text x="48" y="106" font-size="24" font-weight="700" fill="#163B63">广白案例核验结果：4 项客观指标全部通过，3 项待专家盲审</text>
+    <text x="48" y="132" font-size="14" fill="#4A5A6A">质量摘要页汇总 7 项考核指标，顶部明确标出「合成样本，待甲方复核」，不做夸大统计</text>
+  </g>
+
+  <!-- 左侧：宽屏 1.57 比例截图 -->
+  <g id="screen-frame" data-pptx-bounds="48 156 796 514">
+    <rect x="48" y="156" width="796" height="514" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1.2"/>
+    <image href="../images/08-quality-summary.png" x="55" y="163" width="782" height="500" preserveAspectRatio="xMidYMid meet"/>
+  </g>
+
+  <!-- 右侧：已完成核验 4 项 vs 待盲审复核 3 项 -->
+  <g id="quality-conclusion" data-pptx-bounds="864 156 368 514">
+    <rect x="864" y="156" width="368" height="278" rx="6" fill="#F4F9F7" stroke="#A6D9CB" stroke-width="1.2"/>
+    <rect x="882" y="172" width="128" height="22" rx="4" fill="#E6F5F0"/>
+    <text x="946" y="187" text-anchor="middle" font-size="11" font-weight="700" fill="#116948">4 项客观指标 100%</text>
+
+    <text x="882" y="220" font-size="14" font-weight="700" fill="#163B63">• 覆盖度：100.0%（6/6 机理 · 5/5 阶段）
+      <tspan x="882" dy="22" font-size="12" font-weight="400" fill="#4A5A6A">广白变径施工的 5 个阶段和 6 类机理全部覆盖</tspan>
+      <tspan x="882" dy="28">• 等级匹配率：100.0%（72/72 工况）</tspan>
+      <tspan x="882" dy="22" font-size="12" font-weight="400" fill="#4A5A6A">另含 36 组临界算例与 180.0/180.1 kPa 门槛测算</tspan>
+      <tspan x="882" dy="28">• 可重放率：100.0%（8/8 监测时点）</tspan>
+      <tspan x="882" dy="22" font-size="12" font-weight="400" fill="#4A5A6A">S04 补录和 S05 改数前后两版按存档重算一致</tspan>
+      <tspan x="882" dy="28">• 审计链完整率：100.0%（8/8 环节）</tspan>
+      <tspan x="882" dy="22" font-size="12" font-weight="400" fill="#4A5A6A">从方案原文到偏差校准 8 步记录及审批均齐全</tspan>
+    </text>
+
+    <rect x="864" y="448" width="368" height="222" rx="6" fill="#FFF9F2" stroke="#F2C894" stroke-width="1.2"/>
+    <rect x="882" y="464" width="136" height="22" rx="4" fill="#FEF1E7"/>
+    <text x="950" y="479" text-anchor="middle" font-size="11" font-weight="700" fill="#9A3412">3 项待专家盲审复核</text>
+    <text x="882" y="510" font-size="14" font-weight="700" fill="#1C2733">条件没齐就如实留空，不用自测充数</text>
+    <text x="882" y="536" font-size="13" fill="#4A5A6A">准确率、精确率和多源一致性，需要
+      <tspan x="882" dy="21">没参与开发的专家对 72 条结果做</tspan>
+      <tspan x="882" dy="21">双人盲审打分后才能算。目前系统</tspan>
+      <tspan x="882" dy="21">如实标为「待独立标注复核」，等</tspan>
+      <tspan x="882" dy="21">接入甲方真实资料并复核后自动出数。</tspan>
+    </text>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">14</text>
+  </g>
+</svg>

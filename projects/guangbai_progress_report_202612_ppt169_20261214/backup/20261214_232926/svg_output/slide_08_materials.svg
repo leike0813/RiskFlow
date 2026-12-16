@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">03 全流程功能演示（二）</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 76 1184 64">
+    <text x="48" y="106" font-size="24" font-weight="700" fill="#163B63">资料与监测接入：方案段落对应区段，改数不覆盖旧账</text>
+    <text x="48" y="132" font-size="14" fill="#4A5A6A">施工方案、地勘说明与工序日志按页码拆段对应到具体区段，监测数据补录或更正都保留原记录</text>
+  </g>
+
+  <!-- 左侧：标准 1.30 比例截图 -->
+  <g id="screen-frame" data-pptx-bounds="48 152 694 532">
+    <rect x="48" y="152" width="694" height="532" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1.2"/>
+    <image href="../images/02-materials-monitoring.png" x="55" y="158" width="680" height="520" preserveAspectRatio="xMidYMid meet"/>
+  </g>
+
+  <!-- 右侧：三条业务要点 -->
+  <g id="notes-panel" data-pptx-bounds="762 152 470 532">
+    <rect x="762" y="152" width="470" height="162" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <rect x="782" y="168" width="96" height="22" rx="4" fill="#E8F0FC"/>
+    <text x="830" y="183" text-anchor="middle" font-size="11" font-weight="700" fill="#163B63">资料对应</text>
+    <text x="782" y="214" font-size="15" font-weight="700" fill="#1C2733">按原件页码拆段，没对应上的单独列出来</text>
+    <text x="782" y="240" font-size="13" fill="#4A5A6A">专项方案、地质说明和工序日志导入后保留原页码与章节。
+      <tspan x="782" dy="21">已经对应到下穿铁路段的 18 段和未对应的 3 段分开展示，</tspan>
+      <tspan x="782" dy="21">还没交上来的方案直接标缺失，方便现场补齐。</tspan>
+    </text>
+
+    <rect x="762" y="328" width="470" height="162" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <rect x="782" y="344" width="96" height="22" rx="4" fill="#E6F5F0"/>
+    <text x="830" y="359" text-anchor="middle" font-size="11" font-weight="700" fill="#116948">监测曲线</text>
+    <text x="782" y="390" font-size="15" font-weight="700" fill="#1C2733">GB-LINE-SEC01 沉降与舱压对照查看</text>
+    <text x="782" y="416" font-size="13" fill="#4A5A6A">地表沉降（报警 ≥5.0 mm）和泥水压力（报警 &gt;180 kPa）
+      <tspan x="782" dy="21">画在同一屏对照。图上直接标出了 S03 首次同时超限</tspan>
+      <tspan x="782" dy="21">（5.4 mm、188.0 kPa）和 S04 14:06 补录（7.0 mm）。</tspan>
+    </text>
+
+    <rect x="762" y="504" width="470" height="180" rx="6" fill="#FFF9F2" stroke="#F2C894" stroke-width="1"/>
+    <rect x="782" y="520" width="96" height="22" rx="4" fill="#FEF1E7"/>
+    <text x="830" y="535" text-anchor="middle" font-size="11" font-weight="700" fill="#9A3412">改数留档</text>
+    <text x="782" y="566" font-size="15" font-weight="700" fill="#1C2733">S05 舱压从 182 改回 174 kPa，两版都留着</text>
+    <text x="782" y="592" font-size="13" fill="#4A5A6A">16:05 初报 182.0 kPa 时触发了联合预警（较大风险）；
+      <tspan x="782" dy="21">16:20 核实改回 174.0 kPa 后，系统重算降回一般风险</tspan>
+      <tspan x="782" dy="21">（只剩沉降超限）。修正前后的两笔数各自独立存档，</tspan>
+      <tspan x="782" dy="21">当前按新数管，事后也能查清当时为什么报过警。</tspan>
+    </text>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">08</text>
+  </g>
+</svg>

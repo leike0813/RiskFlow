@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">03 全流程核心能力演示 · 全过程证据追溯</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 78 1184 42">
+    <text x="48" y="108" font-size="24" font-weight="700" fill="#163B63">八步全过程证据追溯与冻结版本离线复算</text>
+  </g>
+
+  <!-- 左侧：大画幅原比例截图（814x520，1.565） -->
+  <g id="screen-frame" data-pptx-bounds="48 136 828 534">
+    <rect x="48" y="136" width="828" height="534" rx="4" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1.2"/>
+    <image href="../images/07-trace-chain.png" x="55" y="143" width="814" height="520" preserveAspectRatio="xMidYMid meet"/>
+  </g>
+
+  <!-- 右侧：固定八步证据链条 + 缺链诚实标注与重算核对 -->
+  <g id="trace-panel" data-pptx-bounds="900 140 332 530">
+    <text x="900" y="162" font-size="14" font-weight="700" fill="#163B63">端到端固定八步追溯链（逐段可核查）</text>
+
+    <!-- 1-8 紧凑链条 -->
+    <line x1="914" y1="184" x2="914" y2="418" stroke="#163B63" stroke-width="1.5"/>
+    <circle cx="914" cy="188" r="9" fill="#163B63"/>
+    <text x="914" y="192" text-anchor="middle" font-size="11" font-weight="700" fill="#FFFFFF">1</text>
+    <text x="934" y="193" font-size="13" fill="#1C2733">施工方案与地质原文段落（含页码）</text>
+
+    <circle cx="914" cy="220" r="9" fill="#163B63"/>
+    <text x="914" y="224" text-anchor="middle" font-size="11" font-weight="700" fill="#FFFFFF">2</text>
+    <text x="934" y="225" font-size="13" fill="#1C2733">现场工序与标准变径阶段节点</text>
+
+    <circle cx="914" cy="252" r="9" fill="#1B6E5C"/>
+    <text x="914" y="256" text-anchor="middle" font-size="11" font-weight="700" fill="#FFFFFF">3</text>
+    <text x="934" y="257" font-size="13" fill="#1C2733">命中的变径施工风险机理条目</text>
+
+    <circle cx="914" cy="284" r="9" fill="#1B6E5C"/>
+    <text x="914" y="288" text-anchor="middle" font-size="11" font-weight="700" fill="#FFFFFF">4</text>
+    <text x="934" y="289" font-size="13" fill="#1C2733">标准化风险事件记录（识别验收）</text>
+
+    <circle cx="914" cy="316" r="9" fill="#163B63"/>
+    <text x="914" y="320" text-anchor="middle" font-size="11" font-weight="700" fill="#FFFFFF">5</text>
+    <text x="934" y="321" font-size="13" fill="#1C2733">风险评估记录（P/C 算式与矩阵）</text>
+
+    <circle cx="914" cy="348" r="9" fill="#9A3412"/>
+    <text x="914" y="352" text-anchor="middle" font-size="11" font-weight="700" fill="#FFFFFF">6</text>
+    <text x="934" y="353" font-size="13" fill="#1C2733">阈值预警信息与值班接管记录</text>
+
+    <circle cx="914" cy="380" r="9" fill="#9A3412"/>
+    <text x="914" y="384" text-anchor="middle" font-size="11" font-weight="700" fill="#FFFFFF">7</text>
+    <text x="934" y="385" font-size="13" fill="#1C2733">处置建议校验与现场执行反馈</text>
+
+    <circle cx="914" cy="412" r="9" fill="#163B63"/>
+    <text x="914" y="416" text-anchor="middle" font-size="11" font-weight="700" fill="#FFFFFF">8</text>
+    <text x="934" y="417" font-size="13" fill="#1C2733">复测偏差记录与规则校准建议</text>
+
+    <line x1="900" y1="444" x2="1232" y2="444" stroke="#D5DCE4" stroke-width="1"/>
+
+    <text x="900" y="472" font-size="14" font-weight="700" fill="#116948">未触发环节如实标明 · 历史可复算</text>
+    <text x="900" y="498" font-size="13" fill="#4A5A6A">对于未触发报警的受控风险（如 R-GB-005），
+      <tspan x="900" dy="21">第 6–8 步明确标注未发生，不留模糊空白。</tspan>
+      <tspan x="900" dy="26">右侧完整列出当时封存的监测读数、规则集、</tspan>
+      <tspan x="900" dy="21">5×5 矩阵 v2 与权重集，任意时刻独立复算</tspan>
+      <tspan x="900" dy="21">均复现完全一致的 P=3.00、C=8.00 与 L3。</tspan>
+    </text>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">13</text>
+  </g>
+</svg>

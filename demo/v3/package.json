@@ -1,0 +1,14 @@
+{
+  "name": "riskflow-showcase-v3",
+  "private": true,
+  "version": "3.0.0",
+  "type": "module",
+  "description": "RiskFlow 广白区间端到端展示套件与未来 UI 重构原型（基于 .scratch/simplify-risk-workflow 最新原型演进）",
+  "scripts": {
+    "typecheck": "node ../../node_modules/typescript/bin/tsc -p tsconfig.json --noEmit",
+    "build": "node ../../node_modules/vite/bin/vite.js build --config vite.config.ts",
+    "dev": "node ../../node_modules/vite/bin/vite.js --config vite.config.ts --port 5330",
+    "serve": "node tools/serve.mjs",
+    "capture": "node tools/capture.mjs"
+  }
+}

@@ -490,9 +490,14 @@ input[type="checkbox"] {
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
+  min-width: 0;
   max-width: 1320px;
   padding: var(--page-padding);
   margin-inline: auto;
+}
+
+.page > * {
+  min-width: 0;
 }
 
 .page-header {
@@ -597,8 +602,13 @@ input[type="checkbox"] {
 
 .card-body {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   padding: var(--space-4);
+}
+
+.card-body > * {
+  min-width: 0;
 }
 
 .card-body > * + * {
@@ -675,6 +685,8 @@ input[type="checkbox"] {
 
 /* ---------- 表格 ---------- */
 .table-wrap {
+  max-width: 100%;
+  min-width: 0;
   overflow-x: auto;
 }
 
@@ -792,6 +804,7 @@ input[type="checkbox"] {
 .queue-target {
   display: grid;
   gap: 1px;
+  min-width: 0;
 }
 
 .queue-target-title {
@@ -823,6 +836,10 @@ input[type="checkbox"] {
   align-items: start;
 }
 
+.master-detail > * {
+  min-width: 0;
+}
+
 .object-list {
   margin: 0;
   padding: 0;
@@ -834,6 +851,7 @@ input[type="checkbox"] {
 .object-item {
   display: grid;
   gap: var(--space-1);
+  min-width: 0;
   width: 100%;
   padding: var(--space-4) var(--space-5);
   text-align: left;
@@ -869,7 +887,8 @@ input[type="checkbox"] {
 .field-grid {
   margin: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  /* 最小列宽不超过容器本身，窄列下不再撑破卡片。 */
+  grid-template-columns: repeat(auto-fill, minmax(min(14rem, 100%), 1fr));
   gap: var(--space-5);
 }
 
@@ -888,7 +907,7 @@ input[type="checkbox"] {
 
 .form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr));
   gap: var(--space-5);
 }
 
@@ -944,15 +963,18 @@ input[type="checkbox"] {
 
 .evidence-list li {
   display: grid;
-  grid-template-columns: 6rem minmax(0, 1fr);
+  grid-template-columns: minmax(0, 6rem) minmax(0, 1fr);
   gap: var(--space-4);
 }
 
 .evidence-list .k {
+  min-width: 0;
   color: var(--text-2);
+  overflow-wrap: anywhere;
 }
 
 .evidence-list .v {
+  min-width: 0;
   color: var(--text);
   overflow-wrap: anywhere;
 }
@@ -1322,14 +1344,31 @@ input[type="checkbox"] {
   line-height: var(--text-sm-lh);
 }
 
-/* ---------- 窄宽：导航折叠到 1180px，停靠区折叠到 880px ---------- */
+/* ---------- 窄宽：1180px 收窄导航与停靠区，980px 主从两栏堆叠，880px 单列 ---------- */
 @media (max-width: 1180px) {
+  :root {
+    --nav-width: 152px;
+    --dock-width: 18rem;
+    --page-padding: 12px;
+  }
+
   .app-omnibox {
     width: 220px;
   }
 
   .master-detail {
-    grid-template-columns: 15rem minmax(0, 1fr);
+    grid-template-columns: 13rem minmax(0, 1fr);
+  }
+
+  /* 密集表格在窄宽下不再压缩列宽，改为在容器内横向滚动。 */
+  .data-table {
+    min-width: max-content;
+  }
+}
+
+@media (max-width: 980px) {
+  .master-detail {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -1339,12 +1378,31 @@ input[type="checkbox"] {
   .app-shell[data-dock="closed"],
   .app-shell[data-nav="compact"][data-dock="closed"] {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto auto minmax(0, 1fr);
+    grid-template-rows: auto auto auto minmax(0, 1fr) auto;
     height: auto;
     min-height: 100dvh;
   }
 
+  /* 单列堆叠时各区都要回到第一列：主区若仍占第二列，会把导航挤成一条并与停靠区错位。 */
+  .app-header,
+  .scope-ribbon,
+  .app-nav,
+  .app-main,
+  .right-dock {
+    grid-column: 1;
+  }
+
+  .app-header {
+    grid-row: 1;
+  }
+
+  .scope-ribbon {
+    grid-row: 2;
+  }
+
   .app-nav {
+    grid-row: 3;
+    overflow: visible;
     border-right: 0;
     border-bottom: 1px solid var(--border);
   }
@@ -1360,11 +1418,11 @@ input[type="checkbox"] {
   }
 
   .app-main {
+    grid-row: 4;
     overflow: visible;
   }
 
   .right-dock {
-    grid-column: 1;
     grid-row: 5;
     border-left: 0;
     border-top: 1px solid var(--border);

@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">02 研发投入规模与广白验证案例</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 76 1184 64">
+    <text x="48" y="106" font-size="24" font-weight="700" fill="#163B63">8 月以来实际研发投入与代码交付规模</text>
+    <text x="48" y="132" font-size="14" fill="#4A5A6A">统计自 2026 年 8 月 30 日至 12 月 14 日自研代码库，不含第三方依赖库、构建产物及空白行</text>
+  </g>
+
+  <!-- 上半区：四张核心工作量数字卡 -->
+  <g id="kpi-row" data-pptx-bounds="48 154 1184 126">
+    <!-- 卡 1 -->
+    <rect x="48" y="154" width="281" height="126" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <rect x="48" y="154" width="281" height="5" rx="2" fill="#163B63"/>
+    <text x="68" y="184" font-size="12" font-weight="700" fill="#4A5A6A">自研有效代码总量（909 个文件）</text>
+    <text x="68" y="226" font-size="24" font-weight="700" fill="#163B63">54.9 万行</text>
+    <text x="68" y="258" font-size="12" fill="#4A5A6A">正式业务 34.9 万行 · 测试 20.1 万行</text>
+
+    <!-- 卡 2 -->
+    <rect x="349" y="154" width="281" height="126" rx="6" fill="#F4F9F7" stroke="#A6D9CB" stroke-width="1"/>
+    <rect x="349" y="154" width="281" height="5" rx="2" fill="#2F8F7A"/>
+    <text x="369" y="184" font-size="12" font-weight="700" fill="#4A5A6A">代码版本提交（Git Commit）</text>
+    <text x="369" y="226" font-size="24" font-weight="700" fill="#116948">755 次</text>
+    <text x="369" y="258" font-size="12" fill="#4A5A6A">8 月底以来持续迭代，平均每周约 50 次</text>
+
+    <!-- 卡 3 -->
+    <rect x="650" y="154" width="281" height="126" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <rect x="650" y="154" width="281" height="5" rx="2" fill="#163B63"/>
+    <text x="670" y="184" font-size="12" font-weight="700" fill="#4A5A6A">已完成功能规格变更（Change）</text>
+    <text x="670" y="226" font-size="24" font-weight="700" fill="#163B63">170 项</text>
+    <text x="670" y="258" font-size="12" fill="#4A5A6A">先定规格再写码验收，沉淀 53 份模块规格</text>
+
+    <!-- 卡 4 -->
+    <rect x="951" y="154" width="281" height="126" rx="6" fill="#FFF9F2" stroke="#F2C894" stroke-width="1"/>
+    <rect x="951" y="154" width="281" height="5" rx="2" fill="#E67E22"/>
+    <text x="971" y="184" font-size="12" font-weight="700" fill="#4A5A6A">自动化测试用例规模</text>
+    <text x="971" y="226" font-size="24" font-weight="700" fill="#B45309">2,680 个</text>
+    <text x="971" y="258" font-size="12" fill="#4A5A6A">覆盖 186 个测试文件与 65 个验收脚本</text>
+  </g>
+
+  <!-- 下半区左栏：各模块代码量拆解 -->
+  <g id="module-breakdown" data-pptx-bounds="48 300 592 370">
+    <rect x="48" y="300" width="592" height="370" rx="6" fill="#FFFFFF" stroke="#D5DCE4" stroke-width="1.2"/>
+    <text x="72" y="334" font-size="16" font-weight="700" fill="#163B63">自研代码按功能模块分布（万行）</text>
+    <line x1="72" y1="348" x2="616" y2="348" stroke="#ECEFF4" stroke-width="1"/>
+
+    <!-- Bar 1 -->
+    <text x="72" y="378" font-size="13" font-weight="700" fill="#1C2733">自动化验证与测试代码</text>
+    <text x="616" y="378" text-anchor="end" font-size="13" font-weight="700" fill="#116948">20.1 万行（36.6%）</text>
+    <rect x="72" y="388" width="544" height="14" rx="4" fill="#ECEFF4"/>
+    <rect x="72" y="388" width="490" height="14" rx="4" fill="#2F8F7A"/>
+
+    <!-- Bar 2 -->
+    <text x="72" y="428" font-size="13" font-weight="700" fill="#1C2733">数据存储、接口与模型对接</text>
+    <text x="616" y="428" text-anchor="end" font-size="13" font-weight="700" fill="#163B63">15.7 万行（28.6%）</text>
+    <rect x="72" y="438" width="544" height="14" rx="4" fill="#ECEFF4"/>
+    <rect x="72" y="438" width="383" height="14" rx="4" fill="#163B63"/>
+
+    <!-- Bar 3 -->
+    <text x="72" y="478" font-size="13" font-weight="700" fill="#1C2733">网页与电脑端交互界面</text>
+    <text x="616" y="478" text-anchor="end" font-size="13" font-weight="700" fill="#163B63">8.7 万行（15.8%）</text>
+    <rect x="72" y="488" width="544" height="14" rx="4" fill="#ECEFF4"/>
+    <rect x="72" y="488" width="212" height="14" rx="4" fill="#356696"/>
+
+    <!-- Bar 4 -->
+    <text x="72" y="528" font-size="13" font-weight="700" fill="#1C2733">风险识别与评估核心规则</text>
+    <text x="616" y="528" text-anchor="end" font-size="13" font-weight="700" fill="#163B63">7.4 万行（13.5%）</text>
+    <rect x="72" y="538" width="544" height="14" rx="4" fill="#ECEFF4"/>
+    <rect x="72" y="538" width="180" height="14" rx="4" fill="#5386B8"/>
+
+    <!-- Bar 5 -->
+    <text x="72" y="578" font-size="13" font-weight="700" fill="#1C2733">后台异步计算与文档解析服务</text>
+    <text x="616" y="578" text-anchor="end" font-size="13" font-weight="700" fill="#9A3412">3.0 万行（5.5%）</text>
+    <rect x="72" y="588" width="544" height="14" rx="4" fill="#ECEFF4"/>
+    <rect x="72" y="588" width="73" height="14" rx="4" fill="#E67E22"/>
+
+    <rect x="72" y="618" width="544" height="36" rx="4" fill="#F4F9F7" stroke="#A6D9CB" stroke-width="1"/>
+    <text x="86" y="641" font-size="12" fill="#1C2733">测试代码占总量的三分之一以上，重点守住算分公式、报警门槛和权限改动不出岔子。</text>
+  </g>
+
+  <!-- 下半区右栏：8-12月提交节奏与三阶段推进 -->
+  <g id="monthly-cadence" data-pptx-bounds="660 300 572 370">
+    <rect x="660" y="300" width="572" height="370" rx="6" fill="#FFFFFF" stroke="#D5DCE4" stroke-width="1.2"/>
+    <text x="684" y="334" font-size="16" font-weight="700" fill="#163B63">8–12 月研发提交节奏（共 755 次）</text>
+    <line x1="684" y1="348" x2="1208" y2="348" stroke="#ECEFF4" stroke-width="1"/>
+
+    <!-- 基线 -->
+    <line x1="696" y1="504" x2="1196" y2="504" stroke="#D5DCE4" stroke-width="1.2"/>
+
+    <!-- 2026-08: 45 -->
+    <rect x="724" y="491" width="56" height="13" rx="3" fill="#5386B8"/>
+    <text x="752" y="483" text-anchor="middle" font-size="12" font-weight="700" fill="#163B63">45</text>
+    <text x="752" y="524" text-anchor="middle" font-size="12" fill="#4A5A6A">8 月</text>
+
+    <!-- 2026-09: 517 -->
+    <rect x="822" y="382" width="56" height="122" rx="3" fill="#163B63"/>
+    <text x="850" y="374" text-anchor="middle" font-size="12" font-weight="700" fill="#163B63">517</text>
+    <text x="850" y="524" text-anchor="middle" font-size="12" fill="#4A5A6A">9 月</text>
+
+    <!-- 2026-10: 119 -->
+    <rect x="920" y="474" width="56" height="30" rx="3" fill="#2F8F7A"/>
+    <text x="948" y="466" text-anchor="middle" font-size="12" font-weight="700" fill="#116948">119</text>
+    <text x="948" y="524" text-anchor="middle" font-size="12" fill="#4A5A6A">10 月</text>
+
+    <!-- 2026-11: 25 -->
+    <rect x="1018" y="495" width="56" height="9" rx="3" fill="#E67E22"/>
+    <text x="1046" y="487" text-anchor="middle" font-size="12" font-weight="700" fill="#9A3412">25</text>
+    <text x="1046" y="524" text-anchor="middle" font-size="12" fill="#4A5A6A">11 月</text>
+
+    <!-- 2026-12: 49 -->
+    <rect x="1116" y="489" width="56" height="15" rx="3" fill="#E67E22"/>
+    <text x="1144" y="481" text-anchor="middle" font-size="12" font-weight="700" fill="#9A3412">49</text>
+    <text x="1144" y="524" text-anchor="middle" font-size="12" fill="#4A5A6A">12 月上旬</text>
+
+    <!-- 三阶段平实说明 -->
+    <rect x="684" y="544" width="524" height="110" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="702" y="570" font-size="13" fill="#1C2733">• 8–9 月（562 次）：集中完成平台搭建、资料解析和识别算分主体开发
+      <tspan x="702" dy="26">• 10 月（119 次）：打通预警处置、八步追溯以及内网私有安装部署</tspan>
+      <tspan x="702" dy="26">• 11–12 月（74 次）：按现场习惯压简权限流程，用广白案例全线核对</tspan>
+    </text>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">05</text>
+  </g>
+</svg>

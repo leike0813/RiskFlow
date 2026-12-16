@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">03 系统核心功能端到端验证（五）</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 76 1184 64">
+    <text x="48" y="106" font-size="24" font-weight="700" fill="#163B63">处置与预警：三项约束校验把关，现场偏差驱动规则校准</text>
+    <text x="48" y="132" font-size="14" fill="#4A5A6A">预警按评估单元独立归集接管，处置建议通过硬校验后方能提交采纳，执行反馈与偏差沉淀校准建议</text>
+  </g>
+
+  <!-- 左侧：宽屏 1.57 比例截图 -->
+  <g id="screen-frame" data-pptx-bounds="48 156 796 514">
+    <rect x="48" y="156" width="796" height="514" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1.2"/>
+    <image href="../images/05-response-warning.png" x="55" y="163" width="782" height="500" preserveAspectRatio="xMidYMid meet"/>
+  </g>
+
+  <!-- 右侧：三条业务要点 -->
+  <g id="notes-panel" data-pptx-bounds="864 156 368 514">
+    <rect x="864" y="156" width="368" height="156" rx="6" fill="#FFF9F2" stroke="#F2C894" stroke-width="1"/>
+    <rect x="882" y="172" width="84" height="22" rx="4" fill="#FEF1E7"/>
+    <text x="924" y="187" text-anchor="middle" font-size="11" font-weight="700" fill="#9A3412">按单元归集</text>
+    <text x="882" y="218" font-size="15" font-weight="700" fill="#1C2733">联合预警确认接管，任务不混并</text>
+    <text x="882" y="242" font-size="13" fill="#4A5A6A">预警按「工程 + 风险 + 单元」归集；
+      <tspan x="882" dy="21">同一风险在不同工序拆为独立任务，</tspan>
+      <tspan x="882" dy="21">确认预警记入值班接管时间。</tspan>
+    </text>
+
+    <rect x="864" y="326" width="368" height="156" rx="6" fill="#F4F9F7" stroke="#A6D9CB" stroke-width="1"/>
+    <rect x="882" y="342" width="84" height="22" rx="4" fill="#E6F5F0"/>
+    <text x="924" y="357" text-anchor="middle" font-size="11" font-weight="700" fill="#116948">三项硬校验</text>
+    <text x="882" y="388" font-size="15" font-weight="700" fill="#1C2733">适用、资源、禁忌全过方能提审</text>
+    <text x="882" y="412" font-size="13" fill="#4A5A6A">measure-01/02 逐条核验工况适用、
+      <tspan x="882" dy="21">班组材料在位与无实施禁忌；校验</tspan>
+      <tspan x="882" dy="21">通过后由项目管理员决定是否采纳。</tspan>
+    </text>
+
+    <rect x="864" y="496" width="368" height="174" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <rect x="882" y="512" width="84" height="22" rx="4" fill="#E8F0FC"/>
+    <text x="924" y="527" text-anchor="middle" font-size="11" font-weight="700" fill="#163B63">偏差与校准</text>
+    <text x="882" y="558" font-size="15" font-weight="700" fill="#1C2733">复测偏差沉淀为版本化校准草案</text>
+    <text x="882" y="582" font-size="13" fill="#4A5A6A">登记 S04 补录与 S05 舱压更正偏差
+      <tspan x="882" dy="21">（-8.0 kPa），操作员据此提交参数</tspan>
+      <tspan x="882" dy="21">校准建议；仅在管理员审批通过后</tspan>
+      <tspan x="882" dy="21">生成新版本规则，不改动历史数据。</tspan>
+    </text>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">10</text>
+  </g>
+</svg>

@@ -1,9 +1,11 @@
 # 旧功能盘点 A 组：识别与范围域页面
 
 Type: asset
-Status: open
+Status: resolved
 Scope: 票据 08「旧功能盘点：页面 × 功能 × 现状证据」A 组
 Range: apps/web/src/pages/identification/、apps/web/src/pages/scope/ 全部 .tsx，以及 apps/web/src/pages 下 17 个指定文件，共 20 个文件
+
+> 本册是票据 08 的盘点资产，随票据 08 结案；保留、重排或退役的裁定由票据 09 做。
 
 本文件只登记事实，不判断保留或退役。裁定由票据 09 做。
 

@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">03 系统核心功能端到端验证（六）</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 76 1184 64">
+    <text x="48" y="106" font-size="24" font-weight="700" fill="#163B63">管理员统一决定队列：四审批点集中治理，全过程留痕</text>
+    <text x="48" y="132" font-size="14" fill="#4A5A6A">项目管理员在完整视图下集中处理四类关键审批，所有批准、改判与退回同步落入不可变审计台账</text>
+  </g>
+
+  <!-- 左侧：宽屏 1.57 比例截图 -->
+  <g id="screen-frame" data-pptx-bounds="48 156 796 514">
+    <rect x="48" y="156" width="796" height="514" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1.2"/>
+    <image href="../images/06-decision-queue.png" x="55" y="163" width="782" height="500" preserveAspectRatio="xMidYMid meet"/>
+  </g>
+
+  <!-- 右侧：三条业务要点 -->
+  <g id="notes-panel" data-pptx-bounds="864 156 368 514">
+    <rect x="864" y="156" width="368" height="156" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <rect x="882" y="172" width="84" height="22" rx="4" fill="#E8F0FC"/>
+    <text x="924" y="187" text-anchor="middle" font-size="11" font-weight="700" fill="#163B63">四审批点</text>
+    <text x="882" y="218" font-size="15" font-weight="700" fill="#1C2733">一处队列承接全部关键决定</text>
+    <text x="882" y="242" font-size="13" fill="#4A5A6A">识别验收、评分接受、处置采纳与关闭、
+      <tspan x="882" dy="21">校准批准统一收口，按组筛选；预警</tspan>
+      <tspan x="882" dy="21">确认单列已读接管，不混入审批流程。</tspan>
+    </text>
+
+    <rect x="864" y="326" width="368" height="156" rx="6" fill="#FFF9F2" stroke="#F2C894" stroke-width="1"/>
+    <rect x="882" y="342" width="84" height="22" rx="4" fill="#FEF1E7"/>
+    <text x="924" y="357" text-anchor="middle" font-size="11" font-weight="700" fill="#9A3412">刚性约束</text>
+    <text x="882" y="388" font-size="15" font-weight="700" fill="#1C2733">提交即冻结，退回必须填写理由</text>
+    <text x="882" y="412" font-size="13" fill="#4A5A6A">操作员提交对象后立即冻结版本号；
+      <tspan x="882" dy="21">退回修改强制填写理由，评分支持</tspan>
+      <tspan x="882" dy="21">管理员直接改判并同步记入审计。</tspan>
+    </text>
+
+    <rect x="864" y="496" width="368" height="174" rx="6" fill="#F4F9F7" stroke="#A6D9CB" stroke-width="1"/>
+    <rect x="882" y="512" width="84" height="22" rx="4" fill="#E6F5F0"/>
+    <text x="924" y="527" text-anchor="middle" font-size="11" font-weight="700" fill="#116948">不可变审计</text>
+    <text x="882" y="558" font-size="15" font-weight="700" fill="#1C2733">提交人与决定人分列，逐条可核对</text>
+    <text x="882" y="582" font-size="13" fill="#4A5A6A">同一工程内操作员与管理员角色互斥，
+      <tspan x="882" dy="21">审计台账完整记录发生时间、活动、</tspan>
+      <tspan x="882" dy="21">提交人、决定人、对象版本与理由，</tspan>
+      <tspan x="882" dy="21">行内展开「核对」即查原始凭证。</tspan>
+    </text>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">11</text>
+  </g>
+</svg>

@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="cover" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF" />
+
+  
+  <g id="cover-left-column" data-pptx-bounds="0 0 388 720">
+    <rect x="0" y="0" width="388" height="720" fill="#163B63" />
+    <rect x="380" y="0" width="8" height="720" fill="#2F8F7A" />
+
+    <rect x="36" y="48" width="188" height="30" rx="4" fill="#214E7D" />
+    <text x="50" y="68" font-size="13" font-weight="700" fill="#FFFFFF">合同编号：2024-W08</text>
+    <text font-size="13" fill="#E2ECF5" x="36" y="106">中国铁建股份有限公司
+      </text><text font-size="13" fill="#E2ECF5" x="36" y="128"><tspan>地下空间利用领域科研计划项目</tspan>
+    </text><circle cx="194" cy="360" r="138" fill="none" stroke="#356696" stroke-width="1.5" />
+    <circle cx="194" cy="360" r="104" fill="none" stroke="#2F8F7A" stroke-width="2" stroke-dasharray="8,6" />
+    <circle cx="194" cy="360" r="72" fill="none" stroke="#5386B8" stroke-width="1.5" />
+    <line x1="40" y1="360" x2="348" y2="360" stroke="#356696" stroke-width="1" />
+    <line x1="194" y1="208" x2="194" y2="512" stroke="#356696" stroke-width="1" />
+    <rect x="126" y="344" width="136" height="32" rx="4" fill="#163B63" stroke="#2F8F7A" stroke-width="1.2" />
+    <text x="194" y="365" text-anchor="middle" font-size="13" font-weight="700" fill="#FFFFFF">Ø8.83 – 12.45 m</text>
+
+    <line x1="36" y1="604" x2="344" y2="604" stroke="#356696" stroke-width="1" />
+    <text font-size="12" font-weight="700" fill="#A6E3D5" x="36" y="632">子课题一阶段进展汇报
+      </text><text font-size="12" font-weight="700" fill="#A6E3D5" x="36" y="654"><tspan font-weight="400" fill="#E2ECF5">验证案例：芳白城际广白区间（合成数据）</tspan>
+    </text></g>
+
+  
+  <g id="cover-title-block" data-pptx-bounds="444 148 772 238">
+    <rect x="444" y="148" width="136" height="28" rx="4" fill="#E6F5F0" />
+    <text x="512" y="167" text-anchor="middle" font-size="13" font-weight="700" fill="#116948">阶段进展汇报</text>
+
+    <text font-size="34" font-weight="700" fill="#163B63" x="444" y="226">变径盾构施工安全风险
+      </text><text font-size="34" font-weight="700" fill="#163B63" x="444" y="274"><tspan>智能识别及评估系统</tspan>
+    </text><line x1="444" y1="306" x2="624" y2="306" stroke="#E67E22" stroke-width="3.5" />
+
+    <text x="444" y="344" font-size="17" font-weight="700" fill="#1C2733">系统主体功能开发与广白区间合成案例验证进展</text>
+    <text x="444" y="372" font-size="14" fill="#4A5A6A">总课题：基于变径盾构的轨道交通隧站一体化建造技术研究（子课题一）</text>
+  </g>
+
+  
+  <g id="cover-meta-block" data-pptx-bounds="444 468 772 176">
+    <rect x="444" y="468" width="772" height="176" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1" />
+    <text x="472" y="506" font-size="13" font-weight="700" fill="#4A5A6A">汇报单位</text>
+    <text x="584" y="506" font-size="15" font-weight="700" fill="#1C2733">北京交通大学（子课题一研发团队）</text>
+
+    <line x1="472" y1="526" x2="1188" y2="526" stroke="#D5DCE4" stroke-width="1" />
+    <text x="472" y="558" font-size="13" font-weight="700" fill="#4A5A6A">牵头单位 / 甲方</text>
+    <text x="584" y="558" font-size="15" font-weight="700" fill="#1C2733">中铁建华南建设有限公司</text>
+
+    <line x1="472" y1="578" x2="1188" y2="578" stroke="#D5DCE4" stroke-width="1" />
+    <text x="472" y="610" font-size="13" font-weight="700" fill="#4A5A6A">汇报时间</text>
+    <text x="584" y="610" font-size="15" font-weight="700" fill="#163B63">2026 年 12 月</text>
+  </g>
+</svg>

@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">04 核验结论与下阶段协同事项</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 78 1184 42">
+    <text x="48" y="108" font-size="24" font-weight="700" fill="#163B63">广白案例核验结论与客观统计边界</text>
+  </g>
+
+  <!-- 左侧：大画幅宽屏截图（796x508，1.565） -->
+  <g id="screen-frame" data-pptx-bounds="48 136 810 522">
+    <rect x="48" y="136" width="810" height="522" rx="4" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1.2"/>
+    <image href="../images/08-quality-summary.png" x="55" y="143" width="796" height="508" preserveAspectRatio="xMidYMid meet"/>
+  </g>
+
+  <!-- 右侧：简洁 7 项指标核验表 + 底部口径说明（无豆腐块） -->
+  <g id="quality-table" data-pptx-bounds="882 136 350 522">
+    <rect x="882" y="136" width="350" height="32" fill="#163B63"/>
+    <text x="898" y="157" font-size="12" font-weight="700" fill="#FFFFFF">考核指标</text>
+    <text x="1044" y="157" font-size="12" font-weight="700" fill="#FFFFFF">当前结果</text>
+    <text x="1216" y="157" text-anchor="end" font-size="12" font-weight="700" fill="#FFFFFF">依据范围</text>
+
+    <!-- 4 项已完成 -->
+    <rect x="882" y="168" width="350" height="44" fill="#F4F9F7" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="898" y="195" font-size="13" font-weight="700" fill="#1C2733">机理与阶段覆盖度</text>
+    <text x="1044" y="195" font-size="13" font-weight="700" fill="#116948">100.0%</text>
+    <text x="1216" y="195" text-anchor="end" font-size="12" fill="#4A5A6A">6 机理 · 5 阶段</text>
+
+    <rect x="882" y="212" width="350" height="44" fill="#FFFFFF" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="898" y="239" font-size="13" font-weight="700" fill="#1C2733">风险等级匹配率</text>
+    <text x="1044" y="239" font-size="13" font-weight="700" fill="#116948">100.0%</text>
+    <text x="1216" y="239" text-anchor="end" font-size="12" fill="#4A5A6A">72 工况 + 36 边界</text>
+
+    <rect x="882" y="256" width="350" height="44" fill="#F4F9F7" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="898" y="283" font-size="13" font-weight="700" fill="#1C2733">历史快照可重放率</text>
+    <text x="1044" y="283" font-size="13" font-weight="700" fill="#116948">100.0%</text>
+    <text x="1216" y="283" text-anchor="end" font-size="12" fill="#4A5A6A">8 个监测时点</text>
+
+    <rect x="882" y="300" width="350" height="44" fill="#FFFFFF" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="898" y="327" font-size="13" font-weight="700" fill="#1C2733">追溯与审计完整率</text>
+    <text x="1044" y="327" font-size="13" font-weight="700" fill="#116948">100.0%</text>
+    <text x="1216" y="327" text-anchor="end" font-size="12" fill="#4A5A6A">8 步链段全齐</text>
+
+    <!-- 3 项待专家盲审 -->
+    <rect x="882" y="344" width="350" height="44" fill="#FFF9F2" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="898" y="371" font-size="13" fill="#1C2733">识别准确率</text>
+    <text x="1044" y="371" font-size="12" font-weight="700" fill="#9A3412">待专家盲审</text>
+    <text x="1216" y="371" text-anchor="end" font-size="12" fill="#4A5A6A">60 例验证集</text>
+
+    <rect x="882" y="388" width="350" height="44" fill="#FFFFFF" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="898" y="415" font-size="13" fill="#1C2733">识别精确率</text>
+    <text x="1044" y="415" font-size="12" font-weight="700" fill="#9A3412">待专家盲审</text>
+    <text x="1216" y="415" text-anchor="end" font-size="12" fill="#4A5A6A">60 例验证集</text>
+
+    <rect x="882" y="432" width="350" height="44" fill="#FFF9F2" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="898" y="459" font-size="13" fill="#1C2733">跨来源一致性</text>
+    <text x="1044" y="459" font-size="12" font-weight="700" fill="#9A3412">待实跑复核</text>
+    <text x="1216" y="459" text-anchor="end" font-size="12" fill="#4A5A6A">4 类工程资料</text>
+
+    <!-- 底部客观说明 -->
+    <line x1="882" y1="498" x2="1232" y2="498" stroke="#163B63" stroke-width="1.5"/>
+    <text x="882" y="524" font-size="14" font-weight="700" fill="#163B63">核验口径说明</text>
+    <text x="882" y="550" font-size="13" fill="#4A5A6A">四项可客观复算的确定性指标已全部
+      <tspan x="882" dy="21">达到 100%。涉及语义判断的三项指标须</tspan>
+      <tspan x="882" dy="21">由未参与开发的领域专家完成 72 条候选</tspan>
+      <tspan x="882" dy="21">双人盲审后自动计算，避免以研发自测</tspan>
+      <tspan x="882" dy="21">替代第三方金标；全页保留合成样本标记。</tspan>
+    </text>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">14</text>
+  </g>
+</svg>

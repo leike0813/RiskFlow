@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">03 全流程核心能力演示 · 多源资料与监测接入</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 78 1184 42">
+    <text x="48" y="108" font-size="24" font-weight="700" fill="#163B63">多源施工资料语义解析与监测时序修订</text>
+  </g>
+
+  <!-- 左侧：叙事流 + 紧凑修订对照表（左文右图打破同构） -->
+  <g id="left-analysis" data-pptx-bounds="48 144 456 520">
+    <line x1="48" y1="150" x2="48" y2="306" stroke="#163B63" stroke-width="3"/>
+    <text x="66" y="172" font-size="16" font-weight="700" fill="#163B63">非结构化文档分段理解与区段关联</text>
+    <text x="66" y="202" font-size="13" fill="#1C2733">专项施工方案、地质说明与工序日志入库后
+      <tspan x="66" dy="22">由解析管道与受控智能体拆分为保留页码与</tspan>
+      <tspan x="66" dy="22">章节定位的文本段，并映射到具体评估单元。</tspan>
+      <tspan x="66" dy="22">下穿铁路段已关联 18 段，未关联 3 段单列</tspan>
+      <tspan x="66" dy="22">提示，防止遗漏关键交底条款。</tspan>
+    </text>
+
+    <line x1="48" y1="336" x2="48" y2="432" stroke="#2F8F7A" stroke-width="3"/>
+    <text x="66" y="358" font-size="16" font-weight="700" fill="#116948">监测补录与修订保留历史双版</text>
+    <text x="66" y="388" font-size="13" fill="#1C2733">监测报表直接按规则解析入库，同屏对照沉降
+      <tspan x="66" dy="22">与泥水压力曲线。现场出现漏报补录或读数更正</tspan>
+      <tspan x="66" dy="22">时，新旧版本按可用时刻独立冻结，不覆写旧账。</tspan>
+    </text>
+
+    <!-- 紧凑修订算例表 -->
+    <rect x="48" y="466" width="456" height="32" fill="#163B63"/>
+    <text x="64" y="487" font-size="12" font-weight="700" fill="#FFFFFF">典型修订时点</text>
+    <text x="196" y="487" font-size="12" font-weight="700" fill="#FFFFFF">数据变化</text>
+    <text x="348" y="487" font-size="12" font-weight="700" fill="#FFFFFF">系统响应</text>
+
+    <rect x="48" y="498" width="456" height="68" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="64" y="526" font-size="13" font-weight="700" fill="#163B63">S04 延迟补录</text>
+    <text x="64" y="548" font-size="12" fill="#4A5A6A">14:06 补报</text>
+    <text x="196" y="526" font-size="13" fill="#1C2733">地表沉降补录
+      <tspan x="196" dy="21">缺测 → 7.0 mm</tspan>
+    </text>
+    <text x="348" y="526" font-size="12" fill="#4A5A6A">保留原缺测态，
+      <tspan x="348" dy="20">按新快照触发重评</tspan>
+    </text>
+
+    <rect x="48" y="566" width="456" height="84" fill="#FFF9F2" stroke="#F2C894" stroke-width="1"/>
+    <text x="64" y="596" font-size="13" font-weight="700" fill="#9A3412">S05 读数更正</text>
+    <text x="64" y="618" font-size="12" fill="#4A5A6A">16:05 → 16:20</text>
+    <text x="196" y="596" font-size="13" fill="#1C2733">泥水压力更正
+      <tspan x="196" dy="21">182 → 174 kPa</tspan>
+    </text>
+    <text x="348" y="592" font-size="12" fill="#4A5A6A">重算由 L3 降回 L2；
+      <tspan x="348" dy="19">初报 182 kPa 仍可</tspan>
+      <tspan x="348" dy="19">复查并沉淀偏差</tspan>
+    </text>
+  </g>
+
+  <!-- 右侧：大画幅原比例截图（686x528，1.30） -->
+  <g id="screen-frame" data-pptx-bounds="532 136 700 540">
+    <rect x="532" y="136" width="700" height="540" rx="4" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1.2"/>
+    <image href="../images/02-materials-monitoring.png" x="539" y="142" width="686" height="528" preserveAspectRatio="xMidYMid meet"/>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">08</text>
+  </g>
+</svg>

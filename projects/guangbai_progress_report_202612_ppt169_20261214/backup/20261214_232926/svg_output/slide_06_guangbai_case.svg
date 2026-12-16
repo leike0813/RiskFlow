@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">02 广白验证案例</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 78 1184 64">
+    <text x="48" y="108" font-size="24" font-weight="700" fill="#163B63">依托芳白城际广白区间搭建的合成验证案例</text>
+    <text x="48" y="134" font-size="14" fill="#4A5A6A">在甲方脱敏工程资料到位之前，先按广白区间公开工程条件搭出一套模拟案例，用来全面检验系统功能</text>
+  </g>
+
+  <!-- 上半区：工程背景事实卡 -->
+  <g id="project-background" data-pptx-bounds="48 158 1184 148">
+    <rect x="48" y="158" width="1184" height="148" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <rect x="48" y="158" width="1184" height="34" rx="6" fill="#163B63"/>
+    <rect x="48" y="180" width="1184" height="12" fill="#163B63"/>
+    <text x="70" y="180" font-size="13" font-weight="700" fill="#FFFFFF">公开工程背景（有出处可查）</text>
+    <text x="1210" y="180" text-anchor="end" font-size="12" fill="#A6E3D5">说明：以下监测读数、报警门槛和处置记录均为合成样本，待甲方复核</text>
+
+    <text x="72" y="226" font-size="12" fill="#4A5A6A">依托区间</text>
+    <text x="72" y="252" font-size="16" font-weight="700" fill="#163B63">芳白城际 广州站—白云站</text>
+    <text x="72" y="278" font-size="12" fill="#4A5A6A">区间总长 5111.1 双延米 · 中设广白盾构井</text>
+
+    <line x1="376" y1="210" x2="376" y2="288" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="400" y="226" font-size="12" fill="#4A5A6A">变径掘进装备</text>
+    <text x="400" y="252" font-size="16" font-weight="700" fill="#163B63">“变径一号”原位变径盾构</text>
+    <text x="400" y="278" font-size="12" fill="#4A5A6A">开挖直径 Ø8.83～12.45 m · 南向任务 2056 m</text>
+
+    <line x1="712" y1="210" x2="712" y2="288" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="736" y="226" font-size="12" fill="#4A5A6A">典型施工阶段（五工序）</text>
+    <text x="736" y="252" font-size="15" font-weight="700" fill="#1C2733">扩径准备 → 空间扩挖 → 刀盘扩径
+      <tspan x="736" dy="26">→ 盾体扩径 → 缩径转换</tspan>
+    </text>
+  </g>
+
+  <!-- 下半区：三块核心验证数据构成 -->
+  <g id="case-col-1" data-pptx-bounds="48 326 378 336">
+    <rect x="48" y="326" width="378" height="336" rx="6" fill="#FFFFFF" stroke="#D5DCE4" stroke-width="1.2"/>
+    <rect x="48" y="326" width="378" height="6" rx="3" fill="#163B63"/>
+    <text x="70" y="362" font-size="16" font-weight="700" fill="#163B63">1. 施工区段与工序划分</text>
+    <text x="70" y="394" font-size="24" font-weight="700" fill="#163B63">8 个评估单元 <tspan font-size="13" font-weight="400" fill="#4A5A6A">（3 类地段 × 4 项工序）</tspan></text>
+    <line x1="70" y1="412" x2="404" y2="412" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="70" y="440" font-size="13" fill="#1C2733">• 3 类典型地段：始发井近接段、
+      <tspan x="70" dy="21">下穿铁路段、富水砂层段。</tspan>
+      <tspan x="70" dy="27">• 4 项现场工序：盾构掘进、同步注浆、</tspan>
+      <tspan x="70" dy="21">管片拼装、换刀作业（暂未关联变径阶段）。</tspan>
+      <tspan x="70" dy="27">• 故意留出 2 处缺资料：GB-EU-02 缺</tspan>
+      <tspan x="70" dy="21">同步注浆方案，GB-EU-06 缺方案与关联，</tspan>
+      <tspan x="70" dy="21">用来测一处缺件会不会卡住其他区段。</tspan>
+    </text>
+  </g>
+
+  <g id="case-col-2" data-pptx-bounds="451 326 378 336">
+    <rect x="451" y="326" width="378" height="336" rx="6" fill="#FFFFFF" stroke="#D5DCE4" stroke-width="1.2"/>
+    <rect x="451" y="326" width="378" height="6" rx="3" fill="#2F8F7A"/>
+    <text x="473" y="362" font-size="16" font-weight="700" fill="#163B63">2. 监测断面演化（GB-LINE）</text>
+    <text x="473" y="394" font-size="24" font-weight="700" fill="#116948">8 个监测时点 <tspan font-size="13" font-weight="400" fill="#4A5A6A">（S01–S07）</tspan></text>
+    <line x1="473" y1="412" x2="807" y2="412" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="473" y="440" font-size="13" fill="#1C2733">• 同时跟踪两项指标：累计地表沉降（报警
+      <tspan x="473" dy="21">≥5.0 mm）与泥水压力（报警 &gt;180 kPa）。</tspan>
+      <tspan x="473" dy="27">• 首次同时超限：S03 刀盘扩径时沉降 5.4 mm、</tspan>
+      <tspan x="473" dy="21">舱压 188.0 kPa，触发联合预警。</tspan>
+      <tspan x="473" dy="27">• 模拟现场补录与改数：S04 14:06 补录沉降，</tspan>
+      <tspan x="473" dy="21">S05 16:20 舱压由 182 改回 174 kPa，</tspan>
+      <tspan x="473" dy="21">用来验历史记录不被覆盖和后期调参。</tspan>
+    </text>
+  </g>
+
+  <g id="case-col-3" data-pptx-bounds="854 326 378 336">
+    <rect x="854" y="326" width="378" height="336" rx="6" fill="#FFFFFF" stroke="#D5DCE4" stroke-width="1.2"/>
+    <rect x="854" y="326" width="378" height="6" rx="3" fill="#E67E22"/>
+    <text x="876" y="362" font-size="16" font-weight="700" fill="#163B63">3. 规则配置与算例核对</text>
+    <text x="876" y="394" font-size="24" font-weight="700" fill="#B45309">72 组工况 <tspan font-size="13" font-weight="400" fill="#4A5A6A">+ 36 组临界算例</tspan></text>
+    <line x1="876" y1="412" x2="1210" y2="412" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="876" y="440" font-size="13" fill="#1C2733">• 规则配置齐全：6 类常见风险机理、5 个
+      <tspan x="876" dy="21">变径施工阶段、3 项指标、5×5 风险矩阵</tspan>
+      <tspan x="876" dy="21">以及 6 套现场处置措施。</tspan>
+      <tspan x="876" dy="27">• 72 组受控工况：调试 12 例 + 核验 60 例，</tspan>
+      <tspan x="876" dy="21">把 6 类机理和 5 个施工阶段全跑了一遍。</tspan>
+      <tspan x="876" dy="27">• 36 组矩阵边界和 180.0/180.1 kPa 算例，</tspan>
+      <tspan x="876" dy="21">专门卡着门槛核对算分有没有偏差。</tspan>
+    </text>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">06</text>
+  </g>
+</svg>

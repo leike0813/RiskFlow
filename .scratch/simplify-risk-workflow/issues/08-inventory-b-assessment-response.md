@@ -1,6 +1,10 @@
 # 08-B 旧功能盘点资产：评估域与处置域（apps/web/src/pages）
 
-> 只登记事实，不作保留或退役判断。判断由票据 09 做。
+Type: asset
+Status: resolved
+Scope: 票据 08「旧功能盘点：页面 × 功能 × 现状证据」B 组
+
+> 只登记事实，不作保留或退役判断。判断由票据 09 做；本册随票据 08 结案。
 > 盘点范围：本组 29 个文件，全部位于 `apps/web/src/pages/`。
 > 视图模式机制依据：`apps/web/src/app/viewMode.tsx`（模式来源、`data-view-mode` 属性挂载于 `apps/web/src/shell/AppShell.tsx:589`）与 `apps/web/src/theme/simple.css`（简洁视图密度与栅格规则）。
 > 分层组件依据：`apps/web/src/components/Card.tsx`、`DataTable.tsx`、`TechnicalDetails.tsx`、`ViewDisclosure.tsx`。

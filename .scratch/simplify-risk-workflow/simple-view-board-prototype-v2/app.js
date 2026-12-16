@@ -51,6 +51,25 @@
     openFolds: {}
   };
 
+  /* ---------- 范围三元组写进地址：刷新、复制链接后仍是同一范围 ---------- */
+  function readScopeFromAddress() {
+    // 权限不足与尚未划分范围的情形不读取地址里的范围，也不回显任何范围名称。
+    if (state.case === 'denied' || state.case === 'first') return;
+    var unit = unitById(params.get('unit'));
+    var process = processById(params.get('process'));
+    state.unitId = unit ? unit.id : null;
+    state.processId = process ? process.id : null;
+  }
+
+  function writeScopeToAddress() {
+    var next = new URLSearchParams(window.location.search);
+    next.set('project', data.project.id);
+    if (state.unitId) next.set('unit', state.unitId); else next.delete('unit');
+    if (state.processId) next.set('process', state.processId); else next.delete('process');
+    var query = next.toString();
+    window.history.replaceState(null, '', window.location.pathname + (query ? '?' + query : '') + window.location.hash);
+  }
+
   function unitById(id) {
     return data.units.filter(function (u) { return u.id === id; })[0] || null;
   }
@@ -481,6 +500,7 @@
   function setScope(unitId, processId) {
     state.unitId = unitId;
     state.processId = processId;
+    writeScopeToAddress();
   }
 
   document.getElementById('root').addEventListener('click', function (event) {
@@ -560,5 +580,7 @@
     }
   });
 
+  readScopeFromAddress();
+  writeScopeToAddress();
   render();
 })();

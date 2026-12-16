@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">03 全流程功能演示（一）</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 76 1184 64">
+    <text x="48" y="106" font-size="24" font-weight="700" fill="#163B63">工程全局看板：各区段风险状态与后台任务进度</text>
+    <text x="48" y="132" font-size="14" fill="#4A5A6A">打开系统首页先看“施工区段 × 现场工序”分布，右侧任务栏随时跟踪识别进度和待补事项</text>
+  </g>
+
+  <!-- 左侧：大画幅原比例实景截图 -->
+  <g id="screen-frame" data-pptx-bounds="48 156 796 514">
+    <rect x="48" y="156" width="796" height="514" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1.2"/>
+    <image href="../images/01-overview-board.png" x="55" y="163" width="782" height="500" preserveAspectRatio="xMidYMid meet"/>
+  </g>
+
+  <!-- 右侧：三条实打实的业务验证要点 -->
+  <g id="notes-panel" data-pptx-bounds="864 156 368 514">
+    <rect x="864" y="156" width="368" height="156" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <rect x="882" y="172" width="76" height="22" rx="4" fill="#E8F0FC"/>
+    <text x="920" y="187" text-anchor="middle" font-size="11" font-weight="700" fill="#163B63">区段分布</text>
+    <text x="882" y="218" font-size="15" font-weight="700" fill="#1C2733">按地段和工序直接进对应界面</text>
+    <text x="882" y="242" font-size="13" fill="#4A5A6A">3 类施工地段和 4 项现场工序交叉
+      <tspan x="882" dy="21">排布：6 个资料齐全的单元直接标出</tspan>
+      <tspan x="882" dy="21">风险等级，2 个缺方案的单独提示。</tspan>
+    </text>
+
+    <rect x="864" y="326" width="368" height="156" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <rect x="882" y="342" width="76" height="22" rx="4" fill="#E6F5F0"/>
+    <text x="920" y="357" text-anchor="middle" font-size="11" font-weight="700" fill="#116948">先看结论</text>
+    <text x="882" y="388" font-size="15" font-weight="700" fill="#1C2733">界面干净，细账点开再查</text>
+    <text x="882" y="412" font-size="13" fill="#4A5A6A">平时只把风险等级、缺测提醒和
+      <tspan x="882" dy="21">责任人摆在明面上；批次编号和</tspan>
+      <tspan x="882" dy="21">规则版本收在「查看依据」里。</tspan>
+    </text>
+
+    <rect x="864" y="496" width="368" height="174" rx="6" fill="#FFF9F2" stroke="#F2C894" stroke-width="1"/>
+    <rect x="882" y="512" width="88" height="22" rx="4" fill="#FEF1E7"/>
+    <text x="926" y="527" text-anchor="middle" font-size="11" font-weight="700" fill="#9A3412">任务工作台</text>
+    <text x="882" y="558" font-size="15" font-weight="700" fill="#1C2733">看清后台在算什么、哪项等着人</text>
+    <text x="882" y="582" font-size="13" fill="#4A5A6A">右侧分已完成、待回应、排队中
+      <tspan x="882" dy="21">三种状态：可以直接去看结果、</tspan>
+      <tspan x="882" dy="21">补录缺测值或取消排队任务，</tspan>
+      <tspan x="882" dy="21">不用干等后台算完再操作别的事。</tspan>
+    </text>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">07</text>
+  </g>
+</svg>

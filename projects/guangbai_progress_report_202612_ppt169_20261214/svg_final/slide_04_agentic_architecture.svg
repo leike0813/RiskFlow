@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF" />
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">01 设计哲学与 Agentic 协同架构</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1" />
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 80 1184 62">
+    <text x="48" y="108" font-size="24" font-weight="700" fill="#163B63">有界智能体、确定性工程引擎与人工决策的职责边界</text>
+    <text x="48" y="132" font-size="13" fill="#4A5A6A">仅在需要语义理解、证据取舍与方案综合的环节引入受控智能体；数值计算、阈值判定与版本发布不以大模型可用性为前置</text>
+  </g>
+
+  
+  <g id="lane-agent" data-pptx-bounds="48 156 1184 150">
+    <rect x="48" y="156" width="1184" height="150" rx="4" fill="#F4F9F7" stroke="#A6D9CB" stroke-width="1.2" />
+    <rect x="48" y="156" width="156" height="150" rx="4" fill="#1B6E5C" />
+    <text text-anchor="middle" font-size="15" font-weight="700" fill="#FFFFFF" x="126" y="216">受控智能体层
+      </text><text text-anchor="middle" font-size="15" font-weight="700" fill="#FFFFFF" x="126" y="240"><tspan font-size="12" font-weight="400" fill="#E2ECF5">Agentic 语义推理</tspan>
+      </text><text text-anchor="middle" font-size="15" font-weight="700" fill="#FFFFFF" x="126" y="262"><tspan font-size="11" font-weight="400">受权限/工具/预算约束</tspan>
+    </text><rect x="220" y="176" width="152" height="110" rx="4" fill="#FFFFFF" stroke="#A6D9CB" stroke-width="1" />
+    <text x="234" y="202" font-size="13" font-weight="700" fill="#116948">1. 资料清洗与抽取</text>
+    <text font-size="12" fill="#4A5A6A" x="234" y="226">非结构化方案、地勘
+      </text><text font-size="12" fill="#4A5A6A" x="234" y="244"><tspan>与日志分段理解，</tspan>
+      </text><text font-size="12" fill="#4A5A6A" x="234" y="262"><tspan>保留原页码与章节。</tspan>
+    </text><rect x="388" y="176" width="152" height="110" rx="4" fill="#FFFFFF" stroke="#A6D9CB" stroke-width="1" />
+    <text x="402" y="202" font-size="13" font-weight="700" fill="#116948">2. 机理检索与补搜</text>
+    <text font-size="12" fill="#4A5A6A" x="402" y="226">语义+关键词双路
+      </text><text font-size="12" fill="#4A5A6A" x="402" y="244"><tspan>召回变径风险机理，</tspan>
+      </text><text font-size="12" fill="#4A5A6A" x="402" y="262"><tspan>证据不足有界补搜。</tspan>
+    </text><rect x="556" y="176" width="152" height="110" rx="4" fill="#FFFFFF" stroke="#A6D9CB" stroke-width="1" />
+    <text x="570" y="202" font-size="13" font-weight="700" fill="#116948">3. 候选风险推理</text>
+    <text font-size="12" fill="#4A5A6A" x="570" y="226">基于检索上下文与
+      </text><text font-size="12" fill="#4A5A6A" x="570" y="244"><tspan>工序约束生成候选</tspan>
+      </text><text font-size="12" fill="#4A5A6A" x="570" y="262"><tspan>风险并附出处证据。</tspan>
+    </text><rect x="724" y="176" width="152" height="110" rx="4" fill="#FFFFFF" stroke="#A6D9CB" stroke-width="1" />
+    <text x="738" y="202" font-size="13" font-weight="700" fill="#116948">4. 评估辅助研判</text>
+    <text font-size="12" fill="#4A5A6A" x="738" y="226">按发布准则对定性
+      </text><text font-size="12" fill="#4A5A6A" x="738" y="244"><tspan>项给出有据候选分，</tspan>
+      </text><text font-size="12" fill="#4A5A6A" x="738" y="262"><tspan>纯客观项直走引擎。</tspan>
+    </text><rect x="892" y="176" width="152" height="110" rx="4" fill="#FFFFFF" stroke="#A6D9CB" stroke-width="1" />
+    <text x="906" y="202" font-size="13" font-weight="700" fill="#116948">5. 处置建议组合</text>
+    <text font-size="12" fill="#4A5A6A" x="906" y="226">结合预警级别与现
+      </text><text font-size="12" fill="#4A5A6A" x="906" y="244"><tspan>场工况筛选并排序</tspan>
+      </text><text font-size="12" fill="#4A5A6A" x="906" y="262"><tspan>候选应急处置措施。</tspan>
+    </text><rect x="1060" y="176" width="156" height="110" rx="4" fill="#FFFFFF" stroke="#A6D9CB" stroke-width="1" />
+    <text x="1074" y="202" font-size="13" font-weight="700" fill="#116948">6. 偏差校准草案</text>
+    <text font-size="12" fill="#4A5A6A" x="1074" y="226">复测偏差超限时
+      </text><text font-size="12" fill="#4A5A6A" x="1074" y="244"><tspan>分析成因，生成面向</tspan>
+      </text><text font-size="12" fill="#4A5A6A" x="1074" y="262"><tspan>新版的调参建议。</tspan>
+    </text></g>
+
+  
+  <g id="bridge-1" data-pptx-bounds="220 314 996 26">
+    <text x="718" y="332" text-anchor="middle" font-size="12" font-weight="700" fill="#163B63">↓ 智能体仅输出结构化领域操作（无权直接改写已发布规则与风险等级） · 格式或引用不合规时在原预算内打回重算 ↑</text>
+  </g>
+
+  
+  <g id="lane-engine" data-pptx-bounds="48 348 1184 136">
+    <rect x="48" y="348" width="1184" height="136" rx="4" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1.2" />
+    <rect x="48" y="348" width="156" height="136" rx="4" fill="#163B63" />
+    <text text-anchor="middle" font-size="15" font-weight="700" fill="#FFFFFF" x="126" y="402">确定性工程引擎
+      </text><text text-anchor="middle" font-size="15" font-weight="700" fill="#FFFFFF" x="126" y="426"><tspan font-size="12" font-weight="400" fill="#E2ECF5">刚性算分与校验</tspan>
+      </text><text text-anchor="middle" font-size="15" font-weight="700" fill="#FFFFFF" x="126" y="448"><tspan font-size="11" font-weight="400" fill="#A6E3D5">结果 100% 可复算</tspan>
+    </text><rect x="220" y="366" width="234" height="100" rx="4" fill="#FFFFFF" stroke="#D5DCE4" stroke-width="1" />
+    <text x="236" y="394" font-size="14" font-weight="700" fill="#163B63">区段预检与异步工作台</text>
+    <text font-size="12" fill="#4A5A6A" x="236" y="418">启动前核查各区段资料与关联条件，
+      </text><text font-size="12" fill="#4A5A6A" x="236" y="436"><tspan>缺资料区段独立提示；长耗时智能</tspan>
+      </text><text font-size="12" fill="#4A5A6A" x="236" y="454"><tspan>推理在右侧工作台异步执行。</tspan>
+    </text><rect x="470" y="366" width="234" height="100" rx="4" fill="#FFFFFF" stroke="#D5DCE4" stroke-width="1" />
+    <text x="486" y="394" font-size="14" font-weight="700" fill="#163B63">P/C 计算、矩阵与阈值预警</text>
+    <text font-size="12" fill="#4A5A6A" x="486" y="418">严格按发布版本执行指标取值、
+      </text><text font-size="12" fill="#4A5A6A" x="486" y="436"><tspan>加权算分、5×5 矩阵定级与双指标</tspan>
+      </text><text font-size="12" fill="#4A5A6A" x="486" y="454"><tspan>联合报警；缺测时按保守边界暂评。</tspan>
+    </text><rect x="720" y="366" width="234" height="100" rx="4" fill="#FFFFFF" stroke="#D5DCE4" stroke-width="1" />
+    <text x="736" y="394" font-size="14" font-weight="700" fill="#163B63">处置三项硬约束校验</text>
+    <text font-size="12" fill="#4A5A6A" x="736" y="418">逐条核验候选措施的工况适用性、
+      </text><text font-size="12" fill="#4A5A6A" x="736" y="436"><tspan>现场班组材料在位与施工禁忌，</tspan>
+      </text><text font-size="12" fill="#4A5A6A" x="736" y="454"><tspan>任一项不通过即拦截并说明原因。</tspan>
+    </text><rect x="970" y="366" width="246" height="100" rx="4" fill="#FFFFFF" stroke="#D5DCE4" stroke-width="1" />
+    <text x="986" y="394" font-size="14" font-weight="700" fill="#163B63">版本冻结与八步追溯</text>
+    <text font-size="12" fill="#4A5A6A" x="986" y="418">监测修订保留前后双版不覆写历史；
+      </text><text font-size="12" fill="#4A5A6A" x="986" y="436"><tspan>规则、矩阵与权重不可变存档，</tspan>
+      </text><text font-size="12" fill="#4A5A6A" x="986" y="454"><tspan>随时支持按冻结快照独立复算。</tspan>
+    </text></g>
+
+  
+  <g id="bridge-2" data-pptx-bounds="220 492 996 26">
+    <text x="718" y="510" text-anchor="middle" font-size="12" font-weight="700" fill="#9A3412">↓ 关键业务节点必须经工程责任人确认生效 · 所有批准、改判与退回同步写入不可变审计台账 ↓</text>
+  </g>
+
+  
+  <g id="lane-human" data-pptx-bounds="48 526 1184 134">
+    <rect x="48" y="526" width="1184" height="134" rx="4" fill="#FFF9F2" stroke="#F2C894" stroke-width="1.2" />
+    <rect x="48" y="526" width="156" height="134" rx="4" fill="#9A3412" />
+    <text text-anchor="middle" font-size="15" font-weight="700" fill="#FFFFFF" x="126" y="580">工程人工把关层
+      </text><text text-anchor="middle" font-size="15" font-weight="700" fill="#FFFFFF" x="126" y="604"><tspan font-size="12" font-weight="400" fill="#FEF1E7">权责清晰 · 留痕可究</tspan>
+      </text><text text-anchor="middle" font-size="15" font-weight="700" fill="#FFFFFF" x="126" y="626"><tspan font-size="11" font-weight="400" fill="#F2C894">填报与审批岗位分离</tspan>
+    </text><text x="228" y="564" font-size="14" font-weight="700" fill="#1C2733">四类集中审批把关</text>
+    <text font-size="13" fill="#4A5A6A" x="228" y="590">识别批次验收  ·  风险评分确认/改判  ·  处置方案采纳与关闭  ·  新版规则校准批准
+      </text><text font-size="13" fill="#4A5A6A" x="228" y="614"><tspan>操作员提交后版本号即冻结，退回修改强制写明理由；项目管理员在统一决定队列集中办理。</tspan>
+      </text><text font-size="13" fill="#4A5A6A" x="228" y="638"><tspan>预警确认单列值班接管记录，与审批流解耦；全过程操作人、时间、依据版本永久留档。</tspan>
+    </text></g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">04</text>
+  </g>
+</svg>

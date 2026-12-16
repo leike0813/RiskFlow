@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="toc" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">汇报提纲与总体进展</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 82 1184 44">
+    <text x="48" y="112" font-size="24" font-weight="700" fill="#163B63">汇报提纲与 8 月以来阶段进展总览</text>
+  </g>
+
+  <!-- 左侧：四章极简目录（细线分隔，不做厚重豆腐块） -->
+  <g id="toc-list" data-pptx-bounds="48 156 500 492">
+    <text x="48" y="180" font-size="13" font-weight="700" fill="#4A5A6A">汇报结构</text>
+    <line x1="48" y1="194" x2="548" y2="194" stroke="#163B63" stroke-width="2"/>
+
+    <text x="48" y="242" font-size="24" font-weight="700" fill="#163B63">01</text>
+    <text x="98" y="236" font-size="17" font-weight="700" fill="#1C2733">设计哲学与 Agentic 协同架构</text>
+    <text x="98" y="262" font-size="13" fill="#4A5A6A">变径盾构风险管控难点、智能体与规则引擎职责边界（P03–P04）</text>
+    <line x1="48" y1="290" x2="548" y2="290" stroke="#ECEFF4" stroke-width="1.2"/>
+
+    <text x="48" y="346" font-size="24" font-weight="700" fill="#116948">02</text>
+    <text x="98" y="340" font-size="17" font-weight="700" fill="#1C2733">研发投入规模与广白验证案例</text>
+    <text x="98" y="366" font-size="13" fill="#4A5A6A">8 月以来代码量、提交统计与广白案例（P05–P06）</text>
+    <line x1="48" y1="394" x2="548" y2="394" stroke="#ECEFF4" stroke-width="1.2"/>
+
+    <text x="48" y="450" font-size="24" font-weight="700" fill="#163B63">03</text>
+    <text x="98" y="444" font-size="17" font-weight="700" fill="#1C2733">全流程核心能力实景演示</text>
+    <text x="98" y="470" font-size="13" fill="#4A5A6A">态势、资料、识别、评估、处置、审批与追溯（P07–P13）</text>
+    <line x1="48" y1="498" x2="548" y2="498" stroke="#ECEFF4" stroke-width="1.2"/>
+
+    <text x="48" y="554" font-size="24" font-weight="700" fill="#B45309">04</text>
+    <text x="98" y="548" font-size="17" font-weight="700" fill="#1C2733">核验结论与下阶段协同事项</text>
+    <text x="98" y="574" font-size="13" fill="#4A5A6A">7 项指标核验边界、课题组近期收尾与需甲方配合输入（P14–P15）</text>
+    <line x1="48" y1="602" x2="548" y2="602" stroke="#ECEFF4" stroke-width="1.2"/>
+  </g>
+
+  <!-- 右侧：对照 2026 年 8 月计划任务一览表 -->
+  <g id="status-table" data-pptx-bounds="596 156 636 492">
+    <text x="596" y="180" font-size="13" font-weight="700" fill="#4A5A6A">对照 2026 年 8 月汇报计划的完成状态</text>
+    <rect x="596" y="194" width="636" height="36" fill="#163B63"/>
+    <text x="614" y="217" font-size="13" font-weight="700" fill="#FFFFFF">原定研发任务</text>
+    <text x="794" y="217" font-size="13" font-weight="700" fill="#FFFFFF">截至 2026 年 12 月进展</text>
+    <text x="1182" y="217" text-anchor="middle" font-size="13" font-weight="700" fill="#FFFFFF">状态</text>
+
+    <!-- Row 1 -->
+    <rect x="596" y="230" width="636" height="72" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="614" y="261" font-size="14" font-weight="700" fill="#163B63">基础平台与内网部署</text>
+    <text x="614" y="283" font-size="12" fill="#4A5A6A">持久化、权限与安装</text>
+    <text x="794" y="259" font-size="13" fill="#1C2733">完成后端服务、中断续算、三级岗位分权
+      <tspan x="794" dy="21">与内网离线安装脚本，审计记录同步落库。</tspan>
+    </text>
+    <rect x="1144" y="254" width="76" height="24" rx="4" fill="#E6F5F0"/>
+    <text x="1182" y="270" text-anchor="middle" font-size="12" font-weight="700" fill="#116948">已完成</text>
+
+    <!-- Row 2 -->
+    <rect x="596" y="302" width="636" height="72" fill="#FFFFFF" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="614" y="333" font-size="14" font-weight="700" fill="#163B63">施工资料与监测接入</text>
+    <text x="614" y="355" font-size="12" fill="#4A5A6A">文档解析与时序台账</text>
+    <text x="794" y="331" font-size="13" fill="#1C2733">支持方案/地勘/扫描件分段定位及监测表
+      <tspan x="794" dy="21">导入；支持补录与更正，历史快照不覆盖。</tspan>
+    </text>
+    <rect x="1144" y="326" width="76" height="24" rx="4" fill="#E6F5F0"/>
+    <text x="1182" y="342" text-anchor="middle" font-size="12" font-weight="700" fill="#116948">已完成</text>
+
+    <!-- Row 3 -->
+    <rect x="596" y="374" width="636" height="72" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="614" y="405" font-size="14" font-weight="700" fill="#163B63">智能识别与规则评估</text>
+    <text x="614" y="427" font-size="12" fill="#4A5A6A">机理检索与矩阵定级</text>
+    <text x="794" y="403" font-size="13" fill="#1C2733">完成语义+关键词检索与受控智能体推理，
+      <tspan x="794" dy="21">P/C 算分与 5×5 矩阵完全由规则引擎执行。</tspan>
+    </text>
+    <rect x="1144" y="398" width="76" height="24" rx="4" fill="#E6F5F0"/>
+    <text x="1182" y="414" text-anchor="middle" font-size="12" font-weight="700" fill="#116948">已完成</text>
+
+    <!-- Row 4 -->
+    <rect x="596" y="446" width="636" height="72" fill="#FFFFFF" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="614" y="477" font-size="14" font-weight="700" fill="#163B63">广白案例全流程联调</text>
+    <text x="614" y="499" font-size="12" fill="#4A5A6A">预警处置与八步追溯</text>
+    <text x="794" y="475" font-size="13" fill="#1C2733">72 组工况与 8 个监测时点复算 100% 一致，
+      <tspan x="794" dy="21">当前推进全流程实机人工走查与交互打磨。</tspan>
+    </text>
+    <rect x="1140" y="470" width="84" height="24" rx="4" fill="#FEF1E7"/>
+    <text x="1182" y="486" text-anchor="middle" font-size="12" font-weight="700" fill="#9A3412">走查收尾</text>
+
+    <!-- 底部总体判断 -->
+    <rect x="596" y="534" width="636" height="82" rx="4" fill="#F4F9F7" stroke="#A6D9CB" stroke-width="1.2"/>
+    <text x="616" y="562" font-size="14" font-weight="700" fill="#116948">总体判断</text>
+    <text x="616" y="586" font-size="13" fill="#1C2733">系统主体功能已基本开发完毕，累计产出 54.9 万行有效代码与 2,680 个自动测试用例，
+      <tspan x="616" dy="20">并基于广白区间合成案例跑通全流程闭环；下一步接入甲方正式规则与脱敏数据试跑。</tspan>
+    </text>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">02</text>
+  </g>
+</svg>

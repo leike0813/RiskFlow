@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">03 全流程功能演示（四）</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 76 1184 64">
+    <text x="48" y="106" font-size="24" font-weight="700" fill="#163B63">风险评估：按公式和 5×5 矩阵算分，缺实测时不瞎填</text>
+    <text x="48" y="132" font-size="14" fill="#4A5A6A">发生可能性 P、后果严重性 C 和风险等级全部按既定规则计算，每项取值都能点回出处复核</text>
+  </g>
+
+  <!-- 左侧：标准 1.26 比例截图 -->
+  <g id="screen-frame" data-pptx-bounds="48 152 676 534">
+    <rect x="48" y="152" width="676" height="534" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1.2"/>
+    <image href="../images/04-assessment-matrix.png" x="55" y="158" width="662" height="522" preserveAspectRatio="xMidYMid meet"/>
+  </g>
+
+  <!-- 右侧：三条业务要点 -->
+  <g id="notes-panel" data-pptx-bounds="744 152 488 534">
+    <rect x="744" y="152" width="488" height="162" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <rect x="764" y="168" width="96" height="22" rx="4" fill="#E6F5F0"/>
+    <text x="812" y="183" text-anchor="middle" font-size="11" font-weight="700" fill="#116948">按公式算分</text>
+    <text x="764" y="214" font-size="15" font-weight="700" fill="#1C2733">算式摊在明面上，每项数都能查原件</text>
+    <text x="764" y="240" font-size="13" fill="#4A5A6A">拿 S03 举例：泥水压力 188 kPa（3 分 · 占 60%）加
+      <tspan x="764" dy="21">粉质黏土地层（3 分 · 占 40%）算出 P=3.00；沉降</tspan>
+      <tspan x="764" dy="21">5.4 mm 对应 C=8.00，查 5×5 矩阵为较大风险 L3。</tspan>
+    </text>
+
+    <rect x="744" y="328" width="488" height="162" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <rect x="764" y="344" width="96" height="22" rx="4" fill="#E8F0FC"/>
+    <text x="812" y="359" text-anchor="middle" font-size="11" font-weight="700" fill="#163B63">缺测与改数</text>
+    <text x="764" y="390" font-size="15" font-weight="700" fill="#1C2733">正式定级、改数重算和缺测暂评都验过了</text>
+    <text x="764" y="416" font-size="13" fill="#4A5A6A">除了 S03 双超限外，同页还验证了 S05 舱压改回
+      <tspan x="764" dy="21">174 kPa 后等级从 L3 降到 L2；R-GB-002 缺当班</tspan>
+      <tspan x="764" dy="21">注浆压力时先按偏保守等级暂评并提醒补测。</tspan>
+    </text>
+
+    <rect x="744" y="504" width="488" height="182" rx="6" fill="#FFF9F2" stroke="#F2C894" stroke-width="1"/>
+    <rect x="764" y="520" width="96" height="22" rx="4" fill="#FEF1E7"/>
+    <text x="812" y="535" text-anchor="middle" font-size="11" font-weight="700" fill="#9A3412">版本留档</text>
+    <text x="764" y="566" font-size="15" font-weight="700" fill="#1C2733">方便甲方换正式矩阵，不搞乱老记录</text>
+    <text x="764" y="592" font-size="13" fill="#4A5A6A">每次评估都把当时用的风险矩阵、权重表和评分标准
+      <tspan x="764" dy="21">一并锁死存档。后面华南公司提供正式 5×5 或其他</tspan>
+      <tspan x="764" dy="21">规格矩阵时，直接发个新版本就能启用，以前算过的</tspan>
+      <tspan x="764" dy="21">旧记录照样按老版本原样复核。</tspan>
+    </text>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">10</text>
+  </g>
+</svg>

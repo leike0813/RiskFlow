@@ -1,0 +1,1299 @@
+{
+  "schema": "ppt-master.svg-quality-report.v1",
+  "stage": "final",
+  "target": "/home/joshua/Workspace/Code/JavaScript/RiskFlow/projects/guangbai_progress_report_202612_ppt169_20261214",
+  "source_fingerprint": {
+    "algorithm": "sha256",
+    "digest": "0732d82847f0e415f8d02c83634d6e7b2c1c150c19fa732e2298242f748ad521",
+    "file_count": 15,
+    "files": [
+      {
+        "file": "slide_01_cover.svg",
+        "sha256": "c0d07ee7c885197827a0bf60bb8dade6f36ecbf8ba1b4e38b7d8280fde3e20a4"
+      },
+      {
+        "file": "slide_02_toc.svg",
+        "sha256": "90ca9014c412d15cc1a5aae83692ea37005f8c9ffef1456445516f70d8e84461"
+      },
+      {
+        "file": "slide_03_design_philosophy.svg",
+        "sha256": "a85a7947883c54c28b2f196e35f9dc2aef4758539fef83c32073ac6faf9dd362"
+      },
+      {
+        "file": "slide_04_agentic_architecture.svg",
+        "sha256": "f6d603b500de43571e09039dee79a721f7bbe4ebd48221333cdb3f84db953aa3"
+      },
+      {
+        "file": "slide_05_workload.svg",
+        "sha256": "60f3d32e666850cbee7dc043bac73b996add166351a9f93f83c734d157769a84"
+      },
+      {
+        "file": "slide_06_guangbai_case.svg",
+        "sha256": "78e1919f909f825f3a5bb545e1e642a5a56641ba00b2d17a450a930bf9b8242c"
+      },
+      {
+        "file": "slide_07_overview.svg",
+        "sha256": "70765a231f93c873b3be6b669cfc680635ad9ed664f86014a88a4bd605c63635"
+      },
+      {
+        "file": "slide_08_materials.svg",
+        "sha256": "a8989fd8d5c4ef06789e726bdec0a791ad735d6c2dd20c211c2b1b9ac814a5e6"
+      },
+      {
+        "file": "slide_09_identification.svg",
+        "sha256": "0060b3ce64c6cb99e8cca737caecdc97066da34efdbb2477ad559f8877e743bd"
+      },
+      {
+        "file": "slide_10_assessment.svg",
+        "sha256": "a20e8fa4dfb187fe14cc69aae552d61be4222ac7374f837045a15c555f32b2ce"
+      },
+      {
+        "file": "slide_11_response.svg",
+        "sha256": "06209f67f04071516395db029a7980038fe18cbcbe865838017ba282bea69fc2"
+      },
+      {
+        "file": "slide_12_decisions.svg",
+        "sha256": "9504e49ef8c99e74b23db0c6173fc7d6be7dc7d504d51cf7bdd5d69dec492c89"
+      },
+      {
+        "file": "slide_13_trace.svg",
+        "sha256": "e2b04c491da17ac28c4111f1d2da2f67752b78e323b982637da50947c1459475"
+      },
+      {
+        "file": "slide_14_quality.svg",
+        "sha256": "019ee0bbf7e620cd79c5e00c012898e554f481a100b516dd0046a83dc44228f9"
+      },
+      {
+        "file": "slide_15_next_steps.svg",
+        "sha256": "2a4a15ab7f6c6a2f0c5e17485a446ad72020eef49d3a37e8bdc6e3d010655c77"
+      }
+    ]
+  },
+  "summary": {
+    "total": 15,
+    "passed": 15,
+    "warnings": 0,
+    "errors": 0,
+    "file_errors": 0,
+    "file_warnings": 0,
+    "project_errors": 0,
+    "project_warnings": 0
+  },
+  "issue_types": {},
+  "categories": {
+    "blocking": {
+      "count": 0,
+      "issues": []
+    },
+    "introduced": {
+      "count": 0,
+      "issues": []
+    },
+    "inherited": {
+      "count": 0,
+      "issues": []
+    },
+    "source-import": {
+      "count": 0,
+      "summary": {
+        "warning_count": 0,
+        "by_code": {}
+      }
+    }
+  },
+  "drift": {
+    "colors": {
+      "#116948": [
+        "slide_01_cover.svg",
+        "slide_02_toc.svg",
+        "slide_03_design_philosophy.svg",
+        "slide_04_agentic_architecture.svg",
+        "slide_05_workload.svg",
+        "slide_06_guangbai_case.svg",
+        "slide_07_overview.svg",
+        "slide_08_materials.svg",
+        "slide_09_identification.svg",
+        "slide_10_assessment.svg",
+        "slide_11_response.svg",
+        "slide_12_decisions.svg",
+        "slide_13_trace.svg",
+        "slide_14_quality.svg"
+      ],
+      "#1B6E5C": [
+        "slide_04_agentic_architecture.svg",
+        "slide_09_identification.svg",
+        "slide_13_trace.svg",
+        "slide_15_next_steps.svg"
+      ],
+      "#214E7D": [
+        "slide_01_cover.svg"
+      ],
+      "#356696": [
+        "slide_01_cover.svg",
+        "slide_05_workload.svg"
+      ],
+      "#5386B8": [
+        "slide_01_cover.svg",
+        "slide_05_workload.svg"
+      ],
+      "#9A3412": [
+        "slide_02_toc.svg",
+        "slide_04_agentic_architecture.svg",
+        "slide_05_workload.svg",
+        "slide_06_guangbai_case.svg",
+        "slide_08_materials.svg",
+        "slide_09_identification.svg",
+        "slide_10_assessment.svg",
+        "slide_11_response.svg",
+        "slide_13_trace.svg",
+        "slide_14_quality.svg",
+        "slide_15_next_steps.svg"
+      ],
+      "#A6D9CB": [
+        "slide_02_toc.svg",
+        "slide_04_agentic_architecture.svg",
+        "slide_05_workload.svg"
+      ],
+      "#A6E3D5": [
+        "slide_01_cover.svg",
+        "slide_04_agentic_architecture.svg",
+        "slide_06_guangbai_case.svg"
+      ],
+      "#B45309": [
+        "slide_02_toc.svg",
+        "slide_05_workload.svg",
+        "slide_06_guangbai_case.svg"
+      ],
+      "#E2ECF5": [
+        "slide_01_cover.svg",
+        "slide_04_agentic_architecture.svg",
+        "slide_12_decisions.svg",
+        "slide_15_next_steps.svg"
+      ],
+      "#E5D5C0": [
+        "slide_15_next_steps.svg"
+      ],
+      "#E6F5F0": [
+        "slide_01_cover.svg",
+        "slide_02_toc.svg"
+      ],
+      "#ECEFF4": [
+        "slide_02_toc.svg",
+        "slide_03_design_philosophy.svg",
+        "slide_05_workload.svg"
+      ],
+      "#F2C894": [
+        "slide_04_agentic_architecture.svg",
+        "slide_05_workload.svg",
+        "slide_06_guangbai_case.svg",
+        "slide_08_materials.svg",
+        "slide_15_next_steps.svg"
+      ],
+      "#F4F9F7": [
+        "slide_02_toc.svg",
+        "slide_03_design_philosophy.svg",
+        "slide_04_agentic_architecture.svg",
+        "slide_05_workload.svg",
+        "slide_14_quality.svg"
+      ],
+      "#FEF1E7": [
+        "slide_02_toc.svg",
+        "slide_04_agentic_architecture.svg"
+      ],
+      "#FFF9F2": [
+        "slide_04_agentic_architecture.svg",
+        "slide_05_workload.svg",
+        "slide_06_guangbai_case.svg",
+        "slide_08_materials.svg",
+        "slide_14_quality.svg",
+        "slide_15_next_steps.svg"
+      ]
+    },
+    "fonts": {},
+    "sizes": {
+      "34": [
+        "slide_01_cover.svg"
+      ]
+    }
+  },
+  "carrier_receipt": {
+    "scope": "informational-not-a-quota",
+    "pages": 15,
+    "totals": {
+      "text_elements": 331,
+      "image_placements": 8,
+      "icons": 0,
+      "svg_geometry_elements": 189,
+      "preset_shapes": 0,
+      "page_frame_elements": 15,
+      "marker_uses": 0,
+      "inline_emphasis_runs": 0,
+      "gradient_uses": 0,
+      "filter_uses": 0,
+      "text_effects": 0
+    },
+    "pages_with": {
+      "images": 8,
+      "icons": 0,
+      "presets": 0,
+      "charts": 0,
+      "tables": 0,
+      "formulas": 0,
+      "inline_emphasis_runs": 0,
+      "gradient_uses": 0,
+      "filter_uses": 0,
+      "text_effects": 0
+    },
+    "relationship_pages": 6,
+    "geometry_elements": {
+      "circle": 15,
+      "ellipse": 0,
+      "line": 51,
+      "path": 0,
+      "polygon": 5,
+      "polyline": 0,
+      "rect": 118
+    },
+    "preset_names": {},
+    "native_objects": {
+      "chart": 0,
+      "formula_block": 0,
+      "formula_inline": 0,
+      "other": 0,
+      "table": 0
+    },
+    "image_page_max_frame_share_range": [
+      0.3816,
+      0.4593
+    ]
+  },
+  "project_issues": {
+    "template": [],
+    "animation": [],
+    "illustration": [],
+    "communication_trace": [],
+    "pptx_structure": []
+  },
+  "files": [
+    {
+      "file": "slide_01_cover.svg",
+      "path": "projects/guangbai_progress_report_202612_ppt169_20261214/svg_output/slide_01_cover.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 14,
+          "images": {
+            "placements": 0,
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "effects": {
+            "inline_emphasis_runs": 0,
+            "gradient_uses": 0,
+            "filter_uses": 0,
+            "text_effects": 0
+          },
+          "geometry": {
+            "svg_elements": {
+              "rect": 7,
+              "circle": 3,
+              "ellipse": 0,
+              "line": 6,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "Microsoft YaHei, Arial, sans-serif"
+        ],
+        "text_elements": 14,
+        "tspan_elements": 3,
+        "contextual_values": {
+          "colors": [
+            "#116948",
+            "#214E7D",
+            "#356696",
+            "#5386B8",
+            "#A6E3D5",
+            "#E2ECF5",
+            "#E6F5F0"
+          ]
+        },
+        "sparse_typography_sizes": {
+          "34": 1
+        }
+      },
+      "passed": true,
+      "source_sha256": "c0d07ee7c885197827a0bf60bb8dade6f36ecbf8ba1b4e38b7d8280fde3e20a4"
+    },
+    {
+      "file": "slide_02_toc.svg",
+      "path": "projects/guangbai_progress_report_202612_ppt169_20261214/svg_output/slide_02_toc.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 39,
+          "images": {
+            "placements": 0,
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "effects": {
+            "inline_emphasis_runs": 0,
+            "gradient_uses": 0,
+            "filter_uses": 0,
+            "text_effects": 0
+          },
+          "geometry": {
+            "svg_elements": {
+              "rect": 11,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 6,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "Microsoft YaHei, Arial, sans-serif"
+        ],
+        "text_elements": 39,
+        "tspan_elements": 5,
+        "contextual_values": {
+          "colors": [
+            "#116948",
+            "#9A3412",
+            "#A6D9CB",
+            "#B45309",
+            "#E6F5F0",
+            "#ECEFF4",
+            "#F4F9F7",
+            "#FEF1E7"
+          ]
+        }
+      },
+      "passed": true,
+      "source_sha256": "90ca9014c412d15cc1a5aae83692ea37005f8c9ffef1456445516f70d8e84461"
+    },
+    {
+      "file": "slide_03_design_philosophy.svg",
+      "path": "projects/guangbai_progress_report_202612_ppt169_20261214/svg_output/slide_03_design_philosophy.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 20,
+          "images": {
+            "placements": 0,
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "effects": {
+            "inline_emphasis_runs": 0,
+            "gradient_uses": 0,
+            "filter_uses": 0,
+            "text_effects": 0
+          },
+          "geometry": {
+            "svg_elements": {
+              "rect": 8,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 3,
+              "polyline": 0,
+              "polygon": 3,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "Microsoft YaHei, Arial, sans-serif"
+        ],
+        "text_elements": 20,
+        "tspan_elements": 13,
+        "contextual_values": {
+          "colors": [
+            "#116948",
+            "#ECEFF4",
+            "#F4F9F7"
+          ]
+        }
+      },
+      "passed": true,
+      "source_sha256": "a85a7947883c54c28b2f196e35f9dc2aef4758539fef83c32073ac6faf9dd362"
+    },
+    {
+      "file": "slide_04_agentic_architecture.svg",
+      "path": "projects/guangbai_progress_report_202612_ppt169_20261214/svg_output/slide_04_agentic_architecture.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 32,
+          "images": {
+            "placements": 0,
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "effects": {
+            "inline_emphasis_runs": 0,
+            "gradient_uses": 0,
+            "filter_uses": 0,
+            "text_effects": 0
+          },
+          "geometry": {
+            "svg_elements": {
+              "rect": 17,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 1,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "Microsoft YaHei, Arial, sans-serif"
+        ],
+        "text_elements": 32,
+        "tspan_elements": 28,
+        "contextual_values": {
+          "colors": [
+            "#116948",
+            "#1B6E5C",
+            "#9A3412",
+            "#A6D9CB",
+            "#A6E3D5",
+            "#E2ECF5",
+            "#F2C894",
+            "#F4F9F7",
+            "#FEF1E7",
+            "#FFF9F2"
+          ]
+        }
+      },
+      "passed": true,
+      "source_sha256": "f6d603b500de43571e09039dee79a721f7bbe4ebd48221333cdb3f84db953aa3"
+    },
+    {
+      "file": "slide_05_workload.svg",
+      "path": "projects/guangbai_progress_report_202612_ppt169_20261214/svg_output/slide_05_workload.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 41,
+          "images": {
+            "placements": 0,
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "effects": {
+            "inline_emphasis_runs": 0,
+            "gradient_uses": 0,
+            "filter_uses": 0,
+            "text_effects": 0
+          },
+          "geometry": {
+            "svg_elements": {
+              "rect": 28,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 4,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "Microsoft YaHei, Arial, sans-serif"
+        ],
+        "text_elements": 41,
+        "tspan_elements": 2,
+        "contextual_values": {
+          "colors": [
+            "#116948",
+            "#356696",
+            "#5386B8",
+            "#9A3412",
+            "#A6D9CB",
+            "#B45309",
+            "#ECEFF4",
+            "#F2C894",
+            "#F4F9F7",
+            "#FFF9F2"
+          ]
+        }
+      },
+      "passed": true,
+      "source_sha256": "60f3d32e666850cbee7dc043bac73b996add166351a9f93f83c734d157769a84"
+    },
+    {
+      "file": "slide_06_guangbai_case.svg",
+      "path": "projects/guangbai_progress_report_202612_ppt169_20261214/svg_output/slide_06_guangbai_case.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 31,
+          "images": {
+            "placements": 0,
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "effects": {
+            "inline_emphasis_runs": 0,
+            "gradient_uses": 0,
+            "filter_uses": 0,
+            "text_effects": 0
+          },
+          "geometry": {
+            "svg_elements": {
+              "rect": 9,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 3,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "Microsoft YaHei, Arial, sans-serif"
+        ],
+        "text_elements": 31,
+        "tspan_elements": 13,
+        "contextual_values": {
+          "colors": [
+            "#116948",
+            "#9A3412",
+            "#A6E3D5",
+            "#B45309",
+            "#F2C894",
+            "#FFF9F2"
+          ]
+        }
+      },
+      "passed": true,
+      "source_sha256": "78e1919f909f825f3a5bb545e1e642a5a56641ba00b2d17a450a930bf9b8242c"
+    },
+    {
+      "file": "slide_07_overview.svg",
+      "path": "projects/guangbai_progress_report_202612_ppt169_20261214/svg_output/slide_07_overview.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 10,
+          "images": {
+            "placements": 1,
+            "files": [
+              "01-overview-board.png"
+            ],
+            "max_frame_share": 0.4593
+          },
+          "icons": 0,
+          "effects": {
+            "inline_emphasis_runs": 0,
+            "gradient_uses": 0,
+            "filter_uses": 0,
+            "text_effects": 0
+          },
+          "geometry": {
+            "svg_elements": {
+              "rect": 2,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 4,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "Microsoft YaHei, Arial, sans-serif"
+        ],
+        "text_elements": 10,
+        "tspan_elements": 11,
+        "contextual_values": {
+          "colors": [
+            "#116948"
+          ]
+        }
+      },
+      "passed": true,
+      "source_sha256": "70765a231f93c873b3be6b669cfc680635ad9ed664f86014a88a4bd605c63635"
+    },
+    {
+      "file": "slide_08_materials.svg",
+      "path": "projects/guangbai_progress_report_202612_ppt169_20261214/svg_output/slide_08_materials.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 19,
+          "images": {
+            "placements": 1,
+            "files": [
+              "02-materials-monitoring.png"
+            ],
+            "max_frame_share": 0.393
+          },
+          "icons": 0,
+          "effects": {
+            "inline_emphasis_runs": 0,
+            "gradient_uses": 0,
+            "filter_uses": 0,
+            "text_effects": 0
+          },
+          "geometry": {
+            "svg_elements": {
+              "rect": 5,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 3,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "Microsoft YaHei, Arial, sans-serif"
+        ],
+        "text_elements": 19,
+        "tspan_elements": 11,
+        "contextual_values": {
+          "colors": [
+            "#116948",
+            "#9A3412",
+            "#F2C894",
+            "#FFF9F2"
+          ]
+        }
+      },
+      "passed": true,
+      "source_sha256": "a8989fd8d5c4ef06789e726bdec0a791ad735d6c2dd20c211c2b1b9ac814a5e6"
+    },
+    {
+      "file": "slide_09_identification.svg",
+      "path": "projects/guangbai_progress_report_202612_ppt169_20261214/svg_output/slide_09_identification.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 17,
+          "images": {
+            "placements": 1,
+            "files": [
+              "03-identification.png"
+            ],
+            "max_frame_share": 0.3816
+          },
+          "icons": 0,
+          "effects": {
+            "inline_emphasis_runs": 0,
+            "gradient_uses": 0,
+            "filter_uses": 0,
+            "text_effects": 0
+          },
+          "geometry": {
+            "svg_elements": {
+              "rect": 2,
+              "circle": 4,
+              "ellipse": 0,
+              "line": 2,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "Microsoft YaHei, Arial, sans-serif"
+        ],
+        "text_elements": 17,
+        "tspan_elements": 8,
+        "contextual_values": {
+          "colors": [
+            "#116948",
+            "#1B6E5C",
+            "#9A3412"
+          ]
+        }
+      },
+      "passed": true,
+      "source_sha256": "0060b3ce64c6cb99e8cca737caecdc97066da34efdbb2477ad559f8877e743bd"
+    },
+    {
+      "file": "slide_10_assessment.svg",
+      "path": "projects/guangbai_progress_report_202612_ppt169_20261214/svg_output/slide_10_assessment.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 13,
+          "images": {
+            "placements": 1,
+            "files": [
+              "04-assessment-matrix.png"
+            ],
+            "max_frame_share": 0.3816
+          },
+          "icons": 0,
+          "effects": {
+            "inline_emphasis_runs": 0,
+            "gradient_uses": 0,
+            "filter_uses": 0,
+            "text_effects": 0
+          },
+          "geometry": {
+            "svg_elements": {
+              "rect": 5,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 4,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "Microsoft YaHei, Arial, sans-serif"
+        ],
+        "text_elements": 13,
+        "tspan_elements": 7,
+        "contextual_values": {
+          "colors": [
+            "#116948",
+            "#9A3412"
+          ]
+        }
+      },
+      "passed": true,
+      "source_sha256": "a20e8fa4dfb187fe14cc69aae552d61be4222ac7374f837045a15c555f32b2ce"
+    },
+    {
+      "file": "slide_11_response.svg",
+      "path": "projects/guangbai_progress_report_202612_ppt169_20261214/svg_output/slide_11_response.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 11,
+          "images": {
+            "placements": 1,
+            "files": [
+              "05-response-warning.png"
+            ],
+            "max_frame_share": 0.4593
+          },
+          "icons": 0,
+          "effects": {
+            "inline_emphasis_runs": 0,
+            "gradient_uses": 0,
+            "filter_uses": 0,
+            "text_effects": 0
+          },
+          "geometry": {
+            "svg_elements": {
+              "rect": 2,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 3,
+              "polyline": 0,
+              "polygon": 2,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "Microsoft YaHei, Arial, sans-serif"
+        ],
+        "text_elements": 11,
+        "tspan_elements": 9,
+        "contextual_values": {
+          "colors": [
+            "#116948",
+            "#9A3412"
+          ]
+        }
+      },
+      "passed": true,
+      "source_sha256": "06209f67f04071516395db029a7980038fe18cbcbe865838017ba282bea69fc2"
+    },
+    {
+      "file": "slide_12_decisions.svg",
+      "path": "projects/guangbai_progress_report_202612_ppt169_20261214/svg_output/slide_12_decisions.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 11,
+          "images": {
+            "placements": 1,
+            "files": [
+              "06-decision-queue.png"
+            ],
+            "max_frame_share": 0.4593
+          },
+          "icons": 0,
+          "effects": {
+            "inline_emphasis_runs": 0,
+            "gradient_uses": 0,
+            "filter_uses": 0,
+            "text_effects": 0
+          },
+          "geometry": {
+            "svg_elements": {
+              "rect": 3,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 2,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "Microsoft YaHei, Arial, sans-serif"
+        ],
+        "text_elements": 11,
+        "tspan_elements": 9,
+        "contextual_values": {
+          "colors": [
+            "#116948",
+            "#E2ECF5"
+          ]
+        }
+      },
+      "passed": true,
+      "source_sha256": "9504e49ef8c99e74b23db0c6173fc7d6be7dc7d504d51cf7bdd5d69dec492c89"
+    },
+    {
+      "file": "slide_13_trace.svg",
+      "path": "projects/guangbai_progress_report_202612_ppt169_20261214/svg_output/slide_13_trace.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 23,
+          "images": {
+            "placements": 1,
+            "files": [
+              "07-trace-chain.png"
+            ],
+            "max_frame_share": 0.4593
+          },
+          "icons": 0,
+          "effects": {
+            "inline_emphasis_runs": 0,
+            "gradient_uses": 0,
+            "filter_uses": 0,
+            "text_effects": 0
+          },
+          "geometry": {
+            "svg_elements": {
+              "rect": 2,
+              "circle": 8,
+              "ellipse": 0,
+              "line": 3,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "Microsoft YaHei, Arial, sans-serif"
+        ],
+        "text_elements": 23,
+        "tspan_elements": 4,
+        "contextual_values": {
+          "colors": [
+            "#116948",
+            "#1B6E5C",
+            "#9A3412"
+          ]
+        }
+      },
+      "passed": true,
+      "source_sha256": "e2b04c491da17ac28c4111f1d2da2f67752b78e323b982637da50947c1459475"
+    },
+    {
+      "file": "slide_14_quality.svg",
+      "path": "projects/guangbai_progress_report_202612_ppt169_20261214/svg_output/slide_14_quality.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 30,
+          "images": {
+            "placements": 1,
+            "files": [
+              "08-quality-summary.png"
+            ],
+            "max_frame_share": 0.4388
+          },
+          "icons": 0,
+          "effects": {
+            "inline_emphasis_runs": 0,
+            "gradient_uses": 0,
+            "filter_uses": 0,
+            "text_effects": 0
+          },
+          "geometry": {
+            "svg_elements": {
+              "rect": 10,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 2,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "Microsoft YaHei, Arial, sans-serif"
+        ],
+        "text_elements": 30,
+        "tspan_elements": 4,
+        "contextual_values": {
+          "colors": [
+            "#116948",
+            "#9A3412",
+            "#F4F9F7",
+            "#FFF9F2"
+          ]
+        }
+      },
+      "passed": true,
+      "source_sha256": "019ee0bbf7e620cd79c5e00c012898e554f481a100b516dd0046a83dc44228f9"
+    },
+    {
+      "file": "slide_15_next_steps.svg",
+      "path": "projects/guangbai_progress_report_202612_ppt169_20261214/svg_output/slide_15_next_steps.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 20,
+          "images": {
+            "placements": 0,
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "effects": {
+            "inline_emphasis_runs": 0,
+            "gradient_uses": 0,
+            "filter_uses": 0,
+            "text_effects": 0
+          },
+          "geometry": {
+            "svg_elements": {
+              "rect": 7,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 5,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "Microsoft YaHei, Arial, sans-serif"
+        ],
+        "text_elements": 20,
+        "tspan_elements": 10,
+        "contextual_values": {
+          "colors": [
+            "#1B6E5C",
+            "#9A3412",
+            "#E2ECF5",
+            "#E5D5C0",
+            "#F2C894",
+            "#FFF9F2"
+          ]
+        }
+      },
+      "passed": true,
+      "source_sha256": "2a4a15ab7f6c6a2f0c5e17485a446ad72020eef49d3a37e8bdc6e3d010655c77"
+    }
+  ]
+}

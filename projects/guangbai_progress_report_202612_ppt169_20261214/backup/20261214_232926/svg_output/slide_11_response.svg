@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">03 全流程功能演示（五）</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 76 1184 64">
+    <text x="48" y="106" font-size="24" font-weight="700" fill="#163B63">预警与处置：措施先过三道检查，偏差用来调规则</text>
+    <text x="48" y="132" font-size="14" fill="#4A5A6A">不同区段的报警分开接管，应对措施经核查合格后再交管理员拍板，现场复测偏差可反推调参</text>
+  </g>
+
+  <!-- 左侧：宽屏 1.57 比例截图 -->
+  <g id="screen-frame" data-pptx-bounds="48 156 796 514">
+    <rect x="48" y="156" width="796" height="514" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1.2"/>
+    <image href="../images/05-response-warning.png" x="55" y="163" width="782" height="500" preserveAspectRatio="xMidYMid meet"/>
+  </g>
+
+  <!-- 右侧：三条业务要点 -->
+  <g id="notes-panel" data-pptx-bounds="864 156 368 514">
+    <rect x="864" y="156" width="368" height="156" rx="6" fill="#FFF9F2" stroke="#F2C894" stroke-width="1"/>
+    <rect x="882" y="172" width="84" height="22" rx="4" fill="#FEF1E7"/>
+    <text x="924" y="187" text-anchor="middle" font-size="11" font-weight="700" fill="#9A3412">预警接管</text>
+    <text x="882" y="218" font-size="15" font-weight="700" fill="#1C2733">按工点和工序分开派单</text>
+    <text x="882" y="242" font-size="13" fill="#4A5A6A">同一类风险在不同施工工序里各自
+      <tspan x="882" dy="21">单独跟进，不混在一张单子里；</tspan>
+      <tspan x="882" dy="21">值班人员确认接管时记下时间。</tspan>
+    </text>
+
+    <rect x="864" y="326" width="368" height="156" rx="6" fill="#F4F9F7" stroke="#A6D9CB" stroke-width="1"/>
+    <rect x="882" y="342" width="84" height="22" rx="4" fill="#E6F5F0"/>
+    <text x="924" y="357" text-anchor="middle" font-size="11" font-weight="700" fill="#116948">三道核查</text>
+    <text x="882" y="388" font-size="15" font-weight="700" fill="#1C2733">工况、材料、禁忌全过再提审</text>
+    <text x="882" y="412" font-size="13" fill="#4A5A6A">推荐措施先逐条查工况对不对、
+      <tspan x="882" dy="21">班组应急材料在不在位、有没有</tspan>
+      <tspan x="882" dy="21">施工禁忌，全过了再交管理员定夺。</tspan>
+    </text>
+
+    <rect x="864" y="496" width="368" height="174" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <rect x="882" y="512" width="84" height="22" rx="4" fill="#E8F0FC"/>
+    <text x="924" y="527" text-anchor="middle" font-size="11" font-weight="700" fill="#163B63">偏差调参</text>
+    <text x="882" y="558" font-size="15" font-weight="700" fill="#1C2733">现场复测偏差用来修正后续规则</text>
+    <text x="882" y="582" font-size="13" fill="#4A5A6A">把 S04 补录和 S05 舱压差值
+      <tspan x="882" dy="21">（-8.0 kPa）记进偏差表，操作员</tspan>
+      <tspan x="882" dy="21">据此提调参建议；只有管理员批准</tspan>
+      <tspan x="882" dy="21">才发新版本规则，旧数据不动。</tspan>
+    </text>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">11</text>
+  </g>
+</svg>

@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">03 全流程核心能力演示 · 机理驱动的智能识别</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 78 1184 42">
+    <text x="48" y="108" font-size="24" font-weight="700" fill="#163B63">机理驱动的智能体风险识别与区段预检</text>
+  </g>
+
+  <!-- 左侧：大画幅原比例截图（666x528，1.26） -->
+  <g id="screen-frame" data-pptx-bounds="48 136 680 540">
+    <rect x="48" y="136" width="680" height="540" rx="4" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1.2"/>
+    <image href="../images/03-identification.png" x="55" y="142" width="666" height="528" preserveAspectRatio="xMidYMid meet"/>
+  </g>
+
+  <!-- 右侧：四步纵向智能推理轴（无圆角豆腐块，细线串联步骤） -->
+  <g id="agent-pipeline" data-pptx-bounds="756 146 476 520">
+    <text x="756" y="168" font-size="13" font-weight="700" fill="#4A5A6A">有界智能体如何完成一条风险的推理入库</text>
+    <line x1="772" y1="198" x2="772" y2="574" stroke="#D5DCE4" stroke-width="2"/>
+
+    <!-- Step 1 -->
+    <circle cx="772" cy="212" r="14" fill="#9A3412"/>
+    <text x="772" y="217" text-anchor="middle" font-size="12" font-weight="700" fill="#FFFFFF">1</text>
+    <text x="802" y="216" font-size="15" font-weight="700" fill="#163B63">启动前按单元预检，缺资料区段独立隔离</text>
+    <text x="802" y="242" font-size="13" fill="#4A5A6A">逐一核查各区段方案与工序关联条件：资料齐备的
+      <tspan x="802" dy="21">GB-EU-01 与 GB-EU-04 独立启动，缺注浆方案的</tspan>
+      <tspan x="802" dy="21">GB-EU-02、GB-EU-06 标为未启动并列出所缺文件。</tspan>
+    </text>
+
+    <!-- Step 2 -->
+    <circle cx="772" cy="336" r="14" fill="#1B6E5C"/>
+    <text x="772" y="341" text-anchor="middle" font-size="12" font-weight="700" fill="#FFFFFF">2</text>
+    <text x="802" y="340" font-size="15" font-weight="700" fill="#116948">语义 + 关键词双路检索与有界补搜</text>
+    <text x="802" y="366" font-size="13" fill="#4A5A6A">智能体围绕当前地层与变径阶段开展混合检索，
+      <tspan x="802" dy="21">按综合分排序召回「掌子面稳定性失效」（0.89）</tspan>
+      <tspan x="802" dy="21">与「过挖与地表沉降」（0.85），证据不足时自动补搜。</tspan>
+    </text>
+
+    <!-- Step 3 -->
+    <circle cx="772" cy="460" r="14" fill="#1B6E5C"/>
+    <text x="772" y="465" text-anchor="middle" font-size="12" font-weight="700" fill="#FFFFFF">3</text>
+    <text x="802" y="464" font-size="15" font-weight="700" fill="#116948">上下文约束的候选风险推理</text>
+    <text x="802" y="490" font-size="13" fill="#4A5A6A">在已检索资料段与机理约束下生成标准化风险候选，
+      <tspan x="802" dy="21">同步映射现场工序（盾构掘进）与标准变径阶段</tspan>
+      <tspan x="802" dy="21">（缩径转换），每条风险均挂接具体原文出处。</tspan>
+    </text>
+
+    <!-- Step 4 -->
+    <circle cx="772" cy="580" r="14" fill="#163B63"/>
+    <text x="772" y="585" text-anchor="middle" font-size="12" font-weight="700" fill="#FFFFFF">4</text>
+    <text x="802" y="584" font-size="15" font-weight="700" fill="#163B63">确定性结构校验合格后入库</text>
+    <text x="802" y="610" font-size="13" fill="#4A5A6A">候选输出须通过字段、引用定位与范围边界硬校验
+      <tspan x="802" dy="21">方可入库，杜绝无出处虚构；下游评估按编号引用，</tspan>
+      <tspan x="802" dy="21">保证识别与评估共用同一风险事件事实。</tspan>
+    </text>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">09</text>
+  </g>
+</svg>

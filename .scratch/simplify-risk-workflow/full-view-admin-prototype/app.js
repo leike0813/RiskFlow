@@ -906,6 +906,8 @@
       : mode === 'approve'
         ? '批准理由可选。管理员不能直接改内容；需要修改时退回给提交人。'
         : '退回必须写理由，提交人按理由修改后以新版本重提。';
+    // 预警确认的标题已是「确认已读」，按钮不再叠加「确认」前缀。
+    var confirmLabel = mode === 'ack' ? title : '确认' + title;
     var field = mode === 'ack' ? '' :
       '<label class="form-field"><span>理由' + (mode === 'return' ? '（必填）' : '（可选）') + '</span>' +
       '<textarea id="dlg-reason" data-focus="dlg:reason"></textarea></label>' +
@@ -914,7 +916,7 @@
       title + '（' + ids.length + ' 项）',
       '<p class="inline-note">' + esc(note) + '</p>' + field,
       '<button type="button" class="btn" data-action="dlg-cancel">取消</button>' +
-      '<button type="button" class="btn btn--primary" data-action="dlg-confirm" data-mode="' + esc(mode) + '" data-ids="' + esc(ids.join(',')) + '">确认' + esc(title) + '</button>'
+      '<button type="button" class="btn btn--primary" data-action="dlg-confirm" data-mode="' + esc(mode) + '" data-ids="' + esc(ids.join(',')) + '">' + esc(confirmLabel) + '</button>'
     );
   }
 

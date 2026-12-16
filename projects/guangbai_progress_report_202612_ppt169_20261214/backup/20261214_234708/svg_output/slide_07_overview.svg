@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">03 全流程核心能力演示 · 全局管控与异步智能任务</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 78 1184 42">
+    <text x="48" y="108" font-size="24" font-weight="700" fill="#163B63">全区间风险态势总览与异步智能任务工作台</text>
+  </g>
+
+  <!-- 左侧：大画幅原比例实景截图（814x520，1.565） -->
+  <g id="screen-frame" data-pptx-bounds="48 136 828 534">
+    <rect x="48" y="136" width="828" height="534" rx="4" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1.2"/>
+    <image href="../images/01-overview-board.png" x="55" y="143" width="814" height="520" preserveAspectRatio="xMidYMid meet"/>
+  </g>
+
+  <!-- 右侧：无豆腐块极简纵线双要点 -->
+  <g id="notes-stream" data-pptx-bounds="900 148 332 512">
+    <line x1="900" y1="154" x2="900" y2="352" stroke="#163B63" stroke-width="3"/>
+    <text x="918" y="176" font-size="16" font-weight="700" fill="#163B63">按“施工区段 × 工序”统筹全线</text>
+    <text x="918" y="206" font-size="13" fill="#1C2733">系统以 3 类典型地段与 4 项现场工序
+      <tspan x="918" dy="22">交叉组织风险态势。广白案例中，6 个</tspan>
+      <tspan x="918" dy="22">资料齐全的单元直接呈现风险等级与</tspan>
+      <tspan x="918" dy="22">预警状态，2 个缺专项方案的单元单独</tspan>
+      <tspan x="918" dy="22">标识，不阻塞全线其余区段推进。</tspan>
+    </text>
+    <text x="918" y="328" font-size="12" fill="#4A5A6A">默认仅呈现风险结论与待办；批次编号
+      <tspan x="918" dy="18">与配置版本收在「查看依据」按需展开。</tspan>
+    </text>
+
+    <line x1="900" y1="380" x2="900" y2="578" stroke="#2F8F7A" stroke-width="3"/>
+    <text x="918" y="402" font-size="16" font-weight="700" fill="#116948">右侧任务工作台承接 Agentic 推理</text>
+    <text x="918" y="432" font-size="13" fill="#1C2733">文档语义解析、机理检索与风险推理均
+      <tspan x="918" dy="22">存在一定计算耗时。系统不采用易产生</tspan>
+      <tspan x="918" dy="22">歧义的自由对话窗，而是通过右侧任务</tspan>
+      <tspan x="918" dy="22">工作台异步追踪已完成、待人工回应与</tspan>
+      <tspan x="918" dy="22">排队中三态任务，支持随时跳转查看</tspan>
+      <tspan x="918" dy="22">结果、补录缺测续办或取消排队。</tspan>
+    </text>
+
+    <line x1="900" y1="608" x2="1232" y2="608" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="900" y="636" font-size="12" fill="#4A5A6A">验证案例：广白区间（变径一号 · 南向 2056 m）
+      <tspan x="900" dy="20">当前快照：5 项在管风险 · 2 项预警 · 4 项待审</tspan>
+    </text>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">07</text>
+  </g>
+</svg>

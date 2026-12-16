@@ -1,0 +1,631 @@
+{
+  "schema": "ppt-master.svg-quality-report.v1",
+  "stage": "early",
+  "target": "/home/joshua/Workspace/Code/JavaScript/RiskFlow/projects/guangbai_progress_report_202612_ppt169_20261214",
+  "source_fingerprint": {
+    "algorithm": "sha256",
+    "digest": "0c9d93580bae14361280eb27c3a4931a8c894c14719734094d20cd1caf888780",
+    "file_count": 5,
+    "files": [
+      {
+        "file": "slide_01_cover.svg",
+        "sha256": "022b36386c9b792db1ba50f61d699d5f444a712e291c861dd7a013d419b17995"
+      },
+      {
+        "file": "slide_02_toc.svg",
+        "sha256": "5421d067edc02974ffaeec7c889bbf8c39b070d7f27b043924cb24ab6cd8881b"
+      },
+      {
+        "file": "slide_03_plan_accountability.svg",
+        "sha256": "6a615d3a66683a9e2eefde41a15b1abb969ba1517343fdecd27e9bbdeec7140d"
+      },
+      {
+        "file": "slide_04_workflow_refactor.svg",
+        "sha256": "dc5408047817ae014dfc9976b5e1da4a205f57cffa5daaa920fb8060091cfff5"
+      },
+      {
+        "file": "slide_05_guangbai_case.svg",
+        "sha256": "702fbd8a0e81bede0df425ea5ad444138e937143240d29a6711ae998582ac483"
+      }
+    ]
+  },
+  "summary": {
+    "total": 5,
+    "passed": 0,
+    "warnings": 5,
+    "errors": 0,
+    "file_errors": 0,
+    "file_warnings": 5,
+    "project_errors": 0,
+    "project_warnings": 0
+  },
+  "issue_types": {},
+  "categories": {
+    "blocking": {
+      "count": 0,
+      "issues": []
+    },
+    "introduced": {
+      "count": 20,
+      "issues": [
+        {
+          "file": "slide_01_cover.svg",
+          "message": "Font stack lists redundant same-script fallback faces (ea=[Microsoft YaHei, Noto Sans CJK SC]): Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif — PPTX exports only the first face per script (keep at most one Latin + one CJK face per stack)"
+        },
+        {
+          "file": "slide_01_cover.svg",
+          "message": "Detected 1 paragraph-like line run(s) split across sibling <text> elements (<g id=\"cover-contract\"> x=36.0, y=106.0..128.0, 2 lines). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy=\"0\". Keep semantically independent text frames separate."
+        },
+        {
+          "file": "slide_01_cover.svg",
+          "message": "Low contrast on solid background for text \"中国铁建股份有限公司\" (13px): fg #C7D7E8 on bg #FFFFFF (1.47:1 < 4.5:1)"
+        },
+        {
+          "file": "slide_01_cover.svg",
+          "message": "Low contrast on solid background for text \"子课题一阶段汇报\" (12px): fg #8CD4C4 on bg #FFFFFF (1.70:1 < 4.5:1)"
+        },
+        {
+          "file": "slide_01_cover.svg",
+          "message": "Low contrast on solid background for text \"阶段进展汇报\" (13px): fg #2F8F7A on bg #E6F5F0 (3.50:1 < 4.5:1)"
+        },
+        {
+          "file": "slide_02_toc.svg",
+          "message": "Font stack lists redundant same-script fallback faces (ea=[Microsoft YaHei, Noto Sans CJK SC]): Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif — PPTX exports only the first face per script (keep at most one Latin + one CJK face per stack)"
+        },
+        {
+          "file": "slide_02_toc.svg",
+          "message": "Low contrast on solid background for text \"04\" (24px): fg #E67E22 on bg #F4F7FA (2.65:1 < 3.0:1)"
+        },
+        {
+          "file": "slide_02_toc.svg",
+          "message": "Low contrast on solid background for text \"研发进展\" (11px): fg #2F8F7A on bg #E6F5F0 (3.50:1 < 4.5:1)"
+        },
+        {
+          "file": "slide_02_toc.svg",
+          "message": "Low contrast on solid background for text \"验证现状\" (11px): fg #C25E00 on bg #FEF1E7 (3.87:1 < 4.5:1)"
+        },
+        {
+          "file": "slide_03_plan_accountability.svg",
+          "message": "Font stack lists redundant same-script fallback faces (ea=[Microsoft YaHei, Noto Sans CJK SC]): Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif — PPTX exports only the first face per script (keep at most one Latin + one CJK face per stack)"
+        },
+        {
+          "file": "slide_03_plan_accountability.svg",
+          "message": "<text> (x=70, y=648; text='当前进度实事求是说明：后端与核心业务逻辑…') exceeds <g id=\"bottom-note\"> data-pptx-bounds on the horizontal axis: content (70.0, 637.0)-(1272.1, 652.5), container (48.0, 618.0)-(1232.0, 670.0), overflow horizontal 3.4%, vertical 0.0% (error above 5%); expand the root module bounds into available non-overlapping space; otherwise reflow the text; ≈13.8 px per mixed char at 13px incl. headroom; ≈85 chars fit in 1184 px"
+        },
+        {
+          "file": "slide_03_plan_accountability.svg",
+          "message": "Low contrast on solid background for text \"已完成\" (12px): fg #2F8F7A on bg #E6F5F0 (3.50:1 < 4.5:1)"
+        },
+        {
+          "file": "slide_03_plan_accountability.svg",
+          "message": "Low contrast on solid background for text \"核验收口中\" (12px): fg #C25E00 on bg #FEF1E7 (3.87:1 < 4.5:1)"
+        },
+        {
+          "file": "slide_03_plan_accountability.svg",
+          "message": "Low contrast on solid background for text \"当前进度实事求是说明：\" (13px): fg #C25E00 on bg #FFF9F2 (4.10:1 < 4.5:1)"
+        },
+        {
+          "file": "slide_04_workflow_refactor.svg",
+          "message": "Font stack lists redundant same-script fallback faces (ea=[Microsoft YaHei, Noto Sans CJK SC]): Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif — PPTX exports only the first face per script (keep at most one Latin + one CJK face per stack)"
+        },
+        {
+          "file": "slide_05_guangbai_case.svg",
+          "message": "Font stack lists redundant same-script fallback faces (ea=[Microsoft YaHei, Noto Sans CJK SC]): Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif — PPTX exports only the first face per script (keep at most one Latin + one CJK face per stack)"
+        },
+        {
+          "file": "slide_05_guangbai_case.svg",
+          "message": "Cannot verify root viewBox bounds for visible text with unsupported or unresolved geometry: <text> (x=70, y=442; text='• 3 个空间单元：始发井近接段、 下穿…'), <text> (x=473, y=442; text='• 双指标同步演化：累计地表沉降（报警 …'), <text> (x=876, y=442; text='• 知识与规则齐全：6 类风险机理、5 …'); use supported explicit text positioning when page fit matters (continuation <tspan> lines repeat the parent x; a hanging indent needs its own <text>)"
+        },
+        {
+          "file": "slide_05_guangbai_case.svg",
+          "message": "Detected 1 paragraph-like line run(s) split across sibling <text> elements (<g id=\"project-background\"> x=736.0, y=252.0..278.0, 2 lines). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy=\"0\". Keep semantically independent text frames separate."
+        },
+        {
+          "file": "slide_05_guangbai_case.svg",
+          "message": "spec_lock typography-size recurrence review: undeclared font-size 28 (3 occurrences) exceeds the sparse-display limit of 2 occurrences"
+        },
+        {
+          "file": "slide_05_guangbai_case.svg",
+          "message": "Low contrast on solid background for text \"72 组工况 + 36 组矩阵边界探针\" (28px): fg #E67E22 on bg #FFFFFF (2.85:1 < 3.0:1)"
+        }
+      ]
+    },
+    "inherited": {
+      "count": 0,
+      "issues": []
+    },
+    "source-import": {
+      "count": 0,
+      "summary": {
+        "warning_count": 0,
+        "by_code": {}
+      }
+    }
+  },
+  "drift": {
+    "colors": {
+      "#214E7D": [
+        "slide_01_cover.svg"
+      ],
+      "#2166D1": [
+        "slide_02_toc.svg"
+      ],
+      "#2D5A87": [
+        "slide_01_cover.svg"
+      ],
+      "#4D7CAE": [
+        "slide_01_cover.svg"
+      ],
+      "#8CD4C4": [
+        "slide_01_cover.svg",
+        "slide_05_guangbai_case.svg"
+      ],
+      "#A6D9CB": [
+        "slide_04_workflow_refactor.svg"
+      ],
+      "#C25E00": [
+        "slide_02_toc.svg",
+        "slide_03_plan_accountability.svg"
+      ],
+      "#C7D7E8": [
+        "slide_01_cover.svg"
+      ],
+      "#E6F5F0": [
+        "slide_01_cover.svg",
+        "slide_02_toc.svg",
+        "slide_03_plan_accountability.svg"
+      ],
+      "#E8F0FC": [
+        "slide_02_toc.svg"
+      ],
+      "#ECEFF4": [
+        "slide_04_workflow_refactor.svg"
+      ],
+      "#F2C894": [
+        "slide_02_toc.svg",
+        "slide_03_plan_accountability.svg"
+      ],
+      "#F4F9F7": [
+        "slide_04_workflow_refactor.svg"
+      ],
+      "#F8FAFC": [
+        "slide_04_workflow_refactor.svg"
+      ],
+      "#FEF1E7": [
+        "slide_02_toc.svg",
+        "slide_03_plan_accountability.svg"
+      ],
+      "#FFF9F2": [
+        "slide_02_toc.svg",
+        "slide_03_plan_accountability.svg"
+      ]
+    },
+    "fonts": {},
+    "sizes": {
+      "28": [
+        "slide_05_guangbai_case.svg"
+      ],
+      "34": [
+        "slide_01_cover.svg"
+      ]
+    }
+  },
+  "carrier_receipt": {
+    "scope": "informational-not-a-quota",
+    "pages": 5,
+    "totals": {
+      "text_elements": 121,
+      "image_placements": 0,
+      "icons": 0,
+      "svg_geometry_elements": 83,
+      "preset_shapes": 0,
+      "page_frame_elements": 13,
+      "marker_uses": 0,
+      "inline_emphasis_runs": 4,
+      "gradient_uses": 0,
+      "filter_uses": 0,
+      "text_effects": 0
+    },
+    "pages_with": {
+      "images": 0,
+      "icons": 0,
+      "presets": 0,
+      "charts": 0,
+      "tables": 0,
+      "formulas": 0,
+      "inline_emphasis_runs": 2,
+      "gradient_uses": 0,
+      "filter_uses": 0,
+      "text_effects": 0
+    },
+    "relationship_pages": 9,
+    "geometry_elements": {
+      "circle": 3,
+      "ellipse": 0,
+      "line": 19,
+      "path": 0,
+      "polygon": 4,
+      "polyline": 0,
+      "rect": 57
+    },
+    "preset_names": {},
+    "native_objects": {
+      "chart": 0,
+      "formula_block": 0,
+      "formula_inline": 0,
+      "other": 0,
+      "table": 0
+    },
+    "image_page_max_frame_share_range": []
+  },
+  "project_issues": {
+    "template": [],
+    "animation": [],
+    "illustration": [],
+    "communication_trace": [],
+    "pptx_structure": []
+  },
+  "files": [
+    {
+      "file": "slide_01_cover.svg",
+      "path": "projects/guangbai_progress_report_202612_ppt169_20261214/svg_output/slide_01_cover.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [
+        "Font stack lists redundant same-script fallback faces (ea=[Microsoft YaHei, Noto Sans CJK SC]): Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif — PPTX exports only the first face per script (keep at most one Latin + one CJK face per stack)",
+        "Detected 1 paragraph-like line run(s) split across sibling <text> elements (<g id=\"cover-contract\"> x=36.0, y=106.0..128.0, 2 lines). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy=\"0\". Keep semantically independent text frames separate.",
+        "Low contrast on solid background for text \"中国铁建股份有限公司\" (13px): fg #C7D7E8 on bg #FFFFFF (1.47:1 < 4.5:1)",
+        "Low contrast on solid background for text \"子课题一阶段汇报\" (12px): fg #8CD4C4 on bg #FFFFFF (1.70:1 < 4.5:1)",
+        "Low contrast on solid background for text \"阶段进展汇报\" (13px): fg #2F8F7A on bg #E6F5F0 (3.50:1 < 4.5:1)"
+      ],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 16,
+          "images": {
+            "placements": 0,
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "effects": {
+            "inline_emphasis_runs": 0,
+            "gradient_uses": 0,
+            "filter_uses": 0,
+            "text_effects": 0
+          },
+          "geometry": {
+            "svg_elements": {
+              "rect": 7,
+              "circle": 3,
+              "ellipse": 0,
+              "line": 6,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 9,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif"
+        ],
+        "text_elements": 16,
+        "tspan_elements": 1,
+        "contextual_values": {
+          "colors": [
+            "#214E7D",
+            "#2D5A87",
+            "#4D7CAE",
+            "#8CD4C4",
+            "#C7D7E8",
+            "#E6F5F0"
+          ]
+        },
+        "sparse_typography_sizes": {
+          "34": 1
+        }
+      },
+      "passed": true,
+      "source_sha256": "022b36386c9b792db1ba50f61d699d5f444a712e291c861dd7a013d419b17995"
+    },
+    {
+      "file": "slide_02_toc.svg",
+      "path": "projects/guangbai_progress_report_202612_ppt169_20261214/svg_output/slide_02_toc.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [
+        "Font stack lists redundant same-script fallback faces (ea=[Microsoft YaHei, Noto Sans CJK SC]): Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif — PPTX exports only the first face per script (keep at most one Latin + one CJK face per stack)",
+        "Low contrast on solid background for text \"04\" (24px): fg #E67E22 on bg #F4F7FA (2.65:1 < 3.0:1)",
+        "Low contrast on solid background for text \"研发进展\" (11px): fg #2F8F7A on bg #E6F5F0 (3.50:1 < 4.5:1)",
+        "Low contrast on solid background for text \"验证现状\" (11px): fg #C25E00 on bg #FEF1E7 (3.87:1 < 4.5:1)"
+      ],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 27,
+          "images": {
+            "placements": 0,
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "effects": {
+            "inline_emphasis_runs": 0,
+            "gradient_uses": 0,
+            "filter_uses": 0,
+            "text_effects": 0
+          },
+          "geometry": {
+            "svg_elements": {
+              "rect": 18,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 1,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif"
+        ],
+        "text_elements": 27,
+        "tspan_elements": 8,
+        "contextual_values": {
+          "colors": [
+            "#2166D1",
+            "#C25E00",
+            "#E6F5F0",
+            "#E8F0FC",
+            "#F2C894",
+            "#FEF1E7",
+            "#FFF9F2"
+          ]
+        }
+      },
+      "passed": true,
+      "source_sha256": "5421d067edc02974ffaeec7c889bbf8c39b070d7f27b043924cb24ab6cd8881b"
+    },
+    {
+      "file": "slide_03_plan_accountability.svg",
+      "path": "projects/guangbai_progress_report_202612_ppt169_20261214/svg_output/slide_03_plan_accountability.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [
+        "Font stack lists redundant same-script fallback faces (ea=[Microsoft YaHei, Noto Sans CJK SC]): Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif — PPTX exports only the first face per script (keep at most one Latin + one CJK face per stack)",
+        "<text> (x=70, y=648; text='当前进度实事求是说明：后端与核心业务逻辑…') exceeds <g id=\"bottom-note\"> data-pptx-bounds on the horizontal axis: content (70.0, 637.0)-(1272.1, 652.5), container (48.0, 618.0)-(1232.0, 670.0), overflow horizontal 3.4%, vertical 0.0% (error above 5%); expand the root module bounds into available non-overlapping space; otherwise reflow the text; ≈13.8 px per mixed char at 13px incl. headroom; ≈85 chars fit in 1184 px",
+        "Low contrast on solid background for text \"已完成\" (12px): fg #2F8F7A on bg #E6F5F0 (3.50:1 < 4.5:1)",
+        "Low contrast on solid background for text \"核验收口中\" (12px): fg #C25E00 on bg #FEF1E7 (3.87:1 < 4.5:1)",
+        "Low contrast on solid background for text \"当前进度实事求是说明：\" (13px): fg #C25E00 on bg #FFF9F2 (4.10:1 < 4.5:1)"
+      ],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 30,
+          "images": {
+            "placements": 0,
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "effects": {
+            "inline_emphasis_runs": 1,
+            "gradient_uses": 0,
+            "filter_uses": 0,
+            "text_effects": 0
+          },
+          "geometry": {
+            "svg_elements": {
+              "rect": 11,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 1,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif"
+        ],
+        "text_elements": 30,
+        "tspan_elements": 13,
+        "contextual_values": {
+          "colors": [
+            "#C25E00",
+            "#E6F5F0",
+            "#F2C894",
+            "#FEF1E7",
+            "#FFF9F2"
+          ]
+        }
+      },
+      "passed": true,
+      "source_sha256": "6a615d3a66683a9e2eefde41a15b1abb969ba1517343fdecd27e9bbdeec7140d"
+    },
+    {
+      "file": "slide_04_workflow_refactor.svg",
+      "path": "projects/guangbai_progress_report_202612_ppt169_20261214/svg_output/slide_04_workflow_refactor.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [
+        "Font stack lists redundant same-script fallback faces (ea=[Microsoft YaHei, Noto Sans CJK SC]): Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif — PPTX exports only the first face per script (keep at most one Latin + one CJK face per stack)"
+      ],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 23,
+          "images": {
+            "placements": 0,
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "effects": {
+            "inline_emphasis_runs": 0,
+            "gradient_uses": 0,
+            "filter_uses": 0,
+            "text_effects": 0
+          },
+          "geometry": {
+            "svg_elements": {
+              "rect": 11,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 5,
+              "polyline": 0,
+              "polygon": 4,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif"
+        ],
+        "text_elements": 23,
+        "tspan_elements": 8,
+        "contextual_values": {
+          "colors": [
+            "#A6D9CB",
+            "#ECEFF4",
+            "#F4F9F7",
+            "#F8FAFC"
+          ]
+        }
+      },
+      "passed": true,
+      "source_sha256": "dc5408047817ae014dfc9976b5e1da4a205f57cffa5daaa920fb8060091cfff5"
+    },
+    {
+      "file": "slide_05_guangbai_case.svg",
+      "path": "projects/guangbai_progress_report_202612_ppt169_20261214/svg_output/slide_05_guangbai_case.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [
+        "Font stack lists redundant same-script fallback faces (ea=[Microsoft YaHei, Noto Sans CJK SC]): Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif — PPTX exports only the first face per script (keep at most one Latin + one CJK face per stack)",
+        "Cannot verify root viewBox bounds for visible text with unsupported or unresolved geometry: <text> (x=70, y=442; text='• 3 个空间单元：始发井近接段、 下穿…'), <text> (x=473, y=442; text='• 双指标同步演化：累计地表沉降（报警 …'), <text> (x=876, y=442; text='• 知识与规则齐全：6 类风险机理、5 …'); use supported explicit text positioning when page fit matters (continuation <tspan> lines repeat the parent x; a hanging indent needs its own <text>)",
+        "Detected 1 paragraph-like line run(s) split across sibling <text> elements (<g id=\"project-background\"> x=736.0, y=252.0..278.0, 2 lines). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy=\"0\". Keep semantically independent text frames separate.",
+        "spec_lock typography-size recurrence review: undeclared font-size 28 (3 occurrences) exceeds the sparse-display limit of 2 occurrences",
+        "Low contrast on solid background for text \"72 组工况 + 36 组矩阵边界探针\" (28px): fg #E67E22 on bg #FFFFFF (2.85:1 < 3.0:1)"
+      ],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 25,
+          "images": {
+            "placements": 0,
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "effects": {
+            "inline_emphasis_runs": 3,
+            "gradient_uses": 0,
+            "filter_uses": 0,
+            "text_effects": 0
+          },
+          "geometry": {
+            "svg_elements": {
+              "rect": 10,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 6,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif"
+        ],
+        "text_elements": 25,
+        "tspan_elements": 21,
+        "contextual_values": {
+          "colors": [
+            "#8CD4C4"
+          ]
+        }
+      },
+      "passed": true,
+      "source_sha256": "702fbd8a0e81bede0df425ea5ad444138e937143240d29a6711ae998582ac483"
+    }
+  ]
+}

@@ -1,0 +1,465 @@
+/* ==========================================================================
+   四步走查原型（04 号票）专用样式
+   只描述走查导航、走查要点与走查件自有的少量版式；产品界面的令牌、壳层与组件
+   全部来自 10 号票重做版与 11 号票管理面两份样式表，本文件不改写它们。
+   ========================================================================== */
+
+/* ---------- 容器可收缩：两套样式下都成立 ---------- */
+.page,
+.page > *,
+.card,
+.card-body,
+.card-body > * {
+  min-width: 0;
+}
+
+/* ---------- 走查要点：视觉上与产品界面区分开 ---------- */
+.wt-note {
+  display: grid;
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
+  padding: var(--space-4) var(--space-5);
+  color: #f4f4f5;
+  background: #27272a;
+  border-radius: var(--radius-md);
+}
+
+.wt-note-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.wt-badge {
+  padding: 1px var(--space-3);
+  font-size: var(--text-xs);
+  color: #18181b;
+  background: #fbbf24;
+  border-radius: var(--radius-full);
+}
+
+.wt-note ul {
+  margin: 0;
+  padding-left: var(--space-5);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+}
+
+.wt-note li + li {
+  margin-top: 2px;
+}
+
+.wt-layers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid #3f3f46;
+}
+
+.wt-layers h4 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: #a1a1aa;
+}
+
+/* ---------- 底部走查导航 ---------- */
+.wt-rail {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-5);
+  color: #f4f4f5;
+  background: #18181b;
+  box-shadow: 0 -4px 16px rgba(24, 24, 27, 0.18);
+}
+
+.wt-rail button {
+  flex: none;
+  min-width: 32px;
+  height: 28px;
+  padding: 0 var(--space-3);
+  font: inherit;
+  font-size: var(--text-sm);
+  color: #f4f4f5;
+  background: #3f3f46;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.wt-rail button:hover {
+  background: #52525b;
+}
+
+.wt-rail button:disabled {
+  color: #71717a;
+  cursor: not-allowed;
+}
+
+.wt-rail-mid {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-4);
+  min-width: 0;
+  font-size: var(--text-sm);
+}
+
+.wt-rail-seg {
+  color: #a1a1aa;
+}
+
+.wt-rail-step {
+  font-variant-numeric: tabular-nums;
+  color: #a1a1aa;
+}
+
+.wt-rail-title {
+  font-weight: 600;
+}
+
+.wt-rail-role {
+  padding: 1px var(--space-3);
+  font-size: var(--text-xs);
+  color: #18181b;
+  background: #a5f3fc;
+  border-radius: var(--radius-full);
+}
+
+.wt-rail-role[data-role="admin"] {
+  background: #fde68a;
+}
+
+.wt-dots {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wt-dots button {
+  width: 18px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0;
+  font-size: 10px;
+  line-height: 18px;
+  color: #a1a1aa;
+  background: #3f3f46;
+  border-radius: var(--radius-full);
+}
+
+.wt-dots button[aria-current="true"] {
+  color: #18181b;
+  background: #f4f4f5;
+}
+
+/* 底部导航会盖住主区与停靠区的末尾，留出等高内边距。 */
+.app-main,
+.right-dock {
+  padding-bottom: 64px;
+}
+
+/* ---------- 走查件自有的少量版式 ---------- */
+.wt-kv {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+}
+
+.wt-kv dt {
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+}
+
+.wt-kv dd {
+  margin: 0;
+  min-width: 0;
+}
+
+.wt-split {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.wt-tri {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.wt-tri-col {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.wt-tri-col h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.wt-tri-col p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+}
+
+.wt-match-wrap {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.wt-match {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: var(--space-2);
+}
+
+.wt-match th {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-2);
+  text-align: left;
+}
+
+.wt-match td,
+.wt-match tbody th {
+  padding: 0;
+  vertical-align: top;
+}
+
+.wt-match-cell {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: var(--space-3);
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--text-2);
+  text-align: left;
+  background: var(--surface-subtle);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.wt-match-cell[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--blue-soft);
+  border: 1px solid var(--blue);
+}
+
+.wt-match-cell small {
+  color: var(--text-3);
+  font-size: var(--text-xs);
+}
+
+.wt-progress {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.wt-bar {
+  height: 6px;
+  background: var(--bluegray-soft);
+  border-radius: var(--radius-full);
+  overflow: hidden;
+}
+
+.wt-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--blue);
+}
+
+.wt-ask {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--review-soft);
+  border-radius: var(--radius-sm);
+}
+
+.wt-form {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.wt-form label {
+  display: grid;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.wt-form textarea,
+.wt-form select,
+.wt-form input {
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--text);
+  padding: var(--space-2) var(--space-3);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.wt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.wt-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wt-list > li {
+  display: grid;
+  gap: var(--space-2);
+  padding-block: var(--space-4);
+}
+
+.wt-list > li + li {
+  border-top: 1px solid var(--border);
+}
+
+.wt-list > li:first-child {
+  padding-top: 0;
+}
+
+.wt-list > li:last-child {
+  padding-bottom: 0;
+}
+
+.wt-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.wt-item-title {
+  font-weight: 600;
+}
+
+.wt-item-meta {
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+}
+
+.wt-strike {
+  color: var(--text-3);
+  text-decoration: line-through;
+}
+
+.wt-cell {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.wt-cell-line {
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+}
+
+.wt-cell-need {
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+}
+
+/* 对话框：完整视图样式表已有同名类，这里补齐简洁视图下的呈现。 */
+dialog {
+  max-width: 32rem;
+  padding: var(--space-5);
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--popover-shadow);
+}
+
+.dlg-head {
+  margin-bottom: var(--space-3);
+}
+
+.dlg-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  line-height: var(--text-lg-lh);
+}
+
+.dlg-body {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.dlg-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.form-field {
+  display: grid;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.form-field textarea {
+  font: inherit;
+  padding: var(--space-2) var(--space-3);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.field-error {
+  margin: 0;
+  color: var(--error);
+  font-size: var(--text-sm);
+}
+
+@media (max-width: 1180px) {
+  .wt-tri,
+  .wt-split,
+  .wt-layers {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* 单元 × 工序看板在窄宽下保持可读列宽，改为在容器内横向滚动。 */
+  .wt-match {
+    min-width: 32rem;
+  }
+}

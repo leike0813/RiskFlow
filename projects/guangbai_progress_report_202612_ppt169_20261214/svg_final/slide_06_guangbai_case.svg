@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF" />
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">02 研发投入规模与广白验证案例</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1" />
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 78 1184 44">
+    <text x="48" y="108" font-size="24" font-weight="700" fill="#163B63">端到端验证载体：芳白城际广白区间合成案例包</text>
+  </g>
+
+  
+  <g id="project-background" data-pptx-bounds="48 138 1184 136">
+    <rect x="48" y="138" width="1184" height="136" rx="4" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1" />
+    <rect x="48" y="138" width="1184" height="32" rx="4" fill="#163B63" />
+    <rect x="48" y="158" width="1184" height="12" fill="#163B63" />
+    <text x="68" y="159" font-size="13" font-weight="700" fill="#FFFFFF">公开工程背景（芳白城际广州站至白云站区间）</text>
+    <text x="1212" y="159" text-anchor="end" font-size="12" fill="#A6E3D5">样本边界：监测读数、报警阈值与处置记录均为合成样本，待甲方复核</text>
+
+    <text x="68" y="202" font-size="12" fill="#4A5A6A">工程区段</text>
+    <text x="68" y="228" font-size="16" font-weight="700" fill="#163B63">区间全长 5111.1 双延米</text>
+    <text x="68" y="254" font-size="12" fill="#4A5A6A">中设广白盾构井 · 南向掘进任务 2056 m</text>
+
+    <line x1="390" y1="186" x2="390" y2="258" stroke="#D5DCE4" stroke-width="1" />
+    <text x="414" y="202" font-size="12" fill="#4A5A6A">变径掘进装备</text>
+    <text x="414" y="228" font-size="16" font-weight="700" fill="#163B63">“变径一号”原位变径盾构</text>
+    <text x="414" y="254" font-size="12" fill="#4A5A6A">开挖直径 Ø8.83～12.45 m · 站隧一体化施工</text>
+
+    <line x1="744" y1="186" x2="744" y2="258" stroke="#D5DCE4" stroke-width="1" />
+    <text x="768" y="202" font-size="12" fill="#4A5A6A">五类标准变径施工阶段</text>
+    <text font-size="15" font-weight="700" fill="#1C2733" x="768" y="228">扩径准备 → 空间扩挖 → 刀盘扩径
+      </text><text font-size="15" font-weight="700" fill="#1C2733" x="768" y="254"><tspan>→ 盾体扩径 → 缩径转换</tspan>
+    </text></g>
+
+  
+  <g id="case-matrix-table" data-pptx-bounds="48 294 1184 368">
+    <rect x="48" y="294" width="1184" height="36" fill="#163B63" />
+    <text x="68" y="317" font-size="13" font-weight="700" fill="#FFFFFF">验证维度</text>
+    <text x="276" y="317" font-size="13" font-weight="700" fill="#FFFFFF">合成数据集构成</text>
+    <text x="668" y="317" font-size="13" font-weight="700" fill="#FFFFFF">重点检验的系统与智能体能力</text>
+
+    
+    <rect x="48" y="330" width="1184" height="82" fill="#FFFFFF" stroke="#D5DCE4" stroke-width="1" />
+    <text x="68" y="362" font-size="15" font-weight="700" fill="#163B63">空间与工序划分</text>
+    <text x="68" y="386" font-size="13" font-weight="700" fill="#116948">8 个评估单元</text>
+    <text font-size="13" fill="#1C2733" x="276" y="359">3 类典型地段（始发井近接段、下穿铁路段、富水砂层段）
+      </text><text font-size="13" fill="#1C2733" x="276" y="381"><tspan>× 4 项现场工序（掘进、同步注浆、管片拼装、换刀）；</tspan>
+      </text><text font-size="13" fill="#1C2733" x="276" y="403"><tspan>刻意设置 GB-EU-02、GB-EU-06 两处缺专项方案。</tspan>
+    </text><text font-size="13" fill="#4A5A6A" x="668" y="359">检验多区段并行管理与启动前预检能力：缺方案单元
+      </text><text font-size="13" fill="#4A5A6A" x="668" y="381"><tspan>单独标出缺失文件，不阻塞其余 6 个就绪单元正常开展</tspan>
+      </text><text font-size="13" fill="#4A5A6A" x="668" y="403"><tspan>智能识别与风险评估。</tspan>
+    </text><rect x="48" y="412" width="1184" height="86" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1" />
+    <text x="68" y="446" font-size="15" font-weight="700" fill="#163B63">监测主线演化</text>
+    <text x="68" y="470" font-size="13" font-weight="700" fill="#116948">8 个时点（S01–S07）</text>
+    <text font-size="13" fill="#1C2733" x="276" y="441">同步跟踪累计地表沉降（报警 ≥5.0 mm）与泥水压力
+      </text><text font-size="13" fill="#1C2733" x="276" y="463"><tspan>（报警 &gt;180 kPa）；S03 首次双超限（5.4 mm / 188 kPa）；</tspan>
+      </text><text font-size="13" fill="#1C2733" x="276" y="485"><tspan>植入 S04 14:06 缺测补录与 S05 舱压 182→174 kPa 修订。</tspan>
+    </text><text font-size="13" fill="#4A5A6A" x="668" y="441">检验动态监测联动与历史留档机制：漏报补录与误报
+      </text><text font-size="13" fill="#4A5A6A" x="668" y="463"><tspan>更正各自冻结存档不覆盖旧记录，重算自动调整等级</tspan>
+      </text><text font-size="13" fill="#4A5A6A" x="668" y="485"><tspan>并触发偏差登记与规则校准草案。</tspan>
+    </text><rect x="48" y="498" width="1184" height="82" fill="#FFFFFF" stroke="#D5DCE4" stroke-width="1" />
+    <text x="68" y="530" font-size="15" font-weight="700" fill="#163B63">受控工况与边界</text>
+    <text x="68" y="554" font-size="13" font-weight="700" fill="#B45309">72 工况 + 36 临界例</text>
+    <text font-size="13" fill="#1C2733" x="276" y="527">配套 6 类风险机理、5 节点工序模型、3 项指标、5×5
+      </text><text font-size="13" fill="#1C2733" x="276" y="549"><tspan>风险矩阵 v2 与 6 套处置措施；72 组工况（12 调试 +</tspan>
+      </text><text font-size="13" fill="#1C2733" x="276" y="571"><tspan>60 验证）另加 36 组矩阵边界及 180.0/180.1 kPa 临界值。</tspan>
+    </text><text font-size="13" fill="#4A5A6A" x="668" y="527">检验确定性算分与规则映射精度：逐例比对系统算分
+      </text><text font-size="13" fill="#4A5A6A" x="668" y="549"><tspan>与人工独立复算结果，确认矩阵分级、阈值边界判定</tspan>
+      </text><text font-size="13" fill="#4A5A6A" x="668" y="571"><tspan>及历史版本离线复算均无偏差。</tspan>
+    </text><rect x="48" y="588" width="1184" height="72" rx="4" fill="#FFF9F2" stroke="#F2C894" stroke-width="1" />
+    <text x="68" y="616" font-size="13" font-weight="700" fill="#9A3412">客观口径说明</text>
+    <text x="68" y="640" font-size="13" fill="#1C2733">在甲方脱敏工程资料与审定规则包交付前，广白合成案例用于对系统全流程和规则边界开展端到端检验；后续接入甲方正式资料后，同套评估流程可直接复用并组织专家盲审复核。</text>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">06</text>
+  </g>
+</svg>

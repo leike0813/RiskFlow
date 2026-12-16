@@ -1,0 +1,9 @@
+No,Filename,Width,Height,AspectRatio,PixelAspectRatio,SourceDisplayRatio,RatioSource,Format,HasTransparentPixels,UsageCount,DisplayRatioVariants,AssetKind,SvgRenderable,PptxNativeSupported,SizeKB,Category
+1,01-overview-board.png,2880,1840,1.57,1.57,,native,PNG,False,1,,bitmap,True,True,664.3,Wide landscape
+2,02-materials-monitoring.png,2880,2212,1.30,1.30,,native,PNG,False,1,,bitmap,True,True,728.6,Standard landscape
+3,03-identification.png,2880,2280,1.26,1.26,,native,PNG,False,1,,bitmap,True,True,627.2,Standard landscape
+4,04-assessment-matrix.png,2880,2280,1.26,1.26,,native,PNG,False,1,,bitmap,True,True,571.8,Standard landscape
+5,05-response-warning.png,2880,1840,1.57,1.57,,native,PNG,False,1,,bitmap,True,True,617.3,Wide landscape
+6,06-decision-queue.png,2880,1840,1.57,1.57,,native,PNG,False,1,,bitmap,True,True,633.8,Wide landscape
+7,07-trace-chain.png,2880,1840,1.57,1.57,,native,PNG,False,1,,bitmap,True,True,688.7,Wide landscape
+8,08-quality-summary.png,2880,1840,1.57,1.57,,native,PNG,False,1,,bitmap,True,True,439.0,Wide landscape

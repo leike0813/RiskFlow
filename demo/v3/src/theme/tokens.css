@@ -1,0 +1,144 @@
+/* ==========================================================================
+   设计令牌（直接承袭 apps/web/src/theme/tokens.css 与
+   .scratch/simplify-risk-workflow 最新原型体系，面向汇报、论文与未来生产 UI 重构）
+   ========================================================================== */
+
+:root {
+  /* 框架底色 */
+  --nav-bg: #ffffff;
+  --topbar-bg: #ffffff;
+  --page-bg: #f7f7f8;
+  --card: #ffffff;
+  --border: #e4e4e7;
+  --border-strong: #d4d4d8;
+  --surface-subtle: #fbfbfc;
+  --surface-muted: #f4f4f5;
+
+  /* 文本 */
+  --text: #18181b;
+  --text-2: #52525b;
+  --text-3: #71717a;
+
+  /* 工程蓝：唯一强调色。导航、主按钮、运行中状态、主图表 */
+  --blue: #2166d1;
+  --blue-hover: #1b56b3;
+  --blue-soft: #e8f0fc;
+  --blue-border: #bfd4f6;
+
+  /* 风险四级色（严格按 ordinal 升序：level-1 绿低 → level-2 黄一般 → level-3 橙较大 → level-4 红重大） */
+  --risk-1: #d9363e;
+  --risk-2: #f97316;
+  --risk-3: #e7ac08;
+  --risk-4: #20a464;
+  --risk-1-dark: #a61e24;
+  --risk-1-soft: #fdebec;
+  --risk-1-border: #f5c2c7;
+  --risk-2-soft: #fef1e7;
+  --risk-2-text: #9a3412;
+  --risk-2-border: #fed7aa;
+  --risk-3-soft: #fdf6e0;
+  --risk-3-text: #8a6604;
+  --risk-3-border: #f5df9c;
+  --risk-4-soft: #e6f5ee;
+  --risk-4-text: #12633d;
+  --risk-4-border: #b6e3cd;
+
+  /* 状态色 */
+  --success: #1b9a6c;
+  --success-soft: #e6f5f0;
+  --success-text: #116948;
+  --review: #6d5d8c;
+  --review-soft: #efecf5;
+  --bluegray: #64748b;
+  --bluegray-soft: #eef2f7;
+
+  /* 操作错误色：与风险四级色语义分离 */
+  --error: #b42318;
+  --error-soft: #fef3f2;
+  --error-border: #fecdca;
+
+  /* 字体 */
+  --font: Inter, "Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "Noto Sans Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+
+  /* 完整视图默认刻度（对齐生产 tokens.css） */
+  --text-xs: 11px;
+  --text-xs-lh: 16px;
+  --text-sm: 12px;
+  --text-sm-lh: 18px;
+  --text-md: 13px;
+  --text-md-lh: 20px;
+  --text-lg: 15px;
+  --text-lg-lh: 22px;
+  --text-xl: 19px;
+  --text-xl-lh: 26px;
+  --text-2xl: 22px;
+  --text-2xl-lh: 30px;
+  --text-kpi: 26px;
+  --text-kpi-lh: 30px;
+
+  /* 间距刻度 */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 12px;
+  --space-6: 16px;
+  --space-7: 24px;
+
+  /* 圆角与阴影 */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-full: 999px;
+  --card-radius: var(--radius-md);
+  --card-shadow: 0 1px 2px rgba(24, 24, 27, 0.03);
+  --popover-shadow: 0 8px 24px rgba(24, 24, 27, 0.1);
+
+  /* 壳层几何（承袭 .scratch/simplify-risk-workflow 最新原型验证尺寸） */
+  --nav-width: 184px;
+  --nav-width-compact: 52px;
+  --topbar-height: 44px;
+  --scope-height: 40px;
+  --control-height: 30px;
+  --row-height: 34px;
+  --dock-width: 344px;
+  --page-padding: 18px 22px;
+
+  /* 动效与层级 */
+  --dur-fast: 120ms;
+  --dur-base: 180ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0.38, 1);
+  --z-topbar: 30;
+  --z-overlay: 50;
+  --z-toast: 70;
+  --focus-ring: var(--blue);
+}
+
+/* 简洁视图刻度：更舒展的字号与留白，颜色与风险语义完全一致 */
+:root[data-view-mode="simple"] {
+  --text-xs: 12px;
+  --text-xs-lh: 18px;
+  --text-sm: 13px;
+  --text-sm-lh: 20px;
+  --text-md: 14px;
+  --text-md-lh: 22px;
+  --text-lg: 15px;
+  --text-lg-lh: 22px;
+  --text-xl: 20px;
+  --text-xl-lh: 28px;
+  --text-2xl: 23px;
+  --text-2xl-lh: 30px;
+
+  --space-1: 4px;
+  --space-2: 6px;
+  --space-3: 8px;
+  --space-4: 10px;
+  --space-5: 14px;
+  --space-6: 18px;
+  --space-7: 24px;
+
+  --control-height: 32px;
+  --row-height: 36px;
+  --page-padding: 20px 24px;
+}

@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">01 设计哲学与 Agentic 协同架构</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 80 1184 44">
+    <text x="48" y="110" font-size="24" font-weight="700" fill="#163B63">变径盾构风险管控难点与 Agentic 协同设计思路</text>
+  </g>
+
+  <!-- 上下对照结构：顶部三项工程难点，中部箭线转向对应的系统设计解法（无圆角豆腐块套娃） -->
+  <g id="challenges-and-solutions" data-pptx-bounds="48 144 1184 374">
+    <!-- 左侧行标 -->
+    <rect x="48" y="144" width="1184" height="32" fill="#ECEFF4"/>
+    <text x="68" y="165" font-size="13" font-weight="700" fill="#4A5A6A">站隧一体化变径施工面临的三类现实难题</text>
+
+    <!-- 难点一 -->
+    <text x="68" y="210" font-size="16" font-weight="700" fill="#163B63">1. 新装备新工法缺少历史对照表</text>
+    <text x="68" y="236" font-size="13" fill="#4A5A6A">原位变径盾构（Ø8.83–12.45 m）涵盖扩径准备、
+      <tspan x="68" dy="21">空间扩挖、刀盘扩径、盾体扩径到缩径转换，</tspan>
+      <tspan x="68" dy="21">常规盾构的静态风险源清单无法直接套用。</tspan>
+    </text>
+
+    <line x1="442" y1="190" x2="442" y2="306" stroke="#D5DCE4" stroke-width="1"/>
+
+    <!-- 难点二 -->
+    <text x="466" y="210" font-size="16" font-weight="700" fill="#163B63">2. 多源工程资料与动态监测割裂</text>
+    <text x="466" y="236" font-size="13" fill="#4A5A6A">专项施工方案、地质勘察报告、班组日志与
+      <tspan x="466" dy="21">沉降/舱压监测曲线分散在各自文件中，</tspan>
+      <tspan x="466" dy="21">人工翻阅很难在工况切换时实时交叉研判。</tspan>
+    </text>
+
+    <line x1="840" y1="190" x2="840" y2="306" stroke="#D5DCE4" stroke-width="1"/>
+
+    <!-- 难点三 -->
+    <text x="864" y="210" font-size="16" font-weight="700" fill="#163B63">3. 工程安全容不得通用 AI 随意定级</text>
+    <text x="864" y="236" font-size="13" fill="#4A5A6A">通用大模型直接生成评估结果存在幻觉风险，
+      <tspan x="864" dy="21">评分过程黑箱、不可复算，无法满足施工</tspan>
+      <tspan x="864" dy="21">安全管理对依据可溯与责任可究的硬要求。</tspan>
+    </text>
+
+    <!-- 过渡箭头行 -->
+    <polygon points="245,322 257,336 269,322" fill="#2F8F7A"/>
+    <polygon points="643,322 655,336 667,322" fill="#2F8F7A"/>
+    <polygon points="1041,322 1053,336 1065,322" fill="#2F8F7A"/>
+
+    <!-- 解法行标 -->
+    <rect x="48" y="348" width="1184" height="32" fill="#163B63"/>
+    <text x="68" y="369" font-size="13" font-weight="700" fill="#FFFFFF">本系统的 Agentic 协同解法：受控智能体 + 机理知识库 + 确定性工程规则</text>
+
+    <!-- 解法一 -->
+    <rect x="48" y="380" width="394" height="138" fill="#F4F9F7" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="68" y="412" font-size="15" font-weight="700" fill="#116948">机理知识驱动的动态识别</text>
+    <text x="68" y="438" font-size="13" fill="#1C2733">以 5 个标准变径阶段与失稳机理库为骨架，
+      <tspan x="68" dy="21">智能体通过语义加关键词双路检索，结合当前</tspan>
+      <tspan x="68" dy="21">地层与施工方案动态推理风险，并绑定原文。</tspan>
+    </text>
+
+    <!-- 解法二 -->
+    <rect x="442" y="380" width="398" height="138" fill="#F4F9F7" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="466" y="412" font-size="15" font-weight="700" fill="#116948">按“区段 × 工序”贯通资料与监测</text>
+    <text x="466" y="438" font-size="13" fill="#1C2733">方案段落与监测测点统一锚定到具体施工区段；
+      <tspan x="466" dy="21">监测超限或修订自动触发重算并保留历史版本，</tspan>
+      <tspan x="466" dy="21">缺资料区段独立提示，不阻塞其余区段推进。</tspan>
+    </text>
+
+    <!-- 解法三 -->
+    <rect x="840" y="380" width="392" height="138" fill="#F4F9F7" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="864" y="412" font-size="15" font-weight="700" fill="#116948">智能推理与确定性计算严格分离</text>
+    <text x="864" y="438" font-size="13" fill="#1C2733">智能体只输出带依据的候选风险与处置建议；
+      <tspan x="864" dy="21">P/C 算分、风险矩阵与安全禁忌均由确定性</tspan>
+      <tspan x="864" dy="21">引擎执行，关键节点由工程负责人审批生效。</tspan>
+    </text>
+  </g>
+
+  <!-- 底部核心哲学定调条 -->
+  <g id="philosophy-bar" data-pptx-bounds="48 544 1184 116">
+    <rect x="48" y="544" width="1184" height="116" rx="4" fill="#F4F7FA" stroke="#163B63" stroke-width="1.5"/>
+    <rect x="48" y="544" width="8" height="116" fill="#163B63"/>
+    <text x="76" y="578" font-size="16" font-weight="700" fill="#163B63">核心设计哲学：让智能体干好“读资料、找依据、提建议”，让规则引擎和工程师守住“算准数、把好关”</text>
+    <text x="76" y="608" font-size="13" fill="#1C2733">• 业务规则外置版本化：风险源清单、评分标准、权重、5×5 矩阵与报警阈值全部作为不可变配置加载，甲方审定后即可原样替换。
+      <tspan x="76" dy="24">• 有界智能体工程化：所有智能推理在限定权限、工具白名单与资源预算下异步运行，结果须经结构化校验，过程可追溯、历史可复算。</tspan>
+    </text>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">03</text>
+  </g>
+</svg>

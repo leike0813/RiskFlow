@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">03 全流程功能演示（七）</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 76 1184 64">
+    <text x="48" y="106" font-size="24" font-weight="700" fill="#163B63">全过程追溯：从方案原文到后期校准八步可查</text>
+    <text x="48" y="132" font-size="14" fill="#4A5A6A">每条风险的前后八个环节串在同一页里，没发生的环节直接写明，随时可拿原数据重算核对</text>
+  </g>
+
+  <!-- 左侧：宽屏 1.57 比例截图 -->
+  <g id="screen-frame" data-pptx-bounds="48 156 796 514">
+    <rect x="48" y="156" width="796" height="514" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1.2"/>
+    <image href="../images/07-trace-chain.png" x="55" y="163" width="782" height="500" preserveAspectRatio="xMidYMid meet"/>
+  </g>
+
+  <!-- 右侧：三条业务要点 -->
+  <g id="notes-panel" data-pptx-bounds="864 156 368 514">
+    <rect x="864" y="156" width="368" height="162" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <rect x="882" y="172" width="84" height="22" rx="4" fill="#E8F0FC"/>
+    <text x="924" y="187" text-anchor="middle" font-size="11" font-weight="700" fill="#163B63">八步回查</text>
+    <text x="882" y="218" font-size="15" font-weight="700" fill="#1C2733">固定八个环节，点哪一步查哪一步</text>
+    <text x="882" y="242" font-size="13" fill="#4A5A6A">方案段落 → 施工工序 → 风险机理 →
+      <tspan x="882" dy="21">风险记录 → 评估算分 → 预警记录 →</tspan>
+      <tspan x="882" dy="21">处置措施 → 偏差与校准，全程串通。</tspan>
+    </text>
+
+    <rect x="864" y="332" width="368" height="150" rx="6" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1"/>
+    <rect x="882" y="348" width="84" height="22" rx="4" fill="#FEF1E7"/>
+    <text x="924" y="363" text-anchor="middle" font-size="11" font-weight="700" fill="#9A3412">有缺明说</text>
+    <text x="882" y="394" font-size="15" font-weight="700" fill="#1C2733">没触发预警的环节直接写明</text>
+    <text x="882" y="418" font-size="13" fill="#4A5A6A">像 R-GB-005 这种未报警的常规风险，
+      <tspan x="882" dy="21">第 6 到第 8 步会直接标出没有关联</tspan>
+      <tspan x="882" dy="21">记录，不会留白让人猜是不是漏了。</tspan>
+    </text>
+
+    <rect x="864" y="496" width="368" height="174" rx="6" fill="#F4F9F7" stroke="#A6D9CB" stroke-width="1"/>
+    <rect x="882" y="512" width="84" height="22" rx="4" fill="#E6F5F0"/>
+    <text x="924" y="527" text-anchor="middle" font-size="11" font-weight="700" fill="#116948">重算核对</text>
+    <text x="882" y="558" font-size="15" font-weight="700" fill="#1C2733">按当时存档条件复算，结果一致</text>
+    <text x="882" y="582" font-size="13" fill="#4A5A6A">右侧直接列出当时用的监测读数、
+      <tspan x="882" dy="21">评分标准、5×5 矩阵 v2 和权重表；</tspan>
+      <tspan x="882" dy="21">过后随时重算一遍，得到的都是</tspan>
+      <tspan x="882" dy="21">同样的 P=3.00、C=8.00 和 L3 等级。</tspan>
+    </text>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">13</text>
+  </g>
+</svg>

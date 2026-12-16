@@ -1,0 +1,254 @@
+{
+  "schema": "ppt-master.pptx-postflight-report.v1",
+  "status": "passed",
+  "output": {
+    "path": "/home/joshua/Workspace/Code/JavaScript/RiskFlow/projects/guangbai_progress_report_202612_ppt169_20261214/exports/guangbai_progress_report_202612_20261214_231118.pptx",
+    "bytes": 7577760
+  },
+  "source": {
+    "svg_slide_count": 14,
+    "layout_definition_count": 0,
+    "fingerprint": {
+      "algorithm": "sha256",
+      "digest": "923f8d320fd3d8fbed7979335fd23324e21fd926c89f5c63f63d8b810265ad22",
+      "file_count": 14,
+      "files": [
+        {
+          "file": "slide_01_cover.svg",
+          "sha256": "d68993b997aa810b6a0d83f8b24c1933517fa34f0f483e431957488230d6f49f"
+        },
+        {
+          "file": "slide_02_toc.svg",
+          "sha256": "4582cdff23058cdf450ec6dbc65b58d500ce7e609ca96beba0a358ff3807d9b0"
+        },
+        {
+          "file": "slide_03_plan_accountability.svg",
+          "sha256": "69391645adfca974d892d5b49b8057ae61aefadf171be3dd99332418cd584622"
+        },
+        {
+          "file": "slide_04_workflow_refactor.svg",
+          "sha256": "76e84ec37958306e07ee39a8c7e39a051d59fe8a2631228f9663d04623db53bd"
+        },
+        {
+          "file": "slide_05_guangbai_case.svg",
+          "sha256": "ebd830742f06a7522231321ae94b868b19799e3a2b99120b54f411a60e991a60"
+        },
+        {
+          "file": "slide_06_overview.svg",
+          "sha256": "adb3a982697bb665ccefcd816bf67a431505ee4860d88d0d584375b23bb65320"
+        },
+        {
+          "file": "slide_07_materials.svg",
+          "sha256": "64010c23829ed98b62bc674e09eaa78647f8034cda57e792cbf3def52c7a734f"
+        },
+        {
+          "file": "slide_08_identification.svg",
+          "sha256": "7ba5fdfbd258c9b3899ee6f8d147cbd57e6a9f05312b1b0d85623ee86a97c29d"
+        },
+        {
+          "file": "slide_09_assessment.svg",
+          "sha256": "eaa345d1af16d991db3c82c33cd18ae28f7ee97be36c2b8bafb756fbd92bbd49"
+        },
+        {
+          "file": "slide_10_response.svg",
+          "sha256": "cd9e372f3bbc8010cd7f57a413ae5cde9f29a2850a1e0abd9977d968df924836"
+        },
+        {
+          "file": "slide_11_decisions.svg",
+          "sha256": "46635f1e65e1fb117468eb0584b73e90a46a0730e5c5592dfd413e2621fe8f1e"
+        },
+        {
+          "file": "slide_12_trace.svg",
+          "sha256": "7e38fb14e71ba808e8f8f076c0db531ac538b0f91246559d8691afef73e07290"
+        },
+        {
+          "file": "slide_13_quality.svg",
+          "sha256": "4bab4bc149cc4034141799e270d300edb947283fdcf0b93c09f6ab76dd2c87d8"
+        },
+        {
+          "file": "slide_14_next_steps.svg",
+          "sha256": "c7bb1500a15d821a4b1d7015afa1d63972014f22c41faf008fdf95370f4d4764"
+        }
+      ]
+    },
+    "authoring_roundtrip": null
+  },
+  "package": {
+    "zip_integrity": "passed",
+    "corrupt_member": null,
+    "slides": 14,
+    "notes": 14,
+    "masters": 1,
+    "layouts": 1,
+    "charts": 0,
+    "tables": 0,
+    "workbooks": 0
+  },
+  "checks": {
+    "zip_integrity": "passed",
+    "slide_count": "passed",
+    "internal_relationships": "enforced-at-build",
+    "structured_package": "not-applicable",
+    "transitions": "enforced-at-build",
+    "animations": "enforced-at-build",
+    "project_svg_contract": "enforced-at-build",
+    "compatibility_normalization": "not-applicable",
+    "authoring_roundtrip": "not-applicable",
+    "quality_gate": "passed",
+    "quality_warnings": "passed",
+    "template_tokens": "passed",
+    "external_images": "passed",
+    "font_portability": "passed"
+  },
+  "quality": {
+    "status": "loaded",
+    "path": "projects/guangbai_progress_report_202612_ppt169_20261214/validation/svg_quality_report.json",
+    "schema": "ppt-master.svg-quality-report.v1",
+    "stage": "final",
+    "source_match": "passed",
+    "source_fingerprint": {
+      "algorithm": "sha256",
+      "digest": "923f8d320fd3d8fbed7979335fd23324e21fd926c89f5c63f63d8b810265ad22",
+      "file_count": 14,
+      "files": [
+        {
+          "file": "slide_01_cover.svg",
+          "sha256": "d68993b997aa810b6a0d83f8b24c1933517fa34f0f483e431957488230d6f49f"
+        },
+        {
+          "file": "slide_02_toc.svg",
+          "sha256": "4582cdff23058cdf450ec6dbc65b58d500ce7e609ca96beba0a358ff3807d9b0"
+        },
+        {
+          "file": "slide_03_plan_accountability.svg",
+          "sha256": "69391645adfca974d892d5b49b8057ae61aefadf171be3dd99332418cd584622"
+        },
+        {
+          "file": "slide_04_workflow_refactor.svg",
+          "sha256": "76e84ec37958306e07ee39a8c7e39a051d59fe8a2631228f9663d04623db53bd"
+        },
+        {
+          "file": "slide_05_guangbai_case.svg",
+          "sha256": "ebd830742f06a7522231321ae94b868b19799e3a2b99120b54f411a60e991a60"
+        },
+        {
+          "file": "slide_06_overview.svg",
+          "sha256": "adb3a982697bb665ccefcd816bf67a431505ee4860d88d0d584375b23bb65320"
+        },
+        {
+          "file": "slide_07_materials.svg",
+          "sha256": "64010c23829ed98b62bc674e09eaa78647f8034cda57e792cbf3def52c7a734f"
+        },
+        {
+          "file": "slide_08_identification.svg",
+          "sha256": "7ba5fdfbd258c9b3899ee6f8d147cbd57e6a9f05312b1b0d85623ee86a97c29d"
+        },
+        {
+          "file": "slide_09_assessment.svg",
+          "sha256": "eaa345d1af16d991db3c82c33cd18ae28f7ee97be36c2b8bafb756fbd92bbd49"
+        },
+        {
+          "file": "slide_10_response.svg",
+          "sha256": "cd9e372f3bbc8010cd7f57a413ae5cde9f29a2850a1e0abd9977d968df924836"
+        },
+        {
+          "file": "slide_11_decisions.svg",
+          "sha256": "46635f1e65e1fb117468eb0584b73e90a46a0730e5c5592dfd413e2621fe8f1e"
+        },
+        {
+          "file": "slide_12_trace.svg",
+          "sha256": "7e38fb14e71ba808e8f8f076c0db531ac538b0f91246559d8691afef73e07290"
+        },
+        {
+          "file": "slide_13_quality.svg",
+          "sha256": "4bab4bc149cc4034141799e270d300edb947283fdcf0b93c09f6ab76dd2c87d8"
+        },
+        {
+          "file": "slide_14_next_steps.svg",
+          "sha256": "c7bb1500a15d821a4b1d7015afa1d63972014f22c41faf008fdf95370f4d4764"
+        }
+      ]
+    },
+    "summary": {
+      "total": 14,
+      "passed": 14,
+      "warnings": 0,
+      "errors": 0,
+      "file_errors": 0,
+      "file_warnings": 0,
+      "project_errors": 0,
+      "project_warnings": 0
+    },
+    "categories": {
+      "blocking": {
+        "count": 0,
+        "issues": []
+      },
+      "introduced": {
+        "count": 0,
+        "issues": []
+      },
+      "inherited": {
+        "count": 0,
+        "issues": []
+      },
+      "source-import": {
+        "count": 0,
+        "summary": {
+          "warning_count": 0,
+          "by_code": {}
+        }
+      }
+    }
+  },
+  "resources": {
+    "unresolved_template_tokens": [],
+    "fonts": {
+      "stacks": [
+        "Microsoft YaHei, Arial, sans-serif"
+      ],
+      "generic_only_stacks": [],
+      "unsafe_exported_faces": []
+    },
+    "images": {
+      "data_uri": 0,
+      "local": 8,
+      "external": 0,
+      "external_references": []
+    }
+  },
+  "export_policy": {
+    "project_svg_contract": "strict",
+    "dangerous_normalization_count": 0
+  },
+  "deck_motion": {
+    "kiosk": false,
+    "transition": {
+      "effect": "fade",
+      "effect_options": {},
+      "duration": 0.4,
+      "auto_advance": null,
+      "sound": null
+    },
+    "animation": {
+      "effect": "none",
+      "effect_request": null,
+      "duration": 0.4,
+      "stagger": 0.2,
+      "trigger": "after-previous"
+    },
+    "cli_overrides": {
+      "transition": false,
+      "transition_duration": false,
+      "auto_advance": false,
+      "transition_sound": false,
+      "animation": false,
+      "animation_duration": false,
+      "animation_stagger": false,
+      "animation_trigger": false
+    },
+    "narration_timings": false
+  },
+  "backup_path": "/home/joshua/Workspace/Code/JavaScript/RiskFlow/projects/guangbai_progress_report_202612_ppt169_20261214/backup/20261214_231118/svg_output",
+  "conversion_trace_path": null
+}

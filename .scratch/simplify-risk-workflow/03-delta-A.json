@@ -1,0 +1,204 @@
+{
+  "platform/http-command-query-sse-shell": {
+    "added": [
+      "### Requirement: 对外端点必须只承载动作命令族与读面族\n\n系统 MUST 把对外 HTTP 端点限定为动作命令族与四类读面族。识别三段、评估取值与评分准备、处置三段、合并收口与验收路由、偏差计算、运行启动／恢复／取消与三条运行内部检索 MUST NOT 保留对外 operationId 或 HTTP 路由；其分支标识 MUST 继续作为内部步骤标识、跨模块凭据与落库标识使用，历史行 MUST NOT 改写。`knowledge-modeling.request-review`、`review-audit.request-review`、`review-audit.decide-review`、`review-audit.queue-read`、`review-todo.read` 与 `projection.subscribe` MUST NOT 出现在路由目录与 OpenAPI。每个对外端点 MUST 可由路由元数据唯一判定其所属动作与唯一 port 方法；路由条目 MUST 声明所属动作、请求 Schema 与结果 Schema。\n\n#### Scenario: 内部步骤与系统自动不再是对外端点\n\n- **WHEN** 验证者比对闭合路由目录、OpenAPI 与 122 个 operationId 的归位结果\n- **THEN** 识别三段、评估取值与评分准备、处置三段、合并收口与验收路由、偏差计算、运行启动／恢复／取消与三条运行内部检索 MUST NOT 出现在路由目录与 OpenAPI\n- **AND** 其分支标识 MUST 仍出现在内部凭据与落库标识中，历史行 MUST NOT 被改写\n\n#### Scenario: 六条端点删除后不再对外\n\n- **WHEN** 验证者检查路由目录、OpenAPI 与客户端调用点\n- **THEN** `knowledge-modeling.request-review`、`review-audit.request-review`、`review-audit.decide-review`、`review-audit.queue-read`、`review-todo.read` 与 `projection.subscribe` MUST NOT 出现\n- **AND** 复核任务不再是对外机制，人工决定 MUST 只经审批点动作命令提交\n\n#### Scenario: 路由条目声明所属动作与唯一 port 方法\n\n- **WHEN** 验证者检查任一已登记路由条目\n- **THEN** 条目 MUST 声明所属动作、请求 Schema、结果 Schema 与唯一 port 方法\n- **AND** MUST NOT 存在第二套路由目录\n\n#### Scenario: 发起评估只保留三条动作命令\n\n- **WHEN** 调用方发起一次评估\n- **THEN** 只允许 `risk-assessment.initial`、`risk-assessment.reassessment` 与 `risk-assessment.historical-backfill`\n- **AND** 运行启动 MUST 由命令处理内部完成，MUST NOT 经通用启动端点暴露",
+      "### Requirement: 单元参数必须与授权范围分开表达\n\n分支路由信封 MUST 接受可选单元参数 `unit`，其形状为业务侧空间引用与工程侧工序引用；工程侧工序引用 MUST 使用版本化引用 `EngineeringProcessRefV1`（kind `engineering-process`），其实体与版本语义由评估单元与绑定能力承接。单元参数表达业务范围，`requestedSpatialScopeRefs` 表达授权范围，两者 MUST NOT 互相替代，单元参数 MUST NOT 扩大可见范围。按单元落位的写命令（启动识别、冻结识别与评估输入、发起评估、执行评分、提出处置建议、登记执行与反馈、提交校准建议、补充现场事实与修正及四个审批动作）MUST 携带单元参数；业务读面（识别运行与记录目录、评估读面、预警与处置读面、监测目录、投影查询与看板）MUST 按单元过滤且缺省视为全部；资料与治理读面 MUST 不按单元过滤；助手读 MUST 跨范围，助手写 MUST 绑定当前范围三元组。\n\n#### Scenario: 单元参数与授权范围语义独立\n\n- **WHEN** 调用方同时提交单元参数与授权范围\n- **THEN** 服务端 MUST 分别使用两者，授权范围只裁剪可见对象，单元参数只表达业务范围\n- **AND** 单元参数 MUST NOT 扩大授权范围，也 MUST NOT 替代授权范围\n\n#### Scenario: 写命令按单元落位\n\n- **WHEN** 调用方提交按单元落位的写命令\n- **THEN** 请求 MUST 携带单元参数，缺失时 MUST 以契约失败拒绝\n- **AND** 落位 MUST 记录在业务事实上，MUST NOT 由授权范围推导\n\n#### Scenario: 业务读面按单元过滤\n\n- **WHEN** 调用方读取业务读面并给出单元参数或省略单元参数\n- **THEN** 给出时结果 MUST 按该单元过滤，省略时 MUST 返回全部可见业务范围\n- **AND** 资料与治理读面 MUST 不按单元过滤\n\n#### Scenario: 助手读跨范围写绑单元\n\n- **WHEN** 助手任务读取跨范围事实或写入当前范围\n- **THEN** 读取 MUST 跨范围，写入 MUST 绑定当前范围三元组\n- **AND** 两者 MUST NOT 通过单元参数扩大授权范围",
+      "### Requirement: 审批提交与决定必须经动作命令承载并冻结对象版本\n\n识别验收、评分接受、处置采纳与关闭、校准批准四个审批点 MUST 各自提供批准与退回命令，退回 MUST 携带必填理由；评分接受审批点 MUST 另提供改判命令；提交侧 MUST 提供撤回与重提命令。提交 MUST 冻结目标对象的不可变对象版本，撤回 MUST 只在已提交状态可用，重提 MUST 产生新对象版本并把旧提交置为被取代，决定 MUST 与提交引用及对象版本一致方可成立，不一致时 MUST 返回稳定的陈旧版本冲突。审计 MUST 记录提交人、决定人、对象版本、决定结果、理由与时间。\n\n#### Scenario: 批准与退回命令\n\n- **WHEN** 管理员对四个审批点的待决提交作出批准或退回\n- **THEN** 系统 MUST 按所属审批点分派命令并登记决定\n- **AND** 退回 MUST 携带理由，缺失时 MUST 以契约失败拒绝\n\n#### Scenario: 提交即冻结对象版本\n\n- **WHEN** 操作员提交待审对象\n- **THEN** 目标对象版本 MUST 在提交期间不可变，后续决定 MUST 针对该版本\n- **AND** 目标版本已被替代时 MUST 返回陈旧版本冲突\n\n#### Scenario: 撤回与重提产生新对象版本\n\n- **WHEN** 操作员撤回已提交对象并以新版本重提\n- **THEN** 撤回 MUST 只在已提交状态可用，重提 MUST 产生新对象版本并把旧提交置为被取代\n- **AND** 已撤回的提交 MUST NOT 再接受决定\n\n#### Scenario: 决定与提交不匹配被拒绝\n\n- **WHEN** 决定引用的提交引用或对象版本与已登记提交不一致\n- **THEN** 系统 MUST 返回稳定的陈旧版本冲突\n- **AND** MUST NOT 转移决定或生成替代决定\n\n#### Scenario: 审计记录五项\n\n- **WHEN** 任一审批决定成立\n- **THEN** 审计 MUST 记录提交人、决定人、对象版本、决定结果、理由与时间\n- **AND** 审计记录 MUST NOT 被后续决定覆盖",
+      "### Requirement: 同一业务事实的读面必须归并为唯一两段式协议\n\n同一业务事实 MUST 只保留一套对外读面。登记与取结果 MUST 统一为两段式：登记返回 `queryResultRef`，取结果 MUST 使用游标且页大小不超过 100。原件读取 MUST 分为元数据与字节两路，工程资料原件元数据 MUST 归入资料正文读面、原始字节 MUST 保留受权二进制通路。工程上下文 MUST 归并为单一读面，监测序列 MUST 归并为单一读面并按单元过滤，检索结果 MUST 只保留 `knowledge-modeling.retrieval-result`，资料导入与材料导入 MUST 按公共库与工程资料的对象层级分开，正文读取 MUST 归入读资料正文与原件一族。风险记录与评估记录对象不同 MUST NOT 合并，命名 MUST 统一到后端口径。被归并端点的历史数据与已登记事实 MUST NOT 被改写。\n\n#### Scenario: 登记与取结果统一为两段式\n\n- **WHEN** 调用方登记一次查询后取回结果\n- **THEN** 取结果 MUST 只经统一的结果读取端点，游标与页大小沿既有有界契约\n- **AND** 归并前的独立工程数据结果读取端点 MUST NOT 再出现\n\n#### Scenario: 原件元数据与字节分路\n\n- **WHEN** 调用方读取资料原件的元数据与字节\n- **THEN** 元数据 MUST 经资料正文读面返回，字节 MUST 经受权二进制通路返回\n- **AND** MUST NOT 存在第二套原件字节读取端点\n\n#### Scenario: 工程上下文与监测序列各归一面\n\n- **WHEN** 调用方读取工程上下文或监测序列\n- **THEN** 两者 MUST 各经单一读面返回，监测序列 MUST 支持按单元过滤\n- **AND** 三条运行内部检索 MUST 不再作为对外读面\n\n#### Scenario: 风险记录与评估记录不合并\n\n- **WHEN** 调用方分别读取风险记录与评估记录\n- **THEN** 两者 MUST 保持为不同对象并各自保留精确版本与追溯引用\n- **AND** 命名 MUST 统一到后端口径",
+      "### Requirement: 新增动作命令必须登记在闭合命令目录\n\n新增的对外写命令 MUST 登记在既有闭合命令目录并复用既有命令信封、幂等边界与授权接缝：`risk-assessment.submit-scoring` 承载提交评分，`warning-response.submit-recommendation` 承载提出处置建议，`risk-identification.supplement` 承载补充现场事实与修正四类（回答业务问题、附记录、表示暂不清楚、提交识别结果修正），系统路由 `riskflow_knowledge-governance-command` 承载系统级知识治理（公共风险机理发布、系统统一指标体系与评估方法的编制发布），`workflow-management-command` MUST 新增 `deactivate` 与 `rollback` kind 承载工作流包停用与回滚。按单元启动识别、启动前只读预检、单元与工序录入及绑定采纳类命令 MUST 作为动作命令族登记并按单元落位。\n\n#### Scenario: 新增命令复用既有命令信封与幂等边界\n\n- **WHEN** 调用方提交新增命令\n- **THEN** 命令 MUST 走既有命令信封、幂等键与授权接缝，返回既有模块结果联合\n- **AND** MUST NOT 建立平行命令目录或第二套幂等缓存\n\n#### Scenario: 补充现场事实与修正四类共用一个命令\n\n- **WHEN** 调用方提交回答业务问题、附记录、表示暂不清楚或提交识别结果修正\n- **THEN** 四类 MUST 由 `risk-identification.supplement` 的 kind 判别承载\n- **AND** 每类 MUST 只提交所属种类的必填字段\n\n#### Scenario: 工作流包停用与回滚成为独立 kind\n\n- **WHEN** 管理员停用工作流包或回滚到既有发布\n- **THEN** `workflow-management-command` MUST 以 `deactivate` 或 `rollback` kind 承载并返回真实登记引用\n- **AND** MUST NOT 以发布 kind 或追加默认配置冒充停用或回滚\n\n#### Scenario: 发起评估三条命令不接受部署配置\n\n- **WHEN** 调用方提交 `risk-assessment.initial`、`risk-assessment.reassessment` 或 `risk-assessment.historical-backfill`\n- **THEN** 载荷 MUST 含变更输入引用与评估侧理由枚举，`graphVersion` 与 `retryPolicyRef` MUST 由服务端按部署配置解析\n- **AND** 运行 MUST 在命令处理内启动并保留既有进入门禁",
+      "### Requirement: SD-H1 搜索必须正式接入唯一 HTTP 目录\n\n系统 MUST 在唯一闭合目录登记 `POST /api/v1/projects/:projectId/queries/projection.search`，绑定搜索专用只读端口、公共 strict 请求／结果以及既有「读工程业务事实」动作。运行路由与 OpenAPI MUST 同源，端口未注入时不激活；正式部署、浏览器宿主与客户端须同版接通，缺实现不返回成功空数组。原查询信封、Cookie、同源、服务端主体／工程／授权、安全错误和请求资源边界保持；来源授权不能用入口动作代替。不得接收 actor、授权、SQL、开放字段袋、任意路径／工件／URL 或通过搜索执行写命令。（RI-S14；RI-S6；RA-S1～RA-S7）\n\n#### Scenario: SD-H-S01 正式 Cookie 查询与 OpenAPI\n- **WHEN** 当前会话通过已装配的合法搜索入口读取搜索结果\n- **THEN** 服务端组装原查询信封并只分派所属只读端口，结果保持来源状态、精确版本及游标；运行时和 OpenAPI 一致\n\n#### Scenario: SD-H-S02 非法输入和缺失端口\n- **WHEN** 输入伪造主体／授权、跨工程、未知类型、超界分页、契约外字段，或所需端口未接通\n- **THEN** 沿原错误边界拒绝或不激活，不调用写端口、不泄露未授权存在性、不以假空成功补齐；技术异常保留可识别的失败语义"
+    ],
+    "modified": {
+      "C32 只读查询分支必须登记在闭合路由清单": [
+        [
+          "形态登记七条只读 query branch，每条 MUST 映射到精确请求 Schema、结果 Schema、唯一 port 方法和既有能力位，不得新增能力枚举值。",
+          "形态登记五条只读 query branch，每条 MUST 映射到精确请求 Schema、结果 Schema、唯一 port 方法和既有动作，不得新增动作枚举值。"
+        ],
+        [
+          "- **THEN** 七条 branch 的路径、请求/结果 Schema、能力位与激活状态三者一致，不存在清单外查询入口",
+          "- **THEN** 五条 branch 的路径、请求/结果 Schema、动作与激活状态三者一致，不存在清单外查询入口"
+        ],
+        [
+          "- **AND** 七条 branch 精确为 `engineering-data.context-read`、`engineering-data.source-catalog`、`engineering-data.monitoring-catalog`、`engineering-data.read-result`、`knowledge-modeling.governance-read`、`knowledge-modeling.retrieval-result`、`projection.result-read`，能力位只取 `engineering-data.read`、`knowledge-modeling.read`、`knowledge-modeling.retrieve`、`projection.query`",
+          "- **AND** 五条 branch 精确为 `engineering-data.source-catalog`、`engineering-data.monitoring-catalog`、`knowledge-modeling.governance-read`、`knowledge-modeling.retrieval-result`、`projection.result-read`，动作只取「读工程业务事实」"
+        ]
+      ],
+      "C32 只读分支必须复用既有传输信封与失败形态": [
+        [
+          "七条只读 branch 的 HTTP 请求 MUST 只接受既有 v1 查询传输信封字段（schemaVersion、requestedSpatialScopeRefs、requestedSourceVersionRefs、queryId、requestedAt 与 strict payload）",
+          "五条只读 branch 的 HTTP 请求 MUST 只接受既有 v1 查询传输信封字段（schemaVersion、requestedSpatialScopeRefs、requestedSourceVersionRefs、unit、queryId、requestedAt 与 strict payload）"
+        ]
+      ],
+      "C33 只读查询分支必须登记在闭合路由清单": [
+        [
+          "形态登记五条只读 query branch：`risk-identification.run-list`、`risk-identification.run-read`、`risk-identification.record-catalog`、`risk-identification.record-read`、`review-audit.queue-read`。每条 branch MUST 映射到精确请求 Schema、结果 Schema、唯一 port 方法和既有能力位（`risk-identification.read`、`review-audit.read`），不得新增能力枚举值。",
+          "形态登记四条只读 query branch：`risk-identification.run-list`、`risk-identification.run-read`、`risk-identification.record-catalog`、`risk-identification.record-read`。每条 branch MUST 映射到精确请求 Schema、结果 Schema、唯一 port 方法和既有动作（「读工程业务事实」），不得新增动作枚举值。"
+        ],
+        [
+          "- **THEN** 五条 branch 的路径、请求/结果 Schema、能力位与激活状态三者一致，不存在清单外查询入口",
+          "- **THEN** 四条 branch 的路径、请求/结果 Schema、动作与激活状态三者一致，不存在清单外查询入口"
+        ]
+      ],
+      "C33 只读分支必须复用既有传输信封与失败形态": [
+        [
+          "C33 五条只读 branch MUST 使用既有 v1 查询信封（schemaVersion、requestedSpatialScopeRefs、requestedSourceVersionRefs、queryId、requestedAt、strict payload）",
+          "C33 四条只读 branch MUST 使用既有 v1 查询信封（schemaVersion、requestedSpatialScopeRefs、requestedSourceVersionRefs、unit、queryId、requestedAt、strict payload）"
+        ],
+        [
+          "和原路由/能力映射。",
+          "和原路由/动作映射。"
+        ],
+        [
+          "客户端不得提供主体、能力或授权",
+          "客户端不得提供主体、动作或授权"
+        ],
+        [
+          "原五条 branch 激活规则不变，不增分支、角色或能力。",
+          "原四条 branch 激活规则不变，不增分支、角色或动作。"
+        ],
+        [
+          "运行与风险详情允许精确对象引用或无版本实体身份的互斥选择，其身份解析",
+          "运行与风险详情允许精确对象引用与无版本实体身份二选一，身份解析"
+        ],
+        [
+          "成功继续使用所属公共结果并保全精确版本与已登记头部",
+          "成功使用所属公共结果并保全精确版本与已登记头部"
+        ],
+        [
+          "失败继续沿 `HttpErrorV1`",
+          "失败沿 `HttpErrorV1`"
+        ]
+      ],
+      "C35 业务窄读必须进入唯一闭合路由目录": [
+        [
+          "分别绑定任务窄读、复核活动窄读和报告窄读端口，复用既有 `agent-task.read`、`review-audit.read`、`projection.export` 能力。",
+          "分别绑定任务窄读、审计与决定队列窄读和报告窄读端口，复用既有「读工程业务事实」、「读审计与追溯」、「导出报告」动作。"
+        ],
+        [
+          "- **WHEN** 无权调用方读取存在或不存在的任务、复核/审计主题或报告",
+          "- **WHEN** 无权调用方读取存在或不存在的任务、决定队列/审计主题或报告"
+        ]
+      ],
+      "HTTP 写命令必须保持 C02 与 C03 幂等语义": [
+        [
+          "- **AND** 业务事实、审计、Outbox、复核任务、Agent 任务和工作流运行均不重复",
+          "- **AND** 业务事实、审计、Outbox、审批提交与审批决定、Agent 任务和工作流运行均不重复"
+        ]
+      ],
+      "C09 必须保持 C10 消费边界": [
+        [
+          "- **THEN** 它只需提交会话、工程、声明的空间/资料引用、命令/查询身份、业务 payload 与 SSE 游标",
+          "- **THEN** 它只需提交会话、工程、声明的空间/资料引用、可选单元参数、命令/查询身份、业务 payload 与 SSE 游标"
+        ]
+      ],
+      "复核、审计与有界 Agent 不得通过 HTTP 旁路": [
+        [
+          "C07 复核请求、类型化决定和追溯查询 MUST 只调用 `ReviewAuditPortV1`；",
+          "复核任务请求与类型化复核决定不再是对外机制；审计、追溯查询与批准证明 MUST 只调用 `ReviewAuditPortV1`；"
+        ],
+        [
+          "HTTP 层 MUST NOT 提供直接修改复核状态、审计、Agent 预算/策略/候选、工作流检查点或领域事实的通用入口。",
+          "HTTP 层 MUST NOT 提供直接修改审批状态、审计、Agent 预算/策略/候选、工作流检查点或领域事实的通用入口，也 MUST NOT 提供复核任务请求、类型化复核决定或复核队列的通用入口。"
+        ],
+        [
+          "- **WHEN** 获授权复核者提交与当前复核任务类型和目标版本匹配的决定",
+          "- **WHEN** 获授权审批人提交与当前审批点、审批对象类型和对象版本匹配的决定"
+        ],
+        [
+          "- **THEN** HTTP 层调用 C07 `decideReview` 并返回其幂等结果引用",
+          "- **THEN** HTTP 层调用该审批点的决定命令端口、把决定记录交由 C07 承接并返回其幂等结果引用"
+        ],
+        [
+          "- **WHEN** 调用方提交已替代任务或目标版本的复核决定",
+          "- **WHEN** 调用方提交已替代审批提交或对象版本的审批决定"
+        ],
+        [
+          "- **THEN** C07 的陈旧版本结果原样映射为不可重试 HTTP 冲突",
+          "- **THEN** 所属审批点决定端口的陈旧版本结果原样映射为不可重试 HTTP 冲突"
+        ]
+      ],
+      "API-R02 工程运行事实查询与人工修订具有类型化入口": [
+        [
+          "查询 MUST 只接受精确复核任务或精确事实任务引用",
+          "查询 MUST 只接受精确事实任务引用或已登记的历史复核任务只读引用"
+        ],
+        [
+          "修订 MUST 使用既有命令身份字段，只替换同一原候选内请求明确列出的操作",
+          "修订 MUST 使用既有命令身份字段并携带必填理由，只替换同一原候选内请求明确列出的操作"
+        ],
+        [
+          "查询与修订 MUST NOT 改变 C07 决定状态",
+          "查询与修订 MUST NOT 改变审核决定状态与规则事实发布的确认状态"
+        ],
+        [
+          "- **WHEN** 用户读取某精确复核任务或事实任务的运行事实",
+          "- **WHEN** 用户读取某精确事实任务或已登记历史复核任务的运行事实"
+        ],
+        [
+          "- **WHEN** 用户对同一复核任务的原候选提交多项事实替换",
+          "- **WHEN** 用户对同一事实任务内原候选提交多项事实替换"
+        ],
+        [
+          "- **THEN** 服务端确认任务仍待决定、类型为 rule-facts 且原候选、校验与 manifest 精确匹配",
+          "- **THEN** 服务端确认事实任务目标仍待发布确认、类型为 rule-facts 且原候选、校验与 manifest 精确匹配"
+        ],
+        [
+          "- **WHEN** 用户读取某复核任务的决定状态，或某识别/评估运行消费已接纳事实集合",
+          "- **WHEN** 用户读取某已登记历史复核任务的决定状态，或某识别/评估运行消费已接纳事实集合"
+        ],
+        [
+          "- **THEN** 决定状态仍由原 C07 分支给出",
+          "- **THEN** 决定状态仍由原审核分支给出"
+        ]
+      ],
+      "API-R06 事实复核决定后可调用原恢复命令": [
+        [
+          "事实复核续办 MUST 沿原 `agent-task.resume-task` 增加严格载荷 `{agentTaskRef,resumeReason:\"user-confirmed\",ruleFactReview:{expectedTaskVersion,reviewTaskRef}}`。",
+          "事实复核续办 MUST 沿原 `agent-task.resume-task` 增加严格载荷 `{agentTaskRef,resumeReason:\"user-confirmed\",ruleFactReview:{expectedTaskVersion,approvalDecisionRef}}`。"
+        ],
+        [
+          "只有真实 C07 已决定及原 C08 精确等待匹配才在原事务排队",
+          "只有真实审核决定已登记及原 C08 精确等待匹配才在原事务排队"
+        ],
+        [
+          "- **THEN** 服务端按真实决定与原等待返回同任务排队或已登记结果；未决定、无权、错引用及陈旧版本拒绝，原C07决定和父运行接纳状态不被该动作改写",
+          "- **THEN** 服务端按真实审核决定与原等待返回同任务排队或已登记结果；未决定、无权、错引用及陈旧版本拒绝，原审核决定和父运行接纳状态不被该动作改写"
+        ]
+      ]
+    },
+    "removed": [
+      {
+        "title": "恢复命令支持显式识别准备引用",
+        "reason": "`workflow.resume-run` 随内嵌工作流转为系统自动，不再是对外 operationId，本 Requirement 所约束的 HTTP 命令面已不存在。",
+        "migration": "显式识别准备引用改由工作流内部步骤与所属领域能力承接；对外恢复只经 `agent-task.resume-task` 等动作命令，`workflow.resume-run` 分支标识保留为内部凭据与落库标识，历史行不改写。"
+      },
+      {
+        "title": "SD-H1 搜索与待办必须正式接入唯一 HTTP 目录",
+        "reason": "`review-todo.read` 端点删除、待办入口改由读动作判据推导，本 Requirement 的双入口登记与标题不再成立。",
+        "migration": "由新 Requirement「SD-H1 搜索必须正式接入唯一 HTTP 目录」承接搜索入口；待办入口的呈现判据归待办与入口判据能力承接。"
+      }
+    ]
+  },
+  "platform/web-shell-interaction-primitives": {
+    "added": [],
+    "modified": {
+      "右侧停靠区必须按独立权限组合所属贡献": [
+        [
+          "分别沿 `review-todo.read` 和 `agent-task.read` 独立判断入口权",
+          "分别沿「读审计与追溯」和「读工程业务事实」动作独立判断入口权；待办页签的入口资格 MUST 由读动作判据推导，MUST NOT 依赖已删除的独立待办端点"
+        ]
+      ],
+      "浏览器适配必须只消费 C09 公共传输契约": [
+        [
+          "- **THEN** 适配器按 C09 `/api/v1/projects/:projectId/{commands|queries}/:branch` 形状发送 JSON、同源 Cookie、工程/空间/资料引用和调用方提供的身份字段",
+          "- **THEN** 适配器按 C09 `/api/v1/projects/:projectId/{commands|queries}/:branch` 形状发送 JSON、同源 Cookie、工程/空间/资料引用、按命令或读面要求携带的单元参数和调用方提供的身份字段"
+        ],
+        [
+          "- **AND** 未知 branch、空工程、额外授权字段、开放 patch、URL 或文件路径在网络调用前失败",
+          "- **AND** 单元参数 MUST 与空间/资料引用分开表达且 MUST NOT 扩大当前可见范围；未知 branch、空工程、额外授权字段、开放 patch、URL 或文件路径在网络调用前失败"
+        ]
+      ]
+    },
+    "removed": []
+  }
+}

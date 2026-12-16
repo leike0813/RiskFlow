@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="ending" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">04 近期安排与甲方配合</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 76 1184 64">
+    <text x="48" y="106" font-size="24" font-weight="700" fill="#163B63">近期收尾安排与需要甲方配合的事项</text>
+    <text x="48" y="132" font-size="14" fill="#4A5A6A">把人工走查、正式界面修整和真实工程资料接入接上，一步步落到现场能用</text>
+  </g>
+
+  <!-- 左栏：课题组近期三项收口工作 -->
+  <g id="next-self" data-pptx-bounds="48 158 576 418">
+    <rect x="48" y="158" width="576" height="418" rx="8" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1.2"/>
+    <rect x="48" y="158" width="576" height="42" rx="8" fill="#163B63"/>
+    <rect x="48" y="188" width="576" height="12" fill="#163B63"/>
+    <text x="72" y="184" font-size="15" font-weight="700" fill="#FFFFFF">课题组近期要收尾的三件事</text>
+
+    <rect x="70" y="218" width="532" height="104" rx="6" fill="#FFFFFF" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="90" y="246" font-size="15" font-weight="700" fill="#163B63">1. 清空数据做一遍广白案例人工走查（进行中）</text>
+    <text x="90" y="272" font-size="13" fill="#4A5A6A">从空白数据库起步，找没参与开发的人员分别扮演操作员和项目管理员，
+      <tspan x="90" dy="21">按 11 步操作清单逐项走查填报、四类审批、重算核对和提示是否顺手。</tspan>
+    </text>
+
+    <rect x="70" y="336" width="532" height="104" rx="6" fill="#FFFFFF" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="90" y="364" font-size="15" font-weight="700" fill="#163B63">2. 照今天展示的界面把正式系统页面修整到位</text>
+    <text x="90" y="390" font-size="13" fill="#4A5A6A">后台算分与核心流程已经跑通；接下来照着本次展示的界面样式，
+      <tspan x="90" dy="21">把正式系统的排版、监测曲线图表和不同分辨率电脑的缩放显示统一起来。</tspan>
+    </text>
+
+    <rect x="70" y="454" width="532" height="104" rx="6" fill="#FFFFFF" stroke="#D5DCE4" stroke-width="1"/>
+    <text x="90" y="482" font-size="15" font-weight="700" fill="#163B63">3. 备齐内网安装包、操作说明书和论文软著材料</text>
+    <text x="90" y="508" font-size="13" fill="#4A5A6A">整理好断网环境下的安装盘、电脑端与网页端操作手册及运维检查表，
+      <tspan x="90" dy="21">同步整理广白案例验证实验数据，推进学术论文和软件著作权登记。</tspan>
+    </text>
+  </g>
+
+  <!-- 右栏：需甲方协同的三项输入 -->
+  <g id="next-client" data-pptx-bounds="656 158 576 418">
+    <rect x="656" y="158" width="576" height="418" rx="8" fill="#FFF9F2" stroke="#F2C894" stroke-width="1.2"/>
+    <rect x="656" y="158" width="576" height="42" rx="8" fill="#1B6E5C"/>
+    <rect x="656" y="188" width="576" height="12" fill="#1B6E5C"/>
+    <text x="680" y="184" font-size="15" font-weight="700" fill="#FFFFFF">下一阶段需要华南公司配合的三项输入</text>
+
+    <rect x="678" y="218" width="532" height="104" rx="6" fill="#FFFFFF" stroke="#E5D5C0" stroke-width="1"/>
+    <text x="698" y="246" font-size="15" font-weight="700" fill="#9A3412">1. 提供审定后的正式业务规则表</text>
+    <text x="698" y="272" font-size="13" fill="#4A5A6A">包括正式的风险源清单、指标评分标准、权重、风险矩阵和报警门槛，
+      <tspan x="698" dy="21">我们直接原样导入系统形成正式版本，不改动贵司定的管理口径。</tspan>
+    </text>
+
+    <rect x="678" y="336" width="532" height="104" rx="6" fill="#FFFFFF" stroke="#E5D5C0" stroke-width="1"/>
+    <text x="698" y="364" font-size="15" font-weight="700" fill="#9A3412">2. 提供典型区段的脱敏方案与监测日报</text>
+    <text x="698" y="390" font-size="13" fill="#4A5A6A">选一两个典型施工区段的脱敏施工方案、地勘资料和连续监测报表，
+      <tspan x="698" dy="21">拿真实工程试跑一遍并请专家复核，把准确率和精确率指标补齐。</tspan>
+    </text>
+
+    <rect x="678" y="454" width="532" height="104" rx="6" fill="#FFFFFF" stroke="#E5D5C0" stroke-width="1"/>
+    <text x="698" y="482" font-size="15" font-weight="700" fill="#9A3412">3. 明确项目部内网服务器与安装要求</text>
+    <text x="698" y="508" font-size="13" fill="#4A5A6A">确认现场内网服务器、显卡配置、网络隔离规定以及电脑端安装方式，
+      <tspan x="698" dy="21">配合开展断网环境下的现场部署测试和课题验收。</tspan>
+    </text>
+  </g>
+
+  <!-- 底部致谢收尾条 -->
+  <g id="ending-banner" data-pptx-bounds="48 596 1184 92">
+    <rect x="48" y="596" width="1184" height="92" rx="8" fill="#163B63"/>
+    <text x="76" y="638" font-size="22" font-weight="700" fill="#FFFFFF">感谢各位领导、专家指导！恳请批评指正</text>
+    <text x="76" y="666" font-size="13" fill="#E2ECF5">中国铁建股份有限公司科研计划项目（合同编号：2024-W08） · 子课题一：北京交通大学 / 中铁建华南建设有限公司</text>
+    <rect x="1084" y="622" width="120" height="40" rx="4" fill="#1B6E5C"/>
+    <text x="1144" y="647" text-anchor="middle" font-size="14" font-weight="700" fill="#FFFFFF">2026 年 12 月</text>
+  </g>
+</svg>

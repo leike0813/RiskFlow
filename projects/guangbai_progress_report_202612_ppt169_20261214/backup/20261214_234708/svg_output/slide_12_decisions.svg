@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#FFFFFF"/>
+
+  <g id="header" data-pptx-role="header" data-pptx-bounds="48 22 1184 42">
+    <text x="48" y="44" font-size="13" font-weight="700" fill="#163B63">03 全流程核心能力演示 · 人机协同审批与审计</text>
+    <text x="1232" y="44" text-anchor="end" font-size="11" fill="#4A5A6A">变径盾构施工安全风险智能识别及评估系统 · 子课题一阶段汇报</text>
+    <line x1="48" y1="60" x2="1232" y2="60" stroke="#D5DCE4" stroke-width="1"/>
+  </g>
+
+  <g id="title-block" data-pptx-bounds="48 78 1184 42">
+    <text x="48" y="108" font-size="24" font-weight="700" fill="#163B63">人机协同把关：集中决策队列与不可变审计台账</text>
+  </g>
+
+  <!-- 左侧：治理逻辑与审批边界（左文右图交替，无豆腐块） -->
+  <g id="governance-panel" data-pptx-bounds="48 144 332 520">
+    <rect x="48" y="144" width="332" height="84" rx="4" fill="#163B63"/>
+    <text x="66" y="176" font-size="15" font-weight="700" fill="#FFFFFF">安全工程的人机权责原则</text>
+    <text x="66" y="204" font-size="12" fill="#E2ECF5">智能体负责信息综合与方案建议；
+      <tspan x="66" dy="18">安全等级生效与处置执行始终由人决策。</tspan>
+    </text>
+
+    <text x="48" y="264" font-size="15" font-weight="700" fill="#163B63">四类集中审批节点</text>
+    <text x="48" y="292" font-size="13" fill="#1C2733">• 识别批次验收（核查机理与出处）
+      <tspan x="48" dy="24">• 风险评分接受或改判（把关等级）</tspan>
+      <tspan x="48" dy="24">• 处置方案采纳与关闭（审批下发）</tspan>
+      <tspan x="48" dy="24">• 偏差校准规则批准（控制版本更新）</tspan>
+    </text>
+    <text x="48" y="394" font-size="12" fill="#4A5A6A">预警确认单列值班已读接管，不与审批流程混淆。</text>
+
+    <line x1="48" y1="422" x2="380" y2="422" stroke="#D5DCE4" stroke-width="1"/>
+
+    <text x="48" y="454" font-size="15" font-weight="700" fill="#116948">岗位分离与防篡改留痕</text>
+    <text x="48" y="482" font-size="13" fill="#1C2733">同一工程内执行填报与审批发布分岗，
+      <tspan x="48" dy="22">操作员提交后对象版本随即冻结，</tspan>
+      <tspan x="48" dy="22">防止审批过程中数据被修改。</tspan>
+      <tspan x="48" dy="26">所有批准、改判与退回（退回必填</tspan>
+      <tspan x="48" dy="22">理由）同步写入不可变审计台账，</tspan>
+      <tspan x="48" dy="22">记录操作人、时间、版本与原始凭证。</tspan>
+    </text>
+  </g>
+
+  <!-- 右侧：大画幅原比例截图（814x520，1.565） -->
+  <g id="screen-frame" data-pptx-bounds="404 136 828 534">
+    <rect x="404" y="136" width="828" height="534" rx="4" fill="#F4F7FA" stroke="#D5DCE4" stroke-width="1.2"/>
+    <image href="../images/06-decision-queue.png" x="411" y="143" width="814" height="520" preserveAspectRatio="xMidYMid meet"/>
+  </g>
+
+  <g id="page-num" data-pptx-role="page-number" data-pptx-bounds="1180 684 52 24">
+    <text x="1232" y="702" text-anchor="end" font-size="11" fill="#4A5A6A">12</text>
+  </g>
+</svg>

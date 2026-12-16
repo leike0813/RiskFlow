@@ -1,0 +1,10 @@
+const fs = require('fs');
+const g2 = JSON.parse(fs.readFileSync('.scratch/simplify-risk-workflow/04-delta-G2.json', 'utf8'));
+const cap = g2['domain/warning-tasks-and-in-app-notification'];
+const dup = '### Requirement: 处置任务按工程风险与评估单元归集持续预警\n### Requirement: 处置任务按工程风险与空间归集持续预警\n';
+const fixed = '### Requirement: 处置任务按工程风险与评估单元归集持续预警\n';
+if (cap.added[0].split(dup).length !== 2) throw new Error('未命中重复标题片段');
+cap.added[0] = cap.added[0].replace(dup, fixed);
+fs.writeFileSync('.scratch/simplify-risk-workflow/04-delta-G2b.json', JSON.stringify({ 'domain/warning-tasks-and-in-app-notification': cap }, null, 2));
+console.log('written G2b; ADDED[0] head:');
+console.log(cap.added[0].split('\n').slice(0, 4).join(' | '));

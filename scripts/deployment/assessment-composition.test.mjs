@@ -1912,7 +1912,14 @@ describe("C27/C29 生产 Agent provider", () => {
       artifactRef: calibrationInput.frozenInputRef,
       purposeCode: "warning-response.calibration-input-snapshot",
       access: { projectId: "project-a", sourceAccessGrantRefs: [] },
-      evidenceReferences: [{ sourceVersion: reference("calibration-source") }],
+      evidenceReferences: [
+        { sourceVersion: reference("calibration-source") },
+        {
+          kind: "manual",
+          deliveryRef: { kind: "monitoring-delivery", reference: reference("delivery-a") },
+          recordKey: "settlement",
+        },
+      ],
     };
     const calibration = createDeploymentCalibrationAgentV1({
       readArtifactManifest: async () => calibrationManifest,

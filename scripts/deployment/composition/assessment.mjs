@@ -1368,10 +1368,12 @@ export const createDeploymentCalibrationAgentV1 = ({
         sourceScope: {
           requestedSourceVersionRefs: [
             ...new Map(
-              manifest.evidenceReferences.map(({ sourceVersion }) => [
-                JSON.stringify([sourceVersion.entityId, sourceVersion.versionId]),
-                { kind: "source-version", reference: sourceVersion },
-              ]),
+              manifest.evidenceReferences
+                .filter((evidence) => "sourceVersion" in evidence)
+                .map(({ sourceVersion }) => [
+                  JSON.stringify([sourceVersion.entityId, sourceVersion.versionId]),
+                  { kind: "source-version", reference: sourceVersion },
+                ]),
             ).values(),
           ],
           requestedSourceAccessGrantRefs: manifest.access.sourceAccessGrantRefs,

@@ -228,6 +228,11 @@ C28 偏差事实 MUST 只追加且可按稳定身份和精确版本读取，并�
 - **THEN** 系统 MUST 按校准建议提交权限冻结输入并沿用基准和证据的来源限制
 - **AND** 审批与创建知识修订草稿仍分别检查各自权限
 
+#### Scenario: 校准任务同时使用资料段和手工监测
+
+- **WHEN** 已冻结偏差依据含资料段与手工监测交付记录
+- **THEN** 任务 MUST 按资料实际版本申请读取权限，保留原清单的授权与监测证据，不得将监测交付当作资料版本
+
 ### Requirement: 校准整体策略与Agent校验身份按同一精确版本对应
 
 校准阶段calibrationValidationPolicyRef MUST 引用CalibrationValidationPolicyV1.policyRef；C08信封validationPolicyRef MUST 引用该bundle内的validationPolicyRef。任务读取 MUST 按冻结工程、calibration类型及外层精确ref解析同一bundle并核验两身份对应，继续执行当前权限、工件、模型/提示/工具/预算及任务绑定。不得将两种身份直接要求相等或因不相等删去信任校验。

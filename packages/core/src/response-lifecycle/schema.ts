@@ -6,6 +6,7 @@ import {
   EvidenceReferenceSchema,
   IdentifierSchema,
   IsoDateTimeSchema,
+  PersistedEvidenceReferenceSchema,
   VersionReferenceSchema,
   type VersionReference,
 } from "@riskflow/contracts/common";
@@ -389,7 +390,7 @@ export const ResponseDeviationFactV1Schema = z.strictObject({
   direction: ResponseDeviationDirectionV1Schema,
   predictedRiskState: RiskStateSchema,
   actualRiskState: RiskStateSchema,
-  evidenceReferences: z.array(EvidenceReferenceSchema).min(1),
+  evidenceReferences: z.array(PersistedEvidenceReferenceSchema).min(1),
   summary: IdentifierSchema,
   spatialScopeRef: SpatialScopeRefV1Schema,
   computedAt: IsoDateTimeSchema,

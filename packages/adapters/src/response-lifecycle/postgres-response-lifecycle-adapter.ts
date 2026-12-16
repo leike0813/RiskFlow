@@ -2954,7 +2954,7 @@ export class PostgresResponseLifecycleAdapter
         actualRiskState: assessment.riskState,
         evidenceReferences: [
           ...projected.evidenceReferences,
-          ...assessment.record.evidenceReferences.slice(0, 1),
+          ...actualIndicator.evidenceReferences,
         ],
         summary: `${computation.basis}:${computation.deviationValue}`,
         spatialScopeRef: {

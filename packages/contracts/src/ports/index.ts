@@ -7474,7 +7474,7 @@ export const DeviationViewV1Schema = z.strictObject({
   // 不压成等级标识符——那会丢掉解释偏差所需的两项分数。
   predictedRiskState: RiskStateSchema,
   actualRiskState: RiskStateSchema,
-  evidenceReferences: z.array(EvidenceReferenceSchema).max(256),
+  evidenceReferences: z.array(PersistedEvidenceReferenceSchema).max(256),
   computedAt: IsoDateTimeSchema,
 });
 export type DeviationViewV1 = z.infer<typeof DeviationViewV1Schema>;

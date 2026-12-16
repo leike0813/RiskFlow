@@ -297,6 +297,14 @@ describe.sequential("PostgreSQL calibration adapter", () => {
       thresholdExceeded: true,
       projectRuleBasis,
     });
+    fact.evidenceReferences.push({
+      kind: "manual",
+      deliveryRef: {
+        kind: "monitoring-delivery",
+        reference: { entityId: "c29-monitoring", versionId: "1" },
+      },
+      recordKey: "settlement",
+    });
     const evidenceCount = fact.evidenceReferences.length;
     fact.evidenceReferences.push(fact.evidenceReferences[0]!);
     const first = await fixture!.prepareInput({

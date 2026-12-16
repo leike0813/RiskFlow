@@ -5069,7 +5069,10 @@ export class PostgresWarningLifecycleAdapter
         validationPolicyRef: view.view.validationPolicyRef,
         measureReleaseRefs: [...view.view.measureReleaseRefs],
         decision: decisionResult,
-        actions: await this.#readActions(command, ["warning-response.submit-recommendation"]),
+        actions: await this.#readActions(command, [
+          "warning-response.submit-recommendation",
+          "warning-response.adopt-recommendation",
+        ]),
       },
     });
   }

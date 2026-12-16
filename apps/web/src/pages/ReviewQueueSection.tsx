@@ -22,6 +22,7 @@ import {
   prepareWarningTaskClosure,
   sendWarningTaskClosure,
   type WarningTaskCatalogItemView,
+  type WarningTaskView,
   sendApproval,
   type WarningCatalogView,
 } from "../api/operations";
@@ -157,7 +158,11 @@ function QueueItems({
                     ),
                     inputVersions: refs.flatMap((ref) => [ref.reference, ref.targetRef.reference]),
                     expectedFacts: refs.map((ref) => "approval.decided:" + ref.reference.entityId),
-                    externalEffects: ["逐项写入审批决定"],
+                    externalEffects: [
+                      point === "calibration-approval"
+                        ? "逐项创建未发布的校准草案"
+                        : "逐项写入审批决定",
+                    ],
                     impact: "high",
                     summary: {
                       action: "批量通过",
@@ -236,78 +241,98 @@ function OpenTasks() {
 }
 
 function CloseTask({ item, onClosed }: { item: WarningTaskCatalogItemView; onClosed: () => void }) {
-  const [reason, setReason] = useState("");
-  const scope = useProjectConfirmationScope();
   const { taskRef } = item;
   const { state, retry } = usePageQuery(
     (projectId, signal) => readWarningTask(projectId, taskRef, signal),
     [taskRef.reference.entityId, taskRef.reference.versionId],
   );
-  const permission = { kind: "business", actions: ["adopt-and-close-response"] } as const;
   return (
     <PageStateView state={state} title="关闭任务" onRetry={retry}>
-      {(task) => {
-        const availability = actionAvailability(task.actions, "warning-response.close-task");
-        if (!task.unit || availability !== "allowed") return <p>当前任务不可关闭</p>;
-        const unit = task.unit;
-        return (
-          <>
-            <label>
-              关闭原因码
-              <input value={reason} onChange={(event) => setReason(event.target.value)} />
-            </label>
-            <ConfirmButton
-              label="关闭任务"
-              tone="danger"
-              scope={scope}
-              requiredPermission={permission}
-              availability={
-                reason.trim()
-                  ? availabilityFromBusiness(availability, permission)
-                  : { kind: "unavailable", reason: "context-incomplete" }
-              }
-              intentRevision={JSON.stringify([taskRef, unit, reason])}
-              createPlan={() => {
-                if (scope?.kind !== "project" || !reason.trim())
-                  throw clientError("CONTRACT_INVALID");
-                const request = prepareWarningTaskClosure(scope.projectId, {
-                  unit,
-                  commandId: randomId(),
-                  warningResponseTaskRef: taskRef,
-                  reasonCode: reason.trim(),
-                });
-                const { commandId, idempotencyKey } = request.envelope;
-                return {
-                  confirmationId: "confirm-" + commandId,
-                  operationId: request.branch,
-                  scope,
-                  targets: [asContractReference(taskRef)],
-                  inputVersions: [taskRef.reference],
-                  expectedFacts: ["warning-response-task-closure:v1"],
-                  summary: {
-                    action: "关闭处置任务",
-                    target: item.riskEventSummary ?? item.occurredAt,
-                    impact: "停止归集后续预警，保留风险状态及现有记录。",
-                  },
-                  externalEffects: ["关闭不表示风险解除，也不取消在途运行"],
-                  impact: "high",
-                  commandId,
-                  idempotencyKey,
-                  request,
-                };
-              }}
-              submit={async (plan) => ({
-                kind: "reference",
-                resultRef: asContractReference(
-                  (await sendWarningTaskClosure(plan.request)).warningResponseTaskRef,
-                ),
-              })}
-              onSucceeded={onClosed}
-            />
-          </>
-        );
-      }}
+      {(task) => (
+        <CloseTaskForm
+          task={task}
+          targetLabel={item.riskEventSummary ?? item.occurredAt}
+          onClosed={() => onClosed()}
+        />
+      )}
     </PageStateView>
+  );
+}
+
+export function CloseTaskForm({
+  task,
+  targetLabel,
+  onClosed,
+}: {
+  task: WarningTaskView;
+  targetLabel: string;
+  onClosed?: (taskRef: WarningTaskView["taskRef"]) => void;
+}) {
+  const [reason, setReason] = useState("");
+  const scope = useProjectConfirmationScope();
+  const { taskRef } = task;
+  const permission = { kind: "business", actions: ["adopt-and-close-response"] } as const;
+  const availability = actionAvailability(task.actions, "warning-response.close-task");
+  if (!task.unit || availability !== "allowed") return <p>当前任务不可关闭</p>;
+  const unit = task.unit;
+  return (
+    <>
+      <label>
+        关闭原因码
+        <input value={reason} onChange={(event) => setReason(event.target.value)} />
+      </label>
+      <ConfirmButton
+        label="关闭任务"
+        tone="danger"
+        scope={scope}
+        requiredPermission={permission}
+        availability={
+          reason.trim()
+            ? availabilityFromBusiness(availability, permission)
+            : { kind: "unavailable", reason: "context-incomplete" }
+        }
+        intentRevision={JSON.stringify([taskRef, unit, reason])}
+        createPlan={() => {
+          if (scope?.kind !== "project" || !reason.trim()) throw clientError("CONTRACT_INVALID");
+          const request = prepareWarningTaskClosure(scope.projectId, {
+            unit,
+            commandId: randomId(),
+            warningResponseTaskRef: taskRef,
+            reasonCode: reason.trim(),
+          });
+          const { commandId, idempotencyKey } = request.envelope;
+          return {
+            confirmationId: "confirm-" + commandId,
+            operationId: request.branch,
+            scope,
+            targets: [asContractReference(taskRef)],
+            inputVersions: [taskRef.reference],
+            expectedFacts: ["warning-response-task-closure:v1"],
+            summary: {
+              action: "关闭处置任务",
+              target: targetLabel,
+              impact: "停止归集后续预警，保留风险状态及现有记录。",
+            },
+            externalEffects: ["关闭不表示风险解除，也不取消在途运行"],
+            impact: "high",
+            commandId,
+            idempotencyKey,
+            request,
+          };
+        }}
+        submit={async (plan) => ({
+          kind: "reference",
+          resultRef: asContractReference(
+            (await sendWarningTaskClosure(plan.request)).warningResponseTaskRef,
+          ),
+        })}
+        onSucceeded={(result) => {
+          if (result.kind !== "reference" || result.resultRef.kind !== "warning-response-task")
+            return;
+          onClosed?.(result.resultRef);
+        }}
+      />
+    </>
   );
 }
 

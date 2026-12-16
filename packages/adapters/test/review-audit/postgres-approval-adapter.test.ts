@@ -507,6 +507,40 @@ describe.sequential("PostgreSQL approval adapter", () => {
     expect(counts.audit).toBe("2");
   });
 
+  it.each([false, true])("直接采纳只决定一次，已有操作员提交=%s", async (pending) => {
+    const projectId = nextId("project-adoption");
+    const adapter = adapterFor();
+    const targetRef = {
+      kind: "recommendation-candidate",
+      reference: { entityId: "candidate", versionId: "1" },
+    } as const;
+    if (pending)
+      succeeded(
+        await adapter.submit({
+          ...identity(projectId, "propose", "operator"),
+          approvalPoint: "response-adoption",
+          targetRef,
+          reason: "现场沉降超限",
+        }),
+      );
+    const command = {
+      ...identity(projectId, "adopt", "admin"),
+      targetRef,
+      decision: {
+        reviewType: "response-candidate",
+        kind: "submit-revised-candidate",
+        revisedCandidateRef: targetRef,
+      },
+    } as const;
+    const { submission, decision } = succeeded(await adapter.decide(command)).value;
+    expect(submission.status).toBe("approved");
+    expect(submission.submittedByActorId).toBe(pending ? "operator" : "admin");
+    if (pending) expect(submission.submissionReason).toBe("现场沉降超限");
+    expect(decision.decidedByActorId).toBe("admin");
+    expect(succeeded(await adapter.decide(command)).value.decision).toEqual(decision);
+    expect(await countsFor(projectId)).toMatchObject({ submissions: "1", decisions: "1" });
+  });
+
   it("decide approves exactly once and keeps the decided submission immutable", async () => {
     const projectId = "project-approval-decide";
     const adapter = adapterFor();

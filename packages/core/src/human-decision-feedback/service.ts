@@ -18,7 +18,6 @@ import {
 import type { VersionReference } from "@riskflow/contracts/common";
 import {
   requiredActionsForBranchV1,
-  ModuleErrorV1Schema,
   WarningResponseRecordCommandV1Schema,
   type ActualAssessmentProofPortV1,
   type ApprovalDecisionRefV1,
@@ -436,7 +435,7 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
   // ------------------------------------------------------------------ 决定
 
   /**
-   * 处置审批：先以 C07 审批决定冻结批准或拒绝，再解析唯一正式建议并推进 C41。
+   * 先核对正式建议及执行前依据，避免采纳失败时留下已批准记录。
    * `return-upstream` 只保留退回语义，不写 C41 终局。
    */
   async #applyRecommendationApproval(
@@ -447,36 +446,8 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
         ? ADOPTION_BRANCH_V1
         : RETURN_RECOMMENDATION_BRANCH_V1;
     const verified = await this.#verify(command, branch);
-    const submissionTarget = command.payload.approvalSubmissionRef.targetRef;
-    if (
-      submissionTarget.kind !== command.payload.targetRef.kind ||
-      !sameRef(submissionTarget, command.payload.targetRef)
-    ) {
-      return {
-        kind: "failed",
-        error: ModuleErrorV1Schema.parse({
-          stageCode: "human-decision-feedback.approval-target-version-mismatch",
-          occurredAt: this.#nowIso(),
-          causalRunId: command.commandId,
-          code: "STALE_VERSION",
-          category: "concurrency",
-          retryable: false,
-          targetRef: command.payload.targetRef,
-        }),
-      };
-    }
-    if (
-      command.kind === "adopt-recommendation" &&
-      command.payload.decision.kind === "submit-revised-candidate" &&
-      (command.payload.targetRef.kind !== "recommendation-candidate" ||
-        !sameRef(command.payload.decision.revisedCandidateRef, command.payload.targetRef))
-    ) {
-      failHumanDecisionFeedback(
-        "human-decision-feedback-recommendation-unresolved",
-        "business-blocked",
-      );
-    }
-    const approval = await this.#ports.approval.decide({
+    const { targetRef, decision, reason, approvalSubmissionRef: submitted } = command.payload;
+    const input = {
       projectId: command.projectId,
       commandId: command.commandId,
       idempotencyKey: command.idempotencyKey,
@@ -484,23 +455,33 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
       issuedAt: command.issuedAt,
       authorizationContextRef: verified.authorizationContextRef,
       ...(command.unit === undefined ? {} : { unit: command.unit }),
-      approvalSubmissionRef: command.payload.approvalSubmissionRef,
-      targetRef: command.payload.targetRef,
-      decision: command.payload.decision,
-      ...(command.payload.reason === undefined ? {} : { reason: command.payload.reason }),
-    });
-    if (approval.kind === "failed") return approval;
-    const approvalDecisionRef = approval.value.decision.approvalDecisionRef;
-    if (command.payload.decision.kind === "return-upstream") {
+      targetRef,
+      decision,
+      ...(reason === undefined ? {} : { reason }),
+    };
+    if (decision.kind === "return-upstream" && submitted) {
+      const returned = await this.#ports.approval.decide({
+        ...input,
+        approvalSubmissionRef: submitted,
+      });
+      if (returned.kind === "failed") return returned;
       return {
         kind: "succeeded",
         result: {
           kind: "decided",
-          approvalSubmissionRef: approval.value.submission.approvalSubmissionRef,
-          approvalDecisionRef,
+          approvalSubmissionRef: submitted,
+          approvalDecisionRef: returned.value.decision.approvalDecisionRef,
         },
       };
     }
+    if (
+      decision.kind === "submit-revised-candidate" &&
+      !sameRef(decision.revisedCandidateRef, targetRef)
+    )
+      failHumanDecisionFeedback(
+        "human-decision-feedback-recommendation-unresolved",
+        "business-blocked",
+      );
     if (command.payload.targetRef.kind !== "recommendation-candidate") {
       failHumanDecisionFeedback("human-decision-feedback-recommendation-unresolved");
     }
@@ -526,17 +507,26 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
     }
     const recommendationRef = resolved.responseRecommendationRef;
     const context = await this.#readRecommendation(command, verified, recommendationRef);
-    const declined = command.payload.decision.kind === "reject";
-    const preActionMonitoringSnapshotRef =
+    const adoption =
       command.kind === "adopt-recommendation"
-        ? command.payload.preActionMonitoringSnapshotRef
+        ? { command, snapshot: await this.#selectPreActionSnapshot({ command, context }) }
         : undefined;
+    const approval = await this.#ports.approval.decide({
+      ...input,
+      ...(submitted
+        ? { approvalSubmissionRef: submitted }
+        : { targetRef: command.payload.targetRef }),
+    });
+    if (approval.kind === "failed") return approval;
+    const { approvalDecisionRef, approvalSubmissionRef } = approval.value.decision;
+    const declined = !adoption;
+    const preActionMonitoringSnapshotRef = adoption?.command.payload.preActionMonitoringSnapshotRef;
     const reasonCode = declined ? "approval-decision-rejected" : "approval-decision-approved";
     const decisionRef = decisionRefFor({
       projectId: command.projectId,
       responseRecommendationRef: recommendationRef,
       recommendationCandidateRef: command.payload.targetRef,
-      approvalSubmissionRef: command.payload.approvalSubmissionRef,
+      approvalSubmissionRef,
       approvalDecisionRef,
       commandId: command.commandId,
       idempotencyKey: command.idempotencyKey,
@@ -552,7 +542,7 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
       actorId: verified.actorId,
       responseRecommendationRef: recommendationRef,
       recommendationCandidateRef: command.payload.targetRef,
-      approvalSubmissionRef: command.payload.approvalSubmissionRef,
+      approvalSubmissionRef,
       approvalDecisionRef,
       decision: declined ? "declined" : "adopted",
       reasonCode,
@@ -577,78 +567,41 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
           result: { kind: "decline", routeDecisionRef: existing.decisionRef },
         };
       }
-      if (existing.state === "adopted") {
-        return await this.#settledOrResume(
-          command as AdoptRecommendationCommandV1,
-          context,
-          existing,
-        );
-      }
-      // 进行中的采纳（同身份被中断）：按原身份继续推进，不重复终局化（design D2）。
-      return await this.#continueAdoption(
-        command as AdoptRecommendationCommandV1,
-        context,
-        existing,
-        await this.#selectPreActionSnapshot({
-          command: command as AdoptRecommendationCommandV1,
-          context,
-        }),
-      );
     }
-    if (declined) {
-      const declined = await this.#ports.decisions.declineDecision({
+    const record = {
+      schemaVersion: "1" as const,
+      projectId: command.projectId,
+      decisionRef,
+      responseRecommendationRef: recommendationRef,
+      approvalSubmissionRef,
+      approvalDecisionRef,
+      spatialScopeRef: context.spatialScopeRef,
+      reasonCode,
+      decidedBy: verified.actorId,
+      decidedAt: command.issuedAt,
+      commandId: command.commandId,
+      idempotencyKey: command.idempotencyKey,
+      commandDigest,
+      auditTrailRef: auditTrailRefFor(command.commandId),
+    };
+    if (!adoption) {
+      const result = await this.#ports.decisions.declineDecision({
         authorization: verified,
-        decision: {
-          schemaVersion: "1",
-          projectId: command.projectId,
-          decisionRef,
-          responseRecommendationRef: recommendationRef,
-          approvalSubmissionRef: command.payload.approvalSubmissionRef,
-          approvalDecisionRef,
-          spatialScopeRef: context.spatialScopeRef,
-          state: "declined",
-          reasonCode,
-          decidedBy: verified.actorId,
-          decidedAt: command.issuedAt,
-          commandId: command.commandId,
-          idempotencyKey: command.idempotencyKey,
-          commandDigest,
-          auditTrailRef: auditTrailRefFor(command.commandId),
-        },
+        decision: { ...record, state: "declined" },
       });
-      if (declined.kind === "conflict") {
-        failHumanDecisionFeedback(declined.detailCode, "idempotency");
-      }
+      if (result.kind === "conflict") failHumanDecisionFeedback(result.detailCode, "idempotency");
       return {
         kind: "succeeded",
-        result: { kind: "decline", routeDecisionRef: declined.decision.decisionRef },
+        result: { kind: "decline", routeDecisionRef: result.decision.decisionRef },
       };
     }
-    // 顺序固定：先证明该建议冻结评估输入中的执行前监测快照，再按原键占用 pending 决定。
-    const adoptCommand = command as AdoptRecommendationCommandV1;
-    const preActionSnapshotRef = await this.#selectPreActionSnapshot({
-      command: adoptCommand,
-      context,
-    });
+    if (existing?.state === "adopted")
+      return this.#settledOrResume(adoption.command, context, existing);
+    if (existing)
+      return this.#continueAdoption(adoption.command, context, existing, adoption.snapshot);
     const reservation = await this.#ports.decisions.reserveAdoption({
       authorization: verified,
-      decision: {
-        schemaVersion: "1",
-        projectId: command.projectId,
-        decisionRef,
-        responseRecommendationRef: recommendationRef,
-        approvalSubmissionRef: command.payload.approvalSubmissionRef,
-        approvalDecisionRef,
-        spatialScopeRef: context.spatialScopeRef,
-        state: "pending-adoption",
-        reasonCode,
-        decidedBy: verified.actorId,
-        decidedAt: command.issuedAt,
-        commandId: command.commandId,
-        idempotencyKey: command.idempotencyKey,
-        commandDigest,
-        auditTrailRef: auditTrailRefFor(command.commandId),
-      },
+      decision: { ...record, state: "pending-adoption" },
     });
     if (reservation.kind === "conflict") {
       failHumanDecisionFeedback(reservation.detailCode, "idempotency");
@@ -658,10 +611,10 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
       failHumanDecisionFeedback("human-decision-feedback-decision-conflict", "business-blocked");
     }
     return await this.#continueAdoption(
-      adoptCommand,
+      adoption.command,
       context,
       reservation.decision,
-      preActionSnapshotRef,
+      adoption.snapshot,
     );
   }
 
@@ -774,8 +727,8 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
     // 复验过的那一份：同一调用身份再签一次会与命令级签发构成重放冲突，而且重新签发无法
     // 复述命令级请求的来源集。空间是否覆盖绑定由 C28 的绑定复验判定，不在签发处裁剪。
     const decisionAuthorization = await this.#verify(command, ADOPTION_BRANCH_V1);
-    const approvalDecisionRef = decision.approvalDecisionRef;
-    if (approvalDecisionRef === undefined) {
+    const { approvalDecisionRef, approvalSubmissionRef } = decision;
+    if (!approvalDecisionRef || !approvalSubmissionRef) {
       failHumanDecisionFeedback("human-decision-feedback-contract-drift", "terminal");
     }
     const decided = await this.#ports.responseLifecycle.recordDecision({
@@ -791,7 +744,7 @@ export class HumanDecisionFeedbackService implements HumanDecisionFeedbackPortV1
         authorization: decisionAuthorization,
         payload: {
           responseRecommendationRef: recommendationRef,
-          approvalSubmissionRef: command.payload.approvalSubmissionRef,
+          approvalSubmissionRef,
           approvalDecisionRef,
           decision: "adopted",
           reasonCode: decision.reasonCode,

@@ -3262,7 +3262,7 @@ export const WarningResponseRecordCommandV1Schema = z.discriminatedUnion("kind",
     "adopt-recommendation",
     z
       .strictObject({
-        approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
+        approvalSubmissionRef: ApprovalSubmissionRefV1Schema.optional(),
         targetRef: ResponseReviewTargetRefV1Schema,
         decision: approvalDecisionSubset("response-candidate", ["submit-revised-candidate"]),
         reason: commandReasonV1.optional(),
@@ -3270,12 +3270,24 @@ export const WarningResponseRecordCommandV1Schema = z.discriminatedUnion("kind",
         // 候选不唯一即安全失败，绝不猜测“最新监测”（C41 接线）。
         preActionMonitoringSnapshotRef: MonitoringSnapshotRefV1Schema.optional(),
       })
-      .superRefine((command, context) =>
-        checkApprovalCommand(command, context, "response-adoption", {
-          requireTargetMatch: true,
-          requireReason: false,
-        }),
-      ),
+      .superRefine((command, context) => {
+        if (command.approvalSubmissionRef)
+          checkApprovalCommand(
+            { ...command, approvalSubmissionRef: command.approvalSubmissionRef },
+            context,
+            "response-adoption",
+            {
+              requireTargetMatch: true,
+              requireReason: false,
+            },
+          );
+        else if (command.targetRef.kind !== "recommendation-candidate")
+          context.addIssue({
+            code: "custom",
+            path: ["targetRef"],
+            message: "expected a recommendation candidate",
+          });
+      }),
     WARNING_RESPONSE_ADOPT_RECOMMENDATION_REQUIRED_ACTIONS,
   ),
   commandSchema(

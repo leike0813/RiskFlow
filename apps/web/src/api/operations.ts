@@ -2748,11 +2748,40 @@ export const readApprovalSubmission = async (
   return detail;
 };
 
-export const sendApproval = async (request: PreparedCommandV1) => {
+export const sendApproval = async (
+  request: PreparedCommandV1,
+  onCalibrationPending?: (ref: KindRef) => void,
+) => {
   const result = asRecord(unwrapQueryResult(await sendPreparedCommand(request)));
   if (result.kind === "withdrawn" || result.kind === "resubmitted") {
     const { kind, reference } = ApprovalSubmissionRefV1Schema.parse(result.approvalSubmissionRef);
     return { kind, reference };
+  }
+  if (
+    request.branch === "warning-response.approve-calibration" ||
+    request.branch === "warning-response.return-calibration"
+  ) {
+    const { targetRef } = ApprovalSubmissionRefV1Schema.parse(result.approvalSubmissionRef);
+    const outcome = asRecord(request.envelope.payload.decision).kind;
+    if (
+      outcome !== "approve-draft-creation" &&
+      outcome !== "reject" &&
+      outcome !== "return-for-revision"
+    )
+      throw drift();
+    try {
+      return await sendCalibrationOutcome(
+        prepareCalibrationOutcome(
+          request.projectId,
+          targetRef,
+          asKindRef(result.approvalDecisionRef),
+          outcome,
+        ),
+      );
+    } catch (error) {
+      onCalibrationPending?.(targetRef);
+      throw error;
+    }
   }
   return asContractReference(result.approvalDecisionRef ?? result.routeDecisionRef);
 };
@@ -5230,16 +5259,36 @@ export const prepareRecommendationSubmission = (
   projectId: string,
   view: RecommendationView,
   reason: string,
+  snapshot: KindRef | null = null,
 ) => {
+  const adopt =
+    actionAvailability(view.actions, "warning-response.adopt-recommendation") === "allowed";
   if (
     !view.unit ||
-    !reason.trim() ||
+    (!adopt && !reason.trim()) ||
     view.decision.kind !== "succeeded" ||
     view.decision.decision ||
     view.validationResults.length !== 3 ||
     view.validationResults.some((check) => !check.pass)
   )
     throw clientError("CONTRACT_INVALID");
+  const targetRef = view.recommendationCandidateRef;
+  if (adopt)
+    return prepareCommand({
+      projectId,
+      branch: "warning-response.adopt-recommendation",
+      unit: view.unit,
+      payload: {
+        targetRef,
+        decision: {
+          reviewType: "response-candidate",
+          kind: "submit-revised-candidate",
+          revisedCandidateRef: targetRef,
+        },
+        ...(snapshot && { preActionMonitoringSnapshotRef: snapshot }),
+        ...(reason.trim() && { reason: reason.trim() }),
+      },
+    });
   return prepareCommand({
     projectId,
     branch: "warning-response.submit-recommendation",
@@ -5250,10 +5299,11 @@ export const prepareRecommendationSubmission = (
 
 export const sendRecommendationSubmission = async (request: PreparedCommandV1) => {
   const result = asRecord(unwrapQueryResult(await sendPreparedCommand(request)));
+  if (result.kind === "adoption") return asContractReference(result.routeDecisionRef);
   if (result.kind !== "submitted") throw drift();
   const ref = ApprovalSubmissionRefV1Schema.parse(result.approvalSubmissionRef);
   if (ref.approvalPoint !== "response-adoption") throw drift();
-  return ref.reference;
+  return { kind: ref.kind, reference: ref.reference };
 };
 
 /** 证据引用按公共 Schema 组装：`{locator, sourceVersion}`，页面传入已登记的精确来源段与来源版本。 */
@@ -5341,98 +5391,31 @@ export const sendResponseFeedback = async (
   return { feedbackRef: asKindRef(result.feedbackRef) };
 };
 
-export type CalibrationReviewOutcomeV1 = "reject" | "return-for-revision";
+export type CalibrationReviewOutcomeV1 =
+  "approve-draft-creation" | "reject" | "return-for-revision";
 
-export interface CalibrationReviewOutcomeSubmittedView {
-  readonly calibrationSuggestionRef: KindRef;
-  readonly outcome: "rejected" | "returned";
-  readonly deviationRecordRef: KindRef;
-  readonly deviationRecordVersionId: string;
-}
-
-/**
- * P-RS-05 校准收口：拒绝与退回走各自的公共分支，错误 outcome 在契约边界被拒绝。
- * 命令只接受精确建议与决定引用，不接受裸标识。
- */
-export const prepareCalibrationReviewOutcome = (
+/** 首次确认与中断后继续都使用已保存的决定。草案不会自动发布。 */
+export const prepareCalibrationOutcome = (
   projectId: string,
-  input: {
-    readonly commandId: string;
-    readonly calibrationSuggestionRef: KindRef;
-    readonly approvalDecisionRef: KindRef;
-    readonly outcome: CalibrationReviewOutcomeV1;
-  },
-): PreparedCommandV1 =>
+  calibrationSuggestionRef: KindRef,
+  approvalDecisionRef: KindRef,
+  outcome: CalibrationReviewOutcomeV1,
+) =>
   prepareCommand({
     projectId,
-    branch: "warning-response.calibration-review-outcome",
-    commandId: input.commandId,
-    payload: {
-      schemaVersion: "1",
-      calibrationSuggestionRef: input.calibrationSuggestionRef,
-      approvalDecisionRef: input.approvalDecisionRef,
-      outcome: input.outcome,
-    },
+    branch:
+      outcome === "approve-draft-creation"
+        ? "warning-response.calibration-governance-draft"
+        : "warning-response.calibration-review-outcome",
+    payload: { schemaVersion: "1", calibrationSuggestionRef, approvalDecisionRef, outcome },
   });
 
-export const sendCalibrationReviewOutcome = async (
-  prepared: PreparedCommandV1,
-  signal?: AbortSignal,
-): Promise<CalibrationReviewOutcomeSubmittedView> => {
-  const result = asRecord(unwrapQueryResult(await sendPreparedCommand(prepared, signal)));
-  const outcome = asString(result.outcome);
-  if (outcome !== "rejected" && outcome !== "returned") throw drift();
-  return {
-    calibrationSuggestionRef: asKindRef(result.calibrationSuggestionRef),
-    outcome,
-    deviationRecordRef: asKindRef(result.deviationRecordRef),
-    deviationRecordVersionId: asString(result.deviationRecordVersionId),
-  };
-};
-
-export interface CalibrationGovernanceDraftSubmittedView {
-  readonly governanceDraftRef: VersionRef;
-  readonly knowledgeRevisionRef: KindRef;
-  readonly candidateArtifactRef: KindRef;
-  readonly deviationRecordRef: KindRef;
-  readonly deviationRecordVersionId: string;
-}
-
-/**
- * P-RS-05 校准草案：只提交未发布修订，发布由既有知识治理负责，页面不得据此显示已发布。
- */
-export const prepareCalibrationGovernanceDraft = (
-  projectId: string,
-  input: {
-    readonly commandId: string;
-    readonly calibrationSuggestionRef: KindRef;
-    readonly approvalDecisionRef: KindRef;
-  },
-): PreparedCommandV1 =>
-  prepareCommand({
-    projectId,
-    branch: "warning-response.calibration-governance-draft",
-    commandId: input.commandId,
-    payload: {
-      schemaVersion: "1",
-      calibrationSuggestionRef: input.calibrationSuggestionRef,
-      approvalDecisionRef: input.approvalDecisionRef,
-      outcome: "approve-draft-creation",
-    },
-  });
-
-export const sendCalibrationGovernanceDraft = async (
-  prepared: PreparedCommandV1,
-  signal?: AbortSignal,
-): Promise<CalibrationGovernanceDraftSubmittedView> => {
-  const result = asRecord(unwrapQueryResult(await sendPreparedCommand(prepared, signal)));
-  return {
-    governanceDraftRef: asConfigRef(result.governanceDraftRef),
-    knowledgeRevisionRef: asKindRef(result.knowledgeRevisionRef),
-    candidateArtifactRef: asKindRef(result.candidateArtifactRef),
-    deviationRecordRef: asKindRef(result.deviationRecordRef),
-    deviationRecordVersionId: asString(result.deviationRecordVersionId),
-  };
+export const sendCalibrationOutcome = async (request: PreparedCommandV1) => {
+  const result = asRecord(unwrapQueryResult(await sendPreparedCommand(request)));
+  if (request.branch === "warning-response.calibration-governance-draft")
+    return asContractReference(result.knowledgeRevisionRef);
+  if (result.outcome !== "rejected" && result.outcome !== "returned") throw drift();
+  return asContractReference(result.deviationRecordRef);
 };
 
 // ------------------------------------------------------------------ 运行事实复核读取与批量人工修订

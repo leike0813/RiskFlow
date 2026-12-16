@@ -27,6 +27,7 @@ import {
   type ApprovalDecisionWritePortV1,
   type ApprovalDecisionWriteResultV1,
   type ApprovalDecideCommandV1,
+  type DirectAdoptionV1,
   type ApprovalResubmitCommandV1,
   type ApprovalResultV1,
   type ApprovalSubmissionCreateInputV1,
@@ -655,14 +656,18 @@ export class PostgresApprovalAdapter
   }
 
   async decide(
-    command: ApprovalDecideCommandV1,
+    command: ApprovalDecideCommandV1 | DirectAdoptionV1,
   ): Promise<ApprovalCommandResultV1<ApprovalDecisionWriteResultV1>> {
     const causalRunId = command.commandId;
-    const identity = identityRefOf(command.approvalSubmissionRef);
     try {
       const receipt = await this.#transactionUnit.execute(
         atomicCommand(command, "approval.decide.v1"),
-        async (context) => this.#decideInTransaction(context, command),
+        async (context) => {
+          const approvalSubmissionRef = command.approvalSubmissionRef
+            ? command.approvalSubmissionRef
+            : await this.#adoptionTarget(context, command);
+          return this.#decideInTransaction(context, { ...command, approvalSubmissionRef });
+        },
       );
       const submission = await this.#readSubmission(command.projectId, receipt.resultRef);
       const decision =
@@ -708,9 +713,64 @@ export class PostgresApprovalAdapter
       }
       return {
         kind: "failed",
-        error: moduleError({ code: failure.resultCode, targetRef: identity, causalRunId }),
+        error: moduleError({
+          code: failure.resultCode,
+          targetRef: identityRefOf(failure.approvalSubmissionRef),
+          causalRunId,
+        }),
       };
     }
+  }
+
+  /** 直接采纳与送审共用目标锁，已有待办保留提交人和理由。 */
+  async #adoptionTarget(context: TransactionContextV1, command: DirectAdoptionV1) {
+    const ref = this.#newSubmissionRef("response-adoption", command.targetRef)!;
+    if (command.unit)
+      await registerUnitPlacement(getPostgresTransaction(context), {
+        projectId: command.projectId,
+        commandId: command.commandId,
+        unit: command.unit,
+        fact: { factKind: command.targetRef.kind, ...command.targetRef.reference },
+      });
+    const tx = asApprovalTransaction(context);
+    const key = stableKeyOf(ref);
+    await this.#lockStableTarget(tx, command.projectId, key);
+    const prior = await tx
+      .selectFrom("business.approval_submissions")
+      .selectAll()
+      .where("project_id", "=", command.projectId)
+      .where("stable_target_key", "=", key)
+      .where("status", "!=", "withdrawn")
+      .where((eb) =>
+        eb.or([
+          eb("target_version_id", "=", command.targetRef.reference.versionId),
+          eb("status", "=", "submitted"),
+        ]),
+      )
+      .orderBy(sql`status = 'submitted'`, "desc")
+      .orderBy("recorded_at", "desc")
+      .limit(1)
+      .forUpdate()
+      .executeTakeFirst();
+    if (prior) return submissionFromRow(prior).approvalSubmissionRef;
+    const created = createApprovalSubmission({
+      projectId: command.projectId,
+      approvalSubmissionRef: ref,
+      submittedByActorId: command.actorId,
+      submittedAt: command.issuedAt,
+      recordedAt: nowIso(this.#now),
+    });
+    if (!created.ok)
+      throw approvalFailure({
+        ...created,
+        approvalSubmissionRef: ref,
+        targetRef: command.targetRef,
+      });
+    await tx
+      .insertInto("business.approval_submissions")
+      .values(submissionRow(created.value))
+      .execute();
+    return ref;
   }
 
   /** 事务内创建：随上游命令的回执、审计与事件原子提交，写端口不另立命令回执。 */
@@ -1211,7 +1271,7 @@ export class PostgresApprovalAdapter
 
   /** 决定被拒绝的审计只追加在独立事务里，不改写提交事实，也不产生命令回执。 */
   async #appendRejection(
-    command: ApprovalDecideCommandV1,
+    command: ApprovalCommandIdentityInput,
     failure: ApprovalFailure,
   ): Promise<void> {
     const recordedAt = nowIso(this.#now);

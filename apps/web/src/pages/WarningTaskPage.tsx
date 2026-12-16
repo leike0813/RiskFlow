@@ -1,5 +1,4 @@
 import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
-import { pages } from "../app/pageAddressTable";
 import { ObjectScope } from "./responseShared.js";
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -32,6 +31,7 @@ import ResponseExecutionSection from "./ResponseExecutionSection";
 import ResponseFeedbackSection from "./ResponseFeedbackSection";
 import ResponseCalibrationSection from "./ResponseCalibrationSection";
 import { WarningRecordSection } from "./WarningDetailPage";
+import { CloseTaskForm } from "./ReviewQueueSection";
 import {
   RESPONSE_EIGHT_RING_STEPS,
   RESPONSE_LATEST_RISK_LEVEL_LABEL,
@@ -352,9 +352,15 @@ export default function WarningTaskPage() {
                         action.availability === "allowed",
                     ) &&
                     searchParams.get("allScopes") !== "1" && (
-                      <Link to={projectPath(pages.F1.path + "?approvalPoint=response-adoption")}>
-                        到决定队列处理任务关闭
-                      </Link>
+                      <CloseTaskForm
+                        task={value}
+                        targetLabel={riskEvent ?? "处置任务"}
+                        onClosed={(closedTaskRef) => {
+                          const next = new URLSearchParams(searchParams);
+                          next.set("version", closedTaskRef.reference.versionId);
+                          setSearchParams(next, { replace: true });
+                        }}
+                      />
                     )}
                   <TechnicalDetails
                     items={[
@@ -591,7 +597,12 @@ const ResponseRecordBody = (input: {
     case "route-decision":
       return <ResponseDecisionBody recordRef={input.recordRef} />;
     case "response-recommendation":
-      return <ResponseRecommendationSection recordRef={input.recordRef} />;
+      return (
+        <ResponseRecommendationSection
+          key={JSON.stringify(input.recordRef)}
+          recordRef={input.recordRef}
+        />
+      );
     case "effect-forecast":
       return (
         <ResponseForecastSection recordRef={input.recordRef} context={{ taskRef: input.taskRef }} />

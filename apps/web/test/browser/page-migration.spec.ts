@@ -202,9 +202,9 @@ test("按记录与任务的版本读取八段追溯和处置进度", async ({ pa
   await expect(main.locator('[data-response-latest-level-state="present"]').first()).toBeVisible();
 });
 
-test("建议经决定队列采纳，执行和反馈按各自版本回读", async ({ page }) => {
+test("操作员建议经决定队列采纳，执行和反馈按各自版本回读", async ({ page }) => {
   test.setTimeout(180_000);
-  const main = await login(page);
+  const main = await login(page, "responder");
   const { entityId, versionId } = server.migrationTaskRef.reference;
   const task =
     server.origin +
@@ -232,11 +232,19 @@ test("建议经决定队列采纳，执行和反馈按各自版本回读", async
     );
   await page.goto(task + "&tab=recommendation");
   await main.getByRole("button", { name: "建议 1", exact: true }).click();
-  await main.locator("textarea").fill("现场沉降超限，请核查并调整推进速率");
+  await main.getByLabel("提出理由").fill("现场沉降超限，请核查并调整推进速率");
+  await expect(main.getByRole("button", { name: "采纳建议" })).toHaveCount(0);
   const submitted = await submit("提交建议", "submit-recommendation", "submitted");
-  await main.getByText("查看已提交的处置建议").click();
-  await expect(page).toHaveURL(
-    (url) => url.pathname === "/decisions/" + submitted.approvalSubmissionRef.reference.entityId,
+  await page.context().clearCookies();
+  await login(page);
+  const ref = submitted.approvalSubmissionRef.reference;
+  await page.goto(
+    server.origin +
+      "/decisions/" +
+      encodeURIComponent(ref.entityId) +
+      query +
+      "&version=" +
+      encodeURIComponent(ref.versionId),
   );
   const monitor = async (prefix: string) => {
     await field(prefix + "监测序列").selectOption({ label: "地表沉降监测点 · 地表沉降" });
@@ -274,6 +282,25 @@ test("建议经决定队列采纳，执行和反馈按各自版本回读", async
     "href",
     /\/decisions\/[^?]+\?version=/,
   );
+  // 决定成功后中断草案请求，回到校准详情只补办草案。
+  await main.getByRole("link", { name: "查看校准建议提交" }).click();
+  const draft = "**/commands/warning-response.calibration-governance-draft";
+  await page.route(draft, (route) => route.abort(), { times: 1 });
+  let approvals = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/commands/warning-response.approve-calibration")) approvals++;
+  });
+  const decision = await submit("批准生成草案", "approve-calibration", "decided");
+  await main.getByRole("alert").getByRole("button", { name: "校准详情" }).click();
+  await main.getByRole("button", { name: "创建治理草案" }).click();
+  const resumed = page.waitForResponse(draft);
+  await page.getByRole("dialog").last().getByRole("button", { name: "确认提交" }).click();
+  const receipt = await resumed;
+  expect(receipt.request().postDataJSON().payload.approvalDecisionRef).toEqual(
+    decision.approvalDecisionRef,
+  );
+  expect((await receipt.json()).result.knowledgeRevisionRef).toBeTruthy();
+  expect(approvals).toBe(1);
 });
 
 test("助手回应现有提案，返回原单元不追加业务写入", async ({ page }) => {

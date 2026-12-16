@@ -2593,6 +2593,18 @@ export class PostgresCalibrationAdapter
     const row = await this.#db
       .selectFrom("business.calibration_suggestions")
       .selectAll()
+      .select((eb) =>
+        eb
+          .exists(
+            eb
+              .selectFrom("business.calibration_suggestion_lineage_reservations")
+              .select("reservation_id")
+              .where("project_id", "=", input.projectId)
+              .where("predecessor_suggestion_id", "=", suggestionRef.entityId)
+              .where("predecessor_suggestion_version_id", "=", suggestionRef.versionId),
+          )
+          .as("returned"),
+      )
       .where("project_id", "=", input.projectId)
       .where("suggestion_id", "=", suggestionRef.entityId)
       .where("version_id", "=", suggestionRef.versionId)
@@ -2605,7 +2617,7 @@ export class PostgresCalibrationAdapter
     if (row === undefined) {
       return { kind: "failed", error: { code: "CALIBRATION_SUGGESTION_NOT_FOUND" } };
     }
-    const suggestion = row as SuggestionRow;
+    const suggestion = row;
     // 审批点提交不再创建复核任务：历史建议仍给原复核任务引用，新建议不伪造。
     const reviewTaskRef = ReviewTaskRefV1Schema.safeParse(suggestion.review_task_ref);
     const candidate = CalibrationCandidateV1Schema.parse(suggestion.candidate_payload);
@@ -2687,7 +2699,7 @@ export class PostgresCalibrationAdapter
           versionId: suggestion.validation_policy_version_id,
         },
         operations: operationValidationsOf(candidate, validation),
-        status: suggestionStatusOf(record.review_status),
+        status: row.returned ? "returned" : suggestionStatusOf(record.review_status),
         ...(reviewTaskRef.success ? { reviewTaskRef: reviewTaskRef.data } : {}),
         deviationRecordRef: {
           kind: "deviation-record",
@@ -2741,7 +2753,10 @@ export class PostgresCalibrationAdapter
    */
   async #readFrozenAgentPolicy(
     input: CalibrationReadViewInputV1,
-    suggestion: SuggestionRow,
+    suggestion: Pick<
+      SuggestionRow,
+      "frozen_input_artifact_id" | "frozen_input_artifact_version_id"
+    >,
   ): Promise<
     | {
         readonly kind: "succeeded";
@@ -3128,7 +3143,7 @@ const relationAfterSql = (
 
 /**
  * 公共状态：偏差记录版本上的复核状态是唯一登记处，按建议状态词汇投影。
- * 退回不在本建议上登记决定，而是产生后继建议，因此本建议仍为待复核。
+ * 退回生成后继版本，原建议的退回状态从后继预留记录读取。
  */
 const suggestionStatusOf = (reviewStatus: string): CalibrationSuggestionStatusV1 => {
   switch (reviewStatus) {

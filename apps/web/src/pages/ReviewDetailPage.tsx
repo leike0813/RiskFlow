@@ -34,6 +34,7 @@ import {
 import { ResponseMonitoringPicker } from "./ResponseExecutionSection";
 import { AssessmentScoringReview } from "./AssessmentScoringReview";
 import { calibrationOperationSummary } from "./ResponseCalibrationSection";
+import { ResponseRecordLink } from "./responseShared";
 import "./ReviewDetailPage.css";
 
 type IdentificationReviewDetailView = {
@@ -179,6 +180,7 @@ export function ApprovalPanel({
   const [reason, setReason] = useState("");
   const [snapshot, setSnapshot] = useState<KindRef | null>(null);
   const [index, setIndex] = useState(0);
+  const [calibrationIssue, setCalibrationIssue] = useState<KindRef>();
   const scope = useProjectConfirmationScope();
   const ref = detail.approvalSubmissionRef;
   const revision = revisions[index];
@@ -200,7 +202,11 @@ export function ApprovalPanel({
       ? "保留已撤回记录，以新理由提交同一份材料"
       : kind === "withdraw"
         ? "该提交将退出决定队列"
-        : "决定将写入审计记录，提交后不可撤销";
+        : kind === "approve-draft-creation"
+          ? "创建未发布的校准草案"
+          : ref.approvalPoint === "calibration-approval"
+            ? "保存校准决定并登记处理结果"
+            : "决定将写入审计记录，提交后不可撤销";
     return {
       confirmationId: "confirm-" + commandId,
       operationId: request.branch,
@@ -227,6 +233,13 @@ export function ApprovalPanel({
       request,
     };
   };
+  if (calibrationIssue)
+    return (
+      <p role="alert">
+        校准决定已保存，后续登记未完成。请到
+        <ResponseRecordLink recordRef={calibrationIssue}>校准详情</ResponseRecordLink>继续。
+      </p>
+    );
   return (
     <Card title="处理提交">
       {actions.includes("approve-revised-candidate") && (
@@ -271,7 +284,7 @@ export function ApprovalPanel({
                 createPlan={() => plan(kind)}
                 submit={async (frozen) => ({
                   kind: "reference",
-                  resultRef: await sendApproval(frozen.request),
+                  resultRef: await sendApproval(frozen.request, setCalibrationIssue),
                 })}
                 onSucceeded={(result) => {
                   if (

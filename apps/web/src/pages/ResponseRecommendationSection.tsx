@@ -1,4 +1,3 @@
-import { pages } from "../app/pageAddressTable.js";
 import { useState, type MouseEvent } from "react";
 import { Link } from "react-router-dom";
 import { ResponseRecommendationSchema } from "@riskflow/contracts/records";
@@ -21,18 +20,13 @@ import {
 } from "../api/operations";
 import { FieldRow } from "./assessmentResponseShared";
 import { buildResponseWorkspacePath } from "./responseShared";
+import { ResponseMonitoringPicker } from "./ResponseExecutionSection";
 import "./assessment-response.css";
 
 const RECOMMENDATION_CHECK_LABEL: Readonly<Record<string, string>> = {
   "trigger-consistency": "触发指标一致性",
   "standards-compliance": "规范合规性",
   "site-feasibility": "现场资源与工序可执行性",
-};
-
-const REVIEW_STATUS_LABEL: Readonly<Record<string, string>> = {
-  pending: "待复核",
-  approved: "已批准",
-  rejected: "已拒绝",
 };
 
 export interface ResponseRecommendationSectionProps {
@@ -49,11 +43,8 @@ export default function ResponseRecommendationSection({
   const { context } = useEngineering();
   const projectPath = useProjectPath();
   const [reason, setReason] = useState("");
-  const [submitted, setSubmitted] = useState<{
-    entityId: string;
-    versionId: string;
-    forRecord: string;
-  }>();
+  const [snapshot, setSnapshot] = useState<KindRef | null>(null);
+  const [submitted, setSubmitted] = useState<string>();
   const recordKey = JSON.stringify([context.revision, recordRef]);
 
   const recommendation = usePageQuery<RecommendationView>(
@@ -62,8 +53,6 @@ export default function ResponseRecommendationSection({
   );
 
   const scope = useProjectConfirmationScope();
-
-  const permission = { kind: "business", actions: ["propose-response-recommendation"] } as const;
 
   return (
     <PageStateView
@@ -74,6 +63,15 @@ export default function ResponseRecommendationSection({
     >
       {(value) => {
         const body = ResponseRecommendationSchema.parse(value.recommendation);
+        const adopt =
+          actionAvailability(value.actions, "warning-response.adopt-recommendation") === "allowed";
+        const permission = adopt
+          ? ({ kind: "business", actions: ["adopt-and-close-response"] } as const)
+          : ({ kind: "business", actions: ["propose-response-recommendation"] } as const);
+        const label = adopt ? "采纳建议" : "提交建议";
+        const impact = adopt
+          ? "登记采纳决定并启动效果预测，现场执行另行登记"
+          : "提交项目管理员决定";
         const taskPath = buildResponseWorkspacePath({
           taskId: value.taskRef.reference.entityId,
           version: value.taskRef.reference.versionId,
@@ -87,10 +85,6 @@ export default function ResponseRecommendationSection({
         return (
           <>
             <Card title="处置建议">
-              <p className="ar-note">
-                本页读取已通过三项校验的正式建议。措施顺序与正文来自冻结建议，
-                采纳、拒绝及随后的现场执行分别登记。
-              </p>
               <ol style={{ marginTop: 12, paddingLeft: 20 }}>
                 {body.implementationOrder.map((measureId, index) => {
                   const measure = body.measureItems.find((item) => item.measureId === measureId);
@@ -103,11 +97,6 @@ export default function ResponseRecommendationSection({
                 })}
               </ol>
               <dl>
-                <FieldRow label="建议状态">
-                  <StatusTag tone={body.reviewStatus === "approved" ? "success" : "review"}>
-                    {REVIEW_STATUS_LABEL[body.reviewStatus] ?? "状态已登记"}
-                  </StatusTag>
-                </FieldRow>
                 <FieldRow label="所属任务">
                   <Link
                     to={projectPath(taskPath)}
@@ -177,13 +166,15 @@ export default function ResponseRecommendationSection({
             <Card title="人工决定" style={{ marginTop: 16 }}>
               {value.decision.kind === "failed" ? (
                 <p className="ar-note">
-                  决定来源当前不可用（{value.decision.errorCode}）。
+                  暂时无法读取决定。
                   <button type="button" className="ar-chip" onClick={recommendation.retry}>
                     重试决定来源
                   </button>
                 </p>
               ) : value.decision.decision === undefined ? (
-                <p className="ar-note">尚未形成人工决定。</p>
+                <p className="ar-note">
+                  {submitted === recordKey ? "已提交，等待项目管理员决定。" : "尚未采纳"}
+                </p>
               ) : (
                 <dl>
                   <FieldRow label="结论">
@@ -209,89 +200,93 @@ export default function ResponseRecommendationSection({
 
             {value.decision.kind === "succeeded" &&
               value.decision.decision === undefined &&
-              (submitted?.forRecord === recordKey ? (
-                <Link
-                  to={projectPath(
-                    pages.F1.path +
-                      "/" +
-                      encodeURIComponent(submitted.entityId) +
-                      "?version=" +
-                      encodeURIComponent(submitted.versionId),
-                  )}
-                >
-                  查看已提交的处置建议
-                </Link>
-              ) : (
-                value.unit && (
-                  <Card title="提出建议">
-                    <label>
-                      提出理由
-                      <textarea
-                        value={reason}
-                        maxLength={4000}
-                        onChange={(e) => setReason(e.target.value)}
-                      />
-                    </label>
-                    <ConfirmButton
-                      label="提交建议"
-                      scope={scope}
-                      requiredPermission={permission}
-                      availability={
-                        !reason.trim() ||
-                        value.validationResults.length !== 3 ||
-                        value.validationResults.some((item) => !item.pass)
-                          ? { kind: "unavailable", reason: "context-incomplete" }
-                          : availabilityFromBusiness(
-                              actionAvailability(
-                                value.actions,
-                                "warning-response.submit-recommendation",
-                              ),
-                              permission,
-                            )
-                      }
-                      intentRevision={JSON.stringify([recordKey, reason, value.unit])}
-                      createPlan={() => {
-                        if (scope?.kind !== "project") throw clientError("CONTRACT_INVALID");
-                        const request = prepareRecommendationSubmission(
-                          scope.projectId,
-                          value,
-                          reason,
-                        );
-                        const { commandId, idempotencyKey } = request.envelope;
-                        return {
-                          confirmationId: "confirm-" + commandId,
-                          operationId: request.branch,
-                          scope,
-                          request,
-                          targets: [asContractReference(value.recommendationCandidateRef)],
-                          inputVersions: [
-                            value.responseRecommendationRef.reference,
-                            value.recommendationCandidateRef.reference,
-                          ],
-                          expectedFacts: ["approval.submitted"],
-                          externalEffects: ["登记待决处置建议"],
-                          impact: "standard",
-                          commandId,
-                          idempotencyKey,
-                          summary: {
-                            action: "提交建议",
-                            target: "当前处置建议",
-                            impact: "进入决定队列，等待采纳或退回",
-                          },
-                        };
-                      }}
-                      submit={async (plan) => {
-                        const reference = await sendRecommendationSubmission(plan.request);
-                        setSubmitted({ ...reference, forRecord: recordKey });
-                        return {
-                          kind: "reference",
-                          resultRef: { kind: "approval-submission", reference },
-                        };
-                      }}
+              submitted !== recordKey &&
+              value.unit && (
+                <Card title={adopt ? "采纳处置建议" : "提出建议"}>
+                  {adopt && (
+                    <ResponseMonitoringPicker
+                      label="执行前监测"
+                      value={snapshot}
+                      onChange={setSnapshot}
                     />
-                  </Card>
-                )
-              ))}
+                  )}
+                  <label>
+                    {adopt ? "采纳理由（选填）" : "提出理由"}
+                    <textarea
+                      value={reason}
+                      maxLength={4000}
+                      onChange={(e) => setReason(e.target.value)}
+                    />
+                  </label>
+                  <ConfirmButton
+                    label={label}
+                    scope={scope}
+                    requiredPermission={permission}
+                    availability={
+                      (!adopt && !reason.trim()) ||
+                      value.validationResults.length !== 3 ||
+                      value.validationResults.some((item) => !item.pass)
+                        ? { kind: "unavailable", reason: "context-incomplete" }
+                        : availabilityFromBusiness(
+                            actionAvailability(
+                              value.actions,
+                              adopt
+                                ? "warning-response.adopt-recommendation"
+                                : "warning-response.submit-recommendation",
+                            ),
+                            permission,
+                          )
+                    }
+                    intentRevision={JSON.stringify([
+                      recordKey,
+                      reason,
+                      value.unit,
+                      adopt,
+                      snapshot,
+                    ])}
+                    createPlan={() => {
+                      if (scope?.kind !== "project") throw clientError("CONTRACT_INVALID");
+                      const request = prepareRecommendationSubmission(
+                        scope.projectId,
+                        value,
+                        reason,
+                        snapshot,
+                      );
+                      const { commandId, idempotencyKey } = request.envelope;
+                      return {
+                        confirmationId: "confirm-" + commandId,
+                        operationId: request.branch,
+                        scope,
+                        request,
+                        targets: [asContractReference(value.recommendationCandidateRef)],
+                        inputVersions: [
+                          value.responseRecommendationRef.reference,
+                          value.recommendationCandidateRef.reference,
+                          ...(adopt && snapshot ? [snapshot.reference] : []),
+                        ],
+                        expectedFacts: [adopt ? "approval.decided" : "approval.submitted"],
+                        externalEffects: [impact],
+                        impact: "standard",
+                        commandId,
+                        idempotencyKey,
+                        summary: {
+                          action: label,
+                          target: "当前处置建议",
+                          impact,
+                        },
+                      };
+                    }}
+                    submit={async (plan) => {
+                      const resultRef = await sendRecommendationSubmission(plan.request);
+                      if (resultRef.kind === "approval-submission") setSubmitted(recordKey);
+                      return { kind: "reference", resultRef };
+                    }}
+                    onSucceeded={() => {
+                      if (adopt) recommendation.retry();
+                    }}
+                  />
+                </Card>
+              )}
             <Card title="追溯与重放" style={{ marginTop: 16 }}>
               <p className="ar-note">以下为建议、政策与人工决定的精确引用，供审计核对。</p>
               <TechnicalDetails

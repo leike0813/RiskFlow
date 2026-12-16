@@ -1564,26 +1564,15 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
   ).toBeGreaterThan(0);
   const recommendationRef = recommendationRefs[0];
 
-  // 建议通过三项校验后仍须提交，决定队列的目标是候选版本。
+  // 项目管理员对正式建议直接作决定，无需自行送审。
   await page.goto(
     server.origin + responseWorkspace(real.taskRef, "recommendation", recommendationRef),
   );
-  await page.getByLabel("提出理由").fill("现场沉降超限，请核查并调整推进速率");
-  await page.getByRole("button", { name: "提交建议", exact: true }).click();
-  const submission = page.waitForResponse((response) =>
-    response.url().endsWith("/commands/warning-response.submit-recommendation"),
-  );
-  await confirmationDialog(page).getByRole("button", { name: "确认提交" }).click();
-  const receipt = await submission;
-  const submitted = await receipt.json();
-  expect(receipt.status(), JSON.stringify(submitted)).toBe(200);
-  const { entityId, versionId } = submitted.result.approvalSubmissionRef.reference;
-  await page.getByRole("link", { name: "查看已提交的处置建议" }).click();
-  await expect(page).toHaveURL(
-    (url) =>
-      url.pathname === "/decisions/" + encodeURIComponent(entityId) &&
-      url.searchParams.get("version") === versionId,
-  );
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (/\/commands\/warning-response\.(submit|adopt)-recommendation$/.test(request.url()))
+      writes.push(request.url());
+  });
   await page
     .getByRole("combobox", { name: "执行前监测序列", exact: true })
     .selectOption({ label: "地表沉降监测点 · 地表沉降" });
@@ -1591,6 +1580,10 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
     .getByRole("combobox", { name: "执行前监测快照", exact: true })
     .selectOption(JSON.stringify(server.settlementMonitoringSnapshotRef));
   await expect(page.getByRole("button", { name: "采纳建议", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "采纳建议", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expectConfirmationClosed(page);
+  expect(writes).toHaveLength(0);
   await page.getByRole("button", { name: "采纳建议", exact: true }).click();
   const adoptionResponse = page.waitForResponse((response) =>
     response.url().includes("/commands/warning-response.adopt-recommendation"),
@@ -1600,8 +1593,11 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
   const adopted = { status: adoptionHttp.status(), body: await adoptionHttp.json() };
   expect(adopted.status, `采纳应成立，实际 ${JSON.stringify(adopted.body)}`).toBe(200);
   expect(adopted.body.result.kind, JSON.stringify(adopted.body)).toBe("adoption");
-  await expect(page.locator("[data-review-status=approved]")).toBeVisible();
+  expect(adopted.body.result.approvalDecisionRef.kind).toBe("approval-decision");
+  expect(adopted.body.result.forecastRunRef.kind).toBe("workflow-run");
+  expect(writes).toEqual([adoptionHttp.url()]);
   await expectConfirmationClosed(page);
+  await expect(page.getByText("已采纳", { exact: true })).toBeVisible();
 
   // ---- 5. 采纳已真实跑通预测运行：回读任务关系拿到真实 effectForecastRef ----
   const forecastRead = await postBranch(
@@ -1766,6 +1762,9 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
   // 从真实反馈生成的审批提交进入决定队列，批准后只创建未发布草案。
   await page.getByRole("link", { name: "查看校准建议提交" }).click();
   await page.locator("[data-review-decision=approve-draft-creation] button").click();
+  const draftResponse = page.waitForResponse((response) =>
+    response.url().includes("/commands/warning-response.calibration-governance-draft"),
+  );
   const approval = page.waitForResponse((response) =>
     response.url().endsWith("/commands/warning-response.approve-calibration"),
   );
@@ -1775,17 +1774,12 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
   expect(decision.status(), JSON.stringify(approved)).toBe(200);
   expect(approved.result.approvalDecisionRef.kind).toBe("approval-decision");
   await expect(page.locator("[data-review-status=approved]")).toBeVisible();
-  await page.goto(server.origin + calibrationPage);
-  await page.getByRole("button", { name: "创建治理草案", exact: true }).click();
-  const draftResponse = page.waitForResponse((response) =>
-    response.url().includes("/commands/warning-response.calibration-governance-draft"),
-  );
-  await confirmationDialog(page).getByRole("button", { name: "确认提交" }).click();
   const draftHttp = await draftResponse;
   const draftBody = await draftHttp.json();
   expect(draftHttp.status(), JSON.stringify(draftBody)).toBe(200);
   expect(draftBody.result.knowledgeRevisionRef).toBeTruthy();
   await expectConfirmationClosed(page);
+  await page.goto(server.origin + calibrationPage);
   const knowledgeDetails = await openTechnicalDetails(
     page.locator("main"),
     draftBody.result.knowledgeRevisionRef.reference.entityId,
@@ -3269,12 +3263,6 @@ test("任务关闭经高影响确认形成新版本，取消零写入且历史�
   };
   const target = responseWorkspace(taskRef, "warning");
   await page.goto(server.origin + target);
-  await expect(page.getByRole("button", { name: "关闭任务", exact: true })).toHaveCount(0);
-  await page.getByRole("link", { name: "到决定队列处理任务关闭" }).click();
-  await page
-    .locator("main")
-    .getByRole("button", { name: /过挖导致/ })
-    .click();
   let writes = 0;
   const count = (request) => {
     if (request.url().endsWith("/commands/warning-response.close-task")) writes += 1;
@@ -3303,6 +3291,9 @@ test("任务关闭经高影响确认形成新版本，取消零写入且历史�
   expect(closedRef.reference.entityId).toBe(taskRef.reference.entityId);
   expect(closedRef.reference.versionId).not.toBe(taskRef.reference.versionId);
   await expectConfirmationClosed(page);
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.get("version") === closedRef.reference.versionId,
+  );
   await expect(page.getByLabel("关闭原因码")).toHaveCount(0);
   const closedRecord = await read({ operation: "task-read", warningResponseTaskRef: closedRef });
   expect(closedRecord.status).toBe("closed");

@@ -796,7 +796,7 @@ describe.sequential("PostgreSQL calibration adapter", () => {
       ),
     ).toMatchObject({ kind: "failed", error: { code: "BUSINESS_BLOCKED", retryable: false } });
 
-    /* 退回：不追加记录版本，建议行保持原事实，决定经回执与审计可追溯。 */
+    /* 退回追加后继版本，原建议行保持不变。 */
     const returnedRowBefore = JSON.stringify(
       (await suggestionRows()).find(
         (row) => row.suggestion_id === returned.result.calibrationSuggestionRef.reference.entityId,
@@ -837,6 +837,13 @@ describe.sequential("PostgreSQL calibration adapter", () => {
       kind: "succeeded",
       result: { outcome: "returned", deviationRecordVersionId: "2" },
     });
+    expect(
+      await calibrationRead({
+        invocationId: "c29-return-complete",
+        suggestionRef: returned.result.calibrationSuggestionRef,
+        scopeRef: fixture!.rootScopeRef,
+      }),
+    ).toMatchObject({ kind: "succeeded", view: { status: "returned" } });
     expect(
       await rowsFor(returned.prepared.result.deviationRecordRef.reference.entityId),
     ).toMatchObject([

@@ -496,6 +496,15 @@ export interface ApprovalSubmissionWritePortV1 {
 
 export interface ApprovalDecisionWritePortV1 {
   decide(
-    command: ApprovalDecideCommandV1,
+    command: ApprovalDecideCommandV1 | DirectAdoptionV1,
   ): Promise<ApprovalCommandResultV1<ApprovalDecisionWriteResultV1>>;
 }
+
+/** 管理员直接采纳正式建议时，由决定事务冻结同一目标。 */
+export type DirectAdoptionV1 = Omit<
+  ApprovalDecideCommandV1,
+  "approvalSubmissionRef" | "targetRef"
+> & {
+  readonly approvalSubmissionRef?: undefined;
+  readonly targetRef: Extract<ReviewTargetRefV1, { kind: "recommendation-candidate" }>;
+};

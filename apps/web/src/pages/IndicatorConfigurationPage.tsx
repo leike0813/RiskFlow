@@ -73,6 +73,13 @@ export default function IndicatorConfigurationPage() {
         </header>
 
         <GovernanceGroupNav groupId="governance-mechanism" />
+        <nav className="rf-subtabs" aria-label="指标与量化配置分节">
+          {INDICATOR_CONFIGURATION_TYPES_V1.map((definitionType) => (
+            <a key={definitionType} className="rf-subtab" href={`#config-${definitionType}`}>
+              {INDICATOR_CONFIGURATION_LABELS_V1[definitionType]}
+            </a>
+          ))}
+        </nav>
         {catalog && (
           <AssessmentConfigurationImport
             key={selector.projectId}
@@ -81,7 +88,12 @@ export default function IndicatorConfigurationPage() {
         )}
 
         {INDICATOR_CONFIGURATION_TYPES_V1.map((definitionType) => (
-          <div key={definitionType + refresh} className="gov-section">
+          <section
+            key={definitionType + refresh}
+            id={`config-${definitionType}`}
+            className="gov-section"
+            data-config-section={definitionType}
+          >
             <GovernanceCatalogSection
               definitionType={definitionType}
               title={INDICATOR_CONFIGURATION_LABELS_V1[definitionType]}
@@ -89,7 +101,7 @@ export default function IndicatorConfigurationPage() {
               allowedDefinitionTypes={INDICATOR_CONFIGURATION_TYPES_V1}
               renderBody={(body: GovernanceBodyView) => <ConfigurationBody body={body} />}
             />
-          </div>
+          </section>
         ))}
       </div>
     </>
@@ -488,29 +500,47 @@ function StrategyAxis({
   );
 }
 
-/** 权重表：指标名称未在配置读面登记时，保留指标引用为辅助信息。 */
+/** 权重表：展示可视化权重占比条与精确百分比，指标名称未登记时保留指标引用。 */
 function WeightTable({
   weights,
 }: {
   readonly weights: readonly { readonly indicatorId: string; readonly basisPoints: number }[];
 }) {
   return (
-    <table className="data-table">
-      <thead>
-        <tr>
-          <th>指标</th>
-          <th className="gov-num">权重</th>
-        </tr>
-      </thead>
-      <tbody>
-        {weights.map((weight) => (
-          <tr key={weight.indicatorId}>
-            <td>{weight.indicatorId}</td>
-            <td className="gov-num">{weight.basisPoints / 100}%</td>
+    <div className="rf-table-wrap">
+      <table className="data-table">
+        <thead>
+          <tr>
+            <th>指标</th>
+            <th>占比分布</th>
+            <th className="gov-num">权重</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {weights.map((weight) => {
+            const percent = Math.max(0, Math.min(100, weight.basisPoints / 100));
+            return (
+              <tr key={weight.indicatorId}>
+                <td>{weight.indicatorId}</td>
+                <td style={{ minWidth: 140 }}>
+                  <div
+                    className="rf-weight-bar"
+                    role="progressbar"
+                    aria-valuenow={percent}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-label={`${weight.indicatorId} 权重占比 ${percent}%`}
+                  >
+                    <div className="rf-weight-fill" style={{ width: `${percent}%` }} />
+                  </div>
+                </td>
+                <td className="gov-num mono">{weight.basisPoints / 100}%</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

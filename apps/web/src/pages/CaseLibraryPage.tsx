@@ -49,40 +49,41 @@ export default function CaseLibraryPage() {
                 />
                 <ul className="gov-entry-list">
                   {body.entries.map((entry) => (
-                    <li key={entry.entryId} className="gov-entry-item">
+                    <li key={entry.entryId} className="rf-k-card">
                       <div className="gov-entry-head">
                         <span className="gov-entry-title">{entry.events.join("、")}</span>
+                        <span className="gov-group-chip">{entry.constructionMethod}</span>
                       </div>
-                      <div className="gov-field-grid">
-                        <div className="gov-field">
-                          <div className="gov-field-label">工程条件</div>
-                          <div>{entry.engineeringConditions.join("、")}</div>
+                      <dl className="rf-fact-grid">
+                        <div className="rf-fact-item">
+                          <dt className="rf-fact-label">工程条件</dt>
+                          <dd className="rf-fact-val">{entry.engineeringConditions.join("、")}</dd>
                         </div>
-                        <div className="gov-field">
-                          <div className="gov-field-label">过程</div>
-                          <div>{entry.process.join("、")}</div>
+                        <div className="rf-fact-item">
+                          <dt className="rf-fact-label">过程</dt>
+                          <dd className="rf-fact-val">{entry.process.join("、")}</dd>
                         </div>
-                        <div className="gov-field">
-                          <div className="gov-field-label">工法</div>
-                          <div>{entry.constructionMethod}</div>
+                        <div className="rf-fact-item">
+                          <dt className="rf-fact-label">工法</dt>
+                          <dd className="rf-fact-val">{entry.constructionMethod}</dd>
                         </div>
-                        <div className="gov-field">
-                          <div className="gov-field-label">结果</div>
-                          <div>{entry.outcomes.join("、")}</div>
+                        <div className="rf-fact-item">
+                          <dt className="rf-fact-label">结果</dt>
+                          <dd className="rf-fact-val">{entry.outcomes.join("、")}</dd>
                         </div>
-                        <div className="gov-field">
-                          <div className="gov-field-label">处置</div>
-                          <div>{entry.treatments.join("、")}</div>
+                        <div className="rf-fact-item">
+                          <dt className="rf-fact-label">处置</dt>
+                          <dd className="rf-fact-val">{entry.treatments.join("、")}</dd>
                         </div>
-                        <div className="gov-field">
-                          <div className="gov-field-label">适用性</div>
-                          <div>
+                        <div className="rf-fact-item">
+                          <dt className="rf-fact-label">适用性</dt>
+                          <dd className="rf-fact-val">
                             工法 {entry.applicability.constructionMethod.join("、")}；地层{" "}
                             {entry.applicability.stratumCondition.join("、")}；阶段{" "}
                             {entry.applicability.engineeringStage.join("、")}
-                          </div>
+                          </dd>
                         </div>
-                      </div>
+                      </dl>
                       <div className="pm-node-evidence">
                         {entry.evidence.map((reference) => (
                           <EvidenceLink

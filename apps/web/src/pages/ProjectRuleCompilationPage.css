@@ -1,5 +1,42 @@
+@import "./workspaceLayout.css";
+
 .rule-compilation {
   container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.rule-compilation .page-header {
+  margin-bottom: 0;
+}
+.rule-compilation-summary {
+  padding: var(--space-4);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.rule-compilation-source-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+.rule-compilation-source-header h3 {
+  margin: 0;
+  font-size: var(--text-md);
+  line-height: var(--text-md-lh);
+  font-weight: 600;
+  color: var(--text);
+}
+.rule-compilation-source-body {
+  max-height: 70vh;
+  overflow-y: auto;
 }
 .rule-compilation-layout {
   display: grid;

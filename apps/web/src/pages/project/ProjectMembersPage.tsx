@@ -1,6 +1,6 @@
 import { randomId } from "../../shared/randomId.js";
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { Card } from "../../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../../components/ConfirmButton";
@@ -175,6 +175,8 @@ export default function ProjectMembersPage() {
     });
   };
 
+  const projectPath = useProjectPath();
+  const [activePane, setActivePane] = useState<"all" | "members" | "sources">("all");
   const [pending, setPending] = useState<WorkspaceMembershipInputV1 | null>(null);
   const [source, setSource] = useState<SourceCatalogItemView | null>(null);
 
@@ -239,7 +241,7 @@ export default function ProjectMembersPage() {
 
   return (
     <>
-      <div className="page">
+      <div className="page pjwf-page">
         <header className="page-header">
           <div>
             <h1 className="page-title">成员与资料访问</h1>
@@ -251,233 +253,329 @@ export default function ProjectMembersPage() {
 
         <GovernanceGroupNav groupId="governance-members" />
 
+        <div className="rf-guide-bar" role="note">
+          <span>
+            工程侧仅维护当前工程已有成员的空间与资料访问授权，不暴露全局账号目录；新增非成员账号由系统管理员在系统管理办理，维护评估单元业务字段请前往工程准备。
+          </span>
+          <div className="rf-guide-bar__actions">
+            <Link to={projectPath("/scope")} className="rf-btn rf-btn--sm">
+              前往评估单元与工序
+            </Link>
+            <Link to="/ops/access" className="rf-btn rf-btn--sm">
+              系统管理 · 账号与权限
+            </Link>
+          </div>
+        </div>
+
+        <div className="rf-subtabs" role="tablist" aria-label="成员与资料访问分区">
+          <button
+            type="button"
+            role="tab"
+            className="rf-subtab"
+            aria-selected={activePane === "all"}
+            onClick={() => setActivePane("all")}
+          >
+            全部区域
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className="rf-subtab"
+            aria-selected={activePane === "members"}
+            onClick={() => setActivePane("members")}
+          >
+            工程成员与空间授权
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className="rf-subtab"
+            aria-selected={activePane === "sources"}
+            onClick={() => setActivePane("sources")}
+          >
+            资料访问授权
+          </button>
+        </div>
+
         <div className="pjwf-regions">
-          <Card title="工程成员">
-            <PageStateView
-              state={memberships.state}
-              title="工程成员目录"
-              emptyMessage="当前工程尚无成员"
-              onRetry={memberships.retry}
-            >
-              {(items) => (
-                <DataTable
-                  columns={columns}
-                  rows={items.map((item) => ({
-                    displayName: item.displayName,
-                    accountRef: item.accountRef.entityId,
-                    role: ROLE_LABEL[item.role] ?? item.role,
-                    scopes: item.spatialScopeRefs.map((ref) => scopeLabel(ref.reference.entityId)),
-                    status: item.status,
-                  }))}
+          {activePane !== "sources" ? (
+            <section className="pjwf-section" aria-label="工程成员与空间授权">
+              <Card title="工程成员">
+                <PageStateView
+                  state={memberships.state}
+                  title="工程成员目录"
+                  emptyMessage="当前工程尚无成员"
+                  onRetry={memberships.retry}
+                >
+                  {(items) => (
+                    <DataTable
+                      columns={columns}
+                      rows={items.map((item) => ({
+                        displayName: item.displayName,
+                        accountRef: item.accountRef.entityId,
+                        role: ROLE_LABEL[item.role] ?? item.role,
+                        scopes: item.spatialScopeRefs.map((ref) =>
+                          scopeLabel(ref.reference.entityId),
+                        ),
+                        status: item.status,
+                      }))}
+                    />
+                  )}
+                </PageStateView>
+                <WorkspacePageMore
+                  nextCursor={memberships.nextCursor}
+                  loading={memberships.loadingMore}
+                  error={memberships.moreError}
+                  label="加载更多成员"
+                  onLoad={memberships.loadMore}
                 />
-              )}
-            </PageStateView>
-            <WorkspacePageMore
-              nextCursor={memberships.nextCursor}
-              loading={memberships.loadingMore}
-              error={memberships.moreError}
-              label="加载更多成员"
-              onLoad={memberships.loadMore}
-            />
-          </Card>
+              </Card>
 
-          <Card title="成员修订">
-            {memberships.state.kind !== "ready" ? (
-              <PageStateView
-                state={memberships.state}
-                title="工程成员目录"
-                emptyMessage="当前工程尚无成员"
-                onRetry={memberships.retry}
-              >
-                {() => null}
-              </PageStateView>
-            ) : scopes.state.kind !== "ready" ? (
-              <PageStateView
-                state={scopes.state}
-                title="授权空间目录"
-                emptyMessage="当前工程尚无授权空间"
-                onRetry={scopes.retry}
-              >
-                {() => null}
-              </PageStateView>
-            ) : (
-              <ProjectMembershipForm
-                key={projectId}
-                memberships={memberships.state.value.map((item) => ({
-                  membershipRef: item.membershipRef,
-                  accountRef: item.accountRef,
-                  displayName: item.displayName,
-                  role: item.role,
-                  spatialScopeRefs: item.spatialScopeRefs,
-                  status: item.status,
-                }))}
-                scopes={scopes.state.value.map((item) => ({
-                  scopeRef: item.scopeRef,
-                  ...(item.parentScopeRef === undefined
-                    ? {}
-                    : { parentScopeRef: item.parentScopeRef }),
-                  status: item.status,
-                }))}
-                onSubmit={(input) => setPending(input)}
-                onDraftChange={() => setPending(null)}
-              />
-            )}
-            {pending === null ? null : (
-              <ConfirmButton
-                label="确认提交成员修订"
-                tone={pending.status === "removed" ? "danger" : "primary"}
-                availability={
-                  confirmationScope === undefined
-                    ? { kind: "unavailable", reason: "context-incomplete" }
-                    : { kind: "allowed" }
-                }
-                requiredPermission={{
-                  kind: "business",
-                  actions: ["register-source-and-monitoring"],
-                }}
-                scope={confirmationScope}
-                intentRevision={JSON.stringify([
-                  projectId,
-                  pending.membershipId,
-                  pending.expectedVersion.versionId,
-                  pending.accountId,
-                  pending.role,
-                  pending.spatialScopeRefs.map((ref) => [
-                    ref.reference.entityId,
-                    ref.reference.versionId,
-                  ]),
-                  pending.status,
-                ])}
-                createPlan={membershipPlan}
-                submit={async (frozen) => {
-                  await sendWorkspaceAccessCommand(frozen.request);
-                  return { kind: "command-result", result: { kind: "access-membership" } };
-                }}
-                onSucceeded={() => {
-                  setPending(null);
-                  memberships.retry();
-                }}
-                onClosed={() => setPending(null)}
-              />
-            )}
-          </Card>
+              <div className="rf-grid-2">
+                <Card title="成员修订">
+                  {memberships.state.kind !== "ready" ? (
+                    <PageStateView
+                      state={memberships.state}
+                      title="工程成员目录"
+                      emptyMessage="当前工程尚无成员"
+                      onRetry={memberships.retry}
+                    >
+                      {() => null}
+                    </PageStateView>
+                  ) : scopes.state.kind !== "ready" ? (
+                    <PageStateView
+                      state={scopes.state}
+                      title="授权空间目录"
+                      emptyMessage="当前工程尚无授权空间"
+                      onRetry={scopes.retry}
+                    >
+                      {() => null}
+                    </PageStateView>
+                  ) : (
+                    <ProjectMembershipForm
+                      key={projectId}
+                      memberships={memberships.state.value.map((item) => ({
+                        membershipRef: item.membershipRef,
+                        accountRef: item.accountRef,
+                        displayName: item.displayName,
+                        role: item.role,
+                        spatialScopeRefs: item.spatialScopeRefs,
+                        status: item.status,
+                      }))}
+                      scopes={scopes.state.value.map((item) => ({
+                        scopeRef: item.scopeRef,
+                        ...(item.parentScopeRef === undefined
+                          ? {}
+                          : { parentScopeRef: item.parentScopeRef }),
+                        status: item.status,
+                      }))}
+                      onSubmit={(input) => setPending(input)}
+                      onDraftChange={() => setPending(null)}
+                    />
+                  )}
+                  {pending === null ? null : (
+                    <div className="pjwf-actions-bar">
+                      <ConfirmButton
+                        label="确认提交成员修订"
+                        tone={pending.status === "removed" ? "danger" : "primary"}
+                        availability={
+                          confirmationScope === undefined
+                            ? { kind: "unavailable", reason: "context-incomplete" }
+                            : { kind: "allowed" }
+                        }
+                        requiredPermission={{
+                          kind: "business",
+                          actions: ["register-source-and-monitoring"],
+                        }}
+                        scope={confirmationScope}
+                        intentRevision={JSON.stringify([
+                          projectId,
+                          pending.membershipId,
+                          pending.expectedVersion.versionId,
+                          pending.accountId,
+                          pending.role,
+                          pending.spatialScopeRefs.map((ref) => [
+                            ref.reference.entityId,
+                            ref.reference.versionId,
+                          ]),
+                          pending.status,
+                        ])}
+                        createPlan={membershipPlan}
+                        submit={async (frozen) => {
+                          await sendWorkspaceAccessCommand(frozen.request);
+                          return {
+                            kind: "command-result",
+                            result: { kind: "access-membership" },
+                          };
+                        }}
+                        onSucceeded={() => {
+                          setPending(null);
+                          memberships.retry();
+                        }}
+                        onClosed={() => setPending(null)}
+                      />
+                    </div>
+                  )}
+                </Card>
 
-          <Card title="授权空间">
-            {scopes.state.kind === "ready" ? (
-              <SpatialScopeForms
-                key={projectId}
-                projectId={projectId}
-                scopes={scopes.state.value.map((item) => ({
-                  scopeRef: item.scopeRef,
-                  ...(item.parentScopeRef === undefined
-                    ? {}
-                    : { parentScopeRef: item.parentScopeRef }),
-                  status: item.status,
-                }))}
-                confirmationScope={confirmationScope}
-                scopeLabel={scopeLabel}
-                onSucceeded={scopes.retry}
-              />
-            ) : (
-              <PageStateView
-                state={scopes.state}
-                title="授权空间"
-                emptyMessage="当前工程尚无授权空间"
-                onRetry={scopes.retry}
-              >
-                {() => null}
-              </PageStateView>
-            )}
-            <WorkspacePageMore
-              nextCursor={scopes.nextCursor}
-              loading={scopes.loadingMore}
-              error={scopes.moreError}
-              label="加载更多空间范围"
-              onLoad={scopes.loadMore}
-            />
-          </Card>
+                <Card title="授权空间">
+                  {scopes.state.kind === "ready" ? (
+                    <SpatialScopeForms
+                      key={projectId}
+                      projectId={projectId}
+                      scopes={scopes.state.value.map((item) => ({
+                        scopeRef: item.scopeRef,
+                        ...(item.parentScopeRef === undefined
+                          ? {}
+                          : { parentScopeRef: item.parentScopeRef }),
+                        status: item.status,
+                      }))}
+                      confirmationScope={confirmationScope}
+                      scopeLabel={scopeLabel}
+                      onSucceeded={scopes.retry}
+                    />
+                  ) : (
+                    <PageStateView
+                      state={scopes.state}
+                      title="授权空间"
+                      emptyMessage="当前工程尚无授权空间"
+                      onRetry={scopes.retry}
+                    >
+                      {() => null}
+                    </PageStateView>
+                  )}
+                  <WorkspacePageMore
+                    nextCursor={scopes.nextCursor}
+                    loading={scopes.loadingMore}
+                    error={scopes.moreError}
+                    label="加载更多空间范围"
+                    onLoad={scopes.loadMore}
+                  />
+                </Card>
+              </div>
+            </section>
+          ) : null}
 
-          <Card title="资料访问授权">
-            <div className="pjwf-form">
-              <div className="pjwf-field">
-                <label htmlFor="pjwf-source">资料版本</label>
-                <select
-                  id="pjwf-source"
-                  value={
-                    source === null
-                      ? ""
-                      : `${source.sourceVersionRef.reference.entityId}@${source.sourceVersionRef.reference.versionId}`
-                  }
-                  onChange={(event) => {
-                    const selected =
-                      catalog.state.kind === "ready"
-                        ? catalog.state.value.find(
+          {activePane !== "members" ? (
+            <section className="pjwf-section" aria-label="资料访问授权">
+              <Card title="资料访问授权">
+                <div className="rf-split-aside">
+                  <div>
+                    <div className="pjwf-field" style={{ marginBottom: 10 }}>
+                      <label htmlFor="pjwf-source">资料版本</label>
+                      <select
+                        id="pjwf-source"
+                        value={
+                          source === null
+                            ? ""
+                            : `${source.sourceVersionRef.reference.entityId}@${source.sourceVersionRef.reference.versionId}`
+                        }
+                        onChange={(event) => {
+                          const selected =
+                            catalog.state.kind === "ready"
+                              ? catalog.state.value.find(
+                                  (item) =>
+                                    `${item.sourceVersionRef.reference.entityId}@${item.sourceVersionRef.reference.versionId}` ===
+                                    event.target.value,
+                                )
+                              : undefined;
+                          setSource(selected ?? null);
+                        }}
+                      >
+                        <option value="">请选择已登记资料</option>
+                        {catalog.state.kind === "ready" &&
+                          catalog.state.value.map((item) => (
+                            <option
+                              key={`${item.sourceVersionRef.reference.entityId}@${item.sourceVersionRef.reference.versionId}`}
+                              value={`${item.sourceVersionRef.reference.entityId}@${item.sourceVersionRef.reference.versionId}`}
+                            >
+                              {String(item.sourceName ?? item.sourceId)}
+                            </option>
+                          ))}
+                        {source !== null &&
+                        !(
+                          catalog.state.kind === "ready" &&
+                          catalog.state.value.some(
                             (item) =>
                               `${item.sourceVersionRef.reference.entityId}@${item.sourceVersionRef.reference.versionId}` ===
-                              event.target.value,
+                              `${source.sourceVersionRef.reference.entityId}@${source.sourceVersionRef.reference.versionId}`,
                           )
-                        : undefined;
-                    setSource(selected ?? null);
-                  }}
-                >
-                  <option value="">请选择已登记资料</option>
-                  {catalog.state.kind === "ready" &&
-                    catalog.state.value.map((item) => (
-                      <option
-                        key={`${item.sourceVersionRef.reference.entityId}@${item.sourceVersionRef.reference.versionId}`}
-                        value={`${item.sourceVersionRef.reference.entityId}@${item.sourceVersionRef.reference.versionId}`}
+                        ) ? (
+                          <option
+                            value={`${source.sourceVersionRef.reference.entityId}@${source.sourceVersionRef.reference.versionId}`}
+                          >
+                            {String(source.sourceName ?? source.sourceId)}
+                          </option>
+                        ) : null}
+                      </select>
+                    </div>
+                    {catalog.state.kind === "ready" && catalog.state.value.length > 0 ? (
+                      <div className="rf-dir-list" role="list" aria-label="已登记资料目录">
+                        {catalog.state.value.map((item) => {
+                          const itemKey = `${item.sourceVersionRef.reference.entityId}@${item.sourceVersionRef.reference.versionId}`;
+                          const active =
+                            source !== null &&
+                            `${source.sourceVersionRef.reference.entityId}@${source.sourceVersionRef.reference.versionId}` ===
+                              itemKey;
+                          return (
+                            <button
+                              key={itemKey}
+                              type="button"
+                              className={`rf-dir-item${active ? " is-selected" : ""}`}
+                              aria-current={active ? "true" : undefined}
+                              onClick={() => setSource(item)}
+                            >
+                              <span className="rf-dir-item__head">
+                                <span className="rf-dir-item__title">
+                                  {String(item.sourceName ?? item.sourceId)}
+                                </span>
+                              </span>
+                              <span className="rf-dir-item__meta mono">
+                                {item.sourceVersionRef.reference.versionId}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                    <WorkspacePageMore
+                      nextCursor={catalog.nextCursor}
+                      loading={catalog.loadingMore}
+                      error={catalog.moreError}
+                      label="加载更多资料"
+                      onLoad={catalog.loadMore}
+                    />
+                    {catalog.state.kind === "ready" || catalog.state.kind === "loading" ? null : (
+                      <PageStateView
+                        state={catalog.state}
+                        title="资料目录"
+                        emptyMessage="当前工程尚无已登记资料"
+                        onRetry={catalog.retry}
                       >
-                        {String(item.sourceName ?? item.sourceId)}
-                      </option>
-                    ))}
-                  {source !== null &&
-                  !(
-                    catalog.state.kind === "ready" &&
-                    catalog.state.value.some(
-                      (item) =>
-                        `${item.sourceVersionRef.reference.entityId}@${item.sourceVersionRef.reference.versionId}` ===
-                        `${source.sourceVersionRef.reference.entityId}@${source.sourceVersionRef.reference.versionId}`,
-                    )
-                  ) ? (
-                    <option
-                      value={`${source.sourceVersionRef.reference.entityId}@${source.sourceVersionRef.reference.versionId}`}
-                    >
-                      {String(source.sourceName ?? source.sourceId)}
-                    </option>
-                  ) : null}
-                </select>
-              </div>
-            </div>
-            <WorkspacePageMore
-              nextCursor={catalog.nextCursor}
-              loading={catalog.loadingMore}
-              error={catalog.moreError}
-              label="加载更多资料"
-              onLoad={catalog.loadMore}
-            />
-            {catalog.state.kind === "ready" || catalog.state.kind === "loading" ? null : (
-              <PageStateView
-                state={catalog.state}
-                title="资料目录"
-                emptyMessage="当前工程尚无已登记资料"
-                onRetry={catalog.retry}
-              >
-                {() => null}
-              </PageStateView>
-            )}
-            {source === null ? (
-              <p className="pjwf-note">选择精确资料版本后读取其当前访问授权。</p>
-            ) : (
-              <SourceAccessEditor
-                key={`${source.sourceVersionRef.reference.entityId}@${source.sourceVersionRef.reference.versionId}`}
-                projectId={projectId}
-                source={source}
-                scopes={scopes}
-                options={options}
-                confirmationScope={confirmationScope}
-              />
-            )}
-          </Card>
+                        {() => null}
+                      </PageStateView>
+                    )}
+                  </div>
+                  <div>
+                    {source === null ? (
+                      <div className="rf-guide-bar rf-guide-bar--muted">
+                        <span>请从左侧目录选择精确资料版本，读取并维护其当前访问授权。</span>
+                      </div>
+                    ) : (
+                      <SourceAccessEditor
+                        key={`${source.sourceVersionRef.reference.entityId}@${source.sourceVersionRef.reference.versionId}`}
+                        projectId={projectId}
+                        source={source}
+                        scopes={scopes}
+                        options={options}
+                        confirmationScope={confirmationScope}
+                      />
+                    )}
+                  </div>
+                </div>
+              </Card>
+            </section>
+          ) : null}
         </div>
       </div>
     </>

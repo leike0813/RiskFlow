@@ -1,23 +1,62 @@
+@import "../workspaceLayout.css";
+
 .pjn-groups {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-2);
   margin-bottom: var(--space-3);
 }
 
 .pjn-group {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
   gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
 }
 
 .pjn-group-label {
-  font-size: var(--text-sm);
-  color: var(--text-2);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  font-weight: 600;
+  color: var(--text-3);
+  padding: 0 var(--space-2) 0 var(--space-1);
+  border-right: 1px solid var(--border);
   white-space: nowrap;
 }
 
 .pjn-group .section-tabs {
   margin-bottom: 0;
+  border-bottom: 0;
+  gap: var(--space-1);
+}
+
+.pjn-group .section-tab {
+  min-height: var(--control-height);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+  border-bottom: 0;
+  margin-bottom: 0;
+  color: var(--text-2);
+}
+
+.pjn-group .section-tab:hover {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
+.pjn-group .section-tab--active {
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-weight: 600;
+}
+
+@media (max-width: 640px) {
+  .pjn-group-label {
+    border-right: 0;
+    padding-right: 0;
+  }
 }

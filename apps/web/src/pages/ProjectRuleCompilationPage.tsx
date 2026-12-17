@@ -40,6 +40,7 @@ import { TechnicalDetails } from "../components/TechnicalDetails";
 import type { CommandConfirmationPlanV1, CommandConfirmationScopeV1 } from "../shared/confirmation";
 import { useAgentTask } from "../agent/AgentTaskProvider";
 import { SystemReadView, useSystemRead } from "./ops/opsShared";
+import { ProjectNavigationGroups } from "./project/ProjectNavigationGroups";
 import { SourceDocumentContent } from "./SourceDocumentContent";
 import "./ProjectRuleCompilationPage.css";
 
@@ -1610,15 +1611,50 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
       ? list.state.value
       : undefined;
   const singleSession = sessions?.items.length === 1 && !sessions.nextCursor && !listCursor;
+  const isHistoricalDraft =
+    Boolean(draftRef && revision && text(draftRef) !== text(revision.reference)) ||
+    Boolean(
+      revision &&
+      session?.session.currentDraftRef &&
+      text(session.session.currentDraftRef) !== text(revision.reference),
+    );
+  const canConfirmPublish = Boolean(
+    session &&
+    revision &&
+    revision.status === "ready" &&
+    !isHistoricalDraft &&
+    headerData &&
+    headerData.counts.clauses > 0 &&
+    revision.readyScopeIds?.length !== 0 &&
+    draftRef &&
+    text(draftRef) === text(revision.reference),
+  );
+  const activeStep: 1 | 2 | 3 =
+    !session || prepareMode !== undefined
+      ? 1
+      : showConfirm || section === "scopes" || section === "findings"
+        ? 3
+        : 2;
+
   return (
     <div className="rule-compilation page">
       <header className="page-header">
-        <h1>工程规则</h1>
+        <div>
+          <h1 className="page-title">工程规则</h1>
+          <p className="page-subtitle">
+            按准备来源、草稿核对与原文对照、发布校验与确认生效三步完成工程规则编制
+          </p>
+        </div>
         <Space wrap>
-          <a href={projectPath("/knowledge/rules")}>评分规则</a>
-          <a href={projectPath(pages.F6.path + "/adoption")}>公共资料采用</a>
+          <a className="rf-btn rf-btn--sm" href={projectPath("/knowledge/rules")}>
+            评分规则
+          </a>
+          <a className="rf-btn rf-btn--sm" href={projectPath(pages.F6.path + "/adoption")}>
+            公共资料采用
+          </a>
           <Button onClick={refresh}>刷新</Button>
           <Button
+            type="primary"
             disabled={list.state.kind !== "ready"}
             onClick={() => {
               setScopeIds([]);
@@ -1634,11 +1670,61 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
           {session && <Button onClick={() => setPrepareMode("revision")}>修订来源</Button>}
         </Space>
       </header>
+
+      <ProjectNavigationGroups />
+
+      <div className="rf-stepper" role="navigation" aria-label="工程规则编制步骤">
+        <button
+          type="button"
+          className={`rf-step-btn${session ? " is-done" : ""}`}
+          aria-current={activeStep === 1 ? "step" : undefined}
+          onClick={() => {
+            if (list.state.kind === "ready") {
+              setPrepareMode(session ? "revision" : "new");
+            }
+          }}
+        >
+          <span className="rf-step-index">1</span>
+          <span className="rf-step-meta">
+            <span className="rf-step-label">准备编制来源</span>
+            <span className="rf-step-hint">选定空间、工序与参考资料并冻结清单</span>
+          </span>
+        </button>
+        <button
+          type="button"
+          className={`rf-step-btn${canConfirmPublish ? " is-done" : ""}`}
+          aria-current={activeStep === 2 ? "step" : undefined}
+          onClick={() => update({ section: "clauses", cursor: undefined })}
+        >
+          <span className="rf-step-index">2</span>
+          <span className="rf-step-meta">
+            <span className="rf-step-label">草稿核对与原文对照</span>
+            <span className="rf-step-hint">并排核对条款与原文，经编制意见反馈重编</span>
+          </span>
+        </button>
+        <button
+          type="button"
+          className="rf-step-btn"
+          aria-current={activeStep === 3 ? "step" : undefined}
+          onClick={() => update({ section: "scopes", cursor: undefined })}
+        >
+          <span className="rf-step-index">3</span>
+          <span className="rf-step-meta">
+            <span className="rf-step-label">发布校验与确认生效</span>
+            <span className="rf-step-hint">核查就绪范围并经统一确认发布</span>
+          </span>
+        </button>
+      </div>
+
       {list.state.kind === "unavailable" && (
-        <section role="status">
-          <h2>工程规则编制尚未启用</h2>
-          <p>请由运维核对本工程运行绑定、模型和独立编制策略，再准备已发布工序与评估配置。</p>
-          <a href={projectPath("/projects/documents")}>返回工程资料</a>
+        <section className="rf-guide-bar rf-guide-bar--warn" role="status">
+          <div>
+            <h2>工程规则编制尚未启用</h2>
+            <p>请由运维核对本工程运行绑定、模型和独立编制策略，再准备已发布工序与评估配置。</p>
+          </div>
+          <a className="rf-btn rf-btn--sm" href={projectPath("/projects/documents")}>
+            返回工程资料
+          </a>
         </section>
       )}
       <div
@@ -1698,19 +1784,31 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
               !session ? (
                 <p>选择会话或新建编制。</p>
               ) : (
-                <>
-                  <p>
-                    {sessionLabel(session.session)}
+                <div className="rule-compilation-summary">
+                  <div className="rule-compilation-card__header">
+                    <strong>{sessionLabel(session.session)}</strong>
                     {revision && (
-                      <Tag>
+                      <Tag
+                        color={
+                          revision.status !== "ready"
+                            ? "red"
+                            : isHistoricalDraft
+                              ? "default"
+                              : revision.readyScopeIds?.length === 0
+                                ? "orange"
+                                : "blue"
+                        }
+                      >
                         {revision.status !== "ready"
                           ? "编制失败"
-                          : revision.readyScopeIds?.length === 0
-                            ? "草稿已生成 · 发布受阻"
-                            : "草稿已生成"}
+                          : isHistoricalDraft
+                            ? "历史或已生效版本 · 只读"
+                            : revision.readyScopeIds?.length === 0
+                              ? "草稿已生成 · 发布受阻"
+                              : "草稿已生成"}
                       </Tag>
                     )}
-                  </p>
+                  </div>
                   {headerData && (
                     <p className="rule-compilation-counts">
                       规则 {headerData.counts.members} · 条款 {headerData.counts.clauses} · 来源{" "}
@@ -1718,12 +1816,24 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                     </p>
                   )}
                   {headerData?.counts.clauses === 0 && (
-                    <p role="status">当前修订没有可核对条款，先补充条款清单并重新编制，再发布。</p>
+                    <div className="rf-guide-bar rf-guide-bar--warn" role="status">
+                      <span>当前修订没有可核对条款，先补充条款清单并重新编制，再发布。</span>
+                    </div>
                   )}
-                  {draftRef && (
-                    <p>
-                      正在查看草稿
-                      {revision && text(draftRef) !== text(revision.reference) && " · 历史修订"}
+                  {draftRef && isHistoricalDraft && (
+                    <div
+                      className="rf-guide-bar rf-guide-bar--muted"
+                      role="status"
+                      data-draft-readonly="true"
+                    >
+                      <span>
+                        正在查看历史或已更新草稿修订（只读视图），当前草稿发布入口已收起。
+                      </span>
+                    </div>
+                  )}
+                  {draftRef && !isHistoricalDraft && (
+                    <p className="rule-compilation-counts">
+                      正在查看当前草稿 · 修订 {draftRef.versionId}
                     </p>
                   )}
                   <TechnicalDetails
@@ -1737,7 +1847,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                     ]}
                   />
                   {revision && (
-                    <Space>
+                    <Space wrap>
                       <Button
                         onClick={() =>
                           update({
@@ -1753,24 +1863,21 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                       >
                         查看最近草稿
                       </Button>
-                      <Button
-                        disabled={
-                          revision.status !== "ready" ||
-                          headerData?.counts.clauses === 0 ||
-                          revision.readyScopeIds?.length === 0 ||
-                          !draftRef ||
-                          text(draftRef) !== text(revision.reference)
-                        }
-                        onClick={() => {
-                          setSelectedScopeValues([]);
-                          setPublishArtifacts([text(revision.draftArtifactRef.reference)]);
-                          update({ publishCursor: undefined });
-                          setPublishReason("");
-                          setShowConfirm(true);
-                        }}
-                      >
-                        确认发布
-                      </Button>
+                      {!isHistoricalDraft && (
+                        <Button
+                          type="primary"
+                          disabled={!canConfirmPublish}
+                          onClick={() => {
+                            setSelectedScopeValues([]);
+                            setPublishArtifacts([text(revision.draftArtifactRef.reference)]);
+                            update({ publishCursor: undefined });
+                            setPublishReason("");
+                            setShowConfirm(true);
+                          }}
+                        >
+                          确认发布
+                        </Button>
+                      )}
                       {revision.readyScopeIds?.length === 0 && (
                         <Button
                           type="link"
@@ -1779,18 +1886,19 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                           查看阻断原因
                         </Button>
                       )}
+                      {session.workflowRunRef && (
+                        <a
+                          className="rf-btn rf-btn--sm"
+                          href={projectPath(
+                            `/agent?run=${encodeURIComponent(session.workflowRunRef.reference.entityId)}`,
+                          )}
+                        >
+                          查看编制任务
+                        </a>
+                      )}
                     </Space>
                   )}
-                  {session.workflowRunRef && (
-                    <a
-                      href={projectPath(
-                        `/agent?run=${encodeURIComponent(session.workflowRunRef.reference.entityId)}`,
-                      )}
-                    >
-                      查看编制任务
-                    </a>
-                  )}
-                </>
+                </div>
               )
             }
           </SystemReadView>
@@ -1820,239 +1928,276 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
               包含已解决
             </Checkbox>
           )}
-          <SystemReadView title="工程规则正文" state={body.state} onRetry={body.reload}>
-            {(value) =>
-              !value ? (
-                <p>尚无草稿。</p>
-              ) : value.kind === "draft" &&
-                value.data.section !== "header" &&
-                value.data.items.length === 0 ? (
-                <CompilationDraftEmptyState section={value.data.section} />
-              ) : value.kind === "draft" ? (
-                value.data.section === "members" ? (
-                  value.data.items.map((member) => (
-                    <RuleMemberBody
-                      key={member.ruleId}
-                      member={member}
-                      labels={labels}
-                      sourceSegments={sourceSegments}
-                      onOpenSource={openSource}
-                    />
-                  ))
-                ) : value.data.section === "clauses" ? (
-                  value.data.items.map((clause) => (
-                    <RuleClauseBody
-                      key={clause.clauseId}
-                      clause={clause}
-                      labels={labels}
-                      onOpenSource={openSource}
-                    />
-                  ))
-                ) : value.data.section === "sources" ? (
-                  value.data.items.map((item) => (
-                    <section key={item.sourceId}>
-                      <Button
-                        onClick={() => openSource(item.sourceId, sourceSegments[item.sourceId])}
-                      >
-                        {sourceNames([item.sourceId], labels)}
-                      </Button>
-                      {item.kind === "user-supplement"
-                        ? "补充说明"
-                        : {
-                            "project-fact": "工程资料",
-                            "adopted-standard": "已采用规范",
-                            reference: "参考资料",
-                          }[item.kind]}
-                      <TechnicalDetails
-                        items={[
-                          { label: "来源", value: item.sourceId },
-                          ...(item.kind === "user-supplement"
-                            ? []
-                            : [
-                                { label: "原件", value: text(item.originalRef.reference) },
-                                { label: "解析", value: text(item.parseResultRef.reference) },
-                              ]),
-                        ]}
-                      />
-                    </section>
-                  ))
-                ) : value.data.section === "issues" ? (
-                  value.data.items.map((issue) => (
-                    <section className="rule-compilation-issue" key={issue.issueId}>
-                      <div className="rule-compilation-card__header">
-                        <strong>{ISSUE_REASON_LABELS[issue.reason]}</strong>
-                        <Tag>{ISSUE_STATUS_LABELS[issue.status]}</Tag>
-                      </div>
-                      <p>{issue.description}</p>
-                      {issue.resolution && <p>处理结果 {issue.resolution}</p>}
-                      <TechnicalDetails
-                        items={[
-                          { label: "缺项", value: issue.issueId },
-                          { label: "范围", value: issue.scopeIds.join("、") },
-                        ]}
-                      />
-                    </section>
-                  ))
-                ) : value.data.section === "scopes" ? (
-                  value.data.items.map((scope) => (
-                    <section key={scope.scopeId}>
-                      {frozenScopeLabel(scope, labels)} ·{" "}
-                      {scope.purposes
-                        .map((purpose) => PURPOSES.find((item) => item.value === purpose)?.label)
-                        .join("、")}
-                      <TechnicalDetails
-                        items={[
-                          { label: "范围", value: scope.scopeId },
-                          { label: "工序", value: scope.processNodeIds.join("、") },
-                          {
-                            label: "空间",
-                            value: scope.spatialScopeRefs
-                              .map((ref) => text(ref.reference))
-                              .join("；"),
-                          },
-                        ]}
-                      />
-                    </section>
-                  ))
-                ) : value.data.section === "findings" ? (
-                  value.data.items.map((finding, index) => (
-                    <section key={index}>
-                      <p>
-                        {compilationFindingLabels[finding.code] ?? finding.code} ·{" "}
-                        {scopeNames(finding.scopeIds, labels)}
-                      </p>
-                      <TechnicalDetails items={[{ label: "校验位置", value: finding.path }]} />
-                    </section>
-                  ))
-                ) : value.data.section === "configuration" ? (
-                  value.data.items.map((ref) => (
-                    <section key={text(ref.reference)}>
-                      配置版本
-                      <TechnicalDetails items={[{ label: "发布", value: text(ref.reference) }]} />
-                    </section>
-                  ))
-                ) : value.data.section === "changes" ? (
-                  value.data.items.map((change) => (
-                    <section key={change.clauseId}>
-                      {change.reason}
-                      <TechnicalDetails items={[{ label: "条款", value: change.clauseId }]} />
-                    </section>
-                  ))
-                ) : null
-              ) : value.kind === "coverage" && value.items.length === 0 ? (
-                <CompilationDraftEmptyState section="coverage" />
-              ) : value.kind === "coverage" ? (
-                value.items.map((item) => (
-                  <div key={item.coverageId}>
-                    <CompilationCoverageBody coverage={item} labels={labels} />
-                    <Button
-                      onClick={() => openSource(item.sourceId, sourceSegments[item.sourceId])}
-                    >
-                      来源
-                    </Button>
-                  </div>
-                ))
-              ) : value.kind === "diff" && value.items.length === 0 ? (
-                <CompilationDraftEmptyState section="diff" />
-              ) : value.kind === "diff" ? (
-                value.items.map((item) => (
-                  <CompilationDiffBody
-                    key={`${item.kind}/${item.key}`}
-                    entry={item}
-                    labels={labels}
-                    sourceSegments={sourceSegments}
-                    onOpenSource={openSource}
-                  />
-                ))
-              ) : value.kind === "impacts" && value.items.length === 0 ? (
-                <CompilationDraftEmptyState section="impacts" />
-              ) : value.kind === "impacts" ? (
-                value.items.map((item) => (
-                  <section key={item.reference.entityId}>
-                    <Tag>
-                      {
-                        { notice: "提示", "new-preparation": "待准备", "in-flight": "在途阻断" }[
-                          item.severity
-                        ]
-                      }
-                    </Tag>
-                    {scopeNames([item.scopeId], labels)} · {item.reason} · 关联规则
-                    {item.ruleIds.length}项{item.resolutionReleaseRef && <span>已解决</span>}
-                    <TechnicalDetails
-                      items={[
-                        { label: "影响", value: text(item.reference) },
-                        { label: "范围", value: item.scopeId },
-                        { label: "规则", value: item.ruleIds.join("、") },
-                        ...(item.resolutionReleaseRef
-                          ? [
+          <div
+            className={sourceId ? "rf-compare-grid" : undefined}
+            data-compare-layout={sourceId ? "split" : "single"}
+          >
+            <div style={{ minWidth: 0 }}>
+              <SystemReadView title="工程规则正文" state={body.state} onRetry={body.reload}>
+                {(value) =>
+                  !value ? (
+                    <p>尚无草稿。</p>
+                  ) : value.kind === "draft" &&
+                    value.data.section !== "header" &&
+                    value.data.items.length === 0 ? (
+                    <CompilationDraftEmptyState section={value.data.section} />
+                  ) : value.kind === "draft" ? (
+                    value.data.section === "members" ? (
+                      value.data.items.map((member) => (
+                        <RuleMemberBody
+                          key={member.ruleId}
+                          member={member}
+                          labels={labels}
+                          sourceSegments={sourceSegments}
+                          onOpenSource={openSource}
+                        />
+                      ))
+                    ) : value.data.section === "clauses" ? (
+                      value.data.items.map((clause) => (
+                        <RuleClauseBody
+                          key={clause.clauseId}
+                          clause={clause}
+                          labels={labels}
+                          onOpenSource={openSource}
+                        />
+                      ))
+                    ) : value.data.section === "sources" ? (
+                      value.data.items.map((item) => (
+                        <section key={item.sourceId}>
+                          <Button
+                            onClick={() => openSource(item.sourceId, sourceSegments[item.sourceId])}
+                          >
+                            {sourceNames([item.sourceId], labels)}
+                          </Button>
+                          {item.kind === "user-supplement"
+                            ? "补充说明"
+                            : {
+                                "project-fact": "工程资料",
+                                "adopted-standard": "已采用规范",
+                                reference: "参考资料",
+                              }[item.kind]}
+                          <TechnicalDetails
+                            items={[
+                              { label: "来源", value: item.sourceId },
+                              ...(item.kind === "user-supplement"
+                                ? []
+                                : [
+                                    { label: "原件", value: text(item.originalRef.reference) },
+                                    { label: "解析", value: text(item.parseResultRef.reference) },
+                                  ]),
+                            ]}
+                          />
+                        </section>
+                      ))
+                    ) : value.data.section === "issues" ? (
+                      value.data.items.map((issue) => (
+                        <section className="rule-compilation-issue" key={issue.issueId}>
+                          <div className="rule-compilation-card__header">
+                            <strong>{ISSUE_REASON_LABELS[issue.reason]}</strong>
+                            <Tag>{ISSUE_STATUS_LABELS[issue.status]}</Tag>
+                          </div>
+                          <p>{issue.description}</p>
+                          {issue.resolution && <p>处理结果 {issue.resolution}</p>}
+                          <TechnicalDetails
+                            items={[
+                              { label: "缺项", value: issue.issueId },
+                              { label: "范围", value: issue.scopeIds.join("、") },
+                            ]}
+                          />
+                        </section>
+                      ))
+                    ) : value.data.section === "scopes" ? (
+                      value.data.items.map((scope) => (
+                        <section key={scope.scopeId}>
+                          {frozenScopeLabel(scope, labels)} ·{" "}
+                          {scope.purposes
+                            .map(
+                              (purpose) => PURPOSES.find((item) => item.value === purpose)?.label,
+                            )
+                            .join("、")}
+                          <TechnicalDetails
+                            items={[
+                              { label: "范围", value: scope.scopeId },
+                              { label: "工序", value: scope.processNodeIds.join("、") },
                               {
-                                label: "解决发布",
-                                value: text(item.resolutionReleaseRef.reference),
+                                label: "空间",
+                                value: scope.spatialScopeRefs
+                                  .map((ref) => text(ref.reference))
+                                  .join("；"),
                               },
-                            ]
-                          : []),
-                      ]}
-                    />
-                  </section>
-                ))
-              ) : null
-            }
-          </SystemReadView>
-          <Space>
-            <Button disabled={!cursor} onClick={() => update({ cursor: undefined })}>
-              回到开头
-            </Button>
-            <Button disabled={!nextCursor} onClick={() => update({ cursor: nextCursor })}>
-              下一页
-            </Button>
-          </Space>
-        </main>
-      </div>
-      <Modal
-        title="来源正文"
-        open={!!sourceId}
-        footer={null}
-        width={960}
-        onCancel={() => {
-          setSourceEvidence(undefined);
-          update({ source: undefined, sourceCursor: undefined, table: undefined, row: undefined });
-        }}
-      >
-        <SystemReadView title="来源正文" state={source.state} onRetry={source.reload}>
-          {(value) => {
-            if (value?.kind !== "source") return null;
-            return (
-              <>
-                {value.content && <p>{value.content}</p>}
-                <div ref={sourceContent}>
-                  <SourceDocumentContent
-                    blocks={value.blocks}
-                    {...(highlightedSegment ? { highlightSegmentId: highlightedSegment } : {})}
-                    onMoreTable={(table, row) =>
-                      update({ table, row: String(row), sourceCursor: undefined })
-                    }
-                  />
-                </div>
-                <Button
-                  disabled={!params.get("sourceCursor") && !activeSourceEvidence?.exactSegmentId}
-                  onClick={() => {
-                    setSourceEvidence(undefined);
-                    update({ sourceCursor: undefined, table: undefined, row: undefined });
-                  }}
-                >
+                            ]}
+                          />
+                        </section>
+                      ))
+                    ) : value.data.section === "findings" ? (
+                      value.data.items.map((finding, index) => (
+                        <section key={index}>
+                          <p>
+                            {compilationFindingLabels[finding.code] ?? finding.code} ·{" "}
+                            {scopeNames(finding.scopeIds, labels)}
+                          </p>
+                          <TechnicalDetails items={[{ label: "校验位置", value: finding.path }]} />
+                        </section>
+                      ))
+                    ) : value.data.section === "configuration" ? (
+                      value.data.items.map((ref) => (
+                        <section key={text(ref.reference)}>
+                          配置版本
+                          <TechnicalDetails
+                            items={[{ label: "发布", value: text(ref.reference) }]}
+                          />
+                        </section>
+                      ))
+                    ) : value.data.section === "changes" ? (
+                      value.data.items.map((change) => (
+                        <section key={change.clauseId}>
+                          {change.reason}
+                          <TechnicalDetails items={[{ label: "条款", value: change.clauseId }]} />
+                        </section>
+                      ))
+                    ) : null
+                  ) : value.kind === "coverage" && value.items.length === 0 ? (
+                    <CompilationDraftEmptyState section="coverage" />
+                  ) : value.kind === "coverage" ? (
+                    value.items.map((item) => (
+                      <div key={item.coverageId}>
+                        <CompilationCoverageBody coverage={item} labels={labels} />
+                        <Button
+                          onClick={() => openSource(item.sourceId, sourceSegments[item.sourceId])}
+                        >
+                          来源
+                        </Button>
+                      </div>
+                    ))
+                  ) : value.kind === "diff" && value.items.length === 0 ? (
+                    <CompilationDraftEmptyState section="diff" />
+                  ) : value.kind === "diff" ? (
+                    value.items.map((item) => (
+                      <CompilationDiffBody
+                        key={`${item.kind}/${item.key}`}
+                        entry={item}
+                        labels={labels}
+                        sourceSegments={sourceSegments}
+                        onOpenSource={openSource}
+                      />
+                    ))
+                  ) : value.kind === "impacts" && value.items.length === 0 ? (
+                    <CompilationDraftEmptyState section="impacts" />
+                  ) : value.kind === "impacts" ? (
+                    value.items.map((item) => (
+                      <section key={item.reference.entityId}>
+                        <Tag>
+                          {
+                            {
+                              notice: "提示",
+                              "new-preparation": "待准备",
+                              "in-flight": "在途阻断",
+                            }[item.severity]
+                          }
+                        </Tag>
+                        {scopeNames([item.scopeId], labels)} · {item.reason} · 关联规则
+                        {item.ruleIds.length}项{item.resolutionReleaseRef && <span>已解决</span>}
+                        <TechnicalDetails
+                          items={[
+                            { label: "影响", value: text(item.reference) },
+                            { label: "范围", value: item.scopeId },
+                            { label: "规则", value: item.ruleIds.join("、") },
+                            ...(item.resolutionReleaseRef
+                              ? [
+                                  {
+                                    label: "解决发布",
+                                    value: text(item.resolutionReleaseRef.reference),
+                                  },
+                                ]
+                              : []),
+                          ]}
+                        />
+                      </section>
+                    ))
+                  ) : null
+                }
+              </SystemReadView>
+              <Space style={{ marginTop: 12 }}>
+                <Button disabled={!cursor} onClick={() => update({ cursor: undefined })}>
                   回到开头
                 </Button>
-                <Button
-                  disabled={!value.nextCursor}
-                  onClick={() => update({ sourceCursor: value.nextCursor })}
-                >
-                  下一页来源
+                <Button disabled={!nextCursor} onClick={() => update({ cursor: nextCursor })}>
+                  下一页
                 </Button>
-              </>
-            );
-          }}
-        </SystemReadView>
-      </Modal>
+              </Space>
+            </div>
+            {sourceId ? (
+              <aside className="rf-source-pane" aria-label="来源原文对照">
+                <div className="rule-compilation-source-header">
+                  <h3>来源原文对照 · {labels.sources?.[sourceId] ?? "资料名称暂不可读"}</h3>
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      setSourceEvidence(undefined);
+                      update({
+                        source: undefined,
+                        sourceCursor: undefined,
+                        table: undefined,
+                        row: undefined,
+                      });
+                    }}
+                  >
+                    关闭对照
+                  </Button>
+                </div>
+                <div className="rule-compilation-source-body">
+                  <SystemReadView title="来源正文" state={source.state} onRetry={source.reload}>
+                    {(value) => {
+                      if (value?.kind !== "source") return null;
+                      return (
+                        <>
+                          {value.content && <p className="rf-source-quote">{value.content}</p>}
+                          <div ref={sourceContent}>
+                            <SourceDocumentContent
+                              blocks={value.blocks}
+                              {...(highlightedSegment
+                                ? { highlightSegmentId: highlightedSegment }
+                                : {})}
+                              onMoreTable={(table, row) =>
+                                update({ table, row: String(row), sourceCursor: undefined })
+                              }
+                            />
+                          </div>
+                          <Space style={{ marginTop: 10 }}>
+                            <Button
+                              size="small"
+                              disabled={
+                                !params.get("sourceCursor") && !activeSourceEvidence?.exactSegmentId
+                              }
+                              onClick={() => {
+                                setSourceEvidence(undefined);
+                                update({
+                                  sourceCursor: undefined,
+                                  table: undefined,
+                                  row: undefined,
+                                });
+                              }}
+                            >
+                              回到开头
+                            </Button>
+                            <Button
+                              size="small"
+                              disabled={!value.nextCursor}
+                              onClick={() => update({ sourceCursor: value.nextCursor })}
+                            >
+                              下一页来源
+                            </Button>
+                          </Space>
+                        </>
+                      );
+                    }}
+                  </SystemReadView>
+                </div>
+              </aside>
+            ) : null}
+          </div>
+        </main>
+      </div>
       <Modal
         title={prepareMode === "revision" ? "修订编制来源" : "新建编制会话"}
         className="rule-compilation-form"

@@ -224,18 +224,23 @@ export default function RuleSetsPage() {
         <header className="page-header">
           <div>
             <h1 className="page-title">评分规则</h1>
-            <a href={projectPath(pages.F6.path + "/rules")}>工程规则编制</a>
+            <p className="page-subtitle">结构化评分规则与适用规则集精确版本</p>
           </div>
+          <a className="rf-btn rf-btn--sm" href={projectPath(pages.F6.path + "/rules")}>
+            工程规则编制
+          </a>
         </header>
 
         <GovernanceGroupNav groupId="governance-mechanism" />
 
-        <div className="kme-filter-row">
+        <div className="rf-subtabs" role="tablist" aria-label="评分规则类型">
           {RULE_DEFINITION_TYPES_V1.map((type) => (
             <button
               key={type}
               type="button"
-              className={`kme-filter${selectedType === type ? " kme-filter--active" : ""}`}
+              role="tab"
+              aria-selected={selectedType === type}
+              className="rf-subtab"
               onClick={() => {
                 if (type === selectedType) return;
                 const next = new URLSearchParams(searchParams);

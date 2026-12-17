@@ -17,7 +17,7 @@ import {
   readSystemModelVersions,
   type SystemModelVersionView,
 } from "../../api/agentAuditOperations";
-import { Field, SystemReadView, OpsPage, useSystemRead } from "./opsShared";
+import { Field, OpsUnauthorizedCard, SystemReadView, OpsPage, useSystemRead } from "./opsShared";
 import "./ops.css";
 
 /** 触发模式按注册定义原值呈现，不归并也不推断支持范围。 */
@@ -61,100 +61,111 @@ export default function ModelVersionsPage() {
                   list.find((item) => item.taskType === selectedTaskType) ?? list[0] ?? null;
                 return (
                   <>
-                    <p className="op-context">{`任务类型 ${list.length} 项`}</p>
+                    <div className="rf-guide-bar rf-guide-bar--muted">
+                      <span>{`已登记任务类型 ${list.length} 项 · 仅呈现服务端安全部署与策略引用`}</span>
+                    </div>
                     {list.length === 0 ? (
                       <Card title="模型版本">
                         <p className="op-muted">当前部署未登记模型版本元数据。</p>
                       </Card>
                     ) : (
-                      <div className="op-master-detail">
+                      <div className="rf-split-aside">
                         <aside>
-                          <ul className="op-object-list">
-                            {list.map((item) => (
-                              <li key={item.taskType}>
+                          <div className="rf-dir-list" role="list" aria-label="任务类型目录">
+                            {list.map((item) => {
+                              const active =
+                                selected !== null && item.taskType === selected.taskType;
+                              return (
                                 <button
+                                  key={item.taskType}
                                   type="button"
-                                  className={`op-object${
-                                    selected !== null && item.taskType === selected.taskType
-                                      ? " is-active"
-                                      : ""
-                                  }`}
-                                  aria-current={
-                                    selected !== null && item.taskType === selected.taskType
-                                  }
+                                  className={`rf-dir-item${active ? " is-selected" : ""}`}
+                                  aria-current={active ? "true" : undefined}
                                   onClick={() => setSelectedTaskType(item.taskType)}
                                 >
-                                  <span className="op-object-name">
-                                    {taskTypeLabel(item.taskType)}
-                                  </span>
-                                  <span className="op-object-meta">
-                                    <span>
-                                      {item.supportedTriggerModes.length === 0
-                                        ? "支持模式未登记"
-                                        : item.supportedTriggerModes
-                                            .map((mode) => TRIGGER_MODE_LABEL[mode] ?? mode)
-                                            .join("、")}
+                                  <span className="rf-dir-item__head">
+                                    <span className="rf-dir-item__title">
+                                      {taskTypeLabel(item.taskType)}
                                     </span>
                                   </span>
+                                  <span className="rf-dir-item__meta">
+                                    {item.supportedTriggerModes.length === 0
+                                      ? "支持模式未登记"
+                                      : item.supportedTriggerModes
+                                          .map((mode) => TRIGGER_MODE_LABEL[mode] ?? mode)
+                                          .join("、")}
+                                  </span>
                                 </button>
-                              </li>
-                            ))}
-                          </ul>
+                              );
+                            })}
+                          </div>
                         </aside>
                         <div>
                           {selected === null ? null : (
-                            <>
-                              <Card title={taskTypeLabel(selected.taskType)}>
-                                <dl className="op-field-grid">
-                                  <Field label="任务类型">
-                                    <span>{taskTypeLabel(selected.taskType)}</span>
-                                  </Field>
-                                  <Field label="支持模式">
-                                    {selected.supportedTriggerModes.length === 0
-                                      ? "未登记"
-                                      : selected.supportedTriggerModes
-                                          .map((mode) => TRIGGER_MODE_LABEL[mode] ?? mode)
-                                          .join("、")}
-                                  </Field>
-                                </dl>
-                                <TechnicalDetails
-                                  items={[
-                                    {
-                                      label: "任务类型",
-                                      value: selected.taskType,
-                                    },
-                                    {
-                                      label: "部署",
-                                      value: `${selected.deploymentRef.entityId} · ${selected.deploymentRef.versionId}`,
-                                    },
-                                    {
-                                      label: "模型版本",
-                                      value: `${selected.modelVersionRef.entityId} · ${selected.modelVersionRef.versionId}`,
-                                    },
-                                    {
-                                      label: "提示模板",
-                                      value: `${selected.promptTemplateRef.entityId} · ${selected.promptTemplateRef.versionId}`,
-                                    },
-                                    {
-                                      label: "工具策略",
-                                      value: `${selected.toolPolicyRef.entityId} · ${selected.toolPolicyRef.versionId}`,
-                                    },
-                                    {
-                                      label: "预算策略",
-                                      value: `${selected.budgetPolicyRef.entityId} · ${selected.budgetPolicyRef.versionId}`,
-                                    },
-                                    ...(selected.serverBuildRef === undefined
-                                      ? []
-                                      : [
-                                          {
-                                            label: "服务构建",
-                                            value: `${selected.serverBuildRef.entityId} · ${selected.serverBuildRef.versionId}`,
-                                          },
-                                        ]),
-                                  ]}
-                                />
-                              </Card>
-                            </>
+                            <Card title={taskTypeLabel(selected.taskType)}>
+                              <dl className="op-field-grid">
+                                <Field label="任务类型">
+                                  <span>{taskTypeLabel(selected.taskType)}</span>
+                                </Field>
+                                <Field label="支持模式">
+                                  {selected.supportedTriggerModes.length === 0
+                                    ? "未登记"
+                                    : selected.supportedTriggerModes
+                                        .map((mode) => TRIGGER_MODE_LABEL[mode] ?? mode)
+                                        .join("、")}
+                                </Field>
+                                <Field label="部署引用">
+                                  <span className="mono">{selected.deploymentRef.entityId}</span>
+                                </Field>
+                                <Field label="模型版本引用">
+                                  <span className="mono">{selected.modelVersionRef.entityId}</span>
+                                </Field>
+                                <Field label="提示模板引用">
+                                  <span className="mono">
+                                    {selected.promptTemplateRef.entityId}
+                                  </span>
+                                </Field>
+                                <Field label="策略引用">
+                                  <span className="mono">{selected.budgetPolicyRef.entityId}</span>
+                                </Field>
+                              </dl>
+                              <TechnicalDetails
+                                items={[
+                                  {
+                                    label: "任务类型",
+                                    value: selected.taskType,
+                                  },
+                                  {
+                                    label: "部署",
+                                    value: `${selected.deploymentRef.entityId} · ${selected.deploymentRef.versionId}`,
+                                  },
+                                  {
+                                    label: "模型版本",
+                                    value: `${selected.modelVersionRef.entityId} · ${selected.modelVersionRef.versionId}`,
+                                  },
+                                  {
+                                    label: "提示模板",
+                                    value: `${selected.promptTemplateRef.entityId} · ${selected.promptTemplateRef.versionId}`,
+                                  },
+                                  {
+                                    label: "工具策略",
+                                    value: `${selected.toolPolicyRef.entityId} · ${selected.toolPolicyRef.versionId}`,
+                                  },
+                                  {
+                                    label: "预算策略",
+                                    value: `${selected.budgetPolicyRef.entityId} · ${selected.budgetPolicyRef.versionId}`,
+                                  },
+                                  ...(selected.serverBuildRef === undefined
+                                    ? []
+                                    : [
+                                        {
+                                          label: "服务构建",
+                                          value: `${selected.serverBuildRef.entityId} · ${selected.serverBuildRef.versionId}`,
+                                        },
+                                      ]),
+                                ]}
+                              />
+                            </Card>
                           )}
                         </div>
                       </div>
@@ -164,11 +175,7 @@ export default function ModelVersionsPage() {
               }}
             </SystemReadView>
           ) : (
-            <Card title="当前会话不具备系统管理身份">
-              <p className="op-muted">
-                部署元数据只向服务端确认的系统管理员披露；当前会话在此不显示任何模型版本。
-              </p>
-            </Card>
+            <OpsUnauthorizedCard message="部署元数据只向服务端确认的系统管理员披露；当前会话在此不显示任何模型版本。" />
           )
         }
       </SystemReadView>

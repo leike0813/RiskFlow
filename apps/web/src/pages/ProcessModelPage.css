@@ -1,4 +1,50 @@
-/* 工序模型：统计条、节点表与依赖，纵向紧凑分区。 */
+@import "./workspaceLayout.css";
+
+/* 工序模型：统计条、SVG 有向节点流程图、节点表与依赖，纵向紧凑分区。 */
+.pm-dag-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.pm-dag-detail {
+  background: var(--surface-subtle);
+}
+
+.pm-dag-detail__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+}
+
+.pm-dag-detail__title-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.pm-dag-detail__title {
+  font-size: var(--text-md);
+  line-height: var(--text-md-lh);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.pm-dag-detail__actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.rf-dag-node:focus-visible rect {
+  stroke: var(--blue);
+  stroke-width: 2.5;
+}
+
 .pm-header-tags {
   display: flex;
   align-items: center;

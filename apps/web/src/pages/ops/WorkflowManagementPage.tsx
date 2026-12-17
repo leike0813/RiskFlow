@@ -18,7 +18,7 @@ import {
   type WorkflowDetailResultV1,
 } from "../../api/workflowManagement";
 import { Card } from "../../components/Card";
-import { Field, OpsPage, SystemReadView, useSystemRead } from "./opsShared";
+import { Field, OpsPage, OpsUnauthorizedCard, SystemReadView, useSystemRead } from "./opsShared";
 import "./ops.css";
 
 const PARAMETERS = WorkflowPackageParameterV1Schema.options;
@@ -163,32 +163,35 @@ export default function WorkflowManagementPage() {
       >
         {(me) =>
           !me.isSystemAdministrator ? (
-            <Card title="无权访问">
-              <p className="op-muted">工作流管理仅向系统管理员开放。</p>
-            </Card>
+            <OpsUnauthorizedCard message="工作流管理仅向系统管理员开放；当前会话不披露任何工作流配置与发布历史。" />
           ) : (
             <SystemReadView state={catalog.state} title="工作流目录" onRetry={catalog.reload}>
               {(list) => (
-                <div className="op-master-detail">
+                <div className="rf-split-aside">
                   <aside>
-                    <ul className="op-object-list">
-                      {list.items.map((item) => (
-                        <li key={item.id}>
+                    <div className="rf-dir-list" role="list" aria-label="工作流目录">
+                      {list.items.map((item) => {
+                        const active = item.id === selected;
+                        return (
                           <button
+                            key={item.id}
                             type="button"
-                            className={`op-object${item.id === selected ? " is-active" : ""}`}
+                            className={`rf-dir-item${active ? " is-selected" : ""}`}
+                            aria-current={active ? "true" : undefined}
                             onClick={() => setSelectedId(item.id)}
                           >
-                            <span className="op-object-name">{item.title}</span>
-                            <span className="op-object-meta">
+                            <span className="rf-dir-item__head">
+                              <span className="rf-dir-item__title">{item.title}</span>
+                            </span>
+                            <span className="rf-dir-item__meta mono">
                               有效版本 {version(item.effectiveRef)}
                             </span>
                           </button>
-                        </li>
-                      ))}
-                    </ul>
+                        );
+                      })}
+                    </div>
                   </aside>
-                  <section>
+                  <section className="op-form">
                     {selected === null ? (
                       <Card title="工作流">
                         <p className="op-muted">当前没有可管理的工作流。</p>
@@ -207,35 +210,41 @@ export default function WorkflowManagementPage() {
                           const editable = beforeVersion === undefined && config != null;
                           return (
                             <>
-                              <Card title={value.descriptor.title} style={{ marginBottom: 16 }}>
+                              <Card title={value.descriptor.title}>
                                 <dl className="op-field-grid">
                                   <Field label="工作流类型">{value.descriptor.kind}</Field>
-                                  <Field label="代码版本">{value.descriptor.codeVersion}</Field>
+                                  <Field label="代码版本">
+                                    <span className="mono">{value.descriptor.codeVersion}</span>
+                                  </Field>
                                   <Field label="有效配置版本">
-                                    {version(value.effective.releaseRef)}
+                                    <span className="mono">
+                                      {version(value.effective.releaseRef)}
+                                    </span>
                                   </Field>
                                   <Field label="发布动作">{value.effective.action}</Field>
                                 </dl>
                                 {beforeVersion === undefined &&
                                 value.effective.action !== "deactivate" ? (
-                                  <button
-                                    className="op-btn"
-                                    type="button"
-                                    disabled={pending}
-                                    onClick={() => prepareDecision("deactivate")}
-                                  >
-                                    停用工作流
-                                  </button>
+                                  <div className="op-actions">
+                                    <button
+                                      className="op-btn op-btn-danger"
+                                      type="button"
+                                      disabled={pending}
+                                      onClick={() => prepareDecision("deactivate")}
+                                    >
+                                      停用工作流
+                                    </button>
+                                  </div>
                                 ) : null}
-                                <h4>执行阶段</h4>
-                                <ol>
+                                <h4 className="op-section-title">执行阶段</h4>
+                                <ol className="op-workflow-stages">
                                   {value.descriptor.stages.map((stage) => (
                                     <li key={stage.id}>{stage.label}</li>
                                   ))}
                                 </ol>
                                 <details>
                                   <summary>阶段流转</summary>
-                                  <ul>
+                                  <ul className="op-workflow-stages">
                                     {value.descriptor.edges.map((edge, index) => (
                                       <li key={`${edge.from}-${edge.to}-${index}`}>
                                         {edge.from} → {edge.to}
@@ -245,14 +254,11 @@ export default function WorkflowManagementPage() {
                                   </ul>
                                 </details>
                               </Card>
-                              <Card
-                                title={beforeVersion === undefined ? "当前配置" : "历史配置"}
-                                style={{ marginBottom: 16 }}
-                              >
+                              <Card title={beforeVersion === undefined ? "当前配置" : "历史配置"}>
                                 {config == null ? (
                                   <p className="op-muted">正在载入配置…</p>
                                 ) : (
-                                  <>
+                                  <div className="op-form">
                                     {Object.entries(
                                       value.descriptor.defaultConfiguration.prompts,
                                     ).map(([key, prompt]) => (
@@ -260,7 +266,7 @@ export default function WorkflowManagementPage() {
                                         <span>提示词：{key}</span>
                                         <details>
                                           <summary>查看默认提示词</summary>
-                                          <pre>
+                                          <pre className="op-workflow-pre">
                                             {value.descriptor.defaultConfiguration.prompts[key] ??
                                               "未提供默认值"}
                                           </pre>
@@ -281,81 +287,108 @@ export default function WorkflowManagementPage() {
                                         />
                                       </label>
                                     ))}
-                                    {PARAMETERS.filter(
-                                      (key) => key in value.descriptor.parameterLimits,
-                                    ).map((key) => (
-                                      <label className="op-form-field" key={key}>
-                                        <span>
-                                          {key}（默认{" "}
-                                          {value.descriptor.defaultConfiguration.parameters[key] ??
-                                            "沿用部署配置"}
-                                          ，上限 {value.descriptor.parameterLimits[key]}）
-                                        </span>
-                                        <input
-                                          type="number"
-                                          min={1}
-                                          max={value.descriptor.parameterLimits[key]}
-                                          step={1}
-                                          value={config.parameters[key] ?? ""}
-                                          readOnly={!editable}
-                                          onChange={(event) =>
-                                            editParameter(key, event.target.value)
-                                          }
-                                        />
-                                      </label>
-                                    ))}
+                                    <div className="rf-form-grid--2">
+                                      {PARAMETERS.filter(
+                                        (key) => key in value.descriptor.parameterLimits,
+                                      ).map((key) => (
+                                        <label className="op-form-field" key={key}>
+                                          <span>
+                                            {key}（默认{" "}
+                                            {value.descriptor.defaultConfiguration.parameters[
+                                              key
+                                            ] ?? "沿用部署配置"}
+                                            ，上限 {value.descriptor.parameterLimits[key]}）
+                                          </span>
+                                          <input
+                                            type="number"
+                                            min={1}
+                                            max={value.descriptor.parameterLimits[key]}
+                                            step={1}
+                                            value={config.parameters[key] ?? ""}
+                                            readOnly={!editable}
+                                            onChange={(event) =>
+                                              editParameter(key, event.target.value)
+                                            }
+                                          />
+                                        </label>
+                                      ))}
+                                    </div>
                                     {editable ? (
-                                      <div className="op-actions">
-                                        <button
-                                          className="op-btn op-btn-primary"
-                                          type="button"
-                                          disabled={pending}
-                                          onClick={() => prepare()}
-                                        >
-                                          发布
-                                        </button>
-                                        <button
-                                          className="op-btn"
-                                          type="button"
-                                          disabled={pending}
-                                          onClick={() => prepare(true)}
-                                        >
-                                          恢复默认
-                                        </button>
+                                      <div className="rf-form-actions">
+                                        <span className="op-note">
+                                          发布或恢复默认将追加新版本，不改写既有历史运行记录。
+                                        </span>
+                                        <div className="op-row-actions">
+                                          <button
+                                            className="op-btn op-btn-primary"
+                                            type="button"
+                                            disabled={pending}
+                                            onClick={() => prepare()}
+                                          >
+                                            发布
+                                          </button>
+                                          <button
+                                            className="op-btn"
+                                            type="button"
+                                            disabled={pending}
+                                            onClick={() => prepare(true)}
+                                          >
+                                            恢复默认
+                                          </button>
+                                        </div>
                                       </div>
                                     ) : null}
-                                  </>
+                                  </div>
                                 )}
                                 {commandFailed ? (
-                                  <p role="alert">命令未完成，请检查连接后重试。</p>
+                                  <p className="rf-guide-bar rf-guide-bar--warn" role="alert">
+                                    命令未完成，请检查连接后重试。
+                                  </p>
                                 ) : null}
                                 {outcome?.kind === "published" ? (
-                                  <p role="status">已发布：{version(outcome.release.releaseRef)}</p>
+                                  <p className="rf-guide-bar" role="status">
+                                    已发布：{version(outcome.release.releaseRef)}
+                                  </p>
                                 ) : outcome?.kind === "deactivated" ? (
-                                  <p role="status">已停用：{version(outcome.release.releaseRef)}</p>
+                                  <p className="rf-guide-bar rf-guide-bar--warn" role="status">
+                                    已停用：{version(outcome.release.releaseRef)}
+                                  </p>
                                 ) : outcome?.kind === "rolled-back" ? (
-                                  <p role="status">已回滚：{version(outcome.release.releaseRef)}</p>
+                                  <p className="rf-guide-bar" role="status">
+                                    已回滚：{version(outcome.release.releaseRef)}
+                                  </p>
                                 ) : outcome?.kind === "conflict" ? (
-                                  <p role="alert">发布冲突：{outcome.code}，请刷新后重试。</p>
+                                  <p className="rf-guide-bar rf-guide-bar--warn" role="alert">
+                                    发布冲突：{outcome.code}，请刷新后重试。
+                                  </p>
                                 ) : outcome?.kind === "invalid" ? (
-                                  <p role="alert">
+                                  <p className="rf-guide-bar rf-guide-bar--warn" role="alert">
                                     配置未通过校验：{outcome.code}
                                     {outcome.field ? `（${outcome.field}）` : ""}
                                   </p>
                                 ) : null}
                               </Card>
                               <Card title="发布历史">
-                                <ol>
+                                <ol className="op-workflow-history">
                                   {value.history.map((release) => (
-                                    <li key={release.releaseRef.versionId}>
-                                      {version(release.releaseRef)} · {release.action} ·{" "}
-                                      {release.publishedAt ?? "时间未提供"}
-                                      {release.reasonCode ? ` · 原因码 ${release.reasonCode}` : ""}
-                                      {release.basedOnReleaseRef
-                                        ? ` · 来源 ${version(release.basedOnReleaseRef)}`
-                                        : ""}
+                                    <li
+                                      key={release.releaseRef.versionId}
+                                      className="op-workflow-history-item"
+                                    >
+                                      <span>
+                                        <span className="mono">{version(release.releaseRef)}</span>{" "}
+                                        · {release.action} · {release.publishedAt ?? "时间未提供"}
+                                        {release.reasonCode
+                                          ? ` · 原因码 ${release.reasonCode}`
+                                          : ""}
+                                        {release.basedOnReleaseRef
+                                          ? ` · 来源 ${version(release.basedOnReleaseRef)}`
+                                          : ""}
+                                      </span>
                                       {release.releaseRef.versionId ===
-                                      value.effective.releaseRef.versionId ? null : (
+                                      value.effective.releaseRef.versionId ? (
+                                        <span className="rf-chip rf-chip--blue">当前生效</span>
+                                      ) : (
                                         <button
                                           className="op-btn"
                                           type="button"
@@ -370,25 +403,27 @@ export default function WorkflowManagementPage() {
                                     </li>
                                   ))}
                                 </ol>
-                                {beforeVersion === undefined ? null : (
-                                  <button
-                                    className="op-btn"
-                                    type="button"
-                                    onClick={() => setBeforeVersion(undefined)}
-                                  >
-                                    返回最新记录
-                                  </button>
-                                )}
-                                {value.beforeVersion === undefined ? null : (
-                                  <button
-                                    className="op-btn"
-                                    type="button"
-                                    disabled={pending}
-                                    onClick={() => setBeforeVersion(value.beforeVersion)}
-                                  >
-                                    更早记录
-                                  </button>
-                                )}
+                                <div className="op-actions">
+                                  {beforeVersion === undefined ? null : (
+                                    <button
+                                      className="op-btn"
+                                      type="button"
+                                      onClick={() => setBeforeVersion(undefined)}
+                                    >
+                                      返回最新记录
+                                    </button>
+                                  )}
+                                  {value.beforeVersion === undefined ? null : (
+                                    <button
+                                      className="op-btn"
+                                      type="button"
+                                      disabled={pending}
+                                      onClick={() => setBeforeVersion(value.beforeVersion)}
+                                    >
+                                      更早记录
+                                    </button>
+                                  )}
+                                </div>
                               </Card>
                             </>
                           );

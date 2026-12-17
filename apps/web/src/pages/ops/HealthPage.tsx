@@ -19,6 +19,7 @@ import {
   STATUS_TONE,
   SystemReadView,
   OpsPage,
+  OpsUnauthorizedCard,
   formatDateTime,
   useSystemRead,
 } from "./opsShared";
@@ -62,12 +63,19 @@ export default function HealthPage() {
             >
               {(view) => (
                 <>
-                  <p className="op-context">
-                    {[
-                      `组件 ${view.components.length} 项`,
-                      `采集时点 ${formatDateTime(view.capturedAt)}`,
-                    ].join(" · ")}
-                  </p>
+                  <div className="rf-guide-bar rf-guide-bar--muted">
+                    <span>
+                      {[
+                        `组件 ${view.components.length} 项`,
+                        `采集时点 ${formatDateTime(view.capturedAt)}`,
+                      ].join(" · ")}
+                    </span>
+                    <div className="rf-guide-bar__actions">
+                      <button type="button" className="rf-btn rf-btn--sm" onClick={health.reload}>
+                        刷新状态
+                      </button>
+                    </div>
+                  </div>
                   <Card title="组件状态">
                     {view.components.length === 0 ? (
                       <p className="op-muted">当前部署未提供组件健康状态。</p>
@@ -86,8 +94,10 @@ export default function HealthPage() {
                               {view.components.map((component) => (
                                 <tr key={component.componentId}>
                                   <td>
-                                    {HEALTH_COMPONENT_LABEL[component.componentId] ??
-                                      component.componentId}
+                                    <span className="rf-table-primary">
+                                      {HEALTH_COMPONENT_LABEL[component.componentId] ??
+                                        component.componentId}
+                                    </span>
                                   </td>
                                   <td>
                                     <StatusTag tone={STATUS_TONE[component.status] ?? "neutral"}>
@@ -123,11 +133,7 @@ export default function HealthPage() {
               )}
             </SystemReadView>
           ) : (
-            <Card title="当前会话不具备系统管理身份">
-              <p className="op-muted">
-                运维输出只向服务端确认的系统管理员披露；当前会话在此不显示任何组件状态。
-              </p>
-            </Card>
+            <OpsUnauthorizedCard message="运维输出只向服务端确认的系统管理员披露；当前会话在此不显示任何组件状态。" />
           )
         }
       </SystemReadView>

@@ -1,6 +1,6 @@
 import { AssociatedObjects } from "../components/AssociatedObjects";
 import { Card } from "../components/Card";
-import { DataTable, type DataTableColumn } from "../components/DataTable";
+import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { VersionTag } from "../components/VersionTag";
 import type { GovernanceBodyView, KindRef, MeasureView } from "../api/operations";
@@ -26,7 +26,7 @@ export default function MeasureLibraryPage() {
         <header className="page-header">
           <div>
             <h1 className="page-title">{KNOWLEDGE_ROUTE_TITLES_V1["/knowledge/measures"]}</h1>
-            <p className="page-subtitle">处置措施项及其适用条件（只读）</p>
+            <p className="page-subtitle">处置措施项、三维适用条件与编号化步骤（只读）</p>
           </div>
         </header>
 
@@ -75,7 +75,78 @@ export function MeasureDetail({
         {measures.length === 0 ? (
           <div className="kms-empty">该版本不含措施项</div>
         ) : (
-          <DataTable columns={measureColumns} rows={measures.map((m) => ({ ...m }))} />
+          <div className="kms-list">
+            {measures.map((measure, index) => {
+              const orderedSteps = [...measure.steps].sort((a, b) => a.stepOrdinal - b.stepOrdinal);
+              return (
+                <article key={measure.measureId} className="rf-k-card kms-card">
+                  <div className="kms-card-head">
+                    <div className="kms-measure">
+                      <span className="kms-measure-name">
+                        {index + 1}. {measure.riskEventCategory}
+                      </span>
+                    </div>
+                    <div className="kms-triggers">
+                      {measure.triggerTypes.map((trigger) => (
+                        <StatusTag key={trigger} tone="neutral">
+                          {trigger}
+                        </StatusTag>
+                      ))}
+                    </div>
+                  </div>
+                  <dl className="rf-fact-grid">
+                    <div className="rf-fact-item kms-span-all">
+                      <dt className="rf-fact-label">适用条件（工法 / 地层 / 阶段）</dt>
+                      <dd className="rf-fact-val">
+                        {measure.applicabilityConditions.length === 0
+                          ? "未登记"
+                          : measure.applicabilityConditions
+                              .map(
+                                (condition) =>
+                                  `${DIMENSION_LABEL[condition.dimension] ?? condition.dimension}：${condition.values.join("、")}`,
+                              )
+                              .join("；")}
+                      </dd>
+                    </div>
+                    <div className="rf-fact-item kms-span-all">
+                      <dt className="rf-fact-label">处置步骤</dt>
+                      <dd className="rf-fact-val">
+                        {orderedSteps.length === 0 ? (
+                          "未登记步骤"
+                        ) : (
+                          <ol className="rf-step-ol">
+                            {orderedSteps.map((step) => (
+                              <li key={`${measure.measureId}-${step.stepOrdinal}`}>
+                                {step.instruction}
+                              </li>
+                            ))}
+                          </ol>
+                        )}
+                      </dd>
+                    </div>
+                    <div className="rf-fact-item">
+                      <dt className="rf-fact-label">资源约束</dt>
+                      <dd className="rf-fact-val">
+                        {measure.resourceRequirements.join("、") || "无登记"}
+                      </dd>
+                    </div>
+                    <div className="rf-fact-item">
+                      <dt className="rf-fact-label">证据要求</dt>
+                      <dd className="rf-fact-val">
+                        {measure.evidenceRequirements.join("、") || "无登记"}
+                      </dd>
+                    </div>
+                    <div className="rf-fact-item">
+                      <dt className="rf-fact-label">施工禁忌</dt>
+                      <dd className="rf-fact-val">
+                        {measure.contraindications.join("、") || "无登记"}
+                      </dd>
+                    </div>
+                  </dl>
+                </article>
+              );
+            })}
+          </div>
         )}
         <TechnicalDetails
           items={measures.map((item) => ({
@@ -88,52 +159,3 @@ export function MeasureDetail({
     </>
   );
 }
-
-const measureColumns: DataTableColumn[] = [
-  { key: "riskEventCategory", title: "适用风险事件", width: 160 },
-  {
-    key: "applicabilityConditions",
-    title: "适用条件（工法/地层/阶段）",
-    render: (row) => {
-      const conditions = row.applicabilityConditions as MeasureView["applicabilityConditions"];
-      return conditions
-        .map(
-          (condition) =>
-            `${DIMENSION_LABEL[condition.dimension] ?? condition.dimension}：${condition.values.join("、")}`,
-        )
-        .join("；");
-    },
-  },
-  {
-    key: "triggerTypes",
-    title: "触发类型",
-    width: 140,
-    render: (row) => (row.triggerTypes as string[]).join("、"),
-  },
-  {
-    key: "steps",
-    title: "处置步骤",
-    render: (row) =>
-      (row.steps as MeasureView["steps"])
-        .map((step) => `${step.stepOrdinal}. ${step.instruction}`)
-        .join("；"),
-  },
-  {
-    key: "resourceRequirements",
-    title: "资源约束",
-    width: 160,
-    render: (row) => (row.resourceRequirements as string[]).join("、"),
-  },
-  {
-    key: "evidenceRequirements",
-    title: "证据要求",
-    width: 160,
-    render: (row) => (row.evidenceRequirements as string[]).join("、"),
-  },
-  {
-    key: "contraindications",
-    title: "禁忌",
-    width: 140,
-    render: (row) => (row.contraindications as string[]).join("、"),
-  },
-];

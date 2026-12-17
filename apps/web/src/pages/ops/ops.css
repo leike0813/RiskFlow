@@ -1,181 +1,282 @@
-/* 系统管理域样式（IP-10 五页共用，移植自 v2 ops.css 的分区与层级）。
-   demo 令牌集没有 v2 的 --space-* / --text-* 变量，这里按 demo 既有像素值对齐。 */
+@import "../workspaceLayout.css";
+
+/* 系统管理域样式（F8 五子页共用，消费 theme/tokens.css 与 workspaceLayout.css） */
+
+.ops-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.ops-page .page-header {
+  margin-bottom: 0;
+}
+
+.ops-page .section-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  margin-bottom: 0;
+}
+
+.ops-page .section-tab {
+  min-height: var(--control-height);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+  border-bottom: 0;
+  margin-bottom: 0;
+  color: var(--text-2);
+}
+
+.ops-page .section-tab:hover {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
+.ops-page .section-tab--active {
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.op-guard-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.op-guard-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
 
 .op-context {
-  margin: 0 0 12px;
+  margin: 0;
   color: var(--text-2);
-  font-size: 13px;
-  line-height: 20px;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
 }
 
 .op-note {
-  margin: 0 0 12px;
-  color: var(--text-2);
-  font-size: 12px;
-  line-height: 18px;
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
 }
 
 .op-muted {
   color: var(--text-2);
-  font-size: 13px;
-  line-height: 20px;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
 }
 
 .op-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  margin: 0 0 16px;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
 }
 
 .op-action {
   display: inline-flex;
   align-items: baseline;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .op-action-code {
-  font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-  font-size: 11px;
-  line-height: 16px;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
   color: var(--text-2);
 }
 
 .op-btn {
-  border: 1px solid var(--blue);
-  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--control-height);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
   background: var(--card);
-  color: var(--blue);
-  padding: 4px 12px;
-  font-size: 13px;
-  line-height: 20px;
+  color: var(--text);
+  padding: 0 var(--space-3);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+  font-weight: 500;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
 }
 
-.op-btn:hover:not(:disabled) {
-  background: var(--blue-soft);
+@media (hover: hover) {
+  .op-btn:hover:not(:disabled) {
+    background: var(--surface-muted);
+    border-color: var(--border-strong);
+  }
 }
 
 .op-btn-primary {
+  border-color: var(--blue);
   background: var(--blue);
   color: var(--card);
+  font-weight: 600;
 }
 
-.op-btn-primary:hover:not(:disabled) {
-  background: var(--blue);
-  color: var(--card);
+@media (hover: hover) {
+  .op-btn-primary:hover:not(:disabled) {
+    border-color: var(--blue-hover);
+    background: var(--blue-hover);
+    color: var(--card);
+  }
 }
 
 .op-btn-danger {
-  border-color: var(--error);
-  background: var(--error);
-  color: var(--card);
+  border-color: var(--error-border);
+  background: var(--card);
+  color: var(--error);
 }
 
-.op-btn-danger:hover:not(:disabled) {
-  background: var(--error);
-  color: var(--card);
+@media (hover: hover) {
+  .op-btn-danger:hover:not(:disabled) {
+    border-color: var(--error);
+    background: var(--error-soft);
+    color: var(--error);
+  }
 }
 
 .op-btn:disabled {
   border-color: var(--border);
-  background: var(--bluegray-soft);
-  color: var(--text-2);
+  background: var(--surface-muted);
+  color: var(--text-3);
   cursor: not-allowed;
 }
 
-/* 表单：管理动作的输入区。口令输入框只用于单次提交，不做任何缓存。 */
+/* 表单：管理动作输入区。口令输入框只用于单次提交，不做任何缓存。 */
 .op-form {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-3);
 }
 
 .op-form-row {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 12px;
+  gap: var(--space-3);
 }
 
 .op-form-field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
+  min-width: 0;
 }
 
-.op-form-field label {
+.op-form-field label,
+.op-form-field > span {
   color: var(--text-2);
-  font-size: 12px;
-  line-height: 18px;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  font-weight: 600;
 }
 
 .op-form-field input,
-.op-form-field select {
-  height: 30px;
-  min-width: 180px;
-  padding: 0 10px;
+.op-form-field select,
+.op-form-field textarea {
+  min-width: 160px;
+  width: 100%;
+  padding: var(--space-1) 10px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--card);
   color: var(--text);
   font-family: var(--font);
-  font-size: 13px;
+  font-size: var(--text-sm);
+}
+
+.op-form-field textarea {
+  padding: var(--space-2) 10px;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.6;
 }
 
 .op-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin: 0 0 12px;
+  gap: var(--space-2);
 }
 
 .op-chip {
   border: 1px solid var(--border);
-  border-radius: 13px;
-  background: var(--card);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
   color: var(--text-2);
-  padding: 3px 12px;
-  font-size: 13px;
-  line-height: 20px;
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
 }
 
-.op-chip:hover {
+.op-chip:hover:not(:disabled) {
+  border-color: var(--border-strong);
   color: var(--text);
 }
 
 .op-chip-active,
-.op-chip-active:hover {
+.op-chip-active:hover:not(:disabled) {
   border-color: var(--blue);
   color: var(--blue);
   background: var(--blue-soft);
   font-weight: 600;
 }
 
-/* 字段分组（详情区）：标签在上、取值在下，按可用宽度自适应列数。 */
+/* 字段分组（详情区）：对齐三列事实网格 */
 .op-field-grid {
   margin: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: var(--space-3);
+}
+
+.op-field {
+  padding: 10px var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
 }
 
 .op-field dt {
-  color: var(--text-2);
-  font-size: 12px;
-  line-height: 18px;
+  color: var(--text-3);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  font-weight: 600;
 }
 
 .op-field dd {
   margin: 0;
-  font-size: 13px;
-  line-height: 20px;
-  word-break: break-word;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+  font-weight: 500;
+  color: var(--text);
+  overflow-wrap: anywhere;
 }
 
 .op-vref {
-  font-size: 13px;
-  line-height: 20px;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
   color: var(--text-2);
 }
 
@@ -186,14 +287,14 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-2);
 }
 
-/* 左列表 + 右详情的两栏骨架。 */
+/* 左列表 + 右详情的主从两栏骨架 */
 .op-master-detail {
   display: grid;
-  grid-template-columns: 20rem minmax(0, 1fr);
-  gap: 16px;
+  grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+  gap: var(--space-4);
   align-items: start;
 }
 
@@ -203,74 +304,161 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .op-object {
   width: 100%;
   text-align: left;
   border: 1px solid var(--border);
-  border-radius: var(--card-radius);
+  border-radius: var(--radius-sm);
   background: var(--card);
-  padding: 12px;
+  padding: 10px var(--space-3);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
 }
 
-.op-object:hover {
-  border-color: var(--bluegray);
+@media (hover: hover) {
+  .op-object:hover {
+    border-color: var(--border-strong);
+    background: var(--surface-subtle);
+  }
 }
 
 .op-object.is-active {
   border-color: var(--blue);
+  background: var(--blue-soft);
 }
 
 .op-object-name {
-  font-size: 14px;
-  line-height: 22px;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+  font-weight: 600;
   color: var(--text);
+}
+
+.op-object.is-active .op-object-name {
+  color: var(--blue);
 }
 
 .op-object-meta {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--text-2);
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text-3);
 }
 
-/* 表格式分区（v2 A 骨架表格）：窄屏可横向滚动，不压缩列内容。 */
+/* 表格式分区：对齐 .rf-table，窄屏局部滚动 */
 .op-table-wrap {
   overflow-x: auto;
+  width: 100%;
 }
 
 .op-table {
   width: 100%;
+  min-width: 560px;
   border-collapse: collapse;
-  font-size: 13px;
-  line-height: 20px;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
 }
 
 .op-table th,
 .op-table td {
   text-align: left;
-  padding: 8px 10px;
+  padding: 10px var(--space-3);
   border-bottom: 1px solid var(--border);
-  vertical-align: top;
+  vertical-align: middle;
 }
 
 .op-table th {
   color: var(--text-2);
-  font-weight: 500;
-  background: var(--bluegray-soft);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  font-weight: 600;
+  background: var(--surface-subtle);
   white-space: nowrap;
+}
+
+.op-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+@media (hover: hover) {
+  .op-table tbody tr:hover td {
+    background: var(--surface-subtle);
+  }
+}
+
+.op-workflow-stages {
+  margin: var(--space-2) 0 var(--space-3);
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--text-2);
+}
+
+.op-workflow-history {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.op-workflow-history-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: 10px var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+}
+
+.op-workflow-pre {
+  margin: var(--space-2) 0 0;
+  padding: 10px var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+
+.op-row-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.op-section-title {
+  margin: var(--space-3) 0 var(--space-2);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+  font-weight: 600;
+  color: var(--text);
 }
 
 @media (max-width: 64rem) {
   .op-master-detail {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }

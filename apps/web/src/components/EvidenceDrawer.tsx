@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -110,12 +111,13 @@ export function useEvidenceAccess(target: EvidenceTarget | null): EvidenceAccess
   return state;
 }
 
-/** 抽屉外壳：既有证据抽屉与依据抽屉共用同一承载与焦点位置。 */
+/** 抽屉外壳：既有证据抽屉与依据抽屉共用同一 480px 三段式承载、Escape 关闭与焦点回退。 */
 export function EvidenceDrawerShell({
   title,
   marker,
   closeLabel,
   onClose,
+  footer,
   children,
 }: {
   readonly title: string;
@@ -124,26 +126,76 @@ export function EvidenceDrawerShell({
   /** 关闭控件的可访问名称：既有抽屉沿用既有名称。 */
   readonly closeLabel: string;
   readonly onClose: () => void;
+  /** 可选底部动作区；缺省渲染关闭按钮。 */
+  readonly footer?: ReactNode | undefined;
   readonly children: ReactNode;
 }) {
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    triggerRef.current =
+      typeof document !== "undefined" && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    closeBtnRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      if (triggerRef.current && triggerRef.current.isConnected) {
+        triggerRef.current.focus();
+      }
+    };
+  }, [onClose]);
+
   return (
-    <aside className="evidence-drawer" data-drawer={marker} aria-label={title}>
-      <header className="evidence-drawer-header">
-        <span className="evidence-drawer-title">
-          <Icon name="doc" size={16} />
-          {title}
-        </span>
-        <button
-          type="button"
-          className="evidence-drawer-close"
-          onClick={onClose}
-          aria-label={closeLabel}
-        >
-          <Icon name="close" size={16} />
-        </button>
-      </header>
-      <div className="evidence-drawer-body">{children}</div>
-    </aside>
+    <div
+      className="evidence-drawer-backdrop"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <aside
+        className="evidence-drawer"
+        data-drawer={marker}
+        role="dialog"
+        aria-modal="false"
+        aria-label={title}
+      >
+        <header className="evidence-drawer-header">
+          <div className="evidence-drawer-head-meta">
+            <span className="evidence-drawer-title">
+              <Icon name="doc" size={16} />
+              {title}
+            </span>
+            <span className="evidence-drawer-sub">经受控权限读取定位摘要，不呈现资料正文</span>
+          </div>
+          <button
+            ref={closeBtnRef}
+            type="button"
+            className="evidence-drawer-close"
+            onClick={onClose}
+            aria-label={closeLabel}
+          >
+            <Icon name="close" size={16} />
+          </button>
+        </header>
+        <div className="evidence-drawer-body">{children}</div>
+        <footer className="evidence-drawer-footer">
+          {footer ?? (
+            <button type="button" className="rf-btn rf-btn--sm" onClick={onClose}>
+              关闭
+            </button>
+          )}
+        </footer>
+      </aside>
+    </div>
   );
 }
 

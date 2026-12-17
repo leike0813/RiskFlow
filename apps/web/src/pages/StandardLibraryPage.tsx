@@ -56,32 +56,32 @@ export default function StandardLibraryPage() {
                 />
                 <ul className="gov-entry-list">
                   {body.entries.map((entry) => (
-                    <li key={entry.entryId} className="gov-entry-item">
+                    <li key={entry.entryId} className="rf-k-card">
                       <div className="gov-entry-head">
                         <span className="gov-entry-title">{entry.standardIdentity}</span>
-                        <span>{entry.standardVersion}</span>
-                        <span>{LEVEL_LABEL[entry.level] ?? "标准"}</span>
+                        <span className="gov-group-chip">{LEVEL_LABEL[entry.level] ?? "标准"}</span>
+                        <span className="mono">{entry.standardVersion}</span>
                       </div>
-                      <div className="gov-field-grid">
-                        <div className="gov-field">
-                          <div className="gov-field-label">条款定位</div>
-                          <div>{entry.clauseRefs.join("、")}</div>
+                      <dl className="rf-fact-grid">
+                        <div className="rf-fact-item">
+                          <dt className="rf-fact-label">条款定位</dt>
+                          <dd className="rf-fact-val">{entry.clauseRefs.join("、") || "未登记"}</dd>
                         </div>
-                        <div className="gov-field">
-                          <div className="gov-field-label">适用性</div>
-                          <div>
+                        <div className="rf-fact-item" style={{ gridColumn: "span 2" }}>
+                          <dt className="rf-fact-label">适用性</dt>
+                          <dd className="rf-fact-val">
                             工法 {entry.applicability.constructionMethod.join("、")}；地层{" "}
                             {entry.applicability.stratumCondition.join("、")}；阶段{" "}
                             {entry.applicability.engineeringStage.join("、")}
-                          </div>
+                          </dd>
                         </div>
-                      </div>
+                      </dl>
                       {entry.retrievalText === undefined ? (
-                        <div className="kme-empty">该条目未登记检索文本</div>
+                        <div className="rf-guide-bar rf-guide-bar--muted">该条目未登记检索文本</div>
                       ) : (
-                        <div className="gov-field">
-                          <div className="gov-field-label">检索文本</div>
-                          <div>{entry.retrievalText}</div>
+                        <div className="rf-fact-item">
+                          <div className="rf-fact-label">检索文本（摘要，非原条文）</div>
+                          <div className="rf-fact-val">{entry.retrievalText}</div>
                         </div>
                       )}
                       <div className="pm-node-evidence">

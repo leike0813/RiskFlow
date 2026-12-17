@@ -1,4 +1,61 @@
-/* 治理域新承载的局部布局：沿用生产令牌，不新建主题。 */
+@import "./workspaceLayout.css";
+
+/* 治理域新承载的局部布局：沿用生产令牌与第 2-3 站共享布局类，不新建主题。 */
+
+.gov-header-badges {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.gov-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.gov-group-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+.gov-card-go {
+  color: var(--blue);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.gov-other-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.gov-other-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+}
+
+.gov-other-group__label {
+  min-width: 88px;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  font-weight: 600;
+  color: var(--text-3);
+}
 
 .gov-entries {
   display: flex;
@@ -10,18 +67,26 @@
 }
 
 .gov-entry a {
-  display: inline-block;
-  padding: var(--space-1) var(--space-3);
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height);
+  padding: 0 var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--text);
   background: var(--card);
+  font-size: var(--text-sm);
   text-decoration: none;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
 }
 
 .gov-entry a:hover,
 .gov-entry a:focus-visible {
   border-color: var(--blue);
+  background: var(--blue-soft);
+  color: var(--blue);
 }
 
 .gov-releases {
@@ -36,14 +101,20 @@
 .gov-release {
   display: flex;
   align-items: center;
-  gap: var(--space-5);
+  gap: var(--space-3) var(--space-5);
   flex-wrap: wrap;
   min-height: var(--row-height);
+  padding: var(--space-2) 0;
   border-bottom: 1px solid var(--border);
+}
+
+.gov-release:last-child {
+  border-bottom: none;
 }
 
 .gov-release-type {
   min-width: 180px;
+  font-weight: 500;
   color: var(--text);
 }
 
@@ -92,10 +163,12 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2) var(--space-5);
+  gap: var(--space-2) var(--space-4);
   padding-bottom: var(--space-3);
+  margin-bottom: var(--space-3);
   border-bottom: 1px solid var(--border);
   color: var(--text-2);
+  font-size: var(--text-sm);
 }
 
 .gov-entry-list {
@@ -120,12 +193,13 @@
 .gov-entry-head {
   display: flex;
   align-items: baseline;
-  gap: var(--space-2) var(--space-5);
+  gap: var(--space-2) var(--space-4);
   flex-wrap: wrap;
 }
 
 .gov-entry-title {
   font-weight: 600;
+  color: var(--text);
 }
 
 .gov-field-grid {
@@ -136,14 +210,18 @@
 
 .gov-field {
   padding: var(--space-2) var(--space-3);
-  border-left: 1px solid var(--border);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
   overflow-wrap: anywhere;
 }
 
 .gov-field-label {
-  color: var(--text-2);
+  color: var(--text-3);
   font-size: var(--text-xs);
   line-height: var(--text-xs-lh);
+  font-weight: 600;
+  margin-bottom: 2px;
 }
 
 .gov-wide-table {
@@ -167,12 +245,17 @@
 
 .kme-filter {
   min-height: var(--control-height);
-  padding: 0 var(--space-5);
+  padding: 0 var(--space-4);
   border: 1px solid var(--border);
   border-radius: var(--radius-full);
   background: var(--card);
   color: var(--text-2);
   font-size: var(--text-sm);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
 }
 
 .kme-filter--active,
@@ -185,12 +268,24 @@
 .kme-pager {
   display: flex;
   align-items: center;
-  gap: var(--space-5);
+  gap: var(--space-4);
   margin-top: var(--space-3);
+}
+
+.kme-more {
+  min-height: var(--control-height);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--text);
+  font-size: var(--text-sm);
+  cursor: pointer;
 }
 
 .kme-count {
   color: var(--text-2);
+  font-size: var(--text-sm);
 }
 
 .kme-empty {

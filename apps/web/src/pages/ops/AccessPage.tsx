@@ -54,6 +54,7 @@ import {
   STATUS_TONE,
   SystemReadView,
   OpsPage,
+  OpsUnauthorizedCard,
   useSystemRead,
 } from "./opsShared";
 import { GovernanceGroupNav } from "../GovernanceGroupNav";
@@ -534,25 +535,23 @@ export default function AccessPage() {
         {(me) => {
           if (!me.isSystemAdministrator) {
             return (
-              <Card title="当前会话不具备系统管理身份">
-                <p className="op-muted">
-                  账号、成员与工程访问目录只向服务端确认的系统管理员披露；普通会话在此不显示任何系统对象。
-                </p>
-              </Card>
+              <OpsUnauthorizedCard message="账号、成员与工程访问目录只向服务端确认的系统管理员披露；普通会话在此不显示任何系统对象。" />
             );
           }
           return (
             <>
-              <p className="op-context">
-                {[
-                  `系统管理员${me.accountRef === undefined ? "" : ` · 账号 ${me.accountRef.entityId}`}`,
-                  `获准管理动作 ${me.allowedActions.length} 项`,
-                  "系统管理身份不授予任何工程业务或资料访问权限",
-                ].join(" · ")}
-              </p>
+              <div className="rf-guide-bar rf-guide-bar--muted">
+                <span>
+                  {[
+                    `系统管理员${me.accountRef === undefined ? "" : ` · 账号 ${me.accountRef.entityId}`}`,
+                    `获准管理动作 ${me.allowedActions.length} 项`,
+                    "系统管理身份不授予任何工程业务或资料访问权限",
+                  ].join(" · ")}
+                </span>
+              </div>
 
               {outcomes.length > 0 && (
-                <Card title="最近一次管理命令结果" style={{ marginBottom: 16 }}>
+                <Card title="最近一次管理命令结果">
                   <ul className="op-outcome-list">
                     {outcomes.map((outcome, index) => (
                       <li key={`${outcome.action}-${index}`}>
@@ -574,84 +573,128 @@ export default function AccessPage() {
                   <SystemReadView state={projects.state} title="工程目录" onRetry={projects.reload}>
                     {(projectList) => (
                       <>
-                        <Card title="创建账号" style={{ marginBottom: 16 }}>
-                          <div className="op-form">
-                            <div className="op-form-row">
-                              <div className="op-form-field">
-                                <label htmlFor="access-login-name">登录名</label>
-                                <input
-                                  id="access-login-name"
-                                  value={loginName}
-                                  onChange={(event) => {
-                                    setLoginName(event.target.value);
-                                    setPendingIntent(null);
-                                    releaseSecrets();
-                                  }}
-                                />
+                        <div className="rf-grid-2">
+                          <Card title="创建账号">
+                            <div className="op-form">
+                              <div className="rf-form-grid--2">
+                                <div className="op-form-field">
+                                  <label htmlFor="access-login-name">登录名</label>
+                                  <input
+                                    id="access-login-name"
+                                    value={loginName}
+                                    onChange={(event) => {
+                                      setLoginName(event.target.value);
+                                      setPendingIntent(null);
+                                      releaseSecrets();
+                                    }}
+                                  />
+                                </div>
+                                <div className="op-form-field">
+                                  <label htmlFor="access-display-name">姓名</label>
+                                  <input
+                                    id="access-display-name"
+                                    value={displayName}
+                                    onChange={(event) => {
+                                      setDisplayName(event.target.value);
+                                      setPendingIntent(null);
+                                      releaseSecrets();
+                                    }}
+                                  />
+                                </div>
+                                <div className="op-form-field rf-form-span-2">
+                                  <label htmlFor="access-create-password">初始口令</label>
+                                  <input
+                                    id="access-create-password"
+                                    type="password"
+                                    autoComplete="new-password"
+                                    value={password}
+                                    onChange={(event) => {
+                                      setPassword(event.target.value);
+                                      setPendingIntent(null);
+                                    }}
+                                  />
+                                </div>
                               </div>
-                              <div className="op-form-field">
-                                <label htmlFor="access-display-name">姓名</label>
-                                <input
-                                  id="access-display-name"
-                                  value={displayName}
-                                  onChange={(event) => {
-                                    setDisplayName(event.target.value);
-                                    setPendingIntent(null);
-                                    releaseSecrets();
+                              <div className="rf-form-actions">
+                                <p className="op-note">
+                                  初始口令需 {PASSWORD_LENGTH_V1.min}～{PASSWORD_LENGTH_V1.max}{" "}
+                                  个字符。
+                                </p>
+                                <button
+                                  type="button"
+                                  className="op-btn op-btn-primary"
+                                  disabled={!can("create-account")}
+                                  title={actionHint("create-account")}
+                                  onClick={() => {
+                                    ask({
+                                      action: "create-account",
+                                      commandId: newCommandId("create-account"),
+                                      target: loginName,
+                                      loginName,
+                                      displayName,
+                                      summary: {
+                                        action: "创建账号",
+                                        target: `新账号 ${accountLabel(displayName, loginName)}`,
+                                        impact:
+                                          "建立正常状态账号并标记首次改密；口令只在本次请求中提交，不保存或回显。",
+                                      },
+                                      expectedFacts: [
+                                        `对象：新账号 ${loginName}`,
+                                        `姓名：${displayName}`,
+                                        "口令：只随本次请求提交，不在页面留存或回显",
+                                        "预计结果：账号进入正常状态，并按密码策略标记首次改密",
+                                        "副作用：账号与访问审计写入 C06 原审计链；重复提交同一命令标识不重复建号",
+                                      ],
+                                    });
                                   }}
-                                />
+                                >
+                                  创建账号
+                                </button>
                               </div>
-                              <div className="op-form-field">
-                                <label htmlFor="access-create-password">初始口令</label>
-                                <input
-                                  id="access-create-password"
-                                  type="password"
-                                  autoComplete="new-password"
-                                  value={password}
-                                  onChange={(event) => {
-                                    setPassword(event.target.value);
-                                    setPendingIntent(null);
-                                  }}
-                                />
-                              </div>
-                              <button
-                                type="button"
-                                className="op-btn op-btn-primary"
-                                disabled={!can("create-account")}
-                                title={actionHint("create-account")}
-                                onClick={() => {
-                                  ask({
-                                    action: "create-account",
-                                    commandId: newCommandId("create-account"),
-                                    target: loginName,
-                                    loginName,
-                                    displayName,
-                                    summary: {
-                                      action: "创建账号",
-                                      target: `新账号 ${accountLabel(displayName, loginName)}`,
-                                      impact:
-                                        "建立正常状态账号并标记首次改密；口令只在本次请求中提交，不保存或回显。",
-                                    },
-                                    expectedFacts: [
-                                      `对象：新账号 ${loginName}`,
-                                      `姓名：${displayName}`,
-                                      "口令：只随本次请求提交，不在页面留存或回显",
-                                      "预计结果：账号进入正常状态，并按密码策略标记首次改密",
-                                      "副作用：账号与访问审计写入 C06 原审计链；重复提交同一命令标识不重复建号",
-                                    ],
-                                  });
-                                }}
-                              >
-                                创建账号
-                              </button>
                             </div>
-                            <p className="op-note">
-                              初始口令需 {PASSWORD_LENGTH_V1.min}～{PASSWORD_LENGTH_V1.max} 个字符。
-                            </p>
-                          </div>
-                        </Card>
+                          </Card>
 
-                        <Card title="账号" style={{ marginBottom: 16 }}>
+                          <Card title="开通工程">
+                            <ProjectOpeningForm
+                              accounts={accountList}
+                              disabled={!can("open-project")}
+                              disabledHint={actionHint("open-project")}
+                              draft={projectDraft}
+                              onDraftChange={setProjectDraft}
+                              onSubmit={(input) => {
+                                const manager = accountList.find(
+                                  (account) =>
+                                    account.accountRef.entityId ===
+                                    input.initialRiskManagerAccountId,
+                                );
+                                ask({
+                                  action: "open-project",
+                                  commandId: newCommandId("open-project"),
+                                  target: input.projectId,
+                                  name: input.name,
+                                  initialRiskManagerAccountId: input.initialRiskManagerAccountId,
+                                  summary: {
+                                    action: "开通工程",
+                                    target: input.name,
+                                    impact: `初始工程风险负责人：${
+                                      manager === undefined
+                                        ? "账号（名称未登记）"
+                                        : accountLabel(manager.displayName, manager.loginName)
+                                    }；只建立访问与成员事实，不代为登记业务修订或评估配置。`,
+                                  },
+                                  expectedFacts: [
+                                    `对象：新工程 ${input.projectId}`,
+                                    `初始工程风险负责人：${input.initialRiskManagerAccountId}`,
+                                    "预计结果：工程访问进入开通状态",
+                                    "副作用：只建立访问与成员事实，不代为登记业务修订或评估配置",
+                                  ],
+                                });
+                              }}
+                            />
+                          </Card>
+                        </div>
+
+                        <Card title="账号">
                           {accountList.length === 0 ? (
                             <p className="op-muted">当前没有已登记账号。</p>
                           ) : (
@@ -864,45 +907,7 @@ export default function AccessPage() {
                           )}
                         </Card>
 
-                        <Card title="开通工程" style={{ marginBottom: 16 }}>
-                          <ProjectOpeningForm
-                            accounts={accountList}
-                            disabled={!can("open-project")}
-                            disabledHint={actionHint("open-project")}
-                            draft={projectDraft}
-                            onDraftChange={setProjectDraft}
-                            onSubmit={(input) => {
-                              const manager = accountList.find(
-                                (account) =>
-                                  account.accountRef.entityId === input.initialRiskManagerAccountId,
-                              );
-                              ask({
-                                action: "open-project",
-                                commandId: newCommandId("open-project"),
-                                target: input.projectId,
-                                name: input.name,
-                                initialRiskManagerAccountId: input.initialRiskManagerAccountId,
-                                summary: {
-                                  action: "开通工程",
-                                  target: input.name,
-                                  impact: `初始工程风险负责人：${
-                                    manager === undefined
-                                      ? "账号（名称未登记）"
-                                      : accountLabel(manager.displayName, manager.loginName)
-                                  }；只建立访问与成员事实，不代为登记业务修订或评估配置。`,
-                                },
-                                expectedFacts: [
-                                  `对象：新工程 ${input.projectId}`,
-                                  `初始工程风险负责人：${input.initialRiskManagerAccountId}`,
-                                  "预计结果：工程访问进入开通状态",
-                                  "副作用：只建立访问与成员事实，不代为登记业务修订或评估配置",
-                                ],
-                              });
-                            }}
-                          />
-                        </Card>
-
-                        <Card title="工程开通状态" style={{ marginBottom: 16 }}>
+                        <Card title="工程开通状态">
                           {projectList.length === 0 ? (
                             <p className="op-muted">当前没有已登记工程。</p>
                           ) : (

@@ -107,7 +107,7 @@ export default function ProjectContextPage() {
 
   return (
     <>
-      <div className="page">
+      <div className="page pjwf-page">
         <header className="page-header">
           <div>
             <h1 className="page-title">工程上下文</h1>
@@ -176,12 +176,22 @@ function ContextBody({
         <div className="pjwf-regions">
           <Card
             title="工程业务修订"
-            extra={historicalProject ? <StatusTag tone="neutral">历史版本 · 只读</StatusTag> : null}
+            extra={
+              historicalProject ? (
+                <StatusTag tone="neutral">历史版本 · 只读</StatusTag>
+              ) : contextView.project === null ? (
+                <StatusTag tone="warn">待登记首版</StatusTag>
+              ) : (
+                <StatusTag tone="success">当前生效</StatusTag>
+              )
+            }
           >
             {contextView.project === null ? (
-              <p className="pjwf-note">
-                尚未建立工程业务修订。可在下方按施工方法、地层条件与工序阶段逐项给出。
-              </p>
+              <div className="rf-guide-bar rf-guide-bar--warn" role="status">
+                <span>
+                  尚未建立工程业务修订。请在下方按工程名称、施工方法、地层条件与工序阶段逐项填写并确认提交。
+                </span>
+              </div>
             ) : (
               <ProjectRevisionFacts revision={contextView.project} />
             )}
@@ -189,13 +199,18 @@ function ContextBody({
 
           {historicalProject ? (
             <Card title="追加工程业务修订">
-              <p className="pjwf-note">
-                地址指定了历史工程修订，本页保持只读；当前修订请移除 revision 参数后打开。
-              </p>
+              <div className="rf-guide-bar rf-guide-bar--muted" role="status">
+                <span>
+                  地址指定了历史工程修订，本页保持只读；如需追加新修订，请移除 revision
+                  参数后打开当前版本。
+                </span>
+              </div>
             </Card>
           ) : projectReadFailed ? (
             <Card title="追加工程业务修订">
-              <p className="pjwf-note">当前工程业务修订读取失败；读取成功前不构造命令。</p>
+              <div className="rf-guide-bar rf-guide-bar--warn" role="status">
+                <span>当前工程业务修订读取失败；读取成功前不构造命令。</span>
+              </div>
             </Card>
           ) : (
             <ProjectRevisionForm
@@ -212,34 +227,82 @@ function ContextBody({
 }
 
 function ProjectRevisionFacts({ revision }: { readonly revision: ProjectBusinessRevisionView }) {
+  const missingFields = [
+    revision.name.trim() === "" ? "工程名称" : null,
+    revision.applicabilityMetadata.constructionMethod.trim() === "" ? "施工方法" : null,
+    revision.applicabilityMetadata.stratumCondition.trim() === "" ? "地层条件" : null,
+    revision.applicabilityMetadata.engineeringStage.trim() === "" ? "工序阶段" : null,
+  ].filter((item): item is string => item !== null);
+
   return (
-    <dl className="pjwf-facts">
-      <dt>工程名称</dt>
-      <dd data-fact="工程名称">{revision.name}</dd>
-      <dt>生命周期</dt>
-      <dd>
-        <StatusTag tone="neutral">
-          {LIFECYCLE_LABEL[revision.lifecycle] ?? revision.lifecycle}
-        </StatusTag>
-      </dd>
-      <dt>施工方法</dt>
-      <dd>{revision.applicabilityMetadata.constructionMethod}</dd>
-      <dt>地层条件</dt>
-      <dd>{revision.applicabilityMetadata.stratumCondition}</dd>
-      <dt>工序阶段</dt>
-      <dd>{revision.applicabilityMetadata.engineeringStage}</dd>
-      <dt>生效时间</dt>
-      <dd>{revision.effectivePeriod.validFrom}</dd>
-      <dt>失效时间</dt>
-      <dd>{revision.effectivePeriod.validTo ?? "—"}</dd>
-      <dt>登记时间</dt>
-      <dd>{revision.recordedAt}</dd>
-      <dt>业务版本</dt>
-      <dd className="mono" data-fact="业务版本">
-        {revision.projectRevisionRef.reference.entityId}@
-        {revision.projectRevisionRef.reference.versionId}
-      </dd>
-    </dl>
+    <div className="pjwf-regions">
+      {missingFields.length > 0 ? (
+        <div className="rf-guide-bar rf-guide-bar--warn" role="status">
+          <span>当前修订尚缺业务字段：{missingFields.join("、")}，建议在下方追加修订补齐。</span>
+        </div>
+      ) : null}
+      <dl className="rf-fact-grid">
+        <div
+          className={`rf-fact-item${revision.name.trim() === "" ? " rf-fact-item--missing" : ""}`}
+        >
+          <dt className="rf-fact-label">工程名称</dt>
+          <dd className="rf-fact-val" data-fact="工程名称">
+            {revision.name || "未登记"}
+          </dd>
+        </div>
+        <div className="rf-fact-item">
+          <dt className="rf-fact-label">生命周期</dt>
+          <dd className="rf-fact-val">
+            <StatusTag tone="neutral">
+              {LIFECYCLE_LABEL[revision.lifecycle] ?? revision.lifecycle}
+            </StatusTag>
+          </dd>
+        </div>
+        <div
+          className={`rf-fact-item${revision.applicabilityMetadata.constructionMethod.trim() === "" ? " rf-fact-item--missing" : ""}`}
+        >
+          <dt className="rf-fact-label">施工方法</dt>
+          <dd className="rf-fact-val">
+            {revision.applicabilityMetadata.constructionMethod || "未登记"}
+          </dd>
+        </div>
+        <div
+          className={`rf-fact-item${revision.applicabilityMetadata.stratumCondition.trim() === "" ? " rf-fact-item--missing" : ""}`}
+        >
+          <dt className="rf-fact-label">地层条件</dt>
+          <dd className="rf-fact-val">
+            {revision.applicabilityMetadata.stratumCondition || "未登记"}
+          </dd>
+        </div>
+        <div
+          className={`rf-fact-item${revision.applicabilityMetadata.engineeringStage.trim() === "" ? " rf-fact-item--missing" : ""}`}
+        >
+          <dt className="rf-fact-label">工序阶段</dt>
+          <dd className="rf-fact-val">
+            {revision.applicabilityMetadata.engineeringStage || "未登记"}
+          </dd>
+        </div>
+        <div className="rf-fact-item">
+          <dt className="rf-fact-label">生效时间</dt>
+          <dd className="rf-fact-val mono">{revision.effectivePeriod.validFrom}</dd>
+        </div>
+        <div className="rf-fact-item">
+          <dt className="rf-fact-label">失效时间</dt>
+          <dd className="rf-fact-val mono">{revision.effectivePeriod.validTo ?? "—"}</dd>
+        </div>
+        <div className="rf-fact-item">
+          <dt className="rf-fact-label">登记时间</dt>
+          <dd className="rf-fact-val mono">{revision.recordedAt}</dd>
+        </div>
+        <div className="rf-fact-item">
+          <dt className="rf-fact-label">业务版本</dt>
+          <dd className="rf-fact-val mono" data-fact="业务版本">
+            {revision.projectRevisionRef.reference.entityId}@
+            {revision.projectRevisionRef.reference.versionId}
+          </dd>
+        </div>
+      </dl>
+    </div>
   );
 }
 
@@ -272,12 +335,14 @@ function ProjectRevisionForm({
   const [validFrom, setValidFrom] = useState(() => toLocalInput(new Date().toISOString()));
   const [validTo, setValidTo] = useState("");
   const [touched, setTouched] = useState(false);
+  const [hasSavedDraft, setHasSavedDraft] = useState(false);
   const skipDraftWrite = useRef(false);
 
   // 同一账号重登后恢复本工程的输入；读取不到草稿时仍以当前事实重填。
   useEffect(() => {
     skipDraftWrite.current = true;
     const draft = draftKey === null ? null : readProjectRevisionDraftV1(draftKey);
+    setHasSavedDraft(draft !== null);
     setName(draft?.name);
     setLifecycle(draft?.lifecycle ?? current?.lifecycle ?? "preparing");
     setConstructionMethod(
@@ -317,6 +382,7 @@ function ProjectRevisionForm({
     if (!Object.values(draft).some(Boolean)) return;
     try {
       window.sessionStorage.setItem(draftKey, JSON.stringify(draft));
+      setHasSavedDraft(true);
     } catch {
       // 浏览器存储不可用时，当前页面中的表单仍可继续办理。
     }
@@ -401,8 +467,15 @@ function ProjectRevisionForm({
   };
 
   return (
-    <Card title="追加工程业务修订">
-      <div className="pjwf-form" data-form="project-revision">
+    <Card
+      title="追加工程业务修订"
+      extra={
+        hasSavedDraft || touched ? (
+          <span className="rf-draft-pill">草稿已暂存于当前浏览器会话</span>
+        ) : null
+      }
+    >
+      <div className="rf-form-grid--2" data-form="project-revision">
         <div className="pjwf-field">
           <label htmlFor="pjwf-project-name">工程名称</label>
           <input
@@ -495,7 +568,6 @@ function ProjectRevisionForm({
           />
         </div>
       </div>
-      <p className="pjwf-note">新版本用于后续业务，历史引用保留；缺失维度不补默认值。</p>
       {touched && issues.length > 0 ? (
         <ul className="pjwf-error-summary" role="alert">
           {issues.map((issue) => (
@@ -503,45 +575,51 @@ function ProjectRevisionForm({
           ))}
         </ul>
       ) : null}
-      <ConfirmButton
-        label="确认追加工程业务修订"
-        tone="primary"
-        availability={
-          issues.length === 0 && confirmationScope !== undefined
-            ? { kind: "allowed" }
-            : { kind: "unavailable", reason: "context-incomplete" }
-        }
-        requiredPermission={{ kind: "business", actions: ["register-source-and-monitoring"] }}
-        scope={confirmationScope}
-        intentRevision={JSON.stringify([
-          projectId,
-          current?.projectRevisionRef.reference.versionId ?? "none",
-          name,
-          lifecycle,
-          constructionMethod,
-          stratumCondition,
-          engineeringStage,
-          validFrom,
-          validTo,
-        ])}
-        createPlan={plan}
-        submit={async (frozen) => {
-          await sendEngineeringWorkspaceRevision(frozen.request);
-          if (draftKey !== null) {
-            try {
-              window.sessionStorage.removeItem(draftKey);
-            } catch {
-              // 服务端已确认成功，浏览器存储不可用时忽略清理失败。
-            }
+      <div className="rf-form-actions" style={{ marginTop: 14 }}>
+        <p className="pjwf-note" style={{ margin: 0 }}>
+          新版本用于后续业务，历史引用保留；缺失维度不补默认值。
+        </p>
+        <ConfirmButton
+          label="确认追加工程业务修订"
+          tone="primary"
+          availability={
+            issues.length === 0 && confirmationScope !== undefined
+              ? { kind: "allowed" }
+              : { kind: "unavailable", reason: "context-incomplete" }
           }
-          setTouched(false);
-          return { kind: "command-result", result: { kind: "engineering-workspace" } };
-        }}
-        onSucceeded={() => {
-          notifyProjectDirectoryChanged({ projectId, name: name.trim() });
-          onSucceeded();
-        }}
-      />
+          requiredPermission={{ kind: "business", actions: ["register-source-and-monitoring"] }}
+          scope={confirmationScope}
+          intentRevision={JSON.stringify([
+            projectId,
+            current?.projectRevisionRef.reference.versionId ?? "none",
+            name,
+            lifecycle,
+            constructionMethod,
+            stratumCondition,
+            engineeringStage,
+            validFrom,
+            validTo,
+          ])}
+          createPlan={plan}
+          submit={async (frozen) => {
+            await sendEngineeringWorkspaceRevision(frozen.request);
+            if (draftKey !== null) {
+              try {
+                window.sessionStorage.removeItem(draftKey);
+              } catch {
+                // 服务端已确认成功，浏览器存储不可用时忽略清理失败。
+              }
+            }
+            setHasSavedDraft(false);
+            setTouched(false);
+            return { kind: "command-result", result: { kind: "engineering-workspace" } };
+          }}
+          onSucceeded={() => {
+            notifyProjectDirectoryChanged({ projectId, name: name.trim() });
+            onSucceeded();
+          }}
+        />
+      </div>
     </Card>
   );
 }

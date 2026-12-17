@@ -1,73 +1,281 @@
-.login-page {
-  min-height: 100vh;
+@import "./workspaceLayout.css";
+
+/* 登录与首次改密全屏工程入口（对齐原型第 2 站双栏壳层，严格消费 ui-01 令牌） */
+.rf-auth-shell {
+  min-height: 100dvh;
+  background: var(--page-bg);
+  display: flex;
+  flex-direction: column;
+}
+
+.rf-auth-topbar {
+  height: var(--topbar-height);
+  padding: 0 var(--space-5);
+  background: var(--topbar-bg);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.rf-auth-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.rf-auth-brand-mark {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  background: var(--blue);
+  color: var(--card);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.rf-auth-brand-title {
+  font-size: var(--text-md);
+  line-height: var(--text-md-lh);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rf-auth-main {
+  flex: 1 1 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--page-bg);
+  padding: 28px var(--space-4) 40px;
 }
 
-.login-card {
-  width: 380px;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--card-radius);
-  box-shadow: var(--card-shadow);
-  padding: 36px 32px;
+.rf-auth-container {
+  width: min(920px, 100%);
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--space-3);
 }
 
-.login-brand {
-  font-size: 26px;
-  font-weight: 700;
+.rf-auth-layout {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-popover);
+}
+
+.rf-auth-aside {
+  padding: 28px 26px;
+  background: var(--surface-subtle);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.rf-auth-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.rf-auth-heading {
+  margin: 0;
+  font-size: var(--text-xl);
+  line-height: var(--text-xl-lh);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rf-auth-desc {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.7;
+  color: var(--text-2);
+}
+
+.rf-auth-facts {
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rf-auth-fact-row {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+}
+
+.rf-auth-fact-row dt {
+  color: var(--text-3);
+  font-weight: 600;
+}
+
+.rf-auth-fact-row dd {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.rf-auth-footnote {
+  margin-top: auto;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text-3);
+}
+
+.rf-auth-panel {
+  padding: 28px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.login-title {
+  margin: 0;
+  font-size: var(--text-xl);
+  line-height: var(--text-xl-lh);
+  font-weight: 600;
   color: var(--text);
 }
 
 .login-subtitle {
-  font-size: 13px;
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
   color: var(--text-2);
-  margin-top: -8px;
 }
 
 .login-field {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 13px;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
   color: var(--text-2);
+}
+
+.login-field-label {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  font-weight: 600;
+  color: var(--text);
 }
 
 .login-field input {
   height: 36px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   padding: 0 10px;
-  font-size: 14px;
+  font-size: var(--text-md);
   color: var(--text);
+  background: var(--card);
 }
 
 .login-field input:focus {
-  outline: 2px solid var(--blue-soft);
   border-color: var(--blue);
+  outline: none;
+  box-shadow: 0 0 0 2px var(--blue-soft);
+}
+
+.login-field-help {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text-3);
 }
 
 .login-error {
-  font-size: 13px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--error-border);
+  background: var(--error-soft);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
   color: var(--error);
 }
 
 .login-submit {
-  height: 38px;
-  border: none;
-  border-radius: 6px;
+  min-height: 38px;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--blue);
+  border-radius: var(--radius-sm);
   background: var(--blue);
-  color: #fff;
-  font-size: 14px;
+  color: var(--card);
+  font-size: var(--text-md);
+  font-weight: 600;
   cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+@media (hover: hover) {
+  .login-submit:hover:not(:disabled) {
+    background: var(--blue-hover);
+    border-color: var(--blue-hover);
+  }
 }
 
 .login-submit:disabled {
   opacity: 0.6;
-  cursor: default;
+  cursor: not-allowed;
+}
+
+.rf-pw-rules {
+  padding: 10px var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text-2);
+}
+
+.rf-pw-rules-title {
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 2px;
+}
+
+.rf-pw-rule {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rf-pw-rule.is-ok {
+  color: var(--success);
+  font-weight: 500;
+}
+
+@media (max-width: 960px) {
+  .rf-auth-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rf-auth-aside {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+}
+
+@media (max-width: 640px) {
+  .rf-auth-aside,
+  .rf-auth-panel {
+    padding: var(--space-5) var(--space-4);
+  }
 }

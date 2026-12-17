@@ -660,24 +660,30 @@ function ScopeBindingsForm({
 
   return (
     <Card title="工程绑定">
-      <dl className="pjwf-facts" data-binding-scope="true">
-        <dt>工程</dt>
-        <dd>{facts.context.project?.name ?? "工程名称未登记"}</dd>
-        <dt>当前空间</dt>
-        <dd>{scopeLabelFor(spatialScopeRef.reference.entityId)}</dd>
-        <dt>维护权限</dt>
-        <dd>
-          {writable
-            ? "当前账号可以维护本空间的工序、资料段和监测序列绑定。"
-            : readOnly
-              ? "当前地址指向历史修订，本页保持只读。"
-              : access.state.kind === "ready"
-                ? "当前账号仅可查看；请联系项目管理员核对本空间的维护授权。"
-                : "正在核对当前空间的维护授权。"}
-        </dd>
+      <dl className="rf-fact-grid" data-binding-scope="true">
+        <div className="rf-fact-item">
+          <dt className="rf-fact-label">工程</dt>
+          <dd className="rf-fact-val">{facts.context.project?.name ?? "工程名称未登记"}</dd>
+        </div>
+        <div className="rf-fact-item">
+          <dt className="rf-fact-label">当前空间</dt>
+          <dd className="rf-fact-val">{scopeLabelFor(spatialScopeRef.reference.entityId)}</dd>
+        </div>
+        <div className="rf-fact-item">
+          <dt className="rf-fact-label">维护权限</dt>
+          <dd className="rf-fact-val">
+            {writable
+              ? "当前账号可以维护本空间的工序、资料段和监测序列绑定。"
+              : readOnly
+                ? "当前地址指向历史修订，本页保持只读。"
+                : access.state.kind === "ready"
+                  ? "当前账号仅可查看；请联系项目管理员核对本空间的维护授权。"
+                  : "正在核对当前空间的维护授权。"}
+          </dd>
+        </div>
       </dl>
       {writable ? (
-        <section>
+        <section className="sou-binding-section">
           <h3>新增工序</h3>
           <div className="pjwf-form">
             <label className="pjwf-field">

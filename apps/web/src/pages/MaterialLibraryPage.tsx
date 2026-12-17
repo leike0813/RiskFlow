@@ -60,11 +60,13 @@ import {
   useSystemConfirmationScope,
 } from "../components/ConfirmButton";
 import type { CommandConfirmationPlanV1, CommandConfirmationScopeV1 } from "../shared/confirmation";
-import { SystemReadView, useSystemRead } from "./ops/opsShared";
+import { SystemReadView, OPS_TABS, useSystemRead } from "./ops/opsShared";
+import { SectionTabs } from "../components/SectionTabs";
 import { SourceDocumentContent } from "./SourceDocumentContent";
 import { DocumentLibraryPane } from "./documents/DocumentLibraryPane";
 import { DocumentReaderPane } from "./documents/DocumentReaderPane";
 import { documentTypeOptions } from "./SourceIngestionReview";
+import "./workspaceLayout.css";
 import "./DocumentWorkspace.css";
 
 const DocumentOriginalView = lazy(async () => ({
@@ -225,22 +227,36 @@ export function MaterialAdoptionSummary({
   readonly detail?: boolean;
 }) {
   return (
-    <>
-      <strong>{name ?? "资料名称暂不可读"}</strong>
-      <p>
-        发布版本 {adoption.publicationRef.reference.versionId} · 采用修订 {adoption.revision} ·{" "}
-        {adoptionStatusLabel(adoption.status)}
-      </p>
-      <p>
-        当前范围：
-        {adoption.spatialScopeRefs
-          .map((ref) => scopes[ref.reference.entityId] ?? "区段信息暂不可读")
-          .join("、")}
-      </p>
-      <p>生效 {adoptionTime(adoption.validFrom)}</p>
+    <div className="rf-k-card" data-adoption-card={adoption.adoptionId}>
+      <div className="rf-dir-item__head">
+        <strong>{name ?? "资料名称暂不可读"}</strong>
+        <Tag color={adoption.status === "active" ? "green" : "default"}>
+          {adoptionStatusLabel(adoption.status)}
+        </Tag>
+      </div>
+      <dl className="rf-fact-grid">
+        <div className="rf-fact-item">
+          <dt className="rf-fact-label">发布版本 / 采用修订</dt>
+          <dd className="rf-fact-val mono">
+            发布版本 {adoption.publicationRef.reference.versionId} · 采用修订 {adoption.revision}
+          </dd>
+        </div>
+        <div className="rf-fact-item">
+          <dt className="rf-fact-label">当前范围</dt>
+          <dd className="rf-fact-val">
+            {adoption.spatialScopeRefs
+              .map((ref) => scopes[ref.reference.entityId] ?? "区段信息暂不可读")
+              .join("、")}
+          </dd>
+        </div>
+        <div className="rf-fact-item">
+          <dt className="rf-fact-label">生效时间</dt>
+          <dd className="rf-fact-val mono">生效 {adoptionTime(adoption.validFrom)}</dd>
+        </div>
+      </dl>
       {detail && (
         <>
-          <p>历史名称未记录；名称与区段属性按当前获准信息展示。</p>
+          <p className="rf-dir-item__meta">历史名称未记录；名称与区段属性按当前获准信息展示。</p>
           {adoption.audit.reason && <p>理由 {adoption.audit.reason}</p>}
           <TechnicalDetails
             items={[
@@ -259,7 +275,7 @@ export function MaterialAdoptionSummary({
           />
         </>
       )}
-    </>
+    </div>
   );
 }
 
@@ -835,7 +851,7 @@ export default function MaterialLibraryPage() {
       <header className="dw-toolbar">
         <h1>{system ? "公共资料" : "公共资料采用"}</h1>
         <Space wrap>
-          {!system && <ProjectNavigationGroups />}
+          {system ? <SectionTabs items={OPS_TABS} /> : <ProjectNavigationGroups />}
           <Select
             aria-label="资料分类"
             value={category}
@@ -894,6 +910,13 @@ export default function MaterialLibraryPage() {
           }}
         />
       </header>
+      {!system && (
+        <div className="rf-guide-bar rf-guide-bar--muted" style={{ margin: "0 0 12px" }}>
+          <span>
+            此处维护当前工程对已发布公共规范的采用、适用区段范围调整与撤回；工程资料上传与清洗在「资料与监测」页办理。
+          </span>
+        </div>
+      )}
       {fileError && <p role="alert">{fileError}</p>}
       <input
         ref={recoveryInput}

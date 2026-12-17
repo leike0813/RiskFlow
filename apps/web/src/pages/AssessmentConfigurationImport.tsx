@@ -131,19 +131,24 @@ export function AssessmentConfigurationImport({ onSaved }: { onSaved: () => void
             >
               全选（{selected.length}/{items.length}）
             </Checkbox>
+          </div>
+          <div className="rf-check-grid" style={{ margin: "8px 0 12px" }}>
             {items.map((item, i) => (
-              <Checkbox
-                key={i}
-                checked={selected.includes(i)}
-                onChange={(e) =>
-                  setSelected(e.target.checked ? [...selected, i] : selected.filter((n) => n !== i))
-                }
-              >
-                {title(item)}
-              </Checkbox>
+              <label key={i} className="rf-check-item">
+                <Checkbox
+                  checked={selected.includes(i)}
+                  onChange={(e) =>
+                    setSelected(
+                      e.target.checked ? [...selected, i] : selected.filter((n) => n !== i),
+                    )
+                  }
+                >
+                  {title(item)}
+                </Checkbox>
+              </label>
             ))}
           </div>
-          <div className="gov-release">
+          <div className="rf-form-actions">
             {publishing && (
               <>
                 <label htmlFor="config-reason">发布理由</label>

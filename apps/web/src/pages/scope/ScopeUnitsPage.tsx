@@ -141,7 +141,7 @@ export default function ScopeUnitsPage() {
     scope.invalid || scopeVersion.invalid || (scopeVersion.value !== null && scope.value === null);
 
   return (
-    <div className="page" data-page="scope-units">
+    <div className="page sou-page" data-page="scope-units">
       <header className="page-header">
         <div>
           <h1 className="page-title">单元与工序</h1>

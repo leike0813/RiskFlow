@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { randomId } from "../../shared/randomId.js";
 
 import { Card } from "../../components/Card";
 import { APPLICABILITY_DIMENSIONS } from "../../app/scopeOptions";
@@ -19,12 +20,15 @@ import {
   listEngineeringWorkspaceSpatialRevisions,
   listWorkspaceSpatialScopes,
   prepareEngineeringWorkspaceRevision,
+  prepareWorkspaceAccessCommand,
   readEngineeringWorkspaceContext,
   sendEngineeringWorkspaceRevision,
+  sendWorkspaceAccessCommand,
   spatialRevisionBelongsToProjectRevision,
   type EngineeringWorkspaceContextView,
   type KindRefView,
   type PreparedEngineeringWorkspaceRevisionV1,
+  type PreparedWorkspaceAccessCommandV1,
   type ProjectBusinessRevisionView,
   type SpatialBusinessRevisionView,
   type WorkspaceSpatialScopeView,
@@ -184,6 +188,8 @@ export const currentScopeActionV1 = (entityId: string, versionId: string): WebCo
   spatialScopeRef: { kind: "spatial-scope", reference: { entityId, versionId } },
 });
 
+const newSpatialScopeId = (): string => `spatial-scope-${randomId()}`;
+
 /**
  * 单元行：名称、场地、里程与三维适用性四项文字字段。
  * 字段缺项时整项缺席，不填默认值，也不以技术标识代替业务名称。
@@ -191,9 +197,11 @@ export const currentScopeActionV1 = (entityId: string, versionId: string): WebCo
 export function UnitCard({
   unit,
   onSetCurrentScope,
+  isCurrentScope = false,
 }: {
   readonly unit: UnitRowV1;
   readonly onSetCurrentScope: (entityId: string, versionId: string) => void;
+  readonly isCurrentScope?: boolean;
 }) {
   const projectPath = useProjectPath();
   // 维护入口按精确 scope／scopeVersion 参数表达，不经页内选择器。
@@ -203,8 +211,15 @@ export function UnitCard({
     }`,
   );
   return (
-    <li className="sou-unit" data-unit-scope={unit.scopeId}>
-      <dl className="pjwf-facts">
+    <li
+      className={`sou-unit${isCurrentScope ? " is-current-scope" : ""}`}
+      data-unit-scope={unit.scopeId}
+    >
+      <div className="sou-unit-head">
+        <span className="sou-unit-title">{unit.name ?? unit.scopeKindLabel}</span>
+        {isCurrentScope ? <span className="rf-chip rf-chip--blue">当前范围</span> : null}
+      </div>
+      <dl className="sou-unit-facts">
         <dt>空间归属</dt>
         <dd data-fact="空间归属" data-unit-field="scope-kind">
           {unit.scopeKindLabel}
@@ -268,13 +283,13 @@ export function UnitCard({
       <div className="sou-unit-actions">
         <button
           type="button"
-          className="pjwf-secondary"
+          className="rf-btn rf-btn--sm"
           data-unit-action="set-current-scope"
           onClick={() => onSetCurrentScope(unit.scopeId, unit.versionId)}
         >
           设为当前范围
         </button>
-        <Link to={maintainPath} data-unit-action="maintain">
+        <Link to={maintainPath} className="rf-btn rf-btn--sm" data-unit-action="maintain">
           {unit.hasRevision ? "维护修订" : "建立业务修订"}
         </Link>
       </div>
@@ -389,78 +404,317 @@ export function SpatialScopeUnits({
     return spatialScopeLabelV1({ relationship: "unknown", scopeId: id });
   };
 
+  const [showCreateScope, setShowCreateScope] = useState(false);
+  const [stepOneCreatedScopeId, setStepOneCreatedScopeId] = useState<string | null>(null);
+  const currentScopeEntityId = selector.spatialScopeRef?.reference.entityId ?? null;
+
   return (
     <div className="sou-units">
-      <Card title="评估单元">
-        {scopes.state.kind !== "ready" ? (
-          <PageStateView
-            state={scopes.state}
-            title="授权空间范围"
-            emptyMessage="当前工程尚无授权空间"
-            onRetry={scopes.retry}
+      <div className="rf-split-aside">
+        <aside className="sou-dir-card">
+          <Card
+            title="空间区段目录"
+            extra={
+              !historicalProject && scopes.state.kind === "ready" ? (
+                <button
+                  type="button"
+                  className="rf-btn rf-btn--sm rf-btn--primary"
+                  data-unit-action="toggle-two-step-create"
+                  onClick={() => setShowCreateScope((open) => !open)}
+                >
+                  {showCreateScope ? "收起新建" : "新建空间区段"}
+                </button>
+              ) : null
+            }
           >
-            {() => null}
-          </PageStateView>
-        ) : null}
-        {spatialState.kind === "ready" || spatialState.kind === "empty" ? (
-          units.length === 0 ? (
-            <p className="pjwf-note">当前工程尚无评估单元。</p>
-          ) : (
-            <ul className="sou-unit-list" data-unit-list="true">
-              {units.map((unit) => (
-                <UnitCard key={unit.scopeId} unit={unit} onSetCurrentScope={setCurrentScope} />
-              ))}
-            </ul>
-          )
-        ) : (
-          <PageStateView
-            state={spatialState}
-            title="区段业务修订"
-            onRetry={() => {
-              projectRead.retry();
-              spatialRevisions.retry();
-            }}
-          >
-            {() => null}
-          </PageStateView>
-        )}
-        <WorkspacePageMore
-          nextCursor={spatialRevisions.nextCursor}
-          loading={spatialRevisions.loadingMore}
-          error={spatialRevisions.moreError}
-          label="加载更多区段业务修订"
-          onLoad={spatialRevisions.loadMore}
-        />
-        <WorkspacePageMore
-          nextCursor={scopes.nextCursor}
-          loading={scopes.loadingMore}
-          error={scopes.moreError}
-          label="加载更多空间范围"
-          onLoad={scopes.loadMore}
-        />
-      </Card>
+            {scopes.state.kind !== "ready" ? (
+              <PageStateView
+                state={scopes.state}
+                title="授权空间范围"
+                emptyMessage="当前工程尚无授权空间"
+                onRetry={scopes.retry}
+              >
+                {() => null}
+              </PageStateView>
+            ) : units.length === 0 ? (
+              <p className="pjwf-note">当前工程尚无评估单元。</p>
+            ) : (
+              <div className="rf-dir-list" role="list" aria-label="空间区段目录">
+                {units.map((unit) => {
+                  const selected = scopeId === unit.scopeId;
+                  const targetPath = projectPath(
+                    `/scope?scope=${encodeURIComponent(unit.scopeId)}${
+                      unit.hasRevision ? `&scopeVersion=${encodeURIComponent(unit.versionId)}` : ""
+                    }`,
+                  );
+                  return (
+                    <Link
+                      key={unit.scopeId}
+                      to={targetPath}
+                      className={`rf-dir-item${selected ? " is-selected" : ""}`}
+                      aria-current={selected ? "true" : undefined}
+                    >
+                      <span className="rf-dir-item__head">
+                        <span className="rf-dir-item__title">
+                          {unit.name ?? unit.scopeKindLabel}
+                        </span>
+                        {currentScopeEntityId === unit.scopeId ? (
+                          <span className="rf-chip rf-chip--blue">当前</span>
+                        ) : null}
+                      </span>
+                      <span className="rf-dir-item__meta">
+                        {unit.worksite ?? (unit.hasRevision ? "已建业务修订" : "待建立业务修订")}
+                      </span>
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+            <WorkspacePageMore
+              nextCursor={scopes.nextCursor}
+              loading={scopes.loadingMore}
+              error={scopes.moreError}
+              label="加载更多空间范围"
+              onLoad={scopes.loadMore}
+            />
+          </Card>
+        </aside>
 
-      {scopeId === null ? (
-        <Card title="单元业务修订">
-          <p className="pjwf-note">从上方单元列表选择要维护的评估单元。</p>
-        </Card>
-      ) : (
-        <Card title="单元业务修订">
-          <SpatialRevision
-            projectId={projectId}
-            scopeId={scopeId}
-            scopeVersionId={scopeVersionId}
-            readOnly={readOnly}
-            projectCurrent={currentProject}
-            scopes={scopes}
-            scopeLabel={scopeLabel}
-            pinnedProject={historicalProject}
-            confirmationScope={confirmationScope}
-            onAppended={followAppendedRevision}
-          />
-        </Card>
-      )}
+        <div className="sou-detail-stack">
+          {showCreateScope && !historicalProject && scopes.state.kind === "ready" ? (
+            <TwoStepCreateSpatialScopeCard
+              projectId={projectId}
+              scopes={scopes.state.value}
+              scopeLabel={scopeLabel}
+              confirmationScope={confirmationScope}
+              onCreated={(createdScopeId) => {
+                setShowCreateScope(false);
+                setStepOneCreatedScopeId(createdScopeId);
+                scopes.retry();
+                navigate(projectPath(`/scope?scope=${encodeURIComponent(createdScopeId)}`));
+              }}
+            />
+          ) : null}
+
+          {stepOneCreatedScopeId !== null && scopeId === stepOneCreatedScopeId ? (
+            <div className="rf-guide-bar" role="status" data-two-step-state="step-1-complete">
+              <span>
+                第 1 步已完成：已创建授权空间（{stepOneCreatedScopeId}
+                ）。现可在下方「单元业务修订」继续第 2
+                步填写名称、场地、里程与三维适用性并独立确认提交；若取消或步骤 2 失败，步骤 1
+                已创建的授权空间将保留。
+              </span>
+            </div>
+          ) : null}
+
+          <Card title="评估单元">
+            {spatialState.kind === "ready" || spatialState.kind === "empty" ? (
+              units.length === 0 ? (
+                <p className="pjwf-note">当前工程尚无评估单元。</p>
+              ) : (
+                <ul className="sou-unit-list" data-unit-list="true">
+                  {units.map((unit) => (
+                    <UnitCard
+                      key={unit.scopeId}
+                      unit={unit}
+                      isCurrentScope={currentScopeEntityId === unit.scopeId}
+                      onSetCurrentScope={setCurrentScope}
+                    />
+                  ))}
+                </ul>
+              )
+            ) : (
+              <PageStateView
+                state={spatialState}
+                title="区段业务修订"
+                onRetry={() => {
+                  projectRead.retry();
+                  spatialRevisions.retry();
+                }}
+              >
+                {() => null}
+              </PageStateView>
+            )}
+            <WorkspacePageMore
+              nextCursor={spatialRevisions.nextCursor}
+              loading={spatialRevisions.loadingMore}
+              error={spatialRevisions.moreError}
+              label="加载更多区段业务修订"
+              onLoad={spatialRevisions.loadMore}
+            />
+          </Card>
+
+          {scopeId === null ? (
+            <Card title="单元业务修订">
+              <div className="rf-guide-bar rf-guide-bar--muted">
+                <span>从左侧区段目录或上方评估单元卡片选择要维护的评估单元。</span>
+              </div>
+            </Card>
+          ) : (
+            <Card title="单元业务修订">
+              <SpatialRevision
+                projectId={projectId}
+                scopeId={scopeId}
+                scopeVersionId={scopeVersionId}
+                readOnly={readOnly}
+                projectCurrent={currentProject}
+                scopes={scopes}
+                scopeLabel={scopeLabel}
+                pinnedProject={historicalProject}
+                confirmationScope={confirmationScope}
+                onAppended={() => {
+                  setStepOneCreatedScopeId(null);
+                  followAppendedRevision();
+                }}
+              />
+            </Card>
+          )}
+        </div>
+      </div>
     </div>
+  );
+}
+
+/**
+ * 新建空间区段第 1 步：独立确认创建授权空间（create-spatial-scope）。
+ * 不与第 2 步空间业务修订合并为伪跨模块原子事务。
+ */
+function TwoStepCreateSpatialScopeCard({
+  projectId,
+  scopes,
+  scopeLabel,
+  confirmationScope,
+  onCreated,
+}: {
+  readonly projectId: string;
+  readonly scopes: readonly WorkspaceSpatialScopeView[];
+  readonly scopeLabel: (scopeId: string) => string;
+  readonly confirmationScope: CommandConfirmationScopeV1 | undefined;
+  readonly onCreated: (createdScopeId: string) => void;
+}) {
+  const [newScopeId, setNewScopeId] = useState(newSpatialScopeId);
+  const [parentScopeId, setParentScopeId] = useState("");
+  const [touched, setTouched] = useState(false);
+  const parents = scopes.filter((scope) => scope.status === "active");
+  const parent = parents.find((scope) => scope.scopeRef.entityId === parentScopeId);
+  const issues: string[] = [];
+  if (parentScopeId === "") issues.push("请选择父空间");
+  else if (parent === undefined) issues.push("父空间必须是当前有效的授权空间");
+
+  const plan = (): CommandConfirmationPlanV1<PreparedWorkspaceAccessCommandV1> => {
+    if (confirmationScope === undefined || confirmationScope.kind !== "project")
+      throw clientError("CONTRACT_INVALID");
+    if (parent === undefined) throw clientError("CONTRACT_INVALID");
+    const request = prepareWorkspaceAccessCommand(projectId, {
+      kind: "create-spatial-scope",
+      expectedVersion: "none",
+      scopeId: newScopeId,
+      parentScopeRef: {
+        kind: "spatial-scope",
+        reference: {
+          entityId: parent.scopeRef.entityId,
+          versionId: parent.scopeRef.versionId,
+        },
+      },
+    });
+    return {
+      confirmationId: `confirm-${request.commandId}`,
+      operationId: "project-workspace-access.execute",
+      scope: confirmationScope,
+      targets: [],
+      inputVersions: [parent.scopeRef],
+      expectedFacts: [
+        `对象：新建授权空间（待命名，${newScopeId}）`,
+        `父空间：${scopeLabel(parent.scopeRef.entityId)}`,
+        "预计结果：第 1 步仅建立授权空间身份；第 2 步再独立提交空间业务修订",
+      ],
+      summary: {
+        action: "新建授权空间",
+        target: "新建子空间（第 1 步）",
+        impact: `挂接到 ${scopeLabel(parent.scopeRef.entityId)}；完成后可在下方继续第 2 步登记业务名称、场地、里程与三维适用性。`,
+      },
+      externalEffects: ["新建工程授权空间（与后续业务修订分别独立确认）"],
+      impact: "standard",
+      commandId: request.commandId,
+      idempotencyKey: request.idempotencyKey,
+      request,
+    };
+  };
+
+  return (
+    <Card
+      title="新建空间区段（两步独立确认）"
+      extra={<span className="rf-chip rf-chip--blue">步骤 1 / 2：建立授权空间</span>}
+    >
+      <div className="sou-two-step-card" data-form="two-step-create-spatial-scope">
+        <div className="rf-guide-bar rf-guide-bar--muted">
+          <span>
+            新建空间区段分为两步独立确认：第 1 步先登记授权空间身份，第 2
+            步再填写区段业务字段；两步各自提交并保留回执，不合并为伪原子事务。
+          </span>
+        </div>
+        <div className="rf-form-grid--2">
+          <div className="pjwf-field">
+            <label htmlFor="sou-create-parent">父空间</label>
+            <select
+              id="sou-create-parent"
+              value={parentScopeId}
+              onChange={(event) => {
+                setTouched(true);
+                setParentScopeId(event.target.value);
+              }}
+            >
+              <option value="">请选择有效父空间</option>
+              {parents.map((scope) => (
+                <option key={scope.scopeRef.entityId} value={scope.scopeRef.entityId}>
+                  {scopeLabel(scope.scopeRef.entityId)}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="pjwf-field">
+            <label htmlFor="sou-create-id">新空间标识（系统生成）</label>
+            <input id="sou-create-id" value={newScopeId} readOnly className="mono" />
+          </div>
+        </div>
+        {touched && issues.length > 0 ? (
+          <ul className="pjwf-error-summary" role="alert">
+            {issues.map((issue) => (
+              <li key={issue}>{issue}</li>
+            ))}
+          </ul>
+        ) : null}
+        <div className="rf-form-actions">
+          <span className="pjwf-note" style={{ margin: 0 }}>
+            确认后将自动定位至新空间以继续第 2 步业务修订。
+          </span>
+          <ConfirmButton
+            label="第 1 步：确认新建授权空间"
+            tone="primary"
+            availability={
+              issues.length === 0 && confirmationScope !== undefined
+                ? { kind: "allowed" }
+                : { kind: "unavailable", reason: "context-incomplete" }
+            }
+            requiredPermission={{ kind: "business", actions: ["register-source-and-monitoring"] }}
+            scope={confirmationScope}
+            intentRevision={JSON.stringify([projectId, newScopeId, parentScopeId])}
+            createPlan={plan}
+            submit={async (frozen) => {
+              await sendWorkspaceAccessCommand(frozen.request);
+              return { kind: "command-result", result: { kind: "access-spatial-scope" } };
+            }}
+            onSucceeded={() => {
+              const created = newScopeId;
+              setNewScopeId(newSpatialScopeId());
+              setParentScopeId("");
+              setTouched(false);
+              onCreated(created);
+            }}
+          />
+        </div>
+      </div>
+    </Card>
   );
 }
 

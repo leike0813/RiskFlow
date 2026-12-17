@@ -32,6 +32,10 @@ import { SearchPanel, SEARCH_TYPE_FILTERS_V1 } from "../src/shell/SearchPanel.js
 import RiskOverviewPage, { OverviewScopeMatrix } from "../src/pages/RiskOverviewPage.js";
 import { OverviewUnitDrawer } from "../src/pages/OverviewUnitDrawer.js";
 import { AssessmentDonutChart } from "../src/pages/RiskOverviewCharts.js";
+import { ChangePasswordForm } from "../src/components/ChangePasswordForm.js";
+import { EvidenceAccessBody } from "../src/components/EvidenceDrawer.js";
+import { layoutProcessModelDag, ProcessModelContent } from "../src/pages/ProcessModelContent.js";
+import { MatrixGrid } from "../src/pages/RiskMatrixPage.js";
 import type { EngineeringContextView } from "../src/api/operations.js";
 import { ViewModeProvider } from "../src/app/viewMode.js";
 import { RuleBody } from "../src/pages/RuleSetsPage.js";
@@ -1664,5 +1668,178 @@ describe("CH-9 搜索面板与待办承载", () => {
     expect(html).toContain("<svg");
     expect(html).toContain('data-unmapped-levels="true"');
     expect(html).toContain('data-risk-mapped="false"');
+  });
+
+  it("ui-02 首次改密表单严格沿用 newPassword 长度契约且不含原口令或演示控件", () => {
+    const html = renderToStaticMarkup(
+      <ChangePasswordForm pending={false} onSubmit={() => undefined} onLogout={() => undefined} />,
+    );
+    expect(html).toContain('name="newPassword"');
+    expect(html).toContain('name="confirmPassword"');
+    expect(html).not.toContain("oldPw");
+    expect(html).not.toContain("auth-pick-account");
+    expect(html).not.toContain("auth-simulate-expired");
+  });
+
+  it("ui-02 证据抽屉正文严格呈现定位摘要与脱敏两态，绝不输出段正文原文", () => {
+    const provider = engineeringContextValueFrom(context, () => undefined);
+    const redactedHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <EngineeringProvider value={provider}>
+          <EvidenceAccessBody
+            state={{ kind: "redacted" }}
+            target={{
+              segmentId: "seg-1",
+              sourceVersionRef: { entityId: "src-1", versionId: "v1" },
+              referencedBy: "node-1",
+            }}
+          />
+        </EngineeringProvider>
+      </MemoryRouter>,
+    );
+    expect(redactedHtml).toContain('data-evidence-state="redacted"');
+    expect(redactedHtml).toContain('data-evidence-field="redacted"');
+
+    const readyHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <EngineeringProvider value={provider}>
+          <EvidenceAccessBody
+            state={{
+              kind: "ready",
+              item: {
+                evidenceReference: {
+                  sourceSegmentId: "seg-1",
+                  sourceVersionRef: { entityId: "src-1", versionId: "v1" },
+                },
+                sourceVersionRef: {
+                  kind: "source-version",
+                  reference: { entityId: "src-1", versionId: "v1" },
+                },
+                sourceSegmentSetRef: {
+                  kind: "source-segment-set",
+                  reference: { entityId: "set-1", versionId: "v1" },
+                },
+                sourceAccessGrantRef: {
+                  kind: "source-access-grant",
+                  reference: { entityId: "grant-1", versionId: "v1" },
+                },
+                segment: {
+                  sourceSegmentId: "seg-1",
+                  chapterId: "ch-3",
+                  segmentId: "s-12",
+                  kind: "paragraph",
+                  headingPath: ["第 3 章", "工程地质"],
+                  pageNumber: 12,
+                },
+              },
+            }}
+            target={{
+              segmentId: "seg-1",
+              sourceVersionRef: { entityId: "src-1", versionId: "v1" },
+              referencedBy: "node-1",
+            }}
+          />
+        </EngineeringProvider>
+      </MemoryRouter>,
+    );
+    expect(readyHtml).toContain('data-evidence-state="ready"');
+    expect(readyHtml).toContain('data-evidence-field="heading-path"');
+    expect(readyHtml).toContain("第 3 章 / 工程地质");
+    expect(readyHtml).not.toContain("<mark");
+  });
+
+  it("ui-02 工序模型 SVG 有向图由真实节点与依赖边派生，环边安全回退且无单条手填表单", () => {
+    const nodes = [
+      {
+        nodeId: "n-1",
+        processKind: "盾体扩径",
+        inputs: ["地质参数"],
+        outputs: ["扩径状态"],
+        equipmentRefs: ["变径刀盘"],
+        structuralComponentRefs: ["管片"],
+        stateParameters: ["推力"],
+        monitoringIndicators: ["地表沉降"],
+        evidence: [],
+      },
+      {
+        nodeId: "n-2",
+        processKind: "土仓压力平衡",
+        inputs: ["土压设定"],
+        outputs: ["稳定掌子面"],
+        equipmentRefs: ["螺旋输送机"],
+        structuralComponentRefs: [],
+        stateParameters: ["土仓压力"],
+        monitoringIndicators: ["土压波动"],
+        evidence: [],
+      },
+    ] as const;
+    const cyclicEdges = [
+      { edgeId: "e-1", fromNodeId: "n-1", toNodeId: "n-2", relationType: "顺序" },
+      { edgeId: "e-2", fromNodeId: "n-2", toNodeId: "n-1", relationType: "反馈" },
+    ] as const;
+    const layout = layoutProcessModelDag(nodes, cyclicEdges);
+    expect(layout.nodes).toHaveLength(2);
+    expect(layout.width).toBeGreaterThanOrEqual(640);
+
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <EngineeringProvider value={engineeringContextValueFrom(context, () => undefined)}>
+          <ProcessModelContent
+            nodes={nodes}
+            dependencyEdges={cyclicEdges}
+            subjectRef={{
+              kind: "knowledge-release",
+              reference: { entityId: "pm-1", versionId: "v2" },
+            }}
+            explicit={false}
+            nodeId={null}
+          />
+        </EngineeringProvider>
+      </MemoryRouter>,
+    );
+    expect(html).toContain('data-process-dag="true"');
+    expect(html).toContain('data-dag-node="n-1"');
+    expect(html).toContain('data-dag-node="n-2"');
+    expect(html).toContain('data-dag-edge="e-1"');
+    expect(html).toContain('data-dag-selected-node="n-1"');
+    expect(html).not.toContain("<form");
+  });
+
+  it("ui-02 风险矩阵动态适配非 5x5 维度并呈现所选单元格口径面板", () => {
+    const html = renderToStaticMarkup(
+      <MatrixGrid
+        matrix={{
+          matrixId: "matrix-dynamic",
+          matrixVersion: "v3",
+          possibilityBands: [
+            { bandId: "p1", lower: "0", upper: "0.5" },
+            { bandId: "p2", lower: "0.5", upper: "1" },
+          ],
+          consequenceBands: [
+            { bandId: "c1", lower: "0", upper: "3" },
+            { bandId: "c2", lower: "3", upper: "6" },
+            { bandId: "c3", lower: "6", upper: "10" },
+          ],
+          riskLevels: [
+            { levelId: "L1", ordinal: 1 },
+            { levelId: "L2", ordinal: 2 },
+            { levelId: "L3", ordinal: 3 },
+          ],
+          cells: [
+            { possibilityBandId: "p1", consequenceBandId: "c1", riskLevelId: "L1" },
+            { possibilityBandId: "p1", consequenceBandId: "c2", riskLevelId: "L2" },
+            { possibilityBandId: "p1", consequenceBandId: "c3", riskLevelId: "L2" },
+            { possibilityBandId: "p2", consequenceBandId: "c1", riskLevelId: "L2" },
+            { possibilityBandId: "p2", consequenceBandId: "c2", riskLevelId: "L3" },
+            { possibilityBandId: "p2", consequenceBandId: "c3", riskLevelId: "L3" },
+          ],
+        }}
+      />,
+    );
+    expect(html).toContain('data-matrix-dimensions="2x3"');
+    expect((html.match(/data-matrix-cell="/g) ?? []).length).toBe(6);
+    expect(html).toContain('data-matrix-selected-cell="p1|c1"');
+    expect(html).toContain("[0, 0.5)");
+    expect(html).toContain("[6, 10]");
   });
 });

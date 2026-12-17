@@ -1,3 +1,30 @@
+@import "./workspaceLayout.css";
+
+.kms-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.kms-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.kms-triggers {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.kms-span-all {
+  grid-column: 1 / -1;
+}
+
 .kms-measure {
   display: inline-flex;
   flex-direction: column;
@@ -5,6 +32,8 @@
 }
 
 .kms-measure-name {
+  font-size: var(--text-md);
+  line-height: var(--text-md-lh);
   font-weight: 600;
   color: var(--text);
 }

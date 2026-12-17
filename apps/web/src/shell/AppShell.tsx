@@ -14,13 +14,12 @@ import type { WebContextActionV1, WebContextV1 } from "../app/state.js";
 import { routePathFor, type WebRouteRegistryV1, type WebRouteResolutionV1 } from "../app/routes.js";
 import {
   navEntriesForMode,
-  activeNavEntryV1,
   navigationPermission,
   WEB_NAV_ENTRIES_V1,
   type NavigationPermissionStateV1,
   type WebNavEntryIdV1,
 } from "./navigation.js";
-import { NavGroups, NavEntry, navigateClick } from "./NavGroups.js";
+import { NavGroups, navigateClick } from "./NavGroups.js";
 import {
   ScopeRibbon,
   type WebProcessNodeOptionV1,
@@ -101,6 +100,8 @@ export type AppShellPropsV1 = Readonly<{
   processNodeOptions?: readonly WebProcessNodeOptionV1[] | undefined;
   onNavigate?: ((routeId: string) => void) | undefined;
   onContextChange?: ((action: WebContextActionV1) => void) | undefined;
+  /** URL 携带非当前工程修订时，清除旧 revision 参数并原子切回最新修订。 */
+  onClearRevision?: (() => void) | undefined;
   /**
    * 登出：唯一的会话终止动作。
    * 没有它用户无法结束会话——这是宿主必须提供的真实能力，不是可选装饰。
@@ -338,6 +339,7 @@ export const AppShell = ({
   processNodeOptions,
   onNavigate,
   onContextChange,
+  onClearRevision,
   onLogout,
   sessionAuthenticated,
   systemAdministrator,
@@ -559,9 +561,36 @@ export const AppShell = ({
     visibleEvidence !== undefined;
   const activeRouteId = route.kind === "matched" ? route.route.routeId : null;
   const title = routeTitle(route);
-  const activeStage = activeNavEntryV1(renderedEntries, activeRouteId, registry);
   const adminPath =
     systemAdministrator === true ? routePathFor(pages.F8.routeId, registry) : undefined;
+  const latestRevision =
+    engineering !== null && engineering.state.kind === "ready"
+      ? engineering.state.value.currentProjectRevisionRef?.reference
+      : undefined;
+  const selectedRevisionId = engineering?.selector.revisionId ?? null;
+  const isStaleRevision =
+    context.projectId !== null &&
+    selectedRevisionId !== null &&
+    latestRevision !== undefined &&
+    selectedRevisionId !== latestRevision.versionId &&
+    selectedRevisionId !== `${latestRevision.entityId}@${latestRevision.versionId}`;
+  const clearStaleRevision = (): void => {
+    if (onClearRevision !== undefined) {
+      onClearRevision();
+      return;
+    }
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      params.delete("revision");
+      const query = params.toString();
+      window.history.replaceState(
+        {},
+        "",
+        `${window.location.pathname}${query === "" ? "" : `?${query}`}`,
+      );
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    }
+  };
   return (
     <div
       className="app-shell"
@@ -573,7 +602,16 @@ export const AppShell = ({
         跳到主内容
       </a>
       <header className="app-header">
-        <p className="app-header-title">RiskFlow</p>
+        <a
+          className="app-brand"
+          href={routePathFor(pages.S1.routeId, registry) ?? pages.S1.path}
+          onClick={(event) => navigateClick(event, pages.S1.routeId, onNavigate)}
+        >
+          <span className="app-brand-mark" aria-hidden="true">
+            <Icon name="overview" size={14} />
+          </span>
+          <span className="app-header-title">RiskFlow</span>
+        </a>
         <div className="app-header-meta" aria-label="用户入口">
           {/*
             CH-9 D-08：顶栏搜索是唯一打开手势之外的第二入口（Ctrl/Meta+K）。
@@ -593,7 +631,10 @@ export const AppShell = ({
                 else setSearchOpen(true);
               }}
             >
-              <span>搜索风险、资料、任务，或输入命令…</span>
+              <span className="app-omnibox-label">
+                <Icon name="search" size={14} />
+                <span>搜索风险、资料、任务，或跳转…</span>
+              </span>
               <kbd>Ctrl K</kbd>
             </button>
             {searchOpen ? (
@@ -607,7 +648,7 @@ export const AppShell = ({
           <details className="app-engineering-menu">
             <summary>
               {projectOptions?.find((option) => option.projectId === context.projectId)?.label ??
-                "工程上下文"}
+                "资料来源"}
             </summary>
             {/* 资料来源声明留在原工程菜单：它不是范围选择器，选择语义与评估页一致。 */}
             <AssessmentSourcePicker projectId={context.projectId} />
@@ -655,28 +696,37 @@ export const AppShell = ({
           </details>
         </div>
       </header>
-      <ScopeRibbon
-        context={context}
-        projects={projectOptions ?? []}
-        spatialScopes={spatialScopeOptions ?? []}
-        processNodes={processNodeOptions ?? []}
-        onContextAction={(action) => onContextChange?.(action)}
-        status={scopeStatus}
-      />
-      <nav className="app-stages" aria-label="业务阶段">
-        {renderedEntries
-          .filter((entry) => entry.stageLink)
-          .map((entry) => (
-            <NavEntry
-              key={entry.id}
-              entry={entry}
-              permission={permissions[entry.id]}
-              active={activeStage?.id === entry.id}
-              registry={registry}
-              onNavigate={onNavigate}
-            />
-          ))}
-      </nav>
+      <div className="app-scope-area">
+        <ScopeRibbon
+          context={context}
+          projects={projectOptions ?? []}
+          spatialScopes={spatialScopeOptions ?? []}
+          processNodes={processNodeOptions ?? []}
+          onContextAction={(action) => onContextChange?.(action)}
+          status={scopeStatus}
+        />
+        {isStaleRevision ? (
+          <div className="app-version-banner" role="status" data-version-banner="true">
+            <span className="app-version-banner-text">
+              <Icon name="info" size={14} />
+              <span>
+                当前地址指向历史工程修订（<code className="mono">{selectedRevisionId}</code>
+                ），并非当前最新工程修订（
+                <code className="mono">{latestRevision.versionId}</code>
+                ）。
+              </span>
+            </span>
+            <button
+              type="button"
+              className="rf-btn rf-btn--sm"
+              data-clear-revision="true"
+              onClick={clearStaleRevision}
+            >
+              切回最新修订
+            </button>
+          </div>
+        ) : null}
+      </div>
       <nav className="app-nav" aria-label="业务导航">
         <button
           type="button"
@@ -686,7 +736,7 @@ export const AppShell = ({
           aria-label={navCompact ? "展开导航" : "收起导航"}
           onClick={toggleNavCompact}
         >
-          <Icon name="overview" size={16} />
+          <Icon name="collapse" size={16} />
           <span className="app-nav-label">{navCompact ? "展开导航" : "收起导航"}</span>
         </button>
         <NavGroups

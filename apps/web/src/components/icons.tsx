@@ -13,12 +13,25 @@ export type IconName =
   | "warnings"
   | "knowledge"
   | "review"
+  | "decisions"
   | "bell"
   | "agent"
   | "doc"
   | "scope"
   | "members"
+  | "trace"
   | "audit"
+  | "quality"
+  | "report"
+  | "settings"
+  | "search"
+  | "clock"
+  | "collapse"
+  | "menu"
+  | "chevronDown"
+  | "chevronRight"
+  | "info"
+  | "lock"
   | "close"
   | "check"
   | "arrowRight"
@@ -27,10 +40,10 @@ export type IconName =
 const paths: Record<IconName, ReactElement> = {
   overview: (
     <>
-      <rect x="3" y="3" width="8" height="8" rx="1.5" />
-      <rect x="13" y="3" width="8" height="5" rx="1.5" />
-      <rect x="13" y="10" width="8" height="11" rx="1.5" />
-      <rect x="3" y="13" width="8" height="8" rx="1.5" />
+      <rect x="3" y="3" width="7" height="7" rx="1.2" />
+      <rect x="14" y="3" width="7" height="7" rx="1.2" />
+      <rect x="3" y="14" width="7" height="7" rx="1.2" />
+      <rect x="14" y="14" width="7" height="7" rx="1.2" />
     </>
   ),
   project: (
@@ -41,29 +54,32 @@ const paths: Record<IconName, ReactElement> = {
   ),
   identification: (
     <>
-      <circle cx="12" cy="12" r="8.5" />
-      <circle cx="12" cy="12" r="4.5" />
-      <circle cx="12" cy="12" r="0.8" fill="currentColor" stroke="none" />
-      <path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2" />
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.5-3.5" />
+      <path d="M11 8v6" />
+      <path d="M8 11h6" />
     </>
   ),
   assessment: (
     <>
-      <path d="M4 20h16" />
-      <path d="M6.5 20v-7M11 20V9.5M15.5 20v-5M20 20V6" />
+      <path d="M4 19h16" />
+      <path d="M7 15v-4" />
+      <path d="M12 15V7" />
+      <path d="M17 15v-6" />
     </>
   ),
   warnings: (
     <>
-      <path d="M12 3.5 2.8 19.2a1 1 0 0 0 .86 1.5h16.7a1 1 0 0 0 .86-1.5Z" />
-      <path d="M12 9.5v4.5" />
+      <path d="M12 3 2.8 19a1.2 1.2 0 0 0 1 1.8h16.4a1.2 1.2 0 0 0 1-1.8L12 3Z" />
+      <path d="M12 9v4" />
       <circle cx="12" cy="17" r="0.9" fill="currentColor" stroke="none" />
     </>
   ),
   knowledge: (
     <>
-      <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v15H5.5A1.5 1.5 0 0 0 4 20.5Z" />
-      <path d="M20 5.5A1.5 1.5 0 0 0 18.5 4H13v15h5.5a1.5 1.5 0 0 1 1.5 1.5Z" />
+      <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 0 4 22Z" />
+      <path d="M8 7h8" />
+      <path d="M8 11h6" />
     </>
   ),
   review: (
@@ -71,6 +87,12 @@ const paths: Record<IconName, ReactElement> = {
       <rect x="5" y="4" width="14" height="17" rx="1.5" />
       <path d="M9 4.2V3h6v1.2" />
       <path d="m9 13 2.2 2.2L15.5 11" />
+    </>
+  ),
+  decisions: (
+    <>
+      <path d="m9 11 3 3 8-8" />
+      <path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9" />
     </>
   ),
   bell: (
@@ -81,35 +103,108 @@ const paths: Record<IconName, ReactElement> = {
   ),
   agent: (
     <>
-      <path d="M12 3.5c.4 3.8 2 5.6 5.8 6-3.8.4-5.4 2.2-5.8 6-.4-3.8-2-5.6-5.8-6 3.8-.4 5.4-2.2 5.8-6Z" />
-      <path d="M18.5 14.5c.2 1.9 1 2.8 2.9 3-1.9.2-2.7 1.1-2.9 3-.2-1.9-1-2.8-2.9-3 1.9-.2 2.7-1.1 2.9-3Z" />
+      <rect x="4" y="5" width="16" height="14" rx="2" />
+      <path d="M8 10h8" />
+      <path d="M8 14h5" />
     </>
   ),
   doc: (
     <>
-      <path d="M7 3.5h7L19 8.5V20a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z" />
-      <path d="M13.5 3.5V9H19" />
-      <path d="M9 13h6M9 16.5h6" />
+      <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z" />
+      <path d="M14 3v6h6" />
+      <path d="M8 13h8" />
+      <path d="M8 17h5" />
     </>
   ),
   scope: (
     <>
-      <rect x="4" y="4" width="16" height="16" rx="1.5" />
-      <path d="M4 10h16M10 4v16" />
+      <path d="M3 7h18" />
+      <path d="M3 12h18" />
+      <path d="M3 17h12" />
+      <circle cx="18" cy="17" r="2" />
     </>
   ),
   members: (
     <>
-      <circle cx="9" cy="8" r="3" />
-      <path d="M3.5 19a5.5 5.5 0 0 1 11 0" />
-      <path d="M16 5.6a3 3 0 0 1 0 5.3" />
-      <path d="M17 14.2a5 5 0 0 1 3.5 4.8" />
+      <circle cx="9" cy="8" r="3.5" />
+      <path d="M3 20a6 6 0 0 1 12 0" />
+      <circle cx="17" cy="9" r="2.5" />
+      <path d="M16 14.5a4.5 4.5 0 0 1 5 4.5" />
+    </>
+  ),
+  trace: (
+    <>
+      <circle cx="5" cy="12" r="2.2" />
+      <circle cx="12" cy="12" r="2.2" />
+      <circle cx="19" cy="12" r="2.2" />
+      <path d="M7.2 12h2.6" />
+      <path d="M14.2 12h2.6" />
     </>
   ),
   audit: (
     <>
+      <path d="m12 3 7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3Z" />
+      <path d="m9.5 12 1.8 1.8 3.6-3.8" />
+    </>
+  ),
+  quality: (
+    <>
+      <circle cx="12" cy="12" r="8" />
+      <path d="m9.5 12.2 1.8 1.8 3.4-3.8" />
+    </>
+  ),
+  report: (
+    <>
+      <path d="M6 3h9l5 5v13H6Z" />
+      <path d="M15 3v5h5" />
+      <path d="M12 12v6" />
+      <path d="m9 15 3 3 3-3" />
+    </>
+  ),
+  settings: (
+    <>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9c0 .7.4 1.3 1 1.5h.6a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1Z" />
+    </>
+  ),
+  search: (
+    <>
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.5-3.5" />
+    </>
+  ),
+  clock: (
+    <>
       <circle cx="12" cy="12" r="8.5" />
       <path d="M12 7.5V12l3 1.8" />
+    </>
+  ),
+  collapse: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M9 4v16" />
+    </>
+  ),
+  menu: (
+    <>
+      <path d="M4 7h16" />
+      <path d="M4 12h16" />
+      <path d="M4 17h16" />
+    </>
+  ),
+  chevronDown: <path d="m6 9 6 6 6-6" />,
+  chevronRight: <path d="m9 6 6 6-6 6" />,
+  info: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 10v6" />
+      <circle cx="12" cy="7" r="0.8" fill="currentColor" stroke="none" />
+    </>
+  ),
+  lock: (
+    <>
+      <rect x="5" y="11" width="14" height="9" rx="2" />
+      <path d="M8 11V7.5a4 4 0 0 1 8 0V11" />
     </>
   ),
   close: <path d="m6 6 12 12M18 6 6 18" />,
@@ -126,7 +221,7 @@ const paths: Record<IconName, ReactElement> = {
 
 export function Icon({
   name,
-  size = 18,
+  size = 16,
   style,
 }: {
   name: IconName;
@@ -140,10 +235,10 @@ export function Icon({
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.5}
+      strokeWidth={1.75}
       strokeLinecap="round"
       strokeLinejoin="round"
-      aria-hidden
+      aria-hidden="true"
       style={style}
     >
       {paths[name]}

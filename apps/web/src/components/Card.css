@@ -13,15 +13,17 @@
   align-items: center;
   justify-content: space-between;
   padding: var(--space-3) var(--space-4);
-  gap: var(--space-2);
+  gap: var(--space-2) var(--space-3);
   flex-wrap: wrap;
   background: var(--surface-subtle);
   border-bottom: 1px solid var(--border);
+  border-top-left-radius: var(--card-radius);
+  border-top-right-radius: var(--card-radius);
 }
 
 .card-title {
-  font-size: var(--text-md);
-  line-height: var(--text-md-lh);
+  font-size: var(--text-lg);
+  line-height: var(--text-lg-lh);
   font-weight: 600;
   color: var(--text);
 }
@@ -29,9 +31,10 @@
 .card-extra {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   color: var(--text-2);
-  font-size: 12px;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
 }
 
 .card-body {
@@ -41,5 +44,5 @@
 }
 
 .card-header + .card-body {
-  padding-top: var(--space-2);
+  padding-top: var(--space-4);
 }

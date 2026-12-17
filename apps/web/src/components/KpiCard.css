@@ -1,14 +1,26 @@
 .kpi-card {
-  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--card-radius);
   box-shadow: var(--card-shadow);
-  padding: var(--space-2) var(--space-3);
+  padding: 14px 16px;
+  min-width: 0;
+}
+
+.kpi-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
 
 .kpi-label {
   font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  font-weight: 500;
   color: var(--text-2);
 }
 
@@ -16,10 +28,10 @@
   display: flex;
   align-items: baseline;
   gap: 6px;
-  margin-top: 6px;
 }
 
 .kpi-value {
+  font-family: var(--font-mono);
   font-size: var(--text-kpi);
   line-height: var(--text-kpi-lh);
   font-weight: 600;
@@ -28,23 +40,43 @@
 }
 
 .kpi-unit {
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.kpi-meta {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
   color: var(--text-2);
 }
 
 .kpi-tag {
-  position: absolute;
-  top: 16px;
-  right: 20px;
-  font-size: 12px;
-  line-height: 18px;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
   padding: 1px 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--neutral-border);
   color: var(--text-2);
-  background: var(--bluegray-soft);
+  background: var(--neutral-soft);
+  white-space: nowrap;
+}
+
+.kpi-tag--blue {
+  color: var(--blue);
+  background: var(--blue-soft);
+  border-color: var(--blue-border);
+}
+
+.kpi-tag--warn {
+  color: var(--warn-amber);
+  background: var(--warn-amber-soft);
+  border-color: var(--warn-amber-border);
 }
 
 .kpi-tag--risk {
-  color: var(--risk-1);
-  background: var(--risk-1-soft);
+  color: var(--risk-4-text);
+  background: var(--risk-4-soft);
+  border: 1px solid var(--risk-4-border);
 }

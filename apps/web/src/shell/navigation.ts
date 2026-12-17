@@ -22,16 +22,34 @@ export type WebNavEntryV1 = Readonly<{
   path: string;
   access: NavigationAccessV1;
   icon: IconName;
-  stageLink: boolean;
   modes: readonly ViewMode[];
 }>;
 
-export const WEB_NAV_ENTRIES_V1: readonly WebNavEntryV1[] = Object.values(pages).flatMap(
-  (page): WebNavEntryV1[] => {
+/** SH-R2 规范呈现顺序：日常主线 7 项 + 准备与治理 7 项。 */
+const NAV_ORDER_V1: readonly WebNavEntryIdV1[] = [
+  "workbench",
+  "library",
+  "identification",
+  "assessment",
+  "response",
+  "reports",
+  "assistant",
+  "decisions",
+  "scope",
+  "governance-mechanism",
+  "governance-members",
+  "trace",
+  "governance-audit",
+  "quality",
+];
+
+const NAV_ORDER_INDEX_V1 = new Map(NAV_ORDER_V1.map((id, index) => [id, index]));
+
+export const WEB_NAV_ENTRIES_V1: readonly WebNavEntryV1[] = Object.values(pages)
+  .flatMap((page): WebNavEntryV1[] => {
     if (!page.navigation) return [];
     return [
       {
-        stageLink: page.contextRequirement === "process",
         ...page.navigation,
         label: page.title,
         routeId: page.routeId,
@@ -47,8 +65,12 @@ export const WEB_NAV_ENTRIES_V1: readonly WebNavEntryV1[] = Object.values(pages)
         modes: page.mode === "simple" ? ["simple", "full"] : ["full"],
       },
     ];
-  },
-);
+  })
+  .sort(
+    (left, right) =>
+      (NAV_ORDER_INDEX_V1.get(left.id) ?? Number.MAX_SAFE_INTEGER) -
+      (NAV_ORDER_INDEX_V1.get(right.id) ?? Number.MAX_SAFE_INTEGER),
+  );
 
 /** 当前视图模式下应渲染的条目位：已交付且该模式可见。 */
 export const navEntriesForMode = (

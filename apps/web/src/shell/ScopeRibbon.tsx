@@ -88,54 +88,83 @@ export const ScopeRibbon = ({
           (option) => scopeValue(option.engineeringProcessRef) === event.currentTarget.value,
         )?.engineeringProcessRef ?? null,
     });
+  const hasScopedRange =
+    context.projectId !== null &&
+    (context.spatialScopeRef !== null || context.engineeringProcessRef !== undefined);
+
   return (
     <div className="scope-ribbon" role="region" aria-label="当前业务范围" data-scope-ribbon="true">
-      <span className="scope-ribbon-title">当前范围</span>
-      <label>
-        工程
-        <select value={context.projectId ?? ""} onChange={onProjectChange}>
-          <option value="">未选择工程</option>
-          {visibleProjects.map((option) => (
-            <option key={option.projectId} value={option.projectId}>
-              {option.label === option.projectId ? "工程名称未登记" : option.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        评估单元
-        <select
-          value={spatialValue}
-          onChange={onSpatialChange}
-          disabled={context.projectId === null}
-        >
-          <option value="">未选择评估单元</option>
-          {visibleSpatialScopes.map((option) => (
-            <option key={scopeValue(option.ref)} value={scopeValue(option.ref)}>
-              {option.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        本次工序
-        <select
-          value={context.engineeringProcessRef ? scopeValue(context.engineeringProcessRef) : ""}
-          onChange={onProcessChange}
-          disabled={!context.spatialScopeRef}
-        >
-          <option value="">未选择工序</option>
-          {visibleProcessNodes.map((option) => (
-            <option
-              key={scopeValue(option.engineeringProcessRef)}
-              value={scopeValue(option.engineeringProcessRef)}
+      <div className="scope-ribbon-controls">
+        <span className="scope-ribbon-title">当前范围</span>
+        <label>
+          工程
+          <select value={context.projectId ?? ""} onChange={onProjectChange}>
+            <option value="">未选择工程</option>
+            {visibleProjects.map((option) => (
+              <option key={option.projectId} value={option.projectId}>
+                {option.label === option.projectId ? "工程名称未登记" : option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          评估单元
+          <select
+            value={spatialValue}
+            onChange={onSpatialChange}
+            disabled={context.projectId === null}
+          >
+            <option value="">未选择评估单元</option>
+            {visibleSpatialScopes.map((option) => (
+              <option key={scopeValue(option.ref)} value={scopeValue(option.ref)}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          本次工序
+          <select
+            value={context.engineeringProcessRef ? scopeValue(context.engineeringProcessRef) : ""}
+            onChange={onProcessChange}
+            disabled={!context.spatialScopeRef}
+          >
+            <option value="">未选择工序</option>
+            {visibleProcessNodes.map((option) => (
+              <option
+                key={scopeValue(option.engineeringProcessRef)}
+                value={scopeValue(option.engineeringProcessRef)}
+              >
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="scope-ribbon-status">
+        {hasScopedRange ? (
+          <>
+            <span className="rf-chip rf-chip--blue" data-scope-lock="true">
+              {context.engineeringProcessRef ? "已锁定单元与工序" : "已锁定评估单元"}
+            </span>
+            <button
+              type="button"
+              className="rf-btn rf-btn--sm scope-ribbon-reset"
+              data-scope-reset="true"
+              onClick={() =>
+                onContextAction({ type: "spatial-scope-selected", spatialScopeRef: null })
+              }
             >
-              {option.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      {status === undefined ? null : <div className="scope-ribbon-status">{status}</div>}
+              回到全部范围
+            </button>
+          </>
+        ) : context.projectId !== null ? (
+          <span className="rf-chip rf-chip--neutral" data-scope-lock="false">
+            全部可见范围
+          </span>
+        ) : null}
+        {status}
+      </div>
     </div>
   );
 };

@@ -182,7 +182,7 @@ export const CommandConfirmationDialog = <TRequest,>({
             </ul>
           </section>
           {plan.impact === "high" && state.kind === "reviewing" ? (
-            <label>
+            <label className="confirmation-high-impact">
               <input
                 type="checkbox"
                 checked={state.acknowledged}

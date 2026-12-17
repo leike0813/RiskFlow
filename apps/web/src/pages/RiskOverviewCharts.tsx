@@ -15,31 +15,14 @@ import { PageStateView } from "../components/PageStateView";
 import { RiskBadge } from "../components/RiskBadge";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { useChartTheme } from "../theme/DesignSystemProvider";
-import { presentRiskLevel } from "../theme/riskPresentation";
+import { presentRiskLevel, RISK_COLOR_UNDEFINED_MESSAGE } from "../theme/riskPresentation";
 
 const refKey = (ref: VersionRef): string => `${ref.entityId}@${ref.versionId}`;
 
 const seriesKey = (series: { readonly monitoringSeriesRef: KindRef }): string =>
   refKey(series.monitoringSeriesRef.reference);
 
-/** 等级分布与 P/C 汇总共用所选冻结矩阵版本；等级只按该版本发布的 ordinal 呈现。 */
-export function AssessmentMatrixSummary({
-  levels,
-  scoreCounts,
-  matrixRef,
-}: {
-  levels: readonly { readonly levelId: string; readonly count: number }[];
-  scoreCounts:
-    | readonly {
-        readonly likelihoodScore: number;
-        readonly consequenceScore: number;
-        readonly riskLevelId: string;
-        readonly count: number;
-      }[]
-    | undefined;
-  matrixRef: VersionRef | undefined;
-}) {
-  const theme = useChartTheme();
+const useFrozenRiskMatrix = (matrixRef: VersionRef | undefined) => {
   const matrix = usePageQuery(
     async (projectId, signal) => {
       if (matrixRef === undefined) return null;
@@ -60,6 +43,231 @@ export function AssessmentMatrixSummary({
     const ordinal = ordinalOf(levelId);
     return ordinal === undefined ? "等级名称未登记" : `第 ${ordinal} 级`;
   };
+  const matrixUnreadable =
+    matrix.state.kind === "error" ||
+    matrix.state.kind === "forbidden" ||
+    matrix.state.kind === "unavailable";
+  return { matrix, ordinalOf, labelOf, matrixUnreadable };
+};
+
+const DONUT_RADIUS = 46;
+const DONUT_CIRCUMFERENCE = 2 * Math.PI * DONUT_RADIUS;
+
+/**
+ * 按单个冻结矩阵版本渲染受控 SVG 环形图（IP-07 / D-08，对齐原型 app.js:295-360）。
+ * 颜色唯一取自 `presentRiskLevel`；不可映射等级单独列出并显式说明，不混入已定义风险色。
+ */
+export function AssessmentDonutChart({
+  levels,
+  matrixRef,
+}: {
+  levels: readonly { readonly levelId: string; readonly count: number }[];
+  matrixRef: VersionRef | undefined;
+}) {
+  const theme = useChartTheme();
+  const { matrix, ordinalOf, labelOf, matrixUnreadable } = useFrozenRiskMatrix(matrixRef);
+  const presented = levels
+    .map((level) => {
+      const ordinal = ordinalOf(level.levelId);
+      const label = labelOf(level.levelId);
+      const presentation = presentRiskLevel(
+        { levelId: level.levelId, ordinal, displayName: label },
+        theme,
+      );
+      return { ...level, ordinal, label, presentation };
+    })
+    .sort(
+      (left, right) =>
+        (left.ordinal ?? Number.MAX_SAFE_INTEGER) - (right.ordinal ?? Number.MAX_SAFE_INTEGER) ||
+        left.levelId.localeCompare(right.levelId),
+    );
+  const total = presented.reduce((sum, item) => sum + item.count, 0);
+  const mappedItems = presented.filter((item) => item.presentation.mapped);
+  const unmappedItems = presented.filter((item) => !item.presentation.mapped);
+
+  let offset = 0;
+  const arcs = presented
+    .filter((item) => item.count > 0)
+    .map((item) => {
+      const length = total === 0 ? 0 : (item.count / total) * DONUT_CIRCUMFERENCE;
+      const dashOffset = -offset;
+      offset += length;
+      const stroke = item.presentation.mapped
+        ? (item.presentation.solid ?? item.presentation.foreground)
+        : "var(--border-strong)";
+      return (
+        <circle
+          key={item.levelId}
+          cx="64"
+          cy="64"
+          r={DONUT_RADIUS}
+          fill="none"
+          stroke={stroke}
+          strokeWidth="14"
+          strokeDasharray={`${Math.max(0, length - 2)} ${DONUT_CIRCUMFERENCE}`}
+          strokeDashoffset={dashOffset}
+          transform="rotate(-90 64 64)"
+        />
+      );
+    });
+
+  return (
+    <div className="ov-donut-group" data-matrix-donut={matrixRef ? refKey(matrixRef) : "none"}>
+      {matrixRef !== undefined ? (
+        <div className="ov-donut-group-head">
+          <span className="rf-chip rf-chip--neutral">冻结矩阵版本 {matrixRef.versionId}</span>
+          <span className="ov-note">共 {total} 条评估记录</span>
+        </div>
+      ) : null}
+      {total === 0 ? (
+        <div className="rf-donut-wrap">
+          <svg
+            width="128"
+            height="128"
+            viewBox="0 0 128 128"
+            role="img"
+            aria-label="当前冻结矩阵暂无评估记录"
+          >
+            <circle
+              cx="64"
+              cy="64"
+              r={DONUT_RADIUS}
+              fill="none"
+              stroke="var(--border)"
+              strokeWidth="14"
+            />
+            <text
+              x="64"
+              y="62"
+              textAnchor="middle"
+              fontSize="22"
+              fontWeight="600"
+              fill="var(--text-3)"
+              fontFamily="var(--font-mono)"
+            >
+              0
+            </text>
+            <text x="64" y="80" textAnchor="middle" fontSize="11" fill="var(--text-3)">
+              暂无评估
+            </text>
+          </svg>
+          <p className="ov-note">当前冻结矩阵暂无评估记录。</p>
+        </div>
+      ) : (
+        <div className="rf-donut-wrap">
+          <svg
+            width="128"
+            height="128"
+            viewBox="0 0 128 128"
+            className="rf-donut-svg"
+            role="img"
+            aria-label={`冻结矩阵风险等级分布环形图，共 ${total} 条评估记录`}
+          >
+            <circle
+              cx="64"
+              cy="64"
+              r={DONUT_RADIUS}
+              fill="none"
+              stroke="var(--surface-muted)"
+              strokeWidth="14"
+            />
+            {arcs}
+            <text
+              x="64"
+              y="61"
+              textAnchor="middle"
+              fontSize="22"
+              fontWeight="600"
+              fill="var(--text)"
+              fontFamily="var(--font-mono)"
+            >
+              {total}
+            </text>
+            <text x="64" y="79" textAnchor="middle" fontSize="11" fill="var(--text-3)">
+              已登记评估
+            </text>
+          </svg>
+          <div className="rf-donut-legend">
+            {mappedItems.map((item) => {
+              const pct = Math.round((item.count / total) * 100);
+              return (
+                <div className="rf-legend-row" key={item.levelId}>
+                  <span className="rf-legend-label">
+                    <span
+                      className="rf-legend-swatch"
+                      aria-hidden="true"
+                      style={{
+                        background: item.presentation.solid ?? item.presentation.foreground,
+                      }}
+                    />
+                    <span>{item.label}</span>
+                  </span>
+                  <span className="mono ov-legend-count">
+                    <strong>{item.count}</strong> 条（{pct}%）
+                  </span>
+                </div>
+              );
+            })}
+            {unmappedItems.length > 0 ? (
+              <div className="ov-donut-unmapped" data-unmapped-levels="true">
+                <p className="ov-note">未映射等级（{RISK_COLOR_UNDEFINED_MESSAGE}）</p>
+                {unmappedItems.map((item) => {
+                  const pct = Math.round((item.count / total) * 100);
+                  return (
+                    <div className="rf-legend-row" key={item.levelId}>
+                      <RiskBadge
+                        levelId={item.levelId}
+                        ordinal={item.ordinal}
+                        displayName={item.label}
+                      />
+                      <span className="mono ov-legend-count">
+                        <strong>{item.count}</strong> 条（{pct}%）
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+        </div>
+      )}
+      {matrixUnreadable ? (
+        <p className="ov-note">
+          矩阵等级说明暂不可读，记录数保持原统计。
+          <button type="button" className="ar-chip" onClick={matrix.retry}>
+            重试
+          </button>
+        </p>
+      ) : null}
+      <TechnicalDetails
+        items={[
+          ...(matrixRef === undefined ? [] : [{ label: "矩阵版本", value: refKey(matrixRef) }]),
+          ...levels.map((level) => ({ label: "风险等级", value: level.levelId })),
+        ]}
+      />
+    </div>
+  );
+}
+
+/** 等级分布与 P/C 汇总共用所选冻结矩阵版本；等级只按该版本发布的 ordinal 呈现。 */
+export function AssessmentMatrixSummary({
+  levels,
+  scoreCounts,
+  matrixRef,
+}: {
+  levels: readonly { readonly levelId: string; readonly count: number }[];
+  scoreCounts:
+    | readonly {
+        readonly likelihoodScore: number;
+        readonly consequenceScore: number;
+        readonly riskLevelId: string;
+        readonly count: number;
+      }[]
+    | undefined;
+  matrixRef: VersionRef | undefined;
+}) {
+  const theme = useChartTheme();
+  const { matrix, ordinalOf, labelOf, matrixUnreadable } = useFrozenRiskMatrix(matrixRef);
   const presented = levels.map((level) => {
     const ordinal = ordinalOf(level.levelId);
     return { ...level, ordinal, label: labelOf(level.levelId) };
@@ -75,10 +283,6 @@ export function AssessmentMatrixSummary({
       left.riskLevelId.localeCompare(right.riskLevelId),
   );
   const scoreTotal = scores.reduce((sum, row) => sum + row.count, 0);
-  const matrixUnreadable =
-    matrix.state.kind === "error" ||
-    matrix.state.kind === "forbidden" ||
-    matrix.state.kind === "unavailable";
 
   return (
     <>

@@ -29,7 +29,11 @@ import {
 import { dockContributionsV1, RightDock } from "../src/shell/dock/RightDock.js";
 import { AppShell, type AppShellPropsV1 } from "../src/shell/AppShell.js";
 import { SearchPanel, SEARCH_TYPE_FILTERS_V1 } from "../src/shell/SearchPanel.js";
-import RiskOverviewPage from "../src/pages/RiskOverviewPage.js";
+import RiskOverviewPage, { OverviewScopeMatrix } from "../src/pages/RiskOverviewPage.js";
+import { OverviewUnitDrawer } from "../src/pages/OverviewUnitDrawer.js";
+import { AssessmentDonutChart } from "../src/pages/RiskOverviewCharts.js";
+import type { EngineeringContextView } from "../src/api/operations.js";
+import { ViewModeProvider } from "../src/app/viewMode.js";
 import { RuleBody } from "../src/pages/RuleSetsPage.js";
 import {
   createWebRouteRegistry,
@@ -1464,5 +1468,201 @@ describe("CH-9 搜索面板与待办承载", () => {
     expect(overview).not.toContain("data-overview-tab");
     expect(overview).not.toContain("data-todo-panel");
     expect(overview).not.toContain("data-review-queue-section");
+  });
+
+  it("单一左侧分组导航移除横排四阶段条，并按视图呈现 7 项与 14 项入口", () => {
+    const simpleHtml = renderToStaticMarkup(
+      <AppShell
+        pathname="/overview"
+        route={resolveWebRoute("/overview")}
+        registry={BUSINESS_ROUTE_REGISTRY_V1}
+        context={context}
+      />,
+    );
+    expect(simpleHtml).not.toContain("app-stages");
+    expect((simpleHtml.match(/data-navigation="/g) ?? []).length).toBe(7);
+
+    const fullHtml = renderToStaticMarkup(
+      <ViewModeProvider accountId="admin-1" systemAdministrator>
+        <AppShell
+          pathname="/overview"
+          route={resolveWebRoute("/overview")}
+          registry={BUSINESS_ROUTE_REGISTRY_V1}
+          context={context}
+        />
+      </ViewModeProvider>,
+    );
+    expect(fullHtml).not.toContain("app-stages");
+    expect((fullHtml.match(/data-navigation="/g) ?? []).length).toBe(14);
+  });
+
+  it("范围条呈现锁定态芯片、清空范围按钮及非最新工程修订只读提示条", () => {
+    const scopedHtml = renderToStaticMarkup(
+      <App
+        pathname="/overview"
+        session={{ kind: "authenticated", metadata }}
+        context={{
+          ...context,
+          spatialScopeRef: {
+            kind: "spatial-scope",
+            reference: { entityId: "scope-1", versionId: "2" },
+          },
+          engineeringProcessRef: {
+            kind: "engineering-process",
+            reference: { entityId: "proc-1", versionId: "v1" },
+          },
+        }}
+        actions={availableActions}
+      />,
+    );
+    expect(scopedHtml).toContain('data-scope-lock="true"');
+    expect(scopedHtml).toContain('data-scope-reset="true"');
+
+    const staleProvider: EngineeringContextValue = {
+      ...engineeringContextValueFrom({ ...context, revision: 1 }, () => undefined),
+      selector: { projectId: "project-1", revisionId: "rev-old" },
+      state: {
+        kind: "ready",
+        value: {
+          projectId: "project-1",
+          projectName: "测试工程",
+          currentProjectRevisionRef: {
+            kind: "project-revision",
+            reference: { entityId: "project-1", versionId: "rev-latest" },
+          },
+          spatialScopes: [],
+        },
+      },
+    };
+    const staleRevisionHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={["/overview?project=project-1&revision=project-1%40rev-old"]}>
+        <EngineeringProvider value={staleProvider}>
+          <AppShell
+            pathname="/overview"
+            route={resolveWebRoute("/overview")}
+            registry={BUSINESS_ROUTE_REGISTRY_V1}
+            context={context}
+            onClearRevision={() => undefined}
+          />
+        </EngineeringProvider>
+      </MemoryRouter>,
+    );
+    expect(staleRevisionHtml).toContain('data-version-banner="true"');
+    expect(staleRevisionHtml).toContain('data-clear-revision="true"');
+    expect(staleRevisionHtml).toContain("rev-old");
+    expect(staleRevisionHtml).toContain("rev-latest");
+  });
+
+  it("S1 空间×工序范围定位网格与轻量只读抽屉仅呈现已登记真实事实，且不含写表单", () => {
+    const sampleEngineering: EngineeringContextView = {
+      projectId: "project-1",
+      projectName: "测试工程",
+      spatialScopes: [
+        {
+          spatialScopeRef: {
+            kind: "spatial-scope",
+            reference: { entityId: "scope-1", versionId: "v1" },
+          },
+          name: "区间一号",
+          worksiteLocation: "K1+200",
+          processes: [
+            {
+              processRef: {
+                kind: "engineering-process",
+                reference: { entityId: "proc-1", versionId: "v1" },
+              },
+              name: "盾构掘进",
+              ownership: "spatial-scope",
+              status: "active",
+              kindRef: { entityId: "kind-1", versionId: "v1" },
+              missingMaterials: ["补充勘察报告"],
+            },
+            {
+              processRef: {
+                kind: "engineering-process",
+                reference: { entityId: "proc-2", versionId: "v1" },
+              },
+              name: "洞门加固",
+              ownership: "project",
+              status: "active",
+              missingMaterials: [],
+            },
+          ],
+        },
+      ],
+    };
+    const scopedContext = {
+      ...context,
+      spatialScopeRef: {
+        kind: "spatial-scope" as const,
+        reference: { entityId: "scope-1", versionId: "v1" },
+      },
+      engineeringProcessRef: {
+        kind: "engineering-process" as const,
+        reference: { entityId: "proc-1", versionId: "v1" },
+      },
+    };
+    const matrixHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <OverviewScopeMatrix
+          engineering={sampleEngineering}
+          webContext={scopedContext}
+          projectPath={(path) => path}
+          onSelectUnit={() => undefined}
+        />
+      </MemoryRouter>,
+    );
+    expect(matrixHtml).toContain('data-scope-matrix="ready"');
+    expect((matrixHtml.match(/data-scope-matrix-cell="true"/g) ?? []).length).toBe(2);
+    expect(matrixHtml).toContain('aria-pressed="true"');
+    expect(matrixHtml).toContain("补充勘察报告");
+    expect(matrixHtml).toContain("未绑定泛化工序");
+
+    const drawerHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <OverviewUnitDrawer
+          selection={{
+            spatialScope: sampleEngineering.spatialScopes[0]!,
+            process: sampleEngineering.spatialScopes[0]!.processes![0]!,
+          }}
+          projectId="project-1"
+          projectPath={(path) => path}
+          quickLinks={[
+            { label: "资料与监测", to: "/projects/documents" },
+            { label: "风险识别", to: "/identification" },
+            { label: "风险评估", to: "/assessment" },
+            { label: "处置与预警", to: "/warnings" },
+          ]}
+          returnFocusRef={{ current: null }}
+          onClose={() => undefined}
+        />
+      </MemoryRouter>,
+    );
+    expect(drawerHtml).toContain('data-unit-drawer="true"');
+    expect(drawerHtml).toContain('data-unit-drawer-missing="true"');
+    expect(drawerHtml).toContain("补充勘察报告");
+    expect(drawerHtml).toContain('href="/projects/documents"');
+    expect(drawerHtml).toContain('href="/identification"');
+    expect(drawerHtml).toContain('href="/assessment"');
+    expect(drawerHtml).toContain('href="/warnings"');
+    expect(drawerHtml).not.toContain("<form");
+  });
+
+  it("冻结矩阵环形图按矩阵版本呈现受控 SVG，并将不可映射等级单独列出", () => {
+    const provider = engineeringContextValueFrom({ ...context, revision: 1 }, () => undefined);
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <EngineeringProvider value={provider}>
+          <AssessmentDonutChart
+            matrixRef={{ entityId: "matrix-1", versionId: "v2" }}
+            levels={[{ levelId: "custom-unmapped", count: 3 }]}
+          />
+        </EngineeringProvider>
+      </MemoryRouter>,
+    );
+    expect(html).toContain('data-matrix-donut="matrix-1@v2"');
+    expect(html).toContain("<svg");
+    expect(html).toContain('data-unmapped-levels="true"');
+    expect(html).toContain('data-risk-mapped="false"');
   });
 });

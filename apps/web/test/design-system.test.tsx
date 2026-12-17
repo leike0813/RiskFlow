@@ -313,27 +313,37 @@ describe("图表主题默认值", () => {
 });
 
 describe("视图令牌读取", () => {
-  it("简洁模式字号与控件高度从 CSS 令牌进入 AntD 和图表主题", () => {
+  it("简洁模式字号、控件高度与风险四级正序令牌从 CSS 进入 AntD 和图表主题", () => {
     const tokens: Record<string, string> = {
       "--blue": "#2166d1",
-      "--review": "#7e7390",
-      "--bluegray-soft": "#eef2f7",
-      "--text": "#172b4d",
-      "--text-2": "#63758a",
-      "--border": "#dce4ee",
-      "--risk-1-dark": "#a61e24",
-      "--risk-4-soft": "#e6f5ee",
-      "--risk-3-soft": "#fdf6e0",
-      "--risk-2-soft": "#fef1e7",
-      "--risk-1-soft": "#fdebec",
-      "--risk-4-text": "#12633d",
-      "--risk-3-text": "#8a6604",
-      "--risk-2-text": "#9a3412",
-      "--success": "#1b9a6c",
+      "--review": "#63587a",
+      "--bluegray-soft": "#eef1f6",
+      "--text": "#18181b",
+      "--text-2": "#52525b",
+      "--border": "#e4e4e7",
+      "--risk-1-solid": "#1b9a6c",
+      "--risk-2-solid": "#d99b06",
+      "--risk-3-solid": "#f97316",
+      "--risk-4-solid": "#dc2626",
+      "--risk-1-soft": "#e6f5ee",
+      "--risk-2-soft": "#fdf6e0",
+      "--risk-3-soft": "#fef1e7",
+      "--risk-4-soft": "#fdebec",
+      "--risk-1-text": "#12633d",
+      "--risk-2-text": "#855f04",
+      "--risk-3-text": "#9a3412",
+      "--risk-4-text": "#a61e24",
+      "--risk-1-border": "#b8e4cf",
+      "--risk-2-border": "#f2dc9b",
+      "--risk-3-border": "#fbd0b1",
+      "--risk-4-border": "#f8c4c7",
+      "--success": "#15805a",
       "--error": "#b42318",
       "--page-bg": "#f7f7f8",
       "--card": "#ffffff",
       "--font": "Inter, sans-serif",
+      "--body-font-size": "14px",
+      "--body-line-height": "22px",
       "--text-md": "14px",
       "--text-md-lh": "22px",
       "--radius-md": "6px",
@@ -354,6 +364,21 @@ describe("视图令牌读取", () => {
         controlHeight: 32,
       });
       expect(themes?.chart.fontSizes).toEqual({ label: 12, node: 11, edge: 10 });
+      expect(themes?.chart.riskBoundary).toBe("#a61e24");
+      expect(themes?.chart.levelPalette).toEqual(["#e6f5ee", "#fdf6e0", "#fef1e7", "#fdebec"]);
+      expect(themes?.chart.levelForegroundPalette).toEqual([
+        "#12633d",
+        "#855f04",
+        "#9a3412",
+        "#a61e24",
+      ]);
+      expect(themes?.chart.levelSolidPalette).toEqual(["#1b9a6c", "#d99b06", "#f97316", "#dc2626"]);
+      expect(themes?.chart.levelBorderPalette).toEqual([
+        "#b8e4cf",
+        "#f2dc9b",
+        "#fbd0b1",
+        "#f8c4c7",
+      ]);
     } finally {
       vi.unstubAllGlobals();
     }

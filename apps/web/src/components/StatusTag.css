@@ -2,34 +2,47 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
-  line-height: 18px;
-  padding: 1px 8px;
-  border-radius: 4px;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
   white-space: nowrap;
 }
 
 .status-tag--success {
   color: var(--success);
   background: var(--success-soft);
+  border-color: var(--success-border);
 }
 
 .status-tag--running {
   color: var(--blue);
   background: var(--blue-soft);
+  border-color: var(--blue-border);
 }
 
 .status-tag--review {
   color: var(--review);
   background: var(--review-soft);
+  border-color: var(--review-border);
+}
+
+.status-tag--warn {
+  color: var(--warn-amber);
+  background: var(--warn-amber-soft);
+  border-color: var(--warn-amber-border);
 }
 
 .status-tag--failed {
   color: var(--error);
   background: var(--error-soft);
+  border-color: var(--error-border);
 }
 
 .status-tag--neutral {
   color: var(--text-2);
-  background: var(--bluegray-soft);
+  background: var(--neutral-soft);
+  border-color: var(--neutral-border);
 }

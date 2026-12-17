@@ -21,6 +21,10 @@ export interface RiskLevelPresentation {
   readonly label: string;
   readonly foreground: string;
   readonly background: string;
+  /** 实心色点/环形图色值（仅 mapped 为 true 且主题提供时非空，缺省回退至 foreground）。 */
+  readonly solid?: string;
+  /** 风险徽标边框色值（仅 mapped 为 true 且主题提供时非空）。 */
+  readonly border?: string;
   /** 是否落在受控调色板内；false 时调用方必须给出可访问的安全说明。 */
   readonly mapped: boolean;
 }
@@ -40,11 +44,17 @@ export const presentRiskLevel = (
     index < theme.levelForegroundPalette.length &&
     theme.levelPalette[index] !== undefined &&
     theme.levelForegroundPalette[index] !== undefined;
+  const solid = mapped
+    ? theme.levelSolidPalette?.[index] || (theme.levelForegroundPalette[index] as string)
+    : undefined;
+  const border = mapped ? theme.levelBorderPalette?.[index] || undefined : undefined;
   return mapped
     ? {
         label,
         foreground: theme.levelForegroundPalette[index] as string,
         background: theme.levelPalette[index] as string,
+        ...(solid ? { solid } : {}),
+        ...(border ? { border } : {}),
         mapped: true,
       }
     : {

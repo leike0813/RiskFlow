@@ -4,6 +4,7 @@
 .scratch/**
 .agents/**
 .claude/**
+artifacts/**
 demo/**
 openspec/**
 references/**

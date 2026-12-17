@@ -26,6 +26,10 @@ export interface ChartTheme {
   readonly levelPalette: readonly string[];
   /** 与 levelPalette 同序的底色上可读前景色；仅定义到该长度，超出即视为不可映射。 */
   readonly levelForegroundPalette: readonly string[];
+  /** 与 levelPalette 同序的实心色点/环形图色板（由 ordinal 1→4 正序提供）。 */
+  readonly levelSolidPalette?: readonly string[];
+  /** 与 levelPalette 同序的浅描边色板（用于风险徽标边框）。 */
+  readonly levelBorderPalette?: readonly string[];
 }
 
 export const DEFAULT_CHART_THEME: ChartTheme = {
@@ -35,18 +39,30 @@ export const DEFAULT_CHART_THEME: ChartTheme = {
   text: "var(--text)",
   textSecondary: "var(--text-2)",
   border: "var(--border)",
-  riskBoundary: "var(--risk-1-dark)",
+  riskBoundary: "var(--risk-4-text)",
   levelPalette: [
-    "var(--risk-4-soft)",
-    "var(--risk-3-soft)",
-    "var(--risk-2-soft)",
     "var(--risk-1-soft)",
+    "var(--risk-2-soft)",
+    "var(--risk-3-soft)",
+    "var(--risk-4-soft)",
   ],
   levelForegroundPalette: [
-    "var(--risk-4-text)",
-    "var(--risk-3-text)",
+    "var(--risk-1-text)",
     "var(--risk-2-text)",
-    "var(--risk-1-dark)",
+    "var(--risk-3-text)",
+    "var(--risk-4-text)",
+  ],
+  levelSolidPalette: [
+    "var(--risk-1-solid)",
+    "var(--risk-2-solid)",
+    "var(--risk-3-solid)",
+    "var(--risk-4-solid)",
+  ],
+  levelBorderPalette: [
+    "var(--risk-1-border)",
+    "var(--risk-2-border)",
+    "var(--risk-3-border)",
+    "var(--risk-4-border)",
   ],
 };
 

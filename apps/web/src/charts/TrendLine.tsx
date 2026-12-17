@@ -93,17 +93,21 @@ export function TrendLine({
     ],
   };
 
-  const ref = useChart(option, [
-    JSON.stringify(points),
-    threshold,
-    thresholdLabel,
-    height,
-    theme.primary,
-    theme.border,
-    theme.neutralSoft,
-    theme.textSecondary,
-    theme.riskBoundary,
-    theme.fontSizes?.label,
-  ], onPointClick);
+  const ref = useChart(
+    option,
+    [
+      JSON.stringify(points),
+      threshold,
+      thresholdLabel,
+      height,
+      theme.primary,
+      theme.border,
+      theme.neutralSoft,
+      theme.textSecondary,
+      theme.riskBoundary,
+      theme.fontSizes?.label,
+    ],
+    onPointClick,
+  );
   return <div ref={ref} style={{ height, width: "100%" }} />;
 }

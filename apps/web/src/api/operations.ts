@@ -2556,19 +2556,22 @@ export const listRiskRecords = async (
   options: {
     readonly unit?: EvaluationUnitRefV1 | undefined;
     readonly cursor?: string;
+    readonly pageSize?: number;
     readonly processNodeId?: string;
     readonly acceptanceKind?: string;
     readonly identificationRunRef?: KindRef;
   } = {},
   signal?: AbortSignal,
 ): Promise<RiskRecordCatalogPageView> => {
+  const pageSize =
+    options.pageSize === undefined ? 50 : Math.max(1, Math.min(50, Math.floor(options.pageSize)));
   const result = asRecord(
     await submitQuery({
       projectId,
       branch: "risk-identification.record-catalog",
       ...(options.unit ? { unit: options.unit } : {}),
       payload: {
-        pageSize: 50,
+        pageSize,
         ...(options.cursor === undefined ? {} : { cursor: options.cursor }),
         ...(options.processNodeId === undefined ? {} : { processNodeId: options.processNodeId }),
         ...(options.acceptanceKind === undefined ? {} : { acceptanceKind: options.acceptanceKind }),

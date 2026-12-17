@@ -35,24 +35,46 @@ const CHART_TOKENS = {
   text: "--text",
   textSecondary: "--text-2",
   border: "--border",
-  riskBoundary: "--risk-1-dark",
+  riskBoundary: "--risk-4-text",
 } as const satisfies Record<
-  keyof Omit<ChartTheme, "levelPalette" | "levelForegroundPalette" | "fontSizes">,
+  keyof Omit<
+    ChartTheme,
+    | "levelPalette"
+    | "levelForegroundPalette"
+    | "levelSolidPalette"
+    | "levelBorderPalette"
+    | "fontSizes"
+  >,
   string
 >;
 
+/** 严格按 ordinal 1(低) → 4(重大) 正序映射，与 tokens.css 编号完全一致。 */
 const LEVEL_PALETTE_TOKENS = [
-  "--risk-4-soft",
-  "--risk-3-soft",
-  "--risk-2-soft",
   "--risk-1-soft",
+  "--risk-2-soft",
+  "--risk-3-soft",
+  "--risk-4-soft",
 ] as const;
 
 const LEVEL_FOREGROUND_TOKENS = [
-  "--risk-4-text",
-  "--risk-3-text",
+  "--risk-1-text",
   "--risk-2-text",
-  "--risk-1-dark",
+  "--risk-3-text",
+  "--risk-4-text",
+] as const;
+
+const LEVEL_SOLID_TOKENS = [
+  "--risk-1-solid",
+  "--risk-2-solid",
+  "--risk-3-solid",
+  "--risk-4-solid",
+] as const;
+
+const LEVEL_BORDER_TOKENS = [
+  "--risk-1-border",
+  "--risk-2-border",
+  "--risk-3-border",
+  "--risk-4-border",
 ] as const;
 
 const DesignSystemThemeContext = createContext<DesignSystemThemes>({
@@ -70,6 +92,8 @@ export const readThemesFromDocument = (): DesignSystemThemes | null => {
   if (typeof document === "undefined") return null;
   const styles = getComputedStyle(document.documentElement);
   const token = (name: string): string => styles.getPropertyValue(name).trim();
+  const bodySize = Number.parseFloat(token("--body-font-size") || token("--text-md"));
+  const bodyLineHeight = Number.parseFloat(token("--body-line-height") || token("--text-md-lh"));
   const chart: ChartTheme = {
     primary: token(CHART_TOKENS.primary),
     review: token(CHART_TOKENS.review),
@@ -80,6 +104,8 @@ export const readThemesFromDocument = (): DesignSystemThemes | null => {
     riskBoundary: token(CHART_TOKENS.riskBoundary),
     levelPalette: LEVEL_PALETTE_TOKENS.map(token),
     levelForegroundPalette: LEVEL_FOREGROUND_TOKENS.map(token),
+    levelSolidPalette: LEVEL_SOLID_TOKENS.map(token),
+    levelBorderPalette: LEVEL_BORDER_TOKENS.map(token),
     fontSizes: {
       label: Number.parseFloat(token("--chart-label-size")),
       node: Number.parseFloat(token("--chart-node-size")),
@@ -101,9 +127,8 @@ export const readThemesFromDocument = (): DesignSystemThemes | null => {
         colorText: chart.text,
         colorTextSecondary: chart.textSecondary,
         fontFamily: token("--font"),
-        fontSize: Number.parseFloat(token("--text-md")),
-        lineHeight:
-          Number.parseFloat(token("--text-md-lh")) / Number.parseFloat(token("--text-md")),
+        fontSize: bodySize,
+        lineHeight: bodyLineHeight / bodySize,
         borderRadius: Number.parseFloat(token("--radius-md")),
         controlHeight: Number.parseFloat(token("--control-height")),
       },

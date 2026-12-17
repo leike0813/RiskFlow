@@ -1,5 +1,7 @@
 /* 全局基础样式与页面级排版 */
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
   margin: 0;
   padding: 0;
@@ -13,8 +15,8 @@ body,
 
 body {
   font-family: var(--font);
-  font-size: var(--text-md);
-  line-height: var(--text-md-lh);
+  font-size: var(--body-font-size);
+  line-height: var(--body-line-height);
   color: var(--text);
   background: var(--page-bg);
   -webkit-font-smoothing: antialiased;
@@ -24,13 +26,21 @@ body {
 
 /* 焦点可见性统一由令牌提供；浏览器缩放与高对比度下仍需可见，不按分辨率降级。 */
 :focus-visible {
-  outline: 0.2rem solid var(--focus-ring);
-  outline-offset: 0.15rem;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 a {
   color: var(--blue);
   text-decoration: none;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
 }
 
 button {
@@ -40,17 +50,32 @@ button {
   background: none;
 }
 
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.56;
+}
+
 input,
 select,
 textarea {
-  font: inherit;
   color: var(--text);
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: var(--space-1) var(--space-2);
+  padding: var(--space-1) 10px;
   min-width: 0;
   max-width: 100%;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+input:not([type="checkbox"]):not([type="radio"]):focus,
+select:focus,
+textarea:focus {
+  border-color: var(--blue);
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(33, 102, 209, 0.14);
 }
 
 input:not([type="checkbox"]):not([type="radio"]),
@@ -59,25 +84,31 @@ select {
 }
 
 textarea {
+  padding: var(--space-2) 10px;
   resize: vertical;
 }
 
-/* 页面容器与标题区（供全部页面 stub 与正式页面复用） */
+/* 页面容器与标题区（供全部业务页复用；最大宽度 1220px 对齐原型 .rf-page） */
 .page {
-  padding: var(--space-5) var(--space-6) var(--space-7);
+  max-width: 1220px;
+  margin-inline: auto;
+  padding: var(--page-padding);
+  min-width: 0;
 }
 
 .page-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-4);
   min-height: 40px;
   margin-bottom: var(--space-4);
 }
 
 .page-title {
-  font-size: var(--text-xl);
-  line-height: var(--text-xl-lh);
+  font-size: var(--text-2xl);
+  line-height: var(--text-2xl-lh);
   font-weight: 600;
   color: var(--text);
 }
@@ -89,10 +120,158 @@ textarea {
   color: var(--text-2);
 }
 
-/* 等宽数字：资料段标识等 */
+/* 等宽数字：资料段标识、版本与计数 */
 .mono {
   font-variant-numeric: tabular-nums;
   font-family: var(--font-mono);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* 跨阶段共享按钮与语义芯片原语（D-04，供 ui-01～ui-05 统一复用） */
+.rf-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--control-height);
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+@media (hover: hover) {
+  .rf-btn:hover:not(:disabled) {
+    background: var(--surface-muted);
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+}
+
+.rf-btn--primary {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+@media (hover: hover) {
+  .rf-btn--primary:hover:not(:disabled) {
+    background: var(--blue-hover);
+    border-color: var(--blue-hover);
+    color: #ffffff;
+  }
+}
+
+.rf-btn--danger {
+  background: var(--card);
+  border-color: var(--error-border);
+  color: var(--error);
+}
+
+@media (hover: hover) {
+  .rf-btn--danger:hover:not(:disabled) {
+    background: var(--error-soft);
+    border-color: var(--error);
+    color: var(--error);
+  }
+}
+
+.rf-btn--ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-2);
+}
+
+@media (hover: hover) {
+  .rf-btn--ghost:hover:not(:disabled) {
+    background: var(--surface-muted);
+    border-color: transparent;
+    color: var(--text);
+  }
+}
+
+.rf-btn--sm {
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+}
+
+.rf-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.rf-chip--blue {
+  background: var(--blue-soft);
+  border-color: var(--blue-border);
+  color: var(--blue);
+}
+
+.rf-chip--success {
+  background: var(--success-soft);
+  border-color: var(--success-border);
+  color: var(--success);
+}
+
+.rf-chip--warn {
+  background: var(--warn-amber-soft);
+  border-color: var(--warn-amber-border);
+  color: var(--warn-amber);
+}
+
+.rf-chip--error {
+  background: var(--error-soft);
+  border-color: var(--error-border);
+  color: var(--error);
+}
+
+.rf-chip--neutral {
+  background: var(--neutral-soft);
+  border-color: var(--neutral-border);
+  color: var(--text-2);
+}
+
+.rf-service-note {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-amber-border);
+  border-radius: var(--radius-sm);
+  background: var(--warn-amber-soft);
+  color: var(--warn-amber);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
 }
 
 .agent-context-note {
@@ -116,8 +295,8 @@ textarea {
 }
 
 :where(input, select, textarea, button, .ant-modal, .ant-drawer, dialog) {
-  font-size: var(--text-md);
-  line-height: var(--text-md-lh);
+  font-size: var(--body-font-size);
+  line-height: var(--body-line-height);
 }
 button,
 input:not([type="checkbox"]):not([type="radio"]),

@@ -680,6 +680,21 @@ const AppShellBody = ({
       return next;
     });
   };
+  const clearRevision = (): void => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      params.delete("revision");
+      const query = params.toString();
+      const target = `${window.location.pathname}${query === "" ? "" : `?${query}`}`;
+      if (inRouter) routerNavigate?.(target, { replace: true });
+      else window.history.replaceState({}, "", target);
+    }
+    setContext((current) => {
+      const next = Object.freeze({ ...current, revision: current.revision + 1 });
+      props.onContextChange?.(next);
+      return next;
+    });
+  };
   const contextChange = (action: WebContextActionV1): void => {
     applyContext(action);
     if (action.type === "replace")
@@ -744,6 +759,7 @@ const AppShellBody = ({
       processNodeOptions={props.processNodeOptions}
       onNavigate={navigate}
       onContextChange={contextChange}
+      onClearRevision={clearRevision}
       onLogout={props.onLogout}
       sessionAuthenticated={isAuthenticatedSessionV1(session)}
       initialDockPanel={props.initialDockPanel}

@@ -30,3 +30,7 @@ export const useScopeAction = (): ((action: WebContextActionV1) => void) => {
   if (dispatch === null) throw new Error("useScopeAction must be used within ScopeActionProvider");
   return dispatch;
 };
+
+/** 允许页面在无外壳上下文（如独立 SSR 单测）下安全探测范围动作入口。 */
+export const useScopeActionOptional = (): ((action: WebContextActionV1) => void) | null =>
+  useContext(ScopeActionContext);

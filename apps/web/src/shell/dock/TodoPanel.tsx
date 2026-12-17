@@ -364,7 +364,7 @@ const ProjectTodos = ({
         );
       })}
       {unavailable.length > 0 && (
-        <p className="todo-empty" role="status">
+        <p className="rf-service-note" role="status">
           {unavailable.map((source) => TODO_SOURCE_LABEL_V1[source]).join("、")}
           暂不可用。如需使用，请联系系统管理员检查服务配置。
         </p>

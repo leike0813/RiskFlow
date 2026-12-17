@@ -49,13 +49,9 @@ export const navigateClick = (
   onNavigate(routeId);
 };
 
-/** 分组标签：简洁视图只有业务主线一组，完整视图追加治理与管理一组。 */
-const PRIMARY_GROUP_LABEL_V1: Record<ViewMode, string> = {
-  simple: "日常工作",
-  full: "业务主线",
-};
-
-const GOVERNANCE_GROUP_LABEL_V1 = "治理与管理";
+/** SH-R2 单一左侧分组导航：简洁视图呈现「日常主线」7 项，完整视图续接「准备与治理」7 项。 */
+const PRIMARY_GROUP_LABEL_V1 = "日常主线";
+const GOVERNANCE_GROUP_LABEL_V1 = "准备与治理";
 
 type NavGroupV1 = Readonly<{ id: string; label: string; entries: readonly WebNavEntryV1[] }>;
 
@@ -63,15 +59,15 @@ const navGroupsForMode = (
   entries: readonly WebNavEntryV1[],
   mode: ViewMode,
 ): readonly NavGroupV1[] => {
-  const rendered = navEntriesForMode(entries, mode).filter((entry) => !entry.stageLink);
+  const rendered = navEntriesForMode(entries, mode);
   const primary = rendered.filter((entry) => entry.modes.includes("simple"));
   const governance = rendered.filter((entry) => !entry.modes.includes("simple"));
   if (governance.length === 0)
     return Object.freeze([
-      Object.freeze({ id: "primary", label: PRIMARY_GROUP_LABEL_V1[mode], entries: primary }),
+      Object.freeze({ id: "primary", label: PRIMARY_GROUP_LABEL_V1, entries: primary }),
     ]);
   return Object.freeze([
-    Object.freeze({ id: "primary", label: PRIMARY_GROUP_LABEL_V1[mode], entries: primary }),
+    Object.freeze({ id: "primary", label: PRIMARY_GROUP_LABEL_V1, entries: primary }),
     Object.freeze({ id: "governance", label: GOVERNANCE_GROUP_LABEL_V1, entries: governance }),
   ]);
 };

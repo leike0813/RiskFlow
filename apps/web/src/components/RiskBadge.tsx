@@ -16,8 +16,19 @@ export function RiskBadge({ levelId, ordinal, displayName }: RiskLevelPresentati
     <span
       className="risk-badge"
       data-risk-mapped={presentation.mapped ? "true" : "false"}
-      style={{ color: presentation.foreground, background: presentation.background }}
+      style={{
+        color: presentation.foreground,
+        background: presentation.background,
+        ...(presentation.border ? { borderColor: presentation.border } : {}),
+      }}
     >
+      {presentation.mapped && presentation.solid && (
+        <span
+          className="risk-badge__dot"
+          aria-hidden="true"
+          style={{ background: presentation.solid }}
+        />
+      )}
       {presentation.label}
       {!presentation.mapped && (
         <span className="risk-badge-note">（{RISK_COLOR_UNDEFINED_MESSAGE}）</span>

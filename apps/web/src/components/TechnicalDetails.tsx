@@ -7,11 +7,13 @@ export function TechnicalDetails({
   items,
   title,
   open,
+  onToggle,
   children,
 }: {
-  title?: string;
-  open?: boolean;
-  items?: readonly { label: string; value: string }[];
+  title?: string | undefined;
+  open?: boolean | undefined;
+  onToggle?: ((open: boolean) => void) | undefined;
+  items?: readonly { label: string; value: string }[] | undefined;
   children?: ReactNode;
 }) {
   const [copied, setCopied] = useState<string | null>(null);
@@ -22,6 +24,7 @@ export function TechnicalDetails({
     <details
       className="technical-details"
       open={open}
+      onToggle={onToggle === undefined ? undefined : (event) => onToggle(event.currentTarget.open)}
       onInvalidCapture={(event) => {
         event.currentTarget.open = true;
         const input = event.target;

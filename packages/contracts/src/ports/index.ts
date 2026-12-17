@@ -17,10 +17,15 @@ import {
   EffectivePeriodSchema,
   SourceSegmentIdV1Schema,
   MaterialOriginalRefV1Schema,
+  type MaterialOriginalRefV1,
   MaterialItemRefV1Schema,
+  type MaterialItemRefV1,
   MaterialAdoptionRefV1Schema,
+  type MaterialAdoptionRefV1,
   MaterialParseResultRefV1Schema,
+  type MaterialParseResultRefV1,
   MonitoringDeliveryRefV1Schema,
+  type MonitoringDeliveryRefV1,
   SpatialScopeRefV1Schema,
   EngineeringProcessRefV1Schema,
   EvaluationUnitRefV1Schema,
@@ -337,6 +342,7 @@ export type UserConfirmationRefV1 = z.infer<typeof UserConfirmationRefV1Schema>;
 
 export const WorkflowRunRefV1Schema = versionedRef("workflow-run");
 export const WorkflowPackageReleaseRefV1Schema = versionedRef("workflow-package-release");
+export type WorkflowPackageReleaseRefV1 = z.infer<typeof WorkflowPackageReleaseRefV1Schema>;
 const projectRuleExecutionOriginV1 = {
   runRef: WorkflowRunRefV1Schema,
   inputSnapshotRef: z.discriminatedUnion("kind", [
@@ -837,106 +843,204 @@ export const AssessmentSourceFieldFactsV1Schema = z
       });
   });
 
-export const ContractReferenceV1Schema = z.discriminatedUnion("kind", [
-  WorkflowPackageReleaseRefV1Schema,
-  MaterialItemRefV1Schema,
-  MaterialAdoptionRefV1Schema,
-  MaterialOriginalRefV1Schema,
-  MaterialParseResultRefV1Schema,
-  MonitoringDeliveryRefV1Schema,
-  SourceIngestionWorkspaceRefV1Schema,
-  RuleCompilationSessionRefV1Schema,
-  ManualRuleCheckRefV1Schema,
-  ProjectRuleDraftRefV1Schema,
-  AuthorizationContextRefV1Schema,
-  ProjectRevisionRefV1Schema,
-  EngineeringProcessRefV1Schema,
-  UnitBindingRefV1Schema,
-  SpatialScopeRefV1Schema,
-  SourceAccessGrantRefV1Schema,
-  ContentArtifactRefV1Schema,
-  DiagnosticArtifactRefV1Schema,
-  SourceDeliveryRefV1Schema,
-  SourceVersionRefV1Schema,
-  SourceSegmentSetRefV1Schema,
-  StructuredDocumentConversionRefV1Schema,
-  MonitoringSeriesRefV1Schema,
-  MonitoringBatchRefV1Schema,
-  MonitoringSnapshotRefV1Schema,
-  ApplicabilityMetadataSnapshotRefV1Schema,
-  ExternalRiskEventRefV1Schema,
-  KnowledgeRevisionRefV1Schema,
-  KnowledgeReleaseRefV1Schema,
-  KnowledgePreparationTaskRefV1Schema,
-  ProcessModelReleaseRefV1Schema,
-  RiskMechanismReleaseRefV1Schema,
-  RetrievalEvidenceBaseReleaseRefV1Schema,
-  IdentificationPolicySetRefV1Schema,
-  AssessmentBasisReleaseSetRefV1Schema,
-  CalibrationInputSnapshotRefV1Schema,
-  MeasureLibraryReleaseRefV1Schema,
-  KnowledgeQueryResultRefV1Schema,
-  IdentificationPreparationSnapshotRefV1Schema,
-  IdentificationInputSnapshotRefV1Schema,
-  IdentificationWorkPlanRefV1Schema,
-  IdentificationWorkItemRefV1Schema,
-  RetrievalArtifactSetRefV1Schema,
-  ModelContextArtifactSetRefV1Schema,
-  IdentificationCandidateSetRefV1Schema,
-  IdentificationZeroResultRefV1Schema,
-  IdentificationGroupRefV1Schema,
-  ValidatedCandidateSetRefV1Schema,
-  MergePlanRefV1Schema,
-  AcceptanceRouteSetRefV1Schema,
-  StandardizedRiskRecordRefV1Schema,
-  IdentificationRunResultRefV1Schema,
-  AssessmentPreparationSnapshotRefV1Schema,
-  AssessmentInputSnapshotRefV1Schema,
-  ResponseForecastInputSnapshotRefV1Schema,
-  ResponseFeedbackInputSnapshotRefV1Schema,
-  IndicatorActualValueSetRefV1Schema,
-  AssessmentDecisionArtifactRefV1Schema,
-  RiskAssessmentRecordRefV1Schema,
-  WarningRecordRefV1Schema,
-  WarningResponseTaskRefV1Schema,
-  NotificationIntentRefV1Schema,
-  RecommendationCandidateRefV1Schema,
-  ResponseRecommendationRefV1Schema,
-  EffectForecastRefV1Schema,
-  ExecutionRecordRefV1Schema,
-  FeedbackRefV1Schema,
-  DeviationRecordRefV1Schema,
-  CalibrationSuggestionRefV1Schema,
-  AssessmentRunResultRefV1Schema,
-  RuleConflictRefV1Schema,
-  ReviewDecisionRefV1Schema,
-  ApprovalSubmissionIdentityRefV1Schema,
-  ApprovalDecisionRefV1Schema,
-  AuditTrailRefV1Schema,
-  ValidationSnapshotRefV1Schema,
-  EvidenceSnapshotRefV1Schema,
-  CommandProposalRefV1Schema,
-  UserConfirmationRefV1Schema,
-  WorkflowRunRefV1Schema,
-  StageResultRefV1Schema,
-  RouteDecisionRefV1Schema,
-  WorkflowErrorRefV1Schema,
-  DomainEventRefV1Schema,
-  RiskFlowRunResultRefV1Schema,
-  QueryResultRefV1Schema,
-  ExportArtifactRefV1Schema,
-  AgentTaskRefV1Schema,
-  ReviewTaskRefV1Schema,
-]);
-export type ContractReferenceV1 = z.infer<typeof ContractReferenceV1Schema>;
+export type ContractReferenceV1 =
+  | WorkflowPackageReleaseRefV1
+  | MaterialItemRefV1
+  | MaterialAdoptionRefV1
+  | MaterialOriginalRefV1
+  | MaterialParseResultRefV1
+  | MonitoringDeliveryRefV1
+  | SourceIngestionWorkspaceRefV1
+  | RuleCompilationSessionRefV1
+  | ManualRuleCheckRefV1
+  | ProjectRuleDraftRefV1
+  | AuthorizationContextRefV1
+  | ProjectRevisionRefV1
+  | EngineeringProcessRefV1
+  | UnitBindingRefV1
+  | SpatialScopeRefV1
+  | SourceAccessGrantRefV1
+  | ContentArtifactRefV1
+  | DiagnosticArtifactRefV1
+  | SourceDeliveryRefV1
+  | SourceVersionRefV1
+  | SourceSegmentSetRefV1
+  | StructuredDocumentConversionRefV1
+  | MonitoringSeriesRefV1
+  | MonitoringBatchRefV1
+  | MonitoringSnapshotRefV1
+  | ApplicabilityMetadataSnapshotRefV1
+  | ExternalRiskEventRefV1
+  | KnowledgeRevisionRefV1
+  | KnowledgeReleaseRefV1
+  | KnowledgePreparationTaskRefV1
+  | ProcessModelReleaseRefV1
+  | RiskMechanismReleaseRefV1
+  | RetrievalEvidenceBaseReleaseRefV1
+  | IdentificationPolicySetRefV1
+  | AssessmentBasisReleaseSetRefV1
+  | CalibrationInputSnapshotRefV1
+  | MeasureLibraryReleaseRefV1
+  | KnowledgeQueryResultRefV1
+  | IdentificationPreparationSnapshotRefV1
+  | IdentificationInputSnapshotRefV1
+  | IdentificationWorkPlanRefV1
+  | IdentificationWorkItemRefV1
+  | RetrievalArtifactSetRefV1
+  | ModelContextArtifactSetRefV1
+  | IdentificationCandidateSetRefV1
+  | IdentificationZeroResultRefV1
+  | IdentificationGroupRefV1
+  | ValidatedCandidateSetRefV1
+  | MergePlanRefV1
+  | AcceptanceRouteSetRefV1
+  | StandardizedRiskRecordRefV1
+  | IdentificationRunResultRefV1
+  | AssessmentPreparationSnapshotRefV1
+  | AssessmentInputSnapshotRefV1
+  | ResponseForecastInputSnapshotRefV1
+  | ResponseFeedbackInputSnapshotRefV1
+  | IndicatorActualValueSetRefV1
+  | AssessmentDecisionArtifactRefV1
+  | RiskAssessmentRecordRefV1
+  | WarningRecordRefV1
+  | WarningResponseTaskRefV1
+  | NotificationIntentRefV1
+  | RecommendationCandidateRefV1
+  | ResponseRecommendationRefV1
+  | EffectForecastRefV1
+  | ExecutionRecordRefV1
+  | FeedbackRefV1
+  | DeviationRecordRefV1
+  | CalibrationSuggestionRefV1
+  | AssessmentRunResultRefV1
+  | RuleConflictRefV1
+  | ReviewDecisionRefV1
+  | ApprovalSubmissionIdentityRefV1
+  | ApprovalDecisionRefV1
+  | AuditTrailRefV1
+  | ValidationSnapshotRefV1
+  | EvidenceSnapshotRefV1
+  | CommandProposalRefV1
+  | UserConfirmationRefV1
+  | WorkflowRunRefV1
+  | StageResultRefV1
+  | RouteDecisionRefV1
+  | WorkflowErrorRefV1
+  | DomainEventRefV1
+  | RiskFlowRunResultRefV1
+  | QueryResultRefV1
+  | ExportArtifactRefV1
+  | AgentTaskRefV1
+  | ReviewTaskRefV1;
 
-export const AtomicCommitReceiptV1Schema = z.strictObject({
+export const ContractReferenceV1Schema: ZodType<ContractReferenceV1> = z.discriminatedUnion(
+  "kind",
+  [
+    WorkflowPackageReleaseRefV1Schema,
+    MaterialItemRefV1Schema,
+    MaterialAdoptionRefV1Schema,
+    MaterialOriginalRefV1Schema,
+    MaterialParseResultRefV1Schema,
+    MonitoringDeliveryRefV1Schema,
+    SourceIngestionWorkspaceRefV1Schema,
+    RuleCompilationSessionRefV1Schema,
+    ManualRuleCheckRefV1Schema,
+    ProjectRuleDraftRefV1Schema,
+    AuthorizationContextRefV1Schema,
+    ProjectRevisionRefV1Schema,
+    EngineeringProcessRefV1Schema,
+    UnitBindingRefV1Schema,
+    SpatialScopeRefV1Schema,
+    SourceAccessGrantRefV1Schema,
+    ContentArtifactRefV1Schema,
+    DiagnosticArtifactRefV1Schema,
+    SourceDeliveryRefV1Schema,
+    SourceVersionRefV1Schema,
+    SourceSegmentSetRefV1Schema,
+    StructuredDocumentConversionRefV1Schema,
+    MonitoringSeriesRefV1Schema,
+    MonitoringBatchRefV1Schema,
+    MonitoringSnapshotRefV1Schema,
+    ApplicabilityMetadataSnapshotRefV1Schema,
+    ExternalRiskEventRefV1Schema,
+    KnowledgeRevisionRefV1Schema,
+    KnowledgeReleaseRefV1Schema,
+    KnowledgePreparationTaskRefV1Schema,
+    ProcessModelReleaseRefV1Schema,
+    RiskMechanismReleaseRefV1Schema,
+    RetrievalEvidenceBaseReleaseRefV1Schema,
+    IdentificationPolicySetRefV1Schema,
+    AssessmentBasisReleaseSetRefV1Schema,
+    CalibrationInputSnapshotRefV1Schema,
+    MeasureLibraryReleaseRefV1Schema,
+    KnowledgeQueryResultRefV1Schema,
+    IdentificationPreparationSnapshotRefV1Schema,
+    IdentificationInputSnapshotRefV1Schema,
+    IdentificationWorkPlanRefV1Schema,
+    IdentificationWorkItemRefV1Schema,
+    RetrievalArtifactSetRefV1Schema,
+    ModelContextArtifactSetRefV1Schema,
+    IdentificationCandidateSetRefV1Schema,
+    IdentificationZeroResultRefV1Schema,
+    IdentificationGroupRefV1Schema,
+    ValidatedCandidateSetRefV1Schema,
+    MergePlanRefV1Schema,
+    AcceptanceRouteSetRefV1Schema,
+    StandardizedRiskRecordRefV1Schema,
+    IdentificationRunResultRefV1Schema,
+    AssessmentPreparationSnapshotRefV1Schema,
+    AssessmentInputSnapshotRefV1Schema,
+    ResponseForecastInputSnapshotRefV1Schema,
+    ResponseFeedbackInputSnapshotRefV1Schema,
+    IndicatorActualValueSetRefV1Schema,
+    AssessmentDecisionArtifactRefV1Schema,
+    RiskAssessmentRecordRefV1Schema,
+    WarningRecordRefV1Schema,
+    WarningResponseTaskRefV1Schema,
+    NotificationIntentRefV1Schema,
+    RecommendationCandidateRefV1Schema,
+    ResponseRecommendationRefV1Schema,
+    EffectForecastRefV1Schema,
+    ExecutionRecordRefV1Schema,
+    FeedbackRefV1Schema,
+    DeviationRecordRefV1Schema,
+    CalibrationSuggestionRefV1Schema,
+    AssessmentRunResultRefV1Schema,
+    RuleConflictRefV1Schema,
+    ReviewDecisionRefV1Schema,
+    ApprovalSubmissionIdentityRefV1Schema,
+    ApprovalDecisionRefV1Schema,
+    AuditTrailRefV1Schema,
+    ValidationSnapshotRefV1Schema,
+    EvidenceSnapshotRefV1Schema,
+    CommandProposalRefV1Schema,
+    UserConfirmationRefV1Schema,
+    WorkflowRunRefV1Schema,
+    StageResultRefV1Schema,
+    RouteDecisionRefV1Schema,
+    WorkflowErrorRefV1Schema,
+    DomainEventRefV1Schema,
+    RiskFlowRunResultRefV1Schema,
+    QueryResultRefV1Schema,
+    ExportArtifactRefV1Schema,
+    AgentTaskRefV1Schema,
+    ReviewTaskRefV1Schema,
+  ],
+);
+
+export interface AtomicCommitReceiptV1 {
+  resultRef: ContractReferenceV1;
+  auditEntryId: string;
+  eventRefs: DomainEventRefV1[];
+  replayed: boolean;
+}
+export const AtomicCommitReceiptV1Schema: ZodType<AtomicCommitReceiptV1> = z.strictObject({
   resultRef: ContractReferenceV1Schema,
   auditEntryId: IdentifierSchema,
   eventRefs: z.array(DomainEventRefV1Schema),
   replayed: z.boolean(),
 });
-export type AtomicCommitReceiptV1 = z.infer<typeof AtomicCommitReceiptV1Schema>;
 
 /**
  * 对外命令与查询声明的动作（design D-01／D-18）：每条对外命令与查询在此导出唯一常量，
@@ -1574,32 +1678,100 @@ export const CommandCausalRefV1Schema = z.strictObject({
 });
 export type CommandCausalRefV1 = z.infer<typeof CommandCausalRefV1Schema>;
 
-export const AuthorizationContextV1Schema = z.union([
-  z.strictObject({
-    ...authorizationContextBaseV1,
-    causalRunRef: WorkflowRunRefV1Schema.optional(),
-    invocation: HumanAuthorizationInvocationV1Schema,
-  }),
-  z.strictObject({
-    ...authorizationContextBaseV1,
-    causalRunRef: WorkflowRunRefV1Schema,
-    invocation: SystemAuthorizationInvocationV1Schema,
-  }),
-  z.strictObject({
-    ...authorizationContextBaseV1,
-    causalRunRef: z.never().optional(),
-    causalCommandRef: CommandCausalRefV1Schema,
-    invocation: SystemAuthorizationInvocationV1Schema,
-  }),
-  z.strictObject({
-    ...authorizationContextBaseV1,
-    causalRunRef: WorkflowRunRefV1Schema,
-    invocation: AgentAuthorizationInvocationV1Schema,
-  }),
-]);
-export type AuthorizationContextV1 = z.infer<typeof AuthorizationContextV1Schema>;
+export interface AuthorizationContextCommonV1 {
+  authorizationContextRef: AuthorizationContextRefV1;
+  actorId: string;
+  projectId: string;
+  spatialScopeRefs: SpatialScopeRefV1[];
+  sourceAccessGrantRefs: SourceAccessGrantRefV1[];
+  authorizationPolicyRef: VersionReference;
+  decidedAt: string;
+}
 
-export const AuthorizationContextV2Schema = z.union([
+export type HumanAuthorizationInvocationV1 = { kind: "human" };
+export type SystemAuthorizationInvocationV1 = {
+  kind: "system";
+  systemActorId: string;
+  reasonCode: string;
+};
+export type AgentAuthorizationInvocationV1 = {
+  kind: "agent-task";
+  agentTaskRef: AgentTaskRefV1;
+};
+
+export type AuthorizationContextBaseV1 = AuthorizationContextCommonV1 & {
+  schemaVersion: "1";
+  grantedCapabilities: string[];
+};
+
+export type AuthorizationContextBaseV2 = AuthorizationContextCommonV1 & {
+  schemaVersion: "2";
+  grantedActions: ActionV1[];
+};
+
+export type AuthorizationContextV1 =
+  | (AuthorizationContextBaseV1 & {
+      causalRunRef?: WorkflowRunRefV1 | undefined;
+      invocation: HumanAuthorizationInvocationV1;
+    })
+  | (AuthorizationContextBaseV1 & {
+      causalRunRef: WorkflowRunRefV1;
+      invocation: SystemAuthorizationInvocationV1;
+    })
+  | (AuthorizationContextBaseV1 & {
+      causalRunRef?: undefined;
+      causalCommandRef: CommandCausalRefV1;
+      invocation: SystemAuthorizationInvocationV1;
+    })
+  | (AuthorizationContextBaseV1 & {
+      causalRunRef: WorkflowRunRefV1;
+      invocation: AgentAuthorizationInvocationV1;
+    });
+
+export const AuthorizationContextV1Schema: ZodType<AuthorizationContextV1> = z.union([
+  z.strictObject({
+    ...authorizationContextBaseV1,
+    causalRunRef: WorkflowRunRefV1Schema.optional(),
+    invocation: HumanAuthorizationInvocationV1Schema,
+  }),
+  z.strictObject({
+    ...authorizationContextBaseV1,
+    causalRunRef: WorkflowRunRefV1Schema,
+    invocation: SystemAuthorizationInvocationV1Schema,
+  }),
+  z.strictObject({
+    ...authorizationContextBaseV1,
+    causalRunRef: z.never().optional(),
+    causalCommandRef: CommandCausalRefV1Schema,
+    invocation: SystemAuthorizationInvocationV1Schema,
+  }),
+  z.strictObject({
+    ...authorizationContextBaseV1,
+    causalRunRef: WorkflowRunRefV1Schema,
+    invocation: AgentAuthorizationInvocationV1Schema,
+  }),
+]);
+
+export type AuthorizationContextV2 =
+  | (AuthorizationContextBaseV2 & {
+      causalRunRef?: WorkflowRunRefV1 | undefined;
+      invocation: HumanAuthorizationInvocationV1;
+    })
+  | (AuthorizationContextBaseV2 & {
+      causalRunRef: WorkflowRunRefV1;
+      invocation: SystemAuthorizationInvocationV1;
+    })
+  | (AuthorizationContextBaseV2 & {
+      causalRunRef?: undefined;
+      causalCommandRef: CommandCausalRefV1;
+      invocation: SystemAuthorizationInvocationV1;
+    })
+  | (AuthorizationContextBaseV2 & {
+      causalRunRef: WorkflowRunRefV1;
+      invocation: AgentAuthorizationInvocationV1;
+    });
+
+export const AuthorizationContextV2Schema: ZodType<AuthorizationContextV2> = z.union([
   z.strictObject({
     ...authorizationContextBaseV2,
     causalRunRef: WorkflowRunRefV1Schema.optional(),
@@ -1622,14 +1794,13 @@ export const AuthorizationContextV2Schema = z.union([
     invocation: AgentAuthorizationInvocationV1Schema,
   }),
 ]);
-export type AuthorizationContextV2 = z.infer<typeof AuthorizationContextV2Schema>;
 
 /** 历史与当前上下文并集：只用于解析已登记快照与资源范围摘要。 */
-export const AuthorizationContextSchema = z.union([
+export type AuthorizationContext = AuthorizationContextV1 | AuthorizationContextV2;
+export const AuthorizationContextSchema: ZodType<AuthorizationContext> = z.union([
   AuthorizationContextV1Schema,
   AuthorizationContextV2Schema,
 ]);
-export type AuthorizationContext = z.infer<typeof AuthorizationContextSchema>;
 
 export const BusinessPreparationMissingKindSchema = z.enum([
   "materials",
@@ -1649,7 +1820,41 @@ export const BusinessPreparationRefSchema = z.union([
 ]);
 export type BusinessPreparationRef = z.infer<typeof BusinessPreparationRefSchema>;
 
-export const WaitingRefV1Schema = z.discriminatedUnion("kind", [
+export type WaitingRefV1 =
+  | {
+      kind: "business-preparation";
+      stage: string;
+      preparationRef: BusinessPreparationRef;
+      missingKinds: BusinessPreparationMissingKind[];
+      missingInputs?: string[] | undefined;
+    }
+  | {
+      kind: "knowledge-preparation";
+      knowledgePreparationTaskRef: KnowledgePreparationTaskRefV1;
+    }
+  | { kind: "review"; reviewTaskRef: ReviewTaskRefV1 }
+  | {
+      kind: "approval";
+      approvalSubmissionRef: ApprovalSubmissionRefV1;
+    }
+  | {
+      kind: "project-rule-check";
+      inputSnapshotRef: IdentificationInputSnapshotRefV1 | AssessmentInputSnapshotRefV1;
+      workItemRefs?: IdentificationWorkItemRefV1[] | undefined;
+    }
+  | {
+      kind: "user-confirmation";
+      userConfirmationRef: UserConfirmationRefV1;
+    }
+  | { kind: "agent-task"; agentTaskRef: AgentTaskRefV1 }
+  | {
+      kind: "human-decision";
+      routeDecisionRef: RouteDecisionRefV1;
+      responseRecommendationRef: ResponseRecommendationRefV1;
+      spatialScopeRef: SpatialScopeRefV1;
+    };
+
+export const WaitingRefV1Schema: ZodType<WaitingRefV1> = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("business-preparation"),
     stage: IdentifierSchema,
@@ -1689,7 +1894,6 @@ export const WaitingRefV1Schema = z.discriminatedUnion("kind", [
     spatialScopeRef: SpatialScopeRefV1Schema,
   }),
 ]);
-export type WaitingRefV1 = z.infer<typeof WaitingRefV1Schema>;
 
 const moduleErrorCommon = {
   stageCode: IdentifierSchema,
@@ -1697,7 +1901,71 @@ const moduleErrorCommon = {
   causalRunId: IdentifierSchema,
 };
 
-export const ModuleErrorV1Schema = z.discriminatedUnion("code", [
+export interface ModuleErrorCommonV1 {
+  stageCode: string;
+  occurredAt: string;
+  causalRunId: string;
+}
+
+export type ModuleErrorV1 =
+  | (ModuleErrorCommonV1 & {
+      code: "AUTHORIZATION_DENIED";
+      category: "authorization";
+      retryable: false;
+      requiredActions: ActionV1[];
+      authorizationPolicyRef: VersionReference;
+    })
+  | (ModuleErrorCommonV1 & {
+      code: "ENTITY_NOT_FOUND";
+      category: "not-found";
+      retryable: false;
+      targetRef: ContractReferenceV1;
+    })
+  | (ModuleErrorCommonV1 & {
+      code: "STALE_VERSION";
+      category: "concurrency";
+      retryable: false;
+      targetRef: ContractReferenceV1;
+      currentRef?: ContractReferenceV1 | undefined;
+    })
+  | (ModuleErrorCommonV1 & {
+      code: "IDEMPOTENCY_CONFLICT";
+      category: "idempotency";
+      retryable: false;
+      idempotencyKey: string;
+      priorCommandId: string;
+    })
+  | (ModuleErrorCommonV1 & {
+      code: "BUSINESS_BLOCKED";
+      category: "business-blocked";
+      retryable: false;
+      blockerKind: string;
+      blockerRef: ContractReferenceV1;
+    })
+  | (ModuleErrorCommonV1 & {
+      code: "TRANSIENT_FAILURE";
+      category: "technical";
+      retryable: true;
+      attempt: number;
+      retryPolicyRef: VersionReference;
+      diagnosticRef: DiagnosticArtifactRefV1;
+      retryAt?: string | undefined;
+    })
+  | (ModuleErrorCommonV1 & {
+      code: "TERMINAL_FAILURE";
+      category: "technical";
+      retryable: false;
+      diagnosticRef: DiagnosticArtifactRefV1;
+    })
+  | (ModuleErrorCommonV1 & {
+      code: "UNSUPPORTED_CONTRACT";
+      category: "technical";
+      retryable: false;
+      schemaVersion: string;
+      graphVersion?: VersionReference | undefined;
+    });
+
+export const ModuleErrorV1Schema: ZodType<ModuleErrorV1> = z.discriminatedUnion("code", [
   z.strictObject({
     ...moduleErrorCommon,
     code: z.literal("AUTHORIZATION_DENIED"),
@@ -1763,7 +2031,6 @@ export const ModuleErrorV1Schema = z.discriminatedUnion("code", [
     graphVersion: VersionReferenceSchema.optional(),
   }),
 ]);
-export type ModuleErrorV1 = z.infer<typeof ModuleErrorV1Schema>;
 
 const agentTaskResultBase = {
   kind: z.literal("agent-task-result"),
@@ -1975,7 +2242,29 @@ const querySchema = <const T extends string, const P extends ZodType>(
       }
     });
 
-const moduleResultSchema = <const T extends ZodType>(result: T, allowWaiting = false) => {
+export interface WaitingModuleResultV1 {
+  kind: "waiting";
+  waiting: WaitingRefV1;
+  workflowRunRef?: WorkflowRunRefV1 | undefined;
+  waitStateVersion?: string | undefined;
+}
+
+const WaitingModuleResultV1Schema = z.strictObject({
+  kind: z.literal("waiting"),
+  waiting: WaitingRefV1Schema,
+  workflowRunRef: WorkflowRunRefV1Schema.optional(),
+  waitStateVersion: IdentifierSchema.optional(),
+});
+
+export type ModuleResultV1<T> =
+  | { kind: "succeeded"; result: T }
+  | WaitingModuleResultV1
+  | { kind: "failed"; error: ModuleErrorV1 };
+
+const moduleResultSchema = <const T extends ZodType>(
+  result: T,
+  allowWaiting = false,
+): ZodType<ModuleResultV1<z.infer<T>>> => {
   const succeeded = z.strictObject({ kind: z.literal("succeeded"), result });
   const failed = z.strictObject({ kind: z.literal("failed"), error: ModuleErrorV1Schema });
   if (allowWaiting) {
@@ -1986,16 +2275,13 @@ const moduleResultSchema = <const T extends ZodType>(result: T, allowWaiting = f
       // `waitStateVersion` 是运行**停在等待点时的运行状态版本**，与运行登记身份不同：调用方
       // 发起恢复要提交的就是这个值（C30 恢复断言预期状态版本，陈旧即拒绝）。拿不到时不
       // 编造值，调用方也不得以运行引用版本代替——缺失按既有失败闭合收口。
-      z.strictObject({
-        kind: z.literal("waiting"),
-        waiting: WaitingRefV1Schema,
-        workflowRunRef: WorkflowRunRefV1Schema.optional(),
-        waitStateVersion: IdentifierSchema.optional(),
-      }),
+      WaitingModuleResultV1Schema,
       failed,
-    ]);
+    ]) as unknown as ZodType<ModuleResultV1<z.infer<T>>>;
   }
-  return z.discriminatedUnion("kind", [succeeded, failed]);
+  return z.discriminatedUnion("kind", [succeeded, failed]) as unknown as ZodType<
+    ModuleResultV1<z.infer<T>>
+  >;
 };
 
 /**

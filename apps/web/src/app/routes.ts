@@ -3,16 +3,9 @@ import type { ReactNode } from "react";
 import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 
 import type { PageRegionDescriptorV1 } from "../shared/page-shells/index.js";
-import { pages } from "./pageAddressTable.js";
+import { pages, type WebContextRequirementV1, type WebNavigationIdV1 } from "./pageAddressTable.js";
 
-export type WebNavigationIdV1 =
-  | "overview"
-  | "projects"
-  | "identification"
-  | "assessment"
-  | "warnings"
-  | "knowledge"
-  | "materials";
+export type { WebContextRequirementV1, WebNavigationIdV1 };
 
 export type WebRouteIdV1 =
   | "session.login"
@@ -33,8 +26,6 @@ export type WebPathTemplateV1 =
   | "/warnings"
   | "/knowledge"
   | (string & {});
-
-export type WebContextRequirementV1 = "none" | "project" | "spatial" | "process";
 
 export type WebRouteRenderInputV1 = Readonly<{
   route: WebRouteContributionV1;

@@ -1,63 +1,86 @@
 /*
- * CH-2 D-09：唯一确认对话框的视觉事实源。
- *
- * 原生 `<dialog>` 自带模态与 backdrop，这里只承接令牌化的表面、错误色与缩放约束。
- * 高度受限并内部滚动，因此在 200% 缩放下对话框不会被固定层裁掉焦点或操作。
+ * 唯一确认对话框的视觉事实源（D-05，对齐原型 .rf-dialog）。
+ * 原生 `<dialog>` 自带模态与 backdrop，高度受限并内部滚动，确保 200% 缩放下操作可达。
  */
 
 dialog {
   margin: auto;
-  width: min(34rem, calc(100vw - 2rem));
-  max-height: calc(100dvh - 2rem);
+  width: min(500px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
   padding: 0;
   overflow-y: auto;
   color: var(--text);
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: var(--card-radius);
-  box-shadow: var(--card-shadow);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-dialog);
 }
 
 dialog::backdrop {
-  background: rgb(24 24 27 / 28%);
+  background: rgba(24, 24, 27, 0.36);
 }
 
 dialog h2 {
-  padding: var(--space-4) var(--space-5) var(--space-2);
+  padding: 14px 18px;
   margin: 0;
-  font-size: var(--text-md);
-  line-height: var(--text-lg-lh);
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border);
 }
 
 .confirmation-summary {
   overflow-wrap: anywhere;
-  padding: 0 var(--space-5) var(--space-4);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.confirmation-summary > p {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
 }
 
 .confirmation-summary dl {
   margin: 0 0 var(--space-3);
+  display: grid;
+  gap: 6px;
+  font-size: var(--text-xs);
 }
 
 .confirmation-summary dl > div {
   display: grid;
-  grid-template-columns: 6rem minmax(0, 1fr);
+  grid-template-columns: 76px minmax(0, 1fr);
   gap: var(--space-2);
 }
 
 .confirmation-summary dt {
-  color: var(--text-2);
+  color: var(--text-3);
 }
 
 .confirmation-summary dd {
   min-width: 0;
   margin: 0;
+  color: var(--text);
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 
 .confirmation-summary ul {
   padding: 0;
-  margin: 0 0 var(--space-3);
+  margin: 0;
   list-style: none;
+  display: grid;
+  gap: 4px;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
 }
 
 .confirmation-summary li {
@@ -65,15 +88,38 @@ dialog h2 {
 }
 
 .confirmation-summary h3 {
-  margin: var(--space-3) 0 var(--space-1);
-  font-size: var(--text-sm);
+  margin: var(--space-2) 0 var(--space-1);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  font-weight: 600;
   color: var(--text-2);
+}
+
+.confirmation-high-impact {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--warn-amber-soft);
+  border: 1px solid var(--warn-amber-border);
+  color: var(--warn-amber);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  font-weight: 600;
+  cursor: pointer;
 }
 
 /* 错误使用独立 --error 令牌并由 role=alert 播报，不复用普通正文色。 */
 dialog [data-confirmation-state="error"] {
-  margin: 0 var(--space-5) var(--space-3);
+  margin: 16px 18px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--error-soft);
+  border: 1px solid var(--error-border);
   color: var(--error);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
 }
 
 .dialog-actions {
@@ -81,7 +127,8 @@ dialog [data-confirmation-state="error"] {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-5) var(--space-4);
+  padding: 12px 18px;
+  background: var(--surface-subtle);
   border-top: 1px solid var(--border);
 }
 

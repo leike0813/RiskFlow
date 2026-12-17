@@ -29,15 +29,17 @@ import { Timeline, type TimelineItem } from "../components/Timeline";
 import { useCurrentUnit, useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import { readRiskDashboard, type EngineeringContextView, type KindRef } from "../api/operations";
 import { APPLICABILITY_DIMENSIONS } from "../app/scopeOptions";
+import { useScopeActionOptional } from "../app/ScopeActionProvider.js";
 import { CurrentReleases } from "./GovernanceWorkspacePage";
-import { PageRegions, type PageRegionV1 } from "../shared/page-shells/index.js";
 import { TodoPanel } from "../shell/dock/TodoPanel.js";
 import {
+  AssessmentDonutChart,
   AssessmentMatrixSummary,
   OverviewMonitoringChart,
   ProcessDistributionBars,
 } from "./RiskOverviewCharts";
 import { OverviewRunsSection } from "./OverviewRunsSection";
+import { OverviewUnitDrawer, type OverviewUnitSelection } from "./OverviewUnitDrawer";
 import { REVIEW_TYPE_LABEL } from "./identificationShared";
 import { SOURCE_PARSE_STATUS_LABEL, CLEANING_AVAILABILITY_LABEL } from "./ops/opsShared";
 import "./RiskOverviewPage.css";
@@ -444,12 +446,245 @@ const OVERVIEW_SECTION_ORDER_SIMPLE_V1 = [
 export const overviewSectionOrderV1 = (mode: ViewMode): readonly string[] =>
   mode === "simple" ? OVERVIEW_SECTION_ORDER_SIMPLE_V1 : OVERVIEW_SECTION_ORDER_FULL_V1;
 
+type ScopeMatrixFilterV1 = "all" | "missing" | "unbound" | "current";
+
+/**
+ * 空间单元 × 工程工序范围定位网格（IP-07 / D-08）。
+ *
+ * 唯一数据来源为 `EngineeringContextView.spatialScopes`：只展示已登记真实事实
+ * （有效 / 缺失资料 / 未绑定泛化工序 / 已停用 / 未登记该工序），禁止发 N×M 轮询或虚构跨单元风险等级。
+ */
+export function OverviewScopeMatrix({
+  engineering,
+  webContext,
+  projectPath,
+  onSelectUnit,
+}: {
+  readonly engineering: EngineeringContextView;
+  readonly webContext: WebContextV1;
+  readonly projectPath: (path: string) => string;
+  readonly onSelectUnit: (selection: OverviewUnitSelection, trigger: HTMLElement) => void;
+}) {
+  const [filter, setFilter] = useState<ScopeMatrixFilterV1>("all");
+  const processColumns: string[] = [];
+  const seenColumns = new Set<string>();
+  const allRegistered: OverviewUnitSelection[] = [];
+
+  for (const scope of engineering.spatialScopes) {
+    for (const process of scope.processes ?? []) {
+      allRegistered.push({ spatialScope: scope, process });
+      if (!seenColumns.has(process.name)) {
+        seenColumns.add(process.name);
+        processColumns.push(process.name);
+      }
+    }
+  }
+
+  const currentSpatialKey = refLabel(webContext.spatialScopeRef);
+  const currentProcessKey = refLabel(webContext.engineeringProcessRef);
+  const hasCurrentScope = currentSpatialKey !== null && currentSpatialKey !== undefined;
+  const effectiveFilter: ScopeMatrixFilterV1 =
+    filter === "current" && !hasCurrentScope ? "all" : filter;
+
+  const matchesFilter = (selection: OverviewUnitSelection): boolean => {
+    switch (effectiveFilter) {
+      case "all":
+        return true;
+      case "missing":
+        return selection.process.missingMaterials.length > 0;
+      case "unbound":
+        return selection.process.kindRef === undefined;
+      case "current": {
+        const sameSpatial = refLabel(selection.spatialScope.spatialScopeRef) === currentSpatialKey;
+        if (!sameSpatial) return false;
+        if (!currentProcessKey) return true;
+        return refLabel(selection.process.processRef) === currentProcessKey;
+      }
+    }
+  };
+
+  const missingCount = allRegistered.filter(
+    (item) => item.process.missingMaterials.length > 0,
+  ).length;
+  const unboundCount = allRegistered.filter((item) => item.process.kindRef === undefined).length;
+  const currentCount = hasCurrentScope
+    ? allRegistered.filter((item) => {
+        const sameSpatial = refLabel(item.spatialScope.spatialScopeRef) === currentSpatialKey;
+        if (!sameSpatial) return false;
+        if (!currentProcessKey) return true;
+        return refLabel(item.process.processRef) === currentProcessKey;
+      }).length
+    : 0;
+
+  const filterItems: readonly { id: ScopeMatrixFilterV1; label: string; count: number }[] = [
+    { id: "all", label: "全部状态", count: allRegistered.length },
+    { id: "missing", label: "含缺失资料", count: missingCount },
+    { id: "unbound", label: "未绑定工序", count: unboundCount },
+    ...(hasCurrentScope
+      ? [{ id: "current" as const, label: "仅当前范围", count: currentCount }]
+      : []),
+  ];
+
+  if (engineering.spatialScopes.length === 0 || processColumns.length === 0) {
+    return (
+      <Card
+        title="空间单元 × 工程工序范围定位"
+        extra={<Link to={projectPath(pages.F6.path)}>前往{pages.F6.title}</Link>}
+      >
+        <p className="ov-note" data-scope-matrix="empty">
+          {engineering.spatialScopes.length === 0
+            ? "当前工程尚未登记空间区段，暂无法形成空间×工序定位网格。"
+            : "当前工程已登记空间区段，但尚未配置工程工序。"}
+        </p>
+      </Card>
+    );
+  }
+
+  return (
+    <section
+      className="rf-card ov-matrix-card"
+      aria-label="空间单元与工程工序范围定位网格"
+      data-scope-matrix="ready"
+    >
+      <div className="rf-card-head">
+        <div className="ov-matrix-head-left">
+          <h2 className="rf-card-title">空间单元 × 工程工序范围定位</h2>
+          <span className="rf-card-sub">
+            点击任一已登记单元格锁定当前范围并打开轻量单元侧抽屉（只呈现已登记事实）
+          </span>
+        </div>
+        <div className="rf-filter-group" role="group" aria-label="按单元登记状态筛选">
+          {filterItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className="rf-filter-chip"
+              data-matrix-filter={item.id}
+              aria-pressed={effectiveFilter === item.id}
+              onClick={() => setFilter(item.id)}
+            >
+              <span>{item.label}</span>
+              <span className="mono">{item.count}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="rf-matrix-wrap">
+        <table className="rf-matrix-table">
+          <thead>
+            <tr>
+              <th scope="col" className="rf-matrix-colhead-unit">
+                空间单元
+              </th>
+              {processColumns.map((colName) => (
+                <th scope="col" key={colName}>
+                  <span className="rf-matrix-th-name">{colName}</span>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {engineering.spatialScopes.map((scope) => {
+              const scopeKey = refLabel(scope.spatialScopeRef) ?? scope.name;
+              return (
+                <tr key={scopeKey}>
+                  <th scope="row" className="rf-matrix-rowhead">
+                    <span className="rf-unit-name">{scope.name}</span>
+                    {scope.worksiteLocation ? (
+                      <span className="rf-unit-meta">{scope.worksiteLocation}</span>
+                    ) : null}
+                  </th>
+                  {processColumns.map((colName) => {
+                    const process = (scope.processes ?? []).find((item) => item.name === colName);
+                    if (process === undefined) {
+                      return (
+                        <td
+                          key={`${scopeKey}:${colName}`}
+                          className={`rf-matrix-td is-none${effectiveFilter !== "all" ? " is-dimmed" : ""}`}
+                        >
+                          <div className="rf-cell-card is-muted">
+                            <span className="rf-chip rf-chip--neutral">未登记该工序</span>
+                          </div>
+                        </td>
+                      );
+                    }
+                    const selection: OverviewUnitSelection = { spatialScope: scope, process };
+                    const processKey = refLabel(process.processRef) ?? process.name;
+                    const isSelected =
+                      currentSpatialKey === scopeKey && currentProcessKey === processKey;
+                    const dimmed = effectiveFilter !== "all" && !matchesFilter(selection);
+                    const hasMissing = process.missingMaterials.length > 0;
+                    const isBound = process.kindRef !== undefined;
+                    const isInactive = process.status === "inactive";
+                    const missingPreview =
+                      process.missingMaterials.length <= 2
+                        ? process.missingMaterials.join("、")
+                        : `${process.missingMaterials.slice(0, 2).join("、")} 等 ${process.missingMaterials.length} 项`;
+
+                    return (
+                      <td
+                        key={`${scopeKey}:${processKey}`}
+                        className={`rf-matrix-td${dimmed ? " is-dimmed" : ""}`}
+                      >
+                        <button
+                          type="button"
+                          className={`rf-cell-card is-interactive${isSelected ? " is-selected" : ""}`}
+                          data-scope-matrix-cell="true"
+                          data-spatial-scope={scopeKey}
+                          data-process-ref={processKey}
+                          aria-pressed={isSelected}
+                          onClick={(event) => onSelectUnit(selection, event.currentTarget)}
+                        >
+                          <span className="rf-cell-chips">
+                            {isInactive ? (
+                              <span className="rf-chip rf-chip--neutral">已停用</span>
+                            ) : hasMissing ? (
+                              <span className="rf-chip rf-chip--warn">
+                                缺项资料 {process.missingMaterials.length} 项
+                              </span>
+                            ) : !isBound ? (
+                              <span className="rf-chip rf-chip--neutral">未绑定泛化工序</span>
+                            ) : (
+                              <span className="rf-chip rf-chip--success">已登记有效</span>
+                            )}
+                            <span className="rf-chip rf-chip--neutral">
+                              {process.ownership === "project" ? "工程级" : "区段级"}
+                            </span>
+                          </span>
+                          <span className="rf-cell-summary">
+                            {isBound ? "已绑定泛化工序" : "尚未绑定泛化工序"}
+                          </span>
+                          {hasMissing ? (
+                            <span className="rf-cell-missing">缺项：{missingPreview}</span>
+                          ) : null}
+                          <span className="rf-cell-action-row">
+                            <span className="rf-cell-link">
+                              {isSelected ? "当前范围 · 查看单元" : "锁定范围并查看"}
+                            </span>
+                          </span>
+                        </button>
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 export default function RiskOverviewPage() {
   const { mode } = useViewMode();
   const { selector, context: webContext, state: engineering, reload } = useEngineering();
+  const dispatchScope = useScopeActionOptional();
   const projectPath = useProjectPath();
   const [searchParams] = useSearchParams();
   const runsHeading = useRef<HTMLHeadingElement>(null);
+  const drawerTriggerRef = useRef<HTMLElement | null>(null);
 
   const unit = useCurrentUnit();
   const spatialScopeRef = unit?.businessSpatialScopeRef;
@@ -465,6 +700,13 @@ export default function RiskOverviewPage() {
   const timelineCursor = paging?.key === pageKey ? paging.cursor : undefined;
   const onLaterPage = paging?.key === pageKey && paging.later === true;
   const [matrixChoice, setMatrixChoice] = useState<string | null>(null);
+  const [drawerSelection, setDrawerSelection] = useState<OverviewUnitSelection | null>(null);
+  const [monitoringExpanded, setMonitoringExpanded] = useState(false);
+  const [matrixTableExpanded, setMatrixTableExpanded] = useState(false);
+
+  useEffect(() => {
+    setDrawerSelection(null);
+  }, [selector.projectId]);
 
   const dashboard = usePageQuery<RiskDashboardReadSuccessV1>(
     (projectId, signal) =>
@@ -497,6 +739,25 @@ export default function RiskOverviewPage() {
     heading.scrollIntoView({ block: "start" });
     heading.focus({ preventScroll: true });
   }, [tab]);
+
+  const handleSelectUnit = (selection: OverviewUnitSelection, trigger: HTMLElement): void => {
+    drawerTriggerRef.current = trigger;
+    if (dispatchScope !== null && webContext.projectId !== null) {
+      dispatchScope({
+        type: "replace",
+        context: {
+          revision: webContext.revision,
+          projectId: webContext.projectId,
+          spatialScopeRef: {
+            kind: "spatial-scope",
+            reference: selection.spatialScope.spatialScopeRef.reference,
+          },
+          engineeringProcessRef: selection.process.processRef,
+        },
+      });
+    }
+    setDrawerSelection(selection);
+  };
 
   const eventLink = (event: RiskDashboardTimelineEventV1): string => {
     const { entityId, versionId } = event.subjectRef.reference;
@@ -534,7 +795,7 @@ export default function RiskOverviewPage() {
       ),
     }));
 
-  const regionsFor = (value: RiskDashboardReadSuccessV1): readonly PageRegionV1<null>[] => {
+  const renderDashboardContent = (value: RiskDashboardReadSuccessV1): ReactNode => {
     const { summaries, timeline } = value;
     const retryPage = () => {
       if (timeline.retryCursor !== undefined && timeline.retryCursor !== timelineCursor) {
@@ -556,379 +817,508 @@ export default function RiskOverviewPage() {
       retryPage();
     };
 
-    const currentScopeContent = (
-      <CurrentScopeSection
-        summaries={summaries}
-        context={webContext}
-        engineering={engineering.kind === "ready" ? engineering.value : undefined}
-      />
-    );
-    const recentConclusionsContent = (
-      <RecentConclusionsSection
-        timeline={conclusionTimelineV1({ timeline, onLaterPage, pinned: firstPage, pageKey })}
-        assessments={summaries.assessments}
-        warnings={summaries.warnings}
-        linkFor={eventLink}
-        onRetry={retryConclusions}
-      />
-    );
+    const assessmentGroups =
+      summaries.assessments.kind === "ready" ? matrixGroupsFor(summaries.assessments.data) : [];
+    const selectedMatrixGroup =
+      assessmentGroups.find((group) => group.key === matrixChoice) ?? assessmentGroups[0];
 
-    const regions: readonly PageRegionV1<null>[] = [
-      {
-        descriptor: { key: "assessment-levels", kind: "detail" },
-        content: (
-          <SourceCard title="评估等级分布" summary={summaries.assessments} retry={retryPage}>
-            {(data: RiskDashboardAssessmentsDataV1) => {
-              const groups = matrixGroupsFor(data);
-              const selected = groups.find((group) => group.key === matrixChoice) ?? groups[0];
+    const retryableFailures = DASHBOARD_SOURCE_KEYS_V1.filter((key) => {
+      const source = summaries[key];
+      return source.kind === "failed" && source.error.retryable;
+    });
+
+    return (
+      <>
+        {/* 1. 顶部四项真实来源独立 KPI（无跨来源相加，单来源失败单独降级不折算为 0） */}
+        <section className="ov-kpi-grid" aria-label="工程核心指标" data-overview-kpis="true">
+          <KpiCard
+            label="风险记录版本"
+            value={
+              summaries.riskRecords.kind === "ready"
+                ? summaries.riskRecords.data.recordedVersionCount
+                : "—"
+            }
+            unit={summaries.riskRecords.kind === "ready" ? "条" : undefined}
+            tag={
+              summaries.riskRecords.kind === "ready"
+                ? dashboardScopeText(summaries.riskRecords.scope)
+                : sourceFailureText(summaries.riskRecords.error)
+            }
+            tone={summaries.riskRecords.kind === "ready" ? "blue" : "warn"}
+            meta={
+              summaries.riskRecords.kind === "ready"
+                ? `统计时点 ${displayTime(summaries.riskRecords.asOf)}`
+                : "风险记录来源暂不可用"
+            }
+          />
+          <KpiCard
+            label="已登记评估"
+            value={
+              summaries.assessments.kind === "ready"
+                ? summaries.assessments.data.recordedAssessmentCount
+                : "—"
+            }
+            unit={summaries.assessments.kind === "ready" ? "条" : undefined}
+            tag={
+              summaries.assessments.kind === "ready"
+                ? dashboardScopeText(summaries.assessments.scope)
+                : sourceFailureText(summaries.assessments.error)
+            }
+            tone={summaries.assessments.kind === "ready" ? "default" : "warn"}
+            meta={
+              summaries.assessments.kind === "ready"
+                ? `统计时点 ${displayTime(summaries.assessments.asOf)}`
+                : "评估来源暂不可用"
+            }
+          />
+          <KpiCard
+            label="未确认预警"
+            value={
+              summaries.warnings.kind === "ready"
+                ? summaries.warnings.data.unacknowledgedWarningCount
+                : "—"
+            }
+            unit={summaries.warnings.kind === "ready" ? "项" : undefined}
+            tag={
+              summaries.warnings.kind === "ready"
+                ? summaries.warnings.data.unacknowledgedWarningCount > 0
+                  ? "待确认"
+                  : "无未确认"
+                : sourceFailureText(summaries.warnings.error)
+            }
+            tone={
+              summaries.warnings.kind === "ready"
+                ? summaries.warnings.data.unacknowledgedWarningCount > 0
+                  ? "risk"
+                  : "default"
+                : "warn"
+            }
+            meta={
+              summaries.warnings.kind === "ready"
+                ? `开放处置任务 ${summaries.warnings.data.openTaskCount} 项（独立口径）`
+                : "预警与处置来源暂不可用"
+            }
+          />
+          <KpiCard
+            label="待决定复核"
+            value={summaries.reviews.kind === "ready" ? summaries.reviews.data.pendingCount : "—"}
+            unit={summaries.reviews.kind === "ready" ? "项" : undefined}
+            tag={
+              summaries.reviews.kind === "ready"
+                ? "全工程口径"
+                : sourceFailureText(summaries.reviews.error)
+            }
+            tone={summaries.reviews.kind === "ready" ? "blue" : "warn"}
+            meta={
+              summaries.reviews.kind === "ready"
+                ? "含已过期待复核，不与预警/任务相加"
+                : "复核来源暂不可用"
+            }
+          />
+        </section>
+
+        {retryableFailures.length > 0 ? (
+          <div className="ov-retry-strip" aria-label="来源状态">
+            {retryableFailures.map((key) => {
+              const source = summaries[key];
+              if (source.kind !== "failed") return null;
               return (
+                <SourceFailure
+                  key={key}
+                  label={`${DASHBOARD_SOURCE_LABELS_V1[key]}：`}
+                  error={source.error}
+                  retry={dashboard.retry}
+                />
+              );
+            })}
+          </div>
+        ) : null}
+
+        {/* 当前范围状态摘要 */}
+        <section className="rf-card ov-scope-card" aria-label="当前范围状态">
+          <div className="rf-card-head">
+            <h2 className="rf-card-title">当前范围状态</h2>
+            <span className="rf-card-sub">仅呈现上下文与各来源真实统计口径及统计时点</span>
+          </div>
+          <div className="rf-card-body">
+            <CurrentScopeSection
+              summaries={summaries}
+              context={webContext}
+              engineering={engineering.kind === "ready" ? engineering.value : undefined}
+            />
+          </div>
+        </section>
+
+        {/* 2. 空间单元 × 工程工序范围定位网格 */}
+        {engineering.kind === "ready" ? (
+          <OverviewScopeMatrix
+            engineering={engineering.value}
+            webContext={webContext}
+            projectPath={projectPath}
+            onSelectUnit={handleSelectUnit}
+          />
+        ) : null}
+
+        {/* 3. 下半区双栏（1.32fr : 1fr）：左待处理独立摘要，右冻结矩阵环形图 + 最近结论 */}
+        <div className="ov-board-split">
+          <section className="ov-board-left" aria-label="待处理摘要" data-overview-pending="true">
+            <div className="ov-section-head">
+              <h2 className="ov-section-title">待处理摘要</h2>
+              <span className="ov-note">三类事项按来源独立呈现，不合并总数、不宣称个人分派</span>
+            </div>
+            <div className="ov-source-grid">
+              <SourceCard
+                title="待复核"
+                note="全工程 · 含已过期待复核"
+                summary={summaries.reviews}
+                retry={retryPage}
+              >
+                {(data: RiskDashboardReviewsDataV1) => (
+                  <>
+                    <MetricLine label="待决定复核任务" value={data.pendingCount} unit="项" />
+                    <TechnicalDetails title="复核分类">
+                      <ul className="ov-status-list">
+                        {data.reviewTypeCounts.map((entry) => (
+                          <li key={entry.reviewType}>
+                            <span>{REVIEW_TYPE_LABEL[entry.reviewType] ?? "复核类型未登记"}</span>
+                            <span className="mono">{entry.count}</span>
+                          </li>
+                        ))}
+                      </ul>
+                      <p className="ov-note">
+                        工程级待决定口径，包含已过期但仍待决定的复核；已过期不等于已决定，也不受空间筛选。
+                      </p>
+                    </TechnicalDetails>
+                    <Link to={projectPath(pages.F1.path)}>查看决定队列</Link>
+                  </>
+                )}
+              </SourceCard>
+              <SourceCard
+                title="未确认预警"
+                note="按正式确认事实"
+                summary={summaries.warnings}
+                retry={retryPage}
+              >
+                {(data: RiskDashboardWarningsDataV1) => (
+                  <>
+                    <MetricLine
+                      label="尚未确认预警"
+                      value={data.unacknowledgedWarningCount}
+                      unit="项"
+                    />
+                    <TechnicalDetails title="预警等级分布">
+                      <ul className="ov-status-list">
+                        {data.unacknowledgedLevelCounts.map((entry) => (
+                          <li key={entry.warningLevel}>
+                            <TechnicalDetails
+                              items={[{ label: "预警等级", value: entry.warningLevel }]}
+                            />
+                            <span className="mono">{entry.count}</span>
+                          </li>
+                        ))}
+                      </ul>
+                      <p className="ov-note">
+                        仅未确认预警参与按等级待决口径；全部预警等级分布不作该分母。
+                      </p>
+                      <p className="ov-note">全部已登记预警等级分布（含已确认预警）</p>
+                      <ul className="ov-status-list" aria-label="全部预警等级分布">
+                        {data.warningLevelCounts.map((entry) => (
+                          <li key={entry.warningLevel}>
+                            <TechnicalDetails
+                              items={[{ label: "预警等级", value: entry.warningLevel }]}
+                            />
+                            <span className="mono">{entry.count}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </TechnicalDetails>
+                    <Link to={projectPath("/warnings")}>查看预警目录</Link>
+                  </>
+                )}
+              </SourceCard>
+              <SourceCard
+                title="开放处置任务"
+                note="开放任务口径"
+                summary={summaries.warnings}
+                retry={retryPage}
+              >
+                {(data: RiskDashboardWarningsDataV1) => (
+                  <>
+                    <MetricLine label="开放处置任务" value={data.openTaskCount} unit="项" />
+                    <TechnicalDetails title="任务关联信息">
+                      <MetricLine
+                        label="开放任务关联预警"
+                        value={data.openTaskWarningCount}
+                        unit="项"
+                        note="去重"
+                      />
+                      <p className="ov-note">
+                        任务开放不等于预警未确认，也不与复核、预警数量相加成风险事件总数。
+                      </p>
+                    </TechnicalDetails>
+                    <Link to={projectPath("/warnings/tasks")}>查看处置任务</Link>
+                  </>
+                )}
+              </SourceCard>
+            </div>
+          </section>
+
+          <div className="ov-board-right">
+            <SourceCard
+              title="风险等级分布"
+              note="按冻结矩阵版本分组 · 不跨版本混算"
+              summary={summaries.assessments}
+              retry={retryPage}
+            >
+              {(data: RiskDashboardAssessmentsDataV1) => {
+                const groups = matrixGroupsFor(data);
+                if (groups.length === 0) {
+                  return <AssessmentDonutChart matrixRef={undefined} levels={[]} />;
+                }
+                return (
+                  <div className="ov-donut-groups">
+                    {groups.map((group) => (
+                      <AssessmentDonutChart
+                        key={group.key}
+                        matrixRef={{ entityId: group.entityId, versionId: group.versionId }}
+                        levels={group.levels.map((level) => ({
+                          levelId: level.riskLevelId,
+                          count: level.count,
+                        }))}
+                      />
+                    ))}
+                    <p className="ov-note">
+                      已入库评估记录版本 {data.recordedAssessmentCount}{" "}
+                      条；一次初评与一次重评分别是两个记录版本。
+                    </p>
+                  </div>
+                );
+              }}
+            </SourceCard>
+
+            <Card title="最近结论" extra={<span className="ov-source-scope">按登记时间倒序</span>}>
+              <RecentConclusionsSection
+                timeline={conclusionTimelineV1({
+                  timeline,
+                  onLaterPage,
+                  pinned: firstPage,
+                  pageKey,
+                })}
+                assessments={summaries.assessments}
+                warnings={summaries.warnings}
+                linkFor={eventLink}
+                onRetry={retryConclusions}
+              />
+            </Card>
+          </div>
+        </div>
+
+        {/* 4. 按需展开专业区（统一复用 TechnicalDetails，简洁视图默认折叠并惰性加载独立图表） */}
+        <section className="ov-expandables" aria-label="专业分析与接入详情">
+          <TechnicalDetails
+            title="评估矩阵明细与 P/C 汇总"
+            open={mode === "full" ? true : undefined}
+            onToggle={(opened) => {
+              if (opened) setMatrixTableExpanded(true);
+            }}
+          >
+            {mode === "full" || matrixTableExpanded ? (
+              <SourceCard
+                title="评估等级与 P/C 汇总"
+                summary={summaries.assessments}
+                retry={retryPage}
+              >
+                {() => (
+                  <>
+                    {selectedMatrixGroup !== undefined ? (
+                      <div className="ov-chart-toolbar">
+                        <label>
+                          冻结矩阵版本
+                          <select
+                            value={selectedMatrixGroup.key}
+                            onChange={(event) => setMatrixChoice(event.currentTarget.value)}
+                          >
+                            {assessmentGroups.map((group) => (
+                              <option key={group.key} value={group.key}>
+                                矩阵版本 {group.versionId}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                    ) : null}
+                    <AssessmentMatrixSummary
+                      matrixRef={
+                        selectedMatrixGroup === undefined
+                          ? undefined
+                          : {
+                              entityId: selectedMatrixGroup.entityId,
+                              versionId: selectedMatrixGroup.versionId,
+                            }
+                      }
+                      levels={
+                        selectedMatrixGroup === undefined
+                          ? []
+                          : selectedMatrixGroup.levels.map((level) => ({
+                              levelId: level.riskLevelId,
+                              count: level.count,
+                            }))
+                      }
+                      scoreCounts={
+                        selectedMatrixGroup === undefined
+                          ? undefined
+                          : selectedMatrixGroup.scoreCounts.map((entry) => ({
+                              likelihoodScore: entry.likelihoodScore,
+                              consequenceScore: entry.consequenceScore,
+                              riskLevelId: entry.riskLevelId,
+                              count: entry.count,
+                            }))
+                      }
+                    />
+                  </>
+                )}
+              </SourceCard>
+            ) : null}
+          </TechnicalDetails>
+
+          <TechnicalDetails title="工序风险记录分布" open={mode === "full" ? true : undefined}>
+            <SourceCard title="工序风险记录分布" summary={summaries.riskRecords} retry={retryPage}>
+              {(data: RiskDashboardRiskRecordsDataV1) => (
                 <>
-                  {selected !== undefined && (
-                    <div className="ov-chart-toolbar">
-                      <label>
-                        冻结矩阵版本
-                        <select
-                          value={selected.key}
-                          onChange={(event) => setMatrixChoice(event.currentTarget.value)}
-                        >
-                          {groups.map((group) => (
-                            <option key={group.key} value={group.key}>
-                              矩阵版本 {group.versionId}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    </div>
-                  )}
-                  <AssessmentMatrixSummary
-                    matrixRef={
-                      selected === undefined
-                        ? undefined
-                        : { entityId: selected.entityId, versionId: selected.versionId }
-                    }
-                    levels={
-                      selected === undefined
-                        ? []
-                        : selected.levels.map((level) => ({
-                            levelId: level.riskLevelId,
-                            count: level.count,
-                          }))
-                    }
-                    scoreCounts={
-                      selected === undefined
-                        ? undefined
-                        : selected.scoreCounts.map((entry) => ({
-                            likelihoodScore: entry.likelihoodScore,
-                            consequenceScore: entry.consequenceScore,
-                            riskLevelId: entry.riskLevelId,
-                            count: entry.count,
-                          }))
-                    }
+                  <ProcessDistributionBars
+                    processes={data.processCounts.map((entry) => ({
+                      processNodeId: entry.processNodeId,
+                      count: entry.count,
+                    }))}
                   />
                   <p className="ov-note">
-                    已入库评估记录版本 {data.recordedAssessmentCount}{" "}
-                    条；一次初评与一次重评分别是两个记录版本。
+                    已入库风险记录版本 {data.recordedVersionCount} 条，按所属工序统计。
                   </p>
                 </>
-              );
-            }}
-          </SourceCard>
-        ),
-      },
-      {
-        descriptor: { key: "process-distribution", kind: "chart", variant: "hbars" },
-        content: (
-          <SourceCard title="工序风险记录分布" summary={summaries.riskRecords} retry={retryPage}>
-            {(data: RiskDashboardRiskRecordsDataV1) => (
-              <>
-                <ProcessDistributionBars
-                  processes={data.processCounts.map((entry) => ({
-                    processNodeId: entry.processNodeId,
-                    count: entry.count,
-                  }))}
-                />
-                <p className="ov-note">
-                  已入库风险记录版本 {data.recordedVersionCount} 条，按所属工序统计。
-                </p>
-              </>
-            )}
-          </SourceCard>
-        ),
-      },
-      {
-        descriptor: { key: "change-timeline", kind: "timeline" },
-        content: (
-          <Card title="变化时间线" extra={<span>按登记时间倒序 · 非现场发生时序</span>}>
-            {timeline.items.length === 0 ? (
-              <p className="ov-note">当前统计范围内暂无已登记的记录变化。</p>
-            ) : (
-              <Timeline items={timelineItems(timeline)} />
-            )}
-            <ul className="ov-source-status" aria-label="时间线来源状态">
-              {TIMELINE_SOURCES.map((source) => {
-                const status = timeline.sources[source];
-                return (
-                  <li key={source}>
-                    <span>{TIMELINE_SOURCE_LABEL[source]}</span>
-                    <span data-timeline-source-state={status.kind}>
-                      {status.kind === "ready" ? "已就绪" : sourceFailureText(status.error)}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-            {timeline.retryCursor !== undefined ? (
-              <p className="ov-note">
-                本页仅显示已加载的变化。
-                {Object.values(timeline.sources).some(
-                  (s) => s.kind === "failed" && s.error.retryable,
-                ) && (
-                  <button type="button" className="ar-chip" onClick={retryPage}>
-                    重试本页
-                  </button>
-                )}
-              </p>
-            ) : (
-              (() => {
-                const nextCursor = timeline.nextCursor;
-                if (nextCursor === undefined) return null;
-                return (
-                  <button
-                    type="button"
-                    className="ar-chip"
-                    onClick={() => setPaging({ key: pageKey, cursor: nextCursor, later: true })}
-                  >
-                    继续读取更早变化
-                  </button>
-                );
-              })()
-            )}
-          </Card>
-        ),
-      },
-      {
-        descriptor: { key: "pending-summary", kind: "detail" },
-        content: (
-          <div className="ov-source-grid">
-            <SourceCard
-              title="待复核"
-              note="全工程 · 含已过期待复核"
-              summary={summaries.reviews}
-              retry={retryPage}
-            >
-              {(data: RiskDashboardReviewsDataV1) => (
-                <>
-                  <MetricLine label="待决定复核任务" value={data.pendingCount} unit="项" />
-                  <TechnicalDetails title="复核分类">
-                    <ul className="ov-status-list">
-                      {data.reviewTypeCounts.map((entry) => (
-                        <li key={entry.reviewType}>
-                          <span>{REVIEW_TYPE_LABEL[entry.reviewType] ?? "复核类型未登记"}</span>
-                          <span className="mono">{entry.count}</span>
-                        </li>
-                      ))}
-                    </ul>
-                    <p className="ov-note">
-                      工程级待决定口径，包含已过期但仍待决定的复核；已过期不等于已决定，也不受空间筛选。
-                    </p>
-                  </TechnicalDetails>
-                  <Link to={projectPath(pages.F1.path)}>查看复核队列</Link>
-                </>
               )}
             </SourceCard>
-            <SourceCard
-              title="未确认预警"
-              note="按正式确认事实"
-              summary={summaries.warnings}
-              retry={retryPage}
-            >
-              {(data: RiskDashboardWarningsDataV1) => (
-                <>
-                  <MetricLine
-                    label="尚未确认预警"
-                    value={data.unacknowledgedWarningCount}
-                    unit="项"
-                  />
-                  <TechnicalDetails title="预警等级分布">
-                    <ul className="ov-status-list">
-                      {data.unacknowledgedLevelCounts.map((entry) => (
-                        <li key={entry.warningLevel}>
-                          <TechnicalDetails
-                            items={[{ label: "预警等级", value: entry.warningLevel }]}
-                          />
-                          <span className="mono">{entry.count}</span>
-                        </li>
-                      ))}
-                    </ul>
-                    <p className="ov-note">
-                      仅未确认预警参与按等级待决口径；全部预警等级分布不作该分母。
-                    </p>
-                    <p className="ov-note">全部已登记预警等级分布（含已确认预警）</p>
-                    <ul className="ov-status-list" aria-label="全部预警等级分布">
-                      {data.warningLevelCounts.map((entry) => (
-                        <li key={entry.warningLevel}>
-                          <TechnicalDetails
-                            items={[{ label: "预警等级", value: entry.warningLevel }]}
-                          />
-                          <span className="mono">{entry.count}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </TechnicalDetails>
-                  <Link to={projectPath("/warnings")}>查看预警目录</Link>
-                </>
-              )}
-            </SourceCard>
-            <SourceCard
-              title="开放处置任务"
-              note="开放任务口径"
-              summary={summaries.warnings}
-              retry={retryPage}
-            >
-              {(data: RiskDashboardWarningsDataV1) => (
-                <>
-                  <MetricLine label="开放处置任务" value={data.openTaskCount} unit="项" />
-                  <TechnicalDetails title="任务关联信息">
-                    <MetricLine
-                      label="开放任务关联预警"
-                      value={data.openTaskWarningCount}
-                      unit="项"
-                      note="去重"
-                    />
-                    <p className="ov-note">
-                      任务开放不等于预警未确认，也不与复核、预警数量相加成风险事件总数。
-                    </p>
-                  </TechnicalDetails>
-                  <Link to={projectPath("/warnings/tasks")}>查看处置任务</Link>
-                </>
-              )}
-            </SourceCard>
-          </div>
-        ),
-      },
-      {
-        descriptor: { key: "source-access", kind: "detail" },
-        content: (
-          <div className="ov-source-row">
-            <SourceCard title="资料接入" summary={summaries.documents} retry={retryPage}>
-              {(data: RiskDashboardDocumentsDataV1) => (
-                <>
-                  <MetricLine label="目录可见资料版本" value={data.sourceVersionCount} unit="个" />
-                  <ul className="ov-status-list" aria-label="解析状态">
-                    {data.parseStatusCounts.map((entry) => (
-                      <li key={entry.parseStatus}>
-                        <span>
-                          {SOURCE_PARSE_STATUS_LABEL[entry.parseStatus] ?? "解析状态未登记"}
-                        </span>
-                        <span className="mono">{entry.count}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  <ul className="ov-status-list" aria-label="清洗状态">
-                    {data.cleaningStatusCounts.map((entry) => (
-                      <li
-                        key={
-                          entry.status.kind === "not-registered"
-                            ? "not-registered"
-                            : `availability:${entry.status.availability}`
-                        }
-                      >
-                        <span className="mono">
-                          {entry.status.kind === "not-registered"
-                            ? "尚未清洗"
-                            : (CLEANING_AVAILABILITY_LABEL[entry.status.availability] ??
-                              "清洗状态未登记")}
-                        </span>
-                        <span className="mono">{entry.count}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  <p className="ov-note">单位是目录可见资料版本；未登记清洗结果单独计数。</p>
-                </>
-              )}
-            </SourceCard>
-            <SourceCard title="监测接入" summary={summaries.monitoring} retry={retryPage}>
-              {(data: RiskDashboardMonitoringDataV1) => (
-                <>
-                  <MetricLine label="可见监测序列" value={data.seriesCount} unit="条" />
-                  <MetricLine label="至少一个批次" value={data.seriesWithBatchCount} unit="条" />
-                  <MetricLine
-                    label="至少一个冻结快照"
-                    value={data.seriesWithSnapshotCount}
-                    unit="条"
-                  />
-                  <p className="ov-note">单位是可见监测序列；不表示监测点数、最新测值或时效。</p>
-                </>
-              )}
-            </SourceCard>
-          </div>
-        ),
-      },
-    ];
-    const sectionByKey: Readonly<Record<string, PageRegionV1<null>>> = {
-      "current-scope": {
-        descriptor: { key: "current-scope", kind: "detail" },
-        content: (
-          <section aria-label="当前范围状态">
-            <h2 className="ov-section-title">当前范围状态</h2>
-            {currentScopeContent}
-          </section>
-        ),
-      },
-      situation: {
-        descriptor: { key: "situation", kind: "detail" },
-        content: (
-          <section aria-label="态势分布">
-            <h2 className="ov-section-title">态势分布</h2>
-            {regions[0]!.content as ReactNode}
-            <TechnicalDetails title="工序风险分布">
-              {regions[1]!.content as ReactNode}
-            </TechnicalDetails>
-            <TechnicalDetails title="监测曲线">
-              <OverviewMonitoringChart scopeKey={pageKey} />
-            </TechnicalDetails>
-          </section>
-        ),
-      },
-      "change-timeline": {
-        ...regions[2]!,
-        content: (
-          <TechnicalDetails title="变化时间线">{regions[2]!.content as ReactNode}</TechnicalDetails>
-        ),
-      },
-      "todo-summary": {
-        descriptor: { key: "todo-summary", kind: "detail" },
-        content: (
-          <section aria-label="待我处理">
-            <h2 className="ov-section-title">待我处理</h2>
-            {regions[3]!.content as ReactNode}
-          </section>
-        ),
-      },
-      "recent-conclusions": {
-        descriptor: { key: "recent-conclusions", kind: "detail" },
-        content: (
-          <section aria-label="最近结论">
-            <h2 className="ov-section-title">最近结论</h2>
-            {recentConclusionsContent}
-          </section>
-        ),
-      },
-      "input-summary": {
-        descriptor: { key: "input-summary", kind: "detail" },
-        content: (
-          <TechnicalDetails title="资料与监测接入">
-            <section aria-label="资料与监测接入">
-              <h2 className="ov-section-title">资料与监测接入</h2>
-              {regions[4]!.content as ReactNode}
-            </section>
           </TechnicalDetails>
-        ),
-      },
-    };
-    // 简洁视图以当前范围状态、待我处理、最近结论为默认首屏，其余分区随后展开；
-    // 完整视图保留既有分区顺序，并同样呈现这三段。
-    return overviewSectionOrderV1(mode).map((key) => sectionByKey[key]!);
+
+          <TechnicalDetails
+            title="监测曲线"
+            onToggle={(opened) => {
+              if (opened) setMonitoringExpanded(true);
+            }}
+          >
+            {monitoringExpanded ? <OverviewMonitoringChart scopeKey={pageKey} /> : null}
+          </TechnicalDetails>
+
+          <TechnicalDetails title="变化时间线">
+            <Card title="变化时间线" extra={<span>按登记时间倒序 · 非现场发生时序</span>}>
+              {timeline.items.length === 0 ? (
+                <p className="ov-note">当前统计范围内暂无已登记的记录变化。</p>
+              ) : (
+                <Timeline items={timelineItems(timeline)} />
+              )}
+              <ul className="ov-source-status" aria-label="时间线来源状态">
+                {TIMELINE_SOURCES.map((source) => {
+                  const status = timeline.sources[source];
+                  return (
+                    <li key={source}>
+                      <span>{TIMELINE_SOURCE_LABEL[source]}</span>
+                      <span data-timeline-source-state={status.kind}>
+                        {status.kind === "ready" ? "已就绪" : sourceFailureText(status.error)}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+              {timeline.retryCursor !== undefined ? (
+                <p className="ov-note">
+                  本页仅显示已加载的变化。
+                  {Object.values(timeline.sources).some(
+                    (s) => s.kind === "failed" && s.error.retryable,
+                  ) && (
+                    <button type="button" className="ar-chip" onClick={retryPage}>
+                      重试本页
+                    </button>
+                  )}
+                </p>
+              ) : (
+                (() => {
+                  const nextCursor = timeline.nextCursor;
+                  if (nextCursor === undefined) return null;
+                  return (
+                    <button
+                      type="button"
+                      className="ar-chip"
+                      onClick={() => setPaging({ key: pageKey, cursor: nextCursor, later: true })}
+                    >
+                      继续读取更早变化
+                    </button>
+                  );
+                })()
+              )}
+            </Card>
+          </TechnicalDetails>
+
+          <TechnicalDetails title="资料与监测接入">
+            <div className="ov-source-row">
+              <SourceCard title="资料接入" summary={summaries.documents} retry={retryPage}>
+                {(data: RiskDashboardDocumentsDataV1) => (
+                  <>
+                    <MetricLine
+                      label="目录可见资料版本"
+                      value={data.sourceVersionCount}
+                      unit="个"
+                    />
+                    <ul className="ov-status-list" aria-label="解析状态">
+                      {data.parseStatusCounts.map((entry) => (
+                        <li key={entry.parseStatus}>
+                          <span>
+                            {SOURCE_PARSE_STATUS_LABEL[entry.parseStatus] ?? "解析状态未登记"}
+                          </span>
+                          <span className="mono">{entry.count}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <ul className="ov-status-list" aria-label="清洗状态">
+                      {data.cleaningStatusCounts.map((entry) => (
+                        <li
+                          key={
+                            entry.status.kind === "not-registered"
+                              ? "not-registered"
+                              : `availability:${entry.status.availability}`
+                          }
+                        >
+                          <span className="mono">
+                            {entry.status.kind === "not-registered"
+                              ? "尚未清洗"
+                              : (CLEANING_AVAILABILITY_LABEL[entry.status.availability] ??
+                                "清洗状态未登记")}
+                          </span>
+                          <span className="mono">{entry.count}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="ov-note">单位是目录可见资料版本；未登记清洗结果单独计数。</p>
+                  </>
+                )}
+              </SourceCard>
+              <SourceCard title="监测接入" summary={summaries.monitoring} retry={retryPage}>
+                {(data: RiskDashboardMonitoringDataV1) => (
+                  <>
+                    <MetricLine label="可见监测序列" value={data.seriesCount} unit="条" />
+                    <MetricLine label="至少一个批次" value={data.seriesWithBatchCount} unit="条" />
+                    <MetricLine
+                      label="至少一个冻结快照"
+                      value={data.seriesWithSnapshotCount}
+                      unit="条"
+                    />
+                    <p className="ov-note">单位是可见监测序列；不表示监测点数、最新测值或时效。</p>
+                  </>
+                )}
+              </SourceCard>
+            </div>
+          </TechnicalDetails>
+        </section>
+      </>
+    );
   };
 
   return (
@@ -972,61 +1362,17 @@ export default function RiskOverviewPage() {
           emptyMessage="当前工程暂无仪表盘统计"
           onRetry={dashboard.retry}
         >
-          {(value) => (
-            <>
-              <div className="ov-stats" hidden={mode === "simple"}>
-                <KpiCard
-                  label="风险记录版本"
-                  value={
-                    value.summaries.riskRecords.kind === "ready"
-                      ? value.summaries.riskRecords.data.recordedVersionCount
-                      : "—"
-                  }
-                />
-                <KpiCard
-                  label="已登记评估版本"
-                  value={
-                    value.summaries.assessments.kind === "ready"
-                      ? value.summaries.assessments.data.recordedAssessmentCount
-                      : "—"
-                  }
-                />
-                <KpiCard
-                  label="未确认预警"
-                  value={
-                    value.summaries.warnings.kind === "ready"
-                      ? value.summaries.warnings.data.unacknowledgedWarningCount
-                      : "—"
-                  }
-                />
-                <KpiCard
-                  label="待复核"
-                  value={
-                    value.summaries.reviews.kind === "ready"
-                      ? value.summaries.reviews.data.pendingCount
-                      : "—"
-                  }
-                />
-              </div>
-              {mode === "simple" ? (
-                <div aria-label="来源状态">
-                  {DASHBOARD_SOURCE_KEYS_V1.map((key) => {
-                    const source = value.summaries[key];
-                    return source.kind === "failed" && source.error.retryable ? (
-                      <SourceFailure
-                        key={key}
-                        label={DASHBOARD_SOURCE_LABELS_V1[key]}
-                        error={source.error}
-                        retry={dashboard.retry}
-                      />
-                    ) : null;
-                  })}
-                </div>
-              ) : null}
-              <PageRegions regions={regionsFor(value)} value={null} />
-            </>
-          )}
+          {(value) => renderDashboardContent(value)}
         </PageStateView>
+
+        {dashboard.state.kind !== "ready" && engineering.kind === "ready" ? (
+          <OverviewScopeMatrix
+            engineering={engineering.value}
+            webContext={webContext}
+            projectPath={projectPath}
+            onSelectUnit={handleSelectUnit}
+          />
+        ) : null}
 
         {/*
           CH-9 D-08：待办只在可见时读取。四来源各自独立，复核队列筛选区域同页呈现；
@@ -1046,45 +1392,55 @@ export default function RiskOverviewPage() {
           </section>
         ) : null}
 
-        <PageStateView state={engineering} title="工程概况" onRetry={reload}>
-          {(project) => (
-            <Card title={project.projectName ?? "工程概况"}>
-              <ul className="ov-status-list">
-                {APPLICABILITY_DIMENSIONS.map(([key, label]) => {
-                  const value = project.applicabilityMetadata?.[key];
-                  return (
-                    <li key={key}>
-                      <span>{label}</span>
-                      <span>{typeof value === "string" && value.trim() ? value : "缺失"}</span>
+        <TechnicalDetails title="工程概况与当前发布" open={mode === "full" ? true : undefined}>
+          <div className="ov-expandables">
+            <PageStateView state={engineering} title="工程概况" onRetry={reload}>
+              {(project) => (
+                <Card title={project.projectName ?? "工程概况"}>
+                  <ul className="ov-status-list">
+                    {APPLICABILITY_DIMENSIONS.map(([key, label]) => {
+                      const value = project.applicabilityMetadata?.[key];
+                      return (
+                        <li key={key}>
+                          <span>{label}</span>
+                          <span>{typeof value === "string" && value.trim() ? value : "缺失"}</span>
+                        </li>
+                      );
+                    })}
+                    <li>
+                      <span>空间区段</span>
+                      <span>
+                        {project.spatialScopes.map((scope) => scope.name).join("、") || "尚未登记"}
+                      </span>
                     </li>
-                  );
-                })}
-                <li>
-                  <span>空间区段</span>
-                  <span>
-                    {project.spatialScopes.map((scope) => scope.name).join("、") || "尚未登记"}
-                  </span>
-                </li>
-              </ul>
-              <TechnicalDetails
-                items={[
-                  {
-                    label: "工程",
-                    value: refLabel(project.currentProjectRevisionRef) ?? project.projectId,
-                  },
-                  ...project.spatialScopes.map((scope) => ({
-                    label: scope.name,
-                    value: refLabel(scope.spatialScopeRef)!,
-                  })),
-                  ...(webContext.engineeringProcessRef
-                    ? [{ label: "本次工序", value: refLabel(webContext.engineeringProcessRef)! }]
-                    : []),
-                ]}
-              />
-            </Card>
-          )}
-        </PageStateView>
-        <CurrentReleases />
+                  </ul>
+                  <TechnicalDetails
+                    items={[
+                      {
+                        label: "工程",
+                        value: refLabel(project.currentProjectRevisionRef) ?? project.projectId,
+                      },
+                      ...project.spatialScopes.map((scope) => ({
+                        label: scope.name,
+                        value: refLabel(scope.spatialScopeRef)!,
+                      })),
+                      ...(webContext.engineeringProcessRef
+                        ? [
+                            {
+                              label: "本次工序",
+                              value: refLabel(webContext.engineeringProcessRef)!,
+                            },
+                          ]
+                        : []),
+                    ]}
+                  />
+                </Card>
+              )}
+            </PageStateView>
+            <CurrentReleases />
+          </div>
+        </TechnicalDetails>
+
         <TechnicalDetails title="历史运行" open={tab === "runs"}>
           <h2 className="ov-section-title" id="overview-runs" ref={runsHeading} tabIndex={-1}>
             历史运行
@@ -1092,6 +1448,20 @@ export default function RiskOverviewPage() {
           <OverviewRunsSection />
         </TechnicalDetails>
       </div>
+
+      <OverviewUnitDrawer
+        selection={drawerSelection}
+        projectId={selector.projectId}
+        projectPath={projectPath}
+        quickLinks={[
+          { label: pages.S2.title, to: projectPath(pages.S2.path) },
+          { label: pages.S3.title, to: projectPath(pages.S3.path) },
+          { label: pages.S4.title, to: projectPath(pages.S4.path) },
+          { label: pages.S5.title, to: projectPath(pages.S5.path) },
+        ]}
+        returnFocusRef={drawerTriggerRef}
+        onClose={() => setDrawerSelection(null)}
+      />
     </>
   );
 }

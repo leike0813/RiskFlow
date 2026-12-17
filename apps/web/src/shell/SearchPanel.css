@@ -1,4 +1,4 @@
-/* 顶栏搜索浮层：只消费生产尺寸与颜色令牌，不新建主题变量。 */
+/* 居中 600px 宽幅命令检索面板（D-06，对齐原型 dialog.rf-dialog--wide） */
 .app-search {
   position: relative;
   display: flex;
@@ -6,35 +6,36 @@
 }
 
 .search-panel {
-  position: fixed;
-  inset: var(--space-3) var(--space-3) auto auto;
-  margin: 0;
-  width: min(32rem, calc(100vw - 2rem));
-  max-height: min(32rem, 70dvh);
-  padding: var(--space-3);
+  margin: auto;
+  width: min(600px, calc(100vw - 32px));
+  max-height: min(560px, calc(100dvh - 48px));
+  padding: 16px 18px;
   overflow-y: auto;
   color: var(--text);
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-dialog);
 }
 
 .search-panel::backdrop {
-  background: color-mix(in srgb, var(--nav-bg) 24%, transparent);
+  background: rgba(24, 24, 27, 0.36);
 }
 
 .search-field {
   display: grid;
   gap: var(--space-1);
-  margin-bottom: var(--space-2);
-  font-size: var(--text-sm);
+  margin-bottom: var(--space-3);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  font-weight: 600;
   color: var(--text-2);
 }
 
 .search-field input,
 .search-field select {
   min-width: 0;
+  font-weight: 400;
 }
 
 .search-body {
@@ -43,10 +44,12 @@
 
 .search-body [data-search-state] {
   margin: 0 0 var(--space-2);
-  padding: var(--space-2);
-  font-size: var(--text-sm);
+  padding: 10px 12px;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
   color: var(--text-2);
-  background: var(--bluegray-soft);
+  background: var(--neutral-soft);
+  border: 1px solid var(--neutral-border);
   border-radius: var(--radius-sm);
 }
 
@@ -56,8 +59,9 @@
 
 .search-count {
   margin: 0 0 var(--space-2);
-  font-size: var(--text-sm);
-  color: var(--text-2);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text-3);
 }
 
 .search-results,
@@ -68,15 +72,16 @@
   list-style: none;
 }
 
-.search-results li + li,
-.search-shortcuts li + li {
-  margin-top: var(--space-1);
+.search-results li + li {
+  margin-top: 4px;
 }
 
 .search-results a {
   display: grid;
-  gap: var(--space-1);
-  padding: var(--space-2);
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 9px 10px;
   color: var(--text);
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
@@ -84,35 +89,72 @@
 
 .search-results a:hover,
 .search-results a[data-active="true"] {
-  background: var(--bluegray-soft);
-  border-color: var(--blue);
+  background: var(--surface-muted);
+  border-color: var(--border);
 }
 
 .search-result-kind {
-  font-size: var(--text-sm);
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--blue-soft);
+  border: 1px solid var(--blue-border);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
   color: var(--blue);
+  white-space: nowrap;
 }
 
 .search-result-summary {
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
   overflow-wrap: anywhere;
 }
 
 .search-result-time {
-  font-size: var(--text-sm);
-  color: var(--text-2);
+  font-size: var(--text-xs);
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.search-shortcuts {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
 }
 
 .search-shortcuts ul {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: 6px;
+}
+
+.search-shortcuts a {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text-2);
+}
+
+@media (hover: hover) {
+  .search-shortcuts a:hover {
+    background: var(--blue-soft);
+    border-color: var(--blue-border);
+    color: var(--blue);
+  }
 }
 
 .search-sources {
   display: grid;
   gap: var(--space-1);
   margin-top: var(--space-2);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   color: var(--text-2);
 }
 
@@ -127,5 +169,12 @@
 }
 
 .search-close {
-  margin-top: var(--space-2);
+  margin-top: var(--space-3);
+  padding: 0 12px;
+  min-height: 30px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  font-size: var(--text-xs);
+  color: var(--text-2);
 }

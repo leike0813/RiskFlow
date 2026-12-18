@@ -33,6 +33,7 @@ import {
   readCurrentReleaseSet,
   readMonitoringSeriesDetail,
   readMonitoringSnapshot,
+  type MonitoringSeriesItemView,
   type MonitoringSeriesPageView,
   type MonitoringSnapshotView,
 } from "../api/operations";
@@ -180,18 +181,51 @@ function ManualCorrection({
   );
 }
 
+export type MonitoringScopeCaliberV1 = "project-all" | "current-unit";
+
+/** 监测双口径归类：有当前评估单元且未切全工程时按单元绑定读取，否则全工程可见（含未绑定）。 */
+export function monitoringScopeCaliberV1(
+  allScopes: boolean,
+  hasCurrentUnit: boolean,
+): Readonly<{ caliber: MonitoringScopeCaliberV1; label: string; hint: string }> {
+  if (!allScopes && hasCurrentUnit) {
+    return {
+      caliber: "current-unit",
+      label: "当前范围已绑定",
+      hint: "仅列出绑定至当前评估单元的监测序列；未绑定序列可切换至「全工程可见序列」查看。",
+    };
+  }
+  return {
+    caliber: "project-all",
+    label: "全工程可见序列（含未绑定）",
+    hint: hasCurrentUnit
+      ? "当前展示全工程获权可见的监测序列（含未绑定序列，按监测指标与参数代码仍可读取，本口径只读）。"
+      : "当前未锁定评估单元，展示全工程获权可见的监测序列（含未绑定序列）。",
+  };
+}
+
+/** 仅允许用户手动从已获权目录中挑选另一条真实监测序列进行并排对比，排除当前序列本身。 */
+export function filterComparableMonitoringSeriesV1(
+  items: readonly MonitoringSeriesItemView[],
+  currentSeriesId: string,
+): readonly MonitoringSeriesItemView[] {
+  return items.filter((item) => item.monitoringSeriesRef.reference.entityId !== currentSeriesId);
+}
+
 function SeriesObservationTrend({
   seriesRef,
   unit,
   point,
+  titlePrefix,
   onCorrected,
   onOpenBatch,
 }: {
   seriesRef: MonitoringSeriesRefV1;
   unit: string;
   point: string;
+  titlePrefix?: string | undefined;
   onCorrected?: () => void;
-  onOpenBatch: (ref: MonitoringBatchRefV1) => void;
+  onOpenBatch?: (ref: MonitoringBatchRefV1) => void;
 }) {
   const [before, setBefore] = useState<string>();
   const [selectedId, setSelectedId] = useState<string>();
@@ -206,7 +240,7 @@ function SeriesObservationTrend({
         )
       : undefined;
   return (
-    <Card title={`实测趋势（${unit}）`}>
+    <Card title={`${titlePrefix ? `${titlePrefix} · ` : ""}实测趋势（${unit}）`}>
       <PageStateView state={observations.state} title="跨批次实际观测" onRetry={observations.retry}>
         {({ items, nextBefore, conflictingTimes = [] }) => {
           const timeline = [
@@ -304,14 +338,16 @@ function SeriesObservationTrend({
               {selected.evidenceReferences.map((ref, index) => (
                 <FrozenEvidenceLink key={index} evidence={ref} />
               ))}
-              <Button
-                onClick={() => {
-                  onOpenBatch(selected.monitoringBatchRef);
-                  setSelectedId(undefined);
-                }}
-              >
-                查看批次与历史样本
-              </Button>
+              {onOpenBatch && (
+                <Button
+                  onClick={() => {
+                    onOpenBatch(selected.monitoringBatchRef);
+                    setSelectedId(undefined);
+                  }}
+                >
+                  查看批次与历史样本
+                </Button>
+              )}
             </Space>
             {onCorrected && (
               <ManualCorrection
@@ -551,6 +587,8 @@ function MonitoringDetailView() {
   const [sampleHistory, setSampleHistory] = useState<
     readonly (MonitoringSamplePositionV1 | undefined)[]
   >([]);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareSeriesKey, setCompareSeriesKey] = useState<string>();
   const frozenSnapshot = useRef<MonitoringSnapshotRefV1 | undefined>(undefined);
   const lastPolicyRef = useRef<
     { readonly entityId: string; readonly versionId: string } | undefined
@@ -690,6 +728,37 @@ function MonitoringDetailView() {
           kind: "monitoring-series",
           reference: { entityId: seriesId, versionId: seriesVersion },
         };
+  // 切换工程或目标序列时重置手动并排对比，避免保留旧目标或旧工程的对比选择。
+  useEffect(() => {
+    setCompareOpen(false);
+    setCompareSeriesKey(undefined);
+  }, [projectKey, seriesId, seriesVersion]);
+  const compareCatalog = usePageQuery<MonitoringSeriesPageView | null>(
+    (projectId, signal) =>
+      compareOpen && exactSeriesRef !== null
+        ? listMonitoringSeries(projectId, {}, signal)
+        : Promise.resolve(null),
+    [compareOpen, exactSeriesRef?.reference.entityId],
+  );
+  const comparableSeries =
+    compareCatalog.state.kind === "ready" &&
+    compareCatalog.state.value !== null &&
+    seriesId !== undefined
+      ? filterComparableMonitoringSeriesV1(compareCatalog.state.value.items, seriesId)
+      : [];
+  const selectedCompareItem = comparableSeries.find(
+    (item) =>
+      `${item.monitoringSeriesRef.reference.entityId}@${item.monitoringSeriesRef.reference.versionId}` ===
+      compareSeriesKey,
+  );
+  const compareDetail = usePageQuery(
+    async (projectId, signal) => {
+      if (!compareOpen || selectedCompareItem === undefined) return null;
+      return readMonitoringSeriesDetail(projectId, selectedCompareItem.monitoringSeriesRef, signal);
+    },
+    [compareOpen, compareSeriesKey],
+  );
+  const scopeCaliber = monitoringScopeCaliberV1(allScopes, currentUnit !== undefined);
   const policies = usePageQuery(
     async (projectId, signal) =>
       exactSeriesRef === null ? null : listMonitoringPolicies(projectId, exactSeriesRef, signal),
@@ -828,19 +897,36 @@ function MonitoringDetailView() {
 
         <ProjectNavigationGroups />
         {seriesId === undefined && (
-          <label>
-            <input
-              type="checkbox"
-              checked={allScopes}
-              onChange={(event) => {
-                const next = new URLSearchParams(searchParams);
-                if (event.target.checked) next.set("allScopes", "1");
-                else next.delete("allScopes");
-                setSearchParams(next);
-              }}
-            />
-            全部范围（只读）
-          </label>
+          <div className="pjmon-scope-bar" data-monitoring-scope-caliber={scopeCaliber.caliber}>
+            <div className="pjmon-scope-pills" role="group" aria-label="监测序列范围口径">
+              <button
+                type="button"
+                className="pjmon-scope-btn"
+                aria-pressed={scopeCaliber.caliber === "current-unit"}
+                disabled={currentUnit === undefined}
+                onClick={() => {
+                  const next = new URLSearchParams(searchParams);
+                  next.delete("allScopes");
+                  setSearchParams(next);
+                }}
+              >
+                当前范围已绑定
+              </button>
+              <button
+                type="button"
+                className="pjmon-scope-btn"
+                aria-pressed={scopeCaliber.caliber === "project-all"}
+                onClick={() => {
+                  const next = new URLSearchParams(searchParams);
+                  next.set("allScopes", "1");
+                  setSearchParams(next);
+                }}
+              >
+                全工程可见序列（含未绑定）
+              </button>
+            </div>
+            <span className="pjmon-note">{scopeCaliber.hint}</span>
+          </div>
         )}
 
         {seriesId === undefined ? (
@@ -951,21 +1037,94 @@ function MonitoringDetailView() {
 
                   <Card title="当前知识阈值">{renderThreshold()}</Card>
                   {exactSeriesRef && (
-                    <SeriesObservationTrend
-                      key={detailKey}
-                      seriesRef={exactSeriesRef}
-                      unit={facts.canonicalUnit}
-                      point={facts.monitoringObject}
-                      {...(writeAvailability.kind === "allowed" &&
-                      searchParams.get("allScopes") !== "1"
-                        ? { onCorrected: detail.retry }
-                        : {})}
-                      onOpenBatch={(batch) => {
-                        setSampleBatchRef(batch);
-                        setSampleAfter(undefined);
-                        setSampleHistory([]);
-                      }}
-                    />
+                    <div data-monitoring-compare="manual">
+                      <div className="pjmon-compare-bar">
+                        <span className="pjmon-note">
+                          默认展示当前精确序列实测趋势；如需并排查看另一条真实序列，请手动选择，系统不自动配对或插值。
+                        </span>
+                        <div className="pjmon-compare-controls">
+                          {compareOpen ? (
+                            <>
+                              <Select
+                                aria-label="选择并排对比的另一条监测序列"
+                                placeholder="选择另一条真实序列"
+                                allowClear
+                                loading={compareCatalog.state.kind === "loading"}
+                                value={compareSeriesKey ?? null}
+                                options={comparableSeries.map((entry) => ({
+                                  value: `${entry.monitoringSeriesRef.reference.entityId}@${entry.monitoringSeriesRef.reference.versionId}`,
+                                  label: `${entry.monitoringObject} · ${entry.monitoringIndicator}（${entry.canonicalUnit}）`,
+                                }))}
+                                onChange={(value) => setCompareSeriesKey(value ?? undefined)}
+                              />
+                              <Button
+                                size="small"
+                                onClick={() => {
+                                  setCompareOpen(false);
+                                  setCompareSeriesKey(undefined);
+                                }}
+                              >
+                                关闭并排对比
+                              </Button>
+                            </>
+                          ) : (
+                            <Button size="small" onClick={() => setCompareOpen(true)}>
+                              并排对比另一条序列
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                      <div
+                        className={
+                          compareOpen && selectedCompareItem !== undefined
+                            ? "pjmon-compare-grid"
+                            : undefined
+                        }
+                      >
+                        <SeriesObservationTrend
+                          key={detailKey}
+                          seriesRef={exactSeriesRef}
+                          unit={facts.canonicalUnit}
+                          point={facts.monitoringObject}
+                          titlePrefix={
+                            compareOpen && selectedCompareItem !== undefined
+                              ? `${facts.monitoringObject} · ${facts.monitoringIndicator}`
+                              : undefined
+                          }
+                          {...(writeAvailability.kind === "allowed" &&
+                          searchParams.get("allScopes") !== "1"
+                            ? { onCorrected: detail.retry }
+                            : {})}
+                          onOpenBatch={(batch) => {
+                            setSampleBatchRef(batch);
+                            setSampleAfter(undefined);
+                            setSampleHistory([]);
+                          }}
+                        />
+                        {compareOpen && selectedCompareItem !== undefined && (
+                          <PageStateView
+                            state={compareDetail.state}
+                            title="对比序列详情"
+                            onRetry={compareDetail.retry}
+                          >
+                            {(other) =>
+                              other === null ? null : (
+                                <SeriesObservationTrend
+                                  key={`${projectKey}:${other.monitoringSeriesRef.reference.entityId}:${other.monitoringSeriesRef.reference.versionId}`}
+                                  seriesRef={{
+                                    kind: "monitoring-series",
+                                    reference: other.monitoringSeriesRef.reference,
+                                  }}
+                                  unit={other.canonicalUnit}
+                                  point={other.monitoringObject}
+                                  titlePrefix={`${other.monitoringObject} · ${other.monitoringIndicator}`}
+                                />
+                              )
+                            }
+                          </PageStateView>
+                        )}
+                      </div>
+                    </div>
                   )}
 
                   <Card

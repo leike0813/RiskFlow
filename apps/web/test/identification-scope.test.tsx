@@ -18,7 +18,13 @@ import ScopedIdentificationPage, {
   scopedFilterKeyV1,
   scopedRecordQueryV1,
 } from "../src/pages/identification/ScopedIdentificationPage.js";
-import { identificationUnitOptions } from "../src/pages/identification/UnitIdentificationControls.js";
+import {
+  identificationUnitOptions,
+  summarizeUnitPreflightsV1,
+} from "../src/pages/identification/UnitIdentificationControls.js";
+import { StageBar } from "../src/components/StageBar.js";
+import { inspectStageEntryV1 } from "../src/pages/IdentificationRunPage.js";
+import { HybridRetrievalRankList } from "../src/pages/RetrievalResultPage.js";
 import { prepareIdentificationCandidateCorrection } from "../src/api/identificationSupplement.js";
 import type {
   IdentificationReviewCandidateView,
@@ -675,5 +681,103 @@ describe("简洁视图下的范围化读面", () => {
     );
     expect(complete).toContain('data-copy-control="true"');
     expect(complete).toContain("record-1");
+  });
+});
+
+describe("S3 按单元预检、阶段检查器与融合检索对比条", () => {
+  it("多单元预检汇总时，单单元缺项不阻塞其余可启动单元", () => {
+    const preflights = new Map([
+      [
+        "unit-1",
+        {
+          result: {
+            canStart: false,
+            missing: ["缺少地质勘察报告"],
+            readableSegmentCount: 0,
+            unboundSegmentCount: 0,
+          },
+        },
+      ],
+      [
+        "unit-2",
+        {
+          result: {
+            canStart: true,
+            missing: [],
+            readableSegmentCount: 12,
+            unboundSegmentCount: 3,
+          },
+        },
+      ],
+    ]);
+    expect(
+      summarizeUnitPreflightsV1([{ key: "unit-1" }, { key: "unit-2" }], preflights, {}),
+    ).toEqual({
+      checkedCount: 2,
+      startableCount: 1,
+      blockedCount: 1,
+      submittedCount: 0,
+    });
+  });
+
+  it("阶段检查器仅呈现真实字段且 StageBar 支持交互网格与旧只读列表向后兼容", () => {
+    const inspected = inspectStageEntryV1("I3", [
+      { stage: "I3", status: "retryable-failure", failureCode: "AGENT_TIMEOUT", retryable: true },
+    ]);
+    expect(inspected).toEqual({
+      stage: "I3",
+      label: "检索与 Agent 审阅",
+      status: "retryable-failure",
+      statusLabel: "可重试失败",
+      failureCode: "AGENT_TIMEOUT",
+      retryable: true,
+    });
+    expect("at" in inspected).toBe(false);
+    expect("note" in inspected).toBe(false);
+
+    const interactiveHtml = renderToStaticMarkup(
+      <StageBar
+        stages={[
+          { id: "I0", code: "I0", label: "资料准备", status: "done" },
+          { id: "I3", code: "I3", label: "检索审阅", status: "waiting" },
+        ]}
+        selectedId="I3"
+        onSelect={() => undefined}
+      />,
+    );
+    expect(interactiveHtml).toContain('aria-pressed="true"');
+    expect(interactiveHtml).toContain("rf-stage-grid");
+
+    const readonlyHtml = renderToStaticMarkup(
+      <StageBar stages={[{ id: "I0", label: "资料准备", status: "done" }]} />,
+    );
+    expect(readonlyHtml).toContain("<ol");
+  });
+
+  it("融合检索对比条呈现真实三项得分且缺失中文条目名时如实回退", () => {
+    const html = renderScoped(
+      <HybridRetrievalRankList
+        hits={[
+          {
+            rank: 1,
+            sourceKind: "risk-mechanism",
+            sourceEntryId: "mech-entry-01",
+            sourceReleaseRef: {
+              kind: "knowledge-release",
+              reference: { entityId: "rel-1", versionId: "1" },
+            },
+            denseContribution: 0.62,
+            bm25Contribution: 0.24,
+            fusionScore: 0.86,
+          },
+        ]}
+      />,
+    );
+    expect(html).toContain('data-retrieval-rank-list="true"');
+    expect(html).toContain("名称未登记");
+    expect(html).toContain("mech-entry-01");
+    expect(html).toContain("0.6200");
+    expect(html).toContain("0.2400");
+    expect(html).toContain("0.8600");
   });
 });

@@ -58,8 +58,18 @@ export function DocumentReaderPane({
             ]}
           />
           <div className={view === "compare" ? "dw-reading dw-compare" : "dw-reading"}>
-            {view !== "parsed" && <section aria-label="原件阅读区">{original}</section>}
-            {view !== "original" && <section aria-label="解析结果阅读区">{parsed}</section>}
+            {view !== "parsed" && (
+              <section aria-label="原件阅读区">
+                {view === "compare" && <div className="dw-compare-pane-head">原件</div>}
+                {original}
+              </section>
+            )}
+            {view !== "original" && (
+              <section aria-label="解析结果阅读区">
+                {view === "compare" && <div className="dw-compare-pane-head">解析结果</div>}
+                {parsed}
+              </section>
+            )}
           </div>
         </>
       )}

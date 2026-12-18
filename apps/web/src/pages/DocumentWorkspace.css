@@ -1,3 +1,5 @@
+@import "./workspaceLayout.css";
+
 .dw-workspace {
   display: flex;
   flex-direction: column;
@@ -69,6 +71,112 @@
 
 .dw-toolbar-actions {
   justify-content: flex-end;
+}
+
+/* S2 顶部共同清洗多选操作条与工程缺项只读提示条 */
+.dw-top-bars {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-6);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+
+.rf-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--blue-border);
+  border-radius: var(--radius-md);
+  background: var(--blue-soft);
+}
+
+.rf-batch-bar__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 16rem;
+}
+
+.rf-batch-bar__title {
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rf-batch-bar__names {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.rf-batch-bar__actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.dw-missing-bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  padding: 10px 14px;
+  border: 1px dashed var(--warn-amber-border);
+  border-radius: var(--radius-md);
+  background: var(--warn-amber-soft);
+  color: var(--warn-amber);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+}
+
+.dw-missing-bar__head {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.dw-missing-bar__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1 1 18rem;
+}
+
+.dw-missing-bar__item {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--warn-amber-border);
+  background: var(--card);
+  color: var(--text);
+  font-size: var(--text-xs);
+}
+
+.dw-compare-pane-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: var(--space-2) 0;
+  margin-bottom: var(--space-2);
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  font-weight: 600;
+  color: var(--text-2);
 }
 
 .dw-workspace .ant-btn:not(.ant-btn-sm) {

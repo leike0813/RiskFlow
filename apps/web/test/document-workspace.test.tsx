@@ -10,6 +10,7 @@ import type { ConfirmationStateV1 } from "../src/shared/confirmation.js";
 import { readSourceIngestionOriginal } from "../src/api/sourceIngestion";
 import { importFailureMessage } from "../src/api/sourceUpload";
 import {
+  collectMissingMaterialsV1,
   documentWorkspaceParams,
   matchRecoveryFiles,
   mergeMetadata,
@@ -21,6 +22,11 @@ import {
   uploadStagedFiles,
   withDocumentFileName,
 } from "../src/pages/DocumentWorkspace";
+import {
+  filterComparableMonitoringSeriesV1,
+  monitoringScopeCaliberV1,
+} from "../src/pages/MonitoringDetailPage";
+import { projectIngestionNavigationItemsV1 } from "../src/pages/project/projectNavigation";
 import { cleaningTaskActionStateV1 } from "../src/pages/project/SourceProcessingActions";
 import { documentTypeOptions } from "../src/pages/SourceIngestionReview";
 import { DocumentLibraryPane } from "../src/pages/documents/DocumentLibraryPane";
@@ -620,5 +626,95 @@ describe("资料库分区", () => {
     const html = renderLibrary("?partition=engineering&section=imports", "project-1");
     expect(html).toContain('data-library-partition="public"');
     expect(hookValues(html, "data-library-entry")).toEqual([]);
+  });
+});
+
+describe("S2 资料缺项只读汇总、监测口径与受权绑定导航", () => {
+  it("只读汇总当前工程上下文已登记的缺项，并按当前范围收窄去重", () => {
+    const spatialScopes = [
+      {
+        spatialScopeRef: {
+          kind: "spatial-scope",
+          reference: { entityId: "scope-1", versionId: "1" },
+        },
+        name: "区间一",
+        processes: [
+          {
+            processRef: {
+              kind: "engineering-process",
+              reference: { entityId: "proc-1", versionId: "1" },
+            },
+            name: "盾构掘进",
+            status: "active" as const,
+            ownership: "project" as const,
+            missingMaterials: ["地质补充勘察报告", "地质补充勘察报告"],
+          },
+          {
+            processRef: {
+              kind: "engineering-process",
+              reference: { entityId: "proc-2", versionId: "1" },
+            },
+            name: "管片拼装",
+            status: "active" as const,
+            ownership: "project" as const,
+            missingMaterials: ["管片质量检验证明"],
+          },
+        ],
+      },
+    ];
+    expect(collectMissingMaterialsV1(spatialScopes)).toEqual([
+      { material: "地质补充勘察报告", scopeName: "区间一", processName: "盾构掘进" },
+      { material: "管片质量检验证明", scopeName: "区间一", processName: "管片拼装" },
+    ]);
+    expect(
+      collectMissingMaterialsV1(
+        spatialScopes,
+        { reference: { entityId: "scope-1" } },
+        { reference: { entityId: "proc-1" } },
+      ),
+    ).toEqual([{ material: "地质补充勘察报告", scopeName: "区间一", processName: "盾构掘进" }]);
+  });
+
+  it("监测双口径切换与手动并排对比排除当前序列本身", () => {
+    expect(monitoringScopeCaliberV1(false, true).caliber).toBe("current-unit");
+    expect(monitoringScopeCaliberV1(true, true).caliber).toBe("project-all");
+    expect(monitoringScopeCaliberV1(false, false).caliber).toBe("project-all");
+
+    const series = [
+      {
+        monitoringSeriesRef: {
+          kind: "monitoring-series",
+          reference: { entityId: "series-a", versionId: "1" },
+        },
+        monitoringObject: "测点 A",
+        monitoringIndicator: "地表沉降",
+        canonicalUnit: "mm",
+        batchCount: 2,
+      },
+      {
+        monitoringSeriesRef: {
+          kind: "monitoring-series",
+          reference: { entityId: "series-b", versionId: "1" },
+        },
+        monitoringObject: "测点 B",
+        monitoringIndicator: "地下水位",
+        canonicalUnit: "m",
+        batchCount: 1,
+      },
+    ];
+    expect(
+      filterComparableMonitoringSeriesV1(series, "series-a").map(
+        (entry) => entry.monitoringSeriesRef.reference.entityId,
+      ),
+    ).toEqual(["series-b"]);
+  });
+
+  it("资料与监测页内分区仅向具工程维护权限者展示评估单元绑定入口", () => {
+    expect(
+      projectIngestionNavigationItemsV1(false).some((entry) => entry.to.includes("tab=binding")),
+    ).toBe(false);
+    expect(
+      projectIngestionNavigationItemsV1(true).some((entry) => entry.to.includes("tab=binding")),
+    ).toBe(true);
   });
 });

@@ -1,3 +1,5 @@
+@import "./workspaceLayout.css";
+
 /* 监测序列详情页布局 */
 .pjmon-page-header {
   align-items: flex-start;
@@ -42,6 +44,90 @@
   margin-bottom: var(--space-3);
   color: var(--text-2);
   font-size: var(--text-sm);
+}
+
+.pjmon-scope-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+}
+
+.pjmon-scope-pills {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.pjmon-scope-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.pjmon-scope-btn[aria-pressed="true"] {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.pjmon-compare-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+}
+
+.pjmon-compare-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.pjmon-compare-controls .ant-select {
+  min-width: 15rem;
+}
+
+.pjmon-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  align-items: start;
+  margin-bottom: var(--space-3);
+}
+
+.pjmon-compare-grid > * {
+  min-width: 0;
+}
+
+@media (max-width: 60rem) {
+  .pjmon-compare-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .pjmon-evidence {

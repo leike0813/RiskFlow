@@ -63,6 +63,26 @@ export function RiskIdentificationBody({
   return (
     <>
       <Card title="风险记录">
+        <div className="rf-causal-chain" data-risk-causal-chain="true" aria-label="风险构成因果链">
+          <div className="rf-causal-node">
+            <span className="rf-causal-label">风险源</span>
+            <span className="rf-causal-text">{detail.record.riskSource}</span>
+          </div>
+          <div className="rf-causal-arrow" aria-hidden="true">
+            →
+          </div>
+          <div className="rf-causal-node">
+            <span className="rf-causal-label">风险因素</span>
+            <span className="rf-causal-text">{detail.record.riskFactor}</span>
+          </div>
+          <div className="rf-causal-arrow" aria-hidden="true">
+            →
+          </div>
+          <div className="rf-causal-node rf-causal-node--event">
+            <span className="rf-causal-label">风险事件</span>
+            <span className="rf-causal-text">{detail.record.riskEvent}</span>
+          </div>
+        </div>
         <dl className="rdp-fields" data-risk-body="identification">
           <div className="rdp-field">
             <dt>风险事件</dt>

@@ -34,3 +34,88 @@
   margin: 0;
   color: var(--text);
 }
+
+/* 知识检索融合排序三对比条（向量语义 / BM25 / 融合得分，消费 ui-01 令牌） */
+.rf-rank-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.rf-rank-item {
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.rf-rank-item__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.rf-rank-item__title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rf-rank-bars {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.rf-rank-meter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text-2);
+}
+
+.rf-rank-meter__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.rf-rank-track {
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+
+.rf-rank-fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--blue);
+}
+
+.rf-rank-fill--bm25 {
+  background: var(--text-2);
+}
+
+.rf-rank-fill--fused {
+  background: var(--success);
+}
+
+@media (max-width: 60rem) {
+  .rf-rank-bars {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

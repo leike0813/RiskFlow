@@ -17,6 +17,7 @@ import {
   updateSourceIngestionBaselineValue,
 } from "../src/pages/SourceIngestionReview";
 import {
+  applyMonitoringSharedSettingsV1,
   buildMonitoringDeliveryInput,
   buildMonitoringDeliveryPlan,
   submitSingleObservation,
@@ -25,6 +26,7 @@ import {
   localDateTimeToIso,
   MonitoringDeliveryReceiptView,
   monitoringGroupFromPreviewPoint,
+  monitoringGroupMissingFieldsV1,
   monitoringPointIdsFromPreview,
   type MonitoringDeliveryDraftV1,
 } from "../src/pages/MonitoringImport";
@@ -749,5 +751,44 @@ describe("监测标准交付入口", () => {
     expect(path).toBe("/api/v1/projects/project-1/monitoring-deliveries/delivery-1");
     expect(init?.method ?? "GET").toBe("GET");
     fetchMock.mockRestore();
+  });
+
+  it("同类测点共享设置仅更新已选测点并按中文字段反馈缺项", () => {
+    const groups = [
+      {
+        pointId: "P-01",
+        seriesId: "series-1",
+        seriesVersion: "1",
+        expectedSeriesVersion: "",
+        monitoringObject: "测点 1",
+        monitoringIndicator: "",
+        parameterCode: "",
+        canonicalUnit: "mm",
+        validFrom: "2026-12-01T08:00",
+        unitConversions: [],
+      },
+      {
+        pointId: "P-02",
+        seriesId: "series-2",
+        seriesVersion: "1",
+        expectedSeriesVersion: "",
+        monitoringObject: "测点 2",
+        monitoringIndicator: "原指标",
+        parameterCode: "ORIG_CODE",
+        canonicalUnit: "mm",
+        validFrom: "2026-12-01T08:00",
+        unitConversions: [],
+      },
+    ];
+    expect(monitoringGroupMissingFieldsV1(groups[0]!)).toEqual(["监测指标", "参数码"]);
+    const updated = applyMonitoringSharedSettingsV1(
+      groups,
+      { monitoringIndicator: "地表沉降", parameterCode: "SETTLEMENT" },
+      ["P-01"],
+    );
+    expect(monitoringGroupMissingFieldsV1(updated[0]!)).toEqual([]);
+    // 未勾选测点保持原值不被改写
+    expect(updated[1]?.monitoringIndicator).toBe("原指标");
+    expect(updated[1]?.parameterCode).toBe("ORIG_CODE");
   });
 });

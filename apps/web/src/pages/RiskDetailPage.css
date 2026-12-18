@@ -1,16 +1,146 @@
-/* 风险记录详情（/identification/records/:recordId）：七字段正文 + 记录信封 */
+@import "./workspaceLayout.css";
+
+/* 风险记录详情（/identification/records/:recordId）：识别结论头 / 四格指标带 / 三段因果链 / 独立下游读区 */
 
 .rdp-header-tags {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding-top: 8px;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+}
+
+.rdp-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-bottom: var(--space-1);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--blue);
 }
 
 .rdp-grid {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--space-4);
+}
+
+/* S6 顶部四格识别指标带（消费 ui-01 令牌，绝不混入评估等级/P/C） */
+.rf-s6-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.rf-s6-metric {
+  padding: var(--space-3) 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.rf-s6-metric__label {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+.rf-s6-metric__value {
+  font-size: var(--text-md);
+  line-height: var(--text-md-lh);
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.rf-s6-metric__sub {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+/* S6 三段因果构成链（风险源 → 风险因素 → 风险事件） */
+.rf-causal-chain {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: stretch;
+  margin-bottom: var(--space-4);
+}
+
+.rf-causal-node {
+  padding: var(--space-3) 13px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rf-causal-node--event {
+  border-color: var(--blue-border);
+  background: var(--blue-soft);
+}
+
+.rf-causal-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+.rf-causal-node--event .rf-causal-label {
+  color: var(--blue);
+}
+
+.rf-causal-text {
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+  font-weight: 500;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.rf-causal-arrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-3);
+  font-weight: 600;
+}
+
+/* 独立下游读区（显式与识别正文隔离） */
+.rdp-downstream {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-top: var(--space-2);
+  padding-top: var(--space-4);
+  border-top: 2px solid var(--border);
+}
+
+.rdp-downstream__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.rdp-downstream__title {
+  margin: 0;
+  font-size: var(--text-md);
+  line-height: var(--text-md-lh);
+  font-weight: 600;
+  color: var(--text);
 }
 
 .rdp-assessments {
@@ -31,22 +161,22 @@
 .rdp-field {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
 }
 
 .rdp-field dt {
   flex: none;
   width: 96px;
-  font-size: 13px;
-  line-height: 22px;
+  font-size: var(--text-sm);
+  line-height: var(--text-md-lh);
   color: var(--text-2);
 }
 
 .rdp-field dd {
   flex: 1;
   min-width: 0;
-  font-size: 14px;
-  line-height: 22px;
+  font-size: var(--text-md);
+  line-height: var(--text-md-lh);
   color: var(--text);
   display: flex;
   flex-wrap: wrap;
@@ -60,59 +190,86 @@
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
   width: 100%;
 }
 
 .rdp-field-ev {
   flex-direction: column;
   align-items: flex-start !important;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .rdp-confidence {
-  font-size: 16px;
+  font-size: var(--text-lg);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
 .rdp-ref-chip {
-  font-size: 12px;
-  padding: 1px 8px;
-  border-radius: 4px;
+  font-size: var(--text-xs);
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-sm);
   background: var(--bluegray-soft);
   color: var(--text);
 }
 
 .rdp-dim {
   color: var(--text-2);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 
 .rdp-chain-entry {
-  margin-top: 12px;
-  padding-top: 12px;
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
   border-top: 1px solid var(--border);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 
 .rdp-tabs {
   display: flex;
-  gap: 8px;
-  margin-bottom: 16px;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
 }
 
 .rdp-tab {
-  padding: 6px 14px;
-  border-radius: 6px;
+  min-height: var(--control-height);
+  display: inline-flex;
+  align-items: center;
+  padding: 0 14px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--card);
   color: var(--text-2);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 
 .rdp-tab--active {
   border-color: var(--blue);
+  background: var(--blue-soft);
   color: var(--blue);
   font-weight: 600;
+}
+
+@media (max-width: 74rem) {
+  .rf-s6-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 60rem) {
+  .rf-causal-chain {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rf-causal-arrow {
+    transform: rotate(90deg);
+    padding: 2px 0;
+  }
+}
+
+@media (max-width: 40rem) {
+  .rf-s6-metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

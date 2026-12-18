@@ -289,30 +289,26 @@ export const buildTraceChainNodes = (
 export function TraceChainView({ chain }: { readonly chain: readonly TraceChainNodeV1[] }) {
   const ordered = [...chain].sort((left, right) => left.order - right.order);
   return (
-    <div className="et-chain" data-trace-chain="true">
-      {ordered.map((node, index) => (
-        <div key={node.order} data-trace-node={node.order}>
-          {index > 0 && <div className="et-connector" />}
-          <div
-            className={`et-node${node.absent !== undefined ? " et-node--absent" : ""}`}
-            data-trace-absent={node.absent === undefined ? undefined : "true"}
+    <div className="rf-trace-grid" data-trace-chain="true">
+      {ordered.map((node) => {
+        const missing = node.absent !== undefined;
+        return (
+          <article
+            key={node.order}
+            className={`rf-trace-step${missing ? " is-missing" : " is-linked"}`}
+            data-trace-node={node.order}
+            data-trace-absent={missing ? "true" : undefined}
           >
-            <div className="et-order">{node.order}</div>
-            <div className="et-main">
-              {node.absent !== undefined ? (
-                <>
-                  <div className="et-head">
-                    <span className="et-kind">{node.kind}</span>
-                  </div>
-                  <div className="et-name">{node.absent}</div>
-                </>
-              ) : (
-                node.content
-              )}
+            <div className="rf-trace-step__top">
+              <span className="et-order">{node.order}</span>
+              <span className="et-kind">{node.kind}</span>
             </div>
-          </div>
-        </div>
-      ))}
+            <div className="et-main">
+              {missing ? <div className="et-name">{node.absent}</div> : node.content}
+            </div>
+          </article>
+        );
+      })}
     </div>
   );
 }

@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { clientError, C09HttpError } from "../../api/client";
 import { safeErrorFields } from "../../shared/page-shells/PageFrame";
 import { Card } from "../../components/Card";
+import { StatusTag } from "../../components/StatusTag";
 import { useCurrentUnit, useEngineering, useProjectPath } from "../../api/engineering";
 import {
   prepareUnitIdentification,
@@ -46,6 +47,48 @@ export const identificationUnitOptions = (
 
 const unitKey = (unit: EvaluationUnitRefV1): string =>
   `${unit.businessSpatialScopeRef.reference.entityId}@${unit.businessSpatialScopeRef.reference.versionId}|${unit.engineeringProcessRef.reference.entityId}@${unit.engineeringProcessRef.reference.versionId}`;
+
+export interface UnitPreflightEntryV1 {
+  readonly result?: Awaited<ReturnType<typeof preflightUnit>>;
+  readonly error?: string;
+}
+
+export interface UnitPreflightSummaryV1 {
+  readonly checkedCount: number;
+  readonly startableCount: number;
+  readonly blockedCount: number;
+  readonly submittedCount: number;
+}
+
+/** 汇总多单元只读预检结果：缺项单元独立记为不可启动，不阻塞其余可启动单元逐一确认。 */
+export function summarizeUnitPreflightsV1(
+  options: readonly Pick<UnitOption, "key">[],
+  preflights: ReadonlyMap<string, UnitPreflightEntryV1>,
+  submittedKeys: Readonly<Record<string, unknown>>,
+): UnitPreflightSummaryV1 {
+  let checkedCount = 0;
+  let startableCount = 0;
+  let blockedCount = 0;
+  let submittedCount = 0;
+  for (const option of options) {
+    const check = preflights.get(option.key);
+    if (check === undefined) continue;
+    checkedCount += 1;
+    if (submittedKeys[option.key] !== undefined) {
+      submittedCount += 1;
+      continue;
+    }
+    const resume = check.result?.resumeKnowledge ?? check.result?.resumeWaiting;
+    const manualRun = check.result?.identificationRunRef;
+    const canProceed =
+      check.error === undefined &&
+      check.result !== undefined &&
+      (check.result.canStart || (resume !== undefined && manualRun === undefined));
+    if (canProceed) startableCount += 1;
+    else blockedCount += 1;
+  }
+  return { checkedCount, startableCount, blockedCount, submittedCount };
+}
 
 const targetOf = (unit: EvaluationUnitRefV1) =>
   [unit.businessSpatialScopeRef, unit.engineeringProcessRef].map(asContractReference);
@@ -146,9 +189,27 @@ export function UnitIdentificationControls({
     };
   };
 
+  const preflightSummary = summarizeUnitPreflightsV1(selectedOptions, preflights, runs);
+
   return (
-    <Card title="按单元启动识别">
-      {allScopes ? <p>关闭“查看全部范围”后可预检并启动。</p> : null}
+    <Card
+      title="按单元预检与启动识别"
+      extra={
+        preflightSummary.checkedCount > 0 ? (
+          <span className="runs-dim">
+            已预检 {preflightSummary.checkedCount} 个 · 可启动 {preflightSummary.startableCount} 个
+            {preflightSummary.blockedCount > 0
+              ? ` · 未就绪 ${preflightSummary.blockedCount} 个`
+              : ""}
+          </span>
+        ) : undefined
+      }
+    >
+      {allScopes ? (
+        <div className="rf-guide-bar rf-guide-bar--muted" style={{ marginBottom: 12 }}>
+          <span>关闭“查看全部范围”后可按评估单元逐一预检并独立确认启动。</span>
+        </div>
+      ) : null}
       <Space wrap>
         <Checkbox.Group
           aria-label="评估单元与工序"
@@ -169,135 +230,193 @@ export function UnitIdentificationControls({
           预检所选单元
         </Button>
       </Space>
-      {selectedOptions.map((option) => {
-        const check = preflights.get(option.key);
-        if (check === undefined) return null;
-        const resume = check.result?.resumeKnowledge ?? check.result?.resumeWaiting;
-        const manualRun = check.result?.identificationRunRef;
-        return (
-          <div key={option.key} data-unit-preflight={option.key} style={{ marginTop: 16 }}>
-            <h3>{option.label}</h3>
-            {check.error ? (
-              <p role="alert">{check.error}</p>
-            ) : check.result ? (
-              <>
-                {runs[option.key] ? (
-                  <p role="status">已提交，请查看下方任务进度。</p>
-                ) : (
+      {preflightSummary.startableCount > 1 ? (
+        <div className="rf-guide-bar" style={{ marginTop: 12 }} role="status">
+          <span>
+            当前有 {preflightSummary.startableCount} 个单元可启动
+            {preflightSummary.blockedCount > 0
+              ? `（另 ${preflightSummary.blockedCount} 个单元缺项不影响其余单元）`
+              : ""}
+            ；请按单元卡片逐一确认启动，每个单元独立冻结载荷并单独返回运行任务。
+          </span>
+        </div>
+      ) : null}
+      {preflightSummary.checkedCount > 0 ? (
+        <div className="rf-precheck-grid" data-preflight-grid="true">
+          {selectedOptions.map((option) => {
+            const check = preflights.get(option.key);
+            if (check === undefined) return null;
+            const resume = check.result?.resumeKnowledge ?? check.result?.resumeWaiting;
+            const manualRun = check.result?.identificationRunRef;
+            const submitted = runs[option.key] !== undefined;
+            const canProceed =
+              check.error === undefined &&
+              check.result !== undefined &&
+              (check.result.canStart || (resume !== undefined && manualRun === undefined));
+            const cardToneClass = check.error
+              ? " is-error"
+              : submitted || canProceed
+                ? " is-ready"
+                : " is-blocked";
+            const statusTone = check.error
+              ? "failed"
+              : submitted
+                ? "success"
+                : manualRun
+                  ? "review"
+                  : resume !== undefined
+                    ? "running"
+                    : check.result?.canStart
+                      ? "success"
+                      : "warn";
+            const statusText = check.error
+              ? "预检失败"
+              : submitted
+                ? "已提交"
+                : manualRun
+                  ? "待现场核查"
+                  : resume !== undefined
+                    ? "可续办"
+                    : check.result?.canStart
+                      ? "可启动"
+                      : "暂不可启动";
+            return (
+              <section
+                key={option.key}
+                className={`rf-precheck-card${cardToneClass}`}
+                data-unit-preflight={option.key}
+              >
+                <div className="rf-precheck-card__head">
+                  <h3 className="rf-precheck-card__title">{option.label}</h3>
+                  <StatusTag tone={statusTone}>{statusText}</StatusTag>
+                </div>
+                {check.error ? (
+                  <p role="alert">{check.error}</p>
+                ) : check.result ? (
                   <>
-                    <p>
-                      {manualRun
-                        ? "待现场核查"
-                        : resume === undefined
-                          ? check.result.canStart
-                            ? "可启动"
-                            : "暂不可启动"
-                          : "可续办"}{" "}
-                      · 清洗后可读段落 {check.result.readableSegmentCount} · 未绑定段落{" "}
-                      {check.result.unboundSegmentCount}
-                    </p>
-                    {check.result.sources?.length ? (
-                      <ul>
-                        {check.result.sources.map((source, index) => (
-                          <li key={index}>
-                            {source.name} · 第 {source.version} 版 ·{" "}
-                            {source.segmentCount
-                              ? `${source.segmentCount} 段`
-                              : "已绑定，本次未纳入"}
-                          </li>
-                        ))}
-                      </ul>
-                    ) : null}
-                    {(check.result.readableSegmentCount === 0 ||
-                      check.result.sources?.some((source) => !source.segmentCount)) && (
-                      <Link to={projectPath("/projects/documents")}>检查资料范围和清洗结果</Link>
-                    )}
-                    {manualRun && (
-                      <Link
-                        to={projectPath(
-                          `identification/runs/${encodeURIComponent(manualRun.reference.entityId)}`,
+                    {submitted ? (
+                      <p role="status">已提交，请查看下方任务进度。</p>
+                    ) : (
+                      <>
+                        <div className="rf-precheck-detail">
+                          <span>
+                            清洗后可读段落 {check.result.readableSegmentCount} · 未绑定段落{" "}
+                            {check.result.unboundSegmentCount}
+                          </span>
+                          {check.result.sources?.length ? (
+                            <ul>
+                              {check.result.sources.map((source, index) => (
+                                <li key={index}>
+                                  {source.name} · 第 {source.version} 版 ·{" "}
+                                  {source.segmentCount
+                                    ? `${source.segmentCount} 段`
+                                    : "已绑定，本次未纳入"}
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
+                          {check.result.missing.length ? (
+                            <ul>
+                              {check.result.missing.map((item) => (
+                                <li key={item}>缺项：{item}</li>
+                              ))}
+                            </ul>
+                          ) : null}
+                        </div>
+                        {!check.result.resumeKnowledge ? null : (
+                          <div role="status" className="runs-dim">
+                            请在任务详情查看等待原因。确认就绪后，可在此单元单独继续原识别。
+                          </div>
                         )}
-                      >
-                        查看核查要求和依据
-                      </Link>
+                        <div className="rf-precheck-actions">
+                          {canProceed ? (
+                            <ConfirmButton
+                              label={resume === undefined ? "确认启动此单元" : "确认继续原识别"}
+                              availability={
+                                allScopes || !confirmationScope
+                                  ? { kind: "unavailable", reason: "context-incomplete" }
+                                  : { kind: "allowed" }
+                              }
+                              requiredPermission={{
+                                kind: "business",
+                                actions: ["start-identification"],
+                              }}
+                              scope={confirmationScope}
+                              intentRevision={JSON.stringify([
+                                context.revision,
+                                allScopes,
+                                option.key,
+                                resume,
+                              ])}
+                              createPlan={() =>
+                                createPlan(option, resume, !!check.result?.resumeKnowledge)
+                              }
+                              onSucceeded={(response) => {
+                                if (
+                                  response.kind === "command-result" &&
+                                  response.result.resultRef?.kind === "workflow-run"
+                                ) {
+                                  const ref = response.result.resultRef;
+                                  setRuns((previous) => ({ ...previous, [option.key]: ref }));
+                                  onSubmitted();
+                                }
+                              }}
+                              submit={async (plan) => {
+                                try {
+                                  const result = await startUnitIdentification(plan.request);
+                                  if (result.kind === "failed")
+                                    throw clientError(result.error.code, result.error.retryable);
+                                  if (result.kind === "succeeded")
+                                    return {
+                                      kind: "command-result",
+                                      result: {
+                                        kind: "workflow",
+                                        resultRef: asContractReference(
+                                          result.result.workflowRunRef,
+                                        ),
+                                      },
+                                    };
+                                  if (result.workflowRunRef === undefined)
+                                    throw clientError("CONTRACT_INVALID");
+                                  return {
+                                    kind: "command-result",
+                                    result: {
+                                      kind: "waiting",
+                                      resultRef: asContractReference(result.workflowRunRef),
+                                    },
+                                  };
+                                } catch (error) {
+                                  onSubmitted();
+                                  throw error;
+                                }
+                              }}
+                            />
+                          ) : null}
+                          {(check.result.readableSegmentCount === 0 ||
+                            check.result.sources?.some((source) => !source.segmentCount)) && (
+                            <Link to={projectPath("/projects/documents")}>
+                              检查资料范围和清洗结果
+                            </Link>
+                          )}
+                          {manualRun && (
+                            <Link
+                              to={projectPath(
+                                `identification/runs/${encodeURIComponent(manualRun.reference.entityId)}`,
+                              )}
+                            >
+                              查看核查要求和依据
+                            </Link>
+                          )}
+                        </div>
+                      </>
                     )}
-                    {!check.result.resumeKnowledge ? null : (
-                      <div role="status">
-                        <p>请在任务详情查看等待原因。确认就绪后，可在此单元单独继续原识别。</p>
-                      </div>
-                    )}
-                    {check.result.missing.length ? (
-                      <ul>
-                        {check.result.missing.map((item) => (
-                          <li key={item}>{item}</li>
-                        ))}
-                      </ul>
-                    ) : null}
-                    {check.result.canStart || (resume && !manualRun) ? (
-                      <ConfirmButton
-                        label={resume === undefined ? "确认启动此单元" : "确认继续原识别"}
-                        availability={
-                          allScopes || !confirmationScope
-                            ? { kind: "unavailable", reason: "context-incomplete" }
-                            : { kind: "allowed" }
-                        }
-                        requiredPermission={{ kind: "business", actions: ["start-identification"] }}
-                        scope={confirmationScope}
-                        intentRevision={JSON.stringify([
-                          context.revision,
-                          allScopes,
-                          option.key,
-                          resume,
-                        ])}
-                        createPlan={() =>
-                          createPlan(option, resume, !!check.result?.resumeKnowledge)
-                        }
-                        onSucceeded={(response) => {
-                          if (
-                            response.kind === "command-result" &&
-                            response.result.resultRef?.kind === "workflow-run"
-                          ) {
-                            const ref = response.result.resultRef;
-                            setRuns((previous) => ({ ...previous, [option.key]: ref }));
-                            onSubmitted();
-                          }
-                        }}
-                        submit={async (plan) => {
-                          try {
-                            const result = await startUnitIdentification(plan.request);
-                            if (result.kind === "failed")
-                              throw clientError(result.error.code, result.error.retryable);
-                            if (result.kind === "succeeded")
-                              return {
-                                kind: "command-result",
-                                result: {
-                                  kind: "workflow",
-                                  resultRef: asContractReference(result.result.workflowRunRef),
-                                },
-                              };
-                            if (result.workflowRunRef === undefined)
-                              throw clientError("CONTRACT_INVALID");
-                            return {
-                              kind: "command-result",
-                              result: {
-                                kind: "waiting",
-                                resultRef: asContractReference(result.workflowRunRef),
-                              },
-                            };
-                          } catch (error) {
-                            onSubmitted();
-                            throw error;
-                          }
-                        }}
-                      />
-                    ) : null}
                   </>
-                )}
-              </>
-            ) : null}
-          </div>
-        );
-      })}
+                ) : null}
+              </section>
+            );
+          })}
+        </div>
+      ) : null}
     </Card>
   );
 }

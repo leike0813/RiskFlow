@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import {
   IdentificationGroupRefV1Schema,
   type IdentificationCandidateRevisionV1,
@@ -6,10 +7,12 @@ import {
   type EvaluationUnitRefV1,
 } from "@riskflow/contracts/ports";
 
+import { pages } from "../../app/pageAddressTable.js";
 import { ConfirmButton, useProjectConfirmationScope } from "../../components/ConfirmButton";
 import { PageStateView } from "../../components/PageStateView";
+import { StatusTag } from "../../components/StatusTag";
 import { TechnicalDetails } from "../../components/TechnicalDetails";
-import { useEngineering, usePageQuery } from "../../api/engineering";
+import { useEngineering, usePageQuery, useProjectPath } from "../../api/engineering";
 import { C09_CLIENT_V1 } from "../../api/http";
 import { clientError } from "../../api/client";
 import {
@@ -39,14 +42,17 @@ export function IdentificationCandidateCorrection({
   runRef,
   unit,
   pendingReviewGroupRefs,
+  approvalSubmissionRefs = [],
   onCorrected,
 }: {
   readonly runRef: KindRef;
   readonly unit: EvaluationUnitRefV1;
   readonly pendingReviewGroupRefs: readonly KindRef[];
+  readonly approvalSubmissionRefs?: readonly KindRef[];
   readonly onCorrected: () => void;
 }) {
   const { selector } = useEngineering();
+  const projectPath = useProjectPath();
   const [groupSelection, setGroupSelection] = useState({ projectId: selector.projectId, key: "" });
   const [revisedByCandidate, setRevisedByCandidate] = useState<Record<string, KindRef>>({});
   const selectedGroup =
@@ -55,7 +61,30 @@ export function IdentificationCandidateCorrection({
       : undefined;
 
   return (
-    <Card title="候选修正与重校验">
+    <Card
+      title="候选修正与重校验"
+      extra={<Link to={projectPath(pages.F1.path)}>前往 F1 决定队列验收/退回</Link>}
+    >
+      <div className="rf-guide-bar rf-guide-bar--muted" style={{ marginBottom: 12 }}>
+        <span>
+          此处仅提交契约允许字段修正并生成新候选版本，不绕过 F1 审批直接写入风险记录；修正后请前往
+          F1 决定队列由有权人员验收或退回。
+        </span>
+        {approvalSubmissionRefs.length > 0 && (
+          <div className="rf-guide-bar__actions">
+            {approvalSubmissionRefs.map((ref, index) => (
+              <Link
+                key={ref.reference.entityId}
+                to={projectPath(
+                  `${pages.F1.path}/${encodeURIComponent(ref.reference.entityId)}?version=${encodeURIComponent(ref.reference.versionId)}`,
+                )}
+              >
+                打开审批提交 {index + 1}
+              </Link>
+            ))}
+          </div>
+        )}
+      </div>
       {pendingReviewGroupRefs.length === 0 ? (
         <p>当前运行没有待审批组。</p>
       ) : (
@@ -136,7 +165,7 @@ function CandidateGroup({
         detail.reviewCandidates === undefined || detail.reviewCandidates.length === 0 ? (
           <p>该待审批组没有可读取的候选正文。</p>
         ) : (
-          <div>
+          <div className="rf-cand-list">
             {detail.reviewCandidates.map((candidate) => {
               const candidateKey = `${selector.projectId ?? ""}:${refKey(groupRef)}:${refKey(candidate.candidateRef)}`;
               return (
@@ -210,10 +239,18 @@ function CandidateCorrection({
   );
 
   return (
-    <article data-identification-candidate={candidate.candidateRef.reference.entityId}>
-      <h3>候选</h3>
+    <article
+      className={`rf-cand-card${revisedCandidateRef !== undefined ? " is-revised" : ""}`}
+      data-identification-candidate={candidate.candidateRef.reference.entityId}
+    >
+      <div className="rf-cand-card__head">
+        <h3>待复核候选</h3>
+        <StatusTag tone={revisedCandidateRef !== undefined ? "running" : "review"}>
+          {revisedCandidateRef !== undefined ? "已形成修正候选，待 F1 验收" : "待人工复核"}
+        </StatusTag>
+      </div>
       {hasCorrectionSource ? (
-        <>
+        <div className="rf-cand-fields">
           <label>
             风险源
             <input
@@ -244,7 +281,7 @@ function CandidateCorrection({
               }
             />
           </label>
-        </>
+        </div>
       ) : (
         <>
           <dl>

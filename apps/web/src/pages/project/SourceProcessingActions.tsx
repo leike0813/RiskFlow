@@ -272,7 +272,10 @@ export function SourceProcessingActions({
               ? "success"
               : view.parse.available
                 ? "review"
-                : "neutral";
+                : view.parse.reason === "mineru-not-configured" ||
+                    view.parse.reason === "unsupported-format"
+                  ? "warn"
+                  : "neutral";
           return (
             <>
               {!additionalSourceVersionRefs && (
@@ -296,7 +299,7 @@ export function SourceProcessingActions({
                         ? "success"
                         : view.cleaning.reason === "parse-required"
                           ? "neutral"
-                          : "review"
+                          : "warn"
                       : taskAction.tone
                   }
                 >

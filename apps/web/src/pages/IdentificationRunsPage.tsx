@@ -116,19 +116,26 @@ function Runs() {
             <p className="page-subtitle">按启动时间倒序查看当前工程的风险识别任务</p>
           </div>
         </header>
-        <label className="identification-all-scopes">
-          <input
-            type="checkbox"
-            checked={allScopes}
-            onChange={(event) => {
-              const next = new URLSearchParams(searchParams);
-              if (event.target.checked) next.set("allScopes", "1");
-              else next.delete("allScopes");
-              setSearchParams(next, { replace: true });
-            }}
-          />
-          查看全部范围（只读）
-        </label>
+        <div className="runs-scope-bar">
+          <label className="identification-all-scopes">
+            <input
+              type="checkbox"
+              checked={allScopes}
+              onChange={(event) => {
+                const next = new URLSearchParams(searchParams);
+                if (event.target.checked) next.set("allScopes", "1");
+                else next.delete("allScopes");
+                setSearchParams(next, { replace: true });
+              }}
+            />
+            查看全部范围（只读）
+          </label>
+          <span className="runs-dim">
+            {allScopes
+              ? "当前放宽为全工程只读视角；关闭后按顶部范围条预检并启动单元识别。"
+              : "当前按顶部范围条只读同步工程、评估单元与本次工序。"}
+          </span>
+        </div>
         <UnitIdentificationControls
           key={JSON.stringify([unitFilter, allScopes])}
           allScopes={allScopes}

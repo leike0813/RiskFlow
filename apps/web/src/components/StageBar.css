@@ -88,3 +88,124 @@
 .stage-item--done .stage-connector {
   background: var(--success);
 }
+
+.stage-item--waiting .stage-marker {
+  border-color: var(--warn-amber);
+  background: var(--warn-amber-soft);
+  color: var(--warn-amber);
+}
+
+/* 交互式 I0–I9 5×2 阶段网格（消费 ui-01 语义令牌） */
+.rf-stage-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.rf-stage-pill {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+
+@media (hover: hover) {
+  .rf-stage-pill:hover {
+    border-color: var(--border-strong);
+    background: var(--card);
+  }
+}
+
+.rf-stage-pill:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.rf-stage-pill[aria-pressed="true"] {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 1px var(--blue);
+}
+
+.rf-stage-pill.is-done {
+  background: var(--card);
+  border-color: var(--success-border);
+}
+
+.rf-stage-pill.is-current {
+  background: var(--blue-soft);
+  border-color: var(--blue-border);
+}
+
+.rf-stage-pill.is-waiting {
+  background: var(--warn-amber-soft);
+  border-color: var(--warn-amber-border);
+}
+
+.rf-stage-pill.is-failed {
+  background: var(--error-soft);
+  border-color: var(--error-border);
+}
+
+.rf-stage-code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+.rf-stage-pill.is-done .rf-stage-code {
+  color: var(--success);
+}
+
+.rf-stage-pill.is-current .rf-stage-code {
+  color: var(--blue);
+}
+
+.rf-stage-pill.is-waiting .rf-stage-code {
+  color: var(--warn-amber);
+}
+
+.rf-stage-pill.is-failed .rf-stage-code {
+  color: var(--error);
+}
+
+.rf-stage-name {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.rf-stage-pill.is-pending .rf-stage-name {
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.rf-stage-hint {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--error);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 74rem) {
+  .rf-stage-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 40rem) {
+  .rf-stage-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

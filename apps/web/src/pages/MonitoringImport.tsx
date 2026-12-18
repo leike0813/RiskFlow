@@ -74,6 +74,7 @@ import { listMonitoringSeries, type MonitoringSeriesItemView } from "../api/oper
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { Card } from "../components/Card";
 import { PageStateView } from "../components/PageStateView";
+import { StatusTag } from "../components/StatusTag";
 import type { WebActionAvailabilityV1 } from "../shared/actions";
 import type {
   CommandConfirmationPlanV1,
@@ -184,6 +185,55 @@ const emptyGroup = (
   validFrom: observation === undefined ? "" : localInputTime(observation.sampledAt),
   unitConversions: [],
 });
+
+export interface MonitoringSharedSettingsDraftV1 {
+  readonly monitoringIndicator?: string;
+  readonly parameterCode?: string;
+  readonly canonicalUnit?: string;
+  readonly seriesVersion?: string;
+}
+
+/** 核对单个测点设置的必填缺项，按中文字段名反馈。 */
+export function monitoringGroupMissingFieldsV1(group: MonitoringGroupDraftV1): readonly string[] {
+  const missing: string[] = [];
+  if (!textIsValid(group.seriesId)) missing.push("序列标识");
+  if (!textIsValid(group.seriesVersion)) missing.push("拟定修订");
+  if (!textIsValid(group.monitoringObject)) missing.push("监测对象");
+  if (!textIsValid(group.monitoringIndicator)) missing.push("监测指标");
+  if (!textIsValid(group.parameterCode)) missing.push("参数码");
+  if (!unitIsValid(group.canonicalUnit)) missing.push("规范单位");
+  if (localDateTimeToIso(group.validFrom) === undefined) missing.push("有效起始时间");
+  return missing;
+}
+
+/** 同类测点一次应用共同字段；指定 selectedPointIds 时仅作用于已勾选测点，不改写未选测点。 */
+export function applyMonitoringSharedSettingsV1(
+  groups: readonly MonitoringGroupDraftV1[],
+  shared: MonitoringSharedSettingsDraftV1,
+  selectedPointIds?: readonly string[],
+): MonitoringGroupDraftV1[] {
+  const indicator = shared.monitoringIndicator?.trim() ?? "";
+  const parameterCode = shared.parameterCode?.trim() ?? "";
+  const canonicalUnit = shared.canonicalUnit?.trim() ?? "";
+  const seriesVersion = shared.seriesVersion?.trim() ?? "";
+  if (indicator === "" && parameterCode === "" && canonicalUnit === "" && seriesVersion === "") {
+    return [...groups];
+  }
+  const filterSet =
+    selectedPointIds !== undefined && selectedPointIds.length > 0
+      ? new Set(selectedPointIds)
+      : null;
+  return groups.map((group) => {
+    if (filterSet !== null && !filterSet.has(group.pointId)) return group;
+    return {
+      ...group,
+      ...(indicator !== "" ? { monitoringIndicator: indicator } : {}),
+      ...(parameterCode !== "" ? { parameterCode } : {}),
+      ...(canonicalUnit !== "" ? { canonicalUnit } : {}),
+      ...(seriesVersion !== "" ? { seriesVersion } : {}),
+    };
+  });
+}
 
 /** HTML local time is converted to the contract time only at this boundary. */
 export const localDateTimeToIso = (value: string): string | undefined => {
@@ -882,6 +932,8 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
   const [deliveryReceipt, setDeliveryReceipt] = useState<MonitoringDeliveryReceiptV1>();
   const previewSequence = useRef(0);
   const [groups, setGroups] = useState<MonitoringGroupDraftV1[]>([]);
+  const [selectedBulkPoints, setSelectedBulkPoints] = useState<string[]>([]);
+  const [sharedSettings, setSharedSettings] = useState<MonitoringSharedSettingsDraftV1>({});
   const [removedPointIds, setRemovedPointIds] = useState<string[]>([]);
   const [groupEditor, setGroupEditor] = useState<{
     readonly index: number;
@@ -1497,10 +1549,29 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
       },
     },
     {
+      title: "状态",
+      key: "readiness",
+      width: 170,
+      fixed: "right",
+      className: "rf-sticky-col",
+      render: (_value, group) => {
+        const missing = monitoringGroupMissingFieldsV1(group);
+        return missing.length === 0 ? (
+          <StatusTag tone="success">已就绪</StatusTag>
+        ) : (
+          <StatusTag tone="warn">
+            缺：{missing.slice(0, 2).join("、")}
+            {missing.length > 2 ? ` 等 ${missing.length} 项` : ""}
+          </StatusTag>
+        );
+      },
+    },
+    {
       title: "操作",
       key: "action",
       width: 230,
       fixed: "right",
+      className: "rf-sticky-col",
       render: (_value, group) => {
         const index = groups.indexOf(group);
         return (
@@ -1713,6 +1784,65 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
       </header>
 
       <ProjectNavigationGroups />
+
+      <div className="rf-stepper rf-stepper--4" role="navigation" aria-label="监测导入四步进度">
+        {(
+          [
+            {
+              index: 1,
+              id: "mjimp-step-1",
+              label: "选择监测资料",
+              hint: ingestionId ? "已定位整理资料" : "挑选已解析资料或恢复任务",
+              done: ingestionId !== undefined,
+              current: ingestionId === undefined,
+            },
+            {
+              index: 2,
+              id: "mjimp-step-2",
+              label: "智能整理与核对",
+              hint: confirmedWorkspace ? "整理方案已确认" : "核对工作表、列语义与疑点",
+              done: confirmedWorkspace !== undefined,
+              current: ingestionId !== undefined && confirmedWorkspace === undefined,
+            },
+            {
+              index: 3,
+              id: "mjimp-step-3",
+              label: "测点批量设置与核验",
+              hint:
+                preparedPreview?.issues.length === 0 && preparedPreviewCurrent
+                  ? "核验通过，可确认导入"
+                  : `${groups.length} 个测点待核对`,
+              done: preparedPreview?.issues.length === 0 && preparedPreviewCurrent,
+              current:
+                confirmedWorkspace !== undefined &&
+                !(preparedPreview?.issues.length === 0 && preparedPreviewCurrent),
+            },
+            {
+              index: 4,
+              id: "mjimp-step-4",
+              label: "逐序列入库回执",
+              hint: "查看各测点真实处理结果",
+              done:
+                jobs.state.kind === "ready" &&
+                jobs.state.value.jobs.some((job) => !jobHasWork(job)),
+              current: preparedPreview?.issues.length === 0 && preparedPreviewCurrent,
+            },
+          ] as const
+        ).map((step) => (
+          <a
+            key={step.id}
+            href={`#${step.id}`}
+            className={`rf-step-btn${step.done ? " is-done" : ""}`}
+            aria-current={step.current ? "step" : undefined}
+          >
+            <span className="rf-step-index">{step.index}</span>
+            <span className="rf-step-meta">
+              <span className="rf-step-label">{step.label}</span>
+              <span className="rf-step-hint">{step.hint}</span>
+            </span>
+          </a>
+        ))}
+      </div>
 
       <Card title="手工录入与标准接口交付">
         <div className="mjimp-toolbar">
@@ -2008,6 +2138,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
         )}
       </Card>
 
+      <span id="mjimp-step-1" />
       <Card title="1. 选择监测资料">
         <Button
           onClick={() => {
@@ -2128,6 +2259,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
         )}
       </Card>
 
+      <span id="mjimp-step-2" />
       {ingestionId === undefined ? null : (
         <Card title="2. 智能整理与核对">
           {analysisBusy ? (
@@ -2240,6 +2372,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
         />
       )}
 
+      <span id="mjimp-step-3" />
       {confirmedWorkspace === undefined ? null : (
         <Card title="3. 测点设置与预览">
           <PageStateView
@@ -2298,19 +2431,113 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
               )
             }
           </PageStateView>
-          <div className="mjimp-toolbar">
-            <span className="mjimp-note">
-              测点来自已确认的整理结果；指标、单位换算和序列版本由工程人员逐项确认。
-            </span>
+          <div className="rf-bulk-bar" role="region" aria-label="同类测点共享设置栏">
+            <div className="rf-bulk-bar__head">
+              <strong>同类测点一次设置（应用后仍可逐行微调）</strong>
+              <span className="mjimp-note">
+                {selectedBulkPoints.length > 0
+                  ? `已选 ${selectedBulkPoints.length} 个测点，应用时仅更新所选测点。`
+                  : `未勾选具体测点时，应用将作用于全部 ${groups.length} 个测点；留空字段保持原值。`}
+              </span>
+            </div>
+            <div className="rf-bulk-bar__grid">
+              <label className="mjimp-field">
+                <span>监测指标</span>
+                <Input
+                  aria-label="批量设置监测指标"
+                  placeholder="例如：地表沉降"
+                  value={sharedSettings.monitoringIndicator ?? ""}
+                  onChange={(event) =>
+                    setSharedSettings((current) => ({
+                      ...current,
+                      monitoringIndicator: event.target.value,
+                    }))
+                  }
+                />
+              </label>
+              <label className="mjimp-field">
+                <span>参数码</span>
+                <Input
+                  aria-label="批量设置参数码"
+                  placeholder="例如：SURFACE_SETTLEMENT"
+                  value={sharedSettings.parameterCode ?? ""}
+                  onChange={(event) =>
+                    setSharedSettings((current) => ({
+                      ...current,
+                      parameterCode: event.target.value,
+                    }))
+                  }
+                />
+              </label>
+              <label className="mjimp-field">
+                <span>规范单位</span>
+                <Input
+                  aria-label="批量设置规范单位"
+                  placeholder="例如：mm"
+                  value={sharedSettings.canonicalUnit ?? ""}
+                  onChange={(event) =>
+                    setSharedSettings((current) => ({
+                      ...current,
+                      canonicalUnit: event.target.value,
+                    }))
+                  }
+                />
+              </label>
+              <label className="mjimp-field">
+                <span>拟定修订</span>
+                <Input
+                  aria-label="批量设置拟定修订"
+                  placeholder="例如：1"
+                  value={sharedSettings.seriesVersion ?? ""}
+                  onChange={(event) =>
+                    setSharedSettings((current) => ({
+                      ...current,
+                      seriesVersion: event.target.value,
+                    }))
+                  }
+                />
+              </label>
+              <Space wrap>
+                <Button
+                  type="primary"
+                  disabled={groups.length === 0}
+                  onClick={() =>
+                    setGroups((current) =>
+                      applyMonitoringSharedSettingsV1(
+                        current,
+                        sharedSettings,
+                        selectedBulkPoints.length > 0 ? selectedBulkPoints : undefined,
+                      ),
+                    )
+                  }
+                >
+                  {selectedBulkPoints.length > 0
+                    ? `应用到已选（${selectedBulkPoints.length}）`
+                    : "应用到全部测点"}
+                </Button>
+                {selectedBulkPoints.length > 0 && (
+                  <Button onClick={() => setSelectedBulkPoints([])}>清空勾选</Button>
+                )}
+              </Space>
+            </div>
           </div>
-          <Table<MonitoringGroupDraftV1>
-            columns={groupColumns}
-            dataSource={groups}
-            rowKey={(_group, index) => String(index)}
-            pagination={false}
-            scroll={{ x: "max-content" }}
-            locale={{ emptyText: "当前整理结果没有测点" }}
-          />
+          <div className="rf-bulk-table-wrap">
+            <Table<MonitoringGroupDraftV1>
+              columns={groupColumns}
+              dataSource={groups}
+              rowKey={(group) => group.pointId}
+              rowClassName={(group) =>
+                monitoringGroupMissingFieldsV1(group).length > 0 ? "is-row-missing" : ""
+              }
+              rowSelection={{
+                selectedRowKeys: selectedBulkPoints,
+                onChange: (keys) => setSelectedBulkPoints(keys.map(String)),
+              }}
+              pagination={false}
+              scroll={{ x: "max-content" }}
+              locale={{ emptyText: "当前整理结果没有测点" }}
+            />
+          </div>
           <div className="mjimp-toolbar">
             <Button
               type="primary"
@@ -2401,6 +2628,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
         </Card>
       )}
 
+      <span id="mjimp-step-4" />
       <Card
         title="4. 导入结果"
         extra={

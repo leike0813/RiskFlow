@@ -4,6 +4,7 @@ import { usePageQuery } from "../api/engineering";
 import type { KindRef } from "../api/operations";
 import { Card } from "../components/Card";
 import { PageStateView } from "../components/PageStateView";
+import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 
 export function RiskRecordActivities({ riskRef }: { riskRef: KindRef }) {
@@ -57,11 +58,21 @@ export function RiskRecordActivities({ riskRef }: { riskRef: KindRef }) {
                         />
                       </td>
                       <td>
-                        {["success", "succeeded"].includes(item.resultCode ?? "")
-                          ? "成功"
-                          : item.resultCode === "rejected" || item.resultCode === "denied"
-                            ? "已拒绝"
-                            : "已登记"}
+                        <StatusTag
+                          tone={
+                            ["success", "succeeded"].includes(item.resultCode ?? "")
+                              ? "success"
+                              : item.resultCode === "rejected" || item.resultCode === "denied"
+                                ? "failed"
+                                : "neutral"
+                          }
+                        >
+                          {["success", "succeeded"].includes(item.resultCode ?? "")
+                            ? "成功"
+                            : item.resultCode === "rejected" || item.resultCode === "denied"
+                              ? "已拒绝"
+                              : "已登记"}
+                        </StatusTag>
                       </td>
                     </tr>
                   ))}

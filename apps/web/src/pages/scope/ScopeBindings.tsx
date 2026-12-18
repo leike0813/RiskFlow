@@ -177,6 +177,7 @@ export function ScopeBindings(props: {
   readonly spatialScopeRef: SpatialScopeRefV1;
   readonly accessScope: SpatialScopeRefV1 | undefined;
   readonly readOnly?: boolean;
+  readonly mode?: "all" | "materials-and-monitoring";
   readonly onAppended: () => void;
 }) {
   const { selector } = useEngineering();
@@ -198,17 +199,20 @@ function ScopeBindingsForm({
   spatialScopeRef,
   accessScope,
   readOnly = false,
+  mode = "all",
   onAppended,
   draftKey,
 }: {
   readonly spatialScopeRef: SpatialScopeRefV1;
   readonly accessScope: SpatialScopeRefV1 | undefined;
   readonly readOnly?: boolean;
+  readonly mode?: "all" | "materials-and-monitoring";
   readonly onAppended: () => void;
   readonly draftKey: string | null;
 }) {
-  const { selector, reload } = useEngineering();
+  const { selector, context, reload } = useEngineering();
   const projectId = selector.projectId ?? "";
+  const isMaterialsMode = mode === "materials-and-monitoring";
   const confirmationScope = useProjectConfirmationScope();
   const access = usePageQuery(
     (id, signal) => C09_CLIENT_V1.readProjectAccessPresentation(id, signal),
@@ -289,7 +293,9 @@ function ScopeBindingsForm({
       "工序名称未登记"
     );
   };
-  const [processChoice, setProcessChoice] = useState("");
+  const [processChoice, setProcessChoice] = useState(() =>
+    isMaterialsMode && context.engineeringProcessRef ? refKey(context.engineeringProcessRef) : "",
+  );
   const [nodeChoice, setNodeChoice] = useState("");
   const [processBindingChoice, setProcessBindingChoice] = useState("");
   const [sourceChoice, setSourceChoice] = useState("");
@@ -659,7 +665,7 @@ function ScopeBindingsForm({
     );
 
   return (
-    <Card title="工程绑定">
+    <Card title={isMaterialsMode ? "资料段与监测序列绑定" : "工程绑定"}>
       <dl className="rf-fact-grid" data-binding-scope="true">
         <div className="rf-fact-item">
           <dt className="rf-fact-label">工程</dt>
@@ -673,7 +679,9 @@ function ScopeBindingsForm({
           <dt className="rf-fact-label">维护权限</dt>
           <dd className="rf-fact-val">
             {writable
-              ? "当前账号可以维护本空间的工序、资料段和监测序列绑定。"
+              ? isMaterialsMode
+                ? "当前账号可以维护本空间的资料段和监测序列绑定。"
+                : "当前账号可以维护本空间的工序、资料段和监测序列绑定。"
               : readOnly
                 ? "当前地址指向历史修订，本页保持只读。"
                 : access.state.kind === "ready"
@@ -682,7 +690,7 @@ function ScopeBindingsForm({
           </dd>
         </div>
       </dl>
-      {writable ? (
+      {writable && !isMaterialsMode ? (
         <section className="sou-binding-section">
           <h3>新增工序</h3>
           <div className="pjwf-form">
@@ -797,17 +805,19 @@ function ScopeBindingsForm({
               ))}
             </select>
           </label>
-          <label className="pjwf-field">
-            已发布泛化工序
-            <select value={nodeChoice} onChange={(event) => setNodeChoice(event.target.value)}>
-              <option value="">选择发布节点</option>
-              {modelNodes.map((node) => (
-                <option key={node.nodeId} value={node.nodeId}>
-                  {node.processKind} · {node.nodeId}
-                </option>
-              ))}
-            </select>
-          </label>
+          {!isMaterialsMode ? (
+            <label className="pjwf-field">
+              已发布泛化工序
+              <select value={nodeChoice} onChange={(event) => setNodeChoice(event.target.value)}>
+                <option value="">选择发布节点</option>
+                {modelNodes.map((node) => (
+                  <option key={node.nodeId} value={node.nodeId}>
+                    {node.processKind} · {node.nodeId}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           <label className="pjwf-field">
             工程资料
             <select
@@ -899,7 +909,7 @@ function ScopeBindingsForm({
           ) : null}
         </div>
       ) : null}
-      {writable && chosenProcess ? (
+      {writable && !isMaterialsMode && chosenProcess ? (
         <section>
           <h3>工序维护</h3>
           <label>
@@ -967,7 +977,7 @@ function ScopeBindingsForm({
       >
         {() => null}
       </PageStateView>
-      {chosenProcess ? (
+      {!isMaterialsMode && chosenProcess ? (
         <section>
           <h3>工序绑定</h3>
           <PageStateView

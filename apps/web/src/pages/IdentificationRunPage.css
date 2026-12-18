@@ -1,10 +1,12 @@
-/* 识别运行详情（/identification/runs/:runId）：阶段条 / 覆盖核对 / 合并组 / 关联任务 / 结果汇总 */
+@import "./workspaceLayout.css";
+
+/* 识别运行详情（/identification/runs/:runId）：阶段条与检查器 / 融合检索 / 现场核查 / 候选修正 / 结果汇总 */
 
 .idrun-header-tags {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding-top: 8px;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
 }
 
 .idrun-fields {
@@ -16,51 +18,193 @@
 .idrun-field {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
 }
 
 .idrun-field dt {
   flex: none;
   width: 88px;
-  font-size: 13px;
-  line-height: 22px;
+  font-size: var(--text-sm);
+  line-height: var(--text-md-lh);
   color: var(--text-2);
 }
 
 .idrun-field dd {
   flex: 1;
   min-width: 0;
-  font-size: 14px;
-  line-height: 22px;
+  font-size: var(--text-md);
+  line-height: var(--text-md-lh);
   color: var(--text);
 }
 
 .idrun-meta {
-  margin-top: 12px;
-  padding-top: 12px;
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
   border-top: 1px solid var(--border);
 }
 
 .idrun-dim {
   color: var(--text-2);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 
 .idrun-waiting {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 14px;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--text-md);
+  line-height: var(--text-md-lh);
+  margin-bottom: var(--space-2);
 }
 
 .idrun-failure {
-  margin-top: 12px;
-  padding: 10px 12px;
+  margin-top: var(--space-3);
+  padding: 10px var(--space-3);
+  border: 1px solid var(--error-border);
+  border-radius: var(--radius-md);
+  background: var(--error-soft);
+  color: var(--error);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+}
+
+.rf-stage-inspector {
+  margin-top: var(--space-3);
+  padding: 10px var(--space-3);
+  border: 1px solid var(--blue-border);
+  border-radius: var(--radius-sm);
+  background: var(--blue-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text);
+}
+
+.rf-stage-inspector__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.rf-stage-inspector__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  color: var(--text-2);
+}
+
+.idrun-retrieval-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.idrun-retrieval-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border);
-  border-left: 3px solid var(--error);
-  border-radius: 6px;
-  font-size: 13px;
-  line-height: 20px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+}
+
+/* 现场核查与候选修正卡片 */
+.rf-check-list,
+.rf-cand-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.rf-check-card {
+  padding: 13px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.rf-check-card.is-pending {
+  border-color: var(--warn-amber-border);
+  background: var(--warn-amber-soft);
+}
+
+.rf-check-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.rf-check-card__head h4 {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+}
+
+.rf-cand-card {
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.rf-cand-card.is-revised {
+  border-color: var(--blue-border);
+  background: var(--blue-soft);
+}
+
+.rf-cand-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.rf-cand-card__head h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+}
+
+.rf-cand-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
+.rf-cand-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--text-2);
+}
+
+.rf-cand-fields input {
+  min-height: var(--control-height);
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--text);
+  font-size: var(--text-sm);
 }
 
 .idrun-refs {
@@ -73,12 +217,13 @@
 .idrun-ref-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
-  font-size: 13px;
-  line-height: 20px;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
 }
 
 .idrun-ref-more {
   margin-top: 10px;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }

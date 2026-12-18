@@ -15,6 +15,19 @@ export const PROJECT_INGESTION_NAVIGATION_ITEMS_V1 = [
   { to: pages.S2.path + "?tab=monitoring", label: "监测" },
   { to: pages.S2.path + "?tab=ingestion", label: "接入任务" },
 ] as const;
+
+export const PROJECT_BINDING_NAVIGATION_ITEM_V1: ProjectNavigationItemV1 = {
+  to: pages.S2.path + "?tab=binding",
+  label: "评估单元绑定",
+};
+
+export function projectIngestionNavigationItemsV1(
+  canManageProject: boolean,
+): readonly ProjectNavigationItemV1[] {
+  return canManageProject
+    ? [...PROJECT_INGESTION_NAVIGATION_ITEMS_V1, PROJECT_BINDING_NAVIGATION_ITEM_V1]
+    : PROJECT_INGESTION_NAVIGATION_ITEMS_V1;
+}
 export const PROJECT_NAVIGATION_GROUPS_V1: readonly ProjectNavigationGroupV1[] = [
   {
     id: "materials-monitoring",

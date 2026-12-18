@@ -1,62 +1,73 @@
 .et-intro {
-  font-size: 13px;
-  line-height: 22px;
+  font-size: var(--text-sm);
+  line-height: var(--text-md-lh);
   color: var(--text-2);
   background: var(--blue-soft);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 10px 16px;
-  margin-bottom: 12px;
+  border: 1px solid var(--blue-border);
+  border-radius: var(--radius-md);
+  padding: 10px var(--space-4);
+  margin-bottom: var(--space-3);
 }
 
-.et-chain {
+/* 固定八段追溯链 4×2 卡片网格（窄容器/检查器内自动降列，消费 ui-01 令牌） */
+.rf-trace-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.rf-trace-step {
+  padding: 11px var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
   display: flex;
   flex-direction: column;
+  gap: 6px;
+  min-width: 0;
 }
 
-.et-node {
+.rf-trace-step.is-linked {
+  border-color: var(--success-border);
+}
+
+.rf-trace-step.is-missing {
+  border-style: dashed;
+  border-color: var(--warn-amber-border);
+  background: var(--warn-amber-soft);
+}
+
+.rf-trace-step__top {
   display: flex;
   align-items: center;
-  gap: 16px;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: var(--card-shadow);
-  padding: 12px 20px;
-}
-
-.et-node--absent {
-  background: var(--bluegray-soft);
-  box-shadow: none;
-}
-
-.et-evidence {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin-right: 12px;
-}
-
-.et-jump {
-  color: var(--blue);
-}
-
-.et-jump:hover {
-  text-decoration: underline;
+  gap: var(--space-2);
 }
 
 .et-order {
   flex: none;
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-full);
   background: var(--blue);
-  color: #fff;
-  font-size: 14px;
+  color: var(--card);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
   font-weight: 600;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+.rf-trace-step.is-linked .et-order {
+  background: var(--success-soft);
+  color: var(--success);
+  border: 1px solid var(--success-border);
+}
+
+.rf-trace-step.is-missing .et-order {
+  background: var(--card);
+  color: var(--warn-amber);
+  border: 1px solid var(--warn-amber-border);
 }
 
 .et-main {
@@ -64,52 +75,60 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--space-1);
 }
 
 .et-head {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 6px var(--space-2);
 }
 
 .et-kind {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
   font-weight: 600;
-}
-
-.et-id {
-  font-size: 13px;
-  color: var(--text-2);
+  color: var(--text);
 }
 
 .et-name {
-  font-size: 13px;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
   color: var(--text-2);
+  overflow-wrap: anywhere;
 }
 
-.et-go {
-  flex: none;
+.et-evidence {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font-size: 13px;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-right: var(--space-2);
+}
+
+.et-jump {
   color: var(--blue);
+  font-weight: 500;
 }
 
-.et-connector {
-  margin-left: 34px;
-  width: 2px;
-  height: 14px;
-  background: var(--border);
-  position: relative;
+.et-jump:hover {
+  text-decoration: underline;
 }
 
-.et-connector::after {
-  content: "";
-  position: absolute;
-  bottom: -1px;
-  left: 50%;
-  transform: translateX(-50%);
-  border: 5px solid transparent;
-  border-top-color: var(--border);
+/* 同屏检查器侧栏内保持单列紧凑阅读 */
+[data-region-kind="inspector"] .rf-trace-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (max-width: 74rem) {
+  .rf-trace-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 40rem) {
+  .rf-trace-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

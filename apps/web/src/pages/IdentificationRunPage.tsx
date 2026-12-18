@@ -17,15 +17,21 @@ import { IdentificationCandidateCorrection } from "./identification/Identificati
 import { ManualChecks } from "./identification/ManualChecks";
 import {
   readIdentificationRun,
+  readRetrievalResult,
   type IdentificationRunDetailView,
+  type IdentificationRunStageEntryView,
+  type KindRef,
+  type RetrievalResultView,
   type WaitingRefView,
 } from "../api/operations";
+import { HybridRetrievalRankList } from "./RetrievalResultPage";
 import {
   ACCEPTANCE_KIND_LABEL,
   IDENTIFICATION_ROUTE_TITLES,
   identificationTabs,
   MERGE_GROUP_STATUS_LABEL,
   MERGE_GROUP_STATUS_TONE,
+  RUN_STATUS_LABEL,
   RunStatusTag,
   STAGE_LABEL,
   TERMINAL_RUN_STATUSES,
@@ -33,6 +39,65 @@ import {
 import "./IdentificationRunPage.css";
 
 const STAGE_ORDER = ["I0", "I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9"] as const;
+
+export interface StageInspectionViewV1 {
+  readonly stage: string;
+  readonly label: string;
+  readonly status: string | null;
+  readonly statusLabel: string;
+  readonly failureCode?: string;
+  readonly retryable?: boolean;
+}
+
+/** 阶段检查器仅呈现服务端 stageEntries 的真实字段（stage/status/failureCode/retryable），不编造时间戳或备注。 */
+export function inspectStageEntryV1(
+  stage: string,
+  stageEntries: readonly IdentificationRunStageEntryView[],
+): StageInspectionViewV1 {
+  const entry = stageEntries.find((item) => item.stage === stage);
+  const label = STAGE_LABEL[stage] ?? "阶段名称未登记";
+  if (entry === undefined) {
+    return { stage, label, status: null, statusLabel: "尚未执行" };
+  }
+  return {
+    stage: entry.stage,
+    label,
+    status: entry.status,
+    statusLabel: RUN_STATUS_LABEL[entry.status] ?? entry.status,
+    ...(entry.failureCode === undefined ? {} : { failureCode: entry.failureCode }),
+    ...(entry.retryable === undefined ? {} : { retryable: entry.retryable }),
+  };
+}
+
+function LazyRetrievalPreview({ resultRef }: { readonly resultRef: KindRef }) {
+  const { state, retry } = usePageQuery<RetrievalResultView>(
+    (projectId, signal) => readRetrievalResult(projectId, resultRef, signal),
+    [resultRef.reference.entityId, resultRef.reference.versionId],
+  );
+  return (
+    <PageStateView
+      state={state}
+      title="融合检索依据"
+      emptyMessage="暂无检索命中"
+      forbiddenHint="当前会话无权读取该检索结果"
+      onRetry={retry}
+    >
+      {(value) =>
+        value.kind === "hybrid-evidence" ? (
+          <>
+            <HybridRetrievalRankList hits={value.hits} />
+            <p className="idrun-dim">排序分数只反映检索匹配度，不参与风险等级、矩阵与预警判定。</p>
+          </>
+        ) : (
+          <p className="idrun-dim">
+            该引用为关系上下文检索（节点 {value.nodeId} · 入选机理 {value.mechanisms.length}{" "}
+            条），请点击上方链接查看完整关系上下文。
+          </p>
+        )
+      }
+    </PageStateView>
+  );
+}
 
 const POLL_INTERVAL_MS = 5000;
 const MAX_AUTOMATIC_REFRESHES = 6;
@@ -192,9 +257,13 @@ export default function IdentificationRunPage() {
 
   const [visible, setVisible] = useState(documentIsVisible);
   const [automaticRefreshCount, setAutomaticRefreshCount] = useState(0);
+  const [selectedStage, setSelectedStage] = useState<string>();
+  const [expandedRetrievals, setExpandedRetrievals] = useState<readonly string[]>([]);
 
   useEffect(() => {
     setAutomaticRefreshCount(0);
+    setSelectedStage(undefined);
+    setExpandedRetrievals([]);
   }, [runId, version]);
 
   useEffect(() => {
@@ -277,17 +346,21 @@ export default function IdentificationRunPage() {
             const stageItems: StageItem[] = STAGE_ORDER.map((stage) => {
               const entry = detail.stageEntries.find((e) => e.stage === stage);
               const label = STAGE_LABEL[stage] ?? "";
-              if (entry === undefined) return { id: stage, label, status: "pending" };
-              if (entry.status === "completed") return { id: stage, label, status: "done" };
+              if (entry === undefined) return { id: stage, code: stage, label, status: "pending" };
+              if (entry.status === "completed")
+                return { id: stage, code: stage, label, status: "done" };
               const failedStage =
                 entry.status === "retryable-failure" || entry.status === "terminal-failure";
               return {
                 id: stage,
+                code: stage,
                 label,
                 ...(entry.failureCode === undefined ? {} : { hint: entry.failureCode }),
-                status: failedStage ? "failed" : "current",
+                status: failedStage ? "failed" : entry.status === "waiting" ? "waiting" : "current",
               };
             });
+            const activeStage = selectedStage ?? detail.stage;
+            const inspectedStage = inspectStageEntryV1(activeStage, detail.stageEntries);
             const failedEntry = detail.stageEntries.find(
               (entry) =>
                 entry.status === "retryable-failure" || entry.status === "terminal-failure",
@@ -307,36 +380,87 @@ export default function IdentificationRunPage() {
                   );
             return (
               <>
-                {detail.retrievalResultRefs?.map(({ reference }, index) => (
-                  <Link
-                    key={reference.entityId + "@" + reference.versionId}
-                    to={projectPath(
-                      pages.S3.path +
-                        pages.S3.children[1].suffix +
-                        "?" +
-                        new URLSearchParams({
-                          result: reference.entityId,
-                          version: reference.versionId,
-                        }),
-                    )}
-                  >
-                    查看检索结果 {index + 1}
-                  </Link>
-                ))}
+                {detail.retrievalResultRefs && detail.retrievalResultRefs.length > 0 && (
+                  <Card title="混合检索依据">
+                    <div className="idrun-retrieval-list">
+                      {detail.retrievalResultRefs.map((ref, index) => {
+                        const key = `${ref.reference.entityId}@${ref.reference.versionId}`;
+                        const expanded = expandedRetrievals.includes(key);
+                        return (
+                          <div key={key}>
+                            <div className="idrun-retrieval-row">
+                              <span>检索结果 {index + 1}</span>
+                              <div className="idrun-ref-row">
+                                <button
+                                  type="button"
+                                  className="runs-page-btn"
+                                  aria-expanded={expanded}
+                                  onClick={() =>
+                                    setExpandedRetrievals((current) =>
+                                      current.includes(key)
+                                        ? current.filter((item) => item !== key)
+                                        : [...current, key],
+                                    )
+                                  }
+                                >
+                                  {expanded ? "收起融合检索对比" : "展开融合检索对比"}
+                                </button>
+                                <Link
+                                  to={projectPath(
+                                    pages.S3.path +
+                                      pages.S3.children[1].suffix +
+                                      "?" +
+                                      new URLSearchParams({
+                                        result: ref.reference.entityId,
+                                        version: ref.reference.versionId,
+                                      }),
+                                  )}
+                                >
+                                  查看检索结果 {index + 1}
+                                </Link>
+                              </div>
+                            </div>
+                            {expanded && (
+                              <div style={{ marginTop: 10 }}>
+                                <LazyRetrievalPreview resultRef={ref} />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </Card>
+                )}
                 {detail.waitingRef !== undefined && (
                   <Card title="当前等待">
-                    <div className="idrun-waiting">
-                      {waitingDescription(detail.waitingRef, detail.knowledgePreparationReason)}
-                    </div>
-                    {waitingAgentTask === undefined ? null : (
-                      <Link
-                        to={projectPath(
-                          `/agent/tasks/${encodeURIComponent(waitingAgentTask.agentTaskRef.reference.entityId)}?taskVersion=${encodeURIComponent(waitingAgentTask.agentTaskRef.reference.versionId)}`,
+                    <div
+                      className="rf-guide-bar rf-guide-bar--warn"
+                      data-waiting-kind={detail.waitingRef.kind}
+                    >
+                      <div className="idrun-waiting">
+                        {waitingDescription(detail.waitingRef, detail.knowledgePreparationReason)}
+                      </div>
+                      <div className="rf-guide-bar__actions">
+                        {waitingAgentTask === undefined ? null : (
+                          <Link
+                            to={projectPath(
+                              `/agent/tasks/${encodeURIComponent(waitingAgentTask.agentTaskRef.reference.entityId)}?taskVersion=${encodeURIComponent(waitingAgentTask.agentTaskRef.reference.versionId)}`,
+                            )}
+                          >
+                            查看并回应此任务
+                          </Link>
                         )}
-                      >
-                        查看并回应此任务
-                      </Link>
-                    )}
+                        {detail.waitingRef.kind === "approval" && detail.waitingRef.ref && (
+                          <Link
+                            to={projectPath(
+                              `${pages.F1.path}/${encodeURIComponent(detail.waitingRef.ref.reference.entityId)}?version=${encodeURIComponent(detail.waitingRef.ref.reference.versionId)}`,
+                            )}
+                          >
+                            前往 F1 查看审批
+                          </Link>
+                        )}
+                      </div>
+                    </div>
                     {waitingWorkItems.size > 0 && (
                       <p>
                         待核查工序：
@@ -360,15 +484,6 @@ export default function IdentificationRunPage() {
                           打开当前任务办理现场核查
                         </Link>
                       ))}
-                    {detail.waitingRef.kind === "approval" && detail.waitingRef.ref && (
-                      <Link
-                        to={projectPath(
-                          `${pages.F1.path}/${encodeURIComponent(detail.waitingRef.ref.reference.entityId)}?version=${encodeURIComponent(detail.waitingRef.ref.reference.versionId)}`,
-                        )}
-                      >
-                        查看审批
-                      </Link>
-                    )}
                     <TechnicalDetails
                       items={[
                         { label: "等待类型", value: detail.waitingRef.kind },
@@ -401,13 +516,47 @@ export default function IdentificationRunPage() {
                     runRef={detail.runRef}
                     unit={detail.processWorkItem.unit}
                     pendingReviewGroupRefs={detail.pendingReviewGroupRefs}
+                    approvalSubmissionRefs={detail.approvalSubmissionRefs}
                     onCorrected={retry}
                   />
                 )}
 
                 <Card title="阶段推进">
                   <div className="idrun-stage">
-                    <StageBar stages={stageItems} />
+                    <StageBar
+                      stages={stageItems}
+                      selectedId={activeStage}
+                      onSelect={setSelectedStage}
+                    />
+                  </div>
+                  <div
+                    className="rf-stage-inspector"
+                    role="region"
+                    aria-label="所选阶段检查器"
+                    data-stage-inspector={inspectedStage.stage}
+                  >
+                    <div className="rf-stage-inspector__head">
+                      <strong>
+                        <span className="mono">{inspectedStage.stage}</span> ·{" "}
+                        {inspectedStage.label}
+                      </strong>
+                      {inspectedStage.status === null ? (
+                        <StatusTag tone="neutral">{inspectedStage.statusLabel}</StatusTag>
+                      ) : (
+                        <RunStatusTag status={inspectedStage.status} />
+                      )}
+                    </div>
+                    <div className="rf-stage-inspector__meta">
+                      <span>阶段状态：{inspectedStage.statusLabel}</span>
+                      {inspectedStage.failureCode !== undefined && (
+                        <span>
+                          错误码：<span className="mono">{inspectedStage.failureCode}</span>
+                        </span>
+                      )}
+                      {inspectedStage.retryable !== undefined && (
+                        <span>可重试性：{inspectedStage.retryable ? "可重试" : "不可重试"}</span>
+                      )}
+                    </div>
                   </div>
                   {automaticRefreshPaused && (
                     <div className="idrun-ref-more">

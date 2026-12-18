@@ -1536,6 +1536,52 @@ export function SourceIngestionReview({
                       <Empty description="当前方案没有监测表格" />
                     ) : (
                       <>
+                        <div className="rf-sheet-grid" role="group" aria-label="工作表诊断卡片">
+                          {plan.tables.map((table, index) => {
+                            const sourceName =
+                              current.sources.find((source) => source.sourceKey === table.sourceKey)
+                                ?.fileName ?? "来源资料";
+                            const tableIssueCount = (
+                              reviewReady && previewValue ? previewValue.issues : plan.issues
+                            ).filter((issue) =>
+                              issue.evidence.some(
+                                (loc) =>
+                                  loc.kind === "cell" &&
+                                  loc.sourceKey === table.sourceKey &&
+                                  loc.tableId === table.tableId,
+                              ),
+                            ).length;
+                            return (
+                              <button
+                                key={`${table.sourceKey}:${table.tableId}:${index}`}
+                                type="button"
+                                className={`rf-sheet-card${tableIssueCount > 0 ? " is-warn" : ""}`}
+                                aria-pressed={activeTableIndex === index}
+                                onClick={() => {
+                                  setActiveTableIndex(index);
+                                  setSelectedSourceKey(table.sourceKey);
+                                }}
+                              >
+                                <span className="rf-sheet-card__head">
+                                  <span className="rf-sheet-card__title">{table.tableId}</span>
+                                  <Tag color={tableIssueCount > 0 ? "warning" : "processing"}>
+                                    {tableIssueCount > 0
+                                      ? `${tableIssueCount} 项疑点`
+                                      : table.layout === "long"
+                                        ? "长表"
+                                        : "宽表"}
+                                  </Tag>
+                                </span>
+                                <span className="rf-sheet-card__meta">{sourceName}</span>
+                                <span className="rf-sheet-card__meta">
+                                  表头第 {table.headerRows.join(",")} 行 · 数据第{" "}
+                                  {table.dataRows.start}–{table.dataRows.end} 行 ·{" "}
+                                  {table.columns.length} 列映射
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
                         <div className="sir-toolbar">
                           <label className="sir-field sir-field--wide">
                             <span>正在核对的表格</span>

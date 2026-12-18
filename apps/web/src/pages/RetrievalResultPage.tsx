@@ -7,7 +7,12 @@ import { EvidenceLink } from "../components/EvidenceLink";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { C09HttpError } from "../api/http";
 import { useEngineering, type PageState } from "../api/engineering";
-import { readRetrievalResult, type RetrievalResultView } from "../api/operations";
+import {
+  readRetrievalResult,
+  type RetrievalHitView,
+  type RetrievalResultView,
+} from "../api/operations";
+import { StatusTag } from "../components/StatusTag";
 import { SectionTabs } from "../components/SectionTabs";
 import { identificationTabs } from "./identificationShared";
 import "./RetrievalResultPage.css";
@@ -20,6 +25,86 @@ const SOURCE_KIND_LABEL: Record<string, string> = {
 };
 
 const textValue = (value: unknown): string => (typeof value === "string" ? value : "");
+
+/** 按当前命中集合的最大融合得分缩放对比条宽度（0–100%），只展示真实数值不做平滑编造。 */
+export function retrievalScorePercentV1(value: number, scaleMax: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  const ceiling = scaleMax > 0 ? scaleMax : 1;
+  return Math.max(0, Math.min(100, Math.round((value / ceiling) * 100)));
+}
+
+/** 融合检索三对比条（向量语义 / BM25 / 融合得分）；条目缺中文名时如实回退不编造。 */
+export function HybridRetrievalRankList({ hits }: { readonly hits: readonly RetrievalHitView[] }) {
+  if (hits.length === 0) return <div className="rr-empty">暂无检索命中</div>;
+  const maxScore = Math.max(
+    1,
+    ...hits.flatMap((hit) => [hit.denseContribution, hit.bm25Contribution, hit.fusionScore]),
+  );
+  return (
+    <div className="rf-rank-list" data-retrieval-rank-list="true">
+      {hits.map((hit) => (
+        <article
+          key={`${hit.rank}:${hit.sourceKind}:${hit.sourceEntryId}`}
+          className="rf-rank-item"
+        >
+          <div className="rf-rank-item__head">
+            <div className="rf-rank-item__title">
+              <StatusTag tone="neutral">#{hit.rank}</StatusTag>
+              <span>名称未登记</span>
+              <span className="rr-subline mono">{hit.sourceEntryId}</span>
+            </div>
+            <div className="idrun-ref-row">
+              <StatusTag tone="running">
+                {SOURCE_KIND_LABEL[hit.sourceKind] ?? hit.sourceKind}
+              </StatusTag>
+              {hit.source?.kind === "material-text" && (
+                <EvidenceLink segmentId={hit.source.evidence.locator.sourceSegmentId} />
+              )}
+            </div>
+          </div>
+          <div className="rf-rank-bars">
+            <div className="rf-rank-meter">
+              <div className="rf-rank-meter__row">
+                <span>向量语义</span>
+                <span className="mono">{hit.denseContribution.toFixed(4)}</span>
+              </div>
+              <div className="rf-rank-track">
+                <div
+                  className="rf-rank-fill"
+                  style={{ width: `${retrievalScorePercentV1(hit.denseContribution, maxScore)}%` }}
+                />
+              </div>
+            </div>
+            <div className="rf-rank-meter">
+              <div className="rf-rank-meter__row">
+                <span>BM25 关键词</span>
+                <span className="mono">{hit.bm25Contribution.toFixed(4)}</span>
+              </div>
+              <div className="rf-rank-track">
+                <div
+                  className="rf-rank-fill rf-rank-fill--bm25"
+                  style={{ width: `${retrievalScorePercentV1(hit.bm25Contribution, maxScore)}%` }}
+                />
+              </div>
+            </div>
+            <div className="rf-rank-meter">
+              <div className="rf-rank-meter__row">
+                <span>融合得分</span>
+                <span className="mono">{hit.fusionScore.toFixed(4)}</span>
+              </div>
+              <div className="rf-rank-track">
+                <div
+                  className="rf-rank-fill rf-rank-fill--fused"
+                  style={{ width: `${retrievalScorePercentV1(hit.fusionScore, maxScore)}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        </article>
+      ))}
+    </div>
+  );
+}
 
 /**
  * 检索结果查看页：只作为深链目标，按 URL 中的精确 knowledgeQueryResultRef 呈现已登记
@@ -104,6 +189,7 @@ export default function RetrievalResultPage() {
         {state.kind === "ready" && state.value.kind === "hybrid-evidence" && (
           <>
             <Card title="检索命中" extra={<span>命中 {state.value.hits.length} 条</span>}>
+              <HybridRetrievalRankList hits={state.value.hits} />
               <DataTable
                 columns={[
                   { key: "rank", title: "名次", width: 56, align: "center" },

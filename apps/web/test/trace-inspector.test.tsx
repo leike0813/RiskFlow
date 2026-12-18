@@ -16,10 +16,12 @@ import type {
 } from "../src/api/operations.js";
 import {
   buildTraceChainNodes,
+  TraceChainView,
   traceChainRefs,
   type TraceChainNodeV1,
   type TraceChainRefsV1,
 } from "../src/pages/traceChain.js";
+import { RiskIdentificationBody } from "../src/components/RiskDetailDrawer.js";
 import { InspectorPanel, ViewModeInspector } from "../src/pages/InspectorPanel.js";
 
 const context: WebContextV1 = {
@@ -225,5 +227,24 @@ describe("同屏全链路追溯检查器", () => {
     expect(html).toContain('data-host-body="record"');
     expect(html).toContain('data-region-kind="inspector"');
     expect(html).toContain('data-page-state="forbidden"');
+  });
+
+  it("S6 识别正文呈现三段因果链且绝不混入评估等级徽标或 P/C", () => {
+    const html = renderHost(
+      <RiskIdentificationBody detail={detail} evidenceSources={evidenceSources} />,
+    );
+    expect(html).toContain('data-risk-causal-chain="true"');
+    expect(html).toContain("地层与设备");
+    expect(html).toContain("刀具磨损");
+    expect(html).toContain("开挖面失稳");
+    expect(html).not.toContain("risk-badge");
+    expect(html).not.toContain("可能性 P");
+  });
+
+  it("固定八段追溯链以卡片网格按 1..8 顺序渲染并区分已连边与缺席段", () => {
+    const html = renderHost(<TraceChainView chain={chain} />);
+    expect(html).toContain('data-trace-chain="true"');
+    expect(hookValues(html, "data-trace-node")).toEqual(["1", "2", "3", "4", "5", "6", "7", "8"]);
+    expect(hookValues(html, "data-trace-absent")).toEqual(["true", "true", "true", "true"]);
   });
 });

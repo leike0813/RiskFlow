@@ -64,7 +64,9 @@ import {
 } from "../api/sourceUpload";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { PageStateView } from "../components/PageStateView";
+import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
+import type { SpatialScopeNodeView } from "../api/operations";
 import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
 import type { CommandConfirmationPlanV1 } from "../shared/confirmation";
 import { SourceDocumentContent } from "./SourceDocumentContent";
@@ -300,6 +302,42 @@ const isSameSource = (left: SourceVersionRefV1, right: SourceVersionRefV1): bool
   left.reference.entityId === right.reference.entityId &&
   left.reference.versionId === right.reference.versionId;
 
+export interface RegisteredMissingMaterialViewV1 {
+  readonly material: string;
+  readonly scopeName: string;
+  readonly processName: string;
+}
+
+/** 只读汇总当前工程上下文已登记的缺项名称，不虚构缺失资料实体或前端消缺。 */
+export function collectMissingMaterialsV1(
+  spatialScopes: readonly SpatialScopeNodeView[],
+  spatialScopeRef?: { readonly reference: { readonly entityId: string } } | null,
+  engineeringProcessRef?: { readonly reference: { readonly entityId: string } } | null,
+): readonly RegisteredMissingMaterialViewV1[] {
+  const scopeId = spatialScopeRef?.reference.entityId;
+  const processId = engineeringProcessRef?.reference.entityId;
+  const scoped =
+    scopeId !== undefined
+      ? spatialScopes.filter((scope) => scope.spatialScopeRef.reference.entityId === scopeId)
+      : spatialScopes;
+  const seen = new Set<string>();
+  const results: RegisteredMissingMaterialViewV1[] = [];
+  for (const scope of scoped) {
+    for (const process of scope.processes ?? []) {
+      if (processId !== undefined && process.processRef.reference.entityId !== processId) continue;
+      for (const raw of process.missingMaterials ?? []) {
+        const material = raw.trim();
+        if (material === "") continue;
+        const key = `${scope.name}|${process.name}|${material}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        results.push({ material, scopeName: scope.name, processName: process.name });
+      }
+    }
+  }
+  return results;
+}
+
 /** 资料列表与详情共用同一组导航状态，监测返回目标在其中不丢失。 */
 export const documentWorkspaceParams = (input: {
   readonly search: string;
@@ -330,7 +368,7 @@ export default function DocumentWorkspace() {
 }
 
 function Workspace() {
-  const { selector } = useEngineering();
+  const { selector, context: engineeringContext, state: engineeringState } = useEngineering();
   const projectId = selector.projectId;
   const navigate = useNavigate();
   const path = useProjectPath();
@@ -722,19 +760,39 @@ function Workspace() {
     library.state.kind === "ready" && library.state.value.kind === "library"
       ? library.state.value.nextCursor
       : undefined;
+  const registeredMissingMaterials =
+    engineeringState.kind === "ready"
+      ? collectMissingMaterialsV1(
+          engineeringState.value.spatialScopes,
+          engineeringContext.spatialScopeRef,
+          engineeringContext.engineeringProcessRef,
+        )
+      : [];
+  const selectedLibraryNames = selectedLibrary.map((key) => {
+    const matched = items.find((entry) => refKey(entry.sourceVersionRef) === key);
+    return matched?.name ?? key.slice(0, key.lastIndexOf("@"));
+  });
   const libraryItems = items.map((entry) => ({
     key: refKey(entry.sourceVersionRef),
     name: entry.name,
     ...(entry.fileName === undefined ? {} : { fileName: entry.fileName }),
     detail: `${entry.fileName ?? entry.category} · 版本 ${entry.versionSequence}`,
     status: (
-      <Tag>
+      <StatusTag
+        tone={
+          entry.parseStatus === "parsed"
+            ? "success"
+            : entry.parseStatus === "failed"
+              ? "failed"
+              : "neutral"
+        }
+      >
         {entry.parseStatus === "parsed"
           ? "已解析"
           : entry.parseStatus === "failed"
             ? "解析失败"
             : "未解析"}
-      </Tag>
+      </StatusTag>
     ),
   }));
   const selectionDetails = usePageQuery(
@@ -1463,6 +1521,47 @@ function Workspace() {
       </header>
       {dragging && <div className="dw-drop-overlay">释放文件以导入</div>}
 
+      {((section === "library" && selectedLibrary.length > 0) ||
+        registeredMissingMaterials.length > 0) && (
+        <div className="dw-top-bars">
+          {section === "library" && selectedLibrary.length > 0 && (
+            <div className="rf-batch-bar" role="region" aria-label="共同清洗多选操作条">
+              <div className="rf-batch-bar__info">
+                <span className="rf-batch-bar__title">
+                  工程资料共同清洗准备 · 已勾选 {selectedLibrary.length} 份
+                </span>
+                <span className="rf-batch-bar__names">已选：{selectedLibraryNames.join("、")}</span>
+              </div>
+              <div className="rf-batch-bar__actions">
+                <Button size="small" type="primary" onClick={() => setShowLibrarySelection(true)}>
+                  查看已选并联合清洗（{selectedLibrary.length}）
+                </Button>
+                <Button size="small" onClick={() => setSelectionParam([])}>
+                  清空勾选
+                </Button>
+              </div>
+            </div>
+          )}
+          {registeredMissingMaterials.length > 0 && (
+            <div className="dw-missing-bar" role="status" data-missing-materials="readonly">
+              <span className="dw-missing-bar__head">
+                工程上下文登记缺项（只读，{registeredMissingMaterials.length} 项）：
+              </span>
+              <ul className="dw-missing-bar__list">
+                {registeredMissingMaterials.map((entry) => (
+                  <li
+                    key={`${entry.scopeName}|${entry.processName}|${entry.material}`}
+                    className="dw-missing-bar__item"
+                  >
+                    {entry.material}（{entry.scopeName} · {entry.processName}）
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="dw-body">
         <aside className="dw-library" aria-label="资料导航">
           <Tabs
@@ -1776,13 +1875,21 @@ function Workspace() {
                 {material && (
                   <span>登记于 {formatLocalDateTimeV1(material.original.recordedAt)}</span>
                 )}
-                <Tag>
+                <StatusTag
+                  tone={
+                    item.parseStatus === "parsed"
+                      ? "success"
+                      : item.parseStatus === "failed"
+                        ? "failed"
+                        : "neutral"
+                  }
+                >
                   {item.parseStatus === "parsed"
                     ? "已解析"
                     : item.parseStatus === "failed"
                       ? "解析失败"
                       : "未解析"}
-                </Tag>
+                </StatusTag>
               </>
             )
           }

@@ -37,10 +37,12 @@ export function GraphView({
   nodes,
   edges,
   height,
+  focusedNodeId,
 }: {
   nodes: { id: string; name: string; category: string }[];
   edges: { source: string; target: string; label?: string }[];
   height: number;
+  focusedNodeId?: string;
 }) {
   const theme = useChartTheme();
   const styles = GRAPH_CATEGORY_STYLES(theme);
@@ -98,6 +100,7 @@ export function GraphView({
         emphasis: { disabled: true },
         data: nodes.map((n) => {
           const st = styles[n.category] ?? fallbackStyle;
+          const focused = focusedNodeId !== undefined && n.id === focusedNodeId;
           return {
             id: n.id,
             name: n.name,
@@ -106,9 +109,8 @@ export function GraphView({
             symbolSize: [160, 42],
             itemStyle: {
               color: theme.neutralSoft,
-              // 边框是可选视觉细节：缺省时只给填充色，不写 undefined 字段。
-              borderColor: st.borderColor ?? theme.border,
-              borderWidth: st.borderWidth ?? 1,
+              borderColor: focused ? theme.primary : (st.borderColor ?? theme.border),
+              borderWidth: focused ? 2.5 : (st.borderWidth ?? 1),
             },
             label: { color: theme.text },
           };
@@ -125,6 +127,7 @@ export function GraphView({
   const ref = useChart(option, [
     JSON.stringify(nodes),
     JSON.stringify(edges),
+    focusedNodeId,
     graphHeight,
     graphWidth,
     theme.primary,

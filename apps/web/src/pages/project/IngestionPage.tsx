@@ -5,7 +5,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { Card } from "../../components/Card";
 import { DataTable, type DataTableColumn } from "../../components/DataTable";
 import { PageStateView } from "../../components/PageStateView";
-import { SectionTabs } from "../../components/SectionTabs";
+import { StatusTag } from "../../components/StatusTag";
 import {
   useCurrentUnit,
   useEngineering,
@@ -22,7 +22,7 @@ import { readAgentTaskList, type AgentTaskListView } from "../../api/agentAuditO
 import { useAgentTaskOptional } from "../../agent/AgentTaskProvider";
 
 import { IngestionFacts } from "./IngestionFacts";
-import { PROJECT_INGESTION_NAVIGATION_ITEMS_V1 } from "./projectNavigation";
+import { ProjectNavigationGroups } from "./ProjectNavigationGroups";
 import type { KindRefView } from "../../api/engineeringWorkspace";
 import "./ProjectWorkspace.css";
 
@@ -174,7 +174,7 @@ export default function IngestionPage() {
           </div>
         </header>
 
-        <SectionTabs items={[...PROJECT_INGESTION_NAVIGATION_ITEMS_V1]} />
+        <ProjectNavigationGroups />
 
         <div className="pjwf-regions">
           <Card title="接入来源">
@@ -331,7 +331,23 @@ export default function IngestionPage() {
                           columns={agentColumns}
                           rows={list.items.map((item) => ({
                             task: item.agentTaskRef.reference.entityId,
-                            status: item.status,
+                            status: (
+                              <StatusTag
+                                tone={
+                                  item.status === "completed"
+                                    ? "success"
+                                    : item.status === "failed" || item.status === "cancelled"
+                                      ? "failed"
+                                      : item.status === "waiting"
+                                        ? "warn"
+                                        : item.status === "running" || item.status === "pending"
+                                          ? "running"
+                                          : "neutral"
+                                }
+                              >
+                                {item.status}
+                              </StatusTag>
+                            ),
                             updatedAt: item.updatedAt,
                             link: (
                               <Link

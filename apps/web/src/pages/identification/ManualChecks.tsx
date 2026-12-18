@@ -14,6 +14,7 @@ import {
 } from "../../api/unitIdentification";
 import { ConfirmButton, useProjectConfirmationScope } from "../../components/ConfirmButton";
 import { formatLocalDateTimeV1 } from "../../components/HistoryBatchList";
+import { StatusTag } from "../../components/StatusTag";
 
 type Check = NonNullable<IdentificationRunDetailView["manualChecks"]>[number];
 const outcomes = { satisfied: "满足", unsatisfied: "不满足", unknown: "暂无法判断" };
@@ -144,36 +145,46 @@ export function ManualChecks({
   return (
     <>
       {!checks.length && <p>当前未读到核查清单，请项目管理员检查规则发布范围和资料权限。</p>}
-      {checks.map((check, index) => (
-        <section key={JSON.stringify([check.requiredManifestRef, check.ruleRef, check.checkRefs])}>
-          <h4>
-            {check.name} · {check.target}
-          </h4>
-          <p>
-            {formatLocalDateTimeV1(check.observedAt)} · {check.requirement}
-          </p>
-          <p>所需依据包括{check.requiredEvidence.join("、")}。</p>
-          {check.ready ? (
-            <p>已核查，满足要求。</p>
-          ) : allowed ? (
-            editing === index || checks.length === 1 ? (
-              <CheckForm
-                item={check}
-                onSaved={() => {
-                  setEditing(undefined);
-                  refresh();
-                }}
-              />
+      <div className="rf-check-list">
+        {checks.map((check, index) => (
+          <section
+            key={JSON.stringify([check.requiredManifestRef, check.ruleRef, check.checkRefs])}
+            className={`rf-check-card${check.ready ? "" : " is-pending"}`}
+          >
+            <div className="rf-check-card__head">
+              <h4>
+                {check.name} · {check.target}
+              </h4>
+              <StatusTag tone={check.ready ? "success" : "warn"}>
+                {check.ready ? "已核查" : "待核查"}
+              </StatusTag>
+            </div>
+            <p>
+              {formatLocalDateTimeV1(check.observedAt)} · {check.requirement}
+            </p>
+            <p>所需依据包括{check.requiredEvidence.join("、")}。</p>
+            {check.ready ? (
+              <p>已核查，满足要求。</p>
+            ) : allowed ? (
+              editing === index || checks.length === 1 ? (
+                <CheckForm
+                  item={check}
+                  onSaved={() => {
+                    setEditing(undefined);
+                    refresh();
+                  }}
+                />
+              ) : (
+                <button type="button" className="runs-page-btn" onClick={() => setEditing(index)}>
+                  填写核查结果
+                </button>
+              )
             ) : (
-              <button type="button" onClick={() => setEditing(index)}>
-                填写核查结果
-              </button>
-            )
-          ) : (
-            <p>请项目管理员核查后刷新本页。</p>
-          )}
-        </section>
-      ))}
+              <p>请项目管理员核查后刷新本页。</p>
+            )}
+          </section>
+        ))}
+      </div>
       {ready && !resumeWaiting && (
         <p>
           核查已齐备，请原发起人刷新本任务继续。{status?.missing[0]}

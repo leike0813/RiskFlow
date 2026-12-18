@@ -1,3 +1,5 @@
+@import "./workspaceLayout.css";
+
 .mjimp-page > .card + .card {
   margin-top: var(--space-3);
 }
@@ -189,6 +191,73 @@
 .mjimp-link-button:hover {
   border-color: var(--blue);
   color: var(--blue);
+}
+
+/* 4 步监测导入向导与同类测点共享设置栏 */
+.rf-stepper--4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-bottom: var(--space-3);
+}
+
+.rf-bulk-bar {
+  padding: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-3);
+  border: 1px solid var(--blue-border);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.rf-bulk-bar__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.rf-bulk-bar__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-3);
+  align-items: end;
+}
+
+.rf-bulk-table-wrap {
+  position: relative;
+  overflow-x: auto;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  margin-bottom: var(--space-3);
+}
+
+.rf-bulk-table-wrap .ant-table-cell.rf-sticky-col {
+  background: var(--card);
+  border-left: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.rf-bulk-table-wrap .ant-table-thead > tr > th.rf-sticky-col {
+  background: var(--surface-subtle);
+}
+
+.rf-bulk-table-wrap .is-row-missing > td {
+  background: var(--warn-amber-soft);
+}
+
+@media (max-width: 74rem) {
+  .rf-stepper--4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 40rem) {
+  .rf-stepper--4 {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (max-width: 48rem) {

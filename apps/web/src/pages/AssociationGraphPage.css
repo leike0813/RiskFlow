@@ -1,29 +1,50 @@
 .graph-hint {
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--text-2);
-  margin-bottom: 4px;
+  margin-bottom: var(--space-1);
+}
+
+.rf-topo-wrap {
+  width: 100%;
+  overflow-x: auto;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  margin: var(--space-2) 0 var(--space-3);
+}
+
+.graph-focus-panel {
+  margin-bottom: var(--space-3);
+  padding: 10px var(--space-3);
+  border: 1px solid var(--blue-border);
+  border-radius: var(--radius-sm);
+  background: var(--blue-soft);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text);
 }
 
 .graph-subject-select {
   width: 100%;
-  height: 32px;
+  height: var(--control-height);
   padding: 0 10px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--card);
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 
 .graph-page-btn {
   height: 26px;
-  margin-left: 8px;
+  margin-left: var(--space-2);
   padding: 0 10px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--card);
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--text-xs);
   cursor: pointer;
 }
 
@@ -39,9 +60,10 @@
 
 .graph-node-links {
   list-style: none;
+  padding: 0;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 16px;
+  gap: var(--space-2);
   margin-top: 10px;
 }
 
@@ -49,7 +71,29 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  font-size: var(--text-xs);
+}
+
+.graph-node-focus-btn {
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.graph-node-focus-btn[aria-pressed="true"] {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-weight: 600;
 }
 
 .graph-node-kind {

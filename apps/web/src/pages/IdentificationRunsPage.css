@@ -1,17 +1,123 @@
-/* 识别任务列表（/identification）：run-list 驱动的有界分页列表 */
+@import "./workspaceLayout.css";
+
+/* 识别任务列表（/identification）：run-list 驱动的有界分页列表与按单元预检卡片阵列 */
 
 .runs-dim {
   color: var(--text-2);
 }
 
+.runs-scope-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+}
+
+.identification-all-scopes {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.identification-all-scopes input[type="checkbox"] {
+  accent-color: var(--blue);
+}
+
+/* 按单元预检卡片阵列（原型 styles.css:3134-3195，消费 ui-01 令牌） */
+.rf-precheck-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.rf-precheck-card {
+  padding: 13px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.rf-precheck-card.is-ready {
+  border-color: var(--blue-border);
+  background: var(--surface-subtle);
+}
+
+.rf-precheck-card.is-blocked {
+  border-color: var(--warn-amber-border);
+  background: var(--warn-amber-soft);
+}
+
+.rf-precheck-card.is-error {
+  border-color: var(--error-border);
+  background: var(--error-soft);
+}
+
+.rf-precheck-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.rf-precheck-card__title {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.rf-precheck-detail {
+  padding: 10px var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text-2);
+}
+
+.rf-precheck-detail ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.rf-precheck-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: auto;
+  padding-top: var(--space-1);
+}
+
 .runs-filter {
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 6px;
+  height: var(--control-height);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--card);
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 
 .runs-task {
@@ -28,18 +134,18 @@
 
 .runs-paging {
   display: flex;
-  gap: 8px;
-  margin-top: 12px;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
 }
 
 .runs-page-btn {
-  height: 30px;
+  min-height: var(--control-height);
   padding: 0 14px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--card);
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--text-sm);
   cursor: pointer;
 }
 
@@ -51,4 +157,10 @@
 .runs-page-btn:hover:not(:disabled) {
   border-color: var(--blue);
   color: var(--blue);
+}
+
+@media (max-width: 60rem) {
+  .rf-precheck-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

@@ -27,16 +27,17 @@ import {
 } from "../api/operations";
 import {
   ACCEPTANCE_KIND_LABEL,
+  CONFIDENCE_BASIS_LABEL,
   IDENTIFICATION_ROUTE_TITLES,
   identificationTabs,
   processNodeLabel,
+  RECORD_EFFECT_LABEL,
 } from "./identificationShared";
 import { RiskIdentificationBody } from "../components/RiskDetailDrawer";
 import { GraphSection, SubjectSelector } from "./AssociationGraphPage";
 import { RiskTraceSection } from "./RiskTraceSection";
 import { inspectorVisibleForMode, ViewModeInspector } from "./InspectorPanel";
 import { RiskRecordActivities } from "./RiskRecordActivities";
-import { GovernanceStats } from "./knowledgeShared";
 import "./RiskDetailPage.css";
 
 function RiskDownstream({ riskRef, tasks = false }: { riskRef: KindRef; tasks?: boolean }) {
@@ -323,16 +324,23 @@ function RiskDetailContent() {
   return (
     <>
       <div className="page rdp">
-        <header className="page-header">
+        <header className="page-header" data-risk-header="identification">
           <div>
+            <Link className="rdp-back-link" to={projectPath(pages.S3.path)}>
+              ← 返回{pages.S3.title}
+            </Link>
             <h1 className="page-title">
               {record?.riskEvent ??
                 IDENTIFICATION_ROUTE_TITLES["/identification/records/:recordId"]}
             </h1>
             <p className="page-subtitle">
-              {record === undefined
+              {record === undefined || state.kind !== "ready"
                 ? "按风险来源、风险因素与证据核对记录"
-                : `${record.riskFactor} · ${processNodeLabel(state.kind === "ready" ? state.value.detail.processNodeName : undefined)}`}
+                : `${
+                    state.value.detail.engineeringProcessName ??
+                    state.value.detail.placement?.engineeringProcessName ??
+                    "工程工序未登记"
+                  } · ${processNodeLabel(state.value.detail.processNodeName)}`}
             </p>
           </div>
           {state.kind === "ready" && (
@@ -348,9 +356,17 @@ function RiskDetailContent() {
                   ? ACCEPTANCE_KIND_LABEL.review
                   : ACCEPTANCE_KIND_LABEL.automatic}
               </StatusTag>
-              {state.value.detail.supersededBy !== undefined && (
-                <StatusTag tone="failed">已被取代</StatusTag>
-              )}
+              <StatusTag
+                tone={state.value.detail.supersededBy === undefined ? "success" : "failed"}
+              >
+                {state.value.detail.supersededBy === undefined
+                  ? RECORD_EFFECT_LABEL.current
+                  : RECORD_EFFECT_LABEL.superseded}
+              </StatusTag>
+              {state.value.detail.basisSuperseded && <StatusTag tone="warn">依据已作废</StatusTag>}
+              <Link className="rdp-tab" to={projectPath(assessmentHref(state.value.detail))}>
+                前往评估
+              </Link>
             </div>
           )}
         </header>
@@ -403,37 +419,62 @@ function RiskDetailContent() {
               <RiskTraceSection detail={detail} evidenceSources={evidenceSources} onRetry={retry} />
             ) : (
               <div className="rdp-grid">
-                <div>
-                  <ObjectScope unit={detail.placement?.unit} />
-                  {detail.engineeringProcessName ?? detail.placement?.engineeringProcessName}
-                  {detail.placement?.bindingStatus === "unbound" && " · 工序未绑定"}
-                  {detail.placement?.bindingStatus === "pending-review" && " · 工序待复核"}
-                  {detail.placement?.classification === "pending" && " · 待归类"}
-                  {detail.basisSuperseded && <strong>依据已作废</strong>}
-                </div>
-                <GovernanceStats
-                  items={[
-                    {
-                      label: "置信度",
-                      value: `${(detail.compositeConfidence.value * 100).toFixed(1)}%`,
-                    },
-                    { label: "风险要素关系", value: detail.record.riskElementRelations.length },
-                    { label: "风险机理", value: detail.riskMechanismEntryIds.length },
-                  ]}
-                />
-                <RiskAssessments
-                  key={`${detail.riskRecordRef.reference.entityId}@${detail.riskRecordRef.reference.versionId}`}
-                  riskRef={detail.riskRecordRef}
-                />
-                <Card title="识别来源">
-                  <Link
-                    to={projectPath(
-                      `/identification/runs/${encodeURIComponent(detail.identificationRunRef.reference.entityId)}?version=${encodeURIComponent(detail.identificationRunRef.reference.versionId)}`,
-                    )}
-                  >
-                    查看识别运行与检索结果
-                  </Link>
-                </Card>
+                <section
+                  className="rf-s6-metrics"
+                  data-risk-metrics="identification"
+                  aria-label="识别事实摘要"
+                >
+                  <div className="rf-s6-metric">
+                    <span className="rf-s6-metric__label">空间区段 × 工程工序 × 泛化节点</span>
+                    <span className="rf-s6-metric__value">
+                      <ObjectScope unit={detail.placement?.unit} />
+                      {detail.engineeringProcessName ??
+                        detail.placement?.engineeringProcessName ??
+                        "工序未登记"}
+                    </span>
+                    <span className="rf-s6-metric__sub">
+                      {processNodeLabel(detail.processNodeName)}
+                      {detail.placement?.bindingStatus === "unbound" && " · 工序未绑定"}
+                      {detail.placement?.bindingStatus === "pending-review" && " · 工序待复核"}
+                      {detail.placement?.classification === "pending" && " · 待归类"}
+                    </span>
+                  </div>
+                  <div className="rf-s6-metric">
+                    <span className="rf-s6-metric__label">综合置信度与依据</span>
+                    <span className="rf-s6-metric__value mono">
+                      {(detail.compositeConfidence.value * 100).toFixed(1)}%
+                    </span>
+                    <span className="rf-s6-metric__sub">
+                      {detail.compositeConfidence.basis
+                        .map((entry) => CONFIDENCE_BASIS_LABEL[entry] ?? "其它已登记依据")
+                        .join(" · ") || "已登记置信度"}
+                    </span>
+                  </div>
+                  <div className="rf-s6-metric">
+                    <span className="rf-s6-metric__label">风险要素关系</span>
+                    <span className="rf-s6-metric__value mono">
+                      {detail.record.riskElementRelations.length} 组
+                    </span>
+                    <span className="rf-s6-metric__sub">
+                      模型置信度 {detail.record.modelConfidence.toFixed(2)}（只读）
+                    </span>
+                  </div>
+                  <div className="rf-s6-metric">
+                    <span className="rf-s6-metric__label">关联机理与识别来源</span>
+                    <span className="rf-s6-metric__value mono">
+                      {detail.riskMechanismEntryIds.length} 条机理
+                    </span>
+                    <span className="rf-s6-metric__sub">
+                      <Link
+                        to={projectPath(
+                          `/identification/runs/${encodeURIComponent(detail.identificationRunRef.reference.entityId)}?version=${encodeURIComponent(detail.identificationRunRef.reference.versionId)}`,
+                        )}
+                      >
+                        查看识别运行与检索结果
+                      </Link>
+                    </span>
+                  </div>
+                </section>
                 <RiskIdentificationBody
                   detail={detail}
                   evidenceSources={evidenceSources}
@@ -442,20 +483,36 @@ function RiskDetailContent() {
                   onRetry={retry}
                 />
                 <ViewModeInspector detail={detail} />
-                <RiskDownstream
-                  key={`warnings:${detail.riskRecordRef.reference.entityId}@${detail.riskRecordRef.reference.versionId}`}
-                  riskRef={detail.riskRecordRef}
-                />
-                <RiskDownstream
-                  key={`tasks:${detail.riskRecordRef.reference.entityId}@${detail.riskRecordRef.reference.versionId}`}
-                  riskRef={detail.riskRecordRef}
-                  tasks
-                />
-                <RiskRecordActivities
-                  key={`audit:${detail.riskRecordRef.reference.entityId}@${detail.riskRecordRef.reference.versionId}`}
-                  riskRef={detail.riskRecordRef}
-                />
-                <AssociatedObjects subjectRef={detail.riskRecordRef} />
+                <section
+                  className="rdp-downstream"
+                  data-risk-downstream="true"
+                  aria-label="独立下游读区"
+                >
+                  <div className="rdp-downstream__head">
+                    <h2 className="rdp-downstream__title">下游评估、预警、处置与操作留痕</h2>
+                    <span className="rdp-dim">
+                      以下目录各自按精确风险版本独立读取，任一来源无权或失败不影响上方识别正文。
+                    </span>
+                  </div>
+                  <RiskAssessments
+                    key={`${detail.riskRecordRef.reference.entityId}@${detail.riskRecordRef.reference.versionId}`}
+                    riskRef={detail.riskRecordRef}
+                  />
+                  <RiskDownstream
+                    key={`warnings:${detail.riskRecordRef.reference.entityId}@${detail.riskRecordRef.reference.versionId}`}
+                    riskRef={detail.riskRecordRef}
+                  />
+                  <RiskDownstream
+                    key={`tasks:${detail.riskRecordRef.reference.entityId}@${detail.riskRecordRef.reference.versionId}`}
+                    riskRef={detail.riskRecordRef}
+                    tasks
+                  />
+                  <RiskRecordActivities
+                    key={`audit:${detail.riskRecordRef.reference.entityId}@${detail.riskRecordRef.reference.versionId}`}
+                    riskRef={detail.riskRecordRef}
+                  />
+                  <AssociatedObjects subjectRef={detail.riskRecordRef} />
+                </section>
               </div>
             );
           }}

@@ -44,6 +44,7 @@ const refNodeId = (ref: KindRef) =>
 export function GraphSection({ detail }: { detail: RiskRecordDetailView }) {
   const projectPath = useProjectPath();
   const subject = detail.riskRecordRef;
+  const [focusedNodeId, setFocusedNodeId] = useState<string>();
   const { state, retry } = usePageQuery(
     (projectId, signal) => readAssociationGraphLinks(projectId, subject, signal),
     [subject.reference.entityId, subject.reference.versionId],
@@ -52,7 +53,7 @@ export function GraphSection({ detail }: { detail: RiskRecordDetailView }) {
     <PageStateView
       state={state}
       title="工序风险关联图谱"
-      emptyMessage="该风险记录暂无关联关系"
+      emptyMessage="该风险记录暂无可证明的投影关联边"
       forbiddenHint="无法查看该风险记录的关联关系，请确认访问范围或返回风险记录列表"
       onRetry={retry}
     >
@@ -92,14 +93,33 @@ export function GraphSection({ detail }: { detail: RiskRecordDetailView }) {
         }
         const nodes = [...nodeById.values()];
         const categories = [...new Set(nodes.map((node) => node.category))];
+        const focusedNode = focusedNodeId ? nodeById.get(focusedNodeId) : undefined;
+        const focusedEdges = focusedNode
+          ? edges.filter((edge) => edge.source === focusedNode.id || edge.target === focusedNode.id)
+          : [];
         return (
           <Card title="关联关系" extra={<GraphLegend categories={categories} />}>
             <p className="graph-hint">
-              {result.subjectName}：查看资料证据、工序、评估与处置之间的关系。可拖动节点、滚轮缩放。
+              {result.subjectName}：仅呈现可证明的投影关联边，点击下方节点可聚焦其关联关系。
             </p>
-            <GraphView nodes={nodes} edges={edges} height={480} />
+            <div className="rf-topo-wrap" data-association-graph="provable">
+              <GraphView
+                nodes={nodes}
+                edges={edges}
+                height={480}
+                {...(focusedNode ? { focusedNodeId: focusedNode.id } : {})}
+              />
+            </div>
+            {focusedNode && (
+              <div className="graph-focus-panel" role="status">
+                <strong>
+                  已聚焦：{focusedNode.name}（{focusedNode.category}）
+                </strong>
+                <span> · 关联边 {focusedEdges.length} 条</span>
+              </div>
+            )}
             <details>
-              <summary>浏览关联关系</summary>
+              <summary>浏览关联关系（{edges.length} 条投影边）</summary>
               <ul>
                 {edges.map((edge, index) => (
                   <li key={index}>
@@ -109,20 +129,34 @@ export function GraphSection({ detail }: { detail: RiskRecordDetailView }) {
                 ))}
               </ul>
             </details>
-            <ul className="graph-node-links">
+            <ul className="graph-node-links" aria-label="图谱节点聚焦与穿透">
               {nodes.map((node) => {
                 const { entityId, versionId } = node.ref.reference;
                 const deepLink =
                   node.ref.kind === "standardized-risk-record"
                     ? `${objectPath(pages.S6.path, entityId)}?version=${encodeURIComponent(versionId)}`
-                    : undefined;
+                    : node.ref.kind === "risk-assessment-record"
+                      ? `/assessment/records/${encodeURIComponent(entityId)}?version=${encodeURIComponent(versionId)}`
+                      : undefined;
+                const focused = focusedNodeId === node.id;
                 return (
                   <li key={node.id}>
-                    <span className="graph-node-kind">{node.name}</span>
+                    <button
+                      type="button"
+                      className="graph-node-focus-btn"
+                      aria-pressed={focused}
+                      onClick={() => setFocusedNodeId(focused ? undefined : node.id)}
+                    >
+                      {node.name}
+                    </button>
                     {deepLink === undefined ? (
-                      <span className="graph-hint">{node.category}</span>
+                      <span className="graph-node-kind">{node.category}</span>
                     ) : (
-                      <Link to={projectPath(deepLink)}>查看风险记录</Link>
+                      <Link to={projectPath(deepLink)}>
+                        {node.ref.kind === "risk-assessment-record"
+                          ? "查看评估记录"
+                          : "查看风险记录"}
+                      </Link>
                     )}
                   </li>
                 );

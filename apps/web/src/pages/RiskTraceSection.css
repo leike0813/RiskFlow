@@ -1,4 +1,9 @@
 .et-intro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
   font-size: var(--text-sm);
   line-height: var(--text-md-lh);
   color: var(--text-2);
@@ -9,32 +14,56 @@
   margin-bottom: var(--space-3);
 }
 
-/* 固定八段追溯链 4×2 卡片网格（窄容器/检查器内自动降列，消费 ui-01 令牌） */
+.et-intro-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* 固定八段追溯链（宽幅页签 4×2 卡片网格；检查器内为带连接线的单列纵链） */
 .rf-trace-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
 }
 
+.rf-trace-node-wrap {
+  position: relative;
+  display: flex;
+}
+
+.rf-trace-connector {
+  display: none;
+}
+
 .rf-trace-step {
+  position: relative;
+  z-index: 1;
+  width: 100%;
   padding: 11px var(--space-3);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--card);
   display: flex;
   flex-direction: column;
   gap: 6px;
   min-width: 0;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
 }
 
 .rf-trace-step.is-linked {
-  border-color: var(--success-border);
+  border-color: var(--blue-border);
+  background: var(--card);
 }
 
-.rf-trace-step.is-missing {
+.rf-trace-step.is-missing,
+.et-node--absent {
   border-style: dashed;
-  border-color: var(--warn-amber-border);
-  background: var(--warn-amber-soft);
+  border-color: var(--border-strong);
+  background: var(--surface-subtle);
 }
 
 .rf-trace-step__top {
@@ -45,29 +74,40 @@
 
 .et-order {
   flex: none;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border-radius: var(--radius-full);
   background: var(--blue);
   color: var(--card);
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: 11px;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
 
-.rf-trace-step.is-linked .et-order {
+.rf-trace-step.is-missing .et-order {
+  background: var(--text-3);
+  color: var(--card);
+}
+
+.et-state-chip {
+  margin-left: auto;
+  font-size: 11px;
+  line-height: 16px;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
   background: var(--success-soft);
   color: var(--success);
   border: 1px solid var(--success-border);
+  white-space: nowrap;
 }
 
-.rf-trace-step.is-missing .et-order {
-  background: var(--card);
-  color: var(--warn-amber);
-  border: 1px solid var(--warn-amber-border);
+.et-state-chip.is-missing {
+  background: var(--surface-muted);
+  color: var(--text-3);
+  border-color: var(--border);
 }
 
 .et-main {
@@ -92,11 +132,23 @@
   color: var(--text);
 }
 
+.et-version {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-3);
+}
+
 .et-name {
   font-size: var(--text-xs);
   line-height: var(--text-xs-lh);
   color: var(--text-2);
   overflow-wrap: anywhere;
+}
+
+.et-link-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .et-evidence {
@@ -116,9 +168,116 @@
   text-decoration: underline;
 }
 
-/* 同屏检查器侧栏内保持单列紧凑阅读 */
+/* 同屏检查器侧栏内呈现为带纵向链边连线的紧凑 1–8 段链路 */
 [data-region-kind="inspector"] .rf-trace-grid {
   grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+[data-region-kind="inspector"] .rf-trace-connector {
+  display: block;
+  position: absolute;
+  left: 22px;
+  top: 32px;
+  bottom: -8px;
+  width: 1.5px;
+  background: var(--border-strong);
+  z-index: 0;
+}
+
+[data-region-kind="inspector"] .rf-trace-connector.is-proved {
+  background: var(--blue-border);
+}
+
+/* 第 5 段评估冻结配置只读引导盒（严禁伪造重放按钮） */
+.rf-frozen-box {
+  margin-top: var(--space-3);
+  padding: var(--space-3) 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.rf-frozen-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.rf-frozen-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rf-frozen-sub {
+  margin: 2px 0 0;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text-2);
+}
+
+.rf-frozen-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.rf-frozen-btn {
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--card);
+  color: var(--text);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  cursor: pointer;
+}
+
+.rf-frozen-btn:hover {
+  border-color: var(--blue-border);
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.rf-frozen-detail {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.rf-frozen-grid {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--space-2) var(--space-3);
+}
+
+.rf-frozen-grid dt {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-3);
+}
+
+.rf-frozen-grid dd {
+  margin: 2px 0 0;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text);
+  word-break: break-all;
+}
+
+.rf-frozen-footer {
+  font-size: var(--text-xs);
 }
 
 @media (max-width: 74rem) {

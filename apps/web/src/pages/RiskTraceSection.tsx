@@ -1,10 +1,11 @@
 import { Link } from "react-router-dom";
 import { Card } from "../components/Card";
 import { PageStateView } from "../components/PageStateView";
+import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { useProjectPath } from "../api/engineering";
 import type { RiskRecordDetailView, VersionRef } from "../api/operations";
-import { TraceChainView, useRiskTraceChain } from "./traceChain";
+import { AssessmentFrozenBasisBox, TraceChainView, useRiskTraceChain } from "./traceChain";
 import "./RiskTraceSection.css";
 
 export interface RiskTraceSectionProps {
@@ -32,6 +33,7 @@ export function RiskTraceSection({ detail, evidenceSources, onRetry }: RiskTrace
   });
   const recordRef = detail.riskRecordRef;
   const recordEntityId = recordRef.reference.entityId;
+  const provedCount = chain.filter((node) => node.absent === undefined).length;
 
   return (
     <PageStateView
@@ -42,22 +44,27 @@ export function RiskTraceSection({ detail, evidenceSources, onRetry }: RiskTrace
       onRetry={retry}
     >
       {() => (
-        <Card title="端到端追溯链">
+        <Card
+          title="端到端追溯链"
+          extra={<StatusTag tone="success">已证明 {provedCount} / 8 段</StatusTag>}
+        >
           <div className="et-intro">
-            按资料证据、工序、风险、评估与处置的顺序核对这条风险记录的来源和去向。
-            资料段可打开证据定位，已有下游结果可直接进入。
-          </div>
-          <div className="et-intro">
-            <Link
-              className="et-jump"
-              to={projectPath(
-                `/review-audit/audit?subjectKind=${encodeURIComponent(recordRef.kind)}&subjectId=${encodeURIComponent(recordEntityId)}&subjectVersion=${encodeURIComponent(recordRef.reference.versionId)}`,
-              )}
-            >
-              查看该记录的审计活动
-            </Link>
+            <span>
+              按资料段、工序、机理、风险记录、评估、预警、处置与偏差校准的固定顺序核对；实线为已登记事实，虚线为当前未成立环节。
+            </span>
+            <div className="et-intro-actions">
+              <Link
+                className="et-jump"
+                to={projectPath(
+                  `/review-audit/audit?subjectKind=${encodeURIComponent(recordRef.kind)}&subjectId=${encodeURIComponent(recordEntityId)}&subjectVersion=${encodeURIComponent(recordRef.reference.versionId)}`,
+                )}
+              >
+                查看该记录的审计活动
+              </Link>
+            </div>
           </div>
           <TraceChainView chain={chain} />
+          <AssessmentFrozenBasisBox assessmentRef={refs.assessment} />
           <TechnicalDetails
             items={[
               {

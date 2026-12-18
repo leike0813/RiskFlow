@@ -96,6 +96,7 @@ export interface AgentTaskContextValue extends AgentTaskSnapshot {
   readonly actionPage: AgentSegmentState<AgentActionEntryView>;
   readonly candidatePage: AgentSegmentState<AgentCandidateEntryView>;
   readonly validationPage: AgentValidationSegmentState;
+  readonly filters: AgentTaskFilters;
   setFilters: (next: AgentTaskFilters) => void;
   openTask: (taskRef: Pick<AgentTaskRefView, "kind" | "reference">) => void;
   closeTask: () => void;
@@ -559,6 +560,7 @@ export function AgentTaskProvider(props: {
       actionPage,
       candidatePage,
       validationPage,
+      filters,
       retainView,
       setFilters: (next) => {
         setListCursor(undefined);
@@ -648,6 +650,7 @@ export function AgentTaskProvider(props: {
       actionPage,
       candidatePage,
       validationPage,
+      filters,
       listCursor,
       load,
       loadActionPage,

@@ -12,7 +12,10 @@ import type {
 } from "@riskflow/contracts/ports";
 
 import { createC09Client, type C09Fetch } from "../src/api/http.js";
-import { QUALITY_EVALUATION_QUERY_OPERATION_V1 } from "../src/quality/operation.js";
+import {
+  QUALITY_EVALUATION_QUERY_OPERATION_V1,
+  summarizeQualityMetrics,
+} from "../src/quality/operation.js";
 import {
   loadQualitySummaries,
   QualityPage,
@@ -250,5 +253,36 @@ describe("C36 质量评估页面", () => {
     const pending = load(inflight, controller.signal);
     controller.abort();
     await expect(pending).resolves.toBeNull();
+  });
+
+  it("多批次质量摘要展示样本口径横幅、实时派生统计与当前批次 7 项指标且无假导出入口", () => {
+    const secondSummary: QualityEvaluationSummaryV1 = {
+      ...summaries[0]!,
+      reportArtifactRef: {
+        kind: "content-artifact",
+        reference: { entityId: "quality-report-2", versionId: `sha256:${"b".repeat(64)}` },
+      },
+      sampleKind: "deidentified-real",
+      label: "脱敏复核批次",
+      createdAt: "2026-09-24T00:00:00.000Z",
+    };
+    const stats = summarizeQualityMetrics(summaries[0]!);
+    expect(stats).toEqual({
+      total: 7,
+      computedCount: 6,
+      notComputableCount: 1,
+      evidenceCount: 1,
+    });
+
+    const html = renderPage(
+      qualityPageView({ kind: "ready", value: [summaries[0]!, secondSummary] }, REVISION_REF),
+    );
+    expect(html).toContain('data-quality-sample-banner="true"');
+    expect(html).toContain('data-quality-sample-kind="synthetic"');
+    expect((html.match(/data-quality-metric=/g) ?? []).length).toBe(7);
+    expect(html).toContain(`data-quality-batch-row="${REPORT_ID}"`);
+    expect(html).toContain('data-quality-batch-row="quality-report-2"');
+    expect(html).not.toContain("SRC-EXP-QUAL");
+    expect(html).not.toContain("108");
   });
 });

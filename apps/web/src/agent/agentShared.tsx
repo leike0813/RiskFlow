@@ -196,21 +196,26 @@ export function AgentBudgetV2Summary({ budget }: { readonly budget: AgentBudgetV
   if (budget.policy.maxTurns === undefined || budget.ledger.startedTurns === undefined)
     return <AgentEmpty>旧版预算策略</AgentEmpty>;
   return (
-    <AgentFields>
-      <AgentField label="执行轮次">
-        <span className="mono">
+    <div className="rf-budget-grid" data-agent-budget-grid="true">
+      <div className="rf-budget-card">
+        <span className="rf-budget-label">执行轮次（主控）</span>
+        <span className="rf-budget-value mono">
           {budget.ledger.startedTurns} / {budget.policy.maxTurns}
         </span>
-      </AgentField>
-      <AgentField label="累计加权 Token（保护上限）">
-        <span className="mono">
+      </div>
+      <div className="rf-budget-card">
+        <span className="rf-budget-label">累计加权 Token（保护上限）</span>
+        <span className="rf-budget-value mono">
           {budget.ledger.usedWeightedTokens ?? 0} / {budget.policy.maxWeightedTokens ?? "—"}
         </span>
-      </AgentField>
-      <AgentField label="计量质量">
-        {label(AGENT_USAGE_QUALITY_LABELS, budget.ledger.usageQuality ?? "unknown")}
-      </AgentField>
-    </AgentFields>
+      </div>
+      <div className="rf-budget-card">
+        <span className="rf-budget-label">计量质量</span>
+        <span className="rf-budget-value">
+          {label(AGENT_USAGE_QUALITY_LABELS, budget.ledger.usageQuality ?? "unknown")}
+        </span>
+      </div>
+    </div>
   );
 }
 

@@ -475,14 +475,18 @@ function RiskDetailContent() {
                     </span>
                   </div>
                 </section>
-                <RiskIdentificationBody
-                  detail={detail}
-                  evidenceSources={evidenceSources}
-                  traceHref={traceHref}
-                  assessmentEntryHref={assessmentHref(detail)}
-                  onRetry={retry}
-                />
-                <ViewModeInspector detail={detail} />
+                <div className={full ? "rdp-main-split" : "rdp-main-single"}>
+                  <div className="rdp-main-primary">
+                    <RiskIdentificationBody
+                      detail={detail}
+                      evidenceSources={evidenceSources}
+                      traceHref={traceHref}
+                      assessmentEntryHref={assessmentHref(detail)}
+                      onRetry={retry}
+                    />
+                  </div>
+                  <ViewModeInspector detail={detail} />
+                </div>
                 <section
                   className="rdp-downstream"
                   data-risk-downstream="true"

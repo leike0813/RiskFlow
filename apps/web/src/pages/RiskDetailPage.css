@@ -26,6 +26,28 @@
   gap: var(--space-4);
 }
 
+/* 完整视图下宿主正文与同屏全链路检查器双栏并列，窄宽自动折为单列 */
+.rdp-main-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.rdp-main-single,
+.rdp-main-primary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+@media (max-width: 1240px) {
+  .rdp-main-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* S6 顶部四格识别指标带（消费 ui-01 令牌，绝不混入评估等级/P/C） */
 .rf-s6-metrics {
   display: grid;

@@ -397,6 +397,11 @@ export function AssistantSession(props: AssistantSessionPropsV1): ReactElement {
                 )}
                 <AgentField label="创建时间">{timeLabel(detail.summary.createdAt)}</AgentField>
               </AgentFields>
+              {detail.summary.status === "pending" && (
+                <p className="ag-pending-note" role="status">
+                  当前任务处于排队等待状态，未占用执行与预算资源；系统不承诺未登记的队位或预计开始时间。
+                </p>
+              )}
               <TechnicalDetails
                 items={[
                   { label: "任务", value: versionValue(detail.summary.agentTaskRef.reference) },

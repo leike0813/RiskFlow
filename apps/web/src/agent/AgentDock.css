@@ -362,3 +362,123 @@
   gap: 4px;
   font-size: 13px;
 }
+
+/* S9 阶段行动时间轴与 V2 原台账预算卡片（三视图共享，消费 ui-01 令牌） */
+.rf-step-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-left: 2px solid var(--border);
+}
+
+.rf-step-tl-item {
+  position: relative;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rf-step-tl-item::before {
+  content: "";
+  position: absolute;
+  left: -22px;
+  top: 13px;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-full);
+  background: var(--blue);
+  border: 2px solid var(--card);
+}
+
+.rf-step-tl-item.is-done::before {
+  background: var(--success);
+}
+
+.rf-step-tl-item.is-waiting::before {
+  background: var(--warn-amber);
+}
+
+.rf-step-tl-item.is-failed::before {
+  background: var(--error);
+}
+
+.rf-step-tl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rf-step-tl-title {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rf-step-tl-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px var(--space-3);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-2);
+}
+
+.rf-budget-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: var(--space-2);
+}
+
+.rf-budget-card {
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.rf-budget-label {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-3);
+}
+
+.rf-budget-value {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.ag-pending-note {
+  margin: var(--space-2) 0 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--blue-border);
+  background: var(--blue-soft);
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+}
+
+@media (max-width: 640px) {
+  .rf-budget-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

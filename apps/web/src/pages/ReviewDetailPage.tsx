@@ -266,8 +266,8 @@ export function ApprovalPanel({
   return (
     <Card title="处理提交">
       {actions.includes("approve-revised-candidate") && (
-        <label>
-          修正候选
+        <label className="rv-form-field">
+          <span>修正候选</span>
           <select value={index} onChange={(event) => setIndex(Number(event.target.value))}>
             {revisions.map((item, i) => (
               <option key={i} value={i}>
@@ -280,8 +280,8 @@ export function ApprovalPanel({
       {actions.includes("submit-revised-candidate") && (
         <ResponseMonitoringPicker label="执行前监测" value={snapshot} onChange={setSnapshot} />
       )}
-      <label>
-        {withdrawn ? "新的提交理由" : "理由（退回或拒绝时必填）"}
+      <label className="rv-form-field">
+        <span>{withdrawn ? "新的提交理由" : "理由（退回或拒绝时必填）"}</span>
         <textarea
           maxLength={4000}
           value={reason}
@@ -367,6 +367,7 @@ export function IdentificationCandidateSection({
                 return (
                   <article
                     key={`${candidate.candidateRef.kind}:${reference.entityId}:${reference.versionId}`}
+                    className="rv-candidate-card"
                     data-identification-candidate-body={reference.entityId}
                   >
                     <h4>{`候选 ${index + 1}`}</h4>
@@ -606,6 +607,14 @@ function IdentificationBody({ detail, onDecided, readOnly }: BodyProps) {
 
 export function ApprovalBody({ detail, onDecided, readOnly = false }: BodyProps) {
   const { approvalSubmissionRef: ref, decision } = detail;
+  const statusTone =
+    detail.status === "approved"
+      ? "success"
+      : detail.status === "returned"
+        ? "failed"
+        : detail.status === "submitted"
+          ? "review"
+          : "neutral";
   return (
     <div
       className="rv-stack"
@@ -613,15 +622,19 @@ export function ApprovalBody({ detail, onDecided, readOnly = false }: BodyProps)
       data-review-status={detail.status}
     >
       <Card title={approvalLabels[ref.approvalPoint]}>
-        <p>
-          {statusLabels[detail.status]} · {formatLocalDateTimeV1(detail.submittedAt)}
-        </p>
-        {detail.submissionReason && <p>提交理由 · {detail.submissionReason}</p>}
+        <div className="rv-summary-row">
+          <StatusTag tone={statusTone}>{statusLabels[detail.status]}</StatusTag>
+          <span className="rv-summary-time">{formatLocalDateTimeV1(detail.submittedAt)}</span>
+        </div>
+        {detail.submissionReason && (
+          <div className="rv-reason-box">提交理由：{detail.submissionReason}</div>
+        )}
         {decision && (
-          <p>
-            {decisionLabels[decision.decision.kind] ?? decision.decision.kind} ·{" "}
-            {formatLocalDateTimeV1(decision.decidedAt)} {decision.reason}
-          </p>
+          <div className="rv-reason-box">
+            <strong>{decisionLabels[decision.decision.kind] ?? decision.decision.kind}</strong> ·{" "}
+            {formatLocalDateTimeV1(decision.decidedAt)}
+            {decision.reason ? ` · ${decision.reason}` : ""}
+          </div>
         )}
         <TechnicalDetails
           items={[

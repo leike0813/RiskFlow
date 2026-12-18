@@ -12,7 +12,12 @@ import { Icon } from "../components/icons";
 import { useProjectPath } from "../api/engineering";
 import { useAgentTask } from "../agent/AgentTaskProvider";
 import { AssistantSession, assistantSessionPropsV1 } from "../agent/AssistantSession";
-import { AGENT_TASK_TYPE_LABELS, AgentCard, AgentEmpty } from "../agent/agentShared";
+import {
+  AGENT_TASK_TYPE_LABELS,
+  AgentCard,
+  AgentEmpty,
+  TaskStatusChip,
+} from "../agent/agentShared";
 import "../agent/AgentDock.css";
 import "./AgentWorkbenchPage.css";
 
@@ -78,6 +83,9 @@ export default function AgentTaskDetailPage(): ReactElement {
             </p>
           </div>
           <div className="agd-header-actions">
+            {currentDetail !== undefined && (
+              <TaskStatusChip status={currentDetail.summary.status} />
+            )}
             <button type="button" className="agd-refresh" onClick={refreshNow} disabled={loading}>
               {loading ? "刷新中…" : "立即刷新"}
             </button>

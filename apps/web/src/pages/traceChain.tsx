@@ -1,13 +1,17 @@
-import { pages } from "../app/pageAddressTable.js";
-import type { ReactNode } from "react";
+import { objectPath, pages } from "../app/pageAddressTable.js";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { KnowledgeReleaseRefV1 } from "@riskflow/contracts/ports";
 
 import { EvidenceLink } from "../components/EvidenceLink";
+import { PageStateView } from "../components/PageStateView";
+import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { usePageQuery, useProjectPath, type PageState } from "../api/engineering";
 import {
+  readAssessmentRecord,
   readTraceChainLinks,
+  type AssessmentRecordView,
   type KindRef,
   type RiskRecordDetailView,
   type TraceLinkItemView,
@@ -60,6 +64,18 @@ export interface RiskTraceChainV1 {
 const mechanismEntryPath = (releaseRef: KnowledgeReleaseRefV1, entryId: string): string =>
   `/knowledge/mechanisms?release=${encodeURIComponent(releaseRef.reference.entityId)}&releaseVersion=${encodeURIComponent(releaseRef.reference.versionId)}&entry=${encodeURIComponent(entryId)}`;
 
+const warningDetailPath = (ref: KindRef): string =>
+  `${pages.S5.path}${objectPath(pages.S5.children[0].suffix, ref.reference.entityId)}?version=${encodeURIComponent(ref.reference.versionId)}`;
+
+const recommendationDetailPath = (ref: KindRef): string =>
+  `${pages.S5.path}?recordKind=${encodeURIComponent(ref.kind)}&recordId=${encodeURIComponent(ref.reference.entityId)}&recordVersion=${encodeURIComponent(ref.reference.versionId)}`;
+
+const deviationDetailPath = (ref: KindRef): string =>
+  `${pages.S5.path}${pages.S5.children[1].suffix}?recordKind=${encodeURIComponent(ref.kind)}&recordId=${encodeURIComponent(ref.reference.entityId)}&recordVersion=${encodeURIComponent(ref.reference.versionId)}`;
+
+const calibrationDetailPath = (ref: KindRef): string =>
+  `${pages.S5.path}?recordKind=${encodeURIComponent(ref.kind)}&recordId=${encodeURIComponent(ref.reference.entityId)}&recordVersion=${encodeURIComponent(ref.reference.versionId)}`;
+
 /** 下游链对象：按链关系取另一端的指定种类引用；投影未返回时保持缺席。 */
 const downstreamRef = (
   links: readonly TraceLinkItemView[],
@@ -81,11 +97,12 @@ const evidenceSourcesOf = (input: RiskTraceChainInputV1): ReadonlyMap<string, Ve
     input.detail.evidenceReferences.map((ref) => [ref.sourceSegmentId, ref.sourceVersionRef]),
   );
 
-/** 下游环节节点：已登记给出入口，未登记按既有结果说明缺席。 */
+/** 下游环节节点：已登记给出精确入口与版本，未登记按既有结果说明缺席。 */
 const refNode = (
   kind: string,
   ref: KindRef | undefined,
   detailPath?: string,
+  linkLabel = "查看该记录详情",
 ): Pick<TraceChainNodeV1, "absent" | "content"> =>
   ref === undefined
     ? { absent: "暂无该环节事实" }
@@ -94,14 +111,15 @@ const refNode = (
           <>
             <div className="et-head">
               <span className="et-kind">{kind}</span>
-              {detailPath === undefined ? (
-                <span className="et-name">该环节已登记</span>
-              ) : (
-                <Link className="et-name et-jump" to={detailPath}>
-                  查看该评估记录详情
-                </Link>
-              )}
+              <span className="et-version mono">{ref.reference.versionId}</span>
             </div>
+            {detailPath === undefined ? (
+              <span className="et-name">该环节已登记</span>
+            ) : (
+              <Link className="et-name et-jump" to={detailPath} data-trace-link-kind={ref.kind}>
+                {linkLabel}
+              </Link>
+            )}
           </>
         ),
       };
@@ -251,10 +269,31 @@ export const buildTraceChainNodes = (
                 refs.assessment.reference.entityId,
               )}?version=${encodeURIComponent(refs.assessment.reference.versionId)}`,
             ),
+        "查看该评估记录详情",
       ),
     },
-    { order: 6, kind: "预警信息", ...refNode("预警信息", refs.warning) },
-    { order: 7, kind: "处置建议", ...refNode("处置建议", refs.recommendation) },
+    {
+      order: 6,
+      kind: "预警信息",
+      ...refNode(
+        "预警信息",
+        refs.warning,
+        refs.warning === undefined ? undefined : projectPath(warningDetailPath(refs.warning)),
+        "查看该预警详情",
+      ),
+    },
+    {
+      order: 7,
+      kind: "处置建议",
+      ...refNode(
+        "处置建议",
+        refs.recommendation,
+        refs.recommendation === undefined
+          ? undefined
+          : projectPath(recommendationDetailPath(refs.recommendation)),
+        "查看该处置建议",
+      ),
+    },
     {
       order: 8,
       kind: "偏差/校准",
@@ -266,12 +305,32 @@ export const buildTraceChainNodes = (
                 <div className="et-head">
                   <span className="et-kind">偏差/校准</span>
                 </div>
-                <div className="et-name">
+                <div className="et-name et-link-stack">
                   {refs.deviation !== undefined && (
-                    <span className="et-evidence">已产生偏差记录</span>
+                    <span className="et-evidence">
+                      <Link
+                        className="et-jump"
+                        to={projectPath(deviationDetailPath(refs.deviation))}
+                        data-trace-link-kind={refs.deviation.kind}
+                      >
+                        查看偏差记录详情
+                      </Link>
+                      <span className="et-version mono">{refs.deviation.reference.versionId}</span>
+                    </span>
                   )}
                   {refs.calibration !== undefined && (
-                    <span className="et-evidence">已形成校准建议</span>
+                    <span className="et-evidence">
+                      <Link
+                        className="et-jump"
+                        to={projectPath(calibrationDetailPath(refs.calibration))}
+                        data-trace-link-kind={refs.calibration.kind}
+                      >
+                        查看校准建议详情
+                      </Link>
+                      <span className="et-version mono">
+                        {refs.calibration.reference.versionId}
+                      </span>
+                    </span>
                   )}
                 </div>
               </>
@@ -290,26 +349,166 @@ export function TraceChainView({ chain }: { readonly chain: readonly TraceChainN
   const ordered = [...chain].sort((left, right) => left.order - right.order);
   return (
     <div className="rf-trace-grid" data-trace-chain="true">
-      {ordered.map((node) => {
+      {ordered.map((node, index) => {
         const missing = node.absent !== undefined;
+        const nextMissing = ordered[index + 1]?.absent !== undefined;
+        const provedEdge = !missing && index < ordered.length - 1 && !nextMissing;
         return (
-          <article
-            key={node.order}
-            className={`rf-trace-step${missing ? " is-missing" : " is-linked"}`}
-            data-trace-node={node.order}
-            data-trace-absent={missing ? "true" : undefined}
-          >
-            <div className="rf-trace-step__top">
-              <span className="et-order">{node.order}</span>
-              <span className="et-kind">{node.kind}</span>
-            </div>
-            <div className="et-main">
-              {missing ? <div className="et-name">{node.absent}</div> : node.content}
-            </div>
-          </article>
+          <div key={node.order} className="rf-trace-node-wrap">
+            {index < ordered.length - 1 && (
+              <div
+                className={`rf-trace-connector${provedEdge ? " is-proved" : ""}`}
+                aria-hidden="true"
+              />
+            )}
+            <article
+              className={`rf-trace-step${missing ? " is-missing et-node--absent" : " is-linked"}`}
+              data-trace-node={node.order}
+              data-trace-absent={missing ? "true" : undefined}
+            >
+              <div className="rf-trace-step__top">
+                <span className="et-order">{node.order}</span>
+                <span className="et-kind">{node.kind}</span>
+                <span className={`et-state-chip${missing ? " is-missing" : ""}`}>
+                  {missing ? "未成立" : "已证明"}
+                </span>
+              </div>
+              <div className="et-main">
+                {missing ? <div className="et-name">{node.absent}</div> : node.content}
+              </div>
+            </article>
+          </div>
         );
       })}
     </div>
+  );
+}
+
+function AssessmentFrozenBasisBody({ assessmentRef }: { readonly assessmentRef: KindRef }) {
+  const projectPath = useProjectPath();
+  const { state, retry } = usePageQuery<AssessmentRecordView>(
+    (projectId, signal) => readAssessmentRecord(projectId, assessmentRef, signal),
+    [assessmentRef.reference.entityId, assessmentRef.reference.versionId],
+  );
+  const detailPath = projectPath(
+    `/assessment/records/${encodeURIComponent(assessmentRef.reference.entityId)}?version=${encodeURIComponent(assessmentRef.reference.versionId)}`,
+  );
+
+  return (
+    <PageStateView
+      state={state}
+      title="评估冻结配置"
+      emptyMessage="未读取到该评估记录的冻结配置"
+      forbiddenHint="当前账号无权读取该评估记录的冻结配置"
+      onRetry={retry}
+    >
+      {(assessment) => (
+        <div className="rf-frozen-detail">
+          <dl className="rf-frozen-grid">
+            <div>
+              <dt>输入快照</dt>
+              <dd className="mono">
+                {assessment.inputSnapshotRef.reference.entityId}@
+                {assessment.inputSnapshotRef.reference.versionId}
+              </dd>
+            </div>
+            <div>
+              <dt>评分策略</dt>
+              <dd className="mono">
+                {assessment.configurationRefs.scoringStrategyRef.entityId}@
+                {assessment.configurationRefs.scoringStrategyRef.versionId}
+              </dd>
+            </div>
+            <div>
+              <dt>风险矩阵</dt>
+              <dd className="mono">
+                {assessment.matrixPlot.riskMatrixRef.entityId}@
+                {assessment.matrixPlot.riskMatrixRef.versionId}
+              </dd>
+            </div>
+            <div>
+              <dt>权重配置</dt>
+              <dd className="mono">
+                {assessment.configurationRefs.weightSetRef.entityId}@
+                {assessment.configurationRefs.weightSetRef.versionId}
+              </dd>
+            </div>
+            <div>
+              <dt>指标体系</dt>
+              <dd className="mono">
+                {assessment.configurationRefs.indicatorSystemRef.entityId}@
+                {assessment.configurationRefs.indicatorSystemRef.versionId}
+              </dd>
+            </div>
+            <div>
+              <dt>矩阵落点</dt>
+              <dd>
+                第 {assessment.matrixPlot.riskLevelOrdinal} 级（P=
+                {assessment.axes.possibility.publicScore} · C=
+                {assessment.axes.consequence.publicScore}）
+              </dd>
+            </div>
+          </dl>
+          <div className="rf-frozen-footer">
+            <Link className="et-jump" to={detailPath}>
+              打开评估记录完整依据 →
+            </Link>
+          </div>
+        </div>
+      )}
+    </PageStateView>
+  );
+}
+
+/**
+ * 第 5 段评估冻结配置按需只读引导盒（D-02）：
+ * 默认收起，展开时仅按需调用既有 `readAssessmentRecord` 只读呈现冻结配置元数据，
+ * 不伪造重放核对执行按钮或零偏差结果。
+ */
+export function AssessmentFrozenBasisBox({
+  assessmentRef,
+}: {
+  readonly assessmentRef: KindRef | undefined;
+}) {
+  const projectPath = useProjectPath();
+  const [expanded, setExpanded] = useState(false);
+
+  if (assessmentRef === undefined) return null;
+
+  const detailPath = projectPath(
+    `/assessment/records/${encodeURIComponent(assessmentRef.reference.entityId)}?version=${encodeURIComponent(assessmentRef.reference.versionId)}`,
+  );
+
+  return (
+    <section
+      className="rf-frozen-box"
+      data-trace-frozen-basis="true"
+      aria-label="第 5 段评估冻结配置（只读）"
+    >
+      <div className="rf-frozen-head">
+        <div>
+          <h3 className="rf-frozen-title">第 5 段评估冻结配置（只读）</h3>
+          <p className="rf-frozen-sub">
+            核对本次评估记录登记的输入快照、评分策略、矩阵与权重冻结版本；只读展示历史登记事实。
+          </p>
+        </div>
+        <StatusTag tone="neutral">只读依据</StatusTag>
+      </div>
+      <div className="rf-frozen-actions">
+        <button
+          type="button"
+          className="rf-frozen-btn"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((open) => !open)}
+        >
+          {expanded ? "收起冻结配置" : "展开核对冻结配置"}
+        </button>
+        <Link className="et-jump" to={detailPath}>
+          前往评估详情页
+        </Link>
+      </div>
+      {expanded && <AssessmentFrozenBasisBody assessmentRef={assessmentRef} />}
+    </section>
   );
 }
 

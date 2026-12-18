@@ -5,6 +5,10 @@
   flex-direction: column;
   gap: var(--space-3);
   min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
 }
 
 .inspector-panel-head {
@@ -13,16 +17,25 @@
   gap: var(--space-1);
 }
 
+.inspector-panel-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
 .inspector-panel-title {
-  font-size: var(--text-lg);
-  line-height: var(--text-lg-lh);
+  font-size: var(--text-md);
+  line-height: var(--text-md-lh);
   font-weight: 600;
   margin: 0;
+  color: var(--text);
 }
 
 .inspector-panel-subject {
-  font-size: var(--text-md);
-  line-height: var(--text-md-lh);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
   color: var(--text-2);
   margin: 0;
 }

@@ -476,55 +476,14 @@ const versionValue = (value: { readonly entityId: string; readonly versionId: st
 
 const kindRefValue = (value: KindRef): string => `${value.kind} ${versionValue(value.reference)}`;
 
-const actionColumns: DataTableColumn[] = [
-  {
-    key: "sequence",
-    title: "处理步骤",
-    width: 190,
-    render: (row) => (
-      <span className="rv-cell-stack">
-        <span>第 {row.sequence as number} 步</span>
-        <span className="rv-muted">{timeLabel(row.recordedAt as string)}</span>
-      </span>
-    ),
-  },
-  {
-    key: "status",
-    title: "状态",
-    width: 110,
-    render: (row) => <span>{label(AGENT_ACTION_STATUS_LABELS, row.status as string)}</span>,
-  },
-  {
-    key: "usage",
-    title: "模型用量",
-    width: 160,
-    render: (row) => (
-      <span className="rv-muted">
-        输入 {row.inputTokens as number} · 输出 {row.outputTokens as number}
-      </span>
-    ),
-  },
-  {
-    key: "technical",
-    title: "核对",
-    width: 220,
-    render: (row) => (
-      <TechnicalDetails
-        items={[
-          { label: "行动编号", value: String(row.actionId) },
-          { label: "行动类型", value: String(row.actionType) },
-          { label: "行动输入", value: kindRefValue(row.intentArtifactRef as KindRef) },
-          ...(row.resultRef === undefined
-            ? []
-            : [{ label: "行动结果", value: kindRefValue(row.resultRef as KindRef) }]),
-          ...(row.errorCode === undefined
-            ? []
-            : [{ label: "处理说明", value: String(row.errorCode) }]),
-        ]}
-      />
-    ),
-  },
-];
+const actionTimelineStateClass = (status: string): string =>
+  status === "completed"
+    ? "is-done"
+    : status === "failed"
+      ? "is-failed"
+      : status === "reserved" || status === "uncertain"
+        ? "is-waiting"
+        : "";
 
 const candidateColumns = (onSelect: (version: number) => void): DataTableColumn[] => [
   {
@@ -854,10 +813,45 @@ export function AgentTaskContent({
               {actionPage.items.length === 0 ? (
                 <AgentEmpty>本次任务暂无已登记的处理步骤。</AgentEmpty>
               ) : (
-                <DataTable
-                  columns={actionColumns}
-                  rows={actionPage.items.map((item) => ({ ...item }))}
-                />
+                <ol className="rf-step-timeline" data-agent-action-timeline="true">
+                  {actionPage.items.map((item) => (
+                    <li
+                      key={item.actionId}
+                      className={`rf-step-tl-item ${actionTimelineStateClass(item.status)}`.trim()}
+                    >
+                      <div className="rf-step-tl-head">
+                        <span className="rf-step-tl-title">
+                          第 {item.sequence} 步 · {item.actionType}
+                        </span>
+                        <span className="ag-chip ag-chip--status">
+                          {label(AGENT_ACTION_STATUS_LABELS, item.status)}
+                        </span>
+                      </div>
+                      <div className="rf-step-tl-meta">
+                        <span className="mono">{timeLabel(item.recordedAt)}</span>
+                        <span className="mono">
+                          输入 {item.inputTokens} · 输出 {item.outputTokens}
+                        </span>
+                        {item.errorCode !== undefined && (
+                          <span className="mono">原因：{item.errorCode}</span>
+                        )}
+                      </div>
+                      <TechnicalDetails
+                        items={[
+                          { label: "行动编号", value: item.actionId },
+                          { label: "行动类型", value: item.actionType },
+                          { label: "行动输入", value: kindRefValue(item.intentArtifactRef) },
+                          ...(item.resultRef === undefined
+                            ? []
+                            : [{ label: "行动结果", value: kindRefValue(item.resultRef) }]),
+                          ...(item.errorCode === undefined
+                            ? []
+                            : [{ label: "处理说明", value: item.errorCode }]),
+                        ]}
+                      />
+                    </li>
+                  ))}
+                </ol>
               )}
               <SegmentFailure segmentId="actions" failure={actionPage.failure} />
               <SegmentPaging segmentId="actions" page={actionPage} onContinue={continueActions} />

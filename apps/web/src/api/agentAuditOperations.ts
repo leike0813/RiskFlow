@@ -781,10 +781,30 @@ export const readReportPolicies = async (
   });
 };
 
+export type ReportPreviewItemView = Extract<
+  ProjectionResultItemV1,
+  { kind: "run-summary" | "report-fact" | "report-absence" }
+>;
+
+export const decodeReportPreviewItems = (raw: unknown): readonly ReportPreviewItemView[] =>
+  asArray(raw).map((item) => {
+    const parsed = ProjectionResultItemV1Schema.safeParse(item);
+    if (
+      !parsed.success ||
+      (parsed.data.kind !== "run-summary" &&
+        parsed.data.kind !== "report-fact" &&
+        parsed.data.kind !== "report-absence")
+    ) {
+      throw drift();
+    }
+    return parsed.data;
+  });
+
 export interface ReportPreviewView {
   readonly sourceRef: KindRef;
   readonly queryType: string;
   readonly itemCount: number;
+  readonly items: readonly ReportPreviewItemView[];
   readonly ruleFacts?: readonly Extract<ProjectionResultItemV1, { kind: "report-fact" }>[];
   readonly scope: {
     readonly projectRevisionRef: KindRef;
@@ -818,17 +838,16 @@ export const readReportPreview = async (
   );
   if (result.kind !== "preview") throw drift();
   const scope = asRecord(result.scope);
+  const items = decodeReportPreviewItems(result.items);
   return {
     sourceRef: asKindRef(result.sourceRef),
     queryType: asString(result.queryType),
-    itemCount: asArray(result.items).length,
-    ruleFacts: asArray(result.items).flatMap((item) => {
-      const record = asRecord(item);
-      if (record.kind !== "report-fact" || record.projectRuleBases === undefined) return [];
-      const parsed = ProjectionResultItemV1Schema.safeParse(record);
-      if (!parsed.success || parsed.data.kind !== "report-fact") throw drift();
-      return [parsed.data];
-    }),
+    itemCount: items.length,
+    items,
+    ruleFacts: items.filter(
+      (item): item is Extract<ReportPreviewItemView, { kind: "report-fact" }> =>
+        item.kind === "report-fact" && item.projectRuleBases !== undefined,
+    ),
     scope: {
       projectRevisionRef: asKindRef(scope.projectRevisionRef),
       spatialScopeRefs: asArray(scope.spatialScopeRefs).map(asKindRef),

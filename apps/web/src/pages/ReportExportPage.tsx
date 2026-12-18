@@ -1,3 +1,4 @@
+import type { ContractReferenceV1 } from "@riskflow/contracts/ports";
 import { formatLocalDateTimeV1 as timeLabel } from "../components/HistoryBatchList";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -18,6 +19,7 @@ import {
   type PreparedReportExportV1,
   type ReportHistoryItemView,
   type ReportPolicyView,
+  type ReportPreviewItemView,
   type ReportPreviewView,
 } from "../api/agentAuditOperations";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
@@ -33,8 +35,28 @@ const reportSectionNames: Readonly<Record<string, string>> = {
   "report-absence": "未完成事项",
 };
 
-const refValue = (ref: KindRef): string =>
-  `${ref.kind} ${ref.reference.entityId} · ${ref.reference.versionId}`;
+const factKindLabels: Readonly<Record<string, string>> = {
+  "standardized-risk-record": "标准化风险记录",
+  "risk-assessment-record": "风险评估记录",
+  "warning-record": "预警记录",
+  "response-recommendation": "处置建议",
+  "deviation-record": "偏差记录",
+  "calibration-suggestion": "校准建议",
+};
+
+const ruleBasisStatusLabels: Readonly<Record<string, string>> = {
+  current: "当前依据",
+  superseded: "已有新版，保留原依据",
+  invalidated: "原依据已失效",
+  unrecorded: "历史未登记工程规则",
+};
+
+type PreviewSectionFilter = "all" | "run-summary" | "report-fact" | "report-absence";
+
+const refValue = (ref: KindRef | ContractReferenceV1): string =>
+  "reference" in ref
+    ? `${ref.kind} ${ref.reference.entityId} · ${ref.reference.versionId}`
+    : `${ref.kind} ${ref.eventId} · v${ref.eventVersion}`;
 
 /**
  * 导出范围由 C31 登记的 queryResultRef 固定：三键成套、无重复且必须是 query-result。
@@ -83,6 +105,146 @@ const useReleasableObjectUrl = () => {
   };
 };
 
+function PreviewItemCard({
+  item,
+  projectPath,
+}: {
+  readonly item: ReportPreviewItemView;
+  readonly projectPath: (path: string) => string;
+}) {
+  if (item.kind === "run-summary") {
+    return (
+      <article className="rf-preview-item" data-report-preview-kind="run-summary">
+        <div className="rf-preview-item-head">
+          <StatusTag tone="running">运行摘要</StatusTag>
+          <StatusTag tone="neutral">{item.status}</StatusTag>
+        </div>
+        <div className="rf-preview-item-title mono">{refValue(item.workflowRunRef)}</div>
+        <div className="rf-preview-item-meta">
+          <span>
+            入口身份：
+            <span className="mono">
+              {item.entryIdentity.entityId}@{item.entryIdentity.versionId}
+            </span>
+          </span>
+          {item.latestResultRef !== undefined && (
+            <span>
+              最新结果：<span className="mono">{refValue(item.latestResultRef)}</span>
+            </span>
+          )}
+          {item.parentRunRef !== undefined && (
+            <span>
+              父运行：<span className="mono">{refValue(item.parentRunRef)}</span>
+            </span>
+          )}
+          <span>
+            审计引用：<span className="mono">{refValue(item.auditTrailRef)}</span>
+          </span>
+        </div>
+      </article>
+    );
+  }
+
+  if (item.kind === "report-absence") {
+    return (
+      <article className="rf-preview-item" data-report-preview-kind="report-absence">
+        <div className="rf-preview-item-head">
+          <StatusTag tone="warn">未完成事项</StatusTag>
+          <span className="mono">{item.tailKind}</span>
+        </div>
+        <div className="rf-preview-item-title">
+          未完成原因码：<span className="mono">{item.reasonCode}</span>
+        </div>
+        <div className="rf-preview-item-meta">
+          <span>
+            所属运行：<span className="mono">{refValue(item.workflowRunRef)}</span>
+          </span>
+          {item.lastEstablishedRef !== undefined && (
+            <span>
+              最近已成立对象：<span className="mono">{refValue(item.lastEstablishedRef)}</span>
+            </span>
+          )}
+          <span>
+            审计引用：<span className="mono">{refValue(item.auditTrailRef)}</span>
+          </span>
+        </div>
+      </article>
+    );
+  }
+
+  return (
+    <article className="rf-preview-item" data-report-preview-kind="report-fact">
+      <div className="rf-preview-item-head">
+        <StatusTag tone="success">业务记录</StatusTag>
+        <StatusTag tone="neutral">
+          {factKindLabels[item.factRef.kind] ?? item.factRef.kind}
+        </StatusTag>
+      </div>
+      <div className="rf-preview-item-title mono">{refValue(item.factRef)}</div>
+      <div className="rf-preview-item-meta">
+        <span>
+          所属运行：<span className="mono">{refValue(item.workflowRunRef)}</span>
+        </span>
+        {item.evidenceLocator !== undefined && (
+          <span>
+            证据定位：<span className="mono">{item.evidenceLocator.sourceSegmentId}</span>
+          </span>
+        )}
+        <span>
+          审计引用：<span className="mono">{refValue(item.auditTrailRef)}</span>
+        </span>
+      </div>
+      {item.projectRuleBases !== undefined && item.projectRuleBases.length > 0 && (
+        <details className="rf-rule-basis">
+          <summary>工程规则依据（{item.projectRuleBases.length}）</summary>
+          {item.projectRuleBases.map(({ basis, status }) => (
+            <div key={JSON.stringify(basis)} className="rf-rule-basis-entry">
+              <div>
+                <strong>{ruleBasisStatusLabels[status] ?? status}</strong>{" "}
+                <Link
+                  to={projectPath(
+                    `/${basis.inputSnapshotRef.kind === "identification-input-snapshot" ? "identification" : "assessment"}/runs/${encodeURIComponent(basis.runRef.reference.entityId)}`,
+                  )}
+                >
+                  查看依据运行
+                </Link>
+              </div>
+              <TechnicalDetails
+                items={[
+                  { label: "运行", value: refValue(basis.runRef) },
+                  { label: "输入", value: refValue(basis.inputSnapshotRef) },
+                  ...(basis.kind === "governed"
+                    ? basis.bindings.map((binding) => ({
+                        label: binding.scopeId,
+                        value: refValue(binding.releaseRef),
+                      }))
+                    : []),
+                  ...(basis.kind === "governed" && basis.projectRuleSupplementRef
+                    ? [
+                        {
+                          label: "核查补充",
+                          value: refValue(basis.projectRuleSupplementRef),
+                        },
+                      ]
+                    : []),
+                  ...(basis.kind === "governed" && basis.ruleFactSetRef
+                    ? [
+                        {
+                          label: "运行事实",
+                          value: refValue(basis.ruleFactSetRef),
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            </div>
+          ))}
+        </details>
+      )}
+    </article>
+  );
+}
+
 export default function ReportExportPage() {
   const { selector } = useEngineering();
   const [searchParams] = useSearchParams();
@@ -102,12 +264,14 @@ function ReportExportContent() {
   const sourceRejected = parsedSource === "invalid";
   const sourceRef = sourceRejected ? undefined : parsedSource;
   const [policyIndex, setPolicyIndex] = useState(0);
+  const [sectionFilter, setSectionFilter] = useState<PreviewSectionFilter>("all");
   const [previewState, setPreviewState] = useState<
     | { readonly kind: "idle" }
     | { readonly kind: "loading" }
     | {
         readonly kind: "ready";
         readonly itemCount: number;
+        readonly items: readonly ReportPreviewItemView[];
         readonly ruleFacts?: ReportPreviewView["ruleFacts"];
         readonly queryType: string;
         readonly source: KindRef;
@@ -154,6 +318,14 @@ function ReportExportContent() {
   const policy =
     policies.length === 0 ? undefined : policies[Math.min(policyIndex, policies.length - 1)];
 
+  const selectSourceFromHistory = (targetSource: KindRef) => {
+    const next = new URLSearchParams(searchParams);
+    next.set("sourceKind", targetSource.kind);
+    next.set("sourceId", targetSource.reference.entityId);
+    next.set("sourceVersion", targetSource.reference.versionId);
+    setSearchParams(next);
+  };
+
   // 工程、来源或策略变化即作废旧预览与旧下载：迟到响应不再落到新上下文。
   useEffect(() => {
     previewSequence.current += 1;
@@ -161,6 +333,7 @@ function ReportExportContent() {
     generateSequence.current += 1;
     setPreviewState({ kind: "idle" });
     setPreviewCursor(undefined);
+    setSectionFilter("all");
     setDownloaded(null);
     setDownloadFailure(null);
     setBusyEntityId(null);
@@ -207,6 +380,7 @@ function ReportExportContent() {
       setPreviewState({
         kind: "ready",
         itemCount: result.itemCount,
+        items: result.items,
         ruleFacts: result.ruleFacts,
         queryType: result.queryType,
         source: result.sourceRef,
@@ -263,32 +437,22 @@ function ReportExportContent() {
   const historyColumns: DataTableColumn[] = [
     {
       key: "recordedAt",
-      title: "报告",
-      width: 200,
+      title: "生成时间",
+      width: 170,
       render: (row) => {
         const item = row as unknown as ReportHistoryItemView;
         return (
           <span className="rv-cell-stack">
-            <span>{timeLabel(item.recordedAt)}</span>
-            <span className="rv-muted">历史报告</span>
+            <span className="mono">{timeLabel(item.recordedAt)}</span>
+            <span className="rv-muted">JSON 正式工件</span>
           </span>
         );
       },
     },
     {
-      key: "sourceRef",
-      title: "来源",
-      width: 180,
-      render: (row) => {
-        const item = row as unknown as ReportHistoryItemView;
-        return <span>任务结果 · {timeLabel(item.recordedAt)}</span>;
-      },
-    },
-    {
       key: "technical",
-
-      title: "核对",
-      width: 260,
+      title: "报告与来源引用",
+      width: 240,
       render: (row) => {
         const item = row as unknown as ReportHistoryItemView;
         return (
@@ -303,277 +467,350 @@ function ReportExportContent() {
     },
     {
       key: "download",
-      title: "下载",
-      width: 120,
+      title: "操作",
+      width: 180,
       render: (row) => {
         const item = row as unknown as ReportHistoryItemView;
         const busy = busyEntityId === item.exportArtifactRef.reference.entityId;
         return (
-          <button
-            type="button"
-            className="au-btn"
-            disabled={busy}
-            onClick={() => void download(item.exportArtifactRef)}
-          >
-            {busy ? "下载中…" : "下载报告"}
-          </button>
+          <div className="au-actions">
+            <button
+              type="button"
+              className="au-btn"
+              disabled={busy}
+              onClick={() => void download(item.exportArtifactRef)}
+            >
+              {busy ? "下载中…" : "下载报告"}
+            </button>
+            <button
+              type="button"
+              className="au-btn"
+              onClick={() => selectSourceFromHistory(item.sourceRef)}
+            >
+              引用来源
+            </button>
+          </div>
         );
       },
     },
   ];
 
+  const previewItems = previewState.kind === "ready" ? previewState.items : [];
+  const summaryCount = previewItems.filter((item) => item.kind === "run-summary").length;
+  const factCount = previewItems.filter((item) => item.kind === "report-fact").length;
+  const absenceCount = previewItems.filter((item) => item.kind === "report-absence").length;
+  const visibleItems =
+    sectionFilter === "all"
+      ? previewItems
+      : previewItems.filter((item) => item.kind === sectionFilter);
+
   return (
-    <>
-      <div className="page">
-        <header className="page-header">
-          <div>
-            <h1 className="page-title">报告导出</h1>
-            <p className="page-subtitle">选择已登记的报告来源与范围，确认后生成并下载完整报告。</p>
-          </div>
-        </header>
+    <div className="page au-page">
+      <header className="page-header">
+        <div>
+          <h1 className="page-title">报告导出</h1>
+          <p className="page-subtitle">
+            锚定已登记的只读查询来源与导出策略，分节预览三类条目并经统一确认导出服务端真实 JSON
+            工件。
+          </p>
+        </div>
+        <StatusTag tone="review">合成样本，待甲方复核</StatusTag>
+      </header>
 
-        <GovernanceGroupNav groupId="governance-audit" />
+      <GovernanceGroupNav groupId="governance-audit" />
 
-        <PageStateView
-          state={state}
-          title="报告导出"
-          emptyMessage="当前工程暂无已登记的报告策略"
-          forbiddenHint="当前账号无权查看报告导出"
-          onRetry={retry}
-        >
-          {(data) => (
+      <div className="rf-export-callout" role="note">
+        <strong>只读导出口径：</strong>
+        导出严格锚定当前精确来源引用（<span className="mono">query-result</span>
+        ），非法来源三键整页拒绝且绝不回落历史来源；仅输出服务端校验通过的版本化 JSON
+        工件，保留来源、合成样本标记与待甲方复核资格。
+      </div>
+
+      <PageStateView
+        state={state}
+        title="报告导出"
+        emptyMessage="当前工程暂无已登记的报告策略"
+        forbiddenHint="当前账号无权查看报告导出"
+        onRetry={retry}
+      >
+        {(data) => (
+          <div className="rf-export-layout">
             <div className="au-stack">
+              <section className="au-card" aria-label="报告来源">
+                <div className="au-card-head">
+                  <div>
+                    <h3>1. 只读报告来源</h3>
+                    <p className="au-card-sub">
+                      来源由已登记的 <span className="mono">risk-overview</span> 查询结果固定。
+                    </p>
+                  </div>
+                  <StatusTag tone={activeSource === undefined ? "neutral" : "success"}>
+                    {activeSource === undefined ? "未选定来源" : "已锚定来源"}
+                  </StatusTag>
+                </div>
+
+                {activeSource !== undefined ? (
+                  <>
+                    <div className="rf-option-card is-selected">
+                      <div className="rf-option-top">
+                        <span className="rf-option-title">已选定只读查询结果</span>
+                        <StatusTag tone="neutral">{activeSource.kind}</StatusTag>
+                      </div>
+                      <div className="rf-option-meta mono">
+                        {activeSource.reference.entityId} · {activeSource.reference.versionId}
+                      </div>
+                    </div>
+                    <TechnicalDetails
+                      items={[{ label: "报告来源", value: refValue(activeSource) }]}
+                    />
+                  </>
+                ) : (
+                  <p className="au-note">
+                    当前地址未带入精确来源；请前往
+                    <Link to={projectPath("/overview?tab=runs")}>总览任务记录</Link>
+                    选择查询结果，或从右侧历史报告中引用来源。
+                  </p>
+                )}
+
+                {historyItems.length > 0 && (
+                  <div className="au-actions">
+                    {historyItems.slice(0, 4).map((item, index) => (
+                      <button
+                        key={`${item.exportArtifactRef.reference.entityId}@${item.exportArtifactRef.reference.versionId}`}
+                        type="button"
+                        className="au-btn"
+                        onClick={() => selectSourceFromHistory(item.sourceRef)}
+                      >
+                        选择第 {index + 1} 份历史报告来源
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+
               <section className="au-card" aria-label="报告策略">
-                <h3>报告范围策略</h3>
+                <div className="au-card-head">
+                  <div>
+                    <h3>2. 导出策略与生成确认</h3>
+                    <p className="au-card-sub">
+                      服务端统一输出版本化 JSON 工件，超限时不会产出不完整报告。
+                    </p>
+                  </div>
+                  <StatusTag tone="neutral">JSON</StatusTag>
+                </div>
+
                 {data.policies.length === 0 ? (
                   <div className="rv-muted">当前工程没有可用的报告策略，暂时不能生成报告。</div>
                 ) : (
-                  <>
-                    <table className="au-table">
-                      <caption className="au-caption">可选报告策略</caption>
-                      <thead>
-                        <tr>
-                          <th scope="col">报告策略</th>
-                          <th scope="col">报告内容</th>
-                          <th scope="col">上限</th>
-                          <th scope="col">核对</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {data.policies.map((item, index) => (
-                          <tr
-                            key={item.policyRef.entityId}
-                            className={index === policyIndex ? "au-row-active" : undefined}
-                          >
-                            <td>
-                              <label>
-                                <input
-                                  type="radio"
-                                  name="export-policy"
-                                  checked={index === policyIndex}
-                                  onChange={() => {
-                                    setPolicyIndex(index);
-                                    setPreviewState({ kind: "idle" });
-                                  }}
-                                />{" "}
-                                <span>第 {index + 1} 项</span>
-                              </label>
-                            </td>
-                            <td>
-                              {item.sections
-                                .map((section) => reportSectionNames[section] ?? "其他内容")
-                                .join("、") || "按策略配置"}
-                            </td>
-                            <td>
-                              {item.maxPages} 页 / {item.maxItems} 条 / {item.maxBytes} 字节
-                            </td>
-                            <td>
-                              <TechnicalDetails
-                                items={[
-                                  {
-                                    label: "策略",
-                                    value: `${item.policyRef.entityId} · ${item.policyRef.versionId}`,
-                                  },
-                                  {
-                                    label: "内容类型",
-                                    value: item.queryTypes.join("、") || "—",
-                                  },
-                                ]}
-                              />
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                    <p className="au-note">
-                      报告按所选范围与上限生成；超出上限时不会生成不完整内容。
-                    </p>
-                  </>
-                )}
-              </section>
-
-              <section className="au-card" aria-label="报告来源">
-                <h3>报告来源</h3>
-                {historyItems.length === 0 && sourceRef === undefined ? (
-                  <div className="rv-muted">
-                    可从<Link to={projectPath("/overview?tab=runs")}>总览任务记录</Link>
-                    选择报告来源；历史报告的读取状态见下方。
-                  </div>
-                ) : (
-                  <>
-                    <p className="au-note">
-                      来源取自已完成的任务结果，可从历史报告选择，或由总览任务记录带入。
-                    </p>
-                    <div className="au-actions">
-                      {sourceRef !== undefined && <span>已选定报告来源。</span>}
-                      {historyItems.map((item, index) => (
-                        <button
-                          key={`${item.exportArtifactRef.reference.entityId}@${item.exportArtifactRef.reference.versionId}`}
-                          type="button"
-                          className="au-btn"
-                          onClick={() => {
-                            const next = new URLSearchParams(searchParams);
-                            next.set("sourceKind", item.sourceRef.kind);
-                            next.set("sourceId", item.sourceRef.reference.entityId);
-                            next.set("sourceVersion", item.sourceRef.reference.versionId);
-                            setSearchParams(next);
-                          }}
+                  <div className="rf-option-list">
+                    {data.policies.map((item, index) => {
+                      const selected = index === policyIndex;
+                      return (
+                        <div
+                          key={item.policyRef.entityId}
+                          className={`rf-option-card${selected ? " is-selected" : ""}`}
                         >
-                          选择第 {index + 1} 份历史报告来源
-                        </button>
-                      ))}
-                    </div>
-                    {sourceRef === undefined ? null : (
-                      <TechnicalDetails
-                        items={[{ label: "报告来源", value: refValue(sourceRef) }]}
-                      />
-                    )}
-                  </>
+                          <div className="rf-option-top">
+                            <label className="rf-option-title">
+                              <input
+                                type="radio"
+                                name="export-policy"
+                                checked={selected}
+                                onChange={() => {
+                                  setPolicyIndex(index);
+                                  setPreviewState({ kind: "idle" });
+                                }}
+                              />
+                              <span>报告策略 {index + 1}</span>
+                            </label>
+                            <StatusTag tone="neutral">JSON</StatusTag>
+                          </div>
+                          <div className="rf-option-tags">
+                            {item.sections.map((section) => (
+                              <StatusTag key={section} tone="neutral">
+                                {reportSectionNames[section] ?? section}
+                              </StatusTag>
+                            ))}
+                          </div>
+                          <div className="rf-option-meta mono">
+                            上限：{item.maxPages} 页 / {item.maxItems} 条 / {item.maxBytes} 字节
+                          </div>
+                          <TechnicalDetails
+                            items={[
+                              {
+                                label: "策略引用",
+                                value: `${item.policyRef.entityId} · ${item.policyRef.versionId}`,
+                              },
+                              {
+                                label: "内容类型",
+                                value: item.queryTypes.join("、") || "—",
+                              },
+                            ]}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
-              </section>
 
-              <section className="au-card" aria-label="生成报告">
-                <h3>生成报告</h3>
                 {activeSource === undefined || policy === undefined ? (
-                  <div className="rv-muted">选定报告来源与范围策略后，报告生成才可发起。</div>
+                  <p className="au-note">选定合法报告来源与范围策略后，方可预览或确认生成报告。</p>
                 ) : (
                   <>
-                    <p className="au-note">
-                      生成会按所选来源与策略写出完整报告，并登记审计记录；确认前不会生成。
-                    </p>
-                    <ConfirmButton
-                      label="生成报告"
-                      availability={availabilityFromBusiness("allowed", {
-                        kind: "business",
-                        actions: ["export-report"],
-                      })}
-                      requiredPermission={{ kind: "business", actions: ["export-report"] }}
-                      scope={scope}
-                      intentRevision={`${activeSource.kind}@${activeSource.reference.entityId}@${activeSource.reference.versionId}@${policy.policyRef.entityId}@${policy.policyRef.versionId}`}
-                      createPlan={() => {
-                        if (scope === undefined || scope.kind !== "project")
-                          throw clientError("CONTRACT_INVALID");
-                        const request: PreparedReportExportV1 = prepareReportExport({
-                          projectId: scope.projectId,
-                          sourceRef: activeSource,
-                          exportPolicyRef: policy.policyRef,
-                        });
-                        return {
-                          confirmationId: `confirm-${request.envelope.queryId}`,
-                          operationId: "projection.export",
-                          scope,
-                          targets: [asContractReference(activeSource)],
-                          inputVersions: [
-                            {
-                              entityId: activeSource.reference.entityId,
-                              versionId: activeSource.reference.versionId,
-                            },
-                            policy.policyRef,
-                          ],
-                          expectedFacts: ["projection-export:v1"],
-                          externalEffects: ["按所选来源与策略生成完整报告并登记审计记录"],
-                          impact: "standard",
-                          summary: {
-                            action: "生成报告",
-                            target: "当前报告来源",
-                            impact: "按已选来源与范围策略生成完整报告，并登记本次操作。",
-                          },
-                          commandId: request.envelope.queryId,
-                          idempotencyKey: request.envelope.queryId,
-                          request,
-                        };
-                      }}
-                      submit={async (plan) => {
-                        const sequence = generateSequence.current;
-                        try {
-                          const result = await sendReportExport(plan.request);
-                          if (generateSequence.current === sequence) {
-                            setGenerated(result.exportArtifactRef);
-                            setGenerateFailure(null);
-                            setHistoryCursor(undefined);
-                            historyQuery.retry();
-                          }
+                    <div className="au-actions">
+                      <ConfirmButton
+                        label="生成报告"
+                        availability={availabilityFromBusiness("allowed", {
+                          kind: "business",
+                          actions: ["export-report"],
+                        })}
+                        requiredPermission={{ kind: "business", actions: ["export-report"] }}
+                        scope={scope}
+                        intentRevision={`${activeSource.kind}@${activeSource.reference.entityId}@${activeSource.reference.versionId}@${policy.policyRef.entityId}@${policy.policyRef.versionId}`}
+                        createPlan={() => {
+                          if (scope === undefined || scope.kind !== "project")
+                            throw clientError("CONTRACT_INVALID");
+                          const request: PreparedReportExportV1 = prepareReportExport({
+                            projectId: scope.projectId,
+                            sourceRef: activeSource,
+                            exportPolicyRef: policy.policyRef,
+                          });
                           return {
-                            kind: "reference" as const,
-                            resultRef: asContractReference(result.exportArtifactRef),
+                            confirmationId: `confirm-${request.envelope.queryId}`,
+                            operationId: "projection.export",
+                            scope,
+                            targets: [asContractReference(activeSource)],
+                            inputVersions: [
+                              {
+                                entityId: activeSource.reference.entityId,
+                                versionId: activeSource.reference.versionId,
+                              },
+                              policy.policyRef,
+                            ],
+                            expectedFacts: ["projection-export:v1"],
+                            externalEffects: ["按所选来源与策略生成完整 JSON 报告并登记审计记录"],
+                            impact: "standard",
+                            summary: {
+                              action: "生成报告",
+                              target: "当前报告来源",
+                              impact: "按已选来源与范围策略生成完整 JSON 报告，并登记本次操作。",
+                            },
+                            commandId: request.envelope.queryId,
+                            idempotencyKey: request.envelope.queryId,
+                            request,
                           };
-                        } catch (error) {
-                          if (generateSequence.current === sequence) {
-                            setGenerateFailure(
-                              error instanceof Error ? error.message : "TERMINAL_FAILURE",
-                            );
+                        }}
+                        submit={async (plan) => {
+                          const sequence = generateSequence.current;
+                          try {
+                            const result = await sendReportExport(plan.request);
+                            if (generateSequence.current === sequence) {
+                              setGenerated(result.exportArtifactRef);
+                              setGenerateFailure(null);
+                              setHistoryCursor(undefined);
+                              historyQuery.retry();
+                            }
+                            return {
+                              kind: "reference" as const,
+                              resultRef: asContractReference(result.exportArtifactRef),
+                            };
+                          } catch (error) {
+                            if (generateSequence.current === sequence) {
+                              setGenerateFailure(
+                                error instanceof Error ? error.message : "TERMINAL_FAILURE",
+                              );
+                            }
+                            throw error;
                           }
-                          throw error;
-                        }
-                      }}
-                    />
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="au-btn au-btn-primary"
+                        onClick={() => void preview(undefined)}
+                        disabled={previewState.kind === "loading"}
+                      >
+                        {previewState.kind === "loading" ? "预览中…" : "预览报告内容"}
+                      </button>
+                    </div>
+
                     {generated !== undefined && (
-                      <>
-                        <p className="au-note">报告已生成。</p>
+                      <div className="au-success-box">
+                        <div>报告已生成（服务端版本化 JSON 工件）。</div>
                         <TechnicalDetails
                           items={[{ label: "报告编号", value: refValue(generated) }]}
                         />
-                        <button
-                          type="button"
-                          className="au-btn"
-                          disabled={busyEntityId === generated.reference.entityId}
-                          onClick={() => void download(generated)}
-                        >
-                          下载新生成报告
-                        </button>
-                      </>
+                        <div>
+                          <button
+                            type="button"
+                            className="au-btn"
+                            disabled={busyEntityId === generated.reference.entityId}
+                            onClick={() => void download(generated)}
+                          >
+                            下载新生成报告
+                          </button>
+                        </div>
+                      </div>
                     )}
                     {generateFailure !== null && (
-                      <>
+                      <div>
                         <p className="rv-fail">报告生成失败，可按原来源与策略重试。</p>
                         <TechnicalDetails items={[{ label: "失败原因", value: generateFailure }]} />
-                      </>
+                      </div>
                     )}
                   </>
                 )}
               </section>
 
-              <section className="au-card" aria-label="报告范围预览">
-                <h3>报告范围预览</h3>
-                {activeSource === undefined ? (
-                  <div className="rv-muted">
-                    请从报告历史或<Link to={projectPath("/overview?tab=runs")}>总览任务记录</Link>
-                    选择报告来源。
+              <TechnicalDetails title="报告内容说明">
+                <ul className="au-list">
+                  <li>报告只包含已登记来源中的条目与引用，不含页面推导的风险统计。</li>
+                  <li>报告范围以策略配置为准；未登记内容保持空缺并如实列入未完成事项。</li>
+                  <li>报告不含资料原文、模型正文或思维链，仅下载服务端真实 JSON 工件。</li>
+                </ul>
+              </TechnicalDetails>
+            </div>
+
+            <div className="au-stack">
+              <section className="au-card" aria-label="结构化分节预览">
+                <div className="au-card-head">
+                  <div>
+                    <h3>结构化分节分页预览</h3>
+                    <p className="au-card-sub">
+                      完整解码本页三类条目（运行摘要 / 业务记录 / 未完成事项）并保留服务端游标续页。
+                    </p>
                   </div>
+                  <StatusTag tone="review">合成样本，待甲方复核</StatusTag>
+                </div>
+
+                {activeSource === undefined ? (
+                  <p className="au-note">
+                    请先从历史报告或<Link to={projectPath("/overview?tab=runs")}>总览任务记录</Link>
+                    选定报告来源。
+                  </p>
                 ) : policy === undefined ? (
-                  <div className="rv-muted">选择报告策略后，才能预览报告范围。</div>
+                  <p className="au-note">请选择报告策略后再执行预览。</p>
                 ) : (
                   <>
-                    <p className="au-note">报告范围来自当前选定的来源与策略。</p>
                     <div className="au-actions">
                       <button
                         type="button"
                         className="au-btn au-btn-primary"
-                        onClick={() => void preview()}
+                        onClick={() => void preview(undefined)}
                         disabled={previewState.kind === "loading"}
                       >
-                        {previewState.kind === "loading" ? "预览中…" : "预览报告范围"}
+                        {previewState.kind === "loading" ? "预览中…" : "加载首屏预览"}
                       </button>
+                      {previewCursor !== undefined && (
+                        <button
+                          type="button"
+                          className="au-btn"
+                          onClick={() => void preview(undefined)}
+                          disabled={previewState.kind === "loading"}
+                        >
+                          返回首页预览
+                        </button>
+                      )}
                       {previewState.kind === "ready" && previewState.nextCursor !== undefined && (
                         <button
                           type="button"
@@ -584,163 +821,147 @@ function ReportExportContent() {
                         </button>
                       )}
                     </div>
-                    {previewState.kind === "ready" && (
-                      <dl className="rv-field-grid">
-                        <div className="rv-field">
-                          <dt>报告来源</dt>
-                          <dd>已登记的任务结果</dd>
-                        </div>
-                        <div className="rv-field">
-                          <dt>来源范围</dt>
-                          <dd>
-                            {previewState.scope.spatialScopeRefs
-                              .map(
-                                (ref) =>
-                                  (engineering.kind === "ready"
-                                    ? engineering.value.spatialScopes.find(
-                                        (scope) =>
-                                          scope.spatialScopeRef.reference.entityId ===
-                                          ref.reference.entityId,
-                                      )?.name
-                                    : undefined) ?? "已登记的授权范围",
-                              )
-                              .join("、")}
-                          </dd>
-                        </div>
-                        <div className="rv-field">
-                          <dt>登记时点</dt>
-                          <dd>{timeLabel(previewState.scope.asOfRecordedAt)}</dd>
-                        </div>
-                        <div className="rv-field">
-                          <dt>本页条目数</dt>
-                          <dd className="mono">{previewState.itemCount}</dd>
-                        </div>
-                        <div className="rv-field">
-                          <dt>更多内容</dt>
-                          <dd
-                            className={
-                              previewState.nextCursor === undefined ? "rv-muted" : undefined
-                            }
-                          >
-                            {previewState.nextCursor === undefined ? "已显示全部" : "可继续查看"}
-                          </dd>
-                        </div>
-                      </dl>
-                    )}
-                    {previewState.kind === "ready" && (
-                      <TechnicalDetails
-                        items={[
-                          { label: "报告来源", value: refValue(previewState.source) },
-                          {
-                            label: "报告策略",
-                            value: `${policy.policyRef.entityId} · ${policy.policyRef.versionId}`,
-                          },
-                          { label: "内容类型", value: previewState.queryType },
-                          {
-                            label: "工程状态版本",
-                            value: `${previewState.scope.projectRevisionRef.reference.entityId} · ${previewState.scope.projectRevisionRef.reference.versionId}`,
-                          },
-                          ...previewState.scope.spatialScopeRefs.map((ref, index) => ({
-                            label: `空间范围 ${index + 1}`,
-                            value: refValue(ref),
-                          })),
-                        ]}
-                      />
-                    )}
-                    {previewState.kind === "ready" && (previewState.ruleFacts?.length ?? 0) > 0 && (
-                      <details>
-                        <summary>工程规则依据</summary>
-                        {previewState.ruleFacts?.map((fact) => (
-                          <div key={JSON.stringify(fact.factRef)}>
-                            <p>{refValue(fact.factRef)}</p>
-                            {fact.projectRuleBases?.map(({ basis, status }) => (
-                              <div key={JSON.stringify(basis)}>
-                                <p>
-                                  {
-                                    {
-                                      current: "当前依据",
-                                      superseded: "已有新版，保留原依据",
-                                      invalidated: "原依据已失效",
-                                      unrecorded: "历史未登记工程规则",
-                                    }[status]
-                                  }
-                                </p>
-                                <Link
-                                  to={projectPath(
-                                    `/${basis.inputSnapshotRef.kind === "identification-input-snapshot" ? "identification" : "assessment"}/runs/${encodeURIComponent(basis.runRef.reference.entityId)}`,
-                                  )}
-                                >
-                                  查看依据运行
-                                </Link>
-                                <TechnicalDetails
-                                  items={[
-                                    { label: "运行", value: refValue(basis.runRef) },
-                                    { label: "输入", value: refValue(basis.inputSnapshotRef) },
-                                    ...(basis.kind === "governed"
-                                      ? basis.bindings.map((binding) => ({
-                                          label: binding.scopeId,
-                                          value: refValue(binding.releaseRef),
-                                        }))
-                                      : []),
-                                    ...(basis.kind === "governed" && basis.projectRuleSupplementRef
-                                      ? [
-                                          {
-                                            label: "核查补充",
-                                            value: refValue(basis.projectRuleSupplementRef),
-                                          },
-                                        ]
-                                      : []),
-                                    ...(basis.kind === "governed" && basis.ruleFactSetRef
-                                      ? [
-                                          {
-                                            label: "运行事实",
-                                            value: refValue(basis.ruleFactSetRef),
-                                          },
-                                        ]
-                                      : []),
-                                  ]}
-                                />
-                              </div>
-                            ))}
-                          </div>
-                        ))}
-                      </details>
-                    )}
+
                     {previewState.kind === "error" && (
                       <p className="rv-fail">报告范围暂时无法预览，请稍后重试。</p>
                     )}
-                    <p className="au-note">预览只核对报告范围与条目数，不替代正式报告。</p>
+
+                    {previewState.kind === "ready" && (
+                      <>
+                        <div
+                          className="rf-preview-tabs"
+                          role="group"
+                          aria-label="按本页章节筛选预览"
+                          data-report-preview-tabs="true"
+                        >
+                          {(
+                            [
+                              { id: "all", label: `全部章节（${previewItems.length}）` },
+                              { id: "run-summary", label: `运行摘要（${summaryCount}）` },
+                              { id: "report-fact", label: `业务记录（${factCount}）` },
+                              { id: "report-absence", label: `未完成事项（${absenceCount}）` },
+                            ] as const
+                          ).map((tab) => (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              className={`rf-preview-tab${sectionFilter === tab.id ? " is-active" : ""}`}
+                              aria-pressed={sectionFilter === tab.id}
+                              onClick={() => setSectionFilter(tab.id)}
+                            >
+                              {tab.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="rf-preview-paper" data-report-preview-paper="true">
+                          <dl className="rv-field-grid">
+                            <div className="rv-field">
+                              <dt>来源范围</dt>
+                              <dd>
+                                {previewState.scope.spatialScopeRefs
+                                  .map(
+                                    (ref) =>
+                                      (engineering.kind === "ready"
+                                        ? engineering.value.spatialScopes.find(
+                                            (s) =>
+                                              s.spatialScopeRef.reference.entityId ===
+                                              ref.reference.entityId,
+                                          )?.name
+                                        : undefined) ?? "已登记授权范围",
+                                  )
+                                  .join("、") || "当前工程范围"}
+                              </dd>
+                            </div>
+                            <div className="rv-field">
+                              <dt>登记时点</dt>
+                              <dd className="mono">
+                                {timeLabel(previewState.scope.asOfRecordedAt)}
+                              </dd>
+                            </div>
+                            <div className="rv-field">
+                              <dt>本页条目数</dt>
+                              <dd className="mono">{previewState.itemCount}</dd>
+                            </div>
+                            <div className="rv-field">
+                              <dt>续页状态</dt>
+                              <dd>
+                                {previewState.nextCursor === undefined
+                                  ? "本来源已显示全部"
+                                  : "存在更多服务端游标页"}
+                              </dd>
+                            </div>
+                          </dl>
+
+                          {visibleItems.length === 0 ? (
+                            <p className="au-note">当前预览页内该章节没有条目。</p>
+                          ) : (
+                            <div className="rf-preview-item-list">
+                              {visibleItems.map((item, index) => (
+                                <PreviewItemCard
+                                  key={`${item.kind}-${index}-${item.auditTrailRef.reference.entityId}`}
+                                  item={item}
+                                  projectPath={projectPath}
+                                />
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <TechnicalDetails
+                          items={[
+                            { label: "报告来源", value: refValue(previewState.source) },
+                            {
+                              label: "报告策略",
+                              value: `${policy.policyRef.entityId} · ${policy.policyRef.versionId}`,
+                            },
+                            { label: "内容类型", value: previewState.queryType },
+                            {
+                              label: "工程状态版本",
+                              value: `${previewState.scope.projectRevisionRef.reference.entityId} · ${previewState.scope.projectRevisionRef.reference.versionId}`,
+                            },
+                            ...previewState.scope.spatialScopeRefs.map((ref, index) => ({
+                              label: `空间范围 ${index + 1}`,
+                              value: refValue(ref),
+                            })),
+                          ]}
+                        />
+                      </>
+                    )}
+                    <p className="au-note">预览仅核对本页结构化条目与范围，不替代正式导出工件。</p>
                   </>
                 )}
               </section>
 
-              <TechnicalDetails
-                title="历史报告"
-                open={
-                  historyQuery.state.kind !== "ready" ||
-                  downloadFailure !== null ||
-                  downloaded !== null
-                }
-              >
-                <section className="au-card" aria-label="历史报告">
-                  <h3>历史报告</h3>
-                  <PageStateView
-                    state={historyQuery.state}
-                    title="历史报告"
-                    emptyMessage="当前工程暂无历史报告"
-                    onRetry={historyQuery.retry}
-                  >
-                    {(page) => (
-                      <>
-                        {page.items.length === 0 ? (
-                          <div className="rv-muted">当前工程暂无历史报告。</div>
-                        ) : (
-                          <DataTable
-                            columns={historyColumns}
-                            rows={page.items.map((item) => ({ ...item }))}
-                          />
-                        )}
-                        {page.nextCursor !== undefined && (
+              <section className="au-card" aria-label="历史报告">
+                <div className="au-card-head">
+                  <div>
+                    <h3>历史导出工件（JSON）</h3>
+                    <p className="au-card-sub">
+                      下载内容来自服务端已登记工件，与生成时一致，保留来源、合成样本与待甲方复核标记。
+                    </p>
+                  </div>
+                  <StatusTag tone="neutral">{historyItems.length} 份</StatusTag>
+                </div>
+
+                <PageStateView
+                  state={historyQuery.state}
+                  title="历史报告"
+                  emptyMessage="当前工程暂无历史报告"
+                  onRetry={historyQuery.retry}
+                >
+                  {(page) => (
+                    <>
+                      {page.items.length === 0 ? (
+                        <div className="rv-muted">当前工程暂无历史报告。</div>
+                      ) : (
+                        <DataTable
+                          columns={historyColumns}
+                          rows={page.items.map((item) => ({ ...item }))}
+                        />
+                      )}
+                      {page.nextCursor !== undefined && (
+                        <div className="au-actions">
                           <button
                             type="button"
                             className="au-btn"
@@ -748,39 +969,24 @@ function ReportExportContent() {
                           >
                             显示更多
                           </button>
-                        )}
-                      </>
-                    )}
-                  </PageStateView>
-                  {downloaded !== null && (
-                    <p className="au-note">
-                      已下载 <span className="mono">{downloaded.fileName}</span>（
-                      {downloaded.byteLength} 字节，文件名由服务端给定）
-                    </p>
+                        </div>
+                      )}
+                    </>
                   )}
-                  {downloadFailure !== null && (
-                    <p className="rv-fail">报告读取失败，可重试下载。</p>
-                  )}
+                </PageStateView>
+
+                {downloaded !== null && (
                   <p className="au-note">
-                    下载内容来自服务端已登记的报告，内容与生成时一致；来源、合成样本标记与待甲方复核资格原样保留。
+                    已下载 <span className="mono">{downloaded.fileName}</span>（
+                    {downloaded.byteLength} 字节，文件名由服务端给定）
                   </p>
-                </section>
-              </TechnicalDetails>
-              <TechnicalDetails title="报告内容说明">
-                <section className="au-card" aria-label="报告内容说明">
-                  <h3>报告内容说明</h3>
-                  <ul className="au-list">
-                    <li>报告只包含已登记来源中的条目与引用，不含页面推导的风险统计。</li>
-                    <li>报告范围以策略配置为准；未登记内容保持空缺。</li>
-                    <li>每条缺席事实按原样保留，便于按报告生成时点复核。</li>
-                  </ul>
-                  <StatusTag tone="neutral">正式报告</StatusTag>
-                </section>
-              </TechnicalDetails>
+                )}
+                {downloadFailure !== null && <p className="rv-fail">报告读取失败，可重试下载。</p>}
+              </section>
             </div>
-          )}
-        </PageStateView>
-      </div>
-    </>
+          </div>
+        )}
+      </PageStateView>
+    </div>
   );
 }

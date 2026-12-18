@@ -247,4 +247,56 @@ describe("同屏全链路追溯检查器", () => {
     expect(hookValues(html, "data-trace-node")).toEqual(["1", "2", "3", "4", "5", "6", "7", "8"]);
     expect(hookValues(html, "data-trace-absent")).toEqual(["true", "true", "true", "true"]);
   });
+
+  it("第 5 至 8 段已登记下游具备精确详情链接，检查器提供只读冻结配置引导且无假重放按钮", () => {
+    const links: readonly TraceLinkItemView[] = [
+      {
+        fromRef: kindRef("standardized-risk-record", "record-1", "v2"),
+        toRef: kindRef("risk-assessment-record", "assessment-1", "v1"),
+        relation: "risk-assessment",
+      },
+      {
+        fromRef: kindRef("risk-assessment-record", "assessment-1", "v1"),
+        toRef: kindRef("warning-record", "warning-1", "v3"),
+        relation: "assessment-warning",
+      },
+      {
+        fromRef: kindRef("warning-record", "warning-1", "v3"),
+        toRef: kindRef("response-recommendation", "rec-1", "v2"),
+        relation: "warning-recommendation",
+      },
+      {
+        fromRef: kindRef("feedback", "fb-1", "v1"),
+        toRef: kindRef("deviation-record", "dev-1", "v1"),
+        relation: "feedback-deviation",
+      },
+      {
+        fromRef: kindRef("deviation-record", "dev-1", "v1"),
+        toRef: kindRef("calibration-suggestion", "cal-1", "v4"),
+        relation: "deviation-calibration",
+      },
+    ];
+    const refs = traceChainRefs(links);
+    const nodes = buildTraceChainNodes(detail, evidenceSources, refs, (path) => path, undefined);
+    const html = renderHost(
+      <InspectorPanel
+        subject={detail.riskRecordRef}
+        chain={nodes}
+        state={{ kind: "ready", value: links }}
+        assessmentRef={refs.assessment}
+      />,
+    );
+    expect(hookValues(html, "data-trace-absent")).toEqual([]);
+    expect(html).toContain('data-trace-link-kind="risk-assessment-record"');
+    expect(html).toContain('data-trace-link-kind="warning-record"');
+    expect(html).toContain("/warnings/warning-1?version=v3");
+    expect(html).toContain('data-trace-link-kind="response-recommendation"');
+    expect(html).toContain("recordId=rec-1");
+    expect(html).toContain('data-trace-link-kind="deviation-record"');
+    expect(html).toContain("recordId=dev-1");
+    expect(html).toContain('data-trace-link-kind="calibration-suggestion"');
+    expect(html).toContain("recordId=cal-1");
+    expect(html).toContain('data-trace-frozen-basis="true"');
+    expect(html).not.toContain("重新执行冻结重放核对");
+  });
 });

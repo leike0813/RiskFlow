@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ViewModeProvider } from "../src/app/viewMode.js";
 import { AgentTaskProvider } from "../src/agent/AgentTaskProvider.js";
+import AgentWorkbenchPage from "../src/pages/AgentWorkbenchPage.js";
 import {
   AssistantSession,
   assistantBudgetStateV1,
@@ -685,5 +686,52 @@ describe("会话级返回原位置", () => {
     expect(sessionOriginReturnVisibleV1(origin, { pathname: "/agent", search: "", hash: "" })).toBe(
       true,
     );
+  });
+});
+
+describe("S9 助手工作台主从状态筛选与 V2 原台账预算卡片", () => {
+  it("工作台暴露真实状态筛选芯片且预算摘要按原台账三格卡片渲染，不含假范围筛选或假模型", () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={["/agent?project=project-1"]}>
+        <ViewModeProvider accountId="member" systemAdministrator={true}>
+          <SessionProvider value={sessionValue}>
+            <EngineeringProvider
+              value={{
+                selector: { projectId: "project-1", revisionId: null },
+                context,
+                state: { kind: "idle" },
+                reload: () => undefined,
+              }}
+            >
+              <AgentTaskProvider projectId="project-1" allowed={false}>
+                <AgentWorkbenchPage />
+              </AgentTaskProvider>
+            </EngineeringProvider>
+          </SessionProvider>
+        </ViewModeProvider>
+      </MemoryRouter>,
+    );
+    expect(html).toContain('data-agent-status-filters="true"');
+    expect(hookValues(html, "data-agent-status-value")).toEqual([
+      "",
+      "waiting",
+      "pending",
+      "running",
+      "completed",
+      "failed",
+      "cancelled",
+    ]);
+    expect(html).not.toContain("RF-Workflow-Engine");
+    expect(html).not.toContain("s9ScopeMode");
+
+    const sessionHtml = renderSession(
+      assistantSessionPropsV1({
+        detail,
+        failure: undefined,
+        origin: undefined,
+        onConfirmProposal: () => undefined,
+      }),
+    );
+    expect(sessionHtml).toContain('data-agent-budget-grid="true"');
   });
 });

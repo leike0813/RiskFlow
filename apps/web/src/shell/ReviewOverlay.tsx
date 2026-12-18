@@ -63,7 +63,7 @@ export const ReviewOverlay = ({
         <h2 ref={headingRef} tabIndex={-1} className="review-overlay-heading">
           精确复核
         </h2>
-        <button ref={closeRef} type="button" onClick={onClose}>
+        <button ref={closeRef} type="button" className="rv-overlay-close" onClick={onClose}>
           关闭复核
         </button>
       </header>

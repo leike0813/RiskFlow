@@ -1,21 +1,34 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { readReviewActivities } from "../api/agentAuditOperations";
-import { usePageQuery } from "../api/engineering";
+import { usePageQuery, useProjectPath } from "../api/engineering";
 import type { KindRef } from "../api/operations";
 import { Card } from "../components/Card";
+import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
 import { PageStateView } from "../components/PageStateView";
 import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 
 export function RiskRecordActivities({ riskRef }: { riskRef: KindRef }) {
+  const projectPath = useProjectPath();
   const [page, setPage] = useState<{ cursor?: string; asOfRecordedAt?: string }>({});
   const { state, retry } = usePageQuery(
     (projectId, signal) =>
       readReviewActivities(projectId, { subjectRef: riskRef, ...page }, signal),
     [riskRef.reference.entityId, riskRef.reference.versionId, page.cursor, page.asOfRecordedAt],
   );
+  const auditPath = projectPath(
+    `/review-audit/audit?subjectKind=${encodeURIComponent(riskRef.kind)}&subjectId=${encodeURIComponent(riskRef.reference.entityId)}&subjectVersion=${encodeURIComponent(riskRef.reference.versionId)}`,
+  );
   return (
-    <Card title="记录操作">
+    <Card
+      title="记录操作"
+      extra={
+        <Link className="et-jump" to={auditPath}>
+          在审计页核对完整记录 →
+        </Link>
+      }
+    >
       <PageStateView state={state} title="记录操作" onRetry={retry}>
         {(value) => (
           <>
@@ -33,7 +46,7 @@ export function RiskRecordActivities({ riskRef }: { riskRef: KindRef }) {
                 <tbody>
                   {value.items.map((item) => (
                     <tr key={item.activityId}>
-                      <td>{item.occurredAt}</td>
+                      <td>{formatLocalDateTimeV1(item.occurredAt)}</td>
                       <td>
                         {item.sourceType === "business-audit"
                           ? "业务登记"

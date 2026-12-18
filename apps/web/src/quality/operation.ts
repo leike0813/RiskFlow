@@ -1,5 +1,6 @@
 import {
   ProjectionQueryResultV1Schema,
+  QUALITY_EVALUATION_METRIC_CODES_V1,
   QualityEvaluationSummaryV1Schema,
   type ProjectRevisionRefV1,
   type ProjectionQuerySuccessV1,
@@ -74,3 +75,30 @@ export const qualityMetricByCode = (
   metricCode: QualityEvaluationMetricCodeV1,
 ): QualityEvaluationMetricV1 | undefined =>
   summary.metrics.find((metric) => metric.metricCode === metricCode);
+
+/** 从当前选中质量摘要按契约七码派生统计：不引入任何硬编码案例或基准数字。 */
+export interface QualitySummaryStatsV1 {
+  readonly total: number;
+  readonly computedCount: number;
+  readonly notComputableCount: number;
+  readonly evidenceCount: number;
+}
+
+export const summarizeQualityMetrics = (
+  summary: QualityEvaluationSummaryV1,
+): QualitySummaryStatsV1 => {
+  let computedCount = 0;
+  for (const metricCode of QUALITY_EVALUATION_METRIC_CODES_V1) {
+    const metric = qualityMetricByCode(summary, metricCode);
+    if (metric !== undefined && metric.status === "computed" && metric.value !== null) {
+      computedCount += 1;
+    }
+  }
+  const total = QUALITY_EVALUATION_METRIC_CODES_V1.length;
+  return {
+    total,
+    computedCount,
+    notComputableCount: total - computedCount,
+    evidenceCount: summary.evidenceRefs.length,
+  };
+};

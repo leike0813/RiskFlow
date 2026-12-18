@@ -14,7 +14,10 @@ import { useMemo, useState } from "react";
 import { Card } from "../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { PageStateView } from "../components/PageStateView";
+import { StatusTag } from "../components/StatusTag";
 import { usePageQuery } from "../api/engineering";
+import { SemanticNotice } from "./assessmentResponseShared";
+import "./assessment-response.css";
 import { clientError, type PreparedCommandV1 } from "../api/client";
 import { asContractReference } from "../api/operations";
 import type { WebActionAvailabilityV1 } from "../shared/actions";
@@ -190,19 +193,33 @@ export function ScoringReviewForm({
 
   return (
     <div className="rv-stack">
-      <ScoringCandidateTable context={review.context} candidate={review.candidate} />
-      {review.context.indicators.map((indicator) => (
-        <ScoringItemEditor
-          key={indicator.indicatorId}
-          indicator={indicator}
-          item={review.candidate.items.find(
-            (candidate) => candidate.indicatorId === indicator.indicatorId,
-          )}
-          context={review.context}
-          draft={drafts[indicator.indicatorId]}
-          onChange={(patch) => update(indicator.indicatorId, patch)}
-        />
-      ))}
+      <SemanticNotice tone="info" title="评分复核边界">
+        左侧展示冻结原候选供对照，右侧逐项改判仅校验档位、分值区间与冻结证据覆盖；最终 P/C
+        分值与风险等级在提交后由服务端按冻结权重与风险矩阵计算。
+      </SemanticNotice>
+      <div className="rf-review-split" data-scoring-review-split="true">
+        <section className="rf-review-pane" aria-label="冻结原候选对照">
+          <h4 className="rf-review-pane-title">冻结原候选（只读对照）</h4>
+          <div className="ar-table-scroll" role="region" aria-label="原候选评分表" tabIndex={0}>
+            <ScoringCandidateTable context={review.context} candidate={review.candidate} />
+          </div>
+        </section>
+        <section className="rf-review-pane" aria-label="逐项改判草稿">
+          <h4 className="rf-review-pane-title">逐项改判表单</h4>
+          {review.context.indicators.map((indicator) => (
+            <ScoringItemEditor
+              key={indicator.indicatorId}
+              indicator={indicator}
+              item={review.candidate.items.find(
+                (candidate) => candidate.indicatorId === indicator.indicatorId,
+              )}
+              context={review.context}
+              draft={drafts[indicator.indicatorId]}
+              onChange={(patch) => update(indicator.indicatorId, patch)}
+            />
+          ))}
+        </section>
+      </div>
       <div data-scoring-revision="true">
         {revision.issues.length > 0 && (
           <ul className="rv-outcomes">
@@ -258,6 +275,7 @@ function ScoringCandidateTable({
           <th>档位</th>
           <th>分数</th>
           <th>候选依据</th>
+          <th>覆盖证据</th>
         </tr>
       </thead>
       <tbody>
@@ -268,7 +286,11 @@ function ScoringCandidateTable({
           return (
             <tr key={indicator.indicatorId} data-scoring-candidate-row={indicator.indicatorId}>
               <td>{indicator.name}</td>
-              <td>{item?.status === "scored" ? "已评分" : "缺证据"}</td>
+              <td>
+                <StatusTag tone={item?.status === "scored" ? "success" : "warn"}>
+                  {item?.status === "scored" ? "已评分" : "缺证据"}
+                </StatusTag>
+              </td>
               <td>
                 {item?.status === "scored"
                   ? (indicator.rubric.levels.find((level) => level.levelId === item.levelId)
@@ -277,6 +299,7 @@ function ScoringCandidateTable({
               </td>
               <td className="mono">{item?.status === "scored" ? (item.baseScore ?? "—") : "—"}</td>
               <td>{item?.reason ?? "—"}</td>
+              <td className="mono">{item ? `${item.evidenceReferences.length} 条` : "—"}</td>
             </tr>
           );
         })}
@@ -308,7 +331,7 @@ function ScoringItemEditor({
   const estimationAllowed = rubric.allowNumericEstimation && indicator.valueKind === "numeric";
 
   return (
-    <fieldset className="rv-candidates" data-scoring-item={indicator.indicatorId}>
+    <fieldset className="rv-candidates rf-model-card" data-scoring-item={indicator.indicatorId}>
       <legend>{indicator.name}</legend>
       <p className="rv-muted">{rubric.instruction}</p>
       {item === undefined ? (

@@ -3,6 +3,7 @@
  * 落点全部来自矩阵定义数据，组件内没有任何矩阵维度或等级字面量，因此非 5×5 的
  * 矩阵版本同样按自身定义绘制。
  */
+import { useId } from "react";
 import { ChartSurface } from "./ChartSurface";
 import {
   presentRiskLevel,
@@ -48,6 +49,15 @@ export interface RiskMatrixPlot {
   readonly count?: number;
 }
 
+/** 同冻结矩阵版本当前页内的纯视觉迁移路径（不跨版本、不跨页）。 */
+export interface RiskMatrixMigration {
+  readonly fromPossibilityBandId: string;
+  readonly fromConsequenceBandId: string;
+  readonly toPossibilityBandId: string;
+  readonly toConsequenceBandId: string;
+  readonly label?: string;
+}
+
 const AXIS_LEFT = 72;
 const PAD_TOP = 28;
 const PAD_RIGHT = 16;
@@ -71,6 +81,7 @@ const accessibleLevelName = (presentation: RiskLevelPresentation): string =>
 export function RiskMatrixVersionChart({
   definition,
   plots = [],
+  migrations = [],
   cellSize = 44,
   title,
   theme: themeProp,
@@ -80,10 +91,12 @@ export function RiskMatrixVersionChart({
 }: {
   definition: RiskMatrixDefinition;
   plots?: readonly RiskMatrixPlot[];
+  migrations?: readonly RiskMatrixMigration[];
   cellSize?: number;
   title?: string;
   theme?: ChartTheme;
 } & ChartStateProps) {
+  const markerId = useId();
   // 显式主题（SSR/隔离测试）优先，否则消费入口 Provider 解析出的稳定主题。
   const unifiedTheme = useChartTheme();
   const theme = themeProp ?? unifiedTheme;
@@ -175,6 +188,25 @@ export function RiskMatrixVersionChart({
     plotsByCell.set(key, (plotsByCell.get(key) ?? 0) + (plot.count ?? 1));
   }
 
+  const resolvedMigrations = migrations
+    .map((migration) => {
+      const fromP = probability.ticks.indexOf(migration.fromPossibilityBandId);
+      const fromC = consequence.ticks.indexOf(migration.fromConsequenceBandId);
+      const toP = probability.ticks.indexOf(migration.toPossibilityBandId);
+      const toC = consequence.ticks.indexOf(migration.toConsequenceBandId);
+      if (fromP < 0 || fromC < 0 || toP < 0 || toC < 0) return null;
+      if (fromP === toP && fromC === toC) return null;
+      return {
+        x1: cellX(fromC) + cellSize / 2,
+        y1: cellY(fromP) + cellSize / 2,
+        x2: cellX(toC) + cellSize / 2,
+        y2: cellY(toP) + cellSize / 2,
+        label: migration.label,
+        key: `${migration.fromPossibilityBandId}:${migration.fromConsequenceBandId}->${migration.toPossibilityBandId}:${migration.toConsequenceBandId}`,
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null);
+
   const legend: ChartLegendItem[] =
     status === "empty"
       ? []
@@ -197,6 +229,16 @@ export function RiskMatrixVersionChart({
                   marker: "line" as const,
                 },
               ]),
+          ...(resolvedMigrations.length === 0
+            ? []
+            : [
+                {
+                  key: "__migration__",
+                  label: "同版本重评迁移",
+                  color: theme.primary,
+                  marker: "line" as const,
+                },
+              ]),
         ];
 
   return (
@@ -213,7 +255,23 @@ export function RiskMatrixVersionChart({
         viewBox={`0 0 ${width} ${height}`}
         role="img"
         aria-label={title ?? "风险矩阵"}
+        data-matrix-dimensions={`${pCount}x${cCount}`}
       >
+        {resolvedMigrations.length > 0 && (
+          <defs>
+            <marker
+              id={markerId}
+              viewBox="0 0 10 10"
+              refX="8"
+              refY="5"
+              markerWidth="6"
+              markerHeight="6"
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill={theme.primary} />
+            </marker>
+          </defs>
+        )}
         {thresholdVersion === undefined ? null : (
           <text
             x={AXIS_LEFT + cCount * cellSize}
@@ -292,6 +350,22 @@ export function RiskMatrixVersionChart({
             stroke={theme.riskBoundary}
             strokeWidth={1.5}
           />
+        ))}
+        {resolvedMigrations.map((migration, index) => (
+          <line
+            key={`${migration.key}-${index}`}
+            x1={migration.x1}
+            y1={migration.y1}
+            x2={migration.x2}
+            y2={migration.y2}
+            stroke={theme.primary}
+            strokeWidth={1.75}
+            strokeDasharray="4 3"
+            markerEnd={`url(#${markerId})`}
+            data-matrix-migration="true"
+          >
+            {migration.label !== undefined && <title>{migration.label}</title>}
+          </line>
         ))}
         {consequence.ticks.map((cTick, c) =>
           probability.ticks.map((pTick, p) => {

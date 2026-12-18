@@ -11,7 +11,7 @@ import { PageStateView } from "../components/PageStateView";
 import { StatusTag } from "../components/StatusTag";
 import { usePageQuery, useProjectPath } from "../api/engineering";
 import { readEffectForecast, type ForecastView, type KindRef } from "../api/operations";
-import { FieldCard, FieldRow, VersionRefText } from "./assessmentResponseShared";
+import { FieldCard, FieldRow, SemanticNotice, VersionRefText } from "./assessmentResponseShared";
 import { buildResponseWorkspacePath } from "./responseShared";
 import "./assessment-response.css";
 
@@ -66,6 +66,11 @@ export default function ResponseForecastSection({
         const path = recommendationPath(value);
         return (
           <>
+            <div style={{ marginBottom: 12 }}>
+              <SemanticNotice tone="info" title="效果预测边界">
+                预测仅基于冻结输入与预测策略的条件推演，不构成现场因果证明；不可用时仅呈现服务端原因码，不补预测值或趋势曲线。
+              </SemanticNotice>
+            </div>
             <Card title="预测登记">
               <dl>
                 <FieldRow label="预测引用">
@@ -132,43 +137,40 @@ export default function ResponseForecastSection({
 
               <FieldCard title="预测结果">
                 {value.availability.kind === "available" ? (
-                  <dl>
-                    <FieldRow label="可用性">
-                      <StatusTag tone="success">已给出预测值</StatusTag>
-                    </FieldRow>
-                    <FieldRow label="预测取值">
-                      <span className="mono">
-                        {JSON.stringify(value.availability.predictedValue)}
-                      </span>
-                    </FieldRow>
-                    {value.availability.predictedRiskState !== undefined && (
-                      <>
-                        <FieldRow label="预测 P">
-                          <span className="mono">
-                            {value.availability.predictedRiskState.likelihoodScore}
-                          </span>
-                        </FieldRow>
-                        <FieldRow label="预测 C">
-                          <span className="mono">
-                            {value.availability.predictedRiskState.consequenceScore}
-                          </span>
-                        </FieldRow>
-                        <FieldRow label="预测风险等级">
-                          <span className="mono">
+                  <>
+                    <div className="rf-metric-grid" data-forecast-scalar-grid="true">
+                      <div className="rf-metric-cell">
+                        <span className="rf-metric-label">可用性</span>
+                        <span className="rf-metric-value">
+                          <StatusTag tone="success">已给出预测值</StatusTag>
+                        </span>
+                      </div>
+                      <div className="rf-metric-cell">
+                        <span className="rf-metric-label">预测标量取值</span>
+                        <span className="rf-metric-value mono">
+                          {JSON.stringify(value.availability.predictedValue)}
+                          {value.unit ? ` ${value.unit}` : ""}
+                        </span>
+                      </div>
+                      {value.availability.predictedRiskState !== undefined && (
+                        <div className="rf-metric-cell">
+                          <span className="rf-metric-label">预测风险状态</span>
+                          <span className="rf-metric-value mono">
+                            P {value.availability.predictedRiskState.likelihoodScore} · C{" "}
+                            {value.availability.predictedRiskState.consequenceScore} ·{" "}
                             {value.availability.predictedRiskState.riskLevel}
                           </span>
-                        </FieldRow>
-                      </>
-                    )}
-                  </dl>
+                        </div>
+                      )}
+                    </div>
+                  </>
                 ) : (
-                  <dl>
-                    <FieldRow label="可用性">
-                      <StatusTag tone="review">不可用（{value.availability.reasonCode}）</StatusTag>
-                    </FieldRow>
-                  </dl>
+                  <SemanticNotice tone="warn" title="预测不可用">
+                    当前预测登记为不可用（原因码：
+                    <span className="mono">{value.availability.reasonCode}</span>
+                    ），页面不补零值、不绘制趋势曲线，也不提供客户端重算。
+                  </SemanticNotice>
                 )}
-                <p className="ar-note">不可用时页面只呈现原因码，不补预测值、不绘制趋势曲线。</p>
               </FieldCard>
             </div>
           </>

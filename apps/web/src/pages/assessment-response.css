@@ -289,3 +289,846 @@
   background: var(--blue-soft);
   color: var(--blue);
 }
+
+/* ==========================================================================
+   S4 / S5 / S7 域级视觉原语（消费 ui-01 tokens.css 语义令牌）
+   ========================================================================== */
+
+/* S4 待评估：当前范围准备就绪度四格条 */
+.rf-readiness-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.rf-readiness-item {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.rf-readiness-item.is-ready {
+  background: var(--card);
+  border-color: var(--success-border);
+}
+
+.rf-readiness-item.is-missing {
+  background: var(--warn-amber-soft);
+  border-color: var(--warn-amber-border);
+}
+
+.rf-readiness-item.is-unknown {
+  background: var(--surface-subtle);
+  border-color: var(--border);
+}
+
+.rf-readiness-label {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+.rf-readiness-val {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.rf-readiness-item.is-ready .rf-readiness-val {
+  color: var(--success);
+}
+
+.rf-readiness-item.is-missing .rf-readiness-val {
+  color: var(--warn-amber);
+}
+
+/* S4 就地启动评估面板与卡片式快照选择 */
+.rf-launch-panel {
+  border: 1px solid var(--blue-border);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.rf-snap-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.rf-snap-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+
+@media (hover: hover) {
+  .rf-snap-card:hover {
+    border-color: var(--blue-border);
+  }
+}
+
+.rf-snap-card:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.rf-snap-card[aria-pressed="true"] {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+  box-shadow: 0 0 0 1px var(--blue);
+}
+
+.rf-snap-card.is-warn {
+  border-color: var(--warn-amber-border);
+}
+
+.rf-snap-card-title {
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.rf-snap-card-meta {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+/* S4 运行阶段检查器与 A8 局部失败分层提示卡 */
+.rf-stage-inspector {
+  margin-top: var(--space-3);
+  padding: 10px var(--space-3);
+  border: 1px solid var(--blue-border);
+  border-radius: var(--radius-sm);
+  background: var(--blue-soft);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text);
+}
+
+.rf-stage-inspector__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.rf-stage-inspector__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  color: var(--text-2);
+}
+
+.rf-partial-split {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.rf-partial-box {
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.rf-partial-box--ok {
+  border-color: var(--success-border);
+  background: var(--success-soft);
+}
+
+.rf-partial-box--fail {
+  border-color: var(--error-border);
+  background: var(--error-soft);
+}
+
+.rf-partial-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* F1 评分复核：原候选 vs 逐项改判并排对照 */
+.rf-review-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: start;
+}
+
+.rf-model-card {
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--blue-border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.rf-review-pane {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.rf-review-pane-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* S4 评估记录详情：顶部 P × C → L 冻结推导结论卡 */
+.rf-derive-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1.15fr);
+  gap: var(--space-2);
+  align-items: stretch;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+}
+
+.rf-derive-box {
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+
+.rf-derive-box--result {
+  border-color: var(--blue-border);
+  background: var(--blue-soft);
+}
+
+.rf-derive-label {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text-2);
+}
+
+.rf-derive-num {
+  font-family: var(--font-mono);
+  font-size: clamp(20px, 2vw, 24px);
+  line-height: 1.2;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.rf-derive-meta {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.rf-derive-op {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+/* S4 指标轴内相对比例贡献条 */
+.rf-contrib-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 112px;
+}
+
+.rf-contrib-track {
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+
+.rf-contrib-fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--blue);
+}
+
+.rf-contrib-fill--c {
+  background: var(--warn-amber);
+}
+
+/* S4 重评历史横向演变对比条 */
+.rf-evo-rail {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-2);
+  overflow-x: auto;
+  padding-bottom: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.rf-evo-node {
+  flex: 0 0 228px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--text);
+  text-decoration: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+
+@media (hover: hover) {
+  .rf-evo-node:hover {
+    border-color: var(--blue-border);
+    background: var(--surface-subtle);
+  }
+}
+
+.rf-evo-node:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.rf-evo-node[aria-current="true"] {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+  box-shadow: 0 0 0 1px var(--blue);
+}
+
+.rf-evo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text-2);
+}
+
+.rf-evo-scores {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text);
+}
+
+.rf-evo-arrow {
+  display: flex;
+  align-items: center;
+  color: var(--text-3);
+  flex: none;
+}
+
+/* S4 矩阵与同版本迁移连线容器 */
+.rf-matrix-viz-box {
+  width: 100%;
+  overflow-x: auto;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+}
+
+.rf-matrix-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.rf-matrix-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+/* S5/S7 关键业务语义边界声明条 */
+.rf-semantic-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--blue-border);
+  background: var(--blue-soft);
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+}
+
+.rf-semantic-notice--warn {
+  border-color: var(--warn-amber-border);
+  background: var(--warn-amber-soft);
+  color: var(--warn-amber);
+}
+
+.rf-semantic-notice--error {
+  border-color: var(--error-border);
+  background: var(--error-soft);
+  color: var(--error);
+}
+
+.rf-semantic-notice__icon {
+  flex: none;
+  margin-top: 2px;
+}
+
+.rf-semantic-notice__body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rf-semantic-notice__title {
+  font-weight: 600;
+  color: var(--text);
+  margin-right: var(--space-1);
+}
+
+.rf-semantic-notice--warn .rf-semantic-notice__title {
+  color: var(--warn-amber);
+}
+
+.rf-semantic-notice--error .rf-semantic-notice__title {
+  color: var(--error);
+}
+
+/* S5 预警详情：实测值 vs 冻结阈值对照块 */
+.rf-trigger-box {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+
+.rf-trigger-cell {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.rf-trigger-label {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+.rf-trigger-val {
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* S7 横向八环交互导航轨 */
+.rf-ring-rail {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(112px, 1fr));
+  gap: 6px;
+  overflow-x: auto;
+  padding: var(--space-2);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  margin-bottom: var(--space-3);
+}
+
+.rf-ring-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+@media (hover: hover) {
+  .rf-ring-btn:hover {
+    border-color: var(--blue-border);
+    background: var(--card);
+  }
+}
+
+.rf-ring-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.rf-ring-btn[aria-current="step"] {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+  box-shadow: 0 0 0 1px var(--blue);
+}
+
+.rf-ring-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.rf-ring-num {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--card);
+  border: 1px solid var(--border-strong);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.rf-ring-btn[aria-current="step"] .rf-ring-num {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: var(--card);
+}
+
+.rf-ring-btn.is-done .rf-ring-num {
+  background: var(--success-soft);
+  border-color: var(--success-border);
+  color: var(--success);
+}
+
+.rf-ring-btn.is-alert .rf-ring-num {
+  background: var(--warn-amber-soft);
+  border-color: var(--warn-amber-border);
+  color: var(--warn-amber);
+}
+
+.rf-ring-btn.is-blocked .rf-ring-num {
+  background: var(--error-soft);
+  border-color: var(--error-border);
+  color: var(--error);
+}
+
+.rf-ring-title {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rf-ring-btn[aria-current="step"] .rf-ring-title {
+  color: var(--blue);
+}
+
+.rf-ring-sub {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
+.rf-ring-panel {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* S7 处置建议卡与三项确定性校验网格 */
+.rf-prop-card {
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.rf-prop-card.is-adopted {
+  border-color: var(--success-border);
+  background: var(--success-soft);
+}
+
+.rf-prop-card.is-blocked {
+  border-color: var(--error-border);
+  background: var(--error-soft);
+}
+
+.rf-check3-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.rf-check3-item {
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.rf-check3-item.is-pass {
+  border-color: var(--success-border);
+  background: var(--success-soft);
+}
+
+.rf-check3-item.is-fail {
+  border-color: var(--error-border);
+  background: var(--error-soft);
+}
+
+.rf-check3-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rf-check3-desc {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.rf-step-ol {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+  color: var(--text-2);
+}
+
+/* S7 Ring ④ 标量预测格 / Ring ⑥⑦ 公共与私有偏差双栏 */
+.rf-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.rf-metric-cell {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.rf-metric-label {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-lh);
+  color: var(--text-3);
+}
+
+.rf-metric-value {
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.rf-diff-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  align-items: start;
+}
+
+.rf-diff-box {
+  min-width: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.rf-diff-box--after {
+  border-color: var(--blue-border);
+  background: var(--blue-soft);
+}
+
+/* S7 Ring ⑧ 校准安全护栏卡片 */
+.rf-cal-card {
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.rf-cal-card.is-oob {
+  border-color: var(--error-border);
+  background: var(--error-soft);
+}
+
+.rf-cal-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.rf-cal-op-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.rf-cal-op-item {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-lh);
+}
+
+.rf-cal-op-item.is-invalid {
+  border-color: var(--error-border);
+  background: var(--card);
+}
+
+/* S4/S5/S7 响应式适配（1280/1440/1920 @ 100%/200% 缩放无主区横向溢出） */
+@media (max-width: 1180px) {
+  .rf-readiness-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .rf-check3-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 960px) {
+  .rf-snap-grid,
+  .rf-partial-split,
+  .rf-review-split,
+  .rf-trigger-box,
+  .rf-check3-grid,
+  .rf-diff-pair,
+  .rf-metric-grid,
+  .rf-cal-metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rf-derive-hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rf-derive-op {
+    padding: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .rf-readiness-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

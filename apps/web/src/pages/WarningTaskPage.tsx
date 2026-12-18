@@ -23,7 +23,7 @@ import {
   type WarningTaskView,
   type WarningTaskRelationsView,
 } from "../api/operations";
-import { FieldRow } from "./assessmentResponseShared";
+import { FieldRow, SemanticNotice } from "./assessmentResponseShared";
 import ResponseRiskMainlineSection from "./ResponseRiskMainlineSection";
 import ResponseRecommendationSection from "./ResponseRecommendationSection";
 import ResponseForecastSection from "./ResponseForecastSection";
@@ -66,19 +66,50 @@ export function EmptyTaskRelations({ relations }: { relations: WarningTaskRelati
     return <p className="ar-note">本环节暂无已登记事实。</p>;
   const check = relations.failedValidation;
   if (!check) return <p className="ar-note">暂无正式建议。</p>;
+  const items = [
+    {
+      key: "trigger-consistency",
+      label: "触发指标一致性",
+      pass: check.triggerConsistency,
+      failHint: "预警指标与措施目标未能匹配。请项目管理员核对指标映射和措施目标。",
+    },
+    {
+      key: "standards-compliance",
+      label: "规范合规性",
+      pass: check.standardsCompliance,
+      failHint: "规范校验未通过。请项目管理员核对已复核的规范依据、工程规则和措施禁忌。",
+    },
+    {
+      key: "site-feasibility",
+      label: "现场可执行性",
+      pass: check.siteFeasibility,
+      failHint: "现场条件未满足。请核对可用资源、工序状态和现场限制。",
+    },
+  ] as const;
   return (
-    <div role="status">
-      <strong>建议未通过校验，暂不能送审</strong>
-      <p className="ar-note">最近一次可见校验 · {formatLocalDateTimeV1(check.recordedAt)}</p>
-      <ul>
-        {!check.triggerConsistency && (
-          <li>预警指标与措施目标未能匹配。请项目管理员核对指标映射和措施目标。</li>
-        )}
-        {!check.standardsCompliance && (
-          <li>规范校验未通过。请项目管理员核对已复核的规范依据、工程规则和措施禁忌。</li>
-        )}
-        {!check.siteFeasibility && <li>现场条件未满足。请核对可用资源、工序状态和现场限制。</li>}
-      </ul>
+    <div role="status" className="rf-prop-card is-blocked" data-failed-validation="true">
+      <div>
+        <strong>建议未通过校验，暂不能送审</strong>
+        <p className="ar-note">最近一次可见校验 · {formatLocalDateTimeV1(check.recordedAt)}</p>
+      </div>
+      <div className="rf-check3-grid" data-validation-check3-grid="true">
+        {items.map((item) => (
+          <div
+            key={item.key}
+            className={`rf-check3-item ${item.pass ? "is-pass" : "is-fail"}`}
+            data-validation-check={item.key}
+            data-validation-pass={item.pass ? "true" : "false"}
+          >
+            <div className="rf-check3-head">
+              <span>{item.label}</span>
+              <StatusTag tone={item.pass ? "success" : "failed"}>
+                {item.pass ? "通过" : "未通过"}
+              </StatusTag>
+            </div>
+            {!item.pass && <p className="rf-check3-desc">{item.failHint}</p>}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -345,6 +376,9 @@ export default function WarningTaskPage() {
                       </>
                     )}
                   </dl>
+                  <SemanticNotice tone="warn" title="任务关闭边界">
+                    关闭仅表达停止该任务后续预警归集，不表示风险解除或八环全部完成；既有预警、建议、执行与反馈事实均原样保留。
+                  </SemanticNotice>
                   {value.closure === undefined &&
                     value.actions.some(
                       (action) =>
@@ -352,15 +386,17 @@ export default function WarningTaskPage() {
                         action.availability === "allowed",
                     ) &&
                     searchParams.get("allScopes") !== "1" && (
-                      <CloseTaskForm
-                        task={value}
-                        targetLabel={riskEvent ?? "处置任务"}
-                        onClosed={(closedTaskRef) => {
-                          const next = new URLSearchParams(searchParams);
-                          next.set("version", closedTaskRef.reference.versionId);
-                          setSearchParams(next, { replace: true });
-                        }}
-                      />
+                      <div style={{ marginTop: 12 }}>
+                        <CloseTaskForm
+                          task={value}
+                          targetLabel={riskEvent ?? "处置任务"}
+                          onClosed={(closedTaskRef) => {
+                            const next = new URLSearchParams(searchParams);
+                            next.set("version", closedTaskRef.reference.versionId);
+                            setSearchParams(next, { replace: true });
+                          }}
+                        />
+                      </div>
                     )}
                   <TechnicalDetails
                     items={[
@@ -404,128 +440,164 @@ export default function WarningTaskPage() {
             )}
 
             {taskRef === null ? null : (
-              <Card title="处置闭环" style={{ marginTop: 16 }}>
-                <div role="group" aria-label="八环事实">
-                  <ol className="wrt-timeline">
-                    {RESPONSE_EIGHT_RING_STEPS.map((step, index) => {
-                      const label = stepLabel(step);
-                      const selected = step === activeStep;
-                      return (
-                        <li key={step} className={`wrt-step${selected ? " wrt-step--active" : ""}`}>
-                          <span className="wrt-step-index" aria-hidden="true">
-                            {String(index + 1).padStart(2, "0")}
+              <Card title="处置闭环（八环事实导航）" style={{ marginTop: 16 }}>
+                <p className="ar-note" style={{ marginBottom: 10 }}>
+                  八环按真实登记事实分别组织，各环节可缺席、可独立失败，不按完成百分比汇总。
+                </p>
+                <nav className="rf-ring-rail" aria-label="八环事实" data-response-ring-rail="true">
+                  {RESPONSE_EIGHT_RING_STEPS.map((step, index) => {
+                    const label = stepLabel(step);
+                    const selected = step === activeStep;
+                    const readyRelations =
+                      selected && relations.state.kind === "ready"
+                        ? relations.state.value.relations
+                        : undefined;
+                    const hasFailedValidation =
+                      readyRelations?.relationKind === "recommendation" &&
+                      readyRelations.failedValidation !== undefined;
+                    const activeModifier =
+                      !selected || relations.state.kind === "loading"
+                        ? ""
+                        : readyRelations !== undefined
+                          ? readyRelations.refs.length > 0
+                            ? " is-done"
+                            : hasFailedValidation
+                              ? " is-blocked"
+                              : ""
+                          : relations.state.kind === "error" || relations.state.kind === "forbidden"
+                            ? " is-alert"
+                            : "";
+                    const subText = !selected
+                      ? step === "deviation"
+                        ? "共用反馈读面"
+                        : "点击读取"
+                      : relations.state.kind === "loading"
+                        ? "读取中"
+                        : readyRelations !== undefined
+                          ? readyRelations.refs.length > 0
+                            ? `本页 ${readyRelations.refs.length} 条`
+                            : hasFailedValidation
+                              ? "校验未通过"
+                              : "暂无登记"
+                          : "读取受限/异常";
+                    return (
+                      <button
+                        key={step}
+                        type="button"
+                        className={`rf-ring-btn${activeModifier}`}
+                        aria-current={selected ? "step" : undefined}
+                        data-response-ring={step}
+                        onClick={() => selectStep(step)}
+                      >
+                        <span className="rf-ring-head">
+                          <span className="rf-ring-num" aria-hidden="true">
+                            {index + 1}
                           </span>
-                          <span className="wrt-step-rail" aria-hidden="true" />
-                          <div className="wrt-step-main">
-                            <button
-                              type="button"
-                              className="wrt-step-button"
-                              aria-expanded={selected}
-                              onClick={() => selectStep(step)}
-                            >
-                              {label}
-                            </button>
-                            {selected ? (
-                              <div className="wrt-step-content" id={`wrt-step-${step}`}>
-                                <PageStateView
-                                  state={relations.state}
-                                  title={`${label}关系`}
-                                  emptyMessage="本环节暂无已登记事实。"
-                                  onRetry={relations.retry}
-                                >
-                                  {(page) => (
-                                    <>
-                                      {page.relations.refs.length === 0 ? (
-                                        <EmptyTaskRelations relations={page.relations} />
-                                      ) : (
-                                        <>
-                                          <ul className="ar-ref-list">
-                                            {page.relations.refs.map((ref, recordIndex) => {
-                                              const recordSelected =
-                                                selectedRecordRef !== null &&
-                                                selectedRecordRef.kind === ref.kind &&
-                                                selectedRecordRef.reference.entityId ===
-                                                  ref.reference.entityId &&
-                                                selectedRecordRef.reference.versionId ===
-                                                  ref.reference.versionId;
-                                              return (
-                                                <li
-                                                  key={`${ref.kind}-${ref.reference.entityId}-${ref.reference.versionId}`}
-                                                >
-                                                  <button
-                                                    type="button"
-                                                    className={`ar-chip${recordSelected ? " wrt-record-chip--active" : ""}`}
-                                                    aria-current={
-                                                      recordSelected ? "true" : undefined
-                                                    }
-                                                    onClick={() => selectRecord(ref)}
-                                                  >
-                                                    {label} {recordIndex + 1}
-                                                  </button>
-                                                </li>
-                                              );
-                                            })}
-                                          </ul>
-                                          <TechnicalDetails
-                                            items={page.relations.refs.map((ref, recordIndex) => ({
-                                              label: `${label} ${recordIndex + 1}`,
-                                              value: `${ref.reference.entityId} · ${ref.reference.versionId}`,
-                                            }))}
-                                          />
-                                        </>
-                                      )}
-                                      {page.nextCursor === undefined ? null : (
-                                        <div className="ar-next-page">
+                        </span>
+                        <span className="rf-ring-title">{label}</span>
+                        <span className="rf-ring-sub">{subText}</span>
+                      </button>
+                    );
+                  })}
+                </nav>
+                <div className="rf-ring-panel" id={`wrt-step-${activeStep}`}>
+                  {(() => {
+                    const label = stepLabel(activeStep);
+                    return (
+                      <>
+                        <PageStateView
+                          state={relations.state}
+                          title={`${label}关系`}
+                          emptyMessage="本环节暂无已登记事实。"
+                          onRetry={relations.retry}
+                        >
+                          {(page) => (
+                            <>
+                              {page.relations.refs.length === 0 ? (
+                                <EmptyTaskRelations relations={page.relations} />
+                              ) : (
+                                <>
+                                  <ul className="ar-ref-list">
+                                    {page.relations.refs.map((ref, recordIndex) => {
+                                      const recordSelected =
+                                        selectedRecordRef !== null &&
+                                        selectedRecordRef.kind === ref.kind &&
+                                        selectedRecordRef.reference.entityId ===
+                                          ref.reference.entityId &&
+                                        selectedRecordRef.reference.versionId ===
+                                          ref.reference.versionId;
+                                      return (
+                                        <li
+                                          key={`${ref.kind}-${ref.reference.entityId}-${ref.reference.versionId}`}
+                                        >
                                           <button
                                             type="button"
-                                            className="ar-chip"
-                                            onClick={() => {
-                                              if (page.nextCursor !== undefined)
-                                                setCursorState({
-                                                  key: relationContext,
-                                                  value: page.nextCursor,
-                                                });
-                                            }}
+                                            className={`ar-chip${recordSelected ? " wrt-record-chip--active" : ""}`}
+                                            aria-current={recordSelected ? "true" : undefined}
+                                            onClick={() => selectRecord(ref)}
                                           >
-                                            续页（{label}）
+                                            {label} {recordIndex + 1}
                                           </button>
-                                        </div>
-                                      )}
-                                    </>
-                                  )}
-                                </PageStateView>
-                                {selectedRecordRef === null && activeTab === "execution" ? (
-                                  <ResponseExecutionSection context={{ taskRef }} />
-                                ) : selectedRecordRef === null ? (
-                                  relations.state.kind === "ready" &&
-                                  relations.state.value.relations.refs.length > 0 ? (
-                                    <p className="ar-note">选择一条记录查看正文。</p>
-                                  ) : null
-                                ) : (
-                                  <PageStateView
-                                    state={located.state}
-                                    title={`${label}正文`}
-                                    emptyMessage="该记录暂无登记事实"
-                                    onRetry={located.retry}
+                                        </li>
+                                      );
+                                    })}
+                                  </ul>
+                                  <TechnicalDetails
+                                    items={page.relations.refs.map((ref, recordIndex) => ({
+                                      label: `${label} ${recordIndex + 1}`,
+                                      value: `${ref.reference.entityId} · ${ref.reference.versionId}`,
+                                    }))}
+                                  />
+                                </>
+                              )}
+                              {page.nextCursor === undefined ? null : (
+                                <div className="ar-next-page">
+                                  <button
+                                    type="button"
+                                    className="ar-chip"
+                                    onClick={() => {
+                                      if (page.nextCursor !== undefined)
+                                        setCursorState({
+                                          key: relationContext,
+                                          value: page.nextCursor,
+                                        });
+                                    }}
                                   >
-                                    {() => (
-                                      <div className="ar-scroll">
-                                        <ResponseRecordBody
-                                          relation={activeTab}
-                                          recordRef={selectedRecordRef}
-                                          taskRef={taskRef}
-                                        />
-                                      </div>
-                                    )}
-                                  </PageStateView>
-                                )}
+                                    续页（{label}）
+                                  </button>
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </PageStateView>
+                        {selectedRecordRef === null && activeTab === "execution" ? (
+                          <ResponseExecutionSection context={{ taskRef }} />
+                        ) : selectedRecordRef === null ? (
+                          relations.state.kind === "ready" &&
+                          relations.state.value.relations.refs.length > 0 ? (
+                            <p className="ar-note">选择一条记录查看正文。</p>
+                          ) : null
+                        ) : (
+                          <PageStateView
+                            state={located.state}
+                            title={`${label}正文`}
+                            emptyMessage="该记录暂无登记事实"
+                            onRetry={located.retry}
+                          >
+                            {() => (
+                              <div className="ar-scroll">
+                                <ResponseRecordBody
+                                  relation={activeTab}
+                                  recordRef={selectedRecordRef}
+                                  taskRef={taskRef}
+                                />
                               </div>
-                            ) : null}
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ol>
+                            )}
+                          </PageStateView>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
               </Card>
             )}

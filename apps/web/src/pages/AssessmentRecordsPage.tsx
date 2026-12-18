@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Card } from "../components/Card";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
+import { Icon } from "../components/icons";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
 import { TechnicalDetails } from "../components/TechnicalDetails";
@@ -421,6 +422,45 @@ export default function AssessmentRecordsPage({
                     <p className="ar-note">该风险输入暂无已登记的重评记录。</p>
                   ) : (
                     <>
+                      {page.items.length > 0 && (
+                        <nav
+                          className="rf-evo-rail"
+                          aria-label="当前页重评演变对比条"
+                          data-reassessment-evolution="true"
+                        >
+                          {page.items.map((item, index) => (
+                            <div
+                              key={`${item.assessmentRecordRef.reference.entityId}@${item.assessmentRecordRef.reference.versionId}`}
+                              style={{ display: "contents" }}
+                            >
+                              <Link
+                                className="rf-evo-node"
+                                to={projectPath(
+                                  `assessment/records/${encodeURIComponent(item.assessmentRecordRef.reference.entityId)}?version=${encodeURIComponent(item.assessmentRecordRef.reference.versionId)}`,
+                                )}
+                              >
+                                <div className="rf-evo-head">
+                                  <span>本页第 {index + 1} 条</span>
+                                  <span className="mono">{item.occurredAt.slice(0, 10)}</span>
+                                </div>
+                                <div className="rf-evo-scores">
+                                  P {item.likelihoodScore.toFixed(2)} / C{" "}
+                                  {item.consequenceScore.toFixed(2)}
+                                </div>
+                                <span className="ar-note">
+                                  原因：{item.reason ?? "未登记"} · 变化引用{" "}
+                                  {item.changedInputRefs.length} 项
+                                </span>
+                              </Link>
+                              {index < page.items.length - 1 && (
+                                <span className="rf-evo-arrow" aria-hidden="true">
+                                  <Icon name="arrowRight" size={16} />
+                                </span>
+                              )}
+                            </div>
+                          ))}
+                        </nav>
+                      )}
                       <div
                         className="ar-table-scroll"
                         role="region"

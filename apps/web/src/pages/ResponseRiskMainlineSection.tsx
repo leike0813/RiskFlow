@@ -16,6 +16,7 @@ import { Link, useSearchParams } from "react-router-dom";
 
 import { PageStateView } from "../components/PageStateView";
 import { RiskBadge } from "../components/RiskBadge";
+import { StatusTag } from "../components/StatusTag";
 import { usePageQuery, useProjectPath } from "../api/engineering";
 import {
   readAssessmentRecordCatalog,
@@ -27,6 +28,8 @@ import {
   type WarningTaskCatalogView,
 } from "../api/operations";
 import {
+  RESPONSE_LATEST_RISK_LEVEL_LABEL,
+  RESPONSE_MEASURE_STATUS_FIELD_LABEL,
   RESPONSE_RELATION_KINDS,
   RESPONSE_RELATION_RECORD_KINDS,
   buildResponseWorkspacePath,
@@ -152,57 +155,99 @@ export default function ResponseRiskMainlineSection({
     >
       <h3 className="ar-card-title">该风险主线的登记事实</h3>
       <div className="ar-card-body">
-        <div data-response-mainline-block="tasks">
-          <h4 className="ar-card-title">同风险处置任务</h4>
-          <PageStateView
-            state={tasks.state}
-            title="同风险处置任务"
-            emptyMessage="该风险输入下暂无已登记处置任务"
-            onRetry={tasks.retry}
-          >
-            {(page) => (
-              <>
-                <p className="ar-note" data-response-mainline-page-count="true">
-                  本页 {page.items.length} 条
-                </p>
-                {page.items.length === 0 ? (
-                  <p className="ar-note">该风险输入下暂无已登记处置任务。</p>
-                ) : (
-                  <ul className="ar-ref-list">
-                    {page.items.map((item) => (
-                      <li
-                        key={`${item.taskRef.kind}-${item.taskRef.reference.entityId}-${item.taskRef.reference.versionId}`}
-                        data-response-mainline-task="true"
-                        data-response-mainline-task-ref={item.taskRef.reference.entityId}
-                        data-response-mainline-task-version={item.taskRef.reference.versionId}
-                        data-response-mainline-task-status={item.status}
-                      >
-                        <Link className="mono" to={taskPath(item.taskRef)}>
-                          {item.riskEventSummary ?? "处置任务"}
-                        </Link>
-                        <span data-response-mainline-task-measure="true">
-                          {responseMeasureStatusLabel(item.status)}
-                        </span>
-                        <span className="mono" data-response-mainline-task-warning-count="true">
-                          {item.warningCount} 条预警
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <MainlinePaging
-                  block="tasks"
-                  cursor={taskCursor}
-                  nextCursor={page.nextCursor}
-                  onFirst={() => setTaskPaging({ key: mainlineKey })}
-                  onNext={(next) => setTaskPaging({ key: mainlineKey, cursor: next })}
-                />
-              </>
-            )}
-          </PageStateView>
+        <div className="rf-diff-pair">
+          <div className="rf-diff-box" data-response-mainline-block="tasks">
+            <h4 className="ar-card-title">
+              同风险处置任务（{RESPONSE_MEASURE_STATUS_FIELD_LABEL}）
+            </h4>
+            <PageStateView
+              state={tasks.state}
+              title="同风险处置任务"
+              emptyMessage="该风险输入下暂无已登记处置任务"
+              onRetry={tasks.retry}
+            >
+              {(page) => (
+                <>
+                  <p className="ar-note" data-response-mainline-page-count="true">
+                    本页 {page.items.length} 条
+                  </p>
+                  {page.items.length === 0 ? (
+                    <p className="ar-note">该风险输入下暂无已登记处置任务。</p>
+                  ) : (
+                    <ul className="ar-ref-list">
+                      {page.items.map((item) => (
+                        <li
+                          key={`${item.taskRef.kind}-${item.taskRef.reference.entityId}-${item.taskRef.reference.versionId}`}
+                          data-response-mainline-task="true"
+                          data-response-mainline-task-ref={item.taskRef.reference.entityId}
+                          data-response-mainline-task-version={item.taskRef.reference.versionId}
+                          data-response-mainline-task-status={item.status}
+                        >
+                          <Link className="mono" to={taskPath(item.taskRef)}>
+                            {item.riskEventSummary ?? "处置任务"}
+                          </Link>{" "}
+                          <span data-response-mainline-task-measure="true">
+                            <StatusTag tone={item.status === "open" ? "review" : "success"}>
+                              {responseMeasureStatusLabel(item.status)}
+                            </StatusTag>
+                          </span>{" "}
+                          <span className="mono" data-response-mainline-task-warning-count="true">
+                            {item.warningCount} 条预警
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <MainlinePaging
+                    block="tasks"
+                    cursor={taskCursor}
+                    nextCursor={page.nextCursor}
+                    onFirst={() => setTaskPaging({ key: mainlineKey })}
+                    onNext={(next) => setTaskPaging({ key: mainlineKey, cursor: next })}
+                  />
+                </>
+              )}
+            </PageStateView>
+          </div>
+
+          <div className="rf-diff-box" data-response-mainline-block="level">
+            <h4 className="ar-card-title">{RESPONSE_LATEST_RISK_LEVEL_LABEL}</h4>
+            <PageStateView
+              state={records.state}
+              title="最新风险等级"
+              emptyMessage="该风险输入暂无已登记评估结论"
+              onRetry={records.retry}
+            >
+              {(page) => {
+                const level = responseLatestRiskLevel(page.items);
+                if (level === undefined)
+                  return (
+                    <p className="ar-note" data-response-mainline-level-state="absent">
+                      该风险输入暂无已登记评估结论。
+                    </p>
+                  );
+                return (
+                  <span
+                    data-response-mainline-level-state="present"
+                    data-response-mainline-level-id={level.levelId}
+                    data-response-mainline-level-ordinal={level.ordinal}
+                  >
+                    <RiskBadge
+                      levelId={level.levelId}
+                      ordinal={level.ordinal}
+                      displayName={`第 ${level.ordinal} 级`}
+                    />
+                  </span>
+                );
+              }}
+            </PageStateView>
+            <p className="ar-note">
+              取该风险输入最新已登记评估记录的冻结矩阵落点，与上方措施状态相互独立。
+            </p>
+          </div>
         </div>
 
-        <div data-response-mainline-block="warnings">
+        <div className="rf-diff-box" data-response-mainline-block="warnings">
           <h4 className="ar-card-title">同风险已登记预警</h4>
           <PageStateView
             state={warnings.state}
@@ -249,12 +294,14 @@ export default function ResponseRiskMainlineSection({
                           {item.riskLevelOrdinal === undefined
                             ? "查看预警"
                             : `第 ${item.riskLevelOrdinal} 级`}
-                        </Link>
+                        </Link>{" "}
                         <span data-response-mainline-warning-trigger="true">
                           {item.triggerType}
-                        </span>
+                        </span>{" "}
                         <span data-response-mainline-warning-acknowledged="true">
-                          {item.acknowledged ? "已确认" : "未确认"}
+                          <StatusTag tone={item.acknowledged ? "success" : "review"}>
+                            {item.acknowledged ? "已确认" : "未确认"}
+                          </StatusTag>
                         </span>
                       </li>
                     ))}
@@ -269,39 +316,6 @@ export default function ResponseRiskMainlineSection({
                 />
               </>
             )}
-          </PageStateView>
-        </div>
-
-        <div data-response-mainline-block="level">
-          <h4 className="ar-card-title">最新风险等级</h4>
-          <PageStateView
-            state={records.state}
-            title="最新风险等级"
-            emptyMessage="该风险输入暂无已登记评估结论"
-            onRetry={records.retry}
-          >
-            {(page) => {
-              const level = responseLatestRiskLevel(page.items);
-              if (level === undefined)
-                return (
-                  <p className="ar-note" data-response-mainline-level-state="absent">
-                    该风险输入暂无已登记评估结论。
-                  </p>
-                );
-              return (
-                <span
-                  data-response-mainline-level-state="present"
-                  data-response-mainline-level-id={level.levelId}
-                  data-response-mainline-level-ordinal={level.ordinal}
-                >
-                  <RiskBadge
-                    levelId={level.levelId}
-                    ordinal={level.ordinal}
-                    displayName={`第 ${level.ordinal} 级`}
-                  />
-                </span>
-              );
-            }}
           </PageStateView>
         </div>
 

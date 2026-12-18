@@ -193,7 +193,8 @@ export default function ResponseTasksPage() {
                 }
               >
                 <p className="ar-note" data-response-task-page-count="true">
-                  本页 {page.items.length} 条处置任务
+                  本页 {page.items.length}{" "}
+                  条处置任务（页内分组口径；措施状态与最新风险等级分列呈现，不合并为单一状态）
                 </p>
                 {groups.map((group) => {
                   const selected = selectedMainline === group.key;

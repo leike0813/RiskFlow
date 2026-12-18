@@ -41,8 +41,14 @@
 
 .wd-trigger-list {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  column-gap: 32px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+@media (max-width: 900px) {
+  .wd-trigger-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .wd-trigger {

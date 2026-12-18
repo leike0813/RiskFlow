@@ -294,13 +294,14 @@ function MonitoringDirectory({
                 <p className="ar-note">该序列下暂无已登记的快照。</p>
               ) : (
                 <>
-                  <ul className="ar-ref-list">
+                  <div className="rf-snap-grid" role="group" aria-label="监测快照选择">
                     {page.snapshots.map((snapshot) => {
                       const selected =
                         selections[activeSeries.reference.entityId]?.snapshotRef.reference
                           .entityId === snapshot.monitoringSnapshotRef.reference.entityId;
+                      const warn = snapshot.availability !== "available";
                       return (
-                        <li
+                        <div
                           key={snapshot.monitoringSnapshotRef.reference.entityId}
                           data-monitoring-snapshot={
                             snapshot.monitoringSnapshotRef.reference.entityId
@@ -308,7 +309,9 @@ function MonitoringDirectory({
                         >
                           <button
                             type="button"
-                            className={`ar-chip${selected ? " ar-chip--active" : ""}`}
+                            aria-pressed={selected}
+                            className={`rf-snap-card${warn ? " is-warn" : ""}`}
+                            style={{ width: "100%" }}
                             onClick={() =>
                               onSelect(
                                 activeSeries,
@@ -324,7 +327,10 @@ function MonitoringDirectory({
                               )
                             }
                           >
-                            {snapshotLabel(snapshot)}
+                            <span className="rf-snap-card-title">
+                              {displayRegisteredAt(snapshot.cutoff)}
+                            </span>
+                            <span className="rf-snap-card-meta">{snapshotLabel(snapshot)}</span>
                           </button>
                           <TechnicalDetails
                             items={[
@@ -334,10 +340,10 @@ function MonitoringDirectory({
                               },
                             ]}
                           />
-                        </li>
+                        </div>
                       );
                     })}
-                  </ul>
+                  </div>
                   <NextPageButton
                     nextCursor={page.nextCursor}
                     onContinue={onSnapshotCursor}
@@ -1065,8 +1071,8 @@ export default function AssessmentStartSection() {
   }
 
   return (
-    <>
-      <Card title="入口上下文" style={{ marginBottom: 16 }}>
+    <div className="rf-launch-panel" data-assessment-launch="true">
+      <Card title="入口上下文">
         <PageStateView state={context.state} title="空间范围" emptyMessage="工程暂无已登记空间范围">
           {(value) => (
             <dl>
@@ -1120,43 +1126,50 @@ export default function AssessmentStartSection() {
               value === null ? (
                 <p className="ar-note">入口上下文尚未就绪。</p>
               ) : (
-                <div className="ar-two-col">
+                <div>
                   <FieldCard title="适用性元数据快照">
                     {value.applicabilityItems.length === 0 ? (
                       <p className="ar-note">该空间下暂无已登记的适用性快照。</p>
                     ) : (
-                      <ul className="ar-ref-list">
-                        {value.applicabilityItems.map((item, index) => (
-                          <li key={referenceKey(item.snapshotRef)}>
-                            <button
-                              type="button"
-                              className={`ar-chip${
-                                applicability &&
-                                referenceKey(applicability) === referenceKey(item.snapshotRef)
-                                  ? " ar-chip--active"
-                                  : ""
-                              }`}
-                              onClick={() =>
-                                updateSelection({
-                                  ...assessmentRefUpdate("applicability", item.snapshotRef),
-                                })
-                              }
-                            >
-                              {item.metadata.constructionMethod} · {item.metadata.stratumCondition}{" "}
-                              · {item.metadata.engineeringStage} · 快照 {index + 1}（第{" "}
-                              {item.snapshotRef.reference.versionId} 版）
-                            </button>
-                            <TechnicalDetails
-                              items={[
-                                {
-                                  label: "适用性快照",
-                                  value: referenceText(item.snapshotRef.reference),
-                                },
-                              ]}
-                            />
-                          </li>
-                        ))}
-                      </ul>
+                      <div className="rf-snap-grid" role="group" aria-label="适用性元数据快照选择">
+                        {value.applicabilityItems.map((item, index) => {
+                          const selected =
+                            applicability !== null &&
+                            referenceKey(applicability) === referenceKey(item.snapshotRef);
+                          return (
+                            <div key={referenceKey(item.snapshotRef)}>
+                              <button
+                                type="button"
+                                aria-pressed={selected}
+                                className="rf-snap-card"
+                                style={{ width: "100%" }}
+                                onClick={() =>
+                                  updateSelection({
+                                    ...assessmentRefUpdate("applicability", item.snapshotRef),
+                                  })
+                                }
+                              >
+                                <span className="rf-snap-card-title">
+                                  快照 {index + 1}（第 {item.snapshotRef.reference.versionId} 版）
+                                </span>
+                                <span className="rf-snap-card-meta">
+                                  {item.metadata.constructionMethod} ·{" "}
+                                  {item.metadata.stratumCondition} ·{" "}
+                                  {item.metadata.engineeringStage}
+                                </span>
+                              </button>
+                              <TechnicalDetails
+                                items={[
+                                  {
+                                    label: "适用性快照",
+                                    value: referenceText(item.snapshotRef.reference),
+                                  },
+                                ]}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
                     )}
                     <NextPageButton
                       nextCursor={value.applicabilityNextCursor}
@@ -1658,6 +1671,6 @@ export default function AssessmentStartSection() {
           </Card>
         </>
       )}
-    </>
+    </div>
   );
 }

@@ -27,7 +27,7 @@ import {
   type WarningRecordView,
   type WarningResponseResolveView,
 } from "../api/operations";
-import { FieldRow, NextPageButton } from "./assessmentResponseShared";
+import { FieldRow, NextPageButton, SemanticNotice } from "./assessmentResponseShared";
 import { buildResponseWorkspacePath } from "./responseShared";
 import { triggerFactText } from "./assessmentShared";
 import { ViewModeInspector } from "./InspectorPanel";
@@ -269,6 +269,11 @@ export function WarningRecordSection({
           onSucceeded={() => setTick((value) => value + 1)}
         />
       </div>
+      <div className="wd-gap" style={{ marginBottom: 12 }}>
+        <SemanticNotice tone="info" title="预警确认边界">
+          确认预警只登记已查看事实，不关闭处置任务、不表示风险解除。
+        </SemanticNotice>
+      </div>
 
       <PageStateView
         state={warning.state}
@@ -413,38 +418,38 @@ export function WarningRecordSection({
                     <p className="ar-note">关联评估记录未登记触发事实。</p>
                   ) : (
                     <ul className="wd-fact-list">
-                      {assessment.state.value.triggerFacts.map((fact, index) => (
-                        <li key={`${fact.triggerType}-${index}`}>
-                          <div className="wd-fact-head">
-                            <StatusTag tone="review">{fact.triggerType}</StatusTag>
-                            <span>触发事实 {index + 1}</span>
-                          </div>
-                          <div className="wd-fact-grid">
-                            <span>
-                              记录触发值{" "}
-                              <strong>
-                                {
-                                  triggerFactText(
-                                    fact,
-                                    assessment.state.kind === "ready"
-                                      ? assessment.state.value.matrixPlot
-                                      : undefined,
-                                  ).actual
-                                }
-                              </strong>
-                            </span>
-                            <span>
-                              冻结阈值 <strong>{triggerFactText(fact).threshold}</strong>
-                            </span>
-                          </div>
-                          <TechnicalDetails
-                            items={[
-                              { label: "触发值", value: scalarText(fact.actualValue) },
-                              { label: "阈值", value: fact.thresholdValue ?? "未登记" },
-                            ]}
-                          />
-                        </li>
-                      ))}
+                      {assessment.state.value.triggerFacts.map((fact, index) => {
+                        const text = triggerFactText(
+                          fact,
+                          assessment.state.kind === "ready"
+                            ? assessment.state.value.matrixPlot
+                            : undefined,
+                        );
+                        return (
+                          <li key={`${fact.triggerType}-${index}`}>
+                            <div className="wd-fact-head" style={{ marginBottom: 8 }}>
+                              <StatusTag tone="review">{fact.triggerType}</StatusTag>
+                              <span>触发事实 {index + 1}</span>
+                            </div>
+                            <div className="rf-trigger-box" data-trigger-compare="true">
+                              <div className="rf-trigger-cell">
+                                <span className="rf-trigger-label">记录实测 / 触发值</span>
+                                <span className="rf-trigger-val">{text.actual}</span>
+                              </div>
+                              <div className="rf-trigger-cell">
+                                <span className="rf-trigger-label">冻结阈值判据</span>
+                                <span className="rf-trigger-val">{text.threshold}</span>
+                              </div>
+                            </div>
+                            <TechnicalDetails
+                              items={[
+                                { label: "触发值", value: scalarText(fact.actualValue) },
+                                { label: "阈值", value: fact.thresholdValue ?? "未登记" },
+                              ]}
+                            />
+                          </li>
+                        );
+                      })}
                     </ul>
                   )
                 ) : (

@@ -41,6 +41,7 @@ import {
   FieldCard,
   FieldRow,
   NextPageButton,
+  SemanticNotice,
   VersionRefText,
   useResponseReceipt,
 } from "./assessmentResponseShared";
@@ -727,6 +728,11 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
             {(value) =>
               value === null ? null : (
                 <>
+                  <div style={{ marginBottom: 12 }}>
+                    <SemanticNotice tone="info" title="执行登记口径">
+                      支持基于「已采纳建议」或「已发布措施独立行动」登记现场执行；登记执行仅保存实施事实与证据，不自动采纳建议或关闭任务。
+                    </SemanticNotice>
+                  </div>
                   <dl>
                     <FieldRow label="处置任务">
                       <VersionRefText reference={taskRef.reference} />

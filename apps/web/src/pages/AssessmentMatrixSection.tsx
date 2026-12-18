@@ -14,7 +14,11 @@ import {
   type KindRef,
   type VersionRef,
 } from "../api/operations";
-import { RiskMatrixVersionChart, type RiskMatrixDefinition } from "../charts/RiskMatrixChart";
+import {
+  RiskMatrixVersionChart,
+  type RiskMatrixDefinition,
+  type RiskMatrixMigration,
+} from "../charts/RiskMatrixChart";
 import { FieldCard, FieldRow, NextPageButton, VersionRefText } from "./assessmentResponseShared";
 import "./assessment-response.css";
 
@@ -130,6 +134,43 @@ const plotsOf = (items: readonly AssessmentRecordCatalogItemView[]): AssessmentM
     consequenceBandId: item.matrixPlot.consequenceBandId,
   }));
 
+/**
+ * 投影同一冻结矩阵发布分组内、当前已读页同时包含前驱与后继且落点格位变化的纯视觉迁移连线。
+ * 绝不跨矩阵版本连线，也不跨页补前驱。
+ */
+export const projectSameVersionMigrationsV1 = (
+  records: readonly AssessmentRecordCatalogItemView[],
+  releaseRef: VersionRef,
+): RiskMatrixMigration[] => {
+  const expectedKey = releaseKeyOf(releaseRef);
+  const byRecordKey = new Map<string, AssessmentRecordCatalogItemView>();
+  for (const record of records) {
+    if (releaseKeyOf(record.matrixPlot.riskMatrixRef) !== expectedKey) continue;
+    byRecordKey.set(releaseKeyOf(record.assessmentRecordRef.reference), record);
+  }
+  const migrations: RiskMatrixMigration[] = [];
+  for (const record of byRecordKey.values()) {
+    const previousRef = record.previousAssessmentRecordRef;
+    if (previousRef === undefined) continue;
+    const predecessor = byRecordKey.get(releaseKeyOf(previousRef.reference));
+    if (predecessor === undefined) continue;
+    if (
+      predecessor.matrixPlot.possibilityBandId === record.matrixPlot.possibilityBandId &&
+      predecessor.matrixPlot.consequenceBandId === record.matrixPlot.consequenceBandId
+    ) {
+      continue;
+    }
+    migrations.push({
+      fromPossibilityBandId: predecessor.matrixPlot.possibilityBandId,
+      fromConsequenceBandId: predecessor.matrixPlot.consequenceBandId,
+      toPossibilityBandId: record.matrixPlot.possibilityBandId,
+      toConsequenceBandId: record.matrixPlot.consequenceBandId,
+      label: `${record.riskEventSummary ?? "重评记录"}：${predecessor.matrixPlot.possibilityBandId}×${predecessor.matrixPlot.consequenceBandId} → ${record.matrixPlot.possibilityBandId}×${record.matrixPlot.consequenceBandId}`,
+    });
+  }
+  return migrations;
+};
+
 /** 目标完整身份：kind、引用 kind/id/version 与记录落点，任一变化都不得复用上一页游标。 */
 const targetKeyOf = (target: AssessmentMatrixTargetV1): string => {
   if (target.kind === "record") {
@@ -207,6 +248,7 @@ export default function AssessmentMatrixSection({
     unit ?? null,
   ]);
   const [pageCursor, setPageCursor] = useState<{ readonly key: string; readonly cursor: string }>();
+  const [showMigrations, setShowMigrations] = useState(true);
   const cursor =
     pageCursor !== undefined && pageCursor.key === targetKey ? pageCursor.cursor : undefined;
   useEffect(() => {
@@ -331,12 +373,37 @@ export default function AssessmentMatrixSection({
                       <p className="ar-note">该发布不是风险矩阵定义，本组不可用。</p>
                     ) : (
                       <>
-                        <RiskMatrixVersionChart
-                          definition={built.definition}
-                          title="P/C 风险矩阵"
-                          emptyMessage="该矩阵版本下本页暂无落点"
-                          plots={group.plots}
-                        />
+                        {(() => {
+                          const groupMigrations = projectSameVersionMigrationsV1(
+                            group.records,
+                            group.releaseRef,
+                          );
+                          return (
+                            <>
+                              {groupMigrations.length > 0 && (
+                                <div className="rf-matrix-toolbar">
+                                  <label className="rf-matrix-toggle">
+                                    <input
+                                      type="checkbox"
+                                      checked={showMigrations}
+                                      onChange={(event) => setShowMigrations(event.target.checked)}
+                                    />
+                                    显示同版本本页迁移路径（{groupMigrations.length} 条）
+                                  </label>
+                                </div>
+                              )}
+                              <div className="rf-matrix-viz-box">
+                                <RiskMatrixVersionChart
+                                  definition={built.definition}
+                                  title="P/C 风险矩阵"
+                                  emptyMessage="该矩阵版本下本页暂无落点"
+                                  plots={group.plots}
+                                  migrations={showMigrations ? groupMigrations : []}
+                                />
+                              </div>
+                            </>
+                          );
+                        })()}
                         {group.release.body.definitionType === "risk-matrix" ? (
                           <div className="ov-source-row">
                             {(

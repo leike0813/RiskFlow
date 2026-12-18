@@ -138,7 +138,7 @@ export default function AssessmentSourceFields({
     setOpen(false);
   };
   return (
-    <Card title="资料字段与评分依据" style={{ marginTop: 16 }}>
+    <Card title="资料字段与评分依据">
       <p className="ar-note">
         按评分配置选择资料中的字段。请查看原资料后填写实际值，资料类型、字段路径及单位应与配置一致；这里保存的是人工声明。
       </p>

@@ -17,9 +17,41 @@ import {
   type WaitingRefView,
 } from "../api/operations";
 import { Card } from "../components/Card";
+import { Icon } from "../components/icons";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { assessmentPreparationMissingLabel } from "./assessmentShared.js";
 import { permissionLabel, requiredActionsForBranch } from "../shared/actions";
+
+/**
+ * 关键业务语义边界声明条：纯展示原语，用于预警确认、任务关闭、效果预测与偏差校准四类语义边界说明。
+ */
+export function SemanticNotice({
+  tone = "info",
+  title,
+  children,
+}: {
+  readonly tone?: "info" | "warn" | "error";
+  readonly title?: string;
+  readonly children: ReactNode;
+}) {
+  const iconName = tone === "error" ? "alert" : tone === "warn" ? "warnings" : "info";
+  const toneClass = tone === "info" ? "" : ` rf-semantic-notice--${tone}`;
+  return (
+    <div
+      role={tone === "info" ? "note" : "status"}
+      className={`rf-semantic-notice${toneClass}`}
+      data-semantic-notice={tone}
+    >
+      <span className="rf-semantic-notice__icon" aria-hidden="true">
+        <Icon name={iconName} size={15} />
+      </span>
+      <div className="rf-semantic-notice__body">
+        {title !== undefined && <strong className="rf-semantic-notice__title">{title}</strong>}
+        {children}
+      </div>
+    </div>
+  );
+}
 
 /** 已提交的决定只重送原命令，不能从编辑中的表单重建。 */
 export function useResponseReceipt(
@@ -337,38 +369,61 @@ export function AssessmentRunResults({ run }: { run: AssessmentRunView }) {
   if (!outcomes) return null;
   const partial = outcomes.assessmentRecordCount > 0 && run.status !== "completed";
   const stage = outcomes.selectedAssessment ?? run;
+  const downstreamFailed =
+    outcomes.assessmentRecordCount > 0 &&
+    stage.stage === "A8" &&
+    (stage.status === "terminal-failure" || stage.status === "retryable-failure");
+  const refs = [...outcomes.assessmentRecordRefs, ...outcomes.warningRecordRefs];
+  const refList = (
+    <ul className="ar-ref-list">
+      {refs.map((ref) => {
+        const { entityId, versionId } = ref.reference;
+        const assessment = ref.kind === "risk-assessment-record";
+        const path = assessment ? "/assessment/records" : "/warnings";
+        return (
+          <li key={JSON.stringify(ref)}>
+            <Link
+              to={projectPath(
+                `${path}/${encodeURIComponent(entityId)}?version=${encodeURIComponent(versionId)}`,
+              )}
+            >
+              {assessment ? "查看评分与预警判据" : "查看预警记录"}
+            </Link>
+            <VersionRefText reference={ref.reference} />
+          </li>
+        );
+      })}
+    </ul>
+  );
   return (
     <Card title={partial ? "评估部分完成" : "已登记业务结果"}>
-      <p>
-        已出评分 {outcomes.assessmentRecordCount} 条，已登记预警 {outcomes.warningRecordCount} 条
-      </p>
-      {outcomes.assessmentRecordCount > 0 &&
-        stage.stage === "A8" &&
-        (stage.status === "terminal-failure" || stage.status === "retryable-failure") && (
-          <p role="status">
-            处置建议未生成，已登记的评分和预警仍可查看。请项目管理员核对现场工况、监测映射和可用措施，
-            <Link to={projectPath("/warnings/tasks")}>查看处置任务和校验结果</Link>。
+      {downstreamFailed ? (
+        <div className="rf-partial-split" data-partial-failure-split="true">
+          <section className="rf-partial-box rf-partial-box--ok">
+            <h4 className="rf-partial-title">1. 已成立并生效的评估与预警成果</h4>
+            <p className="ar-note">
+              已出评分 {outcomes.assessmentRecordCount} 条，已登记预警 {outcomes.warningRecordCount}{" "}
+              条
+            </p>
+            {refList}
+          </section>
+          <section className="rf-partial-box rf-partial-box--fail" role="status">
+            <h4 className="rf-partial-title">2. 下游建议未生成说明</h4>
+            <p className="ar-note">
+              处置建议未生成，已登记的评分和预警仍可查看。请项目管理员核对现场工况、监测映射和可用措施，
+              <Link to={projectPath("/warnings/tasks")}>查看处置任务和校验结果</Link>。
+            </p>
+          </section>
+        </div>
+      ) : (
+        <>
+          <p>
+            已出评分 {outcomes.assessmentRecordCount} 条，已登记预警 {outcomes.warningRecordCount}{" "}
+            条
           </p>
-        )}
-      <ul className="ar-ref-list">
-        {[...outcomes.assessmentRecordRefs, ...outcomes.warningRecordRefs].map((ref) => {
-          const { entityId, versionId } = ref.reference;
-          const assessment = ref.kind === "risk-assessment-record";
-          const path = assessment ? "/assessment/records" : "/warnings";
-          return (
-            <li key={JSON.stringify(ref)}>
-              <Link
-                to={projectPath(
-                  `${path}/${encodeURIComponent(entityId)}?version=${encodeURIComponent(versionId)}`,
-                )}
-              >
-                {assessment ? "查看评分与预警判据" : "查看预警记录"}
-              </Link>
-              <VersionRefText reference={ref.reference} />
-            </li>
-          );
-        })}
-      </ul>
+          {refList}
+        </>
+      )}
     </Card>
   );
 }

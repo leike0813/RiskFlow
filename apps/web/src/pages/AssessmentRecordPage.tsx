@@ -199,35 +199,53 @@ export default function AssessmentRecordPage() {
             ) : (
               <>
                 <Card title={riskEvent === undefined ? "评估结论" : `${riskEvent} · 评估结论`}>
-                  <div className="ard-verdict" aria-label="评分与风险等级">
-                    <div className="ard-metric">
-                      <span>发生可能性 P</span>
-                      <strong>{value.axes.possibility.score}</strong>
-                      <small>
-                        {AGGREGATION_LABEL[value.axes.possibility.strategy] ?? "评分策略已登记"}
-                      </small>
-                    </div>
-                    <div className="ard-metric">
-                      <span>后果严重性 C</span>
-                      <strong>{value.axes.consequence.score}</strong>
-                      <small>
-                        {AGGREGATION_LABEL[value.axes.consequence.strategy] ?? "评分策略已登记"}
-                      </small>
-                    </div>
-                    <div className="ard-metric">
-                      <span>
-                        {value.record.evidenceCoverage?.excludedIndicators.length ||
-                        value.record.evidenceCoverage?.provisionalIndicators.length
-                          ? "风险等级（暂评）"
-                          : "风险等级"}
-                      </span>
-                      <RiskBadge
-                        levelId={value.matrixPlot.riskLevelId}
-                        ordinal={value.matrixPlot.riskLevelOrdinal}
-                        displayName={`第 ${value.matrixPlot.riskLevelOrdinal} 级`}
-                      />
-                    </div>
-                  </div>
+                  {(() => {
+                    const hasProvisional = Boolean(
+                      value.record.evidenceCoverage?.excludedIndicators.length ||
+                      value.record.evidenceCoverage?.provisionalIndicators.length,
+                    );
+                    return (
+                      <div className="rf-derive-hero" aria-label="评分与风险等级推导结论">
+                        <div className="rf-derive-box">
+                          <span className="rf-derive-label">发生可能性 P</span>
+                          <strong className="rf-derive-num">{value.axes.possibility.score}</strong>
+                          <span className="rf-derive-meta">
+                            {AGGREGATION_LABEL[value.axes.possibility.strategy] ?? "评分策略已登记"}
+                          </span>
+                        </div>
+                        <span className="rf-derive-op" aria-hidden="true">
+                          ×
+                        </span>
+                        <div className="rf-derive-box">
+                          <span className="rf-derive-label">后果严重性 C</span>
+                          <strong className="rf-derive-num">{value.axes.consequence.score}</strong>
+                          <span className="rf-derive-meta">
+                            {AGGREGATION_LABEL[value.axes.consequence.strategy] ?? "评分策略已登记"}
+                          </span>
+                        </div>
+                        <span className="rf-derive-op" aria-hidden="true">
+                          →
+                        </span>
+                        <div className="rf-derive-box rf-derive-box--result">
+                          <span className="rf-derive-label">
+                            {hasProvisional ? "冻结风险等级（暂评）" : "冻结风险等级"}
+                          </span>
+                          <RiskBadge
+                            levelId={value.matrixPlot.riskLevelId}
+                            ordinal={value.matrixPlot.riskLevelOrdinal}
+                            displayName={`第 ${value.matrixPlot.riskLevelOrdinal} 级`}
+                          />
+                          <div className="ard-provisional-tags">
+                            <span className="rf-derive-meta mono">
+                              {value.matrixPlot.possibilityBandId} ×{" "}
+                              {value.matrixPlot.consequenceBandId}
+                            </span>
+                            {hasProvisional && <StatusTag tone="warn">含暂评或未参与项</StatusTag>}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
                   {value.record.evidenceCoverage !== undefined && (
                     <AssessmentEvidenceCoverage coverage={value.record.evidenceCoverage} />
                   )}
@@ -326,83 +344,142 @@ export default function AssessmentRecordPage() {
                         </tr>
                       </thead>
                       <tbody>
-                        {value.indicators.map((indicator, index) => {
-                          const possibility = value.axes.possibility.contributions.find(
-                            (item) => item.indicatorId === indicator.indicatorId,
+                        {(() => {
+                          const maxP = Math.max(
+                            0,
+                            ...value.axes.possibility.contributions.map(
+                              (item) => Math.abs(Number(item.weightedScore)) || 0,
+                            ),
                           );
-                          const consequence = value.axes.consequence.contributions.find(
-                            (item) => item.indicatorId === indicator.indicatorId,
+                          const maxC = Math.max(
+                            0,
+                            ...value.axes.consequence.contributions.map(
+                              (item) => Math.abs(Number(item.weightedScore)) || 0,
+                            ),
                           );
-                          return (
-                            <tr key={indicator.indicatorId}>
-                              <td>
-                                {indicator.name ?? "名称未登记"}
-                                <small> · 第 {index + 1} 项</small>
-                                {indicator.judgment !== undefined && (
-                                  <>
-                                    <small>
-                                      {indicator.judgment.valueOrigin === "estimate"
-                                        ? "模型估计"
-                                        : "辅助判断"}{" "}
-                                      · {indicator.judgment.levelId}
-                                    </small>
-                                    <p>{indicator.judgment.reason}</p>
-                                    <p>
-                                      {indicator.originalScoringCandidate?.status === "scored"
-                                        ? `原始候选：${indicator.originalScoringCandidate.levelId ?? "—"} · ${indicator.originalScoringCandidate.baseScore ?? "—"} 分`
-                                        : indicator.originalScoringCandidate === undefined
-                                          ? "原始候选不可读"
-                                          : "原始候选：证据不足"}
-                                    </p>
-                                    <small>
-                                      {indicator.judgment.reviewDecisionRef === undefined &&
-                                      indicator.judgment.approvalDecisionRef === undefined
-                                        ? "已自动接受"
-                                        : "经人工复核接受"}{" "}
-                                      · 最终 {indicator.baseScore} 分
-                                    </small>
-                                  </>
-                                )}
-                              </td>
-                              <td
-                                data-indicator-value-state={
-                                  indicator.actualValue === undefined ? "absent" : "present"
-                                }
-                              >
-                                {indicator.actualValue === undefined
-                                  ? "未登记"
-                                  : scalarText(indicator.actualValue)}
-                              </td>
-                              <td>
-                                {indicator.canonicalValue}
-                                {indicator.canonicalUnit === undefined
-                                  ? ""
-                                  : ` ${indicator.canonicalUnit}`}
-                              </td>
-                              <td>{indicator.baseScore}</td>
-                              <td>{possibility === undefined ? "—" : possibility.weightedScore}</td>
-                              <td>{consequence === undefined ? "—" : consequence.weightedScore}</td>
-                              <td>
-                                {indicator.evidenceReferences.length === 0 ? (
-                                  <span className="ar-note">无证据定位</span>
-                                ) : (
-                                  <ul className="ar-ref-list">
-                                    {indicator.evidenceReferences.map((ref, index) => (
-                                      <li key={index}>
-                                        <FrozenEvidenceLink
-                                          evidence={ref}
-                                          referencedBy={
-                                            value.assessmentRecordRef.reference.entityId
-                                          }
+                          const barPercent = (raw: string, max: number): number => {
+                            const numeric = Math.abs(Number(raw));
+                            if (!Number.isFinite(numeric) || numeric <= 0 || max <= 0) return 0;
+                            return Math.min(100, Math.max(6, Math.round((numeric / max) * 100)));
+                          };
+                          return value.indicators.map((indicator, index) => {
+                            const possibility = value.axes.possibility.contributions.find(
+                              (item) => item.indicatorId === indicator.indicatorId,
+                            );
+                            const consequence = value.axes.consequence.contributions.find(
+                              (item) => item.indicatorId === indicator.indicatorId,
+                            );
+                            return (
+                              <tr key={indicator.indicatorId}>
+                                <td>
+                                  <div>
+                                    {indicator.name ?? "名称未登记"}
+                                    <small> · 第 {index + 1} 项</small>
+                                  </div>
+                                  <div className="ard-provisional-tags">
+                                    {indicator.judgment === undefined ? (
+                                      <StatusTag tone="neutral">客观实测</StatusTag>
+                                    ) : (
+                                      <StatusTag tone="review">
+                                        {indicator.judgment.valueOrigin === "estimate"
+                                          ? "模型估计"
+                                          : "辅助判断"}
+                                      </StatusTag>
+                                    )}
+                                  </div>
+                                  {indicator.judgment !== undefined && (
+                                    <>
+                                      <small>档位：{indicator.judgment.levelId}</small>
+                                      <p>{indicator.judgment.reason}</p>
+                                      <p>
+                                        {indicator.originalScoringCandidate?.status === "scored"
+                                          ? `原始候选：${indicator.originalScoringCandidate.levelId ?? "—"} · ${indicator.originalScoringCandidate.baseScore ?? "—"} 分`
+                                          : indicator.originalScoringCandidate === undefined
+                                            ? "原始候选不可读"
+                                            : "原始候选：证据不足"}
+                                      </p>
+                                      <small>
+                                        {indicator.judgment.reviewDecisionRef === undefined &&
+                                        indicator.judgment.approvalDecisionRef === undefined
+                                          ? "已自动接受"
+                                          : "经人工复核接受"}{" "}
+                                        · 最终 {indicator.baseScore} 分
+                                      </small>
+                                    </>
+                                  )}
+                                </td>
+                                <td
+                                  data-indicator-value-state={
+                                    indicator.actualValue === undefined ? "absent" : "present"
+                                  }
+                                >
+                                  {indicator.actualValue === undefined
+                                    ? "未登记"
+                                    : scalarText(indicator.actualValue)}
+                                </td>
+                                <td>
+                                  {indicator.canonicalValue}
+                                  {indicator.canonicalUnit === undefined
+                                    ? ""
+                                    : ` ${indicator.canonicalUnit}`}
+                                </td>
+                                <td className="mono">{indicator.baseScore}</td>
+                                <td>
+                                  {possibility === undefined ? (
+                                    "—"
+                                  ) : (
+                                    <div className="rf-contrib-wrap">
+                                      <span className="mono">{possibility.weightedScore}</span>
+                                      <div className="rf-contrib-track" aria-hidden="true">
+                                        <div
+                                          className="rf-contrib-fill"
+                                          style={{
+                                            width: `${barPercent(possibility.weightedScore, maxP)}%`,
+                                          }}
                                         />
-                                      </li>
-                                    ))}
-                                  </ul>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
+                                      </div>
+                                    </div>
+                                  )}
+                                </td>
+                                <td>
+                                  {consequence === undefined ? (
+                                    "—"
+                                  ) : (
+                                    <div className="rf-contrib-wrap">
+                                      <span className="mono">{consequence.weightedScore}</span>
+                                      <div className="rf-contrib-track" aria-hidden="true">
+                                        <div
+                                          className="rf-contrib-fill rf-contrib-fill--c"
+                                          style={{
+                                            width: `${barPercent(consequence.weightedScore, maxC)}%`,
+                                          }}
+                                        />
+                                      </div>
+                                    </div>
+                                  )}
+                                </td>
+                                <td>
+                                  {indicator.evidenceReferences.length === 0 ? (
+                                    <span className="ar-note">无证据定位</span>
+                                  ) : (
+                                    <ul className="ar-ref-list">
+                                      {indicator.evidenceReferences.map((ref, refIndex) => (
+                                        <li key={refIndex}>
+                                          <FrozenEvidenceLink
+                                            evidence={ref}
+                                            referencedBy={
+                                              value.assessmentRecordRef.reference.entityId
+                                            }
+                                          />
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          });
+                        })()}
                       </tbody>
                     </table>
                   </div>

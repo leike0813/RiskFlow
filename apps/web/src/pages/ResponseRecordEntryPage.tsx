@@ -6,6 +6,7 @@ import ResponseExecutionSection from "./ResponseExecutionSection";
 import ResponseFeedbackSection from "./ResponseFeedbackSection";
 import ResponseCalibrationSection from "./ResponseCalibrationSection";
 import { parseResponseWorkspaceSelection } from "./responseShared";
+import "./assessment-response.css";
 
 /** 独立处置沿精确子记录读取，任务所属记录只能在任务详情打开。 */
 export default function ResponseRecordEntryPage() {
@@ -26,25 +27,37 @@ export default function ResponseRecordEntryPage() {
       recordRef ? locateWarningResponseRecord(projectId, recordRef, {}, signal) : null,
     [recordRef?.kind, recordRef?.reference.entityId, recordRef?.reference.versionId],
   );
-  if (!recordRef) return <p role="alert">无法确定处置记录及版本</p>;
+  if (!recordRef) {
+    return (
+      <div className="page">
+        <p role="alert" className="ar-note">
+          无法确定处置记录及版本
+        </p>
+      </div>
+    );
+  }
   return (
-    <PageStateView
-      state={located.state}
-      title="处置记录"
-      emptyMessage="暂无记录"
-      onRetry={located.retry}
-    >
-      {(result) =>
-        result?.location.kind !== "independent" ? (
-          <p role="alert">请从所属处置任务打开记录。</p>
-        ) : recordRef.kind === "execution-record" ? (
-          <ResponseExecutionSection recordRef={recordRef} />
-        ) : recordRef.kind === "feedback" ? (
-          <ResponseFeedbackSection recordRef={recordRef} />
-        ) : (
-          <ResponseCalibrationSection recordRef={recordRef} />
-        )
-      }
-    </PageStateView>
+    <div className="page">
+      <PageStateView
+        state={located.state}
+        title="处置记录"
+        emptyMessage="暂无记录"
+        onRetry={located.retry}
+      >
+        {(result) =>
+          result?.location.kind !== "independent" ? (
+            <p role="alert" className="ar-note">
+              请从所属处置任务打开记录。
+            </p>
+          ) : recordRef.kind === "execution-record" ? (
+            <ResponseExecutionSection recordRef={recordRef} />
+          ) : recordRef.kind === "feedback" ? (
+            <ResponseFeedbackSection recordRef={recordRef} />
+          ) : (
+            <ResponseCalibrationSection recordRef={recordRef} />
+          )
+        }
+      </PageStateView>
+    </div>
   );
 }

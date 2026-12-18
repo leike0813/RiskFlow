@@ -86,30 +86,41 @@ export default function ResponseRecommendationSection({
           event.preventDefault();
           onNavigate?.(taskPath);
         };
+        const decisionState =
+          value.decision.kind === "succeeded" ? value.decision.decision?.state : undefined;
+        const hasValidationFailure = value.validationResults.some((item) => !item.pass);
+        const propCardTone =
+          decisionState === "adopted"
+            ? " is-adopted"
+            : decisionState === "declined" || hasValidationFailure
+              ? " is-blocked"
+              : "";
         return (
           <>
             <Card title="处置建议">
-              <ol style={{ marginTop: 12, paddingLeft: 20 }}>
-                {body.implementationOrder.map((measureId, index) => {
-                  const measure = body.measureItems.find((item) => item.measureId === measureId);
-                  return (
-                    <li key={measureId} style={{ padding: "4px 0" }}>
-                      <strong>第 {index + 1} 步</strong>
-                      <div>{measure?.content ?? "该步骤内容未登记"}</div>
-                    </li>
-                  );
-                })}
-              </ol>
-              <dl>
-                <FieldRow label="所属任务">
-                  <Link
-                    to={projectPath(taskPath)}
-                    onClick={onNavigate === undefined ? undefined : openTask}
-                  >
-                    查看所属处置任务
-                  </Link>
-                </FieldRow>
-              </dl>
+              <div className={`rf-prop-card${propCardTone}`}>
+                <ol className="rf-step-ol">
+                  {body.implementationOrder.map((measureId, index) => {
+                    const measure = body.measureItems.find((item) => item.measureId === measureId);
+                    return (
+                      <li key={measureId}>
+                        <strong>第 {index + 1} 步</strong>
+                        <div>{measure?.content ?? "该步骤内容未登记"}</div>
+                      </li>
+                    );
+                  })}
+                </ol>
+                <dl>
+                  <FieldRow label="所属任务">
+                    <Link
+                      to={projectPath(taskPath)}
+                      onClick={onNavigate === undefined ? undefined : openTask}
+                    >
+                      查看所属处置任务
+                    </Link>
+                  </FieldRow>
+                </dl>
+              </div>
             </Card>
 
             <Card title="目标与现场条件" style={{ marginTop: 16 }}>
@@ -139,28 +150,24 @@ export default function ResponseRecommendationSection({
               {value.validationResults.length === 0 ? (
                 <p className="ar-note">暂无验证结果。</p>
               ) : (
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>校验项</th>
-                      <th>结论</th>
-                      <th>证据</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {value.validationResults.map((check) => (
-                      <tr key={check.checkId}>
-                        <td>{RECOMMENDATION_CHECK_LABEL[check.checkId] ?? "已登记校验项"}</td>
-                        <td>
-                          <StatusTag tone={check.pass ? "success" : "failed"}>
-                            {check.pass ? "通过" : "未通过"}
-                          </StatusTag>
-                        </td>
-                        <td>{check.evidenceReferences.length} 条</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <div className="rf-check3-grid" data-recommendation-check3-grid="true">
+                  {value.validationResults.map((check) => (
+                    <div
+                      key={check.checkId}
+                      className={`rf-check3-item ${check.pass ? "is-pass" : "is-fail"}`}
+                    >
+                      <div className="rf-check3-head">
+                        <span>{RECOMMENDATION_CHECK_LABEL[check.checkId] ?? "已登记校验项"}</span>
+                        <StatusTag tone={check.pass ? "success" : "failed"}>
+                          {check.pass ? "通过" : "未通过"}
+                        </StatusTag>
+                      </div>
+                      <p className="rf-check3-desc">
+                        关联依据：{check.evidenceReferences.length} 条
+                      </p>
+                    </div>
+                  ))}
+                </div>
               )}
               <p className="ar-note" style={{ marginTop: 8 }}>
                 三项校验通过只使建议成为正式建议；采纳与执行仍由人决定。

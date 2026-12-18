@@ -191,12 +191,30 @@ function Warnings() {
           <PageStateView state={overview.state} title="概览" emptyMessage="暂无概览统计">
             {(value) => (
               <>
-                <KpiCard label="生效预警" value={value.warningCount} unit="项" />
-                <KpiCard label="开放任务" value={value.openTaskCount} unit="项" />
-                <KpiCard label="预警等级种类" value={value.levelCounts.length} unit="类" />
+                <KpiCard
+                  label="生效预警"
+                  value={value.warningCount}
+                  unit="项"
+                  tone={value.warningCount > 0 ? "risk" : "default"}
+                  meta="服务端概览口径"
+                />
+                <KpiCard
+                  label="开放任务"
+                  value={value.openTaskCount}
+                  unit="项"
+                  tone={value.openTaskCount > 0 ? "blue" : "default"}
+                  meta="持续归集预警的任务"
+                />
+                <KpiCard
+                  label="预警等级种类"
+                  value={value.levelCounts.length}
+                  unit="类"
+                  meta="当前范围已登记等级"
+                />
                 <KpiCard
                   label="统计时点"
                   value={new Date(value.asOf).toLocaleDateString("zh-CN")}
+                  meta="概览统计时间"
                 />
               </>
             )}

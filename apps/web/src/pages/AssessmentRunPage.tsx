@@ -5,6 +5,7 @@ import { Card } from "../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { PageStateView } from "../components/PageStateView";
 import { SectionTabs } from "../components/SectionTabs";
+import { StageBar, type StageItem } from "../components/StageBar";
 import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
@@ -48,6 +49,34 @@ const POLL_INTERVAL_MS = 5000;
 const isTerminal = (status: string): boolean =>
   status === "completed" || status === "terminal-failure" || status === "cancelled";
 
+const STAGE_STATE_LABELS: Readonly<Record<string, string>> = {
+  recorded: "已登记",
+  ready: "已就绪",
+  waiting: "等待处理",
+  succeeded: "已完成",
+  completed: "已完成",
+  running: "进行中",
+  "in-progress": "进行中",
+  failed: "失败",
+  "terminal-failure": "终止失败",
+  "retryable-failure": "可重试失败",
+};
+
+const stageItemStatus = (state: string): StageItem["status"] => {
+  if (state === "completed" || state === "succeeded" || state === "recorded" || state === "ready") {
+    return "done";
+  }
+  if (state === "running" || state === "in-progress") return "current";
+  if (state === "waiting" || state === "pending-review") return "waiting";
+  if (state === "failed" || state === "terminal-failure" || state === "retryable-failure") {
+    return "failed";
+  }
+  return "pending";
+};
+
+const stageStateLabel = (state: string): string =>
+  RUN_STATUS_LABEL[state] ?? STAGE_STATE_LABELS[state] ?? "状态待核对";
+
 /**
  * P-RA-03 评估运行（design D-02、D-04）。
  *
@@ -69,6 +98,10 @@ export default function AssessmentRunPage() {
   const [tick, setTick] = useState(0);
   const [visible, setVisible] = useState(() => document.visibilityState === "visible");
   const [editingResume, setEditingResume] = useState(false);
+  const [selectedStage, setSelectedStage] = useState<{
+    readonly key: string;
+    readonly stageCode: string;
+  }>();
   // 续页游标绑定当前运行身份：切换父/子运行或版本即失效，不把上一集合的游标带过去。
   // 正式结果、子运行及登记行共享服务端返回的不透明续页游标。
   const [pageCursor, setPageCursor] = useState<{ readonly key: string; readonly cursor: string }>();
@@ -299,27 +332,84 @@ export default function AssessmentRunPage() {
                       该运行尚未选中具体的评估子运行，请从下方子运行引用中选择后再查看阶段。
                     </p>
                   ) : (
-                    <ol className="ar-stage-bar">
-                      {value.stages.map((stage) => (
-                        <li key={stage.stageCode}>
-                          <span className="ar-stage-name">
-                            {ASSESSMENT_STAGE_LABELS[stage.stageCode] ?? "阶段未登记"}
-                          </span>
-                          <span className="ar-stage-state">
-                            {RUN_STATUS_LABEL[stage.state] ??
-                              (
-                                {
-                                  recorded: "已登记",
-                                  ready: "已就绪",
-                                  waiting: "等待处理",
-                                  succeeded: "已完成",
-                                } as Record<string, string>
-                              )[stage.state] ??
-                              "状态待核对"}
-                          </span>
-                        </li>
-                      ))}
-                    </ol>
+                    (() => {
+                      const activeStageCode =
+                        (selectedStage?.key === runKey &&
+                        value.stages.some((item) => item.stageCode === selectedStage.stageCode)
+                          ? selectedStage.stageCode
+                          : undefined) ??
+                        (value.stages.some(
+                          (item) =>
+                            item.stageCode ===
+                            (value.outcomes?.selectedAssessment?.stage ?? value.stage),
+                        )
+                          ? (value.outcomes?.selectedAssessment?.stage ?? value.stage)
+                          : value.stages[value.stages.length - 1]?.stageCode);
+                      const inspectedStage =
+                        value.stages.find((item) => item.stageCode === activeStageCode) ??
+                        value.stages[0];
+                      const stageItems: StageItem[] = value.stages.map((stage) => ({
+                        id: stage.stageCode,
+                        code: stage.stageCode,
+                        label: ASSESSMENT_STAGE_LABELS[stage.stageCode] ?? "阶段未登记",
+                        hint: stageStateLabel(stage.state),
+                        status: stageItemStatus(stage.state),
+                      }));
+                      const matchesCurrentStage =
+                        inspectedStage !== undefined &&
+                        inspectedStage.stageCode ===
+                          (value.outcomes?.selectedAssessment?.stage ?? value.stage);
+                      return (
+                        <>
+                          <StageBar
+                            stages={stageItems}
+                            {...(activeStageCode === undefined
+                              ? {}
+                              : { selectedId: activeStageCode })}
+                            onSelect={(stageCode) => setSelectedStage({ key: runKey, stageCode })}
+                          />
+                          {inspectedStage !== undefined && (
+                            <section
+                              className="rf-stage-inspector"
+                              aria-label="阶段检查器"
+                              data-stage-inspector={inspectedStage.stageCode}
+                            >
+                              <div className="rf-stage-inspector__head">
+                                <strong>
+                                  {inspectedStage.stageCode} ·{" "}
+                                  {ASSESSMENT_STAGE_LABELS[inspectedStage.stageCode] ??
+                                    "阶段未登记"}
+                                </strong>
+                                <StatusTag tone={stateTone(inspectedStage.state)}>
+                                  {stageStateLabel(inspectedStage.state)}
+                                </StatusTag>
+                              </div>
+                              <div className="rf-stage-inspector__meta">
+                                <span>登记阶段码：{inspectedStage.stageCode}</span>
+                                <span>登记状态：{stageStateLabel(inspectedStage.state)}</span>
+                              </div>
+                              {matchesCurrentStage &&
+                                value.status === "waiting" &&
+                                activeWaiting && (
+                                  <dl>
+                                    <AssessmentWaitingFields
+                                      waiting={activeWaiting}
+                                      stage={inspectedStage.stageCode}
+                                    />
+                                  </dl>
+                                )}
+                              {matchesCurrentStage && value.error !== undefined && (
+                                <dl>
+                                  <FieldRow label="失败引用">
+                                    <VersionRefText reference={value.error.reference} />
+                                  </FieldRow>
+                                </dl>
+                              )}
+                            </section>
+                          )}
+                        </>
+                      );
+                    })()
                   )}
                 </Card>
 

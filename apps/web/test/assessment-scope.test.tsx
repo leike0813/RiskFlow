@@ -8,6 +8,8 @@ import type { WebContextV1 } from "../src/app/state.js";
 import { HistoryBatchList, batchGroupsV1 } from "../src/components/HistoryBatchList.js";
 import { pages } from "../src/app/pageAddressTable.js";
 import { MissingItemsNotice } from "../src/components/MissingItemsNotice.js";
+import { RiskMatrixVersionChart } from "../src/charts/RiskMatrixChart.js";
+import { projectSameVersionMigrationsV1 } from "../src/pages/AssessmentMatrixSection.js";
 import { EmptyTaskRelations } from "../src/pages/WarningTaskPage.js";
 import { ObservationCompare } from "../src/components/ObservationCompare.js";
 import { assessmentBatchItemsV1 } from "../src/pages/PendingAssessmentPage.js";
@@ -117,9 +119,124 @@ it("处置建议仅提示未通过项，空结果不推断原因", () => {
   expect(failed).toContain("规范依据");
   expect(failed).not.toContain("现场条件");
   expect(failed).not.toContain("<button");
+  expect(failed).toContain('data-validation-check3-grid="true"');
+  expect(hookValues(failed, "data-validation-pass")).toEqual(["false", "false", "true"]);
   expect(renderToStaticMarkup(<EmptyTaskRelations relations={relations} />)).not.toContain(
     "未通过",
   );
+});
+
+describe("动态维度风险矩阵与同版本迁移连线", () => {
+  const non5x5Definition = {
+    probability: { label: "发生可能性 P", ticks: ["P1", "P2", "P3", "P4"] },
+    consequence: { label: "后果严重度 C", ticks: ["C1", "C2", "C3"] },
+    levels: [
+      { key: "L1", label: "第 1 级", ordinal: 1 },
+      { key: "L2", label: "第 2 级", ordinal: 2 },
+      { key: "L3", label: "第 3 级", ordinal: 3 },
+    ],
+    cellLevels: [
+      ["L1", "L1", "L2"],
+      ["L1", "L2", "L2"],
+      ["L2", "L2", "L3"],
+      ["L2", "L3", "L3"],
+    ],
+  };
+
+  const plotRecord = (input: {
+    entityId: string;
+    versionId: string;
+    matrixVersionId: string;
+    p: string;
+    c: string;
+    previous?: { entityId: string; versionId: string };
+  }): AssessmentRecordCatalogItemView => ({
+    ...recordItem(input.entityId, input.versionId, 2),
+    ...(input.previous === undefined
+      ? {}
+      : {
+          entryMode: "reassess" as const,
+          previousAssessmentRecordRef: {
+            kind: "risk-assessment-record",
+            reference: input.previous,
+          },
+        }),
+    matrixPlot: {
+      riskMatrixRef: { entityId: "matrix-dyn", versionId: input.matrixVersionId },
+      possibilityBandId: input.p,
+      consequenceBandId: input.c,
+      riskLevelId: "L2",
+      riskLevelOrdinal: 2,
+    },
+  });
+
+  it("仅在同冻结矩阵版本且前驱后继均在本页内且格位变化时输出迁移连线", () => {
+    const releaseV1 = { entityId: "matrix-dyn", versionId: "v1" };
+    const r1 = plotRecord({
+      entityId: "r-1",
+      versionId: "1",
+      matrixVersionId: "v1",
+      p: "P2",
+      c: "C1",
+    });
+    const r2 = plotRecord({
+      entityId: "r-2",
+      versionId: "1",
+      matrixVersionId: "v1",
+      p: "P4",
+      c: "C3",
+      previous: { entityId: "r-1", versionId: "1" },
+    });
+    const r3SameCell = plotRecord({
+      entityId: "r-3",
+      versionId: "1",
+      matrixVersionId: "v1",
+      p: "P4",
+      c: "C3",
+      previous: { entityId: "r-2", versionId: "1" },
+    });
+    const r4OtherVersion = plotRecord({
+      entityId: "r-4",
+      versionId: "1",
+      matrixVersionId: "v2",
+      p: "P1",
+      c: "C1",
+      previous: { entityId: "r-2", versionId: "1" },
+    });
+    const r5MissingPrev = plotRecord({
+      entityId: "r-5",
+      versionId: "1",
+      matrixVersionId: "v1",
+      p: "P3",
+      c: "C2",
+      previous: { entityId: "r-absent", versionId: "1" },
+    });
+
+    const migrations = projectSameVersionMigrationsV1(
+      [r1, r2, r3SameCell, r4OtherVersion, r5MissingPrev],
+      releaseV1,
+    );
+    expect(migrations).toHaveLength(1);
+    expect(migrations[0]).toMatchObject({
+      fromPossibilityBandId: "P2",
+      fromConsequenceBandId: "C1",
+      toPossibilityBandId: "P4",
+      toConsequenceBandId: "C3",
+    });
+
+    const html = renderToStaticMarkup(
+      <RiskMatrixVersionChart
+        definition={non5x5Definition}
+        plots={[
+          { possibilityBandId: "P2", consequenceBandId: "C1" },
+          { possibilityBandId: "P4", consequenceBandId: "C3" },
+        ]}
+        migrations={migrations}
+      />,
+    );
+    expect(html).toContain('data-matrix-dimensions="4x3"');
+    expect(hookValues(html, "data-matrix-migration")).toEqual(["true"]);
+  });
 });
 
 describe("S4 页内分区地址", () => {

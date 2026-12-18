@@ -5,7 +5,7 @@ import { PageStateView } from "../components/PageStateView";
 import { StatusTag } from "../components/StatusTag";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import { readFeedbackRecord, type FeedbackView, type KindRef } from "../api/operations";
-import { FieldCard, FieldRow, VersionRefText } from "./assessmentResponseShared";
+import { FieldRow, SemanticNotice, VersionRefText } from "./assessmentResponseShared";
 import { ResponseRecordLink } from "./responseShared";
 import "./assessment-response.css";
 
@@ -81,6 +81,11 @@ export default function ResponseFeedbackSection(input: ResponseFeedbackSectionPr
         const nextCursor = governance.kind === "succeeded" ? governance.nextCursor : undefined;
         return (
           <>
+            <div style={{ marginBottom: 12 }}>
+              <SemanticNotice tone="info" title="反馈与偏差口径">
+                反馈环与偏差环共用同一真实反馈读面；左侧公共偏差记录（C29）与右侧只读计算偏差解释分栏隔离呈现，不引用未冻结当前阈值。
+              </SemanticNotice>
+            </div>
             <Card title="反馈登记">
               <dl>
                 <FieldRow label="反馈引用">
@@ -123,8 +128,9 @@ export default function ResponseFeedbackSection(input: ResponseFeedbackSectionPr
               </dl>
             </Card>
 
-            <div className="ar-two-col" style={{ marginTop: 16 }}>
-              <FieldCard title="公共偏差记录">
+            <div className="rf-diff-pair" style={{ marginTop: 16 }}>
+              <section className="rf-diff-box" aria-label="公共偏差记录">
+                <h3 className="ar-card-title">公共偏差记录（C29）</h3>
                 {governance.kind === "failed" ? (
                   <>
                     <p className="ar-note">公共偏差记录当前不可用（{governance.errorCode}）。</p>
@@ -148,9 +154,10 @@ export default function ResponseFeedbackSection(input: ResponseFeedbackSectionPr
                     )}
                   </dl>
                 )}
-              </FieldCard>
+              </section>
 
-              <FieldCard title="计算偏差解释（只读）">
+              <section className="rf-diff-box rf-diff-box--after" aria-label="计算偏差解释">
+                <h3 className="ar-card-title">计算偏差解释（只读）</h3>
                 {value.deviation === undefined ? (
                   <p className="ar-note">暂无已登记的偏差解释。</p>
                 ) : (
@@ -166,7 +173,7 @@ export default function ResponseFeedbackSection(input: ResponseFeedbackSectionPr
                   这是领域侧按冻结偏差策略计算的只读解释，不是公共偏差记录；阈值正文需另行取得
                   冻结的偏差策略发布，页面不引用当前阈值。
                 </p>
-              </FieldCard>
+              </section>
             </div>
 
             <Card title="校准建议" style={{ marginTop: 16 }}>

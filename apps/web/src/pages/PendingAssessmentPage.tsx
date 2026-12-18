@@ -32,6 +32,7 @@ import {
   ASSESSMENT_ROUTE_TITLES,
   ASSESSMENT_SCAN_PAGE_BUDGET_V1,
   assessmentConclusionSideV1,
+  assessmentPreparationMissingLabel,
   assessmentTabsFor,
   latestUnacknowledgedWarningV1,
   mapPageStateV1,
@@ -416,6 +417,22 @@ function PendingAssessmentQueue() {
 
   const preparationMissingKinds =
     entry.state.kind === "ready" ? (entry.state.value?.preparationMissingKinds ?? []) : [];
+  const readinessGroups = useMemo(() => {
+    const groups = [
+      { key: "materials", label: "工程资料", kinds: ["materials"] },
+      { key: "knowledge", label: "知识与规则", kinds: ["knowledge", "scoring-configuration"] },
+      {
+        key: "response-config",
+        label: "处置/预测/校准配置",
+        kinds: ["response-configuration", "forecast-configuration", "calibration-configuration"],
+      },
+      { key: "human-review", label: "人工审核前置", kinds: ["human-review"] },
+    ] as const;
+    return groups.map((group) => {
+      const missing = group.kinds.filter((kind) => preparationMissingKinds.includes(kind));
+      return { ...group, missing };
+    });
+  }, [preparationMissingKinds]);
   const batchPage = records.state.kind === "ready" ? records.state.value : null;
   const batchItems = useMemo(
     () => (batchPage === null ? [] : assessmentBatchItemsV1(batchPage.items)),
@@ -501,6 +518,33 @@ function PendingAssessmentQueue() {
           />
           全部范围（只读）
         </label>
+
+        {!allScopes && entry.state.kind === "ready" && entry.state.value !== null && (
+          <section
+            className="rf-readiness-grid"
+            aria-label="当前范围准备就绪度"
+            data-assessment-readiness="true"
+          >
+            {readinessGroups.map((group) => {
+              const ready = group.missing.length === 0;
+              return (
+                <div
+                  key={group.key}
+                  className={`rf-readiness-item ${ready ? "is-ready" : "is-missing"}`}
+                  data-readiness-group={group.key}
+                  data-readiness-state={ready ? "ready" : "missing"}
+                >
+                  <span className="rf-readiness-label">{group.label}</span>
+                  <span className="rf-readiness-val">
+                    {ready
+                      ? "已就绪"
+                      : `待补：${group.missing.map(assessmentPreparationMissingLabel).join("、")}`}
+                  </span>
+                </div>
+              );
+            })}
+          </section>
+        )}
 
         <div className="wc-filter" role="group" aria-label="风险来源">
           <span className="wc-filter-label">风险来源</span>

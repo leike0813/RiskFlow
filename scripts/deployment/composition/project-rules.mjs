@@ -1452,7 +1452,6 @@ export const createDeploymentProjectRulesV1 = ({
       authorization: await current(
         `${command.commandId}:selection-process`,
         "knowledge-modeling.identification-basis",
-        scopes,
       ),
     });
     if (process.kind !== "succeeded") throw process.error;
@@ -1468,7 +1467,6 @@ export const createDeploymentProjectRulesV1 = ({
     const configAuthorization = await current(
       `${command.commandId}:selection-config`,
       "knowledge-modeling.assessment-basis",
-      scopes,
     );
     const config = await scoring.configuration.resolveConfigurationSet({
       purpose: "assessment",
@@ -1734,9 +1732,11 @@ export const createDeploymentProjectRulesV1 = ({
             invocationId,
             requestedAt: now().toISOString(),
             branch: requiredBranch,
-            requestedSpatialScopeRefs: [
-              ...new Map(spatialScopeRefs.map((ref) => [canonicalJson(ref), ref])).values(),
-            ],
+            requestedSpatialScopeRefs: await store.resolveAccessScopes(
+              projectId,
+              invocationId,
+              spatialScopeRefs,
+            ),
             requestedSourceVersionRefs: [],
           })
         ).context;
@@ -2069,7 +2069,6 @@ export const createDeploymentProjectRulesV1 = ({
                         authorization: await current(
                           requestId,
                           "knowledge-modeling.assessment-basis",
-                          scopes,
                         ),
                       });
                       if (resolved.kind !== "succeeded") throw resolved.error;
@@ -2092,7 +2091,7 @@ export const createDeploymentProjectRulesV1 = ({
                     const inputScopes = [
                       ...new Map(
                         [
-                          ...scopes,
+                          ...baseAuthorization.spatialScopeRefs,
                           ...inputs.flatMap((input) => input.access.spatialScopeRefs),
                         ].map((ref) => [canonicalJson(ref), ref]),
                       ).values(),

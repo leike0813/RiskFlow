@@ -13,7 +13,7 @@ import {
   preflightUnit,
   startUnitIdentification,
 } from "../../api/unitIdentification";
-import { asContractReference, type KindRef } from "../../api/operations";
+import { asContractReference } from "../../api/operations";
 import { ConfirmButton, useProjectConfirmationScope } from "../../components/ConfirmButton";
 import type { VersionReference } from "@riskflow/contracts/common";
 import type { EvaluationUnitRefV1 } from "@riskflow/contracts/ports";
@@ -118,7 +118,7 @@ export function UnitIdentificationControls({
     >
   >(() => new Map());
   const [checking, setChecking] = useState(false);
-  const [runs, setRuns] = useState<Record<string, KindRef>>({});
+  const [runs, setRuns] = useState<Record<string, string>>({});
   useEffect(
     () => setPreflights(new Map()),
     [allScopes, context.revision, selector.projectId, selector.revisionId],
@@ -248,7 +248,7 @@ export function UnitIdentificationControls({
             if (check === undefined) return null;
             const resume = check.result?.resumeKnowledge ?? check.result?.resumeWaiting;
             const manualRun = check.result?.identificationRunRef;
-            const submitted = runs[option.key] !== undefined;
+            const submitted = runs[option.key];
             const canProceed =
               check.error === undefined &&
               check.result !== undefined &&
@@ -261,7 +261,9 @@ export function UnitIdentificationControls({
             const statusTone = check.error
               ? "failed"
               : submitted
-                ? "success"
+                ? submitted !== "workflow"
+                  ? "warn"
+                  : "success"
                 : manualRun
                   ? "review"
                   : resume !== undefined
@@ -272,7 +274,9 @@ export function UnitIdentificationControls({
             const statusText = check.error
               ? "预检失败"
               : submitted
-                ? "已提交"
+                ? submitted !== "workflow"
+                  ? "等待中"
+                  : "已提交"
                 : manualRun
                   ? "待现场核查"
                   : resume !== undefined
@@ -295,7 +299,13 @@ export function UnitIdentificationControls({
                 ) : check.result ? (
                   <>
                     {submitted ? (
-                      <p role="status">已提交，请查看下方任务进度。</p>
+                      <p role="status">
+                        {submitted === "knowledge-preparation"
+                          ? "等待知识准备。请在下方任务详情查看缺项，补齐后重新预检并继续原识别。"
+                          : submitted === "workflow"
+                            ? "已提交，请查看下方任务进度。"
+                            : "请在下方任务详情查看等待原因。"}
+                      </p>
                     ) : (
                       <>
                         <div className="rf-precheck-detail">
@@ -356,8 +366,11 @@ export function UnitIdentificationControls({
                                   response.kind === "command-result" &&
                                   response.result.resultRef?.kind === "workflow-run"
                                 ) {
-                                  const ref = response.result.resultRef;
-                                  setRuns((previous) => ({ ...previous, [option.key]: ref }));
+                                  const { kind } = response.result;
+                                  setRuns((previous) => ({
+                                    ...previous,
+                                    [option.key]: kind,
+                                  }));
                                   onSubmitted();
                                 }
                               }}
@@ -381,7 +394,7 @@ export function UnitIdentificationControls({
                                   return {
                                     kind: "command-result",
                                     result: {
-                                      kind: "waiting",
+                                      kind: result.waiting.kind,
                                       resultRef: asContractReference(result.workflowRunRef),
                                     },
                                   };

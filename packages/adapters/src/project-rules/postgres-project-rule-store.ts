@@ -176,6 +176,21 @@ export class PostgresProjectRuleStoreV1 {
     return new PostgresMaterialStoreV1(this.options.db).readCatalogRevision(projectId);
   }
 
+  /** 工序维护会推进区段业务修订，授权树按同一区段的当前授权修订判断覆盖。 */
+  async resolveAccessScopes(
+    projectId: string,
+    requestId: string,
+    refs: readonly SpatialScopeRefV1[],
+  ) {
+    const scopes: SpatialScopeRefV1[] = [];
+    for (const id of new Set(refs.map((ref) => ref.reference.entityId))) {
+      const scope = await this.options.access.readCurrentSpatialScopeRef(projectId, id);
+      if (!scope) this.#fail("AUTHORIZATION_DENIED", requestId, id, "read-project-business-facts");
+      scopes.push(scope);
+    }
+    return scopes;
+  }
+
   async readPublishedDocuments(
     input: Parameters<ProjectRulePublicationReaderV1["readProjectRulePublications"]>[0],
   ): Promise<{ items: PublishedProjectRuleDocumentV1[]; nextCursor?: string }> {
@@ -562,20 +577,11 @@ export class PostgresProjectRuleStoreV1 {
       )
     )
       this.#fail("BUSINESS_BLOCKED", input.requestId, "manual-check-reference-unavailable");
-    const scopes: SpatialScopeRefV1[] = [];
-    for (const id of new Set(
-      (checks as ManualRuleCheckV2[]).map((check) => check.spatialScopeRef.reference.entityId),
-    )) {
-      const scope = await this.options.access.readCurrentSpatialScopeRef(input.projectId, id);
-      if (!scope)
-        this.#fail(
-          "AUTHORIZATION_DENIED",
-          input.requestId,
-          "manual-check-space-unavailable",
-          "read-project-business-facts",
-        );
-      scopes.push(scope);
-    }
+    const scopes = await this.resolveAccessScopes(
+      input.projectId,
+      input.requestId,
+      (checks as ManualRuleCheckV2[]).map((check) => check.spatialScopeRef),
+    );
     const decision = await this.options.access.verify({
       authorizationContextRef: authorization.authorizationContextRef,
       projectId: input.projectId,
@@ -870,7 +876,11 @@ export class PostgresProjectRuleStoreV1 {
       invocationId: input.requestId,
       authorizationContextRef: input.authorization.authorizationContextRef,
       branch: "knowledge-modeling.governance-read",
-      requestedSpatialScopeRefs: scope.spatialScopeRefs,
+      requestedSpatialScopeRefs: await this.resolveAccessScopes(
+        input.projectId,
+        input.requestId,
+        scope.spatialScopeRefs,
+      ),
       requestedSourceVersionRefs: [],
       requestedAt: this.#now(),
     });
@@ -1664,13 +1674,11 @@ export class PostgresProjectRuleStoreV1 {
           "read-project-business-facts",
         ),
       );
-      const scopes = [
-        ...new Map(
-          manifest.scopes
-            .flatMap((scope) => scope.spatialScopeRefs)
-            .map((ref) => [canonicalJson(ref), ref]),
-        ).values(),
-      ];
+      const scopes = await this.resolveAccessScopes(
+        input.projectId,
+        input.requestId,
+        manifest.scopes.flatMap((scope) => scope.spatialScopeRefs),
+      );
       const decision = await this.options.access.verify({
         projectId: input.projectId,
         authorizationContextRef: authorization.authorizationContextRef,

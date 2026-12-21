@@ -821,9 +821,9 @@ test("资料工作区取消导入零写、批量草稿自动解析并保留原�
     "",
     "原件与解析正文使用同一份合成 Markdown。",
     "",
-    "| 检查项 | 实测值 |",
-    "| --- | --- |",
-    `| 工作区 ${runId} | 12.5 mm |`,
+    "| 测点 | 采集时间（北京时间） | 累计沉降量 |",
+    "| --- | --- | --- |",
+    `| 工作区 ${runId} | 2026-12-21 08:00 | 12.5 mm |`,
     "",
   ].join("\n");
   const noteText = ["# 附注资料", "", `同批待整理资料 ${runId}`, ""].join("\n");
@@ -985,6 +985,22 @@ test("资料工作区取消导入零写、批量草稿自动解析并保留原�
 
   const tableDraft = draftList.getByRole("listitem").filter({ hasText: tableFile });
   await expect(tableDraft.getByText("已完成", { exact: true })).toBeVisible({ timeout: 30_000 });
+  const review = page.waitForResponse(async (response) => {
+    if (!response.url().endsWith("/source-ingestion/queries")) return false;
+    return (await response.json()).result?.workspace?.status === "review";
+  });
+  await tableDraft.getByRole("button", { name: "核对整理结果" }).click();
+  const { sources, plan } = (await (await review).json()).result.workspace;
+  const { sourceKey } = sources.find((source) => source.fileName === tableFile);
+  expect(plan.documents).toContainEqual(
+    expect.objectContaining({ sourceKey, documentType: "monitoring-observations" }),
+  );
+  expect(plan.tables.find((table) => table.sourceKey === sourceKey)?.columns).toEqual([
+    { column: 1, semantic: "point-id" },
+    { column: 2, semantic: "observed-at" },
+    { column: 3, semantic: "value" },
+  ]);
+  await page.goBack();
   await tableDraft.getByRole("button", { name: "查看资料", exact: true }).click();
   await expect(page.getByRole("heading", { name: tableFile, level: 2 })).toBeVisible({
     timeout: 30_000,

@@ -319,6 +319,9 @@ const SOURCE_INGESTION_COLUMN_SEMANTICS = Object.freeze({
   unit: "unit",
   available_at: "available-at",
   quality: "quality",
+  测点: "point-id",
+  "采集时间（北京时间）": "observed-at",
+  累计沉降量: "value",
 });
 
 /** 已读表格视图：表头文本、单元格位置与行列范围都来自真实解析结果。 */
@@ -366,7 +369,11 @@ const buildSyntheticIngestionPlan = (sources, observations) => {
       throw new Error(`合成资料整理网关没有读到来源 ${source.sourceKey} 的表格`);
     return { source, view: readSourceIngestionTable(slice.observation) };
   });
-  const readings = views.find((entry) => entry.view?.columnByHeader.has("value") === true);
+  const readings = views.find(({ view }) =>
+    [...(view?.columnByHeader.keys() ?? [])].some(
+      (header) => SOURCE_INGESTION_COLUMN_SEMANTICS[header] === "value",
+    ),
+  );
   const baseline = views.find((entry) => entry.view?.columnByHeader.has("baseline") === true);
   const baselines = [];
   const baselinePoints = new Set();
@@ -429,6 +436,9 @@ const buildSyntheticIngestionPlan = (sources, observations) => {
               headerRows: [1],
               dataRows: { start: 2, end: readings.view.rowCount },
               layout: "long",
+              ...(readings.view.columnByHeader.has("采集时间（北京时间）") && {
+                timezone: "+08:00",
+              }),
               columns: [...readings.view.headerByColumn.entries()].map(([column, text]) => ({
                 column,
                 semantic: SOURCE_INGESTION_COLUMN_SEMANTICS[text] ?? "ignore",
@@ -964,11 +974,15 @@ export const startBusinessBrowserServer = async ({
         artifactStore,
       }),
     });
+    const authorizedArtifactStore = createDeploymentAuthorizedArtifactStoreV1({
+      store: artifactStore,
+      access,
+    });
     const registry = createPostgresEngineeringContextSourceRegistry({
       db: appRuntime.db,
       transactionUnit,
       access,
-      artifactStore,
+      artifactStore: authorizedArtifactStore,
       artifactReferenceGuard: artifactStore.referenceGuard,
       monitoringStore,
       // C25 风险输入事实接缝：评估准备冻结经它复验精确 XOR 输入（design D-01）。
@@ -1533,7 +1547,7 @@ export const startBusinessBrowserServer = async ({
       db: appRuntime.db,
       transactionUnit,
       contextSource: registry,
-      artifactStore,
+      artifactStore: authorizedArtifactStore,
       qualityPolicyRef: conversionQualityPolicyRef,
       converterDeploymentRef: conversionDeploymentRef,
       resourcePolicy: {
@@ -4108,7 +4122,7 @@ export const startBusinessBrowserServer = async ({
     const scoringRules = createPostgresScoringRulesAdapter({
       db: appRuntime.db,
       transactionUnit,
-      artifactStore: createDeploymentAuthorizedArtifactStoreV1({ store: artifactStore, access }),
+      artifactStore: authorizedArtifactStore,
       artifactReferenceGuard: artifactStore.referenceGuard,
       access,
       // C08 适配器持有 C19 编制任务定义：编制任务与清洗任务走同一 C08 契约入口。
@@ -4228,7 +4242,7 @@ export const startBusinessBrowserServer = async ({
       db: appRuntime.db,
       registry: scoringAgentRegistry,
       transactionUnit,
-      artifactStore: createDeploymentAuthorizedArtifactStoreV1({ store: artifactStore, access }),
+      artifactStore: authorizedArtifactStore,
       referenceGuard: artifactStore.referenceGuard,
       authorization: access,
       ruleFactReviews: reviewAudit,
@@ -4300,7 +4314,7 @@ export const startBusinessBrowserServer = async ({
       db: appRuntime.db,
       transactionUnit,
       access,
-      artifactStore: createDeploymentAuthorizedArtifactStoreV1({ store: artifactStore, access }),
+      artifactStore: authorizedArtifactStore,
       preparationContext: registry,
       riskInputFacts,
       basisReader: scoringRules,
@@ -5908,7 +5922,7 @@ export const startBusinessBrowserServer = async ({
       deviationFacts: responseLifecycle,
       inputSnapshots: assessmentEngine,
       basis: scoringRules,
-      artifactStore: createDeploymentAuthorizedArtifactStoreV1({ store: artifactStore, access }),
+      artifactStore: authorizedArtifactStore,
       // C29 只消费 C07 的审批批准证明，不声明完整复核端口；治理只消费 C16
       // `submit-revision`，不触达发布、停用或回滚。三者都是本装配已有的真实适配器。
       agentResults: recommendationAgentTasks,
@@ -6095,7 +6109,7 @@ export const startBusinessBrowserServer = async ({
     const riskFlowComposition = createRiskFlowGraphComposition({
       db: appRuntime.db,
       transactionUnit,
-      artifactStore,
+      artifactStore: authorizedArtifactStore,
       authorization: access,
       runtimeAuthorization: {
         // 运行时端口约定：复验不通过返回 `undefined`，由运行时自己收口成
@@ -6467,7 +6481,7 @@ export const startBusinessBrowserServer = async ({
     // 资料工作区直接复用生产导入/阅读装配；配置外形按部署契约给全，资料理解按工程绑定。
     const materialFoundation = {
       access,
-      artifactStore: createDeploymentAuthorizedArtifactStoreV1({ store: artifactStore, access }),
+      artifactStore: authorizedArtifactStore,
       runtime: appRuntime,
       transactionUnit,
       referenceGuard: artifactStore.referenceGuard,
@@ -6549,7 +6563,7 @@ export const startBusinessBrowserServer = async ({
       review: reviewAudit,
       workflowAdapter: workflow,
       materials,
-      knowledgeReader: riskIdentificationGovernanceRead,
+      knowledgeReader: identificationKnowledge,
       scoring: {
         policy: forwardTo(() => scoringRules),
         configuration: assessmentConfiguration,
@@ -6566,7 +6580,7 @@ export const startBusinessBrowserServer = async ({
     registeredAgentTaskDefinitions.push(compilationRegistry.get("project-rule-compilation"));
     const compilationModelGateway = {
       async completeStructured(request, schema) {
-        // 合成模型只编制用户已确认的补充；任务、工具读取、校验、预算与落库均用正式实现。
+        // 合成样本只取一条已确认补充或一段可定位的工程资料。
         const messages = request.messages.map((message) => {
           try {
             return JSON.parse(message.content);
@@ -6576,20 +6590,30 @@ export const startBusinessBrowserServer = async ({
         });
         const payload = messages.filter((value) => value?.inputSnapshot).at(-1);
         if (!payload) throw new Error("SYNTHETIC_COMPILATION_INPUT_REQUIRED");
-        const catalog =
-          messages.filter((value) => value?.input?.kind === "read-rule-compilation-catalog").at(-1)
-            ?.observation ??
-          payload.completedReads.find((read) => read.input.kind === "read-rule-compilation-catalog")
-            ?.observation;
+        const observation = (kind) =>
+          messages.findLast((value) => value?.input?.kind === kind)?.observation ??
+          payload.completedReads.find((read) => read.input.kind === kind)?.observation;
+        const catalog = observation("read-rule-compilation-catalog");
+        const supplement = catalog?.items.find(
+          (item) => item.kind === "user-supplement" && item.confirmed,
+        );
+        const source = supplement ?? catalog?.items.find((item) => item.kind === "project-fact");
+        const page = observation("read-rule-compilation-source");
         let action;
         if (!catalog)
           action = { kind: "read-rule-compilation-catalog", section: "sources", limit: 50 };
+        else if (!source) throw new Error("SYNTHETIC_COMPILATION_CONFIRMED_SOURCE_REQUIRED");
+        else if (!supplement && !page)
+          action = {
+            kind: "read-rule-compilation-source",
+            sourceId: source.sourceId,
+            offset: 0,
+            limit: 10,
+          };
         else {
-          const source = catalog.items.find(
-            (item) => item.kind === "user-supplement" && item.confirmed,
-          );
-          if (!source) throw new Error("SYNTHETIC_COMPILATION_CONFIRMED_SOURCE_REQUIRED");
-          const requirement = `${source.content}；${payload.inputSnapshot.userRequest}`;
+          const block = page?.blocks.findLast((item) => item.evidence);
+          if (!supplement && !block) throw new Error("SYNTHETIC_COMPILATION_EVIDENCE_REQUIRED");
+          const requirement = `${supplement?.content ?? block.text}；${payload.inputSnapshot.userRequest}`;
           action = {
             kind: "submit-rule-compilation",
             candidate: {
@@ -6598,13 +6622,13 @@ export const startBusinessBrowserServer = async ({
               increments: catalog.scopes.flatMap((scope) => [
                 {
                   operation: "upsert-clause",
-                  reason: "合成用户要求，待甲方复核",
+                  reason: "合成样本，待甲方复核",
                   clause: {
                     clauseId: scope.scopeId,
                     sourceId: source.sourceId,
                     chapter: "现场核查",
                     requirement,
-                    evidence: [],
+                    evidence: block ? [block.evidence] : [],
                     scopeIds: [scope.scopeId],
                     mandatory: false,
                     applicability: { status: "applicable" },

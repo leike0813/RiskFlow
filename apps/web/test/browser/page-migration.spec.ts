@@ -26,31 +26,96 @@ async function login(page: Page, role = "operator", path = "/overview") {
   return page.locator("#main-content");
 }
 
-test("按精确单元预检并启动，父图与识别子图保存等待", async ({ page }) => {
+test("按精确单元启动和续办，缺少识别策略时仍等待原任务", async ({ page }) => {
   const main = await login(page);
-  await page.goto(server.origin + "/identification" + query);
-  const preflight = page.waitForResponse((r) =>
-    r.url().endsWith("/risk-identification.preflight-unit"),
-  );
-  await main.getByRole("button", { name: /预检/ }).click();
-  const checked = await preflight;
-  expect(checked.request().postDataJSON().unit).toEqual(server.unit);
-  expect(checked.status()).toBe(200);
-  await main.locator("[data-unit-preflight] button").click();
-  const start = page.waitForResponse((r) => r.url().endsWith("/risk-identification.start-unit"));
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: /确认提交/ })
-    .click();
-  const receipt = await start;
-  expect(receipt.request().postDataJSON().unit).toEqual(server.unit);
-  expect(await receipt.json()).toMatchObject({
-    kind: "waiting",
-    waiting: { kind: "knowledge-preparation" },
-    waitStateVersion: expect.any(String),
-    workflowRunRef: { kind: "workflow-run" },
+  const submit = async (previousId?: string) => {
+    await page.goto(server.origin + "/identification" + query);
+    const preflight = page.waitForResponse((r) =>
+      r.url().endsWith("/risk-identification.preflight-unit"),
+    );
+    await main.getByRole("button", { name: /预检/ }).click();
+    const checked = await preflight;
+    expect(checked.request().postDataJSON().unit).toEqual(server.unit);
+    expect(checked.status()).toBe(200);
+    expect((await checked.json()).result.resumeKnowledge?.entityId).toBe(previousId);
+    await main.locator("[data-unit-preflight] button").click();
+    const start = page.waitForResponse((r) => r.url().endsWith("/risk-identification.start-unit"));
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: /确认提交/ })
+      .click();
+    const receipt = await start;
+    expect(receipt.request().postDataJSON().unit).toEqual(server.unit);
+    const body = await receipt.json();
+    expect(body).toMatchObject({
+      kind: "waiting",
+      waiting: { kind: "knowledge-preparation" },
+      waitStateVersion: expect.any(String),
+      workflowRunRef: { kind: "workflow-run" },
+    });
+    return body.workflowRunRef.reference;
+  };
+  const run = await submit();
+  await expect(main.locator('[data-unit-preflight] [role="status"]')).toContainText("知识准备");
+  expect((await submit(run.entityId)).entityId).toBe(run.entityId);
+});
+
+test("子区段登记的工程资料可直接编制并回读原文", async ({ page }) => {
+  const main = await login(page, "operator", "/projects/documents" + query);
+  const name = "沉降监测记录.md";
+  const text = "交接时复核 DB-01 的两次读数";
+  const scope = "站隧一体化试验区段二";
+  const options = page.locator(".ant-select-dropdown:visible .ant-select-item-option");
+  const confirm = () => page.locator("dialog").getByRole("button", { name: "确认提交" }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await main.getByRole("button", { name: "导入文件" }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name,
+    mimeType: "text/plain",
+    buffer: Buffer.from("# 合成样本，待甲方复核\n\n" + text),
   });
-  await expect(main.locator('[data-unit-preflight] [role="status"]')).toBeVisible();
+  await page.getByRole("button", { name: "确认导入" }).click();
+  await confirm();
+  const row = main.getByRole("listitem").filter({ hasText: name });
+  await expect(row.getByText("解析完成", { exact: true })).toBeVisible();
+  await row.getByRole("checkbox").check();
+  await main.getByRole("button", { name: "编辑信息" }).click();
+  await page.getByLabel("资料类型", { exact: true }).click();
+  await options.getByText("监测原始记录", { exact: true }).last().click();
+  await page.getByLabel("交付时间", { exact: true }).fill("2026-12-21T12:00");
+  await page.getByLabel("覆盖业务区段", { exact: true }).click();
+  await options.filter({ hasText: scope }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "登记为工程资料" }).click();
+  await confirm();
+  await expect(row.getByText("已完成", { exact: true })).toBeVisible({ timeout: 30000 });
+  await page.goto(server.origin + "/scope/rules" + query);
+  await main.getByRole("button", { name: "新建编制" }).click();
+  await page.getByLabel("空间范围", { exact: true }).click();
+  await options.filter({ hasText: scope }).click();
+  await page.getByLabel("工序", { exact: true }).focus();
+  await page.keyboard.press("ArrowDown");
+  await options.filter({ hasText: "变径空间扩挖" }).click();
+  const submit = async (label: string) => {
+    await page.getByRole("button", { name: label, exact: true }).click();
+    const response = page.waitForResponse(
+      (r) => r.request().method() === "POST" && r.url().endsWith("/rule-compilation"),
+    );
+    await confirm();
+    expect((await response).ok()).toBe(true);
+  };
+  await submit("确认来源选择");
+  await page.getByRole("tab", { name: "助手工作" }).click();
+  await page.getByLabel("编制意见").fill("交接时留存复测记录");
+  await submit("按意见编制");
+  await expect(async () => {
+    await main.getByRole("button", { name: /^刷\s*新$/u }).click();
+    await expect(main).toContainText(text, { timeout: 1500 });
+  }).toPass({ timeout: 45000 });
+  await main.getByRole("tab", { name: "条款" }).click();
+  await main.getByText(name, { exact: true }).click();
+  await expect(main.getByText(text, { exact: true })).toBeVisible();
 });
 
 test("缺单元停读，旧地址不跳转，看板携带单元", async ({ page }) => {

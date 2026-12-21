@@ -44,7 +44,7 @@ export {
 export const REVIEW_UI_READ_PAGE_SIZE_DEFAULT_V1 = 25;
 
 const readPageSize = z.number().int().min(1).max(REVIEW_UI_READ_PAGE_SIZE_MAX_V1);
-const readCursor = z.string().min(1).max(512);
+const readCursor = z.string().min(1);
 
 /**
  * 活动条目：业务、安全与复核拒绝三类来源的安全展示码 + 类型化安全参数。

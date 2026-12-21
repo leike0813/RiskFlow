@@ -2177,14 +2177,13 @@ for (const scenario of ["return", "partial"] as const) {
       });
       await expectConfirmationClosed(page);
       await expect
-        .poll(async () => (await read()).state.latestCandidateVersion, { timeout: 60000 })
-        .toBe(2);
-      expect((await read()).budgetUsage.modelInvocations).toBeGreaterThan(
-        first.budgetUsage.modelInvocations,
-      );
+        .poll(async () => (await read()).state, { timeout: 60000 })
+        .toMatchObject({ latestCandidateVersion: 2, status: "waiting-user-confirmation" });
       await page.reload();
     }
     const usageBeforeRevision = (await read()).budgetUsage.modelInvocations;
+    if (scenario === "partial")
+      expect(usageBeforeRevision).toBeGreaterThan(first.budgetUsage.modelInvocations);
     await expect(page.getByLabel("现场条件的值")).toBeVisible();
     await page.getByLabel("现场条件的值").fill("人工核对现场条件，合成样本待甲方复核");
     await page.getByLabel("修订原因", { exact: true }).fill("按冻结报告核对现场条件");

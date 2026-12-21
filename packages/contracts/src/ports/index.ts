@@ -7101,7 +7101,7 @@ export type DecisionQueueItemV1 = z.infer<typeof DecisionQueueItemV1Schema>;
 export const DecisionQueuePageV1Schema = z.strictObject({
   kind: z.literal("decision-queue"),
   items: z.array(DecisionQueueItemV1Schema).max(REVIEW_UI_READ_PAGE_SIZE_MAX_V1),
-  nextCursor: z.string().min(1).max(512).optional(),
+  nextCursor: z.string().min(1).optional(),
 });
 export type DecisionQueuePageV1 = z.infer<typeof DecisionQueuePageV1Schema>;
 

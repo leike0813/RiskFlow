@@ -35,6 +35,8 @@ D-01～04 沿用现有分支权限、任务等待联合类型和命令回执。�
 
 ## 6. 验收证据矩阵
 
+IP-09 验收扩展（2026-12-21）。依照 `platform/http-command-query-sse-shell` 的“合法长游标续页”和已归档 `simplify-trusted-business-flows` D-05，在 `packages/core/src/review-audit/ui-read.ts` 和 `packages/contracts/src/ports/index.ts` 去掉复核审计请求、活动页和决定队列页多余的游标长度限制。保留非空、页大小、HTTP 体积、授权、时点和筛选绑定。用 `packages/adapters/test/review-audit/postgres-review-audit-adapter.test.ts` 的长标识活动验证结果序列化和续页，按原 HTTP 请求复测。
+
 各行使用 tasks 所列命令。合成样本，待甲方复核。浏览器使用正式迁移、Cookie 和生产构建。IP-12 另跑既有原生缩放脚本，三窗两档，核对缺陷及业务状态。
 
 ## 7. 文件清单与升级条件

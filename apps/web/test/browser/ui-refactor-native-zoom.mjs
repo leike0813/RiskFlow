@@ -26,10 +26,8 @@ import { startBusinessBrowserServer, unitParams } from "./business-server.mjs";
 import { startQualityBrowserServer } from "./server.mjs";
 
 const EVIDENCE_DIR = resolve(
-  process.env.RISKFLOW_ZOOM_DIR ??
-    "openspec/changes/simplify-ui-runtime-and-acceptance/evidence/native-zoom",
+  process.env.RISKFLOW_ZOOM_DIR ?? `test-results/native-zoom-${Date.now()}`,
 );
-const SHOT_DIR = EVIDENCE_DIR;
 const WINDOW_CLASS = "riskflow-ui-refactor-zoom";
 const width = process.argv[2];
 const RUNNER_COMMAND =
@@ -2051,13 +2049,12 @@ const visitPage = async ({ page, cdp, server, route, combo, capture, resolved })
 };
 
 const writeEvidence = (record) => {
-  mkdirSync(EVIDENCE_DIR, { recursive: true });
   writeFileSync(resolve(EVIDENCE_DIR, "native-zoom.json"), JSON.stringify(record, null, 2) + "\n");
 };
 
 export const runUiRefactorNativeZoomEvidence = async () => {
   preflightTooling();
-  mkdirSync(SHOT_DIR, { recursive: true });
+  mkdirSync(EVIDENCE_DIR, { recursive: true });
   const server = await startBusinessBrowserServer({
     pageMigration: true,
     dashboardAcceptance: true,
@@ -2214,7 +2211,7 @@ export const runUiRefactorNativeZoomEvidence = async () => {
               captureBeyondViewport: false,
             });
             const file = slug + "-" + suffix + ".png";
-            writeFileSync(resolve(SHOT_DIR, file), Buffer.from(data, "base64"));
+            writeFileSync(resolve(EVIDENCE_DIR, file), Buffer.from(data, "base64"));
             screenshots.push(file);
             return file;
           };

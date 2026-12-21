@@ -5,6 +5,7 @@ import { AccessServiceError, type LocalIdentityAccessV1 } from "@riskflow/core/a
 import {
   APPROVAL_POINT_COMMAND_BRANCHES_V1,
   ReviewAuditReadQueryV1Schema,
+  ReviewAuditReadResultV1Schema,
   type ApprovalSubmissionDetailV1,
   type DecisionQueuePageV1,
   type ReviewActivityPageV1,
@@ -172,7 +173,7 @@ const readQuery = (
   });
 
 const succeededResult = async (reader: PostgresReviewAuditRead, query: ReviewAuditReadQueryV1) => {
-  const result = await reader.read(query);
+  const result = ReviewAuditReadResultV1Schema.parse(await reader.read(query));
   if (result.kind !== "succeeded") {
     throw new TypeError(`read failed: ${query.kind}`);
   }
@@ -1126,7 +1127,7 @@ describe.sequential("PostgreSQL review audit read adapter", () => {
     });
     const newer = await seedReviewTask(requireFixture(), {
       projectId,
-      suffix: "activities-newer",
+      suffix: `activities-newer-${"long-reference-".repeat(7)}`,
       reviewType: "identification-group",
       target: group,
       waitingRunRef: runRef("run-activities-newer"),

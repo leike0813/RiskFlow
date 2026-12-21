@@ -41,9 +41,9 @@ Chromium 153.0.8010.12，Linux X11，CDP 设置并回读外窗口，xdotool 发�
 
 | 外窗口 | 100% | 200% | JSON 与逐页截图 |
 |---|---:|---:|---|
-| 1280×720 | 28/28 | 28/28 | [zoom56-1280](openspec/changes/simplify-ui-runtime-and-acceptance/evidence/zoom56-1280/native-zoom.json) |
-| 1440×900 | 28/28 | 28/28 | [zoom56-1440](openspec/changes/simplify-ui-runtime-and-acceptance/evidence/zoom56-1440/native-zoom.json) |
-| 1920×1080 | 28/28 | 28/28 | [zoom56-1920](openspec/changes/simplify-ui-runtime-and-acceptance/evidence/zoom56-1920/native-zoom.json) |
+| 1280×720 | 28/28 | 28/28 | [zoom56-1280](openspec/changes/archive/2026-12-21-simplify-ui-runtime-and-acceptance/evidence/zoom56-1280/native-zoom.json) |
+| 1440×900 | 28/28 | 28/28 | [zoom56-1440](openspec/changes/archive/2026-12-21-simplify-ui-runtime-and-acceptance/evidence/zoom56-1440/native-zoom.json) |
+| 1920×1080 | 28/28 | 28/28 | [zoom56-1920](openspec/changes/archive/2026-12-21-simplify-ui-runtime-and-acceptance/evidence/zoom56-1920/native-zoom.json) |
 
 按窗口、档位和页面去重共 168/168，未覆盖 0。逐一核对页面状态和截图路径。脚本未记录页面异常、布局缺陷或登出焦点问题。质量页六次均核对精确报告版本和七项指标。JSON 保留请求失败明细，包含登录前自省及无权读请求。
 

@@ -1,8 +1,8 @@
 # UI 重构减负与验收交接记录
 
-2026-12-21 · 基线 `220d486b` · 工作区有未提交修改 · 合成样本，待甲方复核
+2026-12-21 · 输入提交 `295c2f61` · 修复提交 `7473b30e` · 合成样本，待甲方复核
 
-**实施任务 12/12 已完成。** 全仓 Vitest 4087 项通过、3 项跳过。Chromium 同版分批去重 202/202，原生缩放 168/168。见[验收报告](ui-refactor-acceptance-report.md)顶部的证据和限制。尚未生成独立 verification 或归档。
+**12/12 项已完成并归档。** 新一轮 Chromium 单轮 200 项首次通过、2 项重试通过。修复审计长游标及续办测试时序后，9 项定向回归、4 项补验、168 项缩放检查和两组共 615 项 Vitest 通过。见[验收报告](ui-refactor-acceptance-report.md)与[归档核验记录](openspec/changes/archive/2026-12-21-simplify-ui-runtime-and-acceptance/verification.md)。
 
 ## 历史排查记录
 
@@ -24,7 +24,7 @@
 
 ## 已完成的工作
 
-[OpenSpec 任务清单](openspec/changes/simplify-ui-runtime-and-acceptance/tasks.md) 已勾选 8/12 项。IP-01～06、10、11 已完成相应实现和局部验证，IP-07、08、09、12 仍待收尾。
+[OpenSpec 任务清单](openspec/changes/archive/2026-12-21-simplify-ui-runtime-and-acceptance/tasks.md) 已勾选 8/12 项。IP-01～06、10、11 已完成相应实现和局部验证，IP-07、08、09、12 仍待收尾。
 
 - 管理页复用会话身份和统一权限入口，删除重复身份请求与拒权卡片。主动登出不回跳，被动失效仍保留返回目标。
 - 评估按单元绑定的空间取候选，去掉二次选空间。成员维护复用范围展示并提交精确版本。配置解析统一权限和拒绝分类。

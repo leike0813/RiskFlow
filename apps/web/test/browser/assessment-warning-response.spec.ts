@@ -1236,6 +1236,9 @@ test("业务准备等待显示缺项，继续提交原准备引用并刷新状�
   expect(submission.requestedSourceVersionRefs.map((ref) => ref.reference)).toEqual(
     server.assessmentSourceVersionRefs,
   );
+  // 补充续办会刷新运行详情，关闭页面前等待读取完成。
+  await expectConfirmationClosed(page);
+  await page.unrouteAll({ behavior: "wait" });
 });
 
 test("慢读取保持单在途轮询，隐藏、终态和卸载停止刷新", async ({ page }) => {

@@ -451,7 +451,7 @@ export const createDeploymentRiskFlowV1 = (options) => {
     resumeRun(command) {
       const resume = () =>
         compositionFor(command.projectId).runtime.workflowPort.resumeRun(command);
-      if (!command.unit || command.payload.resumeCause.kind !== "knowledge-ready") return resume();
+      if (!command.unit) return resume();
       return foundation.authorizationScope.run(
         { authorization: command.authorization, causalRunRef: command.payload.workflowRunRef },
         resume,

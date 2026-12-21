@@ -1755,13 +1755,16 @@ export const createDeploymentAuthorizedModelGatewayV1 = ({
           )
         : [];
       const grants = [...request.authorization.sourceAccessGrantRefs];
+      const scopes = [...request.authorization.spatialScopeRefs];
       if (
         request.requiredAction === "start-identification" &&
         ("outputSchemaRef" in request || "texts" in request)
       )
-        for (const manifest of manifests)
-          if (manifest.access.projectId === request.projectId)
-            grants.push(...manifest.access.sourceAccessGrantRefs);
+        for (const { access } of manifests) {
+          if (access.projectId !== request.projectId) continue;
+          grants.push(...access.sourceAccessGrantRefs);
+          scopes.push(...access.spatialScopeRefs);
+        }
       const decision =
         (await verifyMaterialRequestV1(request, access, manifests)) ??
         (await access.verifyDeploymentContext({
@@ -1772,7 +1775,9 @@ export const createDeploymentAuthorizedModelGatewayV1 = ({
           requestedSourceAccessGrantRefs: [
             ...new Map(grants.map((grant) => [JSON.stringify(grant.reference), grant])).values(),
           ],
-          requestedSpatialScopeRefs: request.authorization.spatialScopeRefs,
+          requestedSpatialScopeRefs: [
+            ...new Map(scopes.map((scope) => [scope.reference.entityId, scope])).values(),
+          ],
           requestedSourceVersionRefs: [
             ...new Map(
               request.evidenceReferences.map(({ sourceVersion }) => [

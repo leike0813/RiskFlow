@@ -478,7 +478,7 @@ describe("C30 部署组合按工程绑定装配", () => {
     );
   });
 
-  it("单元识别在已签发的启动命令范围内读取依据", async () => {
+  it("单元识别在已签发的启动和续办命令范围内读取依据", async () => {
     const inputs = providers();
     const command = {
       projectId: authorization.projectId,
@@ -513,6 +513,18 @@ describe("C30 部署组合按工程绑定装配", () => {
         authorizationContextRef: authorization.authorizationContextRef,
       },
     });
+    const workflowRunRef = ref("unit-run");
+    runtime.workflowPort.resumeRun.mockImplementation(async () => active);
+    for (const kind of ["knowledge-ready", "project-rule-checks-ready", "agent-task-completed"]) {
+      await expect(
+        result.api.workflow.resumeRun({
+          projectId: command.projectId,
+          unit: command.unit,
+          authorization,
+          payload: { workflowRunRef, resumeCause: { kind } },
+        }),
+      ).resolves.toEqual({ authorization, causalRunRef: workflowRunRef });
+    }
   });
 
   it("保留 WorkflowPortV1 DTO 并按工程分派启动、恢复、取消和原事件入口", async () => {

@@ -1554,10 +1554,13 @@ describe("模型宿主的当前权限复验", () => {
   ])("风险候选 %s 按父工件和原输入复验来源（允许=%s）", async (method, allowed) => {
     const sourceAccessGrantRefs = [{ kind: "source-access-grant", reference: ref("model-source") }];
     const contextGrant = { kind: "source-access-grant", reference: ref("review-source") };
+    const unitScope = { kind: "spatial-scope", reference: ref("unit-scope") };
+    const parentScope = { kind: "spatial-scope", reference: ref("parent-scope") };
     const request = structuredClone(requests[method]);
     request.authorization = {
       ...request.authorization,
       grantedActions: [request.requiredAction],
+      spatialScopeRefs: [unitScope],
       sourceAccessGrantRefs,
     };
     const parent = {
@@ -1577,6 +1580,7 @@ describe("模型宿主的当前权限复验", () => {
         return {
           access: {
             projectId,
+            spatialScopeRefs: [parentScope],
             sourceAccessGrantRefs:
               artifactRef.reference.entityId === parent.reference.entityId
                 ? [contextGrant]
@@ -1591,11 +1595,15 @@ describe("模型宿主的当前权限复验", () => {
             contextGrant,
             secondGrant,
           ]);
-          expect(input.requestedSpatialScopeRefs).toEqual(request.authorization.spatialScopeRefs);
+          expect(input.requestedSpatialScopeRefs).toHaveLength(2);
+          expect(input.requestedSpatialScopeRefs).toEqual(
+            expect.arrayContaining([unitScope, parentScope]),
+          );
           return {
             redacted: !allowed,
             context: {
               ...request.authorization,
+              spatialScopeRefs: input.requestedSpatialScopeRefs,
               sourceAccessGrantRefs: input.requestedSourceAccessGrantRefs,
             },
           };

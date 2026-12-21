@@ -3799,6 +3799,11 @@ describe("C34 assessment and warning-response read surface", () => {
           ...warningResponsePort(() => {}),
           recommend: async (command) => {
             expect(command.unit?.businessSpatialScopeRef).toEqual(business);
+            if (command.kind === "generate-recommendation")
+              return {
+                kind: "succeeded",
+                result: { kind: "blocked", reasonCode: "site-context-missing" },
+              };
             expect(command.payload).toMatchObject({ recommendationCandidateRef: targetRef });
             return { kind: "succeeded", result: { kind: "submitted", approvalSubmissionRef } };
           },
@@ -3893,6 +3898,24 @@ describe("C34 assessment and warning-response read surface", () => {
         expect(submission.statusCode).toBe(200);
       }
       expect(requested).toEqual([[current], [scope], [current], [scope], [current], [scope]]);
+      const generated = await app.inject({
+        method: "POST",
+        url: "/api/v1/projects/project/commands/warning-response.generate-recommendation",
+        headers: { ...jsonHeaders, cookie: `${HTTP_COOKIE_NAME_V1}=opaque-token` },
+        payload: {
+          ...humanDecisionBody("generate", {
+            warningResponseTaskRef: {
+              kind: "warning-response-task",
+              reference: { entityId: "task", versionId: "1" },
+            },
+          }),
+          requestedSpatialScopeRefs: [],
+          unit: { ...unit, businessSpatialScopeRef: business },
+        },
+      });
+      expect(generated.statusCode).toBe(200);
+      expect(generated.json().result.reasonCode).toBe("site-context-missing");
+      expect(requested.at(-1)).toEqual([current]);
     } finally {
       await app.close();
     }

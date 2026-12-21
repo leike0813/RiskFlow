@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { generateRecommendationFor } from "./composition/recommendation.mjs";
 import { requiredActionsForBranchV1 } from "../../packages/contracts/dist/ports/index.js";
 import {
   fixture as factFixture,
@@ -21,6 +22,45 @@ import {
 } from "./composition/assessment.mjs";
 
 const reference = (entityId, versionId = "v1") => ({ entityId, versionId });
+
+it("处置续办复验任务和现场，保留类别阻塞且不启动模型", async () => {
+  const projectId = "project-a",
+    siteContextRef = reference("site");
+  const spatialScopeRef = { kind: "spatial-scope", reference: reference("section") };
+  const command = {
+    projectId,
+    idempotencyKey: "test",
+    payload: { siteContextRef, warningResponseTaskRef: reference("task") },
+  };
+  const agent = vi.fn();
+  const readRecommendationOrigin = vi
+    .fn()
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValue({ spatialScopeRef });
+  const generate = generateRecommendationFor({
+    warning: { readRecommendationOrigin },
+    authorizeDownstream: async () => ({}),
+    recommendationAgent: { ensureTask: agent },
+    recommendation: {
+      measureCandidates: async () => ({
+        kind: "failed",
+        error: { code: "BUSINESS_BLOCKED", blockerKind: "measure-category-unbound" },
+      }),
+    },
+    siteBindings: [{ projectId, siteContextRef }],
+    siteContextReader: {
+      read: vi
+        .fn()
+        .mockResolvedValueOnce({
+          spatialScopeRef: { ...spatialScopeRef, reference: reference("other") },
+        })
+        .mockResolvedValue({ spatialScopeRef, siteContextRef }),
+    },
+  });
+  for (const reasonCode of ["task-unavailable", "site-context-missing", "measure-category-unbound"])
+    expect(await generate(command)).toMatchObject({ result: { kind: "blocked", reasonCode } });
+  expect(agent).not.toHaveBeenCalled();
+});
 
 it.each([
   "standardized-risk-record",
@@ -880,14 +920,17 @@ describe("评估生产组合的装配契约", () => {
     const providers = options();
     const result = createDeploymentAssessmentV1(providers);
 
-    expect(Object.keys(result.compositions)).toEqual([
-      "riskAssessment",
-      "warning",
-      "recommendation",
-      "responseLifecycle",
-      "calibration",
-      "graph",
-    ]);
+    expect(new Set(Object.keys(result.compositions))).toEqual(
+      new Set([
+        "generateRecommendation",
+        "riskAssessment",
+        "warning",
+        "recommendation",
+        "responseLifecycle",
+        "calibration",
+        "graph",
+      ]),
+    );
     expect(result.api.riskAssessment).toBe(result.compositions.riskAssessment);
     expect(result.readers.agentTasks).toBeDefined();
     expect(typeof result.readers.responseContext.readRecommendationContext).toBe("function");
@@ -1769,12 +1812,21 @@ describe("C27/C29 生产 Agent provider", () => {
         candidateSetReads.push(request);
         return {
           kind: "succeeded",
+          candidateSetArtifactRef: { kind: "content-artifact", reference: reference("measures") },
           candidateSet: {
             agentPolicyRef: frozenPolicy.policyRef,
             generationPolicyRef: reference("response-generation:project-a"),
           },
         };
       },
+      readArtifactManifest: async (projectId, ref) => ({
+        access: {
+          projectId,
+          spatialScopeRefs: [{ kind: "spatial-scope", reference: reference("library") }],
+          sourceAccessGrantRefs: [],
+        },
+        evidenceReferences: [{ sourceVersion: ref.reference }],
+      }),
       policyCatalog: {
         resolve: (request) => {
           policyLookups.push(request);
@@ -1793,6 +1845,13 @@ describe("C27/C29 生产 Agent provider", () => {
       knowledgeQueryResultRef: input.queryResultRef,
     });
     expect(policyLookups[0]).toMatchObject({ policyRef: frozenPolicy.policyRef });
+    expect(authorizations.find((r) => r.branch === "agent-task.start-task")).toMatchObject({
+      requestedSpatialScopeRefs: expect.arrayContaining([
+        { kind: "spatial-scope", reference: reference("library") },
+        ...input.run.authorization.spatialScopeRefs,
+      ]),
+      requestedSourceVersionRefs: [{ kind: "source-version", reference: reference("measures") }],
+    });
     expect(starts[0].payload).toMatchObject({
       taskType: "response-recommendation",
       frozenInputRef: input.queryResultRef,

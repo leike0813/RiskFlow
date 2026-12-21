@@ -26,6 +26,7 @@ import {
 import { FieldRow, SemanticNotice } from "./assessmentResponseShared";
 import ResponseRiskMainlineSection from "./ResponseRiskMainlineSection";
 import ResponseRecommendationSection from "./ResponseRecommendationSection";
+import GenerateRecommendation from "./GenerateRecommendation";
 import ResponseForecastSection from "./ResponseForecastSection";
 import ResponseExecutionSection from "./ResponseExecutionSection";
 import ResponseFeedbackSection from "./ResponseFeedbackSection";
@@ -514,7 +515,24 @@ export default function WarningTaskPage() {
                           {(page) => (
                             <>
                               {page.relations.refs.length === 0 ? (
-                                <EmptyTaskRelations relations={page.relations} />
+                                <>
+                                  <EmptyTaskRelations relations={page.relations} />
+                                  {page.relations.relationKind === "recommendation" &&
+                                    !cursor &&
+                                    loadedTask?.unit &&
+                                    searchParams.get("allScopes") !== "1" &&
+                                    loadedTask.actions.some(
+                                      (a) =>
+                                        a.branch === "warning-response.generate-recommendation" &&
+                                        a.availability === "allowed",
+                                    ) && (
+                                      <GenerateRecommendation
+                                        key={relationContext}
+                                        task={loadedTask}
+                                        refresh={relations.retry}
+                                      />
+                                    )}
+                                </>
                               ) : (
                                 <>
                                   <ul className="ar-ref-list">

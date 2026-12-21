@@ -243,12 +243,14 @@ const missingPorts = (ports) => {
 /** D-21：warning.open、recommendation、responseLifecycle/calibration 三分支的类型化分派。 */
 export const warningResponseFor = ({
   warningLifecycle,
+  generateRecommendation,
   recommendation,
   responseLifecycle,
   calibration,
 }) => ({
   open: (command) => warningLifecycle.open(command),
   recommend: (command) => {
+    if (command?.kind === "generate-recommendation") return generateRecommendation(command);
     if (command?.kind === "create-candidate") return recommendation.createCandidate(command);
     if (command?.kind === "validate-and-record") return recommendation.validateAndRecord(command);
     if (command?.kind === "submit-recommendation")

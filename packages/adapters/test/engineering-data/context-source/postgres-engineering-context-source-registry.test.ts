@@ -2579,6 +2579,7 @@ describe("C11 PostgreSQL context/source registry", () => {
       identificationPreparationSnapshotRef: { kind: "identification-preparation-snapshot" },
     });
     expect(starts[1]).toEqual(starts[0]);
+    expect(starts[0]).not.toHaveProperty("assessmentContexts.0.monitoringSnapshotRefs");
     expect(await count()).toBe(1);
 
     const workflowRunRef = { kind: "workflow-run", reference: policy } as const;

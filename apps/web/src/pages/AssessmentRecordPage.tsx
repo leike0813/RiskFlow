@@ -373,7 +373,14 @@ export default function AssessmentRecordPage() {
                               <tr key={indicator.indicatorId}>
                                 <td>
                                   <div>
-                                    {indicator.name ?? "名称未登记"}
+                                    {indicator.name ??
+                                      (possibility && consequence
+                                        ? "可能性与后果指标"
+                                        : possibility
+                                          ? "可能性指标"
+                                          : consequence
+                                            ? "后果指标"
+                                            : "未参与评分")}
                                     <small> · 第 {index + 1} 项</small>
                                   </div>
                                   <div className="ard-provisional-tags">

@@ -1204,7 +1204,10 @@ export const HTTP_ROUTE_CATALOG_V1: readonly HttpRouteEntryV1[] = Object.freeze(
     RecommendationResultV1Schema,
     "warningResponse",
     invokeWarningRecommend,
-    [["warning-response.submit-recommendation", "submit-recommendation"]],
+    [
+      ["warning-response.submit-recommendation", "submit-recommendation"],
+      ["warning-response.generate-recommendation", "generate-recommendation"],
+    ],
   ),
   ...commandRoutes(
     WarningResponseRecordCommandV1Schema,

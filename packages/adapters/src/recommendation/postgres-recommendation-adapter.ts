@@ -83,6 +83,7 @@ import {
   type RecommendationCommandV1,
   type RecommendationResultV1,
   type RiskInputVersionRefV1,
+  type StandardizedRiskRecordRefV1,
   type WorkflowRunRefV1,
 } from "@riskflow/contracts/ports";
 import {
@@ -106,6 +107,7 @@ import {
   primaryWarningRecordRef,
   recommendationFailureFrom,
   recommendationValidationPassed,
+  resolveGenerationRiskEventCategory,
   resolveTriggerIndicators,
   selectFrozenMeasures,
   toRecommendationModuleError,
@@ -122,6 +124,7 @@ import {
   type RecommendationValidationOutcomeV1,
   type ResponseRecommendationIncrementV1,
   type ResponseRecommendationTaskPortV1,
+  type ResponseGenerationMechanismContextV1,
   type ValidateAndRecordCommandV1,
 } from "@riskflow/core/recommendation";
 
@@ -526,6 +529,19 @@ export interface RecommendationTaskAuthorizationProviderV1 {
     readonly purpose: "increment-validation" | "recommendation-candidate";
   }): Promise<AuthorizationContextV2>;
 }
+
+/** 按当前调用身份读取原识别记录的机理绑定，不暴露与之无关的识别正文。 */
+export interface ReadRiskMechanismsInputV1 {
+  readonly projectId: string;
+  readonly actorId: string;
+  readonly requestedAt: string;
+  readonly queryId: string;
+  readonly riskRecordRef: StandardizedRiskRecordRefV1;
+}
+
+export type ReadRiskMechanismsV1 = (
+  input: ReadRiskMechanismsInputV1,
+) => Promise<ResponseGenerationMechanismContextV1 | undefined>;
 
 /* -------------------------------------------------------------------------- */
 /* 精确只读上下文（D-02）                                                       */
@@ -1342,6 +1358,8 @@ export interface PostgresRecommendationAdapterOptionsV1 {
   readonly routeDecisions: Pick<WarningResponseRouteDecisionReaderV1, "readRouteDecision">;
   /** 审批写端口（design D-09）：提出处置建议即登记一条提交即冻结候选版本的审批提交。 */
   readonly approval?: ApprovalCommandPortV1;
+  /** 无精确风险输入绑定且为标准化风险记录时，按授权读取原识别记录机理发布与条目。 */
+  readonly readRiskMechanisms?: ReadRiskMechanismsV1;
   readonly now?: () => Date;
 }
 
@@ -1404,6 +1422,7 @@ export class PostgresRecommendationAdapter
   readonly #taskAuthorization: RecommendationTaskAuthorizationProviderV1 | undefined;
   readonly #routeDecisions: Pick<WarningResponseRouteDecisionReaderV1, "readRouteDecision">;
   readonly #approval: PostgresRecommendationAdapterOptionsV1["approval"];
+  readonly #readRiskMechanisms: PostgresRecommendationAdapterOptionsV1["readRiskMechanisms"];
   readonly #now: () => Date;
 
   constructor(options: PostgresRecommendationAdapterOptionsV1) {
@@ -1417,6 +1436,7 @@ export class PostgresRecommendationAdapter
     this.#taskAuthorization = options.taskAuthorization;
     this.#routeDecisions = options.routeDecisions;
     this.#approval = options.approval;
+    this.#readRiskMechanisms = options.readRiskMechanisms;
     this.#now = options.now ?? (() => new Date());
   }
 
@@ -1548,19 +1568,30 @@ export class PostgresRecommendationAdapter
         authorization: verified,
         generationPolicyRef: context.generationPolicyRef,
       });
-      const binding = generationPolicy.bindings.find(
-        (candidate) =>
-          candidate.riskInputRef.kind === context.riskInputRef.kind &&
-          sameRef(candidate.riskInputRef.reference, context.riskInputRef.reference),
-      );
+      const readRiskMechanisms = this.#readRiskMechanisms;
+      const riskEventCategory =
+        generationPolicy.projectId === verified.projectId
+          ? await resolveGenerationRiskEventCategory({
+              policy: generationPolicy,
+              riskInputRef: context.riskInputRef,
+              ...(readRiskMechanisms === undefined
+                ? {}
+                : {
+                    readMechanismContext: (riskRecordRef) =>
+                      readRiskMechanisms({
+                        projectId: verified.projectId,
+                        actorId: verified.actorId,
+                        requestedAt: valid.requestedAt,
+                        queryId: valid.queryId,
+                        riskRecordRef,
+                      }),
+                  }),
+            })
+          : undefined;
       const assessmentLinked = context.warnings.some((warning) =>
         sameRef(warning.assessmentRecordRef.reference, valid.payload.assessmentRecordRef.reference),
       );
-      if (
-        !assessmentLinked ||
-        binding === undefined ||
-        generationPolicy.projectId !== verified.projectId
-      ) {
+      if (!assessmentLinked || riskEventCategory === undefined) {
         failRecommendation("measure-category-unbound", {
           kind: context.riskInputRef.kind,
           reference: context.riskInputRef.reference,
@@ -1568,7 +1599,7 @@ export class PostgresRecommendationAdapter
       }
       const candidates = selectFrozenMeasures({
         library: context.measureLibrary,
-        riskEventCategory: binding.riskEventCategory,
+        riskEventCategory,
         applicability: context.applicability,
         warnings: context.warnings.map((warning) => ({
           warningRecordRef: warning.warningRecordRef,
@@ -1587,7 +1618,7 @@ export class PostgresRecommendationAdapter
         riskInputRef: context.riskInputRef,
         measureLibraryReleaseRef: context.measureLibraryReleaseRef,
         generationPolicyRef: context.generationPolicyRef,
-        riskEventCategory: binding.riskEventCategory,
+        riskEventCategory,
         warnings: context.warnings,
       });
       const queryResultRef = {
@@ -1611,7 +1642,7 @@ export class PostgresRecommendationAdapter
           authorization: valid.authorization,
         },
         "knowledge-modeling.measure-candidates",
-        { query: valid.payload, riskEventCategory: binding.riskEventCategory, inputDigest },
+        { query: valid.payload, riskEventCategory, inputDigest },
       );
       if (existing !== undefined) {
         const resultRef = refOfQueryRow(existing);
@@ -1656,7 +1687,7 @@ export class PostgresRecommendationAdapter
         validationPolicyRef: context.validationPolicyRef,
         agentPolicyRef: context.agentPolicyRef,
         reviewPolicyRef: context.reviewPolicyRef,
-        riskEventCategory: binding.riskEventCategory,
+        riskEventCategory,
         warnings: context.warnings,
         candidates,
         inputDigest,
@@ -1696,7 +1727,7 @@ export class PostgresRecommendationAdapter
               risk_input_version_id: context.riskInputRef.reference.versionId,
               spatial_scope_entity_id: context.spatialScopeRef.reference.entityId,
               spatial_scope_version_id: context.spatialScopeRef.reference.versionId,
-              risk_event_category: binding.riskEventCategory,
+              risk_event_category: riskEventCategory,
               generation_policy_entity_id: context.generationPolicyRef.entityId,
               generation_policy_version_id: context.generationPolicyRef.versionId,
               basis_release_set_id: context.basisReleaseSetRef.reference.entityId,
@@ -2173,27 +2204,28 @@ export class PostgresRecommendationAdapter
         validatedBy: verified.actorId,
         validatedAt,
       });
-      const evidenceArtifactRef = await this.#putArtifact({
-        commandId: `${valid.commandId}:evidence`,
-        projectId: valid.projectId,
-        actorId: verified.actorId,
-        issuedAt: valid.issuedAt,
-        authorization: verified,
-        requiredAction: "propose-response-recommendation",
-        purposeCode: RECOMMENDATION_EVIDENCE_PURPOSE_CODE_V1,
-        mediaType: RECOMMENDATION_EVIDENCE_MEDIA_TYPE_V1,
-        artifactId: `recommendation-evidence-${validationId}`,
-        parentArtifactRefs: [
-          {
-            kind: "content-artifact",
-            reference: {
-              entityId: candidateRow.candidate_artifact_id,
-              versionId: candidateRow.candidate_artifact_version_id,
+      const putEvidence = () =>
+        this.#putArtifact({
+          commandId: `${valid.commandId}:evidence`,
+          projectId: valid.projectId,
+          actorId: verified.actorId,
+          issuedAt: valid.issuedAt,
+          authorization: verified,
+          requiredAction: "propose-response-recommendation",
+          purposeCode: RECOMMENDATION_EVIDENCE_PURPOSE_CODE_V1,
+          mediaType: RECOMMENDATION_EVIDENCE_MEDIA_TYPE_V1,
+          artifactId: `recommendation-evidence-${validationId}`,
+          parentArtifactRefs: [
+            {
+              kind: "content-artifact",
+              reference: {
+                entityId: candidateRow.candidate_artifact_id,
+                versionId: candidateRow.candidate_artifact_version_id,
+              },
             },
-          },
-        ],
-        value: evidence,
-      });
+          ],
+          value: evidence,
+        });
       const passed = recommendationValidationPassed(outcome.results);
       const inheritedCommand = await inheritUnit(this.#db, valid, candidateRef);
       const recordTarget = passed
@@ -2222,12 +2254,12 @@ export class PostgresRecommendationAdapter
             validationPolicyRef,
             outcome,
             evidence,
-            evidenceArtifactRef,
+            evidenceArtifactRef: await putEvidence(),
             validationId,
             recordTarget,
           }),
       );
-      if (passed && receipt.resultRef.kind === "response-recommendation") {
+      if (receipt.resultRef.kind === "response-recommendation") {
         return {
           kind: "succeeded",
           result: {
@@ -3215,7 +3247,11 @@ export class PostgresRecommendationAdapter
        WHERE r.project_id = ${input.projectId}
          AND r.spatial_scope_entity_id = ANY(${scopeIds})
          AND r.warning_response_task_id = ${task.entityId}
-         AND r.warning_response_task_version_id::numeric <= ${Number(task.versionId)}::numeric
+         ${
+           input.warningRecordRef
+             ? sql`AND r.warning_links @> ${JSON.stringify([{ warningRecordRef: input.warningRecordRef }])}::jsonb`
+             : sql`AND r.warning_response_task_version_id::numeric <= ${Number(task.versionId)}::numeric`
+         }
          ${
            input.after === undefined
              ? sql``

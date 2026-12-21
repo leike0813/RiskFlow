@@ -344,6 +344,12 @@ const UNIT_SCOPED_COMMANDS: readonly UnitScopedCommand[] = [
     },
   },
   {
+    branch: "warning-response.generate-recommendation",
+    schema: RecommendationCommandV1Schema,
+    kind: "generate-recommendation",
+    payload: { warningResponseTaskRef: ref("warning-response-task", "task") },
+  },
+  {
     branch: "warning-response.submit-recommendation",
     schema: RecommendationCommandV1Schema,
     kind: "submit-recommendation",

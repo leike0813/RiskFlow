@@ -3825,12 +3825,11 @@ const stageA7: StageHandlerV1 = async ({ ports, run, state }) => {
       waitingRef: query.waiting,
     });
   }
-  if (query.kind === "failed") {
-    if (
-      query.error.code === "BUSINESS_BLOCKED" &&
-      query.error.blockerKind === "measure-candidates-unavailable"
-    )
-      fail(toAssessmentGraphError({ stage: "A7", error: query.error, occurredAt }));
+  // 缺现场时保留已登记评估和预警，等经办人补选现场再使用模型预算。
+  if (
+    query.kind === "failed" ||
+    !(await ports.recommendationAgent.resolveSiteContextRef({ run, requiredAt: run.validAt }))
+  ) {
     return await headToSummary({
       ports,
       run,
@@ -3838,7 +3837,12 @@ const stageA7: StageHandlerV1 = async ({ ports, run, state }) => {
       stage: "A7",
       cursor,
       tailKind: "recommendation",
-      reasonCode: "measure-candidates-failed",
+      reasonCode:
+        query.kind === "succeeded"
+          ? "site-context-missing"
+          : query.error.code === "BUSINESS_BLOCKED"
+            ? query.error.blockerKind
+            : "measure-candidates-failed",
       occurredAt,
       lastEstablishedRef: assessmentRecordRef,
     });
@@ -3952,7 +3956,17 @@ const stageA8: StageHandlerV1 = async ({ ports, run, state }) => {
     requiredAt: run.validAt,
   });
   if (siteContextRef === undefined) {
-    fail(contractInvalid({ stage: "A8", detailCode: "site-context-missing", occurredAt }));
+    return headToSummary({
+      ports,
+      run,
+      state,
+      stage: "A8",
+      cursor,
+      tailKind: "recommendation",
+      reasonCode: "site-context-missing",
+      occurredAt,
+      lastEstablishedRef: recommendationCandidateRef,
+    });
   }
   const recorded = await ports.recommendation.validateAndRecord({
     kind: "validate-and-record",

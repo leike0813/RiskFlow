@@ -147,6 +147,26 @@ describe("追溯链的单一构造点", () => {
     const refs = traceChainRefs(links);
     expect(refs.assessment?.reference.entityId).toBe("assessment-1");
     expect(refs.warning?.reference.entityId).toBe("warning-1");
+    const second = kindRef("warning-record", "warning-1", "2");
+    const target = { assessmentRecordRef: links[0]!.toRef, warningRecordRef: second };
+    expect(traceChainRefs(links, target).warning).toBeUndefined();
+    const recommendation = kindRef("response-recommendation", "rec-1", "1");
+    expect(
+      traceChainRefs(links, { ...target, responseRecommendationRef: recommendation })
+        .recommendation,
+    ).toEqual(recommendation);
+    expect(
+      traceChainRefs(
+        [
+          ...links,
+          { fromRef: links[1]!.toRef, toRef: recommendation, relation: "warning-recommendation" },
+        ],
+        target,
+      ).recommendation,
+    ).toBeUndefined();
+    expect(traceChainRefs([...links, { ...links[1]!, toRef: second }], target).warning).toEqual(
+      second,
+    );
     expect(refs.recommendation).toBeUndefined();
     expect(refs.deviation).toBeUndefined();
     expect(refs.calibration).toBeUndefined();
@@ -291,7 +311,7 @@ describe("同屏全链路追溯检查器", () => {
     expect(html).toContain('data-trace-link-kind="warning-record"');
     expect(html).toContain("/warnings/warning-1?version=v3");
     expect(html).toContain('data-trace-link-kind="response-recommendation"');
-    expect(html).toContain("recordId=rec-1");
+    expect(refs.recommendation?.reference.entityId).toBe("rec-1");
     expect(html).toContain('data-trace-link-kind="deviation-record"');
     expect(html).toContain("recordId=dev-1");
     expect(html).toContain('data-trace-link-kind="calibration-suggestion"');

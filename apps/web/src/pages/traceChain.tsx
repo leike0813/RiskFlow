@@ -1,6 +1,7 @@
 import { objectPath, pages } from "../app/pageAddressTable.js";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { ResponseRecordLink } from "./responseShared";
 import type { KnowledgeReleaseRefV1 } from "@riskflow/contracts/ports";
 
 import { EvidenceLink } from "../components/EvidenceLink";
@@ -46,6 +47,11 @@ export interface TraceChainRefsV1 {
 /** 链读取的输入：宿主已读到的记录正文、证据来源与宿主重试入口。 */
 export interface RiskTraceChainInputV1 {
   readonly detail: RiskRecordDetailView;
+  readonly warning?: {
+    readonly assessmentRecordRef: KindRef;
+    readonly warningRecordRef: KindRef;
+    readonly responseRecommendationRef?: KindRef;
+  };
   /** 资料段标识 → 来源版本引用；缺省时按记录正文自带的证据引用派生。 */
   readonly evidenceSources?: ReadonlyMap<string, VersionRef> | undefined;
   /** 机理上下文不可用时重试宿主记录读取；与链读取重试相互独立。 */
@@ -66,9 +72,6 @@ const mechanismEntryPath = (releaseRef: KnowledgeReleaseRefV1, entryId: string):
 
 const warningDetailPath = (ref: KindRef): string =>
   `${pages.S5.path}${objectPath(pages.S5.children[0].suffix, ref.reference.entityId)}?version=${encodeURIComponent(ref.reference.versionId)}`;
-
-const recommendationDetailPath = (ref: KindRef): string =>
-  `${pages.S5.path}?recordKind=${encodeURIComponent(ref.kind)}&recordId=${encodeURIComponent(ref.reference.entityId)}&recordVersion=${encodeURIComponent(ref.reference.versionId)}`;
 
 const deviationDetailPath = (ref: KindRef): string =>
   `${pages.S5.path}${pages.S5.children[1].suffix}?recordKind=${encodeURIComponent(ref.kind)}&recordId=${encodeURIComponent(ref.reference.entityId)}&recordVersion=${encodeURIComponent(ref.reference.versionId)}`;
@@ -113,7 +116,11 @@ const refNode = (
               <span className="et-kind">{kind}</span>
               <span className="et-version mono">{ref.reference.versionId}</span>
             </div>
-            {detailPath === undefined ? (
+            {ref.kind === "response-recommendation" ? (
+              <span data-trace-link-kind={ref.kind}>
+                <ResponseRecordLink recordRef={ref}>{linkLabel}</ResponseRecordLink>
+              </span>
+            ) : detailPath === undefined ? (
               <span className="et-name">该环节已登记</span>
             ) : (
               <Link className="et-name et-jump" to={detailPath} data-trace-link-kind={ref.kind}>
@@ -125,10 +132,27 @@ const refNode = (
       };
 
 /** 链边 → 下游引用：按既有关系与种类规则取另一端的指定种类引用。 */
-export const traceChainRefs = (links: readonly TraceLinkItemView[]): TraceChainRefsV1 => ({
+const sameRef = (a: KindRef, b: KindRef) =>
+  a.kind === b.kind &&
+  a.reference.entityId === b.reference.entityId &&
+  a.reference.versionId === b.reference.versionId;
+
+export const traceChainRefs = (
+  links: readonly TraceLinkItemView[],
+  target?: RiskTraceChainInputV1["warning"],
+): TraceChainRefsV1 => ({
   assessment: downstreamRef(links, "risk-assessment", "risk-assessment-record"),
-  warning: downstreamRef(links, "assessment-warning", "warning-record"),
-  recommendation: downstreamRef(links, "warning-recommendation", "response-recommendation"),
+  warning: target
+    ? links.find(
+        (link) =>
+          link.relation === "assessment-warning" &&
+          sameRef(link.fromRef, target.assessmentRecordRef) &&
+          sameRef(link.toRef, target.warningRecordRef),
+      )?.toRef
+    : downstreamRef(links, "assessment-warning", "warning-record"),
+  recommendation: target
+    ? target.responseRecommendationRef
+    : downstreamRef(links, "warning-recommendation", "response-recommendation"),
   deviation: downstreamRef(links, "feedback-deviation", "deviation-record"),
   calibration: downstreamRef(links, "deviation-calibration", "calibration-suggestion"),
 });
@@ -285,14 +309,7 @@ export const buildTraceChainNodes = (
     {
       order: 7,
       kind: "处置建议",
-      ...refNode(
-        "处置建议",
-        refs.recommendation,
-        refs.recommendation === undefined
-          ? undefined
-          : projectPath(recommendationDetailPath(refs.recommendation)),
-        "查看该处置建议",
-      ),
+      ...refNode("处置建议", refs.recommendation, undefined, "查看该处置建议"),
     },
     {
       order: 8,
@@ -519,13 +536,14 @@ export function AssessmentFrozenBasisBox({
  */
 export const useRiskTraceChain = (input: RiskTraceChainInputV1): RiskTraceChainV1 => {
   const projectPath = useProjectPath();
-  const recordRef = input.detail.riskRecordRef;
+  // 预警和风险记录都与本次评估相邻。
+  const subject = input.warning?.assessmentRecordRef ?? input.detail.riskRecordRef;
   const { state, retry } = usePageQuery<readonly TraceLinkItemView[]>(
-    (projectId, signal) => readTraceChainLinks(projectId, recordRef, signal),
-    [recordRef.reference.entityId, recordRef.reference.versionId],
+    (projectId, signal) => readTraceChainLinks(projectId, subject, signal),
+    [subject.kind, subject.reference.entityId, subject.reference.versionId],
   );
   const links = state.kind === "ready" ? state.value : [];
-  const refs = traceChainRefs(links);
+  const refs = traceChainRefs(links, input.warning);
   return {
     state,
     chain:

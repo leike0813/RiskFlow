@@ -10,6 +10,7 @@ import type {
   ResponseRecommendationRefV1,
   RiskInputVersionRefV1,
   SpatialScopeRefV1,
+  StandardizedRiskRecordRefV1,
   WarningRecordRefV1,
   WarningResponseTaskRefV1,
   ContractReferenceV1,
@@ -57,6 +58,7 @@ import {
   type RecommendationValidationResultsV1,
   type ResponseAgentPolicyV1,
   type ResponseGenerationPolicyV1,
+  type ResponseGenerationMechanismContextV1,
   type ResponseRecommendationIncrementV1,
   type ResponseValidationPolicyV1,
 } from "./schema.js";
@@ -251,6 +253,58 @@ export const selectFrozenMeasures = (
   return [...byMeasureId.values()].sort((left, right) =>
     left.measure.measureId < right.measure.measureId ? -1 : 1,
   );
+};
+
+const sameReleaseReference = (
+  left: { readonly entityId: string; readonly versionId: string },
+  right: { readonly entityId: string; readonly versionId: string },
+): boolean => left.entityId === right.entityId && left.versionId === right.versionId;
+
+export type ReadGenerationMechanismContextV1 = (
+  riskRecordRef: StandardizedRiskRecordRefV1,
+) => Promise<ResponseGenerationMechanismContextV1 | undefined>;
+
+/**
+ * 按已审核生成策略解析风险事件类别：精确风险输入绑定优先；无精确绑定的标准化风险记录
+ * 必须在原机理发布下为本条记录的全部机理条目取得唯一一致类别，缺项、冲突或发布不符均不选取。
+ */
+export const resolveGenerationRiskEventCategory = async (input: {
+  readonly policy: ResponseGenerationPolicyV1;
+  readonly riskInputRef: RiskInputVersionRefV1;
+  readonly readMechanismContext?: ReadGenerationMechanismContextV1;
+}): Promise<string | undefined> => {
+  const exact = input.policy.bindings.find(
+    (candidate) =>
+      candidate.riskInputRef.kind === input.riskInputRef.kind &&
+      sameReleaseReference(candidate.riskInputRef.reference, input.riskInputRef.reference),
+  );
+  if (exact !== undefined) return exact.riskEventCategory;
+  if (input.riskInputRef.kind !== "standardized-risk-record") return undefined;
+  const mechanismBindings = input.policy.mechanismBindings ?? [];
+  if (mechanismBindings.length === 0) return undefined;
+  const context = await input.readMechanismContext?.({
+    kind: "standardized-risk-record",
+    reference: input.riskInputRef.reference,
+  });
+  if (context === undefined) return undefined;
+  const entryIds = [...new Set(context.mechanismEntryIds)];
+  if (entryIds.length === 0) return undefined;
+  let riskEventCategory: string | undefined;
+  for (const entryId of entryIds) {
+    const binding = mechanismBindings.find(
+      (binding) =>
+        sameReleaseReference(binding.releaseRef.reference, context.releaseRef.reference) &&
+        binding.mechanismEntryId === entryId,
+    );
+    if (binding === undefined) return undefined;
+    const category = binding.riskEventCategory;
+    if (riskEventCategory === undefined) {
+      riskEventCategory = category;
+    } else if (riskEventCategory !== category) {
+      return undefined;
+    }
+  }
+  return riskEventCategory;
 };
 
 /** 冻结输入摘要：同一工程/任务版本/措施发布/输入对应同一逻辑候选集。 */

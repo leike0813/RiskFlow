@@ -524,6 +524,7 @@ const runBusiness = async (input: {
         branch === "risk-assessment.reassessment" ||
         branch === "risk-assessment.historical-backfill" ||
         branch === "warning-response.submit-recommendation" ||
+        branch === "warning-response.generate-recommendation" ||
         (branch === "projection.query" &&
           typeof body.payload === "object" &&
           body.payload !== null &&

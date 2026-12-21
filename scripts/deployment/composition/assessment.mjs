@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { generateRecommendationFor } from "./recommendation.mjs";
 import { isDeepStrictEqual } from "node:util";
 import {
   IdentificationInputSnapshotRefV1Schema,
@@ -1146,6 +1147,20 @@ const startEmbeddedTask = async ({
   return { kind: "completed", agentTaskRef: taskRef, agentTaskResultRef: observed.result };
 };
 
+const artifactSourceScope = (manifest) => ({
+  requestedSourceVersionRefs: [
+    ...new Map(
+      manifest.evidenceReferences
+        .filter((evidence) => "sourceVersion" in evidence)
+        .map(({ sourceVersion }) => [
+          JSON.stringify([sourceVersion.entityId, sourceVersion.versionId]),
+          { kind: "source-version", reference: sourceVersion },
+        ]),
+    ).values(),
+  ],
+  requestedSourceAccessGrantRefs: manifest.access.sourceAccessGrantRefs,
+});
+
 /** C27 C08 provider：只启动/读取同一 actionId 的真实任务，候选由终态结果引用给出。 */
 export const createDeploymentRecommendationAgentV1 = ({
   tasks: taskPort,
@@ -1154,6 +1169,7 @@ export const createDeploymentRecommendationAgentV1 = ({
   siteBindings,
   siteContextReader,
   readCandidateSet,
+  readArtifactManifest,
   policyCatalog,
 }) => {
   const tasks = requireTaskPorts(taskPort);
@@ -1212,6 +1228,7 @@ export const createDeploymentRecommendationAgentV1 = ({
       const project = projectOf(resolveProject, input.run.projectId);
       let policyRef = input.responseAgentPolicyRef;
       let generationRef = input.responseGenerationPolicyRef;
+      let sourceScope;
       if (readCandidateSet !== undefined) {
         const authorization = await authorizeDownstream({
           projectId: input.run.projectId,
@@ -1231,6 +1248,23 @@ export const createDeploymentRecommendationAgentV1 = ({
           return { kind: "failed", reasonCode: "measure-candidates-unavailable" };
         policyRef = frozen.candidateSet.agentPolicyRef;
         generationRef = frozen.candidateSet.generationPolicyRef;
+        const manifest = await readArtifactManifest(
+          input.run.projectId,
+          frozen.candidateSetArtifactRef,
+        );
+        if (manifest?.access.projectId !== input.run.projectId)
+          return { kind: "failed", reasonCode: "measure-candidates-unavailable" };
+        sourceScope = {
+          ...artifactSourceScope(manifest),
+          requestedSpatialScopeRefs: [
+            ...new Map(
+              [
+                ...manifest.access.spatialScopeRefs,
+                ...input.run.authorization.spatialScopeRefs,
+              ].map((scope) => [scope.reference.entityId, scope]),
+            ).values(),
+          ],
+        };
       }
       const policy = ResponseAgentPolicyV1Schema.parse(
         policyCatalog === undefined
@@ -1256,6 +1290,7 @@ export const createDeploymentRecommendationAgentV1 = ({
         policy,
         taskType: RECOMMENDATION_TASK_TYPE_V1,
         frozenInputRef: input.queryResultRef,
+        sourceScope,
       });
       if (result.kind !== "completed") return result;
       if (result.agentTaskResultRef.candidateRef === undefined) {
@@ -1365,19 +1400,7 @@ export const createDeploymentCalibrationAgentV1 = ({
         policy,
         taskType: CALIBRATION_AGENT_TASK_TYPE_V1,
         frozenInputRef: input.frozenInputRef,
-        sourceScope: {
-          requestedSourceVersionRefs: [
-            ...new Map(
-              manifest.evidenceReferences
-                .filter((evidence) => "sourceVersion" in evidence)
-                .map(({ sourceVersion }) => [
-                  JSON.stringify([sourceVersion.entityId, sourceVersion.versionId]),
-                  { kind: "source-version", reference: sourceVersion },
-                ]),
-            ).values(),
-          ],
-          requestedSourceAccessGrantRefs: manifest.access.sourceAccessGrantRefs,
-        },
+        sourceScope: artifactSourceScope(manifest),
       });
       if (result.kind !== "completed") return result;
       if (result.agentTaskResultRef.candidateRef === undefined) {
@@ -1705,6 +1728,28 @@ export const createDeploymentAssessmentV1 = (options) => {
   };
 
   const recommendation = createPostgresRecommendationAdapter({
+    async readRiskMechanisms({ projectId, actorId, requestedAt, queryId, riskRecordRef }) {
+      const requestId = `${queryId}:risk`;
+      const read = await identificationRead.read({
+        kind: "record-read",
+        projectId,
+        actorId,
+        requestedAt,
+        queryId: requestId,
+        authorization: await authorizeDownstream({
+          projectId,
+          actorId,
+          branch: "risk-identification.record-read",
+          invocationId: requestId,
+        }),
+        payload: { riskRecordRef },
+      });
+      if (read.kind !== "succeeded" || read.result.riskMechanismContext.kind !== "ready") return;
+      return {
+        releaseRef: read.result.riskMechanismContext.releaseRef,
+        mechanismEntryIds: read.result.riskMechanismEntryIds,
+      };
+    },
     db,
     transactionUnit,
     access,
@@ -1840,6 +1885,14 @@ export const createDeploymentAssessmentV1 = (options) => {
       inner: options.innerModelStep,
     }),
     compositions: {
+      generateRecommendation: generateRecommendationFor({
+        warning,
+        recommendation,
+        recommendationAgent,
+        siteBindings,
+        siteContextReader,
+        authorizeDownstream,
+      }),
       riskAssessment,
       warning,
       recommendation,

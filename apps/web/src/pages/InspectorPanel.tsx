@@ -3,11 +3,12 @@ import { PageStateView } from "../components/PageStateView";
 import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import type { PageState } from "../api/engineering";
-import type { KindRef, RiskRecordDetailView, TraceLinkItemView } from "../api/operations";
+import type { KindRef, TraceLinkItemView } from "../api/operations";
 import {
   AssessmentFrozenBasisBox,
   TraceChainView,
   useRiskTraceChain,
+  type RiskTraceChainInputV1,
   type TraceChainNodeV1,
 } from "./traceChain";
 import "./InspectorPanel.css";
@@ -86,9 +87,9 @@ export const inspectorVisibleForMode = (mode: ViewMode): boolean => mode === "fu
  *
  * 模式判定集中在这里，两个宿主不各写一份；检查器本身仍只渲染。
  */
-export function ViewModeInspector({ detail }: { readonly detail: RiskRecordDetailView }) {
+export function ViewModeInspector(props: RiskTraceChainInputV1) {
   const { mode } = useViewMode();
-  return inspectorVisibleForMode(mode) ? <RiskTraceInspector detail={detail} /> : null;
+  return inspectorVisibleForMode(mode) ? <RiskTraceInspector {...props} /> : null;
 }
 
 /**
@@ -96,17 +97,11 @@ export function ViewModeInspector({ detail }: { readonly detail: RiskRecordDetai
  *
  * 链读取因此只在宿主正文已成立后开始，检查器失败或无权都不影响宿主正文。
  */
-export function RiskTraceInspector({
-  detail,
-  onRecordRetry,
-}: {
-  readonly detail: RiskRecordDetailView;
-  readonly onRecordRetry?: (() => void) | undefined;
-}) {
-  const { state, chain, refs, retry } = useRiskTraceChain({ detail, onRecordRetry });
+export function RiskTraceInspector(input: RiskTraceChainInputV1) {
+  const { state, chain, refs, retry } = useRiskTraceChain(input);
   return (
     <InspectorPanel
-      subject={detail.riskRecordRef}
+      subject={input.warning?.assessmentRecordRef ?? input.detail.riskRecordRef}
       chain={chain}
       state={state}
       onRetry={retry}

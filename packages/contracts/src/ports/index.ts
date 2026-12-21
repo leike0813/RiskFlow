@@ -1365,6 +1365,7 @@ export const MODULE_BRANCH_V1_VALUES = [
   "warning-response.calibration-review-outcome",
   "warning-response.calibration-governance-draft",
   "warning-response.acknowledge",
+  "warning-response.generate-recommendation",
   "warning-response.submit-recommendation",
   "warning-response.adopt-recommendation",
   "warning-response.return-recommendation",
@@ -1501,6 +1502,8 @@ export const BRANCH_REQUIRED_ACTIONS_V1 = {
   "warning-response.calibration-governance-draft":
     WARNING_RESPONSE_CALIBRATION_GOVERNANCE_DRAFT_REQUIRED_ACTIONS,
   "warning-response.acknowledge": WARNING_RESPONSE_ACKNOWLEDGE_REQUIRED_ACTIONS,
+  "warning-response.generate-recommendation":
+    WARNING_RESPONSE_SUBMIT_RECOMMENDATION_REQUIRED_ACTIONS,
   "warning-response.submit-recommendation": WARNING_RESPONSE_SUBMIT_RECOMMENDATION_REQUIRED_ACTIONS,
   "warning-response.adopt-recommendation": WARNING_RESPONSE_ADOPT_RECOMMENDATION_REQUIRED_ACTIONS,
   "warning-response.return-recommendation": WARNING_RESPONSE_RETURN_RECOMMENDATION_REQUIRED_ACTIONS,
@@ -1610,6 +1613,7 @@ export const UNIT_SCOPED_COMMAND_BRANCHES_V1 = [
   "risk-assessment.submit-scoring",
   "risk-assessment.accept-scoring",
   "risk-assessment.revise-scoring",
+  "warning-response.generate-recommendation",
   "warning-response.submit-recommendation",
   "warning-response.adopt-recommendation",
   "warning-response.record-execution",
@@ -3554,6 +3558,14 @@ export const OpenWarningCommandV1Schema = z.discriminatedUnion("kind", [
 export type OpenWarningCommandV1 = z.infer<typeof OpenWarningCommandV1Schema>;
 
 export const RecommendationCommandV1Schema = z.discriminatedUnion("kind", [
+  commandSchema(
+    "generate-recommendation",
+    z.strictObject({
+      warningResponseTaskRef: WarningResponseTaskRefV1Schema,
+      siteContextRef: VersionReferenceSchema.optional(),
+    }),
+    WARNING_RESPONSE_SUBMIT_RECOMMENDATION_REQUIRED_ACTIONS,
+  ),
   /**
    * 提出处置建议（design D-09）：只接受候选精确版本、业务单元引用（命令信封 `unit`）与非空理由；
    * 不得由客户端提交运行身份、审批决定、采纳结论或处置正文。
@@ -4684,6 +4696,22 @@ export const OpenWarningSuccessV1Schema = z.strictObject({
 export type OpenWarningSuccessV1 = z.infer<typeof OpenWarningSuccessV1Schema>;
 
 export const RecommendationSuccessV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("sites"),
+    sites: z
+      .array(
+        z.strictObject({
+          siteContextRef: VersionReferenceSchema,
+          processStatus: IdentifierSchema,
+          availableResources: z.array(IdentifierSchema),
+          constraints: z.array(IdentifierSchema),
+          observedAt: IsoDateTimeSchema,
+        }),
+      )
+      .max(256),
+  }),
+  z.strictObject({ kind: z.literal("processing"), agentTaskRef: AgentTaskRefV1Schema }),
+  z.strictObject({ kind: z.literal("blocked"), reasonCode: IdentifierSchema }),
   // 提交成功只返回审批提交引用：引用内已含审批点与冻结的候选对象版本。
   z.strictObject({
     kind: z.literal("submitted"),
@@ -8097,6 +8125,7 @@ const WarningResponseReadCatalogSuccessV1Schema = z.discriminatedUnion("kind", [
     warningRecordRef: WarningRecordRefV1Schema,
     assessmentRecordRef: RiskAssessmentRecordRefV1Schema,
     taskRef: WarningResponseTaskRefV1Schema,
+    responseRecommendationRef: ResponseRecommendationRefV1Schema.optional(),
     acknowledgement: WarningAcknowledgementViewV1Schema.optional(),
     notifications: z.array(WarningNotificationDisclosureV1Schema).max(50),
     nextCursor: c34ReadCursor.optional(),

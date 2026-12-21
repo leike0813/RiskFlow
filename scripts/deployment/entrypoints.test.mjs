@@ -2999,6 +2999,69 @@ describe("生产调用的授权作用域", () => {
     await expect(boundary.runEvent(event, async (r) => r)).rejects.toThrow(TypeError);
   });
 
+  it("风险入库事件按原识别输入恢复区段，不能串用另一运行", async () => {
+    const { boundary, access } = setup();
+    const unit = { kind: "spatial-scope", reference: ref("unit") };
+    const original = {
+      ...authorization,
+      authorizationContextRef: { kind: "authorization-context", reference: ref("original") },
+      spatialScopeRefs: [unit],
+    };
+    const source = access.readDeploymentAuthorizationSource;
+    access.readDeploymentAuthorizationSource = async (input) =>
+      input.authorizationContextRef.reference.entityId === "original"
+        ? { context: original, sourceVersionRefs: [] }
+        : source(input);
+    access.authorizeBusinessAction = async (input) => ({
+      context: input.requestedSpatialScopeRefs.length ? original : authorization,
+      redacted: false,
+    });
+    const record = { kind: "standardized-risk-record", reference: ref("record") };
+    const event = {
+      schemaVersion: "1",
+      eventId: "accepted",
+      eventVersion: 1,
+      eventType: "identification.risk-record-accepted.v1",
+      projectId: authorization.projectId,
+      aggregateRef: record,
+      occurredAt: "2030-01-01T00:00:00.000Z",
+      recordedAt: "2030-01-01T00:00:00.000Z",
+      causationId: "accept",
+      producerCommandId: "accept",
+      correlationId: "accept",
+      idempotencyKey: "accept",
+      authorizationContextRef: authorization.authorizationContextRef,
+      auditTrailRef: { kind: "audit-trail", reference: ref("audit") },
+      payload: {
+        standardizedRiskRecordRef: record,
+        identificationRunRef: runRef("child"),
+        identificationInputSnapshotRef: {
+          kind: "identification-input-snapshot",
+          reference: ref("input"),
+        },
+      },
+    };
+    const row = { runId: "child", authorizationContextRef: original.authorizationContextRef };
+    const store = { readRow: async () => row };
+    const resume = () =>
+      boundary.authorizeCurrent({
+        projectId: event.projectId,
+        branch: "workflow.resume-run",
+        invocationId: event.eventId,
+      });
+    await expect(boundary.runEvent(event, resume, store)).resolves.toMatchObject({
+      spatialScopeRefs: [unit],
+    });
+    row.runId = "other";
+    await expect(boundary.runEvent(event, resume, store)).rejects.toThrow();
+    row.runId = "child";
+    access.authorizeBusinessAction = async (input) => ({
+      context: authorization,
+      redacted: input.requestedSpatialScopeRefs.length > 0,
+    });
+    await expect(boundary.runEvent(event, resume, store)).rejects.toThrow();
+  });
+
   it("准备事件区分正式运行来源、独立命令和暂缺因果，并复验当前权限", async () => {
     const eventFor = (kind) => {
       const preparationRef = {

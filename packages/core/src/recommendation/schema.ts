@@ -13,6 +13,7 @@ import {
   ContentArtifactRefV1Schema,
   ContractReferenceV1Schema,
   KnowledgeQueryResultRefV1Schema,
+  KnowledgeReleaseRefV1Schema,
   MeasureLibraryReleaseRefV1Schema,
   ModuleErrorV1Schema,
   ProjectRuleExecutionBasisV1Schema,
@@ -223,7 +224,24 @@ export type MeasureCandidateSetV1 = z.infer<typeof MeasureCandidateSetV1Schema>;
 /* 部署注入的版本化策略与现场上下文（D-06）                                     */
 /* -------------------------------------------------------------------------- */
 
-/** 风险事件类别只能由已审核策略按精确风险输入引用显式绑定。 */
+/** 风险事件类别由已审核策略按精确风险输入引用或原机理发布条目显式绑定。 */
+export const ResponseGenerationMechanismBindingV1Schema = z.strictObject({
+  releaseRef: KnowledgeReleaseRefV1Schema,
+  mechanismEntryId: IdentifierSchema,
+  riskEventCategory: IdentifierSchema,
+});
+export type ResponseGenerationMechanismBindingV1 = z.infer<
+  typeof ResponseGenerationMechanismBindingV1Schema
+>;
+
+export const ResponseGenerationMechanismContextV1Schema = z.strictObject({
+  releaseRef: KnowledgeReleaseRefV1Schema,
+  mechanismEntryIds: z.array(IdentifierSchema).min(1).max(64),
+});
+export type ResponseGenerationMechanismContextV1 = z.infer<
+  typeof ResponseGenerationMechanismContextV1Schema
+>;
+
 export const ResponseGenerationPolicyV1Schema = z
   .strictObject({
     schemaVersion: z.literal(RECOMMENDATION_SCHEMA_VERSION_V1),
@@ -238,6 +256,12 @@ export const ResponseGenerationPolicyV1Schema = z
       0,
       4096,
     ),
+    mechanismBindings: uniqueByKey(
+      ResponseGenerationMechanismBindingV1Schema,
+      (value) => `${refKey(value.releaseRef.reference)}\u0000${value.mechanismEntryId}`,
+      0,
+      4096,
+    ).optional(),
   })
   .superRefine((policy, context) => {
     const sorted = [...policy.bindings].sort((left, right) =>

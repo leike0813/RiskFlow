@@ -24,6 +24,8 @@ import {
   EvaluationUnitRefV1Schema,
   type EvaluationUnitRefV1,
   RecommendationCandidateRefV1Schema,
+  RecommendationSuccessV1Schema,
+  ResponseRecommendationRefV1Schema,
   ApprovalSubmissionRefV1Schema,
   DecisionQueuePageV1Schema,
   type ApprovalSubmissionRefV1,
@@ -4202,6 +4204,7 @@ export interface WarningRecordView {
   readonly warningRecordRef: KindRef;
   readonly assessmentRecordRef: KindRef;
   readonly taskRef: KindRef;
+  readonly responseRecommendationRef?: KindRef;
   readonly notifications: readonly WarningNotificationView[];
   readonly notificationsNextCursor?: string;
   readonly acknowledgement?: {
@@ -4245,6 +4248,11 @@ export const readWarningRecord = async (
     warningRecordRef: asKindRef(result.warningRecordRef),
     assessmentRecordRef: asKindRef(result.assessmentRecordRef),
     taskRef: asKindRef(result.taskRef),
+    ...(result.responseRecommendationRef !== undefined && {
+      responseRecommendationRef: ResponseRecommendationRefV1Schema.parse(
+        result.responseRecommendationRef,
+      ),
+    }),
     notifications: asArray(result.notifications).map(asNotification),
     ...(result.notificationsNextCursor === undefined
       ? {}
@@ -5323,6 +5331,23 @@ export const prepareRecommendationSubmission = (
     payload: { recommendationCandidateRef: view.recommendationCandidateRef, reason: reason.trim() },
   });
 };
+
+export const prepareRecommendationGeneration = (
+  projectId: string,
+  task: WarningTaskView,
+  siteContextRef?: VersionRef,
+) => {
+  if (!task.unit) throw clientError("CONTRACT_INVALID");
+  return prepareCommand({
+    branch: "warning-response.generate-recommendation",
+    projectId,
+    unit: task.unit,
+    payload: { warningResponseTaskRef: task.taskRef, siteContextRef },
+  });
+};
+
+export const sendRecommendationGeneration = async (request: PreparedCommandV1) =>
+  RecommendationSuccessV1Schema.parse(unwrapQueryResult(await sendPreparedCommand(request)));
 
 export const sendRecommendationSubmission = async (request: PreparedCommandV1) => {
   const result = asRecord(unwrapQueryResult(await sendPreparedCommand(request)));

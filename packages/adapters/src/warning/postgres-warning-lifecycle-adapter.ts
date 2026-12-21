@@ -1060,6 +1060,7 @@ export interface WarningResponseRecommendationReaderV1 {
   readRecommendationRefsForTask(
     input: Omit<RelationPageInputV1, "anchorRefs"> & {
       readonly warningResponseTaskRef: WarningResponseTaskRefV1;
+      readonly warningRecordRef?: WarningRecordRefV1;
       readonly validationAuthorization?: AuthorizationContextV2;
     },
   ): Promise<RelationPageResultV1>;
@@ -4000,6 +4001,40 @@ export class PostgresWarningLifecycleAdapter
     });
   }
 
+  /** 只从本次归集版本的已登记链边取得评估和运行，客户端不传运行身份。 */
+  async readRecommendationOrigin(query: WarningResponseReadQueryV1) {
+    if (query.payload.operation !== "task-read" || !query.unit) return;
+    const read = await this.read(query);
+    if (
+      read.kind !== "succeeded" ||
+      read.result.kind !== "task-read" ||
+      !isDeepStrictEqual(read.result.unit, query.unit)
+    )
+      return;
+    const task = read.result.taskRef.reference;
+    const rows = await sql<{ assessment: unknown; run: WorkflowRunRefV1 }>`
+      SELECT DISTINCT edge.from_ref AS assessment, stage.from_ref AS run
+      FROM business.warning_response_tasks t
+      JOIN business.warning_response_task_warnings w ON w.project_id=t.project_id
+        AND w.task_id=t.task_id AND w.first_included_version_id=t.current_version_id
+      JOIN business.workflow_graph_links edge ON edge.project_id=w.project_id
+        AND edge.relation='assessment-warning'
+        AND edge.to_ref->'reference'->>'entityId'=w.warning_record_id
+        AND edge.to_ref->'reference'->>'versionId'=w.warning_record_version_id
+      JOIN business.workflow_graph_links stage ON stage.project_id=edge.project_id
+        AND stage.run_id=edge.run_id AND stage.relation='run-stage' AND stage.source_stage='A6'
+      WHERE t.project_id=${query.projectId} AND t.task_id=${task.entityId}
+        AND t.current_version_id=${task.versionId} AND t.status='open'
+      LIMIT 2`.execute(this.#db);
+    const [origin] = rows.rows;
+    if (!origin || rows.rows.length !== 1) return;
+    return {
+      assessmentRecordRef: RiskAssessmentRecordRefV1Schema.parse(origin.assessment),
+      runRef: origin.run,
+      spatialScopeRef: read.result.spatialScopeRef,
+    };
+  }
+
   /**
    * `task-read`（design D-06）：只返回任务正式元数据、关闭事实与动作可用性。
    *
@@ -4064,6 +4099,9 @@ export class PostgresWarningLifecycleAdapter
     const actions = await this.#readActions(command, [
       "warning-response.acknowledge",
       "warning-response.close-task",
+      ...(task.isCurrentVersion && task.status === "open"
+        ? ["warning-response.generate-recommendation" as const]
+        : []),
     ]);
     const closable =
       task.isCurrentVersion &&
@@ -4388,15 +4426,7 @@ export class PostgresWarningLifecycleAdapter
       sameVersionReference(scope.reference, taskScope.reference),
     )
       ? verified
-      : await this.#authorizeDownstream({
-          branch: "warning-response.read",
-          invocationId: `${command.queryId}:task-scope`,
-          projectId: command.projectId,
-          actorId: command.actorId,
-          requestedAt: command.requestedAt,
-          requestedSpatialScopeRefs: [taskScope],
-          requestedSourceVersionRefs: [],
-        });
+      : await this.#authorizeScope(command, taskScope, `${command.queryId}:task-scope`);
     return {
       status: row.version_status,
       riskInput: exact.riskInput,
@@ -4963,11 +4993,27 @@ export class PostgresWarningLifecycleAdapter
     return result.refs;
   }
 
+  #authorizeScope(
+    command: WarningResponseReadQueryV1,
+    scope: SpatialScopeRefV1,
+    invocationId: string,
+  ) {
+    return this.#authorizeDownstream({
+      branch: "warning-response.read",
+      invocationId,
+      projectId: command.projectId,
+      actorId: command.actorId,
+      requestedAt: command.requestedAt,
+      requestedSpatialScopeRefs: [scope],
+      requestedSourceVersionRefs: [],
+    });
+  }
+
   async #readWarning(
     command: C26ReadCommandV1<"warning-read">,
     verified: AuthorizationContextV2,
   ): Promise<WarningResponseReadResultV1> {
-    const scopeIds = await this.#workspaceScopeIds(verified);
+    const scopes = await this.#workspaceScopes(verified);
     const ref = command.payload.warningRecordRef.reference;
     let row: C26WarningReadRow | undefined;
     try {
@@ -4981,7 +5027,8 @@ export class PostgresWarningLifecycleAdapter
     } catch (error) {
       throw mapPostgresError(error, "warning-response.read.warning-read");
     }
-    if (row === undefined || !scopeIds.includes(row.spatial_scope_entity_id)) {
+    const scope = scopes.find((item) => item.reference.entityId === row?.spatial_scope_entity_id);
+    if (!row || !scope) {
       throw new WarningResponseReadFailure(this.#readBlocked(command, "warning-record-not-found"));
     }
     const record = WarningRecordSchema.safeParse(row.warning_payload);
@@ -5009,10 +5056,23 @@ export class PostgresWarningLifecycleAdapter
           : action,
     );
     const unit = await this.#placement(command.projectId, command.payload.warningRecordRef);
+    const invocationId = `${command.queryId}:recommendation`;
+    const page = await this.#recommendations.readRecommendationRefsForTask({
+      projectId: command.projectId,
+      actorId: command.actorId,
+      requestedAt: command.requestedAt,
+      invocationId,
+      authorization: await this.#authorizeScope(command, scope, invocationId),
+      warningResponseTaskRef: taskRef,
+      warningRecordRef: command.payload.warningRecordRef,
+      pageSize: 1,
+    });
+    const recommendation = page.kind === "succeeded" && page.refs[0];
     return WarningResponseReadResultV1Schema.parse({
       kind: "succeeded",
       result: {
         kind: "warning-read",
+        ...(recommendation && { responseRecommendationRef: recommendation }),
         ...(unit && { unit }),
         actorId: command.actorId,
         warningRecord: record.data,

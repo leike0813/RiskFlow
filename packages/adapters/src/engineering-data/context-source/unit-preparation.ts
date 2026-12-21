@@ -147,15 +147,42 @@ export async function inspectUnit(
     );
     if (!eligible.rows.length) delete original.monitoringSnapshotRef;
   }
+  const sourceVersionRefs = segments.map((x) => original.sourceVersionRefs[x.index]);
+  const cutoff = sql`${command.issuedAt}::timestamptz`;
+  // 时效按启动时刻和快照末个实测成员计算，不能用插值点或快照生成时间代替。
+  const monitoring = await sql<{ monitoring_snapshot_ref: unknown }>`
+    SELECT DISTINCT ON (s.series_id) m.monitoring_snapshot_ref
+    FROM business.monitoring_series_unit_bindings b
+    JOIN business.monitoring_series_revisions r USING (project_id, monitoring_series_ref)
+    JOIN business.monitoring_series s ON s.project_id=r.project_id AND s.current_revision_id=r.revision_id
+    JOIN business.monitoring_snapshots m ON m.project_id=r.project_id AND m.series_revision_id=r.revision_id
+    JOIN business.monitoring_availability_policies p ON p.project_id=m.project_id AND p.availability_policy_ref=m.availability_policy_ref
+    JOIN LATERAL (
+      SELECT sample_version_id FROM business.monitoring_snapshot_members
+      WHERE project_id=m.project_id AND snapshot_id=m.snapshot_id ORDER BY member_index DESC LIMIT 1
+    ) last_member ON true
+    JOIN business.monitoring_sample_versions v ON v.project_id=m.project_id AND v.sample_version_id=last_member.sample_version_id
+    WHERE b.project_id=${projectId} AND b.unit=${JSON.stringify(unit)}::jsonb AND b.status='active'
+      AND NOT EXISTS (SELECT 1 FROM business.monitoring_series_unit_bindings n WHERE n.project_id=b.project_id AND n.binding_id=b.binding_id AND n.version_number>b.version_number)
+      AND r.project_revision_ref=${JSON.stringify(projectRevisionRef)}::jsonb
+      AND r.spatial_scope_ref=${JSON.stringify(unit.businessSpatialScopeRef)}::jsonb
+      AND (r.effective_period->>'validFrom')::timestamptz <= ${cutoff}
+      AND COALESCE((r.effective_period->>'validTo')::timestamptz, 'infinity') > ${cutoff}
+      AND m.cutoff <= ${cutoff} AND m.recorded_at <= ${cutoff} AND m.availability <> 'unavailable'
+      AND m.source_version_refs <@ ${JSON.stringify(sourceVersionRefs)}::jsonb
+      AND ${visible(sql`m.source_version_refs`, sql`m.authorization_snapshot->'spatialScopeRefs'`)}
+      AND ${cutoff} - v.sampled_at <= COALESCE(p.policy->>'maxObservationAgeMs', p.policy->>'windowDurationMs')::bigint * interval '1 millisecond'
+    ORDER BY s.series_id, m.cutoff DESC, m.recorded_at DESC, m.snapshot_id DESC`.execute(db);
   const snapshot = IdentificationPreparationSnapshotV1Schema.parse({
     ...original,
     spatialScopeRefs: [unit.businessSpatialScopeRef],
-    sourceVersionRefs: segments.map((x) => original.sourceVersionRefs[x.index]),
+    sourceVersionRefs,
     includedSourceSegmentSetRefs: segments.map(
       (x) => original.includedSourceSegmentSetRefs[x.index],
     ),
     unitSelection: {
       unit,
+      assessmentMonitoringSnapshotRefs: monitoring.rows.map((row) => row.monitoring_snapshot_ref),
       engineeringProcessName,
       readableSegmentIds: segments.map((x) => x.ids),
       unboundSegmentCount: preflight.unboundSegmentCount,

@@ -1361,7 +1361,7 @@ export const createDeploymentAuthorizationScopeV1 = ({
         operation,
       );
     },
-    async runEvent(rawEvent, operation) {
+    async runEvent(rawEvent, operation, identificationStore) {
       const event = DomainEventV1Schema.parse(rawEvent);
       if (event.eventType === "materials.material-index-requested.v1") {
         const material = await access.readMaterialAccessDecision(event.authorizationContextRef);
@@ -1430,14 +1430,59 @@ export const createDeploymentAuthorizationScopeV1 = ({
               authorizationContextRef: source.context.authorizationContextRef,
             }
           : undefined;
-      return scope.run(
-        { source: { ...source, context: decision.context }, causalRunRef, causalCommandRef },
-        () =>
-          operation({
-            source: { ...source, context: decision.context, causalRunRef },
-            independent,
-          }),
-      );
+      const current = { ...source, context: decision.context };
+      const consume = () => operation({ source: { ...current, causalRunRef }, independent });
+      return scope.run({ source: current, causalRunRef, causalCommandRef }, async () => {
+        const accepted = event.eventType === "identification.risk-record-accepted.v1";
+        const review =
+          event.eventType === "approval.decided.v1" &&
+          event.payload.approvalSubmissionRef.approvalPoint === "identification-acceptance";
+        if (!accepted && !review) return consume();
+
+        // 审批人可从工程范围办理。恢复时只从原运行取范围，权限仍按当前事件主体签发。
+        const runRef = accepted ? event.payload.identificationRunRef : event.payload.resumeRunRef;
+        if (!runRef) throw new TypeError("IDENTIFICATION_EVENT_RUN_MISSING");
+        const request = {
+          projectId: event.projectId,
+          actorId: current.context.actorId,
+          branch: "risk-identification.plan",
+          invocationId: `${event.eventId}:scope`,
+        };
+        const read = {
+          projectId: request.projectId,
+          actorId: request.actorId,
+          requestedAt: new Date().toISOString(),
+          authorization: await authorizeDownstream(request),
+        };
+        const row = accepted
+          ? await identificationStore.readRow({
+              ...read,
+              resultKind: "input-snapshot",
+              resultId: event.payload.identificationInputSnapshotRef.reference.entityId,
+              resultVersionId: event.payload.identificationInputSnapshotRef.reference.versionId,
+            })
+          : (
+              await identificationStore.readLatestRunState({
+                ...read,
+                runId: runRef.reference.entityId,
+              })
+            )?.row;
+        if (row?.runId !== runRef.reference.entityId)
+          throw new TypeError("IDENTIFICATION_EVENT_RUN_MISMATCH");
+        const original = await access.readDeploymentAuthorizationSource({
+          projectId: request.projectId,
+          authorizationContextRef: row.authorizationContextRef,
+        });
+        if (!original) throw new TypeError("IDENTIFICATION_EVENT_SCOPE_MISSING");
+        const scoped = await actionDecision({
+          ...request,
+          invocationId: event.eventId,
+          requestedSpatialScopeRefs: original.context.spatialScopeRefs,
+          requestedSourceVersionRefs: original.sourceVersionRefs,
+        });
+        if (scoped.redacted) throw new TypeError("DEPLOYMENT_EVENT_AUTHORIZATION_DENIED");
+        return run({ authorization: scoped.context, causalRunRef: runRef }, consume);
+      });
     },
     access: Object.freeze({
       ...access,
@@ -2577,6 +2622,7 @@ export const createDeploymentGraphsV1 = async (input) => {
       measureReleaseReader: scoring.measureReleaseReader,
       recommendationAgent: createDeploymentRecommendationAgentV1({
         ...commonAgent,
+        readArtifactManifest: foundation.readArtifactManifest,
         policyCatalog: policies.reader,
         readCandidateSet,
         siteBindings,
@@ -2990,10 +3036,14 @@ export const createDeploymentOutboxDispatchV1 = (host) => {
   );
   const bind = (eventType, name, operation) =>
     registry.register(eventType, name, (event, context) =>
-      foundation.authorizationScope.runEvent(event, async (source) => {
-        context.signal?.throwIfAborted();
-        return ConsumerResultV1Schema.parse(await operation(event, source, context));
-      }),
+      foundation.authorizationScope.runEvent(
+        event,
+        async (source) => {
+          context.signal?.throwIfAborted();
+          return ConsumerResultV1Schema.parse(await operation(event, source, context));
+        },
+        identification.compositions?.graph.registrationStore,
+      ),
     );
   bind("knowledge.identification-basis-published.v1", "projection", async (event) => {
     const outcome = await identification.worker.handlers[event.eventType](event);
@@ -3837,6 +3887,7 @@ export const createDeploymentApiV1 = async (input) => {
           agentTask: host.tasks,
           agentTaskRead: host.tasks,
           warningLifecycle: assessment.compositions.warning,
+          generateRecommendation: assessment.compositions.generateRecommendation,
           recommendation: assessment.compositions.recommendation,
           responseLifecycle: assessment.compositions.responseLifecycle,
           calibration: assessment.compositions.calibration,

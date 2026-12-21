@@ -26,6 +26,7 @@ import {
   primaryWarningRecordRef,
   recommendationFailureFrom,
   recommendationValidationPassedAll,
+  resolveGenerationRiskEventCategory,
   resolveTriggerIndicators,
   selectFrozenMeasures,
   validateRecommendationCandidate,
@@ -353,6 +354,133 @@ describe("C27 措施候选与三项确定性校验", () => {
       ],
     });
     expect(byTrigger).toEqual([]);
+  });
+
+  it.each([
+    { scenario: "同发布全部条目同类", entries: ["mechanism-1", "mechanism-2"], expected: "突涌" },
+    {
+      scenario: "同发布条目类别冲突",
+      entries: ["mechanism-1", "mechanism-3"],
+      expected: undefined,
+    },
+    {
+      scenario: "同发布条目缺少映射",
+      entries: ["mechanism-1", "mechanism-missing"],
+      expected: undefined,
+    },
+    {
+      scenario: "条目仅在他版发布有映射",
+      entries: ["mechanism-1", "mechanism-2"],
+      otherRelease: true,
+      expected: undefined,
+    },
+  ])("机理类别按原发布解析：$scenario", async ({ entries, otherRelease, expected }) => {
+    const releaseRef = {
+      kind: "knowledge-release" as const,
+      reference: { entityId: "mechanism-release", versionId: "1" },
+    };
+    const policy = ResponseGenerationPolicyV1Schema.parse({
+      schemaVersion: "1",
+      policyRef: { entityId: "generation-policy", versionId: "1" },
+      projectId: "project-c27",
+      bindings: [],
+      mechanismBindings: [
+        { releaseRef, mechanismEntryId: "mechanism-1", riskEventCategory: "突涌" },
+        { releaseRef, mechanismEntryId: "mechanism-2", riskEventCategory: "突涌" },
+        { releaseRef, mechanismEntryId: "mechanism-3", riskEventCategory: "沉降" },
+      ],
+    });
+    const readMechanismContext = async () => ({
+      releaseRef: otherRelease
+        ? { ...releaseRef, reference: { ...releaseRef.reference, versionId: "2" } }
+        : releaseRef,
+      mechanismEntryIds: entries,
+    });
+    expect(
+      await resolveGenerationRiskEventCategory({
+        policy,
+        riskInputRef: {
+          kind: "standardized-risk-record",
+          reference: { entityId: "risk-1", versionId: "1" },
+        },
+        readMechanismContext,
+      }),
+    ).toBe(expected);
+  });
+
+  it("精确绑定优先，外部事件与未配置机理映射不回退读取", async () => {
+    const releaseRef = {
+      kind: "knowledge-release" as const,
+      reference: { entityId: "mechanism-release", versionId: "1" },
+    };
+    const riskInputRef = {
+      kind: "standardized-risk-record" as const,
+      reference: { entityId: "risk-1", versionId: "1" },
+    };
+    const basePolicy = {
+      schemaVersion: "1" as const,
+      policyRef: { entityId: "generation-policy", versionId: "1" },
+      projectId: "project-c27",
+      bindings: [],
+    };
+    let reads = 0;
+    const readMechanismContext = async () => {
+      reads += 1;
+      return { releaseRef, mechanismEntryIds: ["mechanism-1", "mechanism-2"] };
+    };
+    const exact = ResponseGenerationPolicyV1Schema.parse({
+      ...basePolicy,
+      bindings: [{ riskInputRef, riskEventCategory: "沉降" }],
+    });
+    expect(
+      await resolveGenerationRiskEventCategory({
+        policy: exact,
+        riskInputRef,
+        readMechanismContext,
+      }),
+    ).toBe("沉降");
+    expect(
+      await resolveGenerationRiskEventCategory({
+        policy: ResponseGenerationPolicyV1Schema.parse(basePolicy),
+        riskInputRef,
+        readMechanismContext,
+      }),
+    ).toBeUndefined();
+    expect(
+      await resolveGenerationRiskEventCategory({
+        policy: ResponseGenerationPolicyV1Schema.parse({
+          ...basePolicy,
+          mechanismBindings: [
+            { releaseRef, mechanismEntryId: "mechanism-1", riskEventCategory: "突涌" },
+          ],
+        }),
+        riskInputRef: {
+          kind: "external-risk-event",
+          reference: { entityId: "event-1", versionId: "1" },
+        },
+        readMechanismContext,
+      }),
+    ).toBeUndefined();
+    expect(reads).toBe(0);
+  });
+
+  it("同一发布内重复机理条目映射被 Schema 拒绝", () => {
+    const releaseRef = {
+      kind: "knowledge-release" as const,
+      reference: { entityId: "mechanism-release", versionId: "1" },
+    };
+    expect(
+      ResponseGenerationPolicyV1Schema.safeParse({
+        schemaVersion: "1",
+        policyRef: { entityId: "generation-policy", versionId: "1" },
+        projectId: "project-c27",
+        bindings: [],
+        mechanismBindings: [
+          { releaseRef, mechanismEntryId: "mechanism-1", riskEventCategory: "突涌" },
+          { releaseRef, mechanismEntryId: "mechanism-1", riskEventCategory: "沉降" },
+        ],
+      }).success,
+    ).toBe(false);
   });
 
   it("三项均通过时给出有序措施项、资源并集与审核目标值", () => {

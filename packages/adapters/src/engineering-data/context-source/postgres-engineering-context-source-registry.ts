@@ -1698,6 +1698,9 @@ export class PostgresEngineeringContextSourceRegistry
       ).rows[0];
       if (!row) throw preserveDomainError(moduleError("TERMINAL_FAILURE", commandId));
       const snapshot = IdentificationPreparationSnapshotV1Schema.parse(row.snapshot_payload);
+      const monitoringSnapshotRefs =
+        snapshot.unitSelection?.assessmentMonitoringSnapshotRefs ??
+        (snapshot.monitoringSnapshotRef ? [snapshot.monitoringSnapshotRef] : []);
       const authorization = await this.#authorizeDownstream({
         branch: "workflow.start-run",
         projectId,
@@ -1729,9 +1732,7 @@ export class PostgresEngineeringContextSourceRegistry
               {
                 spatialScopeRef: unit.businessSpatialScopeRef,
                 applicabilityMetadataSnapshotRef: row.snapshot_ref,
-                ...(snapshot.monitoringSnapshotRef
-                  ? { monitoringSnapshotRefs: [snapshot.monitoringSnapshotRef] }
-                  : {}),
+                ...(monitoringSnapshotRefs.length ? { monitoringSnapshotRefs } : {}),
               },
             ],
           },

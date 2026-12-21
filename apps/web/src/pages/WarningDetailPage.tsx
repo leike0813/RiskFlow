@@ -371,7 +371,7 @@ export function WarningRecordSection({
 
               {riskRecordDetail !== null && (
                 <div style={{ marginTop: 16 }}>
-                  <ViewModeInspector detail={riskRecordDetail} />
+                  <ViewModeInspector detail={riskRecordDetail} warning={value} />
                 </div>
               )}
 

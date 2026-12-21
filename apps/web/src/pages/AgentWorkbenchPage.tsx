@@ -47,6 +47,7 @@ export default function AgentWorkbenchPage() {
   const {
     list,
     taskRef,
+    hasSelection,
     detail,
     filters,
     setFilters,
@@ -64,10 +65,10 @@ export default function AgentWorkbenchPage() {
 
   // 首次进入工作台且尚未选择任务时，把当前任务列表页的第一条设为共享选择。
   useEffect(() => {
-    if (taskRef !== undefined) return;
+    if (hasSelection) return;
     const first = tasks[0];
     if (first !== undefined) openTask(first.agentTaskRef);
-  }, [openTask, taskRef, tasks]);
+  }, [openTask, hasSelection, tasks]);
 
   const waitingCount = tasks.filter((item) => item.status === "waiting").length;
   const pendingCount = tasks.filter((item) => item.status === "pending").length;

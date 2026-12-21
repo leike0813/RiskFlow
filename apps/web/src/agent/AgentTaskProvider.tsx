@@ -82,6 +82,7 @@ export interface AgentValidationSegmentState extends AgentSegmentState<AgentVali
 const EMPTY_SEGMENT: AgentSegmentState<never> = Object.freeze({ items: [], loading: false });
 
 export interface AgentTaskContextValue extends AgentTaskSnapshot {
+  readonly hasSelection: boolean;
   readonly compilationPanel?: { readonly key: string; readonly content: ReactNode };
   setCompilationPanel: (
     panel: { readonly key: string; readonly content: ReactNode } | undefined,
@@ -553,6 +554,7 @@ export function AgentTaskProvider(props: {
   const value = useMemo<AgentTaskContextValue>(
     () => ({
       ...snapshot,
+      hasSelection: taskRef !== undefined,
       ...(compilationPanel ? { compilationPanel } : {}),
       setCompilationPanel,
       allowed,

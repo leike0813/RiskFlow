@@ -2837,11 +2837,13 @@ describe("postgres agent runtime adapter V2 execution", () => {
     await fixture?.close();
   });
 
+  const recordGrants = [{ kind: "source-access-grant" as const, reference: ref("record-source") }];
   const putArtifact = async (
     artifactId: string,
     purposeCode: string,
     artifactKind = "diagnostic",
     evidenceReferences: unknown[] = [],
+    sourceAccessGrantRefs: typeof recordGrants = [],
   ) => {
     const command = ArtifactPutCommandV1Schema.parse({
       schemaVersion: "1",
@@ -2850,7 +2852,7 @@ describe("postgres agent runtime adapter V2 execution", () => {
       projectId: authorization.projectId,
       actorId: authorization.actorId,
       issuedAt: ARTIFACT_TEST_TIMESTAMP,
-      authorization,
+      authorization: { ...authorization, sourceAccessGrantRefs },
       requiredAction: "manage-assistant-task",
       artifactId,
       artifactKind,
@@ -2859,7 +2861,7 @@ describe("postgres agent runtime adapter V2 execution", () => {
       parentArtifactRefs: [],
       evidenceReferences,
       additionalSpatialScopeRefs: [],
-      additionalSourceAccessGrantRefs: [],
+      additionalSourceAccessGrantRefs: sourceAccessGrantRefs,
     });
     const content = new TextEncoder().encode(JSON.stringify({ artifactId, purposeCode }));
     const result = await fixture.store.put(
@@ -3228,11 +3230,6 @@ describe("postgres agent runtime adapter V2 execution", () => {
           },
         };
         if ("answer" in testCase) {
-          const port = createIdentificationSupplementPortV1(adapter, {
-            correctCandidate: async () => {
-              throw new Error("unexpected candidate correction");
-            },
-          });
           const anchor = {
             agentTaskRef: taskRef,
             expectedTaskVersion: waited.state.taskVersion,
@@ -3254,6 +3251,7 @@ describe("postgres agent runtime adapter V2 execution", () => {
                     "site-record",
                     "content",
                     evidenceReferences,
+                    recordGrants,
                   ),
                   evidenceReferences,
                 }
@@ -3269,6 +3267,36 @@ describe("postgres agent runtime adapter V2 execution", () => {
             },
             payload,
           };
+          let revoked = true;
+          const recordAdapter = new PostgresAgentTaskAdapter({
+            db: fixture.runtime.db,
+            registry,
+            transactionUnit: fixture.transactionUnit,
+            artifactStore: fixture.store,
+            referenceGuard: fixture.registry,
+            authorization: {
+              verify: async () => ({ context: cmd.authorization }),
+              authorizeBusinessAction: async ({
+                requestedSourceAccessGrantRefs,
+              }: {
+                requestedSourceAccessGrantRefs: typeof recordGrants;
+              }) => ({
+                redacted: revoked,
+                context: {
+                  ...cmd.authorization,
+                  sourceAccessGrantRefs: requestedSourceAccessGrantRefs,
+                },
+              }),
+            } as unknown as PostgresLocalIdentityAccess,
+          });
+          const port = createIdentificationSupplementPortV1(
+            testCase.answer === "attach-record" ? recordAdapter : adapter,
+            {
+              correctCandidate: async () => {
+                throw new Error("unexpected candidate correction");
+              },
+            },
+          );
           expect(
             (await port.supplement({ ...cmd, authorization: resumeCommand.authorization })).kind,
           ).toBe("failed");
@@ -3284,6 +3312,9 @@ describe("postgres agent runtime adapter V2 execution", () => {
           ).toBe("failed");
           expect((await adapter.getTask(taskRef))?.state).toEqual(waited.state);
           if (payload.kind === "attach-record") {
+            expect((await port.supplement(cmd)).kind).toBe("failed");
+            expect((await adapter.getTask(taskRef))?.state).toEqual(waited.state);
+            revoked = false;
             for (const [index, invalid] of [
               {
                 ...payload,

@@ -8,9 +8,7 @@ import { pages } from "../../app/pageAddressTable.js";
  * 系统读不依赖工程上下文：这些路由在 EngineeringGate 之外，没有 ?project=
  * 也照常读取；只有明确带工程的已登记来源读才由页面自己决定是否停在 idle。
  */
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
-import { Card } from "../../components/Card";
+import { createContext, Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { PageStateView } from "../../components/PageStateView";
 import { SectionTabs } from "../../components/SectionTabs";
 import { C09HttpError } from "../../api/client";
@@ -119,23 +117,7 @@ export function OpsPage({
   );
 }
 
-/** 非系统管理员结构化安全拦截面板：不泄露任何系统对象，不提供角色切换演示控件。 */
-export function OpsUnauthorizedCard({ message }: { readonly message: string }) {
-  return (
-    <Card title="当前会话不具备系统管理身份">
-      <div className="op-guard-panel" data-ops-guard="non-administrator">
-        <div className="rf-guide-bar rf-guide-bar--warn" role="status">
-          <span>{message}</span>
-        </div>
-        <div className="op-guard-actions">
-          <Link to="/overview" className="rf-btn">
-            返回风险总览
-          </Link>
-        </div>
-      </div>
-    </Card>
-  );
-}
+export const SystemActionsContext = createContext<readonly string[]>([]);
 
 /** 系统读取的七态呈现：沿用既有 PageStateView，页面不各自分叉骨架。 */
 export function SystemReadView<T>({

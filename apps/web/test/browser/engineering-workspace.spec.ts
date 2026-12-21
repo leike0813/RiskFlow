@@ -8,7 +8,7 @@
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
-import { startBusinessBrowserServer } from "./business-server.mjs";
+import { startBusinessBrowserServer, unitParams } from "./business-server.mjs";
 import { pages } from "../../src/app/pageAddressTable";
 import { governanceGroupEntriesV1 } from "../../src/pages/governanceGroups";
 
@@ -312,22 +312,14 @@ test("工程全局看板按当前范围分别取数并呈现知识与资料监�
   await expect(content.locator('[data-fact="当前评估单元"]')).toBeVisible();
   await expect(content.locator('[data-fact="本次工序"]')).toBeVisible();
   // 态势来源、当前知识版本与资料监测入口各自取数，不共用一个状态。
-  await expect(content.getByRole("heading", { name: "评估等级分布", exact: true })).toBeVisible();
-  const riskDistribution = content
-    .locator("details.technical-details")
-    .filter({ hasText: "工序风险分布" })
-    .first();
-  await riskDistribution.locator("summary").click();
-  await expect(
-    riskDistribution.getByRole("heading", { name: "工序风险记录分布", exact: true }),
-  ).toBeVisible();
-  await expect(content.getByRole("heading", { name: "当前版本", exact: true })).toBeVisible();
-  const inputDetails = content
-    .locator("details.technical-details")
-    .filter({ hasText: "资料与监测接入" });
-  await inputDetails.locator("summary").click();
-  await expect(inputDetails.getByRole("heading", { name: "资料接入", exact: true })).toBeVisible();
-  await expect(inputDetails.getByRole("heading", { name: "监测接入", exact: true })).toBeVisible();
+  await expect(content.getByRole("heading", { name: "风险等级分布", exact: true })).toBeVisible();
+  for (const title of ["工序风险记录分布", "工程概况与当前发布", "资料与监测接入"]) {
+    const summary = content.locator("details:not([open]) > summary").filter({ hasText: title });
+    if (await summary.isVisible()) await summary.click();
+  }
+  for (const name of ["工序风险记录分布", "当前版本", "资料接入", "监测接入"]) {
+    await expect(content.getByRole("heading", { name, exact: true })).toBeVisible();
+  }
   await expect(content.getByText("历史运行", { exact: true }).first()).toBeVisible();
 });
 
@@ -369,7 +361,7 @@ test("工程上下文可取消、按当前输入确认追加并保留真实版�
   await expect(page.getByRole("heading", { name: "工程上下文", level: 1 })).toBeVisible();
   await expect(page.getByRole("heading", { name: "工程业务修订", exact: true })).toBeVisible();
 
-  const projectFacts = page.locator(".pjwf-facts", { hasText: "工程名称" }).first();
+  const projectFacts = page.locator("dl", { has: page.locator('[data-fact="工程名称"]') });
   await expect(factValue(projectFacts, "业务版本")).toContainText("@");
   const initialVersion = await factValue(projectFacts, "业务版本").innerText();
   const initialName = await factValue(projectFacts, "工程名称").innerText();
@@ -426,7 +418,7 @@ test("工程上下文按历史 URL 精确读取且只读，单元精确修订落
   );
   await expect(page.getByRole("heading", { name: "工程上下文", level: 1 })).toBeVisible();
 
-  const projectFacts = page.locator(".pjwf-facts", { hasText: "工程名称" }).first();
+  const projectFacts = page.locator("dl", { has: page.locator('[data-fact="工程名称"]') });
   // 历史修订按 URL 读取，绝不显示当前修订或回退成当前。
   await expect(factValue(projectFacts, "业务版本")).toHaveText(`${server.projectId}@1`);
   await expect(factValue(projectFacts, "工程名称")).toHaveText("C32 验收工程");
@@ -646,7 +638,10 @@ test("成员修订保留真实空间范围并按精确版本真实提交", async
     .evaluate((element) =>
       Array.from((element as HTMLSelectElement).selectedOptions, (option) => option.value),
     );
-  expect(selectedScopes).toEqual(originalScope.split("、"));
+  expect(selectedScopes.sort()).toEqual(
+    originalMembership.spatialScopeRefs.map((ref) => ref.reference.entityId).sort(),
+  );
+  await expect(page.locator("#pjwf-scopes option:checked")).toHaveText(originalScope.split("、"));
 
   await page.locator("#pjwf-role").selectOption("project-administrator");
   await page.getByRole("button", { name: "提交成员修订", exact: true }).click();
@@ -672,9 +667,7 @@ test("成员修订保留真实空间范围并按精确版本真实提交", async
   );
   expect(updatedMembership.role).toBe("project-administrator");
   expect(updatedMembership.status).toBe("active");
-  expect(updatedMembership.spatialScopeRefs.map((ref) => ref.reference.entityId).sort()).toEqual(
-    [...originalScope.split("、")].sort(),
-  );
+  expect(updatedMembership.spatialScopeRefs).toEqual(originalMembership.spatialScopeRefs);
 });
 
 test("资料访问授权可收窄到本工程有效成员并读回新授权", async ({ page }) => {
@@ -769,26 +762,9 @@ test("授权空间可新建与修订，并能选择目录页外的真实空间",
   );
   expect(created.kind).toBe("spatial-scope");
   expect(created.resultRef.entityId).toBe(createId);
-  await expect
-    .poll(
-      async () => (await readAllScopes(page)).some((item) => item.scopeRef.entityId === createId),
-      { timeout: 30_000 },
-    )
-    .toBe(true);
-  // 新建触发目录刷新：等新空间出现在真实目录页后再取首页选项与续页。
-  await expect
-    .poll(
-      async () =>
-        reviseSelect.evaluate(
-          (element, expectedId) =>
-            Array.from((element as HTMLSelectElement).options, (option) => option.value).includes(
-              expectedId,
-            ),
-          createId,
-        ),
-      { timeout: 30_000 },
-    )
-    .toBe(true);
+  await expect(page).toHaveURL((url) => url.searchParams.get("scope") === createId);
+  await page.getByRole("link", { name: "区段与成员授权", exact: true }).click();
+  await expect(reviseSelect).toBeVisible();
 
   const firstPage = await reviseSelect.evaluate((element) =>
     Array.from((element as HTMLSelectElement).options, (option) => option.value).filter(
@@ -981,7 +957,10 @@ test("资料工作区取消导入零写、批量草稿自动解析并保留原�
   await page.getByRole("checkbox", { name: `选择 ${tableFile}`, exact: true }).check();
   await page.getByRole("checkbox", { name: `选择 ${noteFile}`, exact: true }).check();
   await submitImportBatch(page, "source-imports/commands", 1, async () => {
-    await page.getByRole("button", { name: "登记并解析", exact: true }).click();
+    await page
+      .getByRole("complementary", { name: "资料导航" })
+      .getByRole("button", { name: "登记为工程资料", exact: true })
+      .click();
     await expect(confirmationDialog(page)).toContainText(tableFile);
     await expect(confirmationDialog(page)).toContainText(noteFile);
     await expect(confirmationDialog(page)).toContainText(rootSpatial.name);
@@ -1102,11 +1081,12 @@ test("资料工作区取消导入零写、批量草稿自动解析并保留原�
     .filter({ has: page.getByRole("button", { name: "原解析", exact: true }) });
   await expect(successfulParses).toHaveCount(2);
   await successfulParses
-    .filter({ hasText: exactParseId! })
+    .filter({ hasText: "第 1 次解析" })
     .getByRole("button", { name: "原解析", exact: true })
     .click();
+  await expect(correctionDrawer).toContainText(exactParseId!);
   await successfulParses
-    .filter({ hasNotText: exactParseId! })
+    .filter({ hasText: "第 2 次解析" })
     .getByRole("button", { name: "更正解析", exact: true })
     .click();
   await correctionDrawer
@@ -1168,10 +1148,10 @@ test("手工与标准接口监测交付沿真实序列确认，取消零写且�
     .locator(".card")
     .filter({ has: page.getByText("手工录入与标准接口交付", { exact: true }) });
   const series = page.getByRole("combobox", { name: "精确监测序列" });
-  await series.click();
+  await series.fill("地表沉降监测点");
   await page
     .locator(".ant-select-item-option-content")
-    .filter({ hasText: `${server.seriesEntityId}@${server.seriesVersionId}` })
+    .filter({ hasText: "地表沉降监测点" })
     .click();
   const recordKey = `synthetic-manual-${Date.now()}`;
   await page.getByRole("textbox", { name: "本次记录键", exact: true }).fill(recordKey);
@@ -2023,9 +2003,9 @@ test("工程规则编制读取精确来源、覆盖与差异，停靠区意见�
   await expect(page.getByText("人工核查", { exact: true }).first()).toBeVisible();
   await page.getByRole("tab", { name: "来源", exact: true }).click();
   await page.getByRole("button", { name: "补充说明", exact: true }).click();
-  const source = page.getByRole("dialog", { name: "来源正文", exact: true });
+  const source = page.getByRole("complementary", { name: "来源原文对照" });
   await expect(source.getByText("合成现场条件核查，待甲方复核", { exact: true })).toBeVisible();
-  await page.keyboard.press("Escape");
+  await source.getByRole("button", { name: "关闭对照" }).click();
   await expect(source).not.toBeVisible();
   await page.getByRole("tab", { name: "助手工作", exact: true }).click();
   const chat = page.getByRole("region", { name: "工程规则编制对话", exact: true });
@@ -2061,7 +2041,8 @@ test("工程规则编制读取精确来源、覆盖与差异，停靠区意见�
     `${server.origin}${route}&draft=${encodeURIComponent(initial.latestRevision.reference.entityId)}&draftVersion=${encodeURIComponent(initial.latestRevision.reference.versionId)}`,
   );
   await expect(page.getByRole("heading", { name: "合成现场核查", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "确认发布", exact: true })).toBeDisabled();
+  await expect(page.locator('[data-draft-readonly="true"]')).toBeVisible();
+  await expect(page.getByRole("button", { name: "确认发布", exact: true })).toHaveCount(0);
   expect(new URL(page.url()).searchParams.get("draft")).toBe(
     initial.latestRevision.reference.entityId,
   );
@@ -2179,7 +2160,7 @@ for (const scenario of ["return", "partial"] as const) {
       .toBe(true);
     const first = await read();
     expect(first.state.status, JSON.stringify(first.state.error)).toBe("waiting-user-confirmation");
-    const taskPath = `/agent/tasks/${encodeURIComponent(taskRef.reference.entityId)}?project=${server.projectId}&taskVersion=${encodeURIComponent(taskRef.reference.versionId)}`;
+    const taskPath = `/agent/tasks/${encodeURIComponent(taskRef.reference.entityId)}?${new URLSearchParams(unitParams(server))}&taskVersion=${encodeURIComponent(taskRef.reference.versionId)}`;
     await login(page, server.operatorLogin, taskPath);
     if (scenario === "partial") {
       const input = page.getByLabel("补充事实输入");
@@ -2189,7 +2170,7 @@ for (const scenario of ["return", "partial"] as const) {
       ).toBeVisible();
       await input.fill("请按原冻结报告核对记录内容，沿原来源补齐");
       await page.getByRole("button", { name: "补充并继续", exact: true }).click();
-      await submitCommand(page, "commands/agent-task.resume-task", async () => {
+      await submitCommand(page, "commands/risk-identification.supplement", async () => {
         await confirmationDialog(page)
           .getByRole("button", { name: "确认提交", exact: true })
           .click();

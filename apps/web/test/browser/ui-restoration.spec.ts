@@ -31,22 +31,6 @@ test("当前入口的生产对照及业务身份可读性", async ({ page }) => 
       expect.objectContaining({ projectId: server.projectId, name: expect.any(String) }),
     ]),
   );
-  const started = await page.request.post(
-    `${server.origin}/api/v1/projects/${encodeURIComponent(server.projectId)}/commands/workflow.start-run`,
-    {
-      headers: { origin: server.origin },
-      data: {
-        schemaVersion: "1",
-        commandId: "ui-review-assessment",
-        idempotencyKey: "ui-review-assessment",
-        issuedAt: new Date().toISOString(),
-        requestedSpatialScopeRefs: [],
-        requestedSourceVersionRefs: [],
-        payload: { ...server.assessStartInput, entryMode: "assess" },
-      },
-    },
-  );
-  expect(started.status(), `真实评估准备失败: ${await started.text()}`).toBe(200);
   const params = new URLSearchParams({
     ...unitParams(server),
     assessmentSources: JSON.stringify({
@@ -207,14 +191,13 @@ test("当前入口的生产对照及业务身份可读性", async ({ page }) => 
     });
     if (key === "overview") {
       await expect(page.getByRole("heading", { name: "P/C 汇总", exact: true })).toBeVisible();
-      await expect(page.getByRole("heading", { name: "监测曲线", exact: true })).toBeVisible();
-      await expect(page.locator(".ov-trend")).toBeVisible();
+      await page.locator("summary").filter({ hasText: "监测曲线" }).click();
+      await expect(page.getByRole("img", { name: /冻结监测曲线/ })).toBeVisible();
     }
     if (key === "documentDetail") {
-      await expect(page.getByRole("heading", { name: "资料信息", exact: true })).toBeVisible();
-      await expect(
-        page.getByRole("heading", { name: "资料目录与分段", exact: true }),
-      ).toBeVisible();
+      const reader = page.getByRole("region", { name: "资料阅读", exact: true });
+      await expect(reader.getByRole("button", { name: "资料信息" })).toBeVisible();
+      await expect(reader.getByRole("region", { name: "资料原件" })).toBeVisible();
     }
     expect(pageErrors, `${key} 运行错误`).toEqual([]);
     const observations = await page.evaluate(() => ({

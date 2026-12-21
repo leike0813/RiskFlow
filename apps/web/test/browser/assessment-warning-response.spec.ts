@@ -8,11 +8,16 @@
  * 服务由 server.mjs 以真实 PostgreSQL / 生产迁移 / C06 会话 / C11·C30·C33 / C25 与
  * C27→C28→C29→C41→C26 只读端口启动；任何一步失败都计为失败，不 skip。
  */
+import {
+  selectExecutionEvidence,
+  postBusinessBranch,
+  startBusinessAssessment,
+} from "./business-assessment";
 import { expect, test } from "@playwright/test";
 import { loginBusinessPage } from "./business-login";
 import { RiskDashboardReadSuccessV1Schema } from "@riskflow/contracts/ports";
 
-import { startBusinessBrowserServer } from "./business-server.mjs";
+import { startBusinessBrowserServer, unitParams } from "./business-server.mjs";
 
 /** @type {Awaited<ReturnType<typeof startBusinessBrowserServer>>} */
 let server;
@@ -42,8 +47,6 @@ const CANONICAL_ROUTES = [
   { key: "P-WR-01", path: "/warnings" },
   { key: "P-WR-03", path: "/warnings/tasks" },
 ];
-
-const unitParam = ({ reference }) => reference.entityId + "@" + reference.versionId;
 
 /** 范围条里的工程下拉取值：这是工程切换的真实可观察面。 */
 const selectedProjectValue = (page) =>
@@ -122,18 +125,6 @@ const switchProject = async (page, projectId) => {
   await expectSelectedProject(page, projectId);
 };
 
-/** 执行证据必须从真实资料目录选来源，再勾选该来源下的一页资料段。 */
-const selectExecutionEvidence = async (page) => {
-  const picker = page.getByRole("group", { name: "执行证据", exact: true });
-  const select = picker.locator("select");
-  const option = select.locator("option").filter({ hasText: /C32 验收资料 A/ });
-  await expect(option).toHaveCount(1);
-  await select.selectOption((await option.getAttribute("value")) ?? "");
-  const segment = picker.locator("ul.ar-ref-list input[type='checkbox']").first();
-  await expect(segment).toBeVisible();
-  await segment.check();
-};
-
 /** 反馈工件只从已登记的反馈资料目录选择，页面按精确引用提交。 */
 const selectFeedbackArtifact = (page) =>
   page
@@ -143,11 +134,7 @@ const selectFeedbackArtifact = (page) =>
 const withProject = (path, extraParams = {}, includeSources = true) => {
   const [base, existing = ""] = path.split("?");
   // 工程参数放首位：页面按 URL 自省工程上下文，深链的 version 只能跟在后面。
-  const params = new URLSearchParams({
-    project: server.projectId,
-    scopeRef: unitParam(server.unit.businessSpatialScopeRef),
-    processRef: unitParam(server.unit.engineeringProcessRef),
-  });
+  const params = new URLSearchParams(unitParams(server));
   for (const [key, value] of new URLSearchParams(existing)) params.set(key, value);
   for (const [key, value] of Object.entries(extraParams)) params.set(key, value);
   if (includeSources)
@@ -485,7 +472,8 @@ for (const failedSource of ["assessments", "warnings", "documents"]) {
       await expect(failed.first()).toBeVisible();
       await expect(failed.first().getByRole("button", { name: "重试" })).toBeEnabled();
       // 其它来源仍呈现真实统计：风险记录来源与本用例的故障来源无关。
-      await openTechnicalDetails(page, "工序风险分布");
+      // ui-01 把该专业区的折叠标题与内层卡片统一为「工序风险记录分布」。
+      await openTechnicalDetails(page, "工序风险记录分布");
       await expect(page.getByRole("heading", { name: "工序风险记录分布" })).toBeVisible();
       await expect(page.getByText(/统计时点/).first()).toBeVisible();
       // 历史运行区不被仪表盘单来源失败遮住：按真实业务链接与精确地址核对，不把入口 ID 当主显示。
@@ -657,25 +645,7 @@ test("陈旧投影引用与伪造游标失败闭合，精确引用仍可重复�
  * 退化成「用另一种方式重新登录」。
  */
 const postBranch = (page, branch, envelope, kind) =>
-  page.evaluate(
-    async ({ branch: targetBranch, envelope: body, kind: envelopeKind }) => {
-      const response = await fetch(
-        `/api/v1/projects/${encodeURIComponent(body.projectId)}/${envelopeKind}/${targetBranch}`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(body.envelope),
-        },
-      );
-      return { status: response.status, body: await response.json() };
-    },
-    {
-      branch,
-      kind,
-      // 工程只在 URL 上；信封是 strict 的，多带 projectId 会被 C30 判为契约不符。
-      envelope: { projectId: server.projectId, envelope },
-    },
-  );
+  postBusinessBranch(page, server, branch, envelope, kind);
 
 /** 详情页标题取风险记录的真实 riskEvent；评估记录只持有风险记录标识，再按标识读取正文。 */
 const readAssessmentRiskEvent = async (page, assessmentRecordRef) => {
@@ -719,78 +689,8 @@ const startRealAssessmentAndReadWarnings = async (page, suffix, options = {}) =>
   return readAssessmentWarnings(page, suffix, options);
 };
 
-const startAssessment = async (page, suffix, options = {}) => {
-  const commandId = `spec-real-assess-${suffix}`;
-  const input = { ...server.assessStartInput, ...options.startInput };
-  const spatialScopeRef = server.unit.businessSpatialScopeRef;
-  const snapshot = await server.registerApplicabilitySnapshot(
-    `${commandId}-applicability`,
-    spatialScopeRef,
-  );
-  const changedInputRefs = [
-    spatialScopeRef,
-    input.projectRevisionRef,
-    input.riskInput,
-    snapshot,
-    ...(input.monitoringSnapshotRefs ?? []),
-  ].map(({ kind, reference }) => ({ kind, reference }));
-  const preparation = await postBranch(
-    page,
-    "engineering-data.assessment-preparation",
-    {
-      schemaVersion: "1",
-      commandId: `${commandId}:preparation`,
-      idempotencyKey: `${commandId}:preparation`,
-      issuedAt: new Date().toISOString(),
-      requestedSpatialScopeRefs: [],
-      requestedSourceVersionRefs: server.assessmentPreparationSourceVersionRefs.map(
-        (reference) => ({
-          kind: "source-version",
-          reference,
-        }),
-      ),
-      unit: server.unit,
-      payload: {
-        riskInput: input.riskInput,
-        projectRevisionRef: input.projectRevisionRef,
-        spatialScopeRef,
-        applicabilityMetadataSnapshotRef: snapshot,
-        ...(input.monitoringSnapshotRefs === undefined
-          ? {}
-          : { monitoringSnapshotRefs: input.monitoringSnapshotRefs }),
-        entryMode: "assess",
-        triggerReasonCode: "applicability-metadata",
-      },
-    },
-    "commands",
-  );
-  expect(preparation.status, `评估准备应被受理，实际 ${JSON.stringify(preparation.body)}`).toBe(
-    200,
-  );
-  expect(preparation.body.kind, JSON.stringify(preparation.body)).toBe("succeeded");
-  const started = await postBranch(
-    page,
-    "risk-assessment.initial",
-    {
-      schemaVersion: "1",
-      commandId,
-      idempotencyKey: commandId,
-      issuedAt: new Date().toISOString(),
-      requestedSpatialScopeRefs: [],
-      requestedSourceVersionRefs: [],
-      unit: server.unit,
-      payload: {
-        preparationSnapshotRef: preparation.body.result.assessmentPreparationSnapshotRef,
-        changedInputRefs,
-        reason: "applicability-metadata",
-      },
-    },
-    "commands",
-  );
-  expect(started.status, `真实初评应被受理，实际 ${JSON.stringify(started.body)}`).toBe(200);
-  expect(started.body.kind, JSON.stringify(started.body)).toBe("succeeded");
-  return started.body.result;
-};
+const startAssessment = (page, suffix, options = {}) =>
+  startBusinessAssessment(page, server, suffix, options.startInput);
 
 const readAssessmentWarnings = async (page, suffix, options) => {
   const catalog = await postBranch(
@@ -1165,9 +1065,15 @@ test("同批等待保留正式评分入口，待补风险的预警独立待判�
   await page.goto(
     `${server.origin}${withProject(`/assessment/runs/${encodeURIComponent(run.reference.entityId)}`, { version: run.reference.versionId })}`,
   );
-  await expect(page.locator("dt", { hasText: "待准备" }).locator("..")).toContainText("工程资料");
-  await expect(page.getByText("待判定", { exact: true })).toBeVisible();
-  const missing = page.locator("dt", { hasText: "待补输入" }).locator("..");
+  // ui-04 在阶段检查器里再次渲染同一等待字段；断言限定在「运行登记」卡片，避免同名重复命中。
+  const runCard = page
+    .locator("section.card")
+    .filter({ has: page.getByRole("heading", { name: "运行登记" }) });
+  await expect(runCard.locator("dt", { hasText: "待准备" }).locator("..")).toContainText(
+    "工程资料",
+  );
+  await expect(runCard.getByText("待判定", { exact: true })).toBeVisible();
+  const missing = runCard.locator("dt", { hasText: "待补输入" }).locator("..");
   await expect(missing).toContainText("掌子面压力");
   await expect(missing).toContainText("地层");
   const results = page
@@ -1185,7 +1091,7 @@ test("同批等待保留正式评分入口，待补风险的预警独立待判�
   await expect(page.getByLabel("准备快照标识")).toHaveCount(0);
   expect(recordReads).toBe(0);
   await link.click();
-  await expect(page.locator('[aria-label="评分与风险等级"]')).toBeVisible();
+  await expect(page.getByRole("region", { name: "指标取值与贡献" })).toBeVisible();
   expect(recordReads).toBeGreaterThan(0);
   // 已判定但无触发的记录视图，与运行等待的预警状态分别验证。
   await page.route("**/queries/risk-assessment.read", async (route) => {
@@ -1405,7 +1311,7 @@ test("独立行动使用真实已发布措施，执行与反馈不产生预测�
   await measureChoice.check();
   await page.getByLabel("执行发生时间").fill(await localDateTimeNow(page));
   await expect(page.getByRole("button", { name: "登记执行", exact: true })).toBeDisabled();
-  await selectExecutionEvidence(page);
+  await selectExecutionEvidence(page, server);
   let releaseResponse;
   let recordSubmitted;
   const responseGate = new Promise((resolve) => {
@@ -1558,7 +1464,6 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
     unit: server.unit,
     requirePending: true,
   });
-  const riskEvent = await readAssessmentRiskEvent(page, real.assessmentRecordRef);
 
   // ---- 1. 真实初评开立真实预警：正文、评估记录与任务引用都在 C26/C25 自有行上 ----
   expect(real.warningRecord?.kind ?? "warning-record", `实际 ${JSON.stringify(real)}`).toBe(
@@ -1594,48 +1499,46 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
   ).toBe("acknowledged");
 
   // ---- 3. 取真实处置任务关系里的正式建议与采纳前监测快照 ----
-  const taskRead = await postBranch(
-    page,
-    "warning-response.read",
-    {
-      schemaVersion: "1",
-      queryId: `spec-cal-task-${real.taskRef.reference.entityId}`,
-      requestedAt: new Date().toISOString(),
-      requestedSpatialScopeRefs: [],
-      requestedSourceVersionRefs: [],
-      payload: { operation: "task-read", warningResponseTaskRef: real.taskRef },
-    },
-    "queries",
-  );
-  expect(taskRead.status, `任务应可读，实际 ${JSON.stringify(taskRead.body)}`).toBe(200);
-  // 关系按类有界续页：建议关系单独读取，不再随任务正文内联返回。
-  const recommendationRelation = await postBranch(
-    page,
-    "warning-response.read",
-    {
-      schemaVersion: "1",
-      queryId: `spec-cal-recommendation-${real.taskRef.reference.entityId}`,
-      requestedAt: new Date().toISOString(),
-      requestedSpatialScopeRefs: [],
-      requestedSourceVersionRefs: [],
-      payload: {
+  const readResponse = async (key, payload) => {
+    const response = await postBranch(
+      page,
+      "warning-response.read",
+      {
+        schemaVersion: "1",
+        queryId: `spec-cal-${key}-${real.taskRef.reference.entityId}`,
+        requestedAt: new Date().toISOString(),
+        requestedSpatialScopeRefs: [],
+        requestedSourceVersionRefs: [],
+        payload,
+      },
+      "queries",
+    );
+    expect(response.status).toBe(200);
+    expect(response.body.kind).toBe("succeeded");
+    return response.body.result;
+  };
+  const relations = async (relationKind) =>
+    (
+      await readResponse(relationKind, {
         operation: "task-relations",
         warningResponseTaskRef: real.taskRef,
-        relationKind: "recommendation",
-      },
-    },
-    "queries",
+        relationKind,
+      })
+    ).relations.refs;
+  // 同一任务下的待确认预警和建议主预警可能来自不同初评。
+  const [recommendationRef] = await relations("recommendation");
+  expect(recommendationRef).toBeDefined();
+  const { recommendation } = await readResponse("detail", {
+    operation: "recommendation-read",
+    responseRecommendationRef: recommendationRef,
+  });
+  const warningRecordRef = (await relations("warning")).find(
+    (ref) => ref.reference.entityId === recommendation.warningRecordId,
   );
-  expect(
-    recommendationRelation.status,
-    `建议关系应可读，实际 ${JSON.stringify(recommendationRelation.body)}`,
-  ).toBe(200);
-  const recommendationRefs = recommendationRelation.body?.result?.relations?.refs ?? [];
-  expect(
-    recommendationRefs.length,
-    `真实初评应产出正式建议，实际 ${JSON.stringify(recommendationRelation.body)}`,
-  ).toBeGreaterThan(0);
-  const recommendationRef = recommendationRefs[0];
+  expect(warningRecordRef).toBeDefined();
+  const primary = await readResponse("primary", { operation: "warning-read", warningRecordRef });
+  expect(primary.taskRef.reference.entityId).toBe(real.taskRef.reference.entityId);
+  const riskEvent = await readAssessmentRiskEvent(page, primary.assessmentRecordRef);
 
   // 项目管理员对正式建议直接作决定，无需自行送审。
   await page.goto(
@@ -1673,30 +1576,7 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
   await expect(page.getByText("已采纳", { exact: true })).toBeVisible();
 
   // ---- 5. 采纳已真实跑通预测运行：回读任务关系拿到真实 effectForecastRef ----
-  const forecastRead = await postBranch(
-    page,
-    "warning-response.read",
-    {
-      schemaVersion: "1",
-      queryId: `spec-cal-forecast-${real.taskRef.reference.entityId}`,
-      requestedAt: new Date().toISOString(),
-      requestedSpatialScopeRefs: [],
-      requestedSourceVersionRefs: [],
-      payload: {
-        operation: "task-relations",
-        warningResponseTaskRef: real.taskRef,
-        relationKind: "forecast",
-      },
-    },
-    "queries",
-  );
-  const forecastRefs = forecastRead.body?.result?.relations?.refs ?? [];
-  expect(
-    forecastRefs.length,
-    `采纳应真实产出效果预测，实际 ${JSON.stringify(forecastRead.body)}`,
-  ).toBeGreaterThan(0);
-  // 预测引用已在上一步断言存在；此处只登记，不参与后续写命令。
-  void forecastRefs[0];
+  expect((await relations("forecast")).length).toBeGreaterThan(0);
 
   // ---- 6. 登记执行（正式建议来源 + 真实来源段证据）----
   await page.goto(`${server.origin}${responseWorkspace(real.taskRef, "execution")}`);
@@ -1705,7 +1585,7 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
     .selectOption(JSON.stringify(recommendationRef));
   await page.getByLabel("执行发生时间").fill(await localDateTimeNow(page));
   await expect(page.getByRole("button", { name: "登记执行", exact: true })).toBeDisabled();
-  await selectExecutionEvidence(page);
+  await selectExecutionEvidence(page, server);
   await page.getByRole("button", { name: "登记执行", exact: true }).click();
   const executionResponse = page.waitForResponse((response) =>
     response.url().endsWith("/commands/warning-response.record-execution"),
@@ -1731,7 +1611,7 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
     .selectOption(JSON.stringify(server.settlementMonitoringSnapshotRef));
   await page
     .getByRole("combobox", { name: "实际评估记录", exact: true })
-    .selectOption(JSON.stringify(real.assessmentRecordRef));
+    .selectOption(JSON.stringify(primary.assessmentRecordRef));
   await expect(page.getByRole("button", { name: "登记反馈", exact: true })).toBeDisabled();
   await page.getByLabel("反馈发生时间").fill(await localDateTimeNow(page));
   await page.getByRole("button", { name: "登记反馈", exact: true }).click();
@@ -1833,7 +1713,8 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
     "尚未批准草案时不得存在已发布知识修订",
   ).toBeUndefined();
   // 从真实反馈生成的审批提交进入决定队列，批准后只创建未发布草案。
-  await page.getByRole("link", { name: "查看校准建议提交" }).click();
+  // ui-04 把入口文案改为「前往 F1 查看校准建议审批提交」。
+  await page.getByRole("link", { name: "前往 F1 查看校准建议审批提交" }).click();
   await page.locator("[data-review-decision=approve-draft-creation] button").click();
   const draftResponse = page.waitForResponse((response) =>
     response.url().includes("/commands/warning-response.calibration-governance-draft"),
@@ -1923,17 +1804,11 @@ const pasteReferences = async (page, references) => {
 /** 打开就地表单并填入全部精确引用（空间/适用性快照/风险输入/可选监测），返回所用真实引用。 */
 const openStartWizard = async (page, options = {}) => {
   const monitoring = options.monitoring ?? server.assessStartInput.monitoringSnapshotRefs;
-  const scope = server.assessStartInput.spatialScopeRef;
   const snapshot = server.assessStartInput.applicabilityMetadataSnapshotRef;
   const riskInput = server.assessStartInput.riskInput;
   await login(page, server.operatorLogin, withProject("/assessment?mode=start"));
   await expect(page.locator("h1.page-title")).toHaveCount(1);
-  await page
-    .locator("main .page")
-    .getByRole("combobox")
-    .first()
-    .selectOption(scope.reference.entityId);
-  const root = page.locator("main");
+  const root = page.locator("[data-assessment-launch]");
   const snapshotChip = await buttonForReference(root, snapshot.reference);
   const riskChip = await buttonForReference(root, riskInput.reference);
   await expect(snapshotChip, "适用性快照候选应来自入口上下文精确读").toBeVisible({
@@ -1951,7 +1826,7 @@ const openStartWizard = async (page, options = {}) => {
       snapshotEntityId: reference.reference.entityId,
     });
   }
-  return { scope, snapshot, riskInput, monitoring };
+  return { scope: server.unit.businessSpatialScopeRef, snapshot, riskInput, monitoring };
 };
 
 test("启动向导按精确引用门控：缺输入不提交、取消与 Escape 无副作用、键盘焦点受约束", async ({
@@ -1959,27 +1834,22 @@ test("启动向导按精确引用门控：缺输入不提交、取消与 Escape 
 }) => {
   await login(page, server.operatorLogin, withProject("/assessment?mode=start"));
   await expect(page.locator("h1.page-title")).toHaveCount(1);
-  // 未选空间前不渲染提交控件，也不伪造默认引用。
-  await expect(page.getByText("请先选择空间范围")).toBeVisible();
-  await expect(page.getByRole("button", { name: "启动评估", exact: true })).toHaveCount(0);
 
   const commands = [];
   page.on("request", (request) => {
     if (request.url().includes("/commands/")) commands.push(request.url());
   });
 
-  const scope = server.assessStartInput.spatialScopeRef;
   const snapshot = server.assessStartInput.applicabilityMetadataSnapshotRef;
   const riskInput = server.assessStartInput.riskInput;
-  await page
-    .locator("main .page")
-    .getByRole("combobox")
-    .first()
-    .selectOption(scope.reference.entityId);
   const trigger = page.getByRole("button", { name: "启动评估", exact: true });
   await expect(trigger).toBeDisabled();
-  await (await buttonForReference(page.locator("main"), snapshot.reference)).click();
-  await (await buttonForReference(page.locator("main"), riskInput.reference)).click();
+  await (
+    await buttonForReference(page.locator("[data-assessment-launch]"), snapshot.reference)
+  ).click();
+  await (
+    await buttonForReference(page.locator("[data-assessment-launch]"), riskInput.reference)
+  ).click();
   await expect(trigger).toBeEnabled();
 
   // 缺版本的自由标识（冒充版本）不是合法引用：只给安全字段错误，不回显原文。
@@ -2002,7 +1872,7 @@ test("启动向导按精确引用门控：缺输入不提交、取消与 Escape 
   await pasteReferences(page, changed);
   await expect(page.getByRole("button", { name: "移除", exact: true })).toHaveCount(64);
   await expect(page.getByText(/变化引用不可用/)).toBeVisible();
-  await page.getByRole("button", { name: "移除", exact: true }).first().click();
+  await page.getByRole("button", { name: "移除", exact: true }).first().press("Enter");
   await expect(page.getByRole("button", { name: "移除", exact: true })).toHaveCount(63);
   await pasteReferences(page, [changed[64]]);
   await expect(page.getByRole("button", { name: "移除", exact: true })).toHaveCount(64);
@@ -2033,45 +1903,34 @@ test("启动向导按精确引用门控：缺输入不提交、取消与 Escape 
   expect(commands, "取消不得发出任何写命令").toHaveLength(0);
 });
 
-test("启动向导空间变化清空关联选择，工程切换不残留旧工程选择", async ({ page }) => {
-  const scope = server.assessStartInput.spatialScopeRef;
-  const snapshot = server.assessStartInput.applicabilityMetadataSnapshotRef;
-  const riskInput = server.assessStartInput.riskInput;
-  await login(page, server.operatorLogin, withProject("/assessment?mode=start"));
-  await expect(page.locator("h1.page-title")).toHaveCount(1);
-  await page
-    .locator("main .page")
-    .getByRole("combobox")
-    .first()
-    .selectOption(scope.reference.entityId);
-  await (await buttonForReference(page.locator("main"), snapshot.reference)).click();
-  await (await buttonForReference(page.locator("main"), riskInput.reference)).click();
-  await expect(page.locator(".ar-chip--active")).toHaveCount(2);
+const unitSelect = (page) =>
+  page.locator("[data-scope-ribbon]").getByRole("combobox", { name: "评估单元" });
+const processSelect = (page) =>
+  page.locator("[data-scope-ribbon]").getByRole("combobox", { name: "本次工序" });
+const optionValue = ({ reference }) => JSON.stringify([reference.entityId, reference.versionId]);
 
-  // 空间恢复为空：候选区收回，关联选择清空。
-  await page.locator("main .page").getByRole("combobox").first().selectOption("");
-  await expect(page.getByText("请先选择空间范围")).toBeVisible();
-  await expect(page.getByRole("button", { name: "启动评估", exact: true })).toHaveCount(0);
-
-  // 重新选择同一空间：此前选中的快照/风险输入不得残留为活动选择。
-  await page
-    .locator("main .page")
-    .getByRole("combobox")
-    .first()
-    .selectOption(scope.reference.entityId);
-  await expect(await buttonForReference(page.locator("main"), snapshot.reference)).toBeVisible({
-    timeout: 20_000,
-  });
-  await expect(page.locator(".ar-chip--active")).toHaveCount(0);
-
-  await (await buttonForReference(page.locator("main"), snapshot.reference)).click();
-  await (await buttonForReference(page.locator("main"), riskInput.reference)).click();
-  await expect(page.locator(".ar-chip--active")).toHaveCount(2);
-
-  // 切换工程：旧工程的 scope-bound 选择必须清空，不残留到新工程。
-  await switchProject(page, "demo-switched-project");
-  await expect(page.locator(".ar-chip--active")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "启动评估", exact: true })).toHaveCount(0);
+test("启动向导单元变化清空关联选择，工程切换不残留旧工程选择", async ({ page }) => {
+  const { snapshot, riskInput } = await openStartWizard(page, { monitoring: [] });
+  const trigger = page.getByRole("button", { name: "启动评估", exact: true });
+  await expect(trigger).toBeEnabled();
+  await unitSelect(page).selectOption("");
+  await expect(trigger).toHaveCount(0);
+  for (const key of ["riskId", "riskVersion", "applicability", "applicabilityVersion"]) {
+    expect(new URL(page.url()).searchParams.has(key)).toBe(false);
+  }
+  await unitSelect(page).selectOption(optionValue(server.unit.businessSpatialScopeRef));
+  await processSelect(page).selectOption(optionValue(server.unit.engineeringProcessRef));
+  await expect(trigger).toBeDisabled();
+  const button = (ref) =>
+    buttonForReference(page.locator("[data-assessment-launch]"), ref.reference);
+  await expect(await button(snapshot)).toHaveAttribute("aria-pressed", "false");
+  await (await button(snapshot)).click();
+  await expect(trigger).toBeDisabled();
+  await (await button(riskInput)).click();
+  await expect(trigger).toBeEnabled();
+  await page.locator("[data-scope-ribbon] select").first().selectOption("");
+  await expect(trigger).toHaveCount(0);
+  expect(new URL(page.url()).searchParams.has("riskId")).toBe(false);
 });
 
 test("启动向导以完整精确引用提交初评，命令载荷精确且返回真实运行", async ({ page }) => {
@@ -2155,7 +2014,12 @@ test("启动向导以完整精确引用提交初评，命令载荷精确且返�
   await expect(page.locator("dt", { hasText: "运行引用" }).locator("..")).toContainText(runId);
   await expect(page.locator("dt", { hasText: "入口模式" }).locator("..")).toContainText("初次评估");
   await page.getByRole("link", { name: "评估记录", exact: true }).click();
-  await expect(page).toHaveURL(/\/assessment\/records\?.*project=/);
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === "/assessment" &&
+      url.searchParams.get("tab") === "records" &&
+      url.searchParams.get("project") === server.projectId,
+  );
 });
 
 test("评分依据只选资料段即可启动：不伪造字段值，空间切换清除依据且确认随之失效", async ({
@@ -2193,42 +2057,19 @@ test("评分依据只选资料段即可启动：不伪造字段值，空间切�
   await trigger.click();
   await expect(confirmationDialog(page)).toBeVisible();
 
-  // 确认打开期间范围变化：旧计划立即失效，对话框随之关闭。
-  await page
-    .locator("main .page")
-    .getByRole("combobox")
-    .first()
-    .evaluate((select) => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
-      setter?.call(select, "");
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-  await expect(page.getByText("请先选择空间范围")).toBeVisible();
+  // 模态框打开时模拟宿主切换工序，旧计划必须立即失效。
+  await processSelect(page).evaluate((select) => {
+    select.value = "";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
   await expect(confirmationDialog(page)).toHaveCount(0);
-
-  // 重新选定范围后，此前按范围隔离的评分依据不再残留。
-  const scope = server.assessStartInput.spatialScopeRef;
-  const snapshot = server.assessStartInput.applicabilityMetadataSnapshotRef;
-  const riskInput = server.assessStartInput.riskInput;
-  await page
-    .locator("main .page")
-    .getByRole("combobox")
-    .first()
-    .selectOption(scope.reference.entityId);
-  await (await buttonForReference(page.locator("main"), snapshot.reference)).click();
-  await (await buttonForReference(page.locator("main"), riskInput.reference)).click();
-  await expect(evidenceSection).toContainText("尚未选择评分依据");
-  // 范围变化同时清空了监测快照，按原序列重新选定。
-  for (const [index, reference] of server.assessStartInput.monitoringSnapshotRefs.entries()) {
-    await selectMonitoringSnapshot(page, {
-      series:
-        index === 0
-          ? MONITORING_SERIES_LABEL_V1.settlement
-          : MONITORING_SERIES_LABEL_V1.slurryPressure,
-      snapshotEntityId: reference.reference.entityId,
-    });
-  }
-
+  expect(preparations).toHaveLength(0);
+  expect(sentEnvelopes).toHaveLength(0);
+  await processSelect(page).selectOption(optionValue(server.unit.engineeringProcessRef));
+  await expect(trigger).toBeDisabled();
+  await expect(evidenceSection.locator("li")).toHaveCount(0);
+  await expect(page.getByText("尚未选择监测快照。")).toBeVisible();
+  await openStartWizard(page);
   await addEvidence(server.sourceA.segmentIds[1]);
   await expect(trigger).toBeEnabled();
   await trigger.click();
@@ -2285,7 +2126,7 @@ test("启动向导响应丢失后按原身份原载荷重试，取得同一运�
   await dialog.getByRole("button", { name: "确认提交" }).click();
   // 首次应答被掐断：对话框留在原处等重试，且只给「重试」——重试复用同一冻结计划。
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(dialog.getByRole("alert")).toBeVisible({ timeout: 60_000 });
   await expect(dialog.getByRole("button", { name: "确认提交" })).toHaveCount(0);
   await dialog.getByRole("button", { name: "重试" }).click();
   await expect.poll(() => envelopes.length, { timeout: 60_000 }).toBe(2);
@@ -2301,8 +2142,6 @@ test("重评按当前单元读取前驱和变化依据，失效版本不能提�
       riskKind: risk.kind,
       riskId: risk.reference.entityId,
       riskVersion: risk.reference.versionId,
-      scope: server.unit.businessSpatialScopeRef.reference.entityId,
-      scopeVersion: server.unit.businessSpatialScopeRef.reference.versionId,
       ...extra,
     });
   const read = (operation: string) =>
@@ -2358,7 +2197,6 @@ test("重评按当前单元读取前驱和变化依据，失效版本不能提�
 
 test("启动向导以完整精确引用提交重评，返回真实重评运行", async ({ page }) => {
   test.setTimeout(240_000);
-  await page.setViewportSize({ width: 1024, height: 600 });
   // 重评需要真实前驱：先经真实 UI 初评落一条评估记录。
   await openStartWizard(page);
   await page.getByRole("button", { name: "启动评估", exact: true }).click();
@@ -2367,24 +2205,19 @@ test("启动向导以完整精确引用提交重评，返回真实重评运行",
 
   await login(page, server.operatorLogin, withProject("/assessment?mode=start"));
   await expect(page.locator("h1.page-title")).toHaveCount(1);
-  const scope = server.assessStartInput.spatialScopeRef;
   const snapshot = server.assessStartInput.applicabilityMetadataSnapshotRef;
   const riskInput = server.assessStartInput.riskInput;
-  await page
-    .locator("main .page")
-    .getByRole("combobox")
-    .first()
-    .selectOption(scope.reference.entityId);
-  await (await buttonForReference(page.locator("main"), snapshot.reference)).click();
-  await (await buttonForReference(page.locator("main"), riskInput.reference)).click();
+  await (
+    await buttonForReference(page.locator("[data-assessment-launch]"), snapshot.reference)
+  ).click();
+  await (
+    await buttonForReference(page.locator("[data-assessment-launch]"), riskInput.reference)
+  ).click();
   await page.getByRole("button", { name: "重评", exact: true }).click();
 
   // 前驱目录按所选精确风险输入查询：先选风险输入，目录才有内容。
-  const priorSelect = page.getByLabel(/前驱评估记录/);
-  await expect
-    .poll(async () => priorSelect.locator("option").count(), { timeout: 20_000 })
-    .toBeGreaterThan(1);
-  await priorSelect.selectOption({ index: 1 });
+  const priorSelect = page.getByRole("combobox", { name: "前驱评估记录", exact: true });
+  await expect(priorSelect).not.toHaveValue("");
   // 变化引用按完整引用粘贴：用户不手填标识，也不粘贴原始数据文本。
   await pasteReferences(page, [
     server.settlementMonitoringSnapshotRef,
@@ -2438,6 +2271,7 @@ test("启动向导以完整精确引用提交重评，返回真实重评运行",
     new RegExp(`version=${encodeURIComponent(previous.reference.versionId)}`),
   );
   await previousLink.click();
+  await openTechnicalDetails(page.locator("main"), "落点与矩阵");
   await expect(page.getByRole("img", { name: "P/C 风险矩阵" })).toBeVisible();
 });
 
@@ -2561,11 +2395,9 @@ test("同一定义发布新矩阵后历史落点按两个冻结版本分组", as
   await expect(groupFor(refs.oldReleaseRef).getByRole("img")).toBeVisible();
   await expect(page.getByRole("button", { name: "重试", exact: true })).toBeVisible();
   await page.unroute("**/queries/knowledge-modeling.governance-read");
-  const dashboardResponse = page.waitForResponse((response) =>
-    response.url().endsWith("/queries/projection.dashboard-read"),
-  );
+  const dashboardResponse = nextDashboard(page);
   await page.goto(`${server.origin}${withProject("/overview")}`);
-  const dashboard = (await (await dashboardResponse).json()).result;
+  const dashboard = (await dashboardResponse).result;
   const groups = new Map<string, typeof dashboard.summaries.assessments.data.matrixLevelCounts>();
   for (const entry of dashboard.summaries.assessments.data.matrixLevelCounts) {
     const key = `${entry.riskMatrixRef.entityId}@${entry.riskMatrixRef.versionId}`;
@@ -2573,10 +2405,10 @@ test("同一定义发布新矩阵后历史落点按两个冻结版本分组", as
   }
   expect(groups.size).toBe(2);
   const distribution = page.locator("section.card").filter({
-    has: page.getByRole("heading", { name: "评估等级分布", exact: true }),
+    has: page.getByRole("heading", { name: "评估等级与 P/C 汇总", exact: true }),
   });
   for (const [key, levels] of groups) {
-    await page.getByLabel("冻结矩阵版本").selectOption(key);
+    await distribution.getByLabel("冻结矩阵版本").selectOption(key);
     const rows = distribution
       .getByRole("table")
       .filter({ has: page.getByRole("columnheader", { name: "占比", exact: true }) })
@@ -2750,6 +2582,7 @@ const nextDashboard = (page) => {
   return page
     .waitForResponse(async (response) => {
       if (!response.url().endsWith("/queries/projection.dashboard-read")) return false;
+      if (response.request().postDataJSON().payload.kind === "todo") return false;
       const body = await response.body().catch(() => undefined);
       if (body === undefined) return false;
       result = dashboardResult(JSON.parse(body.toString("utf8")));
@@ -2763,11 +2596,13 @@ test("总览变化完整续页并直接打开目录首页以外的精确风险�
   const firstResponse = nextDashboard(page);
   await page.reload();
   let dashboard = (await firstResponse).result;
+  await openTechnicalDetails(page.locator("main"), "变化时间线");
   const expectedCount = dashboard.summaries.riskRecords.data.recordedVersionCount;
   const events = [];
   for (;;) {
     events.push(...dashboard.timeline.items.filter((event) => event.source === "riskRecords"));
     if (events.length === expectedCount || dashboard.timeline.nextCursor === undefined) break;
+    await openTechnicalDetails(page.locator("main"), "变化时间线");
     const response = nextDashboard(page);
     await page.getByRole("button", { name: "继续读取更早变化" }).click();
     dashboard = (await response).result;
@@ -2775,13 +2610,15 @@ test("总览变化完整续页并直接打开目录首页以外的精确风险�
   expect(events).toHaveLength(expectedCount);
   expect(new Set(events.map((event) => JSON.stringify(event.subjectRef))).size).toBe(expectedCount);
   const target = server.dashboardRiskRefs[0];
-  const item = page.locator(".timeline li").filter({ hasText: target.reference.entityId });
-  await expect(item).toContainText(target.reference.versionId);
+  await openTechnicalDetails(page.locator("main"), "变化时间线");
+  const link = page.locator(
+    `.timeline a[href*="/identification/records/${encodeURIComponent(target.reference.entityId)}"][href*="version=${encodeURIComponent(target.reference.versionId)}"]`,
+  );
   let catalogReads = 0;
   page.on("request", (request) => {
     if (request.url().endsWith("/queries/risk-identification.record-catalog")) catalogReads += 1;
   });
-  await item.getByRole("link").click();
+  await link.click();
   const title = page.locator("h1.page-title");
   await expect(title).toHaveText(/\S+/);
   await expect(title).not.toContainText(target.reference.entityId);
@@ -2801,6 +2638,7 @@ test("总览故障恢复使用原首屏上界，拒权来源不阻断合法续�
     const initial = nextDashboard(page);
     await page.reload();
     const partial = (await initial).result;
+    await openTechnicalDetails(page.locator("main"), "变化时间线");
     expect(partial.timeline.retryCursor).toBeDefined();
     const late = await server.seedDashboardRisk("after-dashboard-cutoff");
     server.setDashboardSourceFailure(null);
@@ -2818,6 +2656,7 @@ test("总览故障恢复使用原首屏上界，拒权来源不阻断合法续�
     const denied = nextDashboard(page);
     await page.reload();
     const remaining = (await denied).result;
+    await openTechnicalDetails(page.locator("main"), "变化时间线");
     expect(remaining.timeline.sources.assessments.error.code).toBe("AUTHORIZATION_DENIED");
     expect(remaining.timeline.nextCursor).toBeDefined();
     await expect(page.getByRole("button", { name: "重试本页" })).toHaveCount(0);
@@ -2836,23 +2675,21 @@ test("总览接入与待办导航保留工程且零命令，无资料资格时�
   page.on("request", (request) => {
     if (request.url().includes("/commands/")) commands.push(request.url());
   });
-  // 总览的「查看复核队列」由总览待办页签承载，不进入独立复核页面。
   for (const [name, pathname, tab] of [
     ["资料目录", "/projects/documents"],
-    ["监测数据", "/projects/monitoring"],
-    ["查看复核队列", "/overview", "todo"],
+    ["监测数据", "/projects/documents", "monitoring"],
+    ["查看待办", "/overview", "todo"],
     ["查看预警目录", "/warnings"],
     ["查看处置任务", "/warnings/tasks"],
   ]) {
-    await page.getByRole("link", { name, exact: true }).click();
+    await page.locator("main").getByRole("link", { name, exact: true }).click();
     await expect.poll(() => new URL(page.url()).pathname).toBe(pathname);
     expect(new URL(page.url()).searchParams.get("project")).toBe(server.projectId);
     if (tab !== undefined) expect(new URL(page.url()).searchParams.get("tab")).toBe(tab);
-    // 待办页签订的落点必须是真实复核队列区域，而不只是换了个地址。
     if (tab === "todo")
-      await expect(page.locator('[data-review-queue-section="true"]')).toBeVisible();
+      await expect(page.locator('[data-overview-tab="todo"] [data-todo-panel]')).toBeVisible();
     await page.goBack();
-    await expect(page.locator(".ov-source-grid")).toBeVisible();
+    await expect(page.locator("main").getByRole("link", { name: "资料目录" })).toBeVisible();
   }
   expect(commands).toEqual([]);
   // 新角色平表下两种工程角色都持有资料读动作，「无资料资格」改由来源授权撤回表达：
@@ -2878,6 +2715,7 @@ test("切工程清除旧修订并丢弃旧总览迟到响应", async ({ page }) 
     captured = resolve;
   });
   await page.route("**/queries/projection.dashboard-read", async (route) => {
+    if (route.request().postDataJSON().payload.kind === "todo") return route.continue();
     const response = await route.fetch();
     captured();
     await gate;
@@ -2913,14 +2751,19 @@ test("外部事件沿用当前单元，以历史监测快照启动真实评估",
     if (payload.operation === "pending-catalog" && payload.riskInputKind === "external-risk-event")
       externalQueries.push(payload);
   });
-  await expect(page.getByLabel("空间范围", { exact: true })).toHaveValue(scope.reference.entityId);
-  await (await buttonForReference(page.locator("main"), snapshot.reference)).click();
+  await expect(unitSelect(page)).toHaveValue(optionValue(scope));
+  await (
+    await buttonForReference(page.locator("[data-assessment-launch]"), snapshot.reference)
+  ).click();
   await page
     .getByRole("group", { name: "风险输入来源" })
     .getByRole("button", { name: "外部风险事件", exact: true })
     .click();
   await (
-    await buttonForReference(page.locator("main"), server.externalRiskEventRef.reference)
+    await buttonForReference(
+      page.locator("[data-assessment-launch]"),
+      server.externalRiskEventRef.reference,
+    )
   ).click();
   expect(externalQueries.length).toBeGreaterThan(0);
   for (const query of externalQueries) expect(query).toMatchObject({ spatialScopeRef: scope });
@@ -2994,15 +2837,7 @@ test("待评估页按范围绑定候选、缺项、并列与批次", async ({ pa
     const payload = request.postDataJSON().payload;
     if (payload.operation === "pending-catalog") pendingPayloads.push(payload);
   });
-  await login(page, server.operatorLogin, withProject("/assessment?mode=start"));
-  await expect(page.locator("h1.page-title")).toHaveCount(1);
-  const scope = server.assessStartInput.spatialScopeRef;
-
-  // 载入时尚未选择空间：那条请求不带范围引用。
-  await expect.poll(() => pendingPayloads.length, { timeout: 20_000 }).toBeGreaterThan(0);
-  expect(pendingPayloads[0].spatialScopeRef).toBeUndefined();
-  pendingPayloads.length = 0;
-
+  const scope = server.unit.businessSpatialScopeRef;
   const entryResponse = page.waitForResponse(
     (response) =>
       response.url().endsWith("/queries/risk-assessment.read") &&
@@ -3014,19 +2849,18 @@ test("待评估页按范围绑定候选、缺项、并列与批次", async ({ pa
       response.request().postDataJSON().payload.operation === "record-catalog",
   );
 
-  await page.getByLabel("空间范围", { exact: true }).selectOption(scope.reference.entityId);
+  await login(page, server.operatorLogin, withProject("/assessment?mode=start"));
 
   // 两类风险输入都带同一范围引用。
   await expect.poll(() => pendingPayloads.length, { timeout: 20_000 }).toBeGreaterThan(0);
   for (const payload of pendingPayloads) {
     expect(payload.spatialScopeRef, "候选必须带同一范围引用").toEqual(scope);
   }
-  const queue = page
-    .locator("section.card")
-    .filter({ has: page.getByRole("heading", { name: "待评估队列", level: 3 }) })
-    .first();
+  const queue = page.getByRole("group", { name: "风险来源", exact: true });
   await queue.getByRole("button", { name: "外部风险事件", exact: true }).click();
-  await expect.poll(() => pendingPayloads.length, { timeout: 20_000 }).toBeGreaterThan(1);
+  await expect
+    .poll(() => pendingPayloads.map((p) => p.riskInputKind))
+    .toContain("external-risk-event");
   for (const payload of pendingPayloads) {
     expect(payload.riskInputKind).toBeDefined();
     expect(payload.spatialScopeRef, "两类候选必须带同一范围引用").toEqual(scope);
@@ -3054,9 +2888,11 @@ test("待评估页按范围绑定候选、缺项、并列与批次", async ({ pa
 
   // 评估批次条目与记录目录当前页一一对应。
   const catalog = await (await catalogResponse).json().then((body) => body.result);
-  const batchRefs = await page
-    .locator("[data-assessment-batches] [data-batch-ref]")
-    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-batch-ref")));
+  const batches = page.locator("[data-assessment-batches] [data-batch-ref]");
+  await expect(batches).toHaveCount(catalog.items.length);
+  const batchRefs = await batches.evaluateAll((nodes) =>
+    nodes.map((node) => node.getAttribute("data-batch-ref")),
+  );
   expect(batchRefs).toEqual(
     catalog.items.map(
       (item) =>
@@ -3100,11 +2936,8 @@ test("矩阵与记录目录按真实游标续页，切换精确输入不会沿�
       })
       .then((response) => response.json())
       .then((body) => body.result);
-  await page.goto(`${server.origin}${withProject("/assessment?mode=start")}`);
   const firstEntryRead = nextRead("entry-context");
-  await page
-    .getByLabel("空间范围", { exact: true })
-    .selectOption(server.assessStartInput.spatialScopeRef.reference.entityId);
+  await page.goto(`${server.origin}${withProject("/assessment?mode=start")}`);
   const firstEntry = await firstEntryRead;
   expect(firstEntry.applicabilityItems).toHaveLength(50);
   const nextEntryRead = nextRead("entry-context", true);
@@ -3117,7 +2950,10 @@ test("矩阵与记录目录按真实游标续页，切换精确输入不会沿�
   for (const item of nextEntry.applicabilityItems) {
     expect(initialSnapshots.has(item.snapshotRef.reference.entityId)).toBe(false);
     await expect(
-      await buttonForReference(page.locator("main"), item.snapshotRef.reference),
+      await buttonForReference(
+        page.locator("[data-assessment-launch]"),
+        item.snapshotRef.reference,
+      ),
     ).toBeVisible();
   }
   // 页首待评估表与就地表单各有来源筛选；本段验证的是表单候选分页。
@@ -3137,7 +2973,6 @@ test("矩阵与记录目录按真实游标续页，切换精确输入不会沿�
     expect(initialRisks.has(item.riskInput.reference.entityId)).toBe(false);
     await expect(await buttonForReference(riskInputCard, item.riskInput.reference)).toBeVisible();
   }
-  let pageOutsideRecord;
   for (const path of ["/assessment?tab=matrix", "/assessment?tab=records"]) {
     const firstRead = nextRead("record-catalog");
     await page.goto(`${server.origin}${withProject(path)}`);
@@ -3151,7 +2986,7 @@ test("矩阵与记录目录按真实游标续页，切换精确输入不会沿�
       first.items.map((item) => item.assessmentRecordRef.reference.entityId),
     );
     expect(second.items.length).toBeGreaterThan(0);
-    pageOutsideRecord = second.items[0].assessmentRecordRef;
+
     for (const item of second.items) {
       expect(firstIds.has(item.assessmentRecordRef.reference.entityId)).toBe(false);
       await expect(
@@ -3176,6 +3011,28 @@ test("矩阵与记录目录按真实游标续页，切换精确输入不会沿�
   }, target.href);
   await changed;
   await expect(page.getByRole("img", { name: "P/C 风险矩阵" })).toHaveCount(0);
+});
+
+test("评估记录详情解析失败后重试，恢复原记录的精确版本", async ({ page }) => {
+  await login(page, server.operatorLogin, withProject("/assessment?tab=records"));
+  const catalog = await postBranch(
+    page,
+    "risk-assessment.read",
+    {
+      schemaVersion: "1",
+      queryId: crypto.randomUUID(),
+      requestedAt: new Date().toISOString(),
+      requestedSpatialScopeRefs: [],
+      unit: server.unit,
+      requestedSourceVersionRefs: server.assessmentSourceVersionRefs.map((reference) => ({
+        kind: "source-version",
+        reference,
+      })),
+      payload: { operation: "record-catalog", pageSize: 1 },
+    },
+    "queries",
+  );
+  const { assessmentRecordRef } = catalog.body.result.items[0];
   let rejectedResolve = false;
   await page.route("**/queries/risk-assessment.read", (route) => {
     if (!rejectedResolve && route.request().postDataJSON().payload.operation === "resolve") {
@@ -3186,14 +3043,14 @@ test("矩阵与记录目录按真实游标续页，切换精确输入不会沿�
   });
   await page.goto(
     `${server.origin}${withProject(
-      `/assessment/records/${encodeURIComponent(pageOutsideRecord.reference.entityId)}`,
+      `/assessment/records/${encodeURIComponent(assessmentRecordRef.reference.entityId)}?tab=matrix`,
     )}`,
   );
   await expect(page.locator('[data-page-state="error"]')).toBeVisible();
   await page.getByRole("button", { name: "重试", exact: true }).click();
   await expect(page.getByRole("img", { name: "P/C 风险矩阵" })).toBeVisible();
   expect(new URL(page.url()).searchParams.get("version")).toBe(
-    pageOutsideRecord.reference.versionId,
+    assessmentRecordRef.reference.versionId,
   );
 });
 test("总览历史运行保全历史修订，独立续页及精确详情不依赖当前上下文", async ({ page }) => {

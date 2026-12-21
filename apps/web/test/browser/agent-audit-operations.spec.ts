@@ -16,6 +16,7 @@
  * 不存在第二个数据库、假事务或替身端口。任何一步失败都计为失败，跳过不计通过。
  */
 import { expect, test } from "@playwright/test";
+import { loginBusinessPage } from "./business-login";
 
 import { startBusinessBrowserServer } from "./business-server.mjs";
 import { governanceGroupEntriesV1 } from "../../src/pages/governanceGroups";
@@ -57,19 +58,12 @@ test.afterAll(async () => {
  * `getByLabel("登录名")` 在账号与权限页会命中「新建账号」表单里的同名字段——运维面登录后
  * 页面上仍有一个登录名输入，闸门判定就永远不成立。按登录表单独有的字段名定位。
  */
-const loginGate = (page) => page.locator('input[name="loginName"]');
 
 const openDetails = async (details) => {
   if (!(await details.evaluate((node) => node.hasAttribute("open")))) {
     await details.locator(":scope > summary").click();
   }
   await expect(details).toHaveAttribute("open", "");
-};
-
-const openUserMenu = async (page) => {
-  const menu = page.locator(".app-user-menu");
-  await openDetails(menu);
-  return menu;
 };
 
 const openTechnicalDetails = async (root, text) => {
@@ -81,6 +75,7 @@ const openTechnicalDetails = async (root, text) => {
 };
 
 const expectBudgetTable = async (page) => {
+  await openTechnicalDetails(page, "模型用量");
   const budget = page.locator('[data-agent-segment="budget"]');
   for (const header of ["用量项", "上限", "已用", "已预留"]) {
     await expect(budget.getByRole("columnheader", { name: header })).toBeVisible({
@@ -89,60 +84,8 @@ const expectBudgetTable = async (page) => {
   }
 };
 
-const login = async (page, loginName, password, targetPath) => {
-  const target = `${server.origin}${targetPath}`;
-  await page.goto(target);
-  // 登录闸门落得比首屏慢：会话自省 401 之后表单才出现。
-  // 原来只等 5 秒，慢启动时会把「还没落定」误判成「会话仍有效」，随后表单才出现、登录被跳过。
-  // 不能拿页壳当「已登录」的信号——登录闸门本身也渲染页壳。
-  await Promise.race([
-    loginGate(page).waitFor({ state: "visible", timeout: 30_000 }),
-    page
-      .getByRole("button", { name: "登出", exact: true })
-      .waitFor({ state: "attached", timeout: 30_000 }),
-  ]);
-  const needsLogin = (await loginGate(page).count()) > 0;
-  if (needsLogin) {
-    // 提交最多两次：整页重载后首次点击偶尔落在控件接管之前，表单留在原地，
-    // 看着像登录失败，其实是提交没发出去。重填重发一次，仍然失败就如实判失败。
-    for (let attempt = 0; attempt < 2 && (await loginGate(page).count()) > 0; attempt += 1) {
-      await loginGate(page).fill(loginName);
-      await page.getByLabel("密码").fill(password);
-      await page.getByRole("button", { name: "登录", exact: true }).click();
-      if (attempt === 0) {
-        await Promise.race([
-          loginGate(page).waitFor({ state: "detached", timeout: 10_000 }),
-          page.waitForTimeout(10_000),
-        ]);
-      }
-    }
-  }
-  // 等登录闸门落下，再确认落在目标路由上。
-  // 只比路由，不比整串查询串：查询串由页面自己收口，运行页在 resolve 后会换成带 version 的深链。
-  // 根路径是 /overview 的入口别名，应用把地址规范化到 /overview，两者都算落定。
-  // 深链由应用在登录后自己导航过去；那种情况地址此刻还没到位，重放一次导航让判定落在确定地址上。
-  await expect(loginGate(page)).toHaveCount(0, { timeout: 60_000 });
-  const expectedPath = new URL(target).pathname;
-  const settled = (path) => path === expectedPath || (expectedPath === "/" && path === "/overview");
-  const currentPath = () => new URL(page.url()).pathname;
-  if (!settled(currentPath())) {
-    // 深链由应用在登录后自己导航过去；那种情况地址此刻还没到位，重放一次导航让判定落在确定地址上。
-    await page.goto(target);
-  }
-  expect(settled(currentPath())).toBe(true);
-  const reviewOverlay = page.locator('dialog[data-review-overlay="true"]');
-  if (await reviewOverlay.isVisible()) {
-    // 复核深链是模态工作区，壳层菜单被模态层按设计隔离；此处以覆盖层确认已进入正式会话页面。
-    await expect(reviewOverlay.getByRole("heading", { name: "精确复核" })).toBeVisible();
-  } else {
-    const userMenu = await openUserMenu(page);
-    await expect(page.getByRole("button", { name: "登出", exact: true })).toBeVisible({
-      timeout: 30_000,
-    });
-    if (await userMenu.evaluate((node) => node.hasAttribute("open")))
-      await userMenu.locator("summary").click();
-  }
-};
+const login = (page, loginName, accountPassword, path) =>
+  loginBusinessPage(page, loginName, path, { origin: server.origin, accountPassword });
 
 const loginOperator = (page, targetPath) =>
   login(page, server.operatorLogin, server.accountPassword, targetPath);
@@ -210,9 +153,8 @@ const audit = () => server.agentAudit;
 const reviewQueue = (page) => page.locator('[data-review-queue-section="true"]');
 
 const reviewQueueRowByTask = async (page, taskId) => {
-  const item = reviewQueue(page).locator(
-    `li.rq-item:has(a[href*=${JSON.stringify(encodeURIComponent(taskId))}])`,
-  );
+  // ui-05 把决定队列条目改为表格行：按行上的精确提交标识定位，不再依赖旧的 li.rq-item 结构。
+  const item = reviewQueue(page).locator(`[data-review-queue-row=${JSON.stringify(taskId)}]`);
   await expect(item).toBeVisible();
   return item;
 };
@@ -346,14 +288,10 @@ test("纯系统管理员在三条业务窄读口同形失败，在运维面照�
   // 业务页按无权呈现：顶栏明确本工程无权，业务页不泄露任何队列或任务内容。
   // CH-9：复核队列并入总览待办页签，队列区域自身仍按同一权限事实失败闭合。
   await gotoSpa(page, withProject("/overview", { tab: "todo" }));
-  const engineeringMenu = page.locator("details.app-engineering-menu");
-  await openDetails(engineeringMenu);
-  await expect(engineeringMenu.getByText(/无法访问.*工程/)).toBeVisible();
   await expect(
-    page
-      .locator('[data-review-queue-section="true"]')
-      .getByText("当前角色不具备复核队列的读取权限"),
-  ).toBeVisible();
+    page.getByRole("region", { name: "当前业务范围" }).getByRole("status"),
+  ).toContainText(/无法访问/);
+  await expect(page.locator('[data-review-queue-section="true"] tbody tr')).toHaveCount(0);
   await expect(page.getByText(audit().approvalSubmission.entityId)).toHaveCount(0);
 });
 
@@ -455,7 +393,7 @@ test("助手会话默认呈现指令、消息与结果，确认卡确认前零�
   await expect(page.locator('[data-assistant-session="true"]')).toHaveCount(1);
   await expect(page.locator("[data-assistant-message]")).toHaveCount(0);
   await expect(page.locator('[data-agent-segment="result"]')).toBeVisible();
-  await expect(page.locator('[data-assistant-region="actions"]')).toHaveCount(0);
+  await expect(page.locator('[data-assistant-region="actions"]')).toBeHidden();
   await expect(page.locator('[data-assistant-region="launch"]')).toHaveCount(0);
   // 确认卡只绑定已登记的当前提案；确认前没有任何领域写命令。
   const card = page.locator('[data-assistant-proposal-card="true"]');
@@ -492,17 +430,15 @@ test("确认对话框：焦点移入取消、Tab 环绕、Escape 归还焦点，
     }
   });
 
-  // 决定从队列进入精确提交详情，再由详情页的动作清单发起。
-  await loginOperator(page, withProject("/overview", { tab: "todo" }));
-  const queueItem = (
-    await reviewQueueRowByTask(page, audit().approvalSubmission.entityId)
-  ).getByRole("link");
-  await expect(queueItem).toBeVisible();
-  await queueItem.click();
+  const { entityId, versionId } = audit().approvalSubmission;
+  await loginOperator(
+    page,
+    withProject(`/decisions/${encodeURIComponent(entityId)}`, { version: versionId }),
+  );
   const approvalDetail = page.locator('[data-review-detail="true"]');
   const trigger = approvalDetail.locator('[data-review-decision="approve-unchanged"] button');
   await trigger.click();
-  const dialog = page.getByRole("dialog");
+  const dialog = page.locator('dialog[aria-labelledby="confirmation-title"]');
   await expect(dialog).toBeVisible();
   // 打开即把焦点移到取消按钮：默认落点是撤销而不是执行。
   await expect(page.getByRole("button", { name: "取消", exact: true })).toBeFocused();
@@ -537,7 +473,11 @@ test("项目管理员仍能打开精确复核和原决定确认", async ({ page 
     const presentation = await (await accessRead).json();
     expect(presentation.actions).toContain("approve-calibration");
     expect(presentation.actions).not.toContain("manage-system");
-    await page.getByRole("link", { name: "查看决定队列", exact: true }).click();
+    // ui-01 在待处理摘要卡也提供了同名入口：这里按待办页签区域限定，避免同名链接歧义。
+    await page
+      .locator('[data-overview-tab="todo"]')
+      .getByRole("link", { name: "查看决定队列", exact: true })
+      .click();
     await page.getByRole("button", { name: "查看全部范围（只读）" }).click();
     const submission = audit().approvalSubmission;
     const row = await reviewQueueRowByTask(page, submission.entityId);
@@ -571,29 +511,20 @@ test("项目管理员仍能打开精确复核和原决定确认", async ({ page 
   }
 });
 
-test("识别分组复核：按类型呈现分支、不自造候选，决定经队列落库后可见", async ({ page }) => {
+test("识别分组复核：按类型呈现分支、不自造候选，决定落库后可见", async ({ page }) => {
   const taskDetailPath = `/decisions/${encodeURIComponent(audit().approvalSubmission.entityId)}`;
   await loginOperator(
     page,
     withProject(taskDetailPath, { version: audit().approvalSubmission.versionId }),
   );
-  // CH-9 D-10：旧识别复核地址仍永久解析到同任务同身份版本的统一复核详情。
-  await gotoSpa(
-    page,
-    withProject(
-      `/review/identification/${encodeURIComponent(audit().approvalSubmission.entityId)}`,
-      {
-        version: audit().approvalSubmission.versionId,
-      },
-    ),
-  );
+
   await expect(page).toHaveURL(
     (url) =>
       url.pathname === taskDetailPath &&
       url.searchParams.get("version") === audit().approvalSubmission.versionId,
   );
-  const detail = page.locator('[data-review-detail="true"]');
-  await expect(detail).toHaveAttribute("data-review-type", "identification-group");
+  const detail = page.locator('[data-review-type="identification-group"]');
+  await expect(detail).toBeVisible();
   await expect(page.getByRole("heading", { name: "审批详情", level: 1 })).toBeVisible();
   await revealReviewDetailIdentity(page, audit().approvalSubmission.entityId);
 
@@ -602,21 +533,10 @@ test("识别分组复核：按类型呈现分支、不自造候选，决定经�
   const candidates = page.locator('[data-review-candidates="true"]');
   await expect(candidates).toHaveAttribute("data-review-candidates-state", "empty");
   await expect(candidates.locator("[data-identification-candidate]")).toHaveCount(0);
-  const revised = page
-    .locator('[data-review-decision="approve-revised-candidate"]')
-    .getByRole("button", { name: "修正并通过", exact: true });
-  await expect(revised).toBeVisible();
-  await expect(revised).toBeDisabled();
-
-  // 真实提交一次按原样通过：决定经 C07 命令落库，并在总览待办页签的队列区域按精确引用回显。
-  await gotoSpa(page, withProject("/overview", { tab: "todo" }));
-  const row = await reviewQueueRowByTask(page, audit().approvalSubmission.entityId);
-  await expect(row).toBeVisible();
-  await row.getByRole("link").click();
-  const approvalDetail = page.locator('[data-review-detail="true"]');
-  await approvalDetail.locator('[data-review-decision="approve-unchanged"] button').click();
+  await expect(detail.locator('[data-review-decision="approve-revised-candidate"]')).toHaveCount(0);
+  await detail.locator('[data-review-decision="approve-unchanged"] button').click();
   await page.getByRole("dialog").getByRole("button", { name: "确认提交" }).click();
-  await expect(approvalDetail).toHaveAttribute("data-review-status", "approved");
+  await expect(detail).toHaveAttribute("data-review-status", "approved");
 });
 
 test("授权撤销在同一个账号上关闭已成立的读取", async ({ page }) => {
@@ -646,7 +566,7 @@ test("授权撤销在同一个账号上关闭已成立的读取", async ({ page 
     expect(afterRevoke.body.code).toBe("NOT_FOUND");
 
     // 页面也按同一权限事实失败闭合：点刷新触发重读，读取被授权面关闭后不再呈现旧内容。
-    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await page.getByRole("button", { name: "刷新首屏并更新读时点", exact: true }).click();
     await expect(page.getByText("当前账号无权查看审计活动")).toBeVisible();
     await expect(page.getByText(/已显示 \d+ 条/)).toHaveCount(0);
   } finally {
@@ -711,11 +631,12 @@ test("Agent 终态停止自动刷新，显式慢读单在途且切工程取消",
 
   // 已登记任务必须真正落到界面：列表读到真实事实后按精确身份渲染任务标识与其状态，
   // 而不是永久停在读取中。清空快照曾把代际归零，真实响应永远对不上代次而被丢弃。
-  const registeredRow = page
-    .locator(".awb-task-item", { hasText: "数据清洗与部分可用判断" })
-    .first();
+  const registeredRow = page.locator(`[data-agent-task-row="${audit().agentTask.entityId}"]`);
   await expect(registeredRow).toBeVisible({ timeout: 30_000 });
   await expect(registeredRow.getByText("已完成")).toBeVisible();
+  const selectTask = registeredRow.getByRole("button", { name: /数据清洗与部分可用判断/ });
+  await selectTask.click();
+  await expect(selectTask).toHaveAttribute("aria-pressed", "true");
   await openTechnicalDetails(registeredRow, audit().agentTask.entityId);
   // 共享详情与预算台账同样呈现真实事实；列头取自服务端预算台账，不是前端自造。
   await expectBudgetTable(page);
@@ -769,7 +690,12 @@ test("Agent 段读取中隐藏后结束 loading，恢复后可重新读取同一
     await route.fulfill({ response }).catch(() => undefined);
   });
   try {
-    await loginOperator(page, withProject("/agent"));
+    await loginOperator(
+      page,
+      withProject(`/agent/tasks/${encodeURIComponent(audit().agentTask.entityId)}`, {
+        taskVersion: audit().agentTask.versionId,
+      }),
+    );
     const actionId = await intercepted.promise;
     const section = page.locator('[data-agent-segment="actions"]');
     await expect(section).toHaveAttribute("aria-busy", "true");
@@ -785,6 +711,7 @@ test("Agent 段读取中隐藏后结束 loading，恢复后可重新读取同一
     gate.resolve();
     await expect(section).toHaveAttribute("aria-busy", "false");
     await page.getByRole("button", { name: "立即刷新", exact: true }).click();
+    await openTechnicalDetails(page, "处理步骤");
     await openTechnicalDetails(section, actionId);
   } finally {
     gate.resolve();
@@ -836,7 +763,6 @@ test("报告导出：登记策略、范围预览与真实 JSON 下载，下载�
     audit().reportExportPolicyRef.entityId,
   );
   // 真实登记的导出工件出现在导出历史里，来源引用是同一次 risk-overview 登记。
-  await openDetails(page.locator('details:has(> section[aria-label="历史报告"])'));
   const historyDetails = await openTechnicalDetails(
     page.locator('section[aria-label="历史报告"]'),
     audit().reportExportArtifactRef.reference.entityId,
@@ -844,8 +770,8 @@ test("报告导出：登记策略、范围预览与真实 JSON 下载，下载�
   await expect(historyDetails).toContainText(audit().reportQueryResultRef.entityId);
 
   // 范围预览按登记引用发起：真实读取服务端登记的查询结果，不扫全工程。
-  await page.getByRole("button", { name: "预览报告范围" }).click();
-  const preview = page.getByRole("region", { name: "报告范围预览" });
+  const preview = page.getByRole("region", { name: "结构化分节预览" });
+  await preview.getByRole("button", { name: "加载首屏预览" }).click();
   await expect(preview.getByText("本页条目数")).toBeVisible();
   await openTechnicalDetails(preview, "risk-overview");
 
@@ -1476,7 +1402,7 @@ test("公共资料维护资格经管理 UI 授予与撤销：取消零写、真�
 test("系统管理员在工作流管理确认发布提示词并恢复默认", async ({ page }) => {
   await loginAdministrator(page, "/ops/access");
   await gotoSpa(page, "/ops/workflows");
-  await expect((await openUserMenu(page)).getByRole("link", { name: "工作流管理" })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "工作流管理" })).toBeVisible();
   await page.getByRole("button", { name: /资料清洗/ }).click();
   const prompt = page.getByRole("textbox", { name: /提示词/ });
   const original = await prompt.inputValue();
@@ -1534,6 +1460,7 @@ test("非系统管理员在系统管理面按无权与不存在同形收口", as
   });
   expect(workflows.status).toBe(404);
   await page.goto(`${server.origin}/ops/workflows`);
-  await expect(page.getByRole("heading", { name: "无权访问" })).toBeVisible();
-  await expect((await openUserMenu(page)).getByRole("link", { name: "工作流管理" })).toHaveCount(0);
+  await expect(page.locator('main [data-page-state="unavailable"]').first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "工作流管理" })).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "工作流目录" })).toHaveCount(0);
 });

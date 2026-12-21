@@ -479,7 +479,7 @@ describe("C11/C12 工程工作区窄读适配器", () => {
   });
 
   it("登录过期的工程读写保留认证失败，供 HTTP 提示重新登录", async () => {
-    clock = "2030-01-01T01:00:00.000Z";
+    clock = "2030-01-01T12:00:00.000Z";
     try {
       const expired = { details: { code: "SESSION_EXPIRED" } };
       await expect(

@@ -1,7 +1,7 @@
 import { randomId } from "../shared/randomId.js";
 import { formatLocalDateTimeV1 as displayRegisteredAt } from "../components/HistoryBatchList";
 import { CLEANING_AVAILABILITY_LABEL } from "./ops/opsShared";
-import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ClipboardEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   ContractReferenceV1Schema,
@@ -28,13 +28,11 @@ import {
   readAssessmentRecord,
   readAssessmentRecordCatalog,
   readCurrentReleaseSet,
-  readEngineeringContext,
   readMonitoringSeriesDetail,
   readPendingRiskCatalog,
   readRiskRecord,
   readReassessmentHistory,
   sendStartAssessment,
-  type EngineeringContextView,
   type EntryContextView,
   type KindRef,
   type MonitoringSeriesDetailView,
@@ -44,13 +42,13 @@ import {
   type ReassessmentHistoryView,
   type ReleaseSetMemberView,
 } from "../api/operations";
-import { FieldCard, FieldRow, NextPageButton, VersionRefText } from "./assessmentResponseShared";
+import { FieldCard, NextPageButton } from "./assessmentResponseShared";
 import {
   assessmentRefUpdate,
   assessmentReassessmentReasonCandidateV1,
   assessmentRiskInputUpdate,
   isMonitoringChangeReferenceV1,
-  parseAssessmentStartSelection,
+  type AssessmentStartSelectionV1,
   pendingCatalogQueryV1,
   withAssessmentSelection,
   type AssessmentSelectionUpdateV1,
@@ -100,14 +98,6 @@ const referenceText = (reference: { readonly entityId: string; readonly versionI
   `${reference.entityId} · ${reference.versionId}`;
 
 const newCommandId = randomId;
-
-/**
- * 本页面会话里最近一次工程标识。
- *
- * 壳层按 `context.revision` 重挂路由内容，工程切换会让本组件重新挂载，
- * 组件内 ref 无法跨重挂比较；模块级记忆在同一次页面会话内有效，硬刷新即重置。
- */
-let lastSelectionProjectId: string | null = null;
 
 /** 引用去重键：同实体不同版本不合并；目录条目的种类引用与契约引用共用。 */
 const referenceKey = (reference: ContractReferenceV1 | KindRef): string =>
@@ -598,18 +588,27 @@ function ChangedInputPicker({
  * 重评原因沿 vocabulary 唯一枚举，变化引用是任意契约引用的 1～64 项集合。
  * 确认只经既有工作流启动命令提交；取消、收起、编辑与上下文变化使旧确认失效。
  */
-export default function AssessmentStartSection() {
-  const { selector } = useEngineering();
-  const unit = useCurrentUnit();
-  const unitKey = JSON.stringify(unit ?? null);
+export default function AssessmentStartSection({
+  unit,
+  selection,
+  initialEntry,
+  initialPending,
+  initialKind,
+}: {
+  unit: NonNullable<ReturnType<typeof useCurrentUnit>>;
+  selection: AssessmentStartSelectionV1;
+  initialEntry: ReturnType<typeof usePageQuery<EntryContextView | null>>;
+  initialPending: ReturnType<typeof usePageQuery<PendingCatalogView | null>> | undefined;
+  initialKind: "risk-record" | "external-risk-event";
+}) {
+  const { selector, state: engineering } = useEngineering();
+  const unitKey = JSON.stringify(unit);
   const navigate = useNavigate();
   const projectPath = useProjectPath();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const selection = useMemo(() => parseAssessmentStartSelection(searchParams), [searchParams]);
+  const [, setSearchParams] = useSearchParams();
   const invalidSelection = [
     selection.entryMode,
     selection.riskInput,
-    selection.spatialScope,
     selection.applicability,
     selection.previousRecord,
   ].some((value) => value.kind === "unavailable");
@@ -641,10 +640,7 @@ export default function AssessmentStartSection() {
 
   const entryMode: "assess" | "reassess" =
     selection.entryMode.kind === "selected" ? selection.entryMode.value : "assess";
-  const scope: KindRef | null =
-    selection.spatialScope.kind === "selected"
-      ? selection.spatialScope.value
-      : (unit?.businessSpatialScopeRef ?? null);
+  const scope = unit.businessSpatialScopeRef;
   const riskInput: KindRef | null =
     selection.riskInput.kind === "selected" ? selection.riskInput.value : null;
   const applicability: KindRef | null =
@@ -659,12 +655,8 @@ export default function AssessmentStartSection() {
     [setSearchParams],
   );
 
-  const context = usePageQuery<EngineeringContextView>(
-    (projectId, signal) => readEngineeringContext(projectId, signal),
-    [],
-  );
   const revisionRef =
-    context.state.kind === "ready" ? (context.state.value.currentProjectRevisionRef ?? null) : null;
+    engineering.kind === "ready" ? (engineering.value.currentProjectRevisionRef ?? null) : null;
   const fieldScopeKey = JSON.stringify([
     selector.projectId,
     revisionRef,
@@ -696,91 +688,18 @@ export default function AssessmentStartSection() {
       ...update,
     }));
 
-  /**
-   * 上下文失效清空：选中的空间若不属于当前工程已登记的空间，这条 scope-bound 选择
-   * 即失效并连同风险输入、适用性、前驱与变化集合一起清掉。
-   *
-   * 兜底判断拿选择本身和当前工程的真实空间目录核对：旧工程的空间在当前工程不存在，
-   * 选择即失效；硬刷新时选择仍属于当前工程，因此按 URL 重建后原样保留。
-   */
-  const clearScopeBoundSelection = useCallback((): void => {
-    updateSelection({
-      ...assessmentRiskInputUpdate(null),
-      ...assessmentRefUpdate("scope", null),
-      ...assessmentRefUpdate("applicability", null),
-      ...assessmentRefUpdate("previous", null),
-    });
-    setRiskCursor(undefined);
-    setApplicabilityCursor(undefined);
-    setPredecessorCursor(undefined);
-    setMonitoringSeriesCursor(undefined);
-    setMonitoringSnapshotCursor(undefined);
-    setMonitoringSelections({});
-    setChangedRefs([]);
-  }, [updateSelection]);
-
-  // 工程标识变化即失效：页面自有的范围选择属于旧工程，不等读面 settle 就清空，
-  // 避免旧工程的范围在新工程下仍呈现可提交入口。同一工程内按地址重建的选择保留。
-  // 只记住最近一次非空工程标识：首次解析出工程（null → 工程）不算切换，
-  // 按地址重建的选择必须保留；A → null → B 仍按切换处理。
-  // 工程切换会让路由内容按 context.revision 重新挂载，组件内 ref 随之重置，
-  // 因此上一次工程标识记在模块级：跨重挂仍能识别切换，硬刷新重置模块后不误判。
-  const projectIdRef = useRef<string | null>(lastSelectionProjectId ?? selector.projectId);
-  useEffect(() => {
-    const current = selector.projectId;
-    const previous = projectIdRef.current;
-    if (current !== null) {
-      projectIdRef.current = current;
-      lastSelectionProjectId = current;
-    }
-    if (previous === null || current === null || previous === current) return;
-    if (invalidSelection) return;
-    if (scope === null && riskInput === null && applicability === null && previousRecord === null)
-      return;
-    clearScopeBoundSelection();
-  }, [
-    selector.projectId,
-    invalidSelection,
-    scope,
-    riskInput,
-    applicability,
-    previousRecord,
-    clearScopeBoundSelection,
-  ]);
-
-  useEffect(() => {
-    if (invalidSelection || scope === null || selection.spatialScope.kind !== "selected") return;
-    if (context.state.kind === "loading" || context.state.kind === "idle") return;
-    if (context.state.kind === "ready") {
-      const known = context.state.value.spatialScopes.some(
-        (item) =>
-          item.spatialScopeRef.reference.entityId === scope.reference.entityId &&
-          item.spatialScopeRef.reference.versionId === scope.reference.versionId,
-      );
-      if (known) return;
-    }
-    // 当前工程读不到已登记空间，或选中的空间不属于当前工程：这条选择失效。
-    clearScopeBoundSelection();
-  }, [
-    invalidSelection,
-    selection.spatialScope.kind,
-    scope,
-    context.state,
-    clearScopeBoundSelection,
-  ]);
-
-  // 入口上下文只在工程修订与空间都精确可用时才发查询：缺空间时不发外部事件的非法查询。
-  const entry = usePageQuery<EntryContextView | null>(
+  // 首屏与待评估队列共用读取，翻页和不同来源各自独立。
+  const nextEntry = usePageQuery<EntryContextView | null>(
     (projectId, signal) =>
-      invalidSelection || revisionRef === null || scope === null
+      invalidSelection || revisionRef === null || applicabilityCursor === undefined
         ? Promise.resolve(null)
         : readAssessmentEntryContext(
             projectId,
             {
               projectRevisionRef: revisionRef,
               spatialScopeRef: scope,
-              ...(unit === undefined ? {} : { unit }),
-              ...(applicabilityCursor === undefined ? {} : { applicabilityCursor }),
+              unit,
+              applicabilityCursor,
             },
             signal,
           ),
@@ -788,17 +707,19 @@ export default function AssessmentStartSection() {
       invalidSelection,
       revisionRef?.reference.entityId,
       revisionRef?.reference.versionId,
-      scope?.reference.entityId,
-      scope?.reference.versionId,
+      scope.reference.entityId,
+      scope.reference.versionId,
       unitKey,
       applicabilityCursor,
     ],
   );
 
-  // 候选目录：两类风险输入都带同一范围引用；外部事件分支必须先有精确空间。
-  const pending = usePageQuery<PendingCatalogView | null>(
+  const entry = applicabilityCursor === undefined ? initialEntry : nextEntry;
+  const sharedPending =
+    riskCursor === undefined && riskKindFilter === initialKind ? initialPending : undefined;
+  const ownPending = usePageQuery<PendingCatalogView | null>(
     (projectId, signal) =>
-      invalidSelection || (riskKindFilter === "external-risk-event" && scope === null)
+      invalidSelection || sharedPending !== undefined
         ? Promise.resolve(null)
         : readPendingRiskCatalog(
             projectId,
@@ -808,24 +729,26 @@ export default function AssessmentStartSection() {
                 spatialScopeRef: scope,
                 cursor: riskCursor,
               }),
-              ...(unit === undefined ? {} : { unit }),
+              unit,
             },
             signal,
           ),
     [
       invalidSelection,
       riskKindFilter,
+      sharedPending !== undefined,
       riskCursor,
-      scope?.reference.entityId,
-      scope?.reference.versionId,
+      scope.reference.entityId,
+      scope.reference.versionId,
       unitKey,
     ],
   );
+  const pending = sharedPending ?? ownPending;
 
   // 前驱目录按所选精确风险输入查询：没有精确风险输入就不发起查询。
   const predecessors = usePageQuery<RecordCatalogView | null>(
     (projectId, signal) =>
-      invalidSelection || !unit || entryMode !== "reassess" || riskInput === null
+      invalidSelection || entryMode !== "reassess" || riskInput === null
         ? Promise.resolve(null)
         : readAssessmentRecordCatalog(
             projectId,
@@ -856,7 +779,7 @@ export default function AssessmentStartSection() {
       : null);
   const predecessorRecord = usePageQuery(
     (projectId, signal) =>
-      !unit || entryMode !== "reassess" || predecessorRef === null
+      entryMode !== "reassess" || predecessorRef === null
         ? Promise.resolve(null)
         : readAssessmentRecord(projectId, predecessorRef, signal, unit),
     [unitKey, entryMode, predecessorRef],
@@ -897,8 +820,10 @@ export default function AssessmentStartSection() {
     }
     const candidateReason = assessmentReassessmentReasonCandidateV1(record.reassessmentReason);
     setReason(candidateReason === "weight-strategy" ? "weight-or-strategy" : candidateReason);
-    setChangedRefs(record.changedInputRefs.filter(isMonitoringChangeReferenceV1));
-    setPasteError(null);
+    // 前驱读取可能晚于用户粘贴，保留已选引用及其校验提示。
+    setChangedRefs((selected) =>
+      selected.length ? selected : record.changedInputRefs.filter(isMonitoringChangeReferenceV1),
+    );
   }, [reassessPrefillKey, predecessorRecord.state, previousRecord, updateSelection]);
 
   const riskSources = usePageQuery<readonly KindRef[] | null>(
@@ -964,16 +889,12 @@ export default function AssessmentStartSection() {
   };
   const changedComplete = changedRefs.length >= 1 && changedRefs.length <= CHANGED_INPUT_MAX;
   const missing =
-    scope === null ||
     revisionRef === null ||
     riskInput === null ||
     applicability === null ||
     (historicalBackfill && !effectiveAt) ||
     (entryMode === "reassess" && (!predecessorReady || !changedComplete));
   const runnable =
-    unit !== undefined &&
-    scope !== null &&
-    referenceKey(unit.businessSpatialScopeRef) === referenceKey(scope) &&
     !invalidSelection &&
     availability === "allowed" &&
     sourceFieldDraft === "" &&
@@ -998,7 +919,7 @@ export default function AssessmentStartSection() {
     entryMode,
     startMode,
     projectRevisionRef: revisionRef?.reference ?? null,
-    spatialScopeRef: scope?.reference ?? null,
+    spatialScopeRef: scope.reference,
     riskInput,
     applicabilityMetadataSnapshotRef: applicability,
     monitoringSnapshotRefs,
@@ -1017,23 +938,6 @@ export default function AssessmentStartSection() {
   }
   const commandId = identityRef.current.commandId;
   const scopeGuard = useProjectConfirmationScope();
-
-  const selectScope = (next: KindRef | null): void => {
-    // 空间变化清空全部与该范围关联的选择、输入与游标，避免跨范围残留。
-    updateSelection({
-      ...assessmentRefUpdate("scope", next),
-      ...assessmentRiskInputUpdate(null),
-      ...assessmentRefUpdate("applicability", null),
-      ...assessmentRefUpdate("previous", null),
-    });
-    setApplicabilityCursor(undefined);
-    setRiskCursor(undefined);
-    setPredecessorCursor(undefined);
-    setMonitoringSeriesCursor(undefined);
-    setMonitoringSnapshotCursor(undefined);
-    setMonitoringSelections({});
-    setChangedRefs([]);
-  };
 
   const onPaste = (event: ClipboardEvent<HTMLDivElement>): void => {
     event.preventDefault();
@@ -1072,605 +976,535 @@ export default function AssessmentStartSection() {
 
   return (
     <div className="rf-launch-panel" data-assessment-launch="true">
-      <Card title="入口上下文">
-        <PageStateView state={context.state} title="空间范围" emptyMessage="工程暂无已登记空间范围">
-          {(value) => (
-            <dl>
-              <FieldRow label="工程修订">
-                {revisionRef === null ? (
-                  <span className="ar-note">工程尚未登记当前修订，无法构造入口</span>
+      <PageStateView
+        state={entry.state}
+        title="候选选择"
+        emptyMessage="该空间下暂无适用的候选"
+        onRetry={entry.retry}
+      >
+        {(value) =>
+          value === null ? (
+            <p className="ar-note">入口上下文尚未就绪。</p>
+          ) : (
+            <div>
+              <FieldCard title="适用性元数据快照">
+                {value.applicabilityItems.length === 0 ? (
+                  <p className="ar-note">该空间下暂无已登记的适用性快照。</p>
                 ) : (
-                  <VersionRefText reference={revisionRef.reference} />
+                  <div className="rf-snap-grid" role="group" aria-label="适用性元数据快照选择">
+                    {value.applicabilityItems.map((item, index) => {
+                      const selected =
+                        applicability !== null &&
+                        referenceKey(applicability) === referenceKey(item.snapshotRef);
+                      return (
+                        <div key={referenceKey(item.snapshotRef)}>
+                          <button
+                            type="button"
+                            aria-pressed={selected}
+                            className="rf-snap-card"
+                            style={{ width: "100%" }}
+                            onClick={() =>
+                              updateSelection({
+                                ...assessmentRefUpdate("applicability", item.snapshotRef),
+                              })
+                            }
+                          >
+                            <span className="rf-snap-card-title">
+                              快照 {index + 1}（第 {item.snapshotRef.reference.versionId} 版）
+                            </span>
+                            <span className="rf-snap-card-meta">
+                              {item.metadata.constructionMethod} · {item.metadata.stratumCondition}{" "}
+                              · {item.metadata.engineeringStage}
+                            </span>
+                          </button>
+                          <TechnicalDetails
+                            items={[
+                              {
+                                label: "适用性快照",
+                                value: referenceText(item.snapshotRef.reference),
+                              },
+                            ]}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
-              </FieldRow>
-              <FieldRow label="空间范围">
-                <select
-                  aria-label="空间范围"
-                  value={scope?.reference.entityId ?? ""}
-                  onChange={(event) => {
-                    const found = value.spatialScopes.find(
-                      (item) => item.spatialScopeRef.reference.entityId === event.target.value,
-                    );
-                    selectScope(found?.spatialScopeRef ?? null);
-                  }}
-                >
-                  <option value="">请选择空间</option>
-                  {value.spatialScopes.map((item) => (
-                    <option
-                      key={item.spatialScopeRef.reference.entityId}
-                      value={item.spatialScopeRef.reference.entityId}
-                    >
-                      {item.name}
-                    </option>
+                <NextPageButton
+                  nextCursor={value.applicabilityNextCursor}
+                  onContinue={setApplicabilityCursor}
+                  label="续页（适用性）"
+                />
+              </FieldCard>
+            </div>
+          )
+        }
+      </PageStateView>
+
+      <Card title="风险输入" style={{ marginTop: 16 }}>
+        <div className="wc-filter" role="group" aria-label="风险输入来源">
+          <span className="wc-filter-label">风险来源</span>
+          {(
+            [
+              ["risk-record", "标准化风险记录"],
+              ["external-risk-event", "外部风险事件"],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              className={`wc-chip${riskKindFilter === value ? " wc-chip--active" : ""}`}
+              onClick={() => {
+                if (value === riskKindFilter) return;
+                setRiskKindFilter(value);
+                updateSelection({
+                  ...assessmentRiskInputUpdate(null),
+                  ...assessmentRefUpdate("previous", null),
+                  riskInput: undefined,
+                });
+                setChangedRefs([]);
+                setRiskCursor(undefined);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+          <button
+            type="button"
+            className={`wc-chip${historicalBackfill ? " wc-chip--active" : ""}`}
+            onClick={() => setHistoricalBackfill((value) => !value)}
+          >
+            历史回填
+          </button>
+        </div>
+        {riskKindFilter === "external-risk-event" && (
+          <ExternalEventImport
+            key={referenceKey(scope)}
+            spatialScope={scope}
+            onSaved={(ref) => {
+              setRiskCursor(undefined);
+              pending.retry();
+              updateSelection({
+                ...assessmentRiskInputUpdate(ref),
+                ...assessmentRefUpdate("previous", null),
+                riskInput: undefined,
+              });
+            }}
+          />
+        )}
+        <label className="ar-form-field">
+          评估依据
+          <select
+            value={reason}
+            onChange={(event) => setReason(event.target.value as AssessmentReasonV1)}
+          >
+            {ASSESSMENT_REASON_V1_VALUES.map((value) => (
+              <option key={value} value={value}>
+                {reasonLabels[value]}
+              </option>
+            ))}
+          </select>
+        </label>
+        {historicalBackfill && (
+          <label className="ar-form-field">
+            评估生效时间
+            <input
+              type="datetime-local"
+              value={effectiveAt}
+              onChange={(event) => setEffectiveAt(event.target.value)}
+            />
+          </label>
+        )}
+        <PageStateView
+          state={pending.state}
+          title="待评估风险输入"
+          emptyMessage="当前工程暂无待评估的风险输入"
+          onRetry={pending.retry}
+        >
+          {(page) =>
+            page === null ? (
+              <p className="ar-note">外部风险事件候选需要先选择精确空间范围。</p>
+            ) : (
+              <>
+                <ul className="ar-ref-list">
+                  {page.items.map((item, index) => (
+                    <li key={item.riskInput.reference.entityId}>
+                      <button
+                        type="button"
+                        className={`ar-chip${
+                          riskInput?.reference.entityId === item.riskInput.reference.entityId
+                            ? " ar-chip--active"
+                            : ""
+                        }`}
+                        onClick={() => {
+                          setPredecessorCursor(undefined);
+                          updateSelection({
+                            ...assessmentRiskInputUpdate(item.riskInput),
+                            ...assessmentRefUpdate("previous", null),
+                            riskInput: undefined,
+                          });
+                        }}
+                      >
+                        {item.riskEventSummary ??
+                          (item.riskInput.kind === "external-risk-event"
+                            ? `外部事件 ${index + 1} · ${item.evidenceReferences.length} 条依据`
+                            : "风险名称未登记")}
+                      </button>
+                      <span className="ar-note">
+                        {" "}
+                        {riskKindLabel(item.riskInput.kind)} ·{" "}
+                        {assessmentStateLabel(item.assessmentState)}
+                      </span>
+                      <TechnicalDetails
+                        items={[
+                          {
+                            label: "风险输入",
+                            value: referenceText(item.riskInput.reference),
+                          },
+                          ...(item.lastAssessmentRecordRef === undefined
+                            ? []
+                            : [
+                                {
+                                  label: "最近评估记录",
+                                  value: referenceText(item.lastAssessmentRecordRef.reference),
+                                },
+                              ]),
+                        ]}
+                      />
+                    </li>
                   ))}
-                </select>
-              </FieldRow>
-            </dl>
-          )}
+                </ul>
+                <NextPageButton
+                  nextCursor={page.nextCursor}
+                  onContinue={setRiskCursor}
+                  label="续页（风险输入）"
+                />
+              </>
+            )
+          }
         </PageStateView>
       </Card>
 
-      {scope === null ? (
-        <Card title="候选选择">
-          <p className="ar-note">请先选择空间范围。</p>
-        </Card>
-      ) : (
-        <>
-          <PageStateView
-            state={entry.state}
-            title="候选选择"
-            emptyMessage="该空间下暂无适用的候选"
-            onRetry={entry.retry}
-          >
-            {(value) =>
-              value === null ? (
-                <p className="ar-note">入口上下文尚未就绪。</p>
-              ) : (
-                <div>
-                  <FieldCard title="适用性元数据快照">
-                    {value.applicabilityItems.length === 0 ? (
-                      <p className="ar-note">该空间下暂无已登记的适用性快照。</p>
-                    ) : (
-                      <div className="rf-snap-grid" role="group" aria-label="适用性元数据快照选择">
-                        {value.applicabilityItems.map((item, index) => {
-                          const selected =
-                            applicability !== null &&
-                            referenceKey(applicability) === referenceKey(item.snapshotRef);
-                          return (
-                            <div key={referenceKey(item.snapshotRef)}>
-                              <button
-                                type="button"
-                                aria-pressed={selected}
-                                className="rf-snap-card"
-                                style={{ width: "100%" }}
-                                onClick={() =>
-                                  updateSelection({
-                                    ...assessmentRefUpdate("applicability", item.snapshotRef),
-                                  })
-                                }
-                              >
-                                <span className="rf-snap-card-title">
-                                  快照 {index + 1}（第 {item.snapshotRef.reference.versionId} 版）
-                                </span>
-                                <span className="rf-snap-card-meta">
-                                  {item.metadata.constructionMethod} ·{" "}
-                                  {item.metadata.stratumCondition} ·{" "}
-                                  {item.metadata.engineeringStage}
-                                </span>
-                              </button>
-                              <TechnicalDetails
-                                items={[
-                                  {
-                                    label: "适用性快照",
-                                    value: referenceText(item.snapshotRef.reference),
-                                  },
-                                ]}
-                              />
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                    <NextPageButton
-                      nextCursor={value.applicabilityNextCursor}
-                      onContinue={setApplicabilityCursor}
-                      label="续页（适用性）"
-                    />
-                  </FieldCard>
-                </div>
-              )
-            }
-          </PageStateView>
-
-          <Card title="风险输入" style={{ marginTop: 16 }}>
-            {selection.riskInputHint !== null && (
-              <div className="ar-note">
-                旧链接只给出风险输入标识，请从下方候选按名称、类型与状态选择对应风险及版本。
-                <TechnicalDetails
-                  items={[{ label: "旧链接风险输入", value: selection.riskInputHint }]}
-                />
-              </div>
-            )}
-            <div className="wc-filter" role="group" aria-label="风险输入来源">
-              <span className="wc-filter-label">风险来源</span>
-              {(
-                [
-                  ["risk-record", "标准化风险记录"],
-                  ["external-risk-event", "外部风险事件"],
-                ] as const
-              ).map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  className={`wc-chip${riskKindFilter === value ? " wc-chip--active" : ""}`}
-                  onClick={() => {
-                    if (value === riskKindFilter) return;
-                    setRiskKindFilter(value);
-                    updateSelection({
-                      ...assessmentRiskInputUpdate(null),
-                      ...assessmentRefUpdate("previous", null),
-                      riskInput: undefined,
-                    });
-                    setChangedRefs([]);
-                    setRiskCursor(undefined);
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-              <button
-                type="button"
-                className={`wc-chip${historicalBackfill ? " wc-chip--active" : ""}`}
-                onClick={() => setHistoricalBackfill((value) => !value)}
-              >
-                历史回填
-              </button>
-            </div>
-            {riskKindFilter === "external-risk-event" && scope && (
-              <ExternalEventImport
-                key={referenceKey(scope)}
-                spatialScope={scope}
-                onSaved={(ref) => {
-                  setRiskCursor(undefined);
-                  pending.retry();
-                  updateSelection({
-                    ...assessmentRiskInputUpdate(ref),
-                    ...assessmentRefUpdate("previous", null),
-                    riskInput: undefined,
-                  });
-                }}
-              />
-            )}
+      <Card title="入口模式" style={{ marginTop: 16 }}>
+        <div className="wc-filter" role="group" aria-label="入口模式">
+          <span className="wc-filter-label">入口</span>
+          {(
+            [
+              ["assess", "初评"],
+              ["reassess", "重评"],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              className={`wc-chip${entryMode === value ? " wc-chip--active" : ""}`}
+              onClick={() => {
+                setPredecessorCursor(undefined);
+                if (value === "assess") {
+                  setChangedRefs([]);
+                  setPasteError(null);
+                }
+                updateSelection({
+                  entryMode: value,
+                  ...(value === "assess" ? assessmentRefUpdate("previous", null) : {}),
+                });
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {entryMode === "reassess" && (
+          <>
             <label className="ar-form-field">
-              评估依据
+              前驱评估记录
               <select
-                value={reason}
-                onChange={(event) => setReason(event.target.value as AssessmentReasonV1)}
+                value={previousRecord === null ? "" : JSON.stringify(previousRecord)}
+                onChange={(event) => {
+                  const found =
+                    predecessors.state.kind === "ready" && predecessors.state.value !== null
+                      ? predecessors.state.value.items.find(
+                          (item) => JSON.stringify(item.assessmentRecordRef) === event.target.value,
+                        )?.assessmentRecordRef
+                      : undefined;
+                  updateSelection({ ...assessmentRefUpdate("previous", found ?? null) });
+                }}
               >
-                {ASSESSMENT_REASON_V1_VALUES.map((value) => (
-                  <option key={value} value={value}>
-                    {reasonLabels[value]}
+                <option value="">请选择前驱评估记录</option>
+                {(predecessors.state.kind === "ready" && predecessors.state.value !== null
+                  ? predecessors.state.value.items
+                  : []
+                ).map((item) => (
+                  <option
+                    key={item.assessmentRecordRef.reference.entityId}
+                    value={JSON.stringify(item.assessmentRecordRef)}
+                  >
+                    {item.riskEventSummary ?? "风险名称未登记"} · {entryModeLabel(item.entryMode)} ·{" "}
+                    {displayRegisteredAt(item.occurredAt)}
                   </option>
                 ))}
               </select>
             </label>
-            {historicalBackfill && (
-              <label className="ar-form-field">
-                评估生效时间
-                <input
-                  type="datetime-local"
-                  value={effectiveAt}
-                  onChange={(event) => setEffectiveAt(event.target.value)}
-                />
-              </label>
-            )}
-            <PageStateView
-              state={pending.state}
-              title="待评估风险输入"
-              emptyMessage="当前工程暂无待评估的风险输入"
-              onRetry={pending.retry}
-            >
-              {(page) =>
-                page === null ? (
-                  <p className="ar-note">外部风险事件候选需要先选择精确空间范围。</p>
-                ) : (
-                  <>
-                    <ul className="ar-ref-list">
-                      {page.items.map((item, index) => (
-                        <li key={item.riskInput.reference.entityId}>
-                          <button
-                            type="button"
-                            className={`ar-chip${
-                              riskInput?.reference.entityId === item.riskInput.reference.entityId
-                                ? " ar-chip--active"
-                                : ""
-                            }`}
-                            onClick={() => {
-                              setPredecessorCursor(undefined);
-                              updateSelection({
-                                ...assessmentRiskInputUpdate(item.riskInput),
-                                ...assessmentRefUpdate("previous", null),
-                                riskInput: undefined,
-                              });
-                            }}
-                          >
-                            {item.riskEventSummary ??
-                              (item.riskInput.kind === "external-risk-event"
-                                ? `外部事件 ${index + 1} · ${item.evidenceReferences.length} 条依据`
-                                : "风险名称未登记")}
-                          </button>
-                          <span className="ar-note">
-                            {" "}
-                            {riskKindLabel(item.riskInput.kind)} ·{" "}
-                            {assessmentStateLabel(item.assessmentState)}
-                          </span>
-                          <TechnicalDetails
-                            items={[
-                              {
-                                label: "风险输入",
-                                value: referenceText(item.riskInput.reference),
-                              },
-                              ...(item.lastAssessmentRecordRef === undefined
-                                ? []
-                                : [
-                                    {
-                                      label: "最近评估记录",
-                                      value: referenceText(item.lastAssessmentRecordRef.reference),
-                                    },
-                                  ]),
-                            ]}
-                          />
-                        </li>
-                      ))}
-                    </ul>
-                    <NextPageButton
-                      nextCursor={page.nextCursor}
-                      onContinue={setRiskCursor}
-                      label="续页（风险输入）"
-                    />
-                  </>
-                )
-              }
-            </PageStateView>
-          </Card>
-
-          <Card title="入口模式" style={{ marginTop: 16 }}>
-            <div className="wc-filter" role="group" aria-label="入口模式">
-              <span className="wc-filter-label">入口</span>
-              {(
-                [
-                  ["assess", "初评"],
-                  ["reassess", "重评"],
-                ] as const
-              ).map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  className={`wc-chip${entryMode === value ? " wc-chip--active" : ""}`}
-                  onClick={() => {
-                    setPredecessorCursor(undefined);
-                    if (value === "assess") {
-                      setChangedRefs([]);
-                      setPasteError(null);
-                    }
-                    updateSelection({
-                      entryMode: value,
-                      ...(value === "assess" ? assessmentRefUpdate("previous", null) : {}),
-                    });
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            {entryMode === "reassess" && (
-              <>
-                <label className="ar-form-field">
-                  前驱评估记录
-                  <select
-                    value={previousRecord === null ? "" : JSON.stringify(previousRecord)}
-                    onChange={(event) => {
-                      const found =
-                        predecessors.state.kind === "ready" && predecessors.state.value !== null
-                          ? predecessors.state.value.items.find(
-                              (item) =>
-                                JSON.stringify(item.assessmentRecordRef) === event.target.value,
-                            )?.assessmentRecordRef
-                          : undefined;
-                      updateSelection({ ...assessmentRefUpdate("previous", found ?? null) });
-                    }}
-                  >
-                    <option value="">请选择前驱评估记录</option>
-                    {(predecessors.state.kind === "ready" && predecessors.state.value !== null
-                      ? predecessors.state.value.items
-                      : []
-                    ).map((item) => (
-                      <option
-                        key={item.assessmentRecordRef.reference.entityId}
-                        value={JSON.stringify(item.assessmentRecordRef)}
-                      >
-                        {item.riskEventSummary ?? "风险名称未登记"} ·{" "}
-                        {entryModeLabel(item.entryMode)} · {displayRegisteredAt(item.occurredAt)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {previousRecord !== null &&
-                  !predecessorReady &&
-                  predecessorRecord.state.kind !== "loading" &&
-                  predecessorRecord.state.kind !== "idle" && (
-                    <p role="alert">当前单元无法读取这条前驱评估记录，请重新选择。</p>
-                  )}
-                {previousRecord !== null && (
-                  <TechnicalDetails
-                    items={[
-                      { label: "前驱评估记录", value: referenceText(previousRecord.reference) },
-                    ]}
-                  />
-                )}
-                {predecessors.state.kind === "ready" && predecessors.state.value !== null && (
-                  <NextPageButton
-                    nextCursor={predecessors.state.value.nextCursor}
-                    onContinue={setPredecessorCursor}
-                    label="续页（前驱）"
-                  />
-                )}
-                {riskInput === null && (
-                  <p className="ar-note">前驱目录按所选精确风险输入查询，请先选择风险输入。</p>
-                )}
-                <ChangedInputPicker
-                  changedRefs={changedRefs}
-                  pasteError={pasteError}
-                  onToggle={toggleChangedReference}
-                  onPaste={onPaste}
-                  monitoringSnapshots={monitoringSnapshotRefs}
-                  applicability={applicability}
-                  riskInput={riskInput}
-                  summaryFor={changeSummary}
-                />
-                <p className="ar-note">请选择前驱评估记录和变化依据。</p>
-              </>
-            )}
-          </Card>
-
-          <AssessmentSourceFields
-            key={fieldScopeKey}
-            scope={scope}
-            fields={sourceFieldFacts}
-            onChange={(fields) => updateSourceInput({ fields })}
-            onDraftChange={(draft) => updateSourceInput({ draft })}
-            evidenceReferences={supplementaryEvidenceReferences}
-            onEvidenceChange={(evidence) => updateSourceInput({ evidence })}
-          />
-          {riskInput?.kind === "external-risk-event" &&
-            pending.state.kind === "ready" &&
-            !riskSourceVersionRefs?.length && (
-              <p role="alert">当前范围未读到该事件的依据，请核对区段、资料权限并重新选择事件。</p>
-            )}
-          {hasPreparationEvidence && riskInput?.kind === "standardized-risk-record" && (
-            <PageStateView
-              state={riskSources.state}
-              title="风险证据来源"
-              onRetry={riskSources.retry}
-            >
-              {() => null}
-            </PageStateView>
-          )}
-          {sourceFieldDraft !== "" && (
-            <p role="status">请保存资料字段或放弃本次编辑后再启动评估。</p>
-          )}
-
-          <Card title="可选监测输入" style={{ marginTop: 16 }}>
-            <button
-              type="button"
-              className="ar-chip"
-              onClick={() => setMonitoringOpen((value) => !value)}
-            >
-              {monitoringOpen ? "收起监测输入" : "选择监测输入"}
-            </button>
-            {monitoringOpen && (
-              <MonitoringDirectory
-                key={JSON.stringify(scope)}
-                unit={unit}
-                selections={monitoringSelections}
-                onSelect={(seriesRef, selection) =>
-                  setMonitoringSelections((current) => {
-                    const next = { ...current };
-                    if (selection === null) delete next[seriesRef.reference.entityId];
-                    else next[seriesRef.reference.entityId] = selection;
-                    return next;
-                  })
-                }
-                seriesCursor={monitoringSeriesCursor}
-                onSeriesCursor={setMonitoringSeriesCursor}
-                snapshotCursor={monitoringSnapshotCursor}
-                onSnapshotCursor={setMonitoringSnapshotCursor}
+            {previousRecord !== null &&
+              !predecessorReady &&
+              predecessorRecord.state.kind !== "loading" &&
+              predecessorRecord.state.kind !== "idle" && (
+                <p role="alert">当前单元无法读取这条前驱评估记录，请重新选择。</p>
+              )}
+            {previousRecord !== null && (
+              <TechnicalDetails
+                items={[{ label: "前驱评估记录", value: referenceText(previousRecord.reference) }]}
               />
             )}
-            {monitoringSnapshotRefs.length === 0 ? (
-              <p className="ar-note">尚未选择监测快照。</p>
-            ) : (
-              <ul className="ar-ref-list">
-                {Object.values(monitoringSelections).map((selection) => (
-                  <li key={selection.seriesRef.reference.entityId}>
-                    {selection.monitoringObject} · {selection.monitoringIndicator} ·{" "}
-                    {displayRegisteredAt(selection.cutoff)}
-                    <TechnicalDetails
-                      items={[
-                        {
-                          label: "监测快照",
-                          value: referenceText(selection.snapshotRef.reference),
-                        },
-                      ]}
-                    />
-                  </li>
-                ))}
-              </ul>
+            {predecessors.state.kind === "ready" && predecessors.state.value !== null && (
+              <NextPageButton
+                nextCursor={predecessors.state.value.nextCursor}
+                onContinue={setPredecessorCursor}
+                label="续页（前驱）"
+              />
             )}
-          </Card>
-
-          <MissingItemsNotice
-            kinds={preparationMissingKinds}
-            state={entry.state}
-            onRetry={entry.retry}
-          />
-
-          <Card title="提交" style={{ marginTop: 16 }}>
-            {availability !== null && availability !== "allowed" && (
-              <p className="ar-note">请先核对当前范围、评估依据和启动权限。</p>
+            {riskInput === null && (
+              <p className="ar-note">前驱目录按所选精确风险输入查询，请先选择风险输入。</p>
             )}
-            <ConfirmButton
-              label="启动评估"
-              availability={availabilityFromBusiness(
-                availability === "allowed" && runnable ? "allowed" : "business-unavailable",
-                { kind: "business", actions: ["start-assessment"] },
-              )}
-              requiredPermission={{ kind: "business", actions: ["start-assessment"] }}
-              scope={scopeGuard}
-              intentRevision={identity}
-              createPlan={() => {
-                // 请求在打开确认这一刻定型：命令身份、幂等键与冻结输入此后不再重算。
-                if (
-                  !unit ||
-                  !runnable ||
-                  scopeGuard === undefined ||
-                  scopeGuard.kind !== "project" ||
-                  scope === null ||
-                  revisionRef === null ||
-                  riskInput === null ||
-                  applicability === null ||
-                  startChangedInputRefs.length === 0
-                )
-                  throw clientError("CONTRACT_INVALID");
-                const request = prepareStartAssessment(scopeGuard.projectId, {
-                  unit,
-                  commandId,
-                  entryMode: startMode,
-                  reason,
-                  changedInputRefs: startChangedInputRefs,
-                  ...(historicalBackfill
-                    ? { effectiveAt: new Date(effectiveAt).toISOString() }
-                    : {}),
-                  riskInput,
-                  spatialScopeRef: scope,
-                  projectRevisionRef: revisionRef,
-                  applicabilityMetadataSnapshotRef: applicability,
-                  ...(monitoringSnapshotRefs.length === 0 ? {} : { monitoringSnapshotRefs }),
-                  ...(riskSourceVersionRefs?.length ? { riskSourceVersionRefs } : {}),
-                  ...(hasPreparationEvidence
-                    ? {
-                        ...(sourceFieldFacts.length === 0 ? {} : { sourceFieldFacts }),
-                        ...(supplementaryEvidenceReferences.length === 0
-                          ? {}
-                          : { supplementaryEvidenceReferences }),
-                      }
-                    : {}),
-                  ...(entryMode === "reassess" && previousRecord !== null
-                    ? {
-                        previousAssessmentRecordRef: previousRecord,
-                      }
-                    : {}),
-                });
-                return {
-                  confirmationId: `confirm-${request.commandId}`,
-                  operationId: actionBranch,
-                  scope: scopeGuard,
-                  targets: [
-                    asContractReference(scope),
-                    asContractReference(revisionRef),
-                    asContractReference(riskInput),
-                    asContractReference(applicability),
-                    ...sourceFieldFacts.flatMap((field) =>
-                      field.evidenceReferences.map((ref) =>
-                        asContractReference({
-                          kind: "source-version",
-                          reference: ref.sourceVersion,
-                        }),
-                      ),
-                    ),
-                    ...supplementaryEvidenceReferences.map((reference) =>
-                      asContractReference({
-                        kind: "source-version",
-                        reference: reference.sourceVersion,
-                      }),
-                    ),
-                    ...(entryMode === "reassess" && previousRecord !== null
-                      ? [asContractReference(previousRecord)]
-                      : []),
-                  ],
-                  inputVersions: [
-                    {
-                      entityId: revisionRef.reference.entityId,
-                      versionId: revisionRef.reference.versionId,
-                    },
-                    {
-                      entityId: scope.reference.entityId,
-                      versionId: scope.reference.versionId,
-                    },
-                    {
-                      entityId: riskInput.reference.entityId,
-                      versionId: riskInput.reference.versionId,
-                    },
-                    {
-                      entityId: applicability.reference.entityId,
-                      versionId: applicability.reference.versionId,
-                    },
-                  ],
-                  expectedFacts: [
-                    entryMode === "reassess"
-                      ? "workflow-reassessment:v1"
-                      : "workflow-assessment:v1",
-                  ],
-                  summary: {
-                    action: historicalBackfill
-                      ? "补录历史评估"
-                      : entryMode === "reassess"
-                        ? "启动重新评估"
-                        : "启动风险评估",
-                    target: !hasPreparationEvidence
-                      ? "已选择的风险及评估依据"
-                      : [
-                          ...sourceFieldFacts.map(
-                            (field) =>
-                              `${field.documentType} · ${field.fieldPath.join(".")}：${String(field.value)}`,
-                          ),
-                          ...(supplementaryEvidenceReferences.length === 0
-                            ? []
-                            : [`评分依据 ${supplementaryEvidenceReferences.length} 段`]),
-                        ].join("；"),
-                    impact: "保存本次评估依据，评分和风险等级由系统按正式规则计算。",
-                  },
-                  externalEffects: !hasPreparationEvidence
-                    ? ["登记一次有限评估运行；评估依据在运行内冻结"]
-                    : [
-                        "先保存已核对的评分依据和独立评估准备",
-                        "准备成功后登记一次评估运行；失败后重试复用原命令身份",
-                      ],
-                  impact: "standard",
-                  commandId: request.commandId,
-                  idempotencyKey: request.commandId,
-                  request,
-                };
-              }}
-              submit={async (plan) => ({
-                kind: "reference",
-                resultRef: asContractReference(
-                  (await sendStartAssessment(plan.request)).workflowRunRef,
-                ),
-              })}
-              onSucceeded={(result) => {
-                if (identityRef.current.commandId !== commandId) return;
-                if (result.kind !== "reference" || !("reference" in result.resultRef)) return;
-                navigate(
-                  projectPath(
-                    `assessment/runs/${result.resultRef.reference.entityId}?version=${result.resultRef.reference.versionId}`,
-                  ),
-                );
-              }}
+            <ChangedInputPicker
+              changedRefs={changedRefs}
+              pasteError={pasteError}
+              onToggle={toggleChangedReference}
+              onPaste={onPaste}
+              monitoringSnapshots={monitoringSnapshotRefs}
+              applicability={applicability}
+              riskInput={riskInput}
+              summaryFor={changeSummary}
             />
-          </Card>
-        </>
+            <p className="ar-note">请选择前驱评估记录和变化依据。</p>
+          </>
+        )}
+      </Card>
+
+      <AssessmentSourceFields
+        key={fieldScopeKey}
+        scope={scope}
+        fields={sourceFieldFacts}
+        onChange={(fields) => updateSourceInput({ fields })}
+        onDraftChange={(draft) => updateSourceInput({ draft })}
+        evidenceReferences={supplementaryEvidenceReferences}
+        onEvidenceChange={(evidence) => updateSourceInput({ evidence })}
+      />
+      {riskInput?.kind === "external-risk-event" &&
+        pending.state.kind === "ready" &&
+        !riskSourceVersionRefs?.length && (
+          <p role="alert">当前范围未读到该事件的依据，请核对区段、资料权限并重新选择事件。</p>
+        )}
+      {hasPreparationEvidence && riskInput?.kind === "standardized-risk-record" && (
+        <PageStateView state={riskSources.state} title="风险证据来源" onRetry={riskSources.retry}>
+          {() => null}
+        </PageStateView>
       )}
+      {sourceFieldDraft !== "" && <p role="status">请保存资料字段或放弃本次编辑后再启动评估。</p>}
+
+      <Card title="可选监测输入" style={{ marginTop: 16 }}>
+        <button
+          type="button"
+          className="ar-chip"
+          onClick={() => setMonitoringOpen((value) => !value)}
+        >
+          {monitoringOpen ? "收起监测输入" : "选择监测输入"}
+        </button>
+        {monitoringOpen && (
+          <MonitoringDirectory
+            key={JSON.stringify(scope)}
+            unit={unit}
+            selections={monitoringSelections}
+            onSelect={(seriesRef, selection) =>
+              setMonitoringSelections((current) => {
+                const next = { ...current };
+                if (selection === null) delete next[seriesRef.reference.entityId];
+                else next[seriesRef.reference.entityId] = selection;
+                return next;
+              })
+            }
+            seriesCursor={monitoringSeriesCursor}
+            onSeriesCursor={setMonitoringSeriesCursor}
+            snapshotCursor={monitoringSnapshotCursor}
+            onSnapshotCursor={setMonitoringSnapshotCursor}
+          />
+        )}
+        {monitoringSnapshotRefs.length === 0 ? (
+          <p className="ar-note">尚未选择监测快照。</p>
+        ) : (
+          <ul className="ar-ref-list">
+            {Object.values(monitoringSelections).map((selection) => (
+              <li key={selection.seriesRef.reference.entityId}>
+                {selection.monitoringObject} · {selection.monitoringIndicator} ·{" "}
+                {displayRegisteredAt(selection.cutoff)}
+                <TechnicalDetails
+                  items={[
+                    {
+                      label: "监测快照",
+                      value: referenceText(selection.snapshotRef.reference),
+                    },
+                  ]}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      <MissingItemsNotice
+        kinds={preparationMissingKinds}
+        state={entry.state}
+        onRetry={entry.retry}
+      />
+
+      <Card title="提交" style={{ marginTop: 16 }}>
+        {availability !== null && availability !== "allowed" && (
+          <p className="ar-note">请先核对当前范围、评估依据和启动权限。</p>
+        )}
+        <ConfirmButton
+          label="启动评估"
+          availability={availabilityFromBusiness(
+            availability === "allowed" && runnable ? "allowed" : "business-unavailable",
+            { kind: "business", actions: ["start-assessment"] },
+          )}
+          requiredPermission={{ kind: "business", actions: ["start-assessment"] }}
+          scope={scopeGuard}
+          intentRevision={identity}
+          createPlan={() => {
+            // 请求在打开确认这一刻定型：命令身份、幂等键与冻结输入此后不再重算。
+            if (
+              !runnable ||
+              scopeGuard === undefined ||
+              scopeGuard.kind !== "project" ||
+              revisionRef === null ||
+              riskInput === null ||
+              applicability === null ||
+              startChangedInputRefs.length === 0
+            )
+              throw clientError("CONTRACT_INVALID");
+            const request = prepareStartAssessment(scopeGuard.projectId, {
+              unit,
+              commandId,
+              entryMode: startMode,
+              reason,
+              changedInputRefs: startChangedInputRefs,
+              ...(historicalBackfill ? { effectiveAt: new Date(effectiveAt).toISOString() } : {}),
+              riskInput,
+              spatialScopeRef: scope,
+              projectRevisionRef: revisionRef,
+              applicabilityMetadataSnapshotRef: applicability,
+              ...(monitoringSnapshotRefs.length === 0 ? {} : { monitoringSnapshotRefs }),
+              ...(riskSourceVersionRefs?.length ? { riskSourceVersionRefs } : {}),
+              ...(hasPreparationEvidence
+                ? {
+                    ...(sourceFieldFacts.length === 0 ? {} : { sourceFieldFacts }),
+                    ...(supplementaryEvidenceReferences.length === 0
+                      ? {}
+                      : { supplementaryEvidenceReferences }),
+                  }
+                : {}),
+              ...(entryMode === "reassess" && previousRecord !== null
+                ? {
+                    previousAssessmentRecordRef: previousRecord,
+                  }
+                : {}),
+            });
+            return {
+              confirmationId: `confirm-${request.commandId}`,
+              operationId: actionBranch,
+              scope: scopeGuard,
+              targets: [
+                asContractReference(scope),
+                asContractReference(revisionRef),
+                asContractReference(riskInput),
+                asContractReference(applicability),
+                ...sourceFieldFacts.flatMap((field) =>
+                  field.evidenceReferences.map((ref) =>
+                    asContractReference({
+                      kind: "source-version",
+                      reference: ref.sourceVersion,
+                    }),
+                  ),
+                ),
+                ...supplementaryEvidenceReferences.map((reference) =>
+                  asContractReference({
+                    kind: "source-version",
+                    reference: reference.sourceVersion,
+                  }),
+                ),
+                ...(entryMode === "reassess" && previousRecord !== null
+                  ? [asContractReference(previousRecord)]
+                  : []),
+              ],
+              inputVersions: [
+                {
+                  entityId: revisionRef.reference.entityId,
+                  versionId: revisionRef.reference.versionId,
+                },
+                {
+                  entityId: scope.reference.entityId,
+                  versionId: scope.reference.versionId,
+                },
+                {
+                  entityId: riskInput.reference.entityId,
+                  versionId: riskInput.reference.versionId,
+                },
+                {
+                  entityId: applicability.reference.entityId,
+                  versionId: applicability.reference.versionId,
+                },
+              ],
+              expectedFacts: [
+                entryMode === "reassess" ? "workflow-reassessment:v1" : "workflow-assessment:v1",
+              ],
+              summary: {
+                action: historicalBackfill
+                  ? "补录历史评估"
+                  : entryMode === "reassess"
+                    ? "启动重新评估"
+                    : "启动风险评估",
+                target: !hasPreparationEvidence
+                  ? "已选择的风险及评估依据"
+                  : [
+                      ...sourceFieldFacts.map(
+                        (field) =>
+                          `${field.documentType} · ${field.fieldPath.join(".")}：${String(field.value)}`,
+                      ),
+                      ...(supplementaryEvidenceReferences.length === 0
+                        ? []
+                        : [`评分依据 ${supplementaryEvidenceReferences.length} 段`]),
+                    ].join("；"),
+                impact: "保存本次评估依据，评分和风险等级由系统按正式规则计算。",
+              },
+              externalEffects: !hasPreparationEvidence
+                ? ["登记一次有限评估运行；评估依据在运行内冻结"]
+                : [
+                    "先保存已核对的评分依据和独立评估准备",
+                    "准备成功后登记一次评估运行；失败后重试复用原命令身份",
+                  ],
+              impact: "standard",
+              commandId: request.commandId,
+              idempotencyKey: request.commandId,
+              request,
+            };
+          }}
+          submit={async (plan) => ({
+            kind: "reference",
+            resultRef: asContractReference(
+              (await sendStartAssessment(plan.request)).workflowRunRef,
+            ),
+          })}
+          onSucceeded={(result) => {
+            if (identityRef.current.commandId !== commandId) return;
+            if (result.kind !== "reference" || !("reference" in result.resultRef)) return;
+            navigate(
+              projectPath(
+                `assessment/runs/${result.resultRef.reference.entityId}?version=${result.resultRef.reference.versionId}`,
+              ),
+            );
+          }}
+        />
+      </Card>
     </div>
   );
 }

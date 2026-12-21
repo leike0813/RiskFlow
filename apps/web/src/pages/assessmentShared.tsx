@@ -438,22 +438,18 @@ const riskInputParams = (params: URLSearchParams): AssessmentSelectionV1<KindRef
   };
 };
 
-/** `/assessment` 的本域选择：就地表单、入口模式与四组精确引用。 */
+/** `/assessment` 的本域选择：就地表单、入口模式与三组精确引用。 */
 export type AssessmentStartSelectionV1 = {
   /** `mode=start` 展开就地表单；缺省只列候选。 */
   readonly formOpen: boolean;
   readonly entryMode: AssessmentSelectionV1<"assess" | "reassess">;
   readonly riskInput: AssessmentSelectionV1<KindRef>;
-  readonly spatialScope: AssessmentSelectionV1<KindRef>;
   readonly applicability: AssessmentSelectionV1<KindRef>;
   readonly previousRecord: AssessmentSelectionV1<KindRef>;
-  /** 旧候选链接留下的非完整提示：只保留标识，不猜 kind 与版本。 */
-  readonly riskInputHint: string | null;
 };
 
 /**
  * 就地启动选择解析：参数不成套、重复或互相矛盾时整体不可用。
- * 旧 `riskInput=<entityId>` 提示只与完整三键并存且冲突时拒绝，不据此猜 kind 或版本。
  */
 export const parseAssessmentStartSelection = (
   params: URLSearchParams,
@@ -461,7 +457,6 @@ export const parseAssessmentStartSelection = (
   const mode = enumParam(params, "mode", ["start"]);
   const entryMode = enumParam(params, "entryMode", ["assess", "reassess"]);
   const riskInput = riskInputParams(params);
-  const spatialScope = refParams(params, "scope", "scopeVersion", "spatial-scope");
   const applicability = refParams(
     params,
     "applicability",
@@ -469,21 +464,12 @@ export const parseAssessmentStartSelection = (
     "applicability-metadata-snapshot",
   );
   const previousRecord = refParams(params, "previous", "previousVersion", "risk-assessment-record");
-  const hint = singleParam(params, "riskInput");
-  const hintValue = hint.present && hint.ok ? hint.value : null;
-  // 旧提示与完整三键并存时必须指向同一主体，否则拒绝而不是任选其一。
-  const hintConflicts =
-    hintValue !== null &&
-    riskInput.kind === "selected" &&
-    hintValue !== riskInput.value.reference.entityId;
   return {
     formOpen: mode.kind === "selected",
     entryMode,
-    riskInput: (hint.present && !hint.ok) || hintConflicts ? unavailable : riskInput,
-    spatialScope,
+    riskInput,
     applicability,
     previousRecord,
-    riskInputHint: hintValue,
   };
 };
 

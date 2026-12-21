@@ -4,12 +4,14 @@
  * 本场景只开单条风险等级预警，真实链路为：三项校验通过 → 人工采纳（含真实预测运行）
  * → UI 登记执行 → UI 登记反馈 → 回读精确偏差与校准建议 → C07 真实批准 → UI 创建未发布草案。
  */
+import { selectExecutionEvidence, adoptRecommendation } from "./business-assessment";
 import { expect, test } from "@playwright/test";
-import { startBusinessBrowserServer } from "./business-server.mjs";
+import { loginBusinessPage } from "./business-login";
+import { startBusinessBrowserServer, unitParams } from "./business-server.mjs";
 
 let server;
 test.beforeAll(async () => {
-  server = await startBusinessBrowserServer({ riskLevelOnly: true });
+  server = await startBusinessBrowserServer({ riskLevelOnly: true, pageMigration: true });
 }, 600_000);
 test.afterAll(async () => {
   await server?.close();
@@ -18,7 +20,7 @@ test.afterAll(async () => {
 /** 工程参数放首位：页面按 URL 自省工程上下文，深链的精确 version 只能跟在后面。 */
 const withProject = (path, extraParams = {}) => {
   const [base, existing = ""] = path.split("?");
-  const params = new URLSearchParams({ project: server.projectId });
+  const params = new URLSearchParams(unitParams(server));
   for (const [key, value] of new URLSearchParams(existing)) params.set(key, value);
   for (const [key, value] of Object.entries(extraParams)) params.set(key, value);
   params.set(
@@ -32,55 +34,7 @@ const withProject = (path, extraParams = {}) => {
   return `${base}?${params.toString()}`;
 };
 
-/**
- * 登录闸门的稳定定位。
- *
- * `getByLabel("登录名")` 在账号与权限页会命中「新建账号」表单里的同名字段——运维面登录后
- * 页面上仍有一个登录名输入，闸门判定就永远不成立。按登录表单独有的字段名定位。
- */
-const loginGate = (page) => page.locator('input[name="loginName"]');
-
-/** 会话仍有效时直接落在目标页，只有 401 才出现登录表单。 */
-const openWithLogin = async (page, path) => {
-  const target = `${server.origin}${path}`;
-  await page.goto(target);
-  // 登录闸门落得比首屏慢：会话自省 401 之后表单才出现。
-  // 原来只等 5 秒，慢启动时会把「还没落定」误判成「会话仍有效」，随后表单才出现、登录被跳过。
-  // 不能拿页壳当「已登录」的信号——登录闸门本身也渲染页壳。
-  const needsLogin = await loginGate(page)
-    .waitFor({ state: "visible", timeout: 30_000 })
-    .then(
-      () => true,
-      () => false,
-    );
-  if (needsLogin) {
-    // 提交最多两次：整页重载后首次点击偶尔落在控件接管之前，表单留在原地，
-    // 看着像登录失败，其实是提交没发出去。重填重发一次，仍不落下就如实判失败。
-    for (let attempt = 0; attempt < 2 && (await loginGate(page).count()) > 0; attempt += 1) {
-      await loginGate(page).fill(server.operatorLogin);
-      await page.getByLabel("密码").fill(server.accountPassword);
-      await page.getByRole("button", { name: "登录", exact: true }).click();
-      if (attempt === 0)
-        await Promise.race([
-          loginGate(page).waitFor({ state: "detached", timeout: 10_000 }),
-          page.waitForTimeout(10_000),
-        ]);
-    }
-  }
-  // 等登录闸门落下，再确认落在目标路由上。
-  // 只比路由，不比整串查询串：查询串由页面自己收口，运行页在 resolve 后会换成带 version 的深链。
-  // 根路径是 /overview 的入口别名，应用把地址规范化到 /overview，两者都算落定。
-  // 深链由应用在登录后自己导航过去；那种情况地址此刻还没到位，重放一次导航让判定落在确定地址上。
-  await expect(loginGate(page)).toHaveCount(0, { timeout: 60_000 });
-  const expectedPath = new URL(target).pathname;
-  const settled = (path) => path === expectedPath || (expectedPath === "/" && path === "/overview");
-  const currentPath = () => new URL(page.url()).pathname;
-  if (!settled(currentPath())) {
-    // 深链由应用在登录后自己导航过去；那种情况地址此刻还没到位，重放一次导航让判定落在确定地址上。
-    await page.goto(target);
-  }
-  expect(settled(currentPath())).toBe(true);
-};
+const openWithLogin = (page, path) => loginBusinessPage(page, server.operatorLogin, path, server);
 
 const expectConfirmationClosed = (page) =>
   expect(page.locator('dialog[aria-labelledby="confirmation-title"]')).toHaveCount(0, {
@@ -105,17 +59,6 @@ const revealReference = async (page, id) => {
   if (!(await details.evaluate((element) => element.hasAttribute("open"))))
     await details.locator("summary").click();
   await expect(details).toContainText(id);
-};
-
-const selectExecutionEvidence = async (page) => {
-  const picker = page.getByRole("group", { name: "执行证据", exact: true });
-  const select = picker.locator("select");
-  const option = select.locator("option").filter({ hasText: /C32 验收资料 A/ });
-  await expect(option).toHaveCount(1);
-  await select.selectOption((await option.getAttribute("value")) ?? "");
-  const segment = picker.locator("ul.ar-ref-list input[type='checkbox']").first();
-  await expect(segment).toBeVisible();
-  await segment.check();
 };
 
 const selectFeedbackArtifact = (page) =>
@@ -154,12 +97,6 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
       { projectId: server.projectId, branch, payload, command, id },
     );
   };
-  const started = await call(
-    "workflow.start-run",
-    { ...server.assessStartInput, entryMode: "assess" },
-    true,
-  );
-  expect(started.status, JSON.stringify(started.body)).toBe(200);
   const catalog = await call("warning-response.read", {
     operation: "warning-catalog",
     pageSize: 50,
@@ -171,7 +108,10 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
       operation: "warning-read",
       warningRecordRef: item.warningRecordRef,
     });
-    if (read.body.kind === "succeeded") {
+    if (
+      read.body.kind === "succeeded" &&
+      read.body.result.taskRef.reference.entityId === server.migrationTaskRef.reference.entityId
+    ) {
       warning = read.body.result;
       break;
     }
@@ -203,6 +143,15 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
     triggers.push(read.body.result.warningRecord.triggerType);
   }
   expect(triggers).toEqual(["风险等级超过风险可接受阈值"]);
+  const acknowledged = await call(
+    "warning-response.acknowledge",
+    {
+      warningRecordRef: warning.warningRecordRef,
+      warningResponseTaskRef: warning.taskRef,
+    },
+    true,
+  );
+  expect(acknowledged.body.kind, JSON.stringify(acknowledged.body)).toBe("succeeded");
   const recommendationRef = (await relations("recommendation"))[0];
   expect(recommendationRef).toBeTruthy();
   const recommendation = await call("warning-response.read", {
@@ -211,16 +160,7 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
   });
   expect(recommendation.body.result.validationResults).toHaveLength(3);
   expect(recommendation.body.result.validationResults.every((check) => check.pass)).toBe(true);
-  const adopted = await call(
-    "warning-response.adopt-recommendation",
-    {
-      responseRecommendationRef: recommendationRef,
-      decision: "adopted",
-      reasonCode: "level-only-verification",
-      preActionMonitoringSnapshotRef: server.settlementMonitoringSnapshotRef,
-    },
-    true,
-  );
+  const adopted = await adoptRecommendation(page, server, recommendationRef);
   expect(adopted.status, JSON.stringify(adopted.body)).toBe(200);
   expect(adopted.body.result.kind).toBe("adoption");
   expect(adopted.body.result.forecastRunRef).toBeTruthy();
@@ -240,7 +180,7 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
     .selectOption(JSON.stringify(recommendationRef));
   await page.getByLabel("执行发生时间").fill(await localDateTimeNow(page));
   await expect(page.getByRole("button", { name: "登记执行", exact: true })).toBeDisabled();
-  await selectExecutionEvidence(page);
+  await selectExecutionEvidence(page, server);
   await page.getByRole("button", { name: "登记执行", exact: true }).click();
   const executionResponse = page
     .waitForResponse((response) =>
@@ -332,7 +272,6 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
   await expect.poll(() => new URL(page.url()).pathname).toBe(taskWorkspacePath);
   const workspace = new URL(page.url());
   // 规范地址的工程参数由页面自行收口；这里保留地址以便刷新后重新进入同一选择。
-  const workspaceAddress = `${workspace.pathname}${workspace.search}`;
   expect(workspace.searchParams.get("tab")).toBe("calibration");
   expect(workspace.searchParams.get("recordKind")).toBe("calibration-suggestion");
   expect(workspace.searchParams.get("recordId")).toBe(calibrationSuggestionRef.reference.entityId);
@@ -358,46 +297,24 @@ test("单独风险等级预警经三项约束采纳后，经 UI 完成执行/反
   expect(calibrationView.knowledgeRevisionRef, "未批准前不得存在已发布知识修订").toBeUndefined();
 
   // ---- 真实 C07 批准后用 UI 以精确决定创建未发布草案 ----
-  const queue = await call("review-audit.read", {
-    kind: "decision-queue",
-    approvalPoint: "calibration-approval",
-    status: "submitted",
-    pageSize: 50,
-  });
-  expect(queue.status, JSON.stringify(queue.body)).toBe(200);
-  const approvalSubmission = queue.body.result.items.find(
-    (item) =>
-      item.approvalSubmissionRef.targetRef.reference.entityId ===
-      calibrationSuggestionRef.reference.entityId,
+  await page.getByRole("link", { name: /校准建议审批提交/ }).click();
+  await page.locator("[data-review-decision=approve-draft-creation] button").click();
+  const approval = page.waitForResponse((response) =>
+    response.url().endsWith("/commands/warning-response.approve-calibration"),
   );
-  expect(approvalSubmission).toBeTruthy();
-  const approved = await call(
-    "warning-response.approve-calibration",
-    {
-      approvalSubmissionRef: approvalSubmission.approvalSubmissionRef,
-      targetRef: approvalSubmission.approvalSubmissionRef.targetRef,
-      decision: { reviewType: "calibration-suggestion", kind: "approve-draft-creation" },
-    },
-    true,
-  );
-  expect(approved.status, JSON.stringify(approved.body)).toBe(200);
-  const reviewDecisionRef = approved.body.result.approvalDecisionRef;
-  // 刷新动作授权：replace 后的地址不带工程参数，按规范地址重新进入同一选择。
-  await openWithLogin(page, withProject(workspaceAddress));
-  await expect(page.locator("h1.page-title")).toBeVisible();
-  expect(new URL(page.url()).pathname).toBe(taskWorkspacePath);
-  expect(reviewDecisionRef.kind).toBe("approval-decision");
-  await page.getByRole("button", { name: "创建治理草案", exact: true }).click();
   const draftResponse = page
     .waitForResponse((response) =>
-      response.url().includes("/commands/warning-response.calibration-governance-draft"),
+      response.url().endsWith("/commands/warning-response.calibration-governance-draft"),
     )
     .then(async (response) => ({ status: response.status(), body: await response.json() }));
   await page.getByRole("dialog").getByRole("button", { name: "确认提交", exact: true }).click();
+  const approved = await (await approval).json();
+  expect(approved.result.approvalDecisionRef.kind).toBe("approval-decision");
   const { status: draftStatus, body: draftBody } = await draftResponse;
   expect(draftStatus, JSON.stringify(draftBody)).toBe(200);
   expect(draftBody.result.knowledgeRevisionRef).toBeTruthy();
   await expectConfirmationClosed(page);
+  await page.goto(workspace.href);
   await revealReference(page, draftBody.result.knowledgeRevisionRef.reference.entityId);
   const reread = await call("warning-response.read", {
     operation: "calibration-read",

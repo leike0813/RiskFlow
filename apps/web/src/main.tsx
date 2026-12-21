@@ -21,7 +21,8 @@ import {
   type EngineeringPageState,
 } from "./api/engineering.js";
 import { readEngineeringContext } from "./api/operations.js";
-import { readSystemIdentity } from "./api/agentAuditOperations.js";
+import { SystemActionsContext } from "./pages/ops/opsShared.js";
+import { readSystemIdentity, type SystemIdentityView } from "./api/agentAuditOperations.js";
 import { readMemberProjects } from "./api/engineeringWorkspace.js";
 import {
   PROJECT_DIRECTORY_REFRESH_EVENT,
@@ -413,13 +414,15 @@ const AppRoot = (): ReactNode => {
     session.kind === "authenticated" ? session.metadata.sessionRef.entityId : null;
   const [systemIdentity, setSystemIdentity] = useState<{
     sessionKey: string | null;
-    administrator: boolean | undefined;
-  }>({ sessionKey: null, administrator: undefined });
-  const systemAdministrator =
-    systemIdentity.sessionKey === identitySessionKey ? systemIdentity.administrator : undefined;
+    identity?: SystemIdentityView;
+  }>({ sessionKey: null });
+  const identity =
+    systemIdentity.sessionKey === identitySessionKey ? systemIdentity.identity : undefined;
+  const systemAdministrator = identity?.isSystemAdministrator;
+  const [identityRetry, setIdentityRetry] = useState(0);
   useEffect(() => {
     if (session.kind !== "authenticated") {
-      setSystemIdentity({ sessionKey: null, administrator: undefined });
+      setSystemIdentity({ sessionKey: null });
       return undefined;
     }
     const controller = new AbortController();
@@ -428,17 +431,16 @@ const AppRoot = (): ReactNode => {
         if (!controller.signal.aborted)
           setSystemIdentity({
             sessionKey: identitySessionKey,
-            administrator: identity.isSystemAdministrator,
+            identity,
           });
       },
       () => {
         // 身份读失败只表示资格未知：不据此显示管理入口，也不阻断其它页面。
-        if (!controller.signal.aborted)
-          setSystemIdentity({ sessionKey: identitySessionKey, administrator: undefined });
+        if (!controller.signal.aborted) setSystemIdentity({ sessionKey: identitySessionKey });
       },
     );
     return () => controller.abort();
-  }, [session.kind, identitySessionKey]);
+  }, [session.kind, identitySessionKey, identityRetry]);
   /**
    * 这里不再下发 pathname：`App` 自带 popstate 监听与会话跳转（匿名 → 带 `next` 的
    * 登录页、受限 → 带 `next` 的改密页），把 pathname 钉死会让这些跳转永不生效，
@@ -501,64 +503,80 @@ const AppRoot = (): ReactNode => {
       }
     >
       <DesignSystemProvider>
-        <SessionProvider value={sessionContextValue}>
-          <EngineeringGate
-            context={webContext}
-            directoryName={
-              memberProjects?.items.find((item) => item.projectId === webContext.projectId)?.name
-            }
-            search={search}
-            canReadBusiness={session.kind === "authenticated"}
-            canUseAgentTask={
-              projectActions.kind === "ready" &&
-              projectActions.actions.includes("read-project-business-facts")
-            }
-          >
-            <AppWithScopeOptions
-              session={session}
+        <SystemActionsContext.Provider value={identity?.allowedActions ?? []}>
+          <SessionProvider value={sessionContextValue}>
+            {pathname.startsWith("/ops/") &&
+              identitySessionKey &&
+              systemIdentity.sessionKey === identitySessionKey &&
+              !identity && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSystemIdentity({ sessionKey: null });
+                    setIdentityRetry((value) => value + 1);
+                  }}
+                >
+                  重试读取管理权限
+                </button>
+              )}
+            <EngineeringGate
               context={webContext}
-              registry={registry}
-              // 动作未知（未注入、检查中或技术故障）都不下发清单：壳层据此呈现
-              // 接缝不可用，而不是把未知当成无权或管理员。
-              {...(projectActions.kind === "ready" ? { actions: projectActions.actions } : {})}
-              // 系统管理入口只按服务端身份事实呈现；资格未知时不显示管理入口。
-              {...(systemAdministrator === undefined ? {} : { systemAdministrator })}
-              // 技术故障带安全原因与重试；停靠页签据此保留已获准位置而非解释为零事项。
-              actionFailure={
-                projectActions.kind === "failed"
-                  ? {
-                      error: projectActions.error,
-                      retry: () => refreshActions.current(),
-                    }
-                  : undefined
+              directoryName={
+                memberProjects?.items.find((item) => item.projectId === webContext.projectId)?.name
               }
-              projectOptions={projectOptions}
-              projectOptionsFailed={memberProjectFailed}
-              projectOptionsMore={
-                memberProjectFailed
-                  ? () => setMemberProjectTick((value) => value + 1)
-                  : memberProjects?.nextCursor === undefined || memberSessionKey === null
-                    ? undefined
-                    : () =>
-                        setMemberProjectPosition({
-                          sessionKey: memberSessionKey,
-                          cursor: memberProjects.nextCursor!,
-                        })
+              search={search}
+              canReadBusiness={session.kind === "authenticated"}
+              canUseAgentTask={
+                projectActions.kind === "ready" &&
+                projectActions.actions.includes("read-project-business-facts")
               }
-              onLogin={onLogin}
-              onChangePassword={onChangePassword}
-              onRetrySessionRestore={restoreSession}
-              onContextChange={setWebContext}
-              onLogout={async () => {
-                // 注销失败必须抛出：外壳据此保留会话并提供重试。
-                await client.logout(new AbortController().signal);
-                navigate("/login", { replace: true });
-                restoreSession();
-              }}
-              routeContent={routeContent}
-            />
-          </EngineeringGate>
-        </SessionProvider>
+            >
+              <AppWithScopeOptions
+                session={session}
+                context={webContext}
+                registry={registry}
+                // 动作未知（未注入、检查中或技术故障）都不下发清单：壳层据此呈现
+                // 接缝不可用，而不是把未知当成无权或管理员。
+                {...(projectActions.kind === "ready" ? { actions: projectActions.actions } : {})}
+                // 系统管理入口只按服务端身份事实呈现；资格未知时不显示管理入口。
+                {...(systemAdministrator === undefined ? {} : { systemAdministrator })}
+                // 技术故障带安全原因与重试；停靠页签据此保留已获准位置而非解释为零事项。
+                actionFailure={
+                  projectActions.kind === "failed"
+                    ? {
+                        error: projectActions.error,
+                        retry: () => refreshActions.current(),
+                      }
+                    : undefined
+                }
+                projectOptions={projectOptions}
+                projectOptionsFailed={memberProjectFailed}
+                projectOptionsMore={
+                  memberProjectFailed
+                    ? () => setMemberProjectTick((value) => value + 1)
+                    : memberProjects?.nextCursor === undefined || memberSessionKey === null
+                      ? undefined
+                      : () =>
+                          setMemberProjectPosition({
+                            sessionKey: memberSessionKey,
+                            cursor: memberProjects.nextCursor!,
+                          })
+                }
+                onLogin={onLogin}
+                onChangePassword={onChangePassword}
+                onRetrySessionRestore={restoreSession}
+                onContextChange={setWebContext}
+                onLogout={async () => {
+                  // 注销失败必须抛出：外壳据此保留会话并提供重试。
+                  await client.logout(new AbortController().signal);
+                  navigate("/login", { replace: true });
+                  restoreSession();
+                }}
+                routeContent={routeContent}
+              />
+            </EngineeringGate>
+          </SessionProvider>
+        </SystemActionsContext.Provider>
       </DesignSystemProvider>
     </ViewModeProvider>
   );

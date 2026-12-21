@@ -22,7 +22,7 @@ export interface EngineeringSelector {
 /**
  * 范围三元组的 URL 参数名。
  *
- * 既有 `scope`／`scopeVersion` 是页面自己的成套参数（评估启动选择、空间精确修订深链），
+ * 既有 `scope`／`scopeVersion` 是页面自己的成套参数（空间精确修订深链），
  * 复用会删改别人的参数；评估单元精确引用与本次工序因此另起参数名。
  */
 const SCOPE_REF_PARAM = "scopeRef";

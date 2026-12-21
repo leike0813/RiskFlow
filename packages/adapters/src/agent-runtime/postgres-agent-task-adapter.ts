@@ -102,6 +102,8 @@ import {
 import {
   ArtifactRefV1Schema,
   ArtifactStoreError,
+  mergeArtifactAccessSnapshots,
+  type ArtifactAccessSnapshotV1,
   type ArtifactRefV1,
   type ArtifactReferenceGuardV1,
   type ArtifactManifestReaderV1,
@@ -388,6 +390,14 @@ const commit = (input: {
   },
   events: [],
 });
+
+const resumePermission = (structured: boolean) =>
+  structured
+    ? ({
+        branch: "risk-identification.supplement",
+        action: "supplement-site-facts-and-corrections",
+      } as const)
+    : ({ branch: "agent-task.resume-task", action: "manage-assistant-task" } as const);
 
 const commandFor = (input: {
   readonly kind: string;
@@ -2329,6 +2339,46 @@ export class PostgresAgentTaskAdapter
     return result;
   }
 
+  async #resumeAccess(
+    valid: ResumeAgentTaskCommandV1,
+    scope: ArtifactAccessSnapshotV1 | undefined,
+    structured: boolean,
+  ) {
+    const { branch, action } = resumePermission(structured);
+    let evidenceAuthorization = valid.authorization;
+    let materialAccessDecisions: MaterialAccessDecisionV1[] = [];
+    if (scope) {
+      const access = this.#authorization;
+      if (access?.authorizeBusinessAction) {
+        const decision = await access.authorizeBusinessAction({
+          actorId: valid.actorId,
+          projectId: valid.projectId,
+          invocationId: `${valid.commandId}:evidence`,
+          branch,
+          actions: [action],
+          requestedSpatialScopeRefs: scope.spatialScopeRefs,
+          requestedSourceVersionRefs: [],
+          requestedSourceAccessGrantRefs: scope.sourceAccessGrantRefs,
+        });
+        if (decision.redacted)
+          throw new AgentRuntimeError(
+            makeAgentError({
+              code: "AGENT_AUTHORIZATION_DENIED",
+              category: "authorization",
+              stage: "resume.rule-facts.evidence",
+            }),
+          );
+        evidenceAuthorization = decision.context;
+      }
+      materialAccessDecisions = await this.#authorizeArtifactMaterials(
+        scope.materialAccessRequirements ?? [],
+        valid.actorId,
+        `${valid.commandId}:evidence`,
+      );
+    }
+    return { evidenceAuthorization, materialAccessDecisions };
+  }
+
   async prepareRuleFactInput(command: ResumeAgentTaskCommandV1) {
     const valid = ResumeAgentTaskCommandV1Schema.parse(command);
     if (
@@ -2346,11 +2396,10 @@ export class PostgresAgentTaskAdapter
     const input = valid.payload.ruleFactInput;
     const structured = "kind" in input;
     const attachment = structured && input.kind === "attach-record" ? input : undefined;
+    const record = attachment
+      ? await this.#referenceGuard.readManifest?.(valid.projectId, attachment.recordArtifactRef)
+      : undefined;
     if (attachment) {
-      const record = await this.#referenceGuard.readManifest?.(
-        valid.projectId,
-        attachment.recordArtifactRef,
-      );
       if (
         !record ||
         record.access.projectId !== valid.projectId ||
@@ -2366,6 +2415,14 @@ export class PostgresAgentTaskAdapter
           }),
         );
     }
+    const partial = await this.#referenceGuard.readManifest?.(
+      valid.projectId,
+      input.partialResultRef,
+    );
+    const scope = partial
+      ? mergeArtifactAccessSnapshots(record ? [partial.access, record.access] : [partial.access])
+      : undefined;
+    const access = await this.#resumeAccess(valid, scope, structured);
     const bytes = new TextEncoder().encode(
       JSON.stringify({
         schemaVersion: "1",
@@ -2384,10 +2441,11 @@ export class PostgresAgentTaskAdapter
         projectId: valid.projectId,
         actorId: valid.actorId,
         issuedAt: valid.issuedAt,
-        authorization: valid.authorization,
-        requiredAction: structured
-          ? "supplement-site-facts-and-corrections"
-          : "manage-assistant-task",
+        authorization: access.evidenceAuthorization,
+        ...(access.materialAccessDecisions.length
+          ? { materialAccessDecisions: access.materialAccessDecisions }
+          : {}),
+        requiredAction: resumePermission(structured).action,
         artifactKind: "diagnostic",
         purposeCode: "agent-resume-evidence",
         mediaType: "application/json",
@@ -2402,7 +2460,7 @@ export class PostgresAgentTaskAdapter
         yield bytes;
       })(),
     );
-    return result;
+    return { ...result, access };
   }
 
   async #prepareRuleFactReview(command: ResumeAgentTaskCommandV1) {
@@ -2510,49 +2568,19 @@ export class PostgresAgentTaskAdapter
       const taskRef = valid.payload.agentTaskRef;
       const supplement = "ruleFactInput" in valid.payload ? valid.payload.ruleFactInput : undefined;
       const structured = supplement && "kind" in supplement;
-      const branch = structured ? "risk-identification.supplement" : "agent-task.resume-task";
-      const action = structured ? "supplement-site-facts-and-corrections" : "manage-assistant-task";
+      const { branch, action } = resumePermission(!!structured);
       await this.#verify(valid.authorization, valid.projectId, branch, valid.commandId);
       const reviewSupplement =
         "ruleFactReview" in valid.payload ? valid.payload.ruleFactReview : undefined;
       const reviewResume = reviewSupplement ? await this.#prepareRuleFactReview(valid) : undefined;
-      const evidence =
-        reviewResume?.evidence ?? (supplement ? await this.prepareRuleFactInput(valid) : undefined);
+      const prepared = supplement ? await this.prepareRuleFactInput(valid) : undefined;
+      const evidence = reviewResume?.evidence ?? prepared;
       const evidenceRef =
         "resumeEvidenceRef" in valid.payload
           ? valid.payload.resumeEvidenceRef
           : DiagnosticArtifactRefV1Schema.parse(evidence?.artifactRef);
-      let evidenceAuthorization = valid.authorization;
-      let materialAccessDecisions: MaterialAccessDecisionV1[] = [];
-      if (evidence) {
-        const access = this.#authorization;
-        if (access?.authorizeBusinessAction) {
-          const decision = await access.authorizeBusinessAction({
-            actorId: valid.actorId,
-            projectId: valid.projectId,
-            invocationId: `${valid.commandId}:evidence`,
-            branch,
-            actions: [action],
-            requestedSpatialScopeRefs: evidence.manifest.access.spatialScopeRefs,
-            requestedSourceVersionRefs: [],
-            requestedSourceAccessGrantRefs: evidence.manifest.access.sourceAccessGrantRefs,
-          });
-          if (decision.redacted)
-            throw new AgentRuntimeError(
-              makeAgentError({
-                code: "AGENT_AUTHORIZATION_DENIED",
-                category: "authorization",
-                stage: "resume.rule-facts.evidence",
-              }),
-            );
-          evidenceAuthorization = decision.context;
-        }
-        materialAccessDecisions = await this.#authorizeArtifactMaterials(
-          evidence.manifest.access.materialAccessRequirements ?? [],
-          valid.actorId,
-          `${valid.commandId}:evidence`,
-        );
-      }
+      const { evidenceAuthorization, materialAccessDecisions } =
+        prepared?.access ?? (await this.#resumeAccess(valid, evidence?.manifest.access, false));
       const atomic = commandFor({
         kind: branch,
         commandId: valid.commandId,

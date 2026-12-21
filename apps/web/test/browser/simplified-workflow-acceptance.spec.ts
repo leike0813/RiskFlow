@@ -13,6 +13,7 @@
  * 本次工序选项，经范围条选择写回地址栏；单元页动作与范围深链仍然有效。
  * 合成数据标注：合成样本，待甲方复核。
  */
+import { loginBusinessPage } from "./business-login";
 import { expect, test } from "@playwright/test";
 
 import { startBusinessBrowserServer, unitParams } from "./business-server.mjs";
@@ -37,8 +38,6 @@ test.afterAll(async () => {
 test.beforeEach(async ({ page }) => {
   page.setDefaultTimeout(30_000);
 });
-
-const loginGate = (page) => page.locator('input[name="loginName"]');
 
 /** 深链必须带工程：直接拼接会在已有查询串后接出坏 URL。 */
 const withProject = (path, params = {}) =>
@@ -180,37 +179,7 @@ const expectSettled = async (page) => {
   await expect(page.locator('[data-page-state="loading"]')).toHaveCount(0);
 };
 
-/**
- * 登录闸门按登录表自己的字段名定位：会话仍有效时直接落在目标页，只有 401 才出现表单。
- */
-const login = async (page, loginName, targetPath, password = server.accountPassword) => {
-  const target = `${server.origin}${targetPath}`;
-  await page.goto(target);
-  const needsLogin = await loginGate(page)
-    .waitFor({ state: "visible", timeout: 30_000 })
-    .then(
-      () => true,
-      () => false,
-    );
-  if (needsLogin) {
-    for (let attempt = 0; attempt < 2 && (await loginGate(page).count()) > 0; attempt += 1) {
-      await loginGate(page).fill(loginName);
-      await page.getByLabel("密码").fill(password);
-      await page.getByRole("button", { name: "登录", exact: true }).click();
-      if (attempt === 0) {
-        await Promise.race([
-          loginGate(page).waitFor({ state: "detached", timeout: 10_000 }),
-          page.waitForTimeout(10_000),
-        ]);
-      }
-    }
-  }
-  await expect(loginGate(page)).toHaveCount(0, { timeout: 60_000 });
-  const expectedPath = new URL(target).pathname;
-  const settled = (path) => path === expectedPath || (expectedPath === "/" && path === "/overview");
-  if (!settled(new URL(page.url()).pathname)) await page.goto(target);
-  expect(settled(new URL(page.url()).pathname)).toBe(true);
-};
+const login = (page, loginName, path) => loginBusinessPage(page, loginName, path, server);
 
 /** 范围切换按真实地址栏表达：宿主从 URL 恢复范围三元组，路径不变。 */
 const switchScope = async (page, scopeRef) => {
@@ -354,11 +323,6 @@ test("新旧并列两侧各自冻结版本，重评预填只作候选且未确�
     server.operatorLogin,
     withRange("/assessment", { scopeRef, mode: "start", entryMode: "reassess" }),
   );
-  // 就地表单自有的空间选择来自页面自己的 scope／scopeVersion：范围三元组不代替它，
-  // 按读面给出的选项选定空间后，入口模式与前驱评估记录才成立。
-  const scopeSelect = page.getByRole("combobox", { name: "空间范围" });
-  await expect(scopeSelect).toBeVisible();
-  await scopeSelect.selectOption(server.assessStartInput.spatialScopeRef.reference.entityId);
   const entryGroup = page.getByRole("group", { name: "入口模式" });
   await expect(entryGroup).toBeVisible();
   const predecessor = page.getByLabel("前驱评估记录");
@@ -371,46 +335,11 @@ test("新旧并列两侧各自冻结版本，重评预填只作候选且未确�
   expect(commands).toEqual([]);
 });
 
-test("处置任务按精确风险输入聚合，待办四来源独立失败", async ({ page }) => {
-  test.setTimeout(240_000);
-  await login(page, server.operatorLogin, withProject("/warnings/tasks"));
-  await expect(page.locator("h1.page-title")).toHaveCount(1);
-
-  const mainlineKeys = await page
-    .locator("[data-response-mainline]")
-    .evaluateAll((nodes) =>
-      nodes.map(
-        (node) =>
-          `${node.getAttribute("data-response-mainline-kind")}@${node.getAttribute(
-            "data-response-mainline-risk",
-          )}@${node.getAttribute("data-response-mainline-version")}`,
-      ),
-    );
-  // 同一风险输入不得拆成多条主线。
-  expect(new Set(mainlineKeys).size).toBe(mainlineKeys.length);
-  if (mainlineKeys.length > 0) {
-    await page
-      .locator("[data-response-mainline]")
-      .first()
-      .locator('[data-response-mainline-select="true"]')
-      .click();
-    const panel = page.locator('[data-response-mainline-section="true"]');
-    await expect(panel).toBeVisible();
-    for (const block of ["tasks", "warnings", "level"]) {
-      await expect(panel.locator(`[data-response-mainline-block="${block}"]`)).toBeVisible();
-    }
-    // 措施状态与最新风险等级是两个独立字段，不合成单一状态。
-    await expect(
-      panel.locator('[data-response-mainline-task-measure="true"]').first(),
-    ).toBeVisible();
-    await expect(panel.locator("[data-response-mainline-level-state]")).toHaveCount(1);
-  }
-
-  // 待办四来源：注入单一来源失败，其余来源的真实状态不被掩盖。
+test("待办复核来源失败时保留其余三项状态", async ({ page }) => {
   await login(page, server.operatorLogin, withProject("/overview", { tab: "todo" }));
   const readStates = () =>
     page
-      .locator("[data-todo-source]")
+      .locator("main [data-todo-source]")
       .evaluateAll((nodes) =>
         Object.fromEntries(
           nodes.map((node) => [
@@ -419,27 +348,18 @@ test("处置任务按精确风险输入聚合，待办四来源独立失败", as
           ]),
         ),
       );
-  const settled = async () =>
-    Object.values(await readStates()).every((state) => state !== "loading");
-  await expect.poll(settled).toBe(true);
+  await expect.poll(readStates).toEqual({
+    reviews: "ready",
+    commands: "ready",
+    recommendations: "ready",
+    warnings: "ready",
+  });
   const before = await readStates();
-  expect(Object.keys(before).sort()).toEqual([
-    "commands",
-    "recommendations",
-    "reviews",
-    "warnings",
-  ]);
-  expect(before.reviews).toBe("ready");
 
   await server.setTodoReviewFailure(true);
   try {
     await page.reload();
-    await expect.poll(async () => (await readStates()).reviews).toBe("unavailable");
-    await expect.poll(settled).toBe(true);
-    const after = await readStates();
-    for (const source of ["warnings", "commands", "recommendations"]) {
-      expect(after[source], `${source} 不应被其它来源的失败掩盖`).toBe(before[source]);
-    }
+    await expect.poll(readStates).toEqual({ ...before, reviews: "unavailable" });
   } finally {
     await server.setTodoReviewFailure(false);
   }

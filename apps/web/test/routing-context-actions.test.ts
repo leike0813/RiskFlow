@@ -584,7 +584,7 @@ describe("评估域 URL 精确选择", () => {
   it("成套引用才可用，缺一半不补齐", () => {
     const complete = parseAssessmentStartSelection(
       new URLSearchParams(
-        "mode=start&entryMode=reassess&riskKind=standardized-risk-record&riskId=risk-1&riskVersion=v2&scope=scope-1&scopeVersion=sv1&applicability=app-1&applicabilityVersion=av1&previous=rec-1&previousVersion=rv1",
+        "mode=start&entryMode=reassess&riskKind=standardized-risk-record&riskId=risk-1&riskVersion=v2&applicability=app-1&applicabilityVersion=av1&previous=rec-1&previousVersion=rv1",
       ),
     );
     expect(complete.formOpen).toBe(true);
@@ -595,10 +595,6 @@ describe("评估域 URL 精确选择", () => {
         kind: "standardized-risk-record",
         reference: { entityId: "risk-1", versionId: "v2" },
       },
-    });
-    expect(complete.spatialScope).toEqual({
-      kind: "selected",
-      value: { kind: "spatial-scope", reference: { entityId: "scope-1", versionId: "sv1" } },
     });
     expect(complete.applicability.kind).toBe("selected");
     expect(complete.previousRecord.kind).toBe("selected");
@@ -616,26 +612,6 @@ describe("评估域 URL 精确选择", () => {
     }
     // 全缺省时是缺省，不是不可用。
     expect(parseAssessmentStartSelection(new URLSearchParams("")).riskInput.kind).toBe("absent");
-  });
-
-  it("旧候选链接的非完整提示不猜种类与版本，与完整三键冲突时拒绝", () => {
-    const hintOnly = parseAssessmentStartSelection(new URLSearchParams("riskInput=risk-1"));
-    expect(hintOnly.riskInput).toEqual({ kind: "absent" });
-    expect(hintOnly.riskInputHint).toBe("risk-1");
-
-    const agreeing = parseAssessmentStartSelection(
-      new URLSearchParams(
-        "riskInput=risk-1&riskKind=standardized-risk-record&riskId=risk-1&riskVersion=v1",
-      ),
-    );
-    expect(agreeing.riskInput.kind).toBe("selected");
-
-    const conflicting = parseAssessmentStartSelection(
-      new URLSearchParams(
-        "riskInput=risk-9&riskKind=standardized-risk-record&riskId=risk-1&riskVersion=v1",
-      ),
-    );
-    expect(conflicting.riskInput.kind).toBe("unavailable");
   });
 
   it("记录页与矩阵页的主体选择互斥且各自成套", () => {

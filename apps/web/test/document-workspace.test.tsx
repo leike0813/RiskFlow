@@ -18,7 +18,6 @@ import {
   prepareRecoveryImport,
   readerPagesReducer,
   registrationConfirmationFactsV1,
-  sourceRegistrationModeV1,
   uploadStagedFiles,
   withDocumentFileName,
 } from "../src/pages/DocumentWorkspace";
@@ -80,17 +79,7 @@ const originalPage = (value: {
   );
 
 describe("工程资料工作区局部交互", () => {
-  it("已有解析结果直接登记，确认摘要列出类型、交付时间和覆盖区段", () => {
-    const parsed = item("item-parsed", "编制依据.docx", 8, { parseStatus: "succeeded" });
-    expect(sourceRegistrationModeV1([parsed])).toEqual({
-      label: "登记为工程资料",
-      parse: false,
-    });
-    expect(sourceRegistrationModeV1([item("item-new", "施工日志.docx", 8)])).toEqual({
-      label: "登记并解析",
-      parse: true,
-    });
-
+  it("确认摘要列出类型、交付时间和覆盖区段", () => {
     expect(
       registrationConfirmationFactsV1([
         {

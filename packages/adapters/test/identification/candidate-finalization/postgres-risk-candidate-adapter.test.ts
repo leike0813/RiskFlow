@@ -1469,6 +1469,7 @@ describe("PostgreSQL risk candidate finalization persistence", () => {
     });
     const envelope = recordEnvelope(write.riskRecordId, write.versionId);
 
+    const rival = { ...write, commandId: `${write.commandId}:rival` };
     const [left, right] = await Promise.all([
       insertRecordsThroughTransaction(fixture!, {
         rows: [write],
@@ -1477,12 +1478,13 @@ describe("PostgreSQL risk candidate finalization persistence", () => {
         auditEntryId: `${write.commandId}:audit`,
       }),
       insertRecordsThroughTransaction(fixture!, {
-        rows: [write],
+        rows: [rival],
         records: [envelope],
-        commandId: `${write.commandId}:rival`,
-        auditEntryId: `${write.commandId}:rival:audit`,
+        commandId: rival.commandId,
+        auditEntryId: `${rival.commandId}:audit`,
       }),
     ]);
+    expect([left.failed, right.failed]).toEqual([false, false]);
     expect([left.outcome?.kind, right.outcome?.kind].sort()).toEqual(["inserted", "replayed"]);
     expect(
       await countRows(fixture!, {

@@ -108,7 +108,7 @@ export default function PendingAssessmentPage() {
 }
 
 function PendingAssessmentQueue() {
-  const { context, state: engineering } = useEngineering();
+  const { state: engineering } = useEngineering();
   const currentUnit = useCurrentUnit();
   const currentUnitKey = JSON.stringify(currentUnit ?? null);
   const projectPath = useProjectPath();
@@ -121,14 +121,7 @@ function PendingAssessmentQueue() {
   // 就地表单与候选同页：URL 上的 mode=start 展开表单，参数不自动提交。
   const startSelection = useMemo(() => parseAssessmentStartSelection(searchParams), [searchParams]);
   const formOpen = startSelection.formOpen;
-  const spatialScope =
-    startSelection.spatialScope.kind === "selected"
-      ? startSelection.spatialScope.value
-      : startSelection.spatialScope.kind === "absent"
-        ? allScopes
-          ? null
-          : (currentUnit?.businessSpatialScopeRef ?? context.spatialScopeRef)
-        : null;
+  const spatialScope = allScopes ? null : (currentUnit?.businessSpatialScopeRef ?? null);
   const queryKey = JSON.stringify([riskInputKind, spatialScope, allScopes, currentUnitKey]);
   const [pageCursor, setPageCursor] = useState<{ key: string; cursor: string | undefined }>();
   const cursor = pageCursor?.key === queryKey ? pageCursor.cursor : undefined;
@@ -296,6 +289,7 @@ function PendingAssessmentQueue() {
       title: "待评估风险",
       width: 280,
       render: (row) => {
+        if (allScopes) return null;
         const riskInput = tableRow<PendingRiskItemView>(row).riskInput;
         return (
           <div className="ar-cell">
@@ -582,7 +576,7 @@ function PendingAssessmentQueue() {
                     ? "查看外部风险事件请取消全部范围，选择具体单元。"
                     : "请先选择评估单元和工序。"}
                   {!formOpen && !allScopes && (
-                    <Link to={projectPath(`${pages.S4.path}?mode=start`)}>选择空间</Link>
+                    <Link to={projectPath(`${pages.S4.path}?mode=start`)}>启动评估</Link>
                   )}
                 </p>
               ) : (
@@ -605,7 +599,14 @@ function PendingAssessmentQueue() {
         {formOpen && !allScopes && (
           <div style={{ marginTop: 16 }}>
             {currentUnit ? (
-              <AssessmentStartSection key={currentUnitKey} />
+              <AssessmentStartSection
+                key={currentUnitKey}
+                unit={currentUnit}
+                selection={startSelection}
+                initialEntry={entry}
+                initialPending={cursor === undefined ? pending : undefined}
+                initialKind={riskInputKind}
+              />
             ) : (
               <p className="ar-note">请先选择评估单元和本次工序。</p>
             )}

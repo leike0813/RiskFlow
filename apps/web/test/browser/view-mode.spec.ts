@@ -17,7 +17,8 @@ const modeButton = (page: Page, mode: "simple" | "full") =>
   page.getByRole("button", { name: mode === "simple" ? "简洁视图" : "完整视图", exact: true });
 
 async function login(page: Page, administrator = false) {
-  await page.goto(`${server.origin}/overview?project=${server.projectId}`);
+  if (page.url() === "about:blank")
+    await page.goto(`${server.origin}/overview?project=${server.projectId}`);
   await page
     .locator('input[name="loginName"]')
     .fill(administrator ? server.administratorLogin : server.operatorLogin);
@@ -40,7 +41,7 @@ test("账号默认、持久化、输入和深链在切换后保持", async ({ pa
   expect(page.url()).toBe(url);
   await page.reload();
   await expect(modeButton(page, "simple")).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("[data-administrator-route]")).toHaveCount(0);
+  await expect(page.locator("a[data-user-role='administrator']")).toHaveCount(0);
 });
 
 test("系统管理员默认完整、账号隔离、登出重登保留手动选择", async ({ page }) => {
@@ -55,7 +56,10 @@ test("系统管理员默认完整、账号隔离、登出重登保留手动选�
   await page.getByRole("button", { name: "登出", exact: true }).click();
   await login(page, true);
   await expect(modeButton(page, "simple")).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("[data-administrator-route]")).toHaveCount(5);
+  await expect(page.locator("a[data-user-role='administrator']")).toHaveCount(1);
+  await page.locator(".app-user-menu > summary").click();
+  await page.locator("a[data-user-role=administrator]").click();
+  await expect(page).toHaveURL((url) => url.pathname === "/ops");
 });
 
 test("存储读取失败仍可手动切换", async ({ page }) => {
@@ -131,8 +135,10 @@ test("生产页面双模式对照与桌面窗口可用性", async ({ page }, tes
     await page.goto(`${server.origin}/overview?project=${server.projectId}`);
     await modeButton(page, "simple").click();
     await expect(page.locator(".app-user-menu > summary")).toBeInViewport();
-    const user = await page.locator(".app-user-menu > summary").boundingBox();
+    const closeDock = page.getByRole("button", { name: "关闭停靠区", exact: true });
+    if (await closeDock.isVisible()) await closeDock.click();
     const dock = await page.getByRole("button", { name: "打开停靠区", exact: true }).boundingBox();
+    const user = await page.locator(".app-user-menu > summary").boundingBox();
     expect(user).not.toBeNull();
     expect(dock).not.toBeNull();
     expect(user!.x + user!.width).toBeLessThanOrEqual(dock!.x);

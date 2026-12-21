@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
+import { requiredActionsForBranchV1 } from "@riskflow/contracts/ports";
 import type { ArtifactStoreV1 } from "../../src/artifacts/index.js";
 import type {
   AtomicCommandV1,
@@ -1005,6 +1006,7 @@ const transactionUnitFixture = (
 
 describe("bounded artifact read and immutable set resolution", () => {
   const set = makeAssessmentConfigurationFixtureSet();
+  const actions = requiredActionsForBranchV1("knowledge-modeling.assessment-basis");
   const authorization = {
     schemaVersion: "2",
     authorizationContextRef: {
@@ -1013,7 +1015,7 @@ describe("bounded artifact read and immutable set resolution", () => {
     },
     actorId: "reader-1",
     projectId: set.projectId,
-    grantedActions: ["assemble-applicable-rule-set", "submit-rule-and-knowledge-revision"],
+    grantedActions: [...actions],
     spatialScopeRefs: [],
     sourceAccessGrantRefs: [],
     authorizationPolicyRef: { entityId: "access-policy", versionId: "v1" },
@@ -1044,7 +1046,7 @@ describe("bounded artifact read and immutable set resolution", () => {
     requestId: `read-${definitionType}`,
     idempotencyKey: `read-${definitionType}`,
     requestedAt: "2030-01-01T00:00:01.000Z",
-    requiredAction: "assemble-applicable-rule-set" as const,
+    requiredAction: actions[0],
     authorization: {
       ...authorization,
       projectId: overrides.authorizationProjectId ?? set.projectId,

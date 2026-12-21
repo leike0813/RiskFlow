@@ -603,6 +603,24 @@ const AppShellBody = ({
       setSelfPathname(path);
     }
   };
+  // 仅主动切换范围时丢弃评估输入，刷新或打开精确深链仍恢复选择。
+  const rangeChangeParams = () => {
+    const params = new URLSearchParams(window.location.search);
+    if (window.location.pathname === pages.S4.path && !params.has("tab")) {
+      for (const key of [
+        "riskKind",
+        "riskId",
+        "riskVersion",
+        "applicability",
+        "applicabilityVersion",
+        "previous",
+        "previousVersion",
+      ]) {
+        params.delete(key);
+      }
+    }
+    return params;
+  };
   /**
    * 上下文栏是工程选择的真实来源，选完必须写回地址栏。
    * 不写回有两个后果：URL→上下文的同步（依赖整条路由目标）会在同一页上任何 search
@@ -610,7 +628,7 @@ const AppShellBody = ({
    */
   const writeProjectToUrl = (projectId: string | null): void => {
     if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
+    const params = rangeChangeParams();
     if (params.get("project") !== projectId) {
       if (projectId === null) params.delete("project");
       else params.set("project", projectId);
@@ -638,7 +656,7 @@ const AppShellBody = ({
     process?: WebContextV1["engineeringProcessRef"],
   ): void => {
     if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
+    const params = rangeChangeParams();
     if (spatialScopeRef === null) params.delete("scopeRef");
     else
       params.set(
@@ -658,7 +676,7 @@ const AppShellBody = ({
     engineeringProcessRef: WebContextV1["engineeringProcessRef"] | null,
   ): void => {
     if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
+    const params = rangeChangeParams();
     if (!engineeringProcessRef) params.delete("processRef");
     else
       params.set(

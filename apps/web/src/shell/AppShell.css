@@ -504,6 +504,11 @@ button[disabled] {
   flex: 1;
 }
 
+/* 关闭态靠 hidden 属性收起；作者 display 会盖掉 UA 的 [hidden]，这里显式恢复。 */
+.dock-panel[hidden] {
+  display: none;
+}
+
 .dock-toolbar {
   display: flex;
   align-items: center;

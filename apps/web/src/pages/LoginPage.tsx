@@ -120,18 +120,29 @@ export default function LoginPage() {
                 />
               </label>
 
-              <label className="login-field">
-                <span className="login-field-label">密码</span>
+              <div className="login-field">
+                {/*
+                  帮助文字不能并入 label：它会并入可访问名，把「密码」变成
+                  「密码 登录口令仅用于本次身份核验。」，精确标签定位与读屏名称都失真。
+                  这里用 htmlFor/id 关联，帮助文字改作 aria-describedby 描述。
+                */}
+                <label className="login-field-label" htmlFor="login-password">
+                  密码
+                </label>
                 <input
+                  id="login-password"
                   name="password"
                   type="password"
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                   autoComplete="current-password"
+                  aria-describedby="login-password-help"
                   required
                 />
-                <span className="login-field-help">登录口令仅用于本次身份核验。</span>
-              </label>
+                <span className="login-field-help" id="login-password-help">
+                  登录口令仅用于本次身份核验。
+                </span>
+              </div>
 
               {error !== null && (
                 <div className="login-error" role="alert">

@@ -44,19 +44,6 @@
   font-weight: 600;
 }
 
-.op-guard-panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.op-guard-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
 .op-context {
   margin: 0;
   color: var(--text-2);

@@ -1290,17 +1290,6 @@ export const acceptedEventRefFor = (groupId: string): DomainEventRefV1 => ({
   eventVersion: 1,
 });
 
-/** I8 验收动作身份后缀：由本轮已决决定集确定性派生（与图同一算法）。 */
-export const acceptanceSuffixFor = (
-  decisions: readonly {
-    readonly kind: string;
-    readonly reference: { readonly entityId: string; readonly versionId: string };
-  }[],
-): string =>
-  `I8:${sha256CanonicalJson(
-    decisions.map((ref) => `${ref.kind}/${ref.reference.entityId}/${ref.reference.versionId}`),
-  ).slice(0, 32)}`;
-
 export const reviewDecisionRefFor = (groupId: string) =>
   refOf(
     "approval-decision",

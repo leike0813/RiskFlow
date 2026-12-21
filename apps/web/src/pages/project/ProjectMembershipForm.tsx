@@ -46,6 +46,7 @@ export interface WorkspaceMembershipInputV1 {
 }
 
 export interface ProjectMembershipFormPropsV1 {
+  readonly scopeLabel: (scopeId: string) => string;
   readonly memberships: readonly WorkspaceMembershipOptionV1[];
   readonly scopes: readonly WorkspaceScopeOptionV1[];
   readonly onSubmit: (input: WorkspaceMembershipInputV1) => void;
@@ -195,6 +196,7 @@ export function WorkspacePageMore({
 }
 
 export function ProjectMembershipForm({
+  scopeLabel,
   memberships,
   scopes,
   onSubmit,
@@ -220,11 +222,6 @@ export function ProjectMembershipForm({
   if (selected === undefined) issues.push("请选择要修改的现有工程成员");
   if (selected !== undefined && role === "") issues.push("请选择工程角色");
   if (selected !== undefined && scopeRefs.length === 0) issues.push("至少保留一个空间范围");
-
-  const refLabel = (ref: WorkspaceKindRefV1 | WorkspaceScopeOptionV1): string => {
-    const entityId = "scopeRef" in ref ? ref.scopeRef.entityId : ref.reference.entityId;
-    return entityId;
-  };
 
   return (
     <div className="pjwf-form" data-form="membership">
@@ -308,14 +305,10 @@ export function ProjectMembershipForm({
         >
           {optionIds.map((entityId) => {
             const directory = scopeById.get(entityId);
-            const memberRef = selected?.spatialScopeRefs.find(
-              (ref) => ref.reference.entityId === entityId,
-            );
-            const label = directory === undefined ? memberRef : directory;
             const inactive = directory?.status === "inactive";
             return (
               <option key={entityId} value={entityId}>
-                {label === undefined ? entityId : refLabel(label)}
+                {scopeLabel(entityId)}
                 {inactive ? "（已停用）" : ""}
               </option>
             );

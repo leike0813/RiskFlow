@@ -1,6 +1,7 @@
 /** 06 页面验收。合成样本，待甲方复核。 */
 import { expect, test, type Page } from "@playwright/test";
 import { startBusinessBrowserServer, unitParams } from "./business-server.mjs";
+import { loginBusinessPage } from "./business-login";
 
 let server: Awaited<ReturnType<typeof startBusinessBrowserServer>>;
 let query: string;
@@ -16,14 +17,12 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => server?.close());
 
-async function login(page: Page, role = "operator") {
-  await page.goto(server.origin + "/login");
-  await page.locator("input[name=loginName]").fill(server[role + "Login"]);
-  await page
-    .locator("input[name=password]")
-    .fill(role === "administrator" ? server.administratorPassword : server.accountPassword);
-  await page.locator("form button").click();
-  await expect(page.locator(".app-user-menu")).toBeVisible();
+async function login(page: Page, role = "operator", path = "/overview") {
+  await loginBusinessPage(page, server[role + "Login"], path, {
+    origin: server.origin,
+    accountPassword:
+      role === "administrator" ? server.administratorPassword : server.accountPassword,
+  });
   return page.locator("#main-content");
 }
 
@@ -73,7 +72,10 @@ test("缺单元停读，旧地址不跳转，看板携带单元", async ({ page 
   ).toEqual([]);
   for (const path of ["/ops/backup", "/review-audit", "/projects/overview"]) {
     await page.goto(server.origin + path + query);
-    await expect(main.locator('section[data-page-state="unavailable"]')).toContainText("not-found");
+    const unavailable = main.locator('section[data-page-state="unavailable"]');
+    await expect(unavailable).toBeVisible();
+    await expect(unavailable).toContainText("页面不存在");
+    await expect(unavailable).not.toContainText("not-found");
     expect(new URL(page.url()).pathname).toBe(path);
   }
   const dashboard = page.waitForRequest(
@@ -127,11 +129,16 @@ test("系统管理员管理公共资料和工作流", async ({ page }) => {
 });
 
 test("工程准备读取三类绑定和精确版本", async ({ page }) => {
-  const main = await login(page);
-  await page.goto(server.origin + "/scope" + query);
-  await main.getByText("维护修订", { exact: true }).last().click();
-  const select = (label: string) =>
-    main.locator("label").filter({ hasText: label }).locator("select").first();
+  const main = await login(page, "operator", "/scope" + query);
+  const unitRow = main
+    .locator("[data-unit-scope]")
+    .filter({ has: page.getByText("站隧一体化试验区段", { exact: true }) })
+    .first();
+  await unitRow.locator('[data-unit-action="maintain"]').click();
+  await expect(
+    main.locator('[data-form="spatial-revision"][data-form-state="editable"]'),
+  ).toBeVisible();
+  const select = (label: string) => main.getByRole("combobox", { name: label, exact: true });
   await select("工程工序").selectOption({ index: 1 });
   for (const [label, text] of [
     ["工程资料", "C34 清洗来源资料"],
@@ -162,14 +169,15 @@ test("评估依据、决定队列的全部范围只读", async ({ page }) => {
   await expect(main.locator("[data-review-status=submitted]")).toBeVisible();
   await expect(main.locator("[data-review-decision]")).toHaveCount(0);
   await page.goto(server.origin + "/decisions" + query);
-  await main
-    .locator('a[href*="/decisions/"]')
-    .filter({ hasText: "synthetic-c25-scoring-candidate-missing-evidence" })
-    .first()
-    .click();
+  const scoringRef = server.scoringReview.missingEvidence.approvalSubmissionRef.reference;
+  const scoringRow = main.locator(
+    `tr[data-review-queue-row=${JSON.stringify(scoringRef.entityId)}]`,
+  );
+  await expect(scoringRow).toContainText("synthetic-c25-scoring-candidate-missing-evidence");
+  await scoringRow.getByRole("link", { name: "详情", exact: true }).click();
   const revise = main.locator("[data-review-decision=return-for-revision] button");
   await expect(revise).toBeDisabled();
-  await main.getByRole("textbox").fill("缺少实测依据，请补充测点及时间");
+  await main.getByLabel(/理由（退回/).fill("缺少实测依据，请补充测点及时间");
   await revise.click();
   const command = page.waitForResponse((r) =>
     r.url().endsWith("/commands/risk-assessment.return-scoring"),
@@ -278,12 +286,13 @@ test("操作员建议经决定队列采纳，执行和反馈按各自版本回�
   );
   await page.goto(task + "&tab=calibration");
   await main.getByRole("button", { name: "偏差校准 1", exact: true }).click();
-  await expect(main.getByRole("link", { name: "查看校准建议提交" })).toHaveAttribute(
-    "href",
-    /\/decisions\/[^?]+\?version=/,
-  );
+  const calibrationLink = main.getByRole("link", {
+    name: "前往 F1 查看校准建议审批提交",
+    exact: true,
+  });
+  await expect(calibrationLink).toHaveAttribute("href", /\/decisions\/[^?]+\?version=/);
   // 决定成功后中断草案请求，回到校准详情只补办草案。
-  await main.getByRole("link", { name: "查看校准建议提交" }).click();
+  await calibrationLink.click();
   const draft = "**/commands/warning-response.calibration-governance-draft";
   await page.route(draft, (route) => route.abort(), { times: 1 });
   let approvals = 0;

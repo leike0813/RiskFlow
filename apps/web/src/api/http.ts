@@ -629,7 +629,6 @@ const wireBody = (operation: C09OperationV1<unknown, unknown>, request: unknown)
 };
 
 const responseFailure = async (response: Response): Promise<never> => {
-  notifySessionRequired(response.status);
   const requestId = requestIdFromResponse(response);
   const body = await readResponseBody(response);
   const error = decodeSafeHttpError(body, requestId);
@@ -702,6 +701,7 @@ const requestJson = async (input: {
       })
     )
       throw new C09RouteUnavailableError(input.method, input.path);
+    if (input.path !== C09_LOGOUT_OPERATION_V1.path) notifySessionRequired(response.status);
     await responseFailure(response);
   }
   return { response, body: await readResponseBody(response) };

@@ -353,6 +353,7 @@ export default function ProjectMembersPage() {
                     </PageStateView>
                   ) : (
                     <ProjectMembershipForm
+                      scopeLabel={scopeLabel}
                       key={projectId}
                       memberships={memberships.state.value.map((item) => ({
                         membershipRef: item.membershipRef,

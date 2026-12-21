@@ -91,7 +91,7 @@ const identificationRunRow = (page, status) =>
   page.getByRole("table").locator("tbody tr", { hasText: status }).first();
 
 const reviewTaskRow = (queue, taskId) =>
-  queue.locator(`li.rq-item:has(a[href*=${JSON.stringify(encodeURIComponent(taskId))}])`).first();
+  queue.locator(`tr[data-review-queue-row=${JSON.stringify(taskId)}]`).first();
 
 test("识别域页面未登录跳转登录页，登录后回到原目标页", async ({ page }) => {
   await login(page, server.operatorLogin, withUnit(identificationPath));
@@ -143,7 +143,7 @@ test("完成态运行详情呈现阶段、覆盖、合并组与结果汇总，�
   // 关联任务与复核队列入口。
   await expect(page.getByText("相关任务", { exact: true })).toBeVisible();
   await expect(page.getByText("识别检索审阅与有界补搜")).toBeVisible();
-  await expect(page.getByRole("link", { name: "前往复核队列" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "前往决定队列" })).toBeVisible();
   // 结果汇总：验收 2 · 待复核 0 · 拒收 1，验收记录可深链。
   await expect(page.getByText(/验收 2 · 待复核 0 · 拒收 1/)).toBeVisible();
   const recordLink = page
@@ -373,9 +373,12 @@ test("风险记录详情呈现契约字段与真实定位，受限来源记录�
     new RegExp(`/identification/runs/${encodeURIComponent(ids().completedRunId)}`),
   );
   await expect(page.getByRole("link", { name: "查看端到端追溯链" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "相关预警", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "相关处置任务", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "记录操作", exact: true })).toBeVisible();
+  // 下游读区加载时外层卡片与 PageStateView 会短暂出现同名标题，等待最终读面落定后核对唯一标题。
+  for (const title of ["相关预警", "相关处置任务", "记录操作"]) {
+    const heading = page.getByRole("heading", { name: title, exact: true });
+    await expect(heading).toHaveCount(1);
+    await expect(heading).toBeVisible();
+  }
 
   const recordDetails = await openTechnicalDetails(page.locator("main .page"), "记录号");
   expect(sourceScans).toEqual([]);
@@ -390,19 +393,26 @@ test("风险记录详情呈现契约字段与真实定位，受限来源记录�
     `${server.sourceAVersionEntityId}-chapter_1-segment_1`,
   );
   await expect(page.locator(".evidence-drawer").getByText("验收章节")).toBeVisible();
+  const sourceVersionDetails = page.locator(
+    '.evidence-drawer [data-evidence-field="source-version"]',
+  );
+  if (!(await sourceVersionDetails.evaluate((node) => node.hasAttribute("open")))) {
+    await sourceVersionDetails.locator("summary").click();
+  }
   await expect(
-    page.locator(".evidence-drawer").getByText(`${server.sourceAVersionEntityId} · 1`),
+    sourceVersionDetails.getByText(`${server.sourceAVersionEntityId} · 1`),
   ).toBeVisible();
   await expect(page.getByRole("link", { name: "打开资料详情并定位该段" })).toBeVisible();
   await page.getByRole("button", { name: "关闭证据抽屉" }).click();
 
-  // 完整模式同屏呈现追溯检查器，页签内追溯页签随之隐藏；tab=trace 地址仍可达且仍同屏呈现检查器。
+  // 完整模式同屏呈现追溯检查器，三页签规范地址保持可达；追溯链接打开整页八段链。
   await expect(page.locator('[data-region-kind="inspector"]')).toBeVisible();
-  await expect(page.getByRole("tab", { name: "追溯链" })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "追溯链" })).toBeVisible();
   await page.getByRole("link", { name: "查看端到端追溯链" }).click();
   await expect(page).toHaveURL((url) => url.searchParams.get("tab") === "trace");
-  await expect(page.locator('[data-region-kind="inspector"]')).toBeVisible();
-  await expect(page.locator(".et-node", { hasText: "资料段标识" })).toBeVisible();
+  await expect(page.locator("[data-trace-node]")).toHaveCount(8);
+  await expect(page.locator(".et-intro")).toBeVisible();
+  await expect(page.locator(".rf-trace-step", { hasText: "资料段标识" })).toBeVisible();
   await page.getByRole("tab", { name: "记录正文" }).click();
   await expect(page.getByRole("heading", { name: "过挖导致地表沉降超限", level: 1 })).toBeVisible();
 
@@ -443,6 +453,7 @@ test("风险记录详情呈现契约字段与真实定位，受限来源记录�
   );
   expect(denied.status).toBe(404);
   expect(denied.body.code).toBe("NOT_FOUND");
+  await expect(page.locator('[data-page-state="forbidden"]').first()).toBeVisible();
   await expect(page.getByText("刀盘扩径卡顿导致围岩扰动")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "查看资料证据", exact: true })).toHaveCount(0);
 });
@@ -493,16 +504,16 @@ test("风险与追溯的机理链接固定原发布条目，不受当前发布�
         url.searchParams.get("releaseVersion") === frozen.versionId &&
         url.searchParams.get("entry") === "MEC-VDS-017",
     );
-    await expect(page.locator(".kme-detail-grid")).toContainText("超挖");
+    await expect(page.locator(".kme-item")).toContainText("超挖");
     await expect(page.getByText("当前发布触发因素")).toHaveCount(0);
     await page.reload();
-    await expect(page.locator(".kme-detail-grid")).toContainText("超挖");
+    await expect(page.locator(".kme-item")).toContainText("超挖");
   }
   const selected = new URL(page.url());
   selected.searchParams.set("entry", "MEC-NOT-REGISTERED");
   await gotoSpa(page, `${selected.pathname}${selected.search}`);
   await expect(page.locator('[data-page-state="forbidden"]').first()).toBeVisible();
-  await expect(page.locator(".kme-detail-grid")).toHaveCount(0);
+  await expect(page.locator(".kme-item")).toHaveCount(0);
   for (const query of [
     "release=",
     `release=${encodeURIComponent(frozen.entityId)}`,
@@ -513,7 +524,7 @@ test("风险与追溯的机理链接固定原发布条目，不受当前发布�
   ]) {
     await gotoSpa(page, `/knowledge/mechanisms?project=${server.projectId}&${query}`);
     await expect(page.locator('[data-page-state="forbidden"]').first()).toBeVisible();
-    await expect(page.locator(".kme-detail-grid")).toHaveCount(0);
+    await expect(page.locator(".kme-item")).toHaveCount(0);
   }
 });
 
@@ -646,8 +657,14 @@ test("决定队列呈现真实审批提交、过期状态与审批点筛选", as
 
   // 校准审批点没有本夹具提交，筛选仍经 URL 明确表达审批点。
   await gotoSpa(page, decisionQueueEntry());
+  const filtered = page.waitForResponse((response) => {
+    if (!response.url().endsWith("/queries/review-audit.read")) return false;
+    if (response.request().method() !== "POST") return false;
+    return response.request().postDataJSON()?.payload?.approvalPoint === "calibration-approval";
+  });
   await queue.locator('[data-rq-filter-value="calibration-approval"]').click();
-  await expect(queue.locator("li.rq-item")).toHaveCount(0);
+  await filtered;
+  await expect(queue.locator("[data-review-queue-row]")).toHaveCount(0);
   await expect(page).toHaveURL(
     (url) => url.searchParams.get("approvalPoint") === "calibration-approval",
   );
@@ -923,7 +940,9 @@ test("风险详情与追溯同屏呈现八段链并按授权穿透", async ({ pa
   await expect(page.locator("[data-trace-node]")).toHaveCount(8);
   // trace-chain 投影正向闭合（D7）：1–5 号节点（资料段→工序→机理→记录→评估记录）呈现
   // 真实引用；trace-chain 归档语义只返回主体相邻边，6–8 号节点按投影缺席事实如实呈现。
-  const intro = page.locator(".et-intro", { hasText: "按资料证据、工序、风险、评估与处置" });
+  const intro = page.locator(".et-intro", {
+    hasText: "按资料段、工序、机理、风险记录、评估、预警、处置与偏差校准的固定顺序核对",
+  });
   await expect(intro).toBeVisible();
   const traceCard = page
     .locator("section.card")
@@ -934,13 +953,13 @@ test("风险详情与追溯同屏呈现八段链并按授权穿透", async ({ pa
   await expect(traceDetails).toContainText("PN-EXPAND-02");
   await expect(traceDetails).toContainText("MEC-VDS-017");
   const evidenceButton = page
-    .locator(".et-node", { hasText: "资料段标识" })
+    .locator(".rf-trace-step", { hasText: "资料段标识" })
     .getByRole("button", { name: "查看资料证据", exact: true });
   await expect(evidenceButton).toBeVisible();
   await evidenceButton.click();
   await expect(page.locator(".evidence-drawer")).toContainText("chapter_1-segment_1");
   await page.getByRole("button", { name: "关闭证据抽屉" }).click();
-  const recordNode = page.locator(".et-node", { hasText: "标准化风险记录" });
+  const recordNode = page.locator(".rf-trace-step", { hasText: "标准化风险记录" });
   await expect(recordNode).toContainText("过挖导致地表沉降超限");
   await expect(traceDetails).toContainText(`risk-assessment-record:${ids().completedRunId}:1`);
   for (const kind of ["预警信息", "处置建议", "偏差/校准"]) {
@@ -960,7 +979,7 @@ test("追溯地址的未知主体与错版保持同形拒绝", async ({ page }) 
   ]) {
     await gotoSpa(page, withProject(path));
     await expect(page.locator('[data-page-state="forbidden"]')).toBeVisible();
-    await expect(page.locator(".et-chain")).toHaveCount(0);
+    await expect(page.locator("[data-trace-chain]")).toHaveCount(0);
   }
 });
 
@@ -1008,17 +1027,32 @@ test("工程全局看板历史运行聚合两类真实运行", async ({ page }) 
   await expect(
     page.locator(`a[href*="/identification/runs/${encodeURIComponent(ids().waitingRunId)}"]`),
   ).toBeVisible();
-  // risk-overview 投影正向闭合：链运行组呈现所播种运行的 run-summary 行。
-  await expect(page.getByText("评估与处置链运行").first()).toBeVisible();
-  const chainRow = page
+  // risk-overview 投影正向闭合：链运行组在当前范围标题下按页呈现所播种运行摘要。
+  const chainCard = page.locator("section.card").filter({
+    has: page.getByRole("heading", {
+      name: "评估与处置链运行（当前区段全部工序）",
+      exact: true,
+    }),
+  });
+  await expect(chainCard).toBeVisible();
+  const chainRow = chainCard
     .locator("tr")
     .filter({ has: page.locator(`a[href*="${encodeURIComponent(ids().chainRunId)}"]`) })
     .first();
+  const nextChainPage = chainCard.getByRole("button", { name: "续页", exact: true });
+  for (let step = 0; step < 20 && (await chainRow.count()) === 0; step += 1) {
+    if ((await nextChainPage.count()) === 0) break;
+    const pageRead = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/queries/projection.result-read") &&
+        response.request().method() === "POST",
+    );
+    await nextChainPage.click();
+    await pageRead;
+    await expect(chainCard).toBeVisible();
+  }
   await expect(chainRow).toBeVisible();
   await expect(chainRow.getByText("已完成", { exact: true })).toBeVisible();
-  const chainCard = page
-    .locator("section.card")
-    .filter({ has: page.getByRole("heading", { name: "评估与处置链运行", exact: true }) });
   const chainDetails = await openTechnicalDetails(chainCard, "链运行");
   await expect(chainDetails).toContainText(ids().chainRunId);
   await expect(chainDetails).toContainText(ids().completedRunId);
@@ -1033,15 +1067,20 @@ test("四态骨架：loading 与 error（重试恢复）在真实接缝下可观
     await new Promise((resolve) => setTimeout(resolve, 1500));
     await route.continue();
   });
+  const runsState = (kind) =>
+    page
+      .locator("section.card")
+      .filter({ has: page.getByRole("heading", { name: pages.S3.title, exact: true }) })
+      .locator(`[data-page-state="${kind}"]`);
   await gotoSpa(page, withUnit(`${identificationPath}?allScopes=1`));
-  await expect(page.locator('[data-page-state="loading"]')).toBeVisible();
+  await expect(runsState("loading")).toBeVisible();
   await expect(identificationRunRow(page, "已完成")).toBeVisible();
   await page.unroute("**/queries/risk-identification.run-list");
 
   // error：中止查询 → 结构化错误码 + 重试；解除后重试恢复真实数据。
   await page.route("**/queries/risk-identification.run-list", (route) => route.abort());
   await gotoSpa(page, withUnit(identificationPath));
-  const errorState = page.locator('[data-page-state="error"]');
+  const errorState = runsState("error");
   await expect(errorState).toBeVisible();
   await page.unroute("**/queries/risk-identification.run-list");
   await errorState.getByRole("button", { name: "重试", exact: true }).click();
@@ -1150,7 +1189,7 @@ test("同主体超过50条真实链边完整分页，后页失败不展示残缺
       await gotoSpa(page, path);
       await expect(page.locator('[data-page-state="error"]')).toBeVisible();
       await expect(
-        page.locator(surface === "trace" ? ".et-chain" : "main .page canvas"),
+        page.locator(surface === "trace" ? "[data-trace-chain]" : "main .page canvas"),
       ).toHaveCount(0);
       expect(pages[0].limit).toBe(50);
       expect(pages.some((payload) => payload.cursor !== undefined)).toBe(true);
@@ -1158,23 +1197,39 @@ test("同主体超过50条真实链边完整分页，后页失败不展示残缺
       pages.length = 0;
       await page.getByRole("button", { name: "重试", exact: true }).click();
       if (surface === "trace") {
-        await expect(page.locator(".et-chain")).toBeVisible();
+        await expect(page.locator("[data-trace-chain]")).toBeVisible();
         const traceCard = page
           .locator("section.card")
           .filter({ has: page.getByRole("heading", { name: "端到端追溯链", exact: true }) });
-        const traceDetails = await openTechnicalDetails(traceCard, "评估记录");
-        await expect(traceDetails).toContainText(
-          `risk-assessment-record:${fixture.identification.completedRunId}:`,
+        const assessmentLink = traceCard.getByRole("link", {
+          name: "查看该评估记录详情",
+          exact: true,
+        });
+        await expect(assessmentLink).toBeVisible();
+        const assessmentHref = new URL(
+          (await assessmentLink.getAttribute("href")) ?? "",
+          fixture.origin,
         );
+        expect(decodeURIComponent(assessmentHref.pathname)).toBe(
+          `/assessment/records/risk-assessment-record:${fixture.identification.completedRunId}:1`,
+        );
+        expect(assessmentHref.searchParams.get("version")).toBe("1");
       } else {
         await expect(page.locator("main .page canvas")).toBeVisible();
         const graphCard = page
           .locator("section.card")
           .filter({ has: page.getByRole("heading", { name: "关联关系", exact: true }) });
-        const graphDetails = await openTechnicalDetails(graphCard, "过挖导致地表沉降超限");
-        await expect(graphDetails).toContainText(
-          `risk-assessment-record:${fixture.identification.completedRunId}:60`,
+        const assessmentId = `risk-assessment-record:${fixture.identification.completedRunId}:60`;
+        const assessmentLink = graphCard.locator(`a[href*="${encodeURIComponent(assessmentId)}"]`);
+        await expect(assessmentLink).toBeVisible();
+        const assessmentHref = new URL(
+          (await assessmentLink.getAttribute("href")) ?? "",
+          fixture.origin,
         );
+        expect(decodeURIComponent(assessmentHref.pathname)).toBe(
+          `/assessment/records/${assessmentId}`,
+        );
+        expect(assessmentHref.searchParams.get("version")).toBe("1");
       }
       expect(pages.length).toBeGreaterThan(1);
       expect(pages.every((payload) => payload.limit === 50)).toBe(true);

@@ -260,15 +260,6 @@ const localTime = (value?: string): string => {
     .slice(0, 16);
 };
 
-export const sourceRegistrationModeV1 = (
-  items: readonly Pick<SourceImportItemV1, "parseStatus">[],
-): Readonly<{ label: string; parse: boolean }> => {
-  const alreadyParsed = items.length > 0 && items.every((item) => item.parseStatus === "succeeded");
-  return alreadyParsed
-    ? { label: "登记为工程资料", parse: false }
-    : { label: "登记并解析", parse: true };
-};
-
 export interface RegistrationConfirmationFactItemV1 {
   readonly fileName: string;
   readonly documentTypeLabel: string;
@@ -864,7 +855,9 @@ function Workspace() {
     selectedDrafts.every((entry) => entry.uploaded) &&
     selectedMetadata.every(metadataComplete) &&
     confirmationScopes.state.kind === "ready";
-  const registrationMode = sourceRegistrationModeV1(selectedDrafts);
+  const registrationLabel = selectedDrafts.every((item) => item.parseStatus === "succeeded")
+    ? "登记为工程资料"
+    : "登记并解析";
 
   useEffect(() => {
     if (imports.state.kind !== "ready") return;
@@ -1162,7 +1155,7 @@ function Workspace() {
     };
     return { kind: "command-result", result: { kind: "source-import-accepted" } } as const;
   };
-  const batchCommands = (parse: boolean): SourceImportCommandV1[] => {
+  const batchCommands = (register: boolean): SourceImportCommandV1[] => {
     if (!projectId || !batch) throw new Error("BATCH_REQUIRED");
     const updates = selectedDrafts.map((entry) => ({
       itemId: entry.itemId,
@@ -1174,7 +1167,7 @@ function Workspace() {
       expectedRevision: batch.revision,
       items: updates,
     });
-    return parse
+    return register
       ? [
           command,
           prepareSourceImport(projectId, {
@@ -1659,7 +1652,7 @@ function Workspace() {
                         编辑信息
                       </Button>
                       {action(
-                        registrationMode.label,
+                        registrationLabel,
                         () => {
                           if (!projectId || !batch) throw new Error("BATCH_REQUIRED");
                           return plan(
@@ -1670,11 +1663,11 @@ function Workspace() {
                                   batchId: batch.batchId,
                                   expectedRevision: batch.revision,
                                   itemIds: selectedDrafts.map((entry) => entry.itemId),
-                                  parse: registrationMode.parse,
+                                  parse: true,
                                 }),
                               ],
                             },
-                            registrationMode.label,
+                            registrationLabel,
                             `${selectedDrafts.length} 个文件`,
                           );
                         },
@@ -2447,11 +2440,11 @@ function Workspace() {
                 writable && selectedDrafts.length > 0 && dirty,
               )}
               {action(
-                registrationMode.label,
+                registrationLabel,
                 () =>
                   plan(
-                    { commands: batchCommands(registrationMode.parse) },
-                    registrationMode.label,
+                    { commands: batchCommands(true) },
+                    registrationLabel,
                     `${selectedDrafts.length} 个文件`,
                   ),
                 writable && canCommitSelected,

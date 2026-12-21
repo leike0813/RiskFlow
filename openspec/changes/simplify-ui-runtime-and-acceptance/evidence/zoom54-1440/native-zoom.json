@@ -1,0 +1,417 @@
+{
+  "change": "ui-refactor-native-zoom",
+  "changes": [
+    "ui-01-design-shell-and-overview",
+    "ui-02-auth-ops-engineering-and-knowledge",
+    "ui-03-documents-monitoring-and-identification",
+    "ui-04-assessment-warning-and-response",
+    "ui-05-decisions-trace-audit-quality-report-and-agent"
+  ],
+  "date": "2026-12-20",
+  "qualification": "合成样本，待甲方复核",
+  "status": "failed",
+  "fatalError": "locator.waitFor: Timeout 30000ms exceeded.\nCall log:\n\u001b[2m  - waiting for getByRole('button', { name: '登录', exact: true }) to be visible\u001b[22m\n",
+  "projectId": "demo-c32-project",
+  "projectRevisionRef": {
+    "kind": "project-revision",
+    "reference": {
+      "entityId": "demo-c32-project",
+      "versionId": "1"
+    }
+  },
+  "sourceVersionRefs": [
+    {
+      "entityId": "s_8c79d2bf12558fa45b039bb369a6eaf2",
+      "versionId": "1"
+    },
+    {
+      "entityId": "s_9a4f0e0c0545731e69422cc73319f96e",
+      "versionId": "1"
+    }
+  ],
+  "browser": "153.0.8010.12",
+  "method": {
+    "server": "startBusinessBrowserServer 与 startQualityBrowserServer 加载生产构建、真实 PostgreSQL、正式迁移和 Cookie 会话（合成样本，待甲方复核）",
+    "window": "Chromium 上下文 viewport:null；CDP Browser.setWindowBounds 设置外窗口并在缩放前后回读 Browser.getWindowBounds，未设置模拟 viewport",
+    "zoom": "xdotool windowfocus 向 --class=riskflow-ui-refactor-zoom 的 Chromium 原生外窗口发送 Ctrl+0 与 N 次 Ctrl+plus（100% 为 0 步，200% 为 5 步）；未使用 CSS zoom、deviceScaleFactor 或 pageScaleFactor",
+    "screenshot": "CDP Page.captureScreenshot 不传 CSS clip，captureBeyondViewport=false，保存原生缩放后的可视区域",
+    "runner": "xvfb-run -a -s \"-screen 0 2560x1440x24\" node apps/web/test/browser/ui-refactor-native-zoom.mjs 1440",
+    "checks": "按页面地址表模式选择简洁视图/完整视图并记录实际模式；覆盖 5 个 change 的重构面（看板与壳层交互、工程/治理/组织/系统管理、资料/监测/识别、评估/预警/处置、决定/追溯/审计/质量/报告/助手），检查真实 DOM 结构、标题、搜索/导航/停靠/证据抽屉/确认弹窗/阶段轨/预览等交互；每页记录 outer/inner/dpr 与布局回读",
+    "scrolling": "二维溢出仅在 scrollWidth > clientWidth 且实际改变 scrollLeft 时记为 scrolled=true；无溢出或滚动位置未变化一律记 false；同时记录 documentElement 横向溢出",
+    "errors": "浏览器 pageerror 与页面崩溃立即失败；空页不以 h1 或 DOM 挂载视为通过；工具或显示不可用时在启动前明确失败",
+    "transport": "浏览器访问真实 HTTPS loopback（只忽略自签证书信任，不降级 Secure/SameSite Cookie）；符号数据均来自真实种子/真实查询，不使用 Mock 后端",
+    "viewModes": "F 页面使用完整视图，S 页面使用简洁视图；每页记录 expectedMode/modeUsed"
+  },
+  "windows": [
+    {
+      "width": 1440,
+      "height": 900
+    }
+  ],
+  "zooms": [
+    {
+      "percent": 100,
+      "steps": 0
+    },
+    {
+      "percent": 200,
+      "steps": 5
+    }
+  ],
+  "resolvedData": {
+    "assessmentRecordRef": {
+      "entityId": "risk-assessment-record-fa0cf25f0754cffb86e4a700abb3b5c0141ceda5096e5b446c0eaecedba7be83",
+      "versionId": "1"
+    },
+    "warningRef": {
+      "entityId": "3bcc2520-8ae0-476e-b0f3-74465990d44e",
+      "versionId": "1"
+    },
+    "taskRef": {
+      "entityId": "14cbc42c-939e-4b1d-affe-ee8887595095",
+      "versionId": "1"
+    },
+    "notes": []
+  },
+  "coverage": {
+    "combinationsCompleted": 0,
+    "combinationsExpected": 2,
+    "pageDefinitions": [
+      {
+        "id": "overview",
+        "change": "ui-01-design-shell-and-overview",
+        "path": "/overview",
+        "mode": "simple",
+        "as": "operator"
+      },
+      {
+        "id": "scope",
+        "change": "ui-02-auth-ops-engineering-and-knowledge",
+        "path": "/scope",
+        "mode": "full",
+        "as": "operator"
+      },
+      {
+        "id": "scope-context",
+        "change": "ui-02-auth-ops-engineering-and-knowledge",
+        "path": "/scope/context",
+        "mode": "full",
+        "as": "operator"
+      },
+      {
+        "id": "knowledge",
+        "change": "ui-02-auth-ops-engineering-and-knowledge",
+        "path": "/knowledge",
+        "mode": "full",
+        "as": "operator"
+      },
+      {
+        "id": "knowledge-matrix",
+        "change": "ui-02-auth-ops-engineering-and-knowledge",
+        "path": "/knowledge/matrix",
+        "mode": "full",
+        "as": "operator"
+      },
+      {
+        "id": "knowledge-process-model",
+        "change": "ui-02-auth-ops-engineering-and-knowledge",
+        "path": "/knowledge/process-model",
+        "mode": "full",
+        "as": "operator"
+      },
+      {
+        "id": "projects-members",
+        "change": "ui-02-auth-ops-engineering-and-knowledge",
+        "path": "/projects/members",
+        "mode": "full",
+        "as": "operator"
+      },
+      {
+        "id": "ops",
+        "change": "ui-02-auth-ops-engineering-and-knowledge",
+        "path": "/ops",
+        "mode": "full",
+        "as": "admin"
+      },
+      {
+        "id": "ops-access",
+        "change": "ui-02-auth-ops-engineering-and-knowledge",
+        "path": "/ops/access",
+        "mode": "full",
+        "as": "admin"
+      },
+      {
+        "id": "documents",
+        "change": "ui-03-documents-monitoring-and-identification",
+        "path": "/projects/documents",
+        "mode": "simple",
+        "as": "operator"
+      },
+      {
+        "id": "documents-detail",
+        "change": "ui-03-documents-monitoring-and-identification",
+        "path": "/projects/documents/s_8c79d2bf12558fa45b039bb369a6eaf2?version=1",
+        "mode": "simple",
+        "as": "operator"
+      },
+      {
+        "id": "monitoring-detail",
+        "change": "ui-03-documents-monitoring-and-identification",
+        "path": "/projects/documents/monitoring/demo-c32-series-settlement?version=1",
+        "mode": "simple",
+        "as": "operator"
+      },
+      {
+        "id": "identification",
+        "change": "ui-03-documents-monitoring-and-identification",
+        "path": "/identification",
+        "mode": "simple",
+        "as": "operator"
+      },
+      {
+        "id": "identification-run",
+        "change": "ui-03-documents-monitoring-and-identification",
+        "path": "/identification/runs/workflow-run%3Ademo-c32-project%3Acompleted?version=60f9446983098292c0f5858fb7aba63f62e14eab19d6a0874111f2978b41899c",
+        "mode": "simple",
+        "as": "operator"
+      },
+      {
+        "id": "assessment",
+        "change": "ui-04-assessment-warning-and-response",
+        "path": "/assessment",
+        "mode": "simple",
+        "as": "operator"
+      },
+      {
+        "id": "assessment-run",
+        "change": "ui-04-assessment-warning-and-response",
+        "path": "/assessment/runs/risk-flow-run%3Ademo-c32-project%3Apaginated?version=af6ff2b6dcb87e3a22d4d08f61cb7ee496e105f9ed17c704fcc2360023cf15ca",
+        "mode": "simple",
+        "as": "operator"
+      },
+      {
+        "id": "assessment-record",
+        "change": "ui-04-assessment-warning-and-response",
+        "path": "/assessment/records/risk-assessment-record-fa0cf25f0754cffb86e4a700abb3b5c0141ceda5096e5b446c0eaecedba7be83?version=1",
+        "mode": "simple",
+        "as": "operator"
+      },
+      {
+        "id": "warnings",
+        "change": "ui-04-assessment-warning-and-response",
+        "path": "/warnings",
+        "mode": "simple",
+        "as": "operator"
+      },
+      {
+        "id": "warning-detail",
+        "change": "ui-04-assessment-warning-and-response",
+        "path": "/warnings/3bcc2520-8ae0-476e-b0f3-74465990d44e?version=1",
+        "mode": "simple",
+        "as": "operator"
+      },
+      {
+        "id": "warnings-tasks",
+        "change": "ui-04-assessment-warning-and-response",
+        "path": "/warnings/tasks",
+        "mode": "simple",
+        "as": "operator"
+      },
+      {
+        "id": "decisions",
+        "change": "ui-05-decisions-trace-audit-quality-report-and-agent",
+        "path": "/decisions?allScopes=1",
+        "mode": "full",
+        "as": "operator"
+      },
+      {
+        "id": "decision-detail",
+        "change": "ui-05-decisions-trace-audit-quality-report-and-agent",
+        "path": "/decisions/approval-submission-33f00f46-ffd5-4c48-9dd1-ac81e76311c3?version=1",
+        "mode": "full",
+        "as": "operator"
+      },
+      {
+        "id": "trace",
+        "change": "ui-05-decisions-trace-audit-quality-report-and-agent",
+        "path": "/trace/risk-record%3Aworkflow-run%3Ademo-c32-project%3Acompleted%3Arecord-auto?version=1",
+        "mode": "full",
+        "as": "operator"
+      },
+      {
+        "id": "audit",
+        "change": "ui-05-decisions-trace-audit-quality-report-and-agent",
+        "path": "/review-audit/audit",
+        "mode": "full",
+        "as": "operator"
+      },
+      {
+        "id": "report-export",
+        "change": "ui-05-decisions-trace-audit-quality-report-and-agent",
+        "path": "/report/export?sourceKind=query-result&sourceId=query-result%3Ademo-c32-project%3Ademo-c35-overview-query&sourceVersion=c1be8bd7a6424bc368987d0c8dc2b5ab4c733c3987dc6c7bcd3a9a727e250604",
+        "mode": "simple",
+        "as": "operator"
+      },
+      {
+        "id": "agent",
+        "change": "ui-05-decisions-trace-audit-quality-report-and-agent",
+        "path": "/agent",
+        "mode": "simple",
+        "as": "operator"
+      },
+      {
+        "id": "agent-task-detail",
+        "change": "ui-05-decisions-trace-audit-quality-report-and-agent",
+        "path": "/agent/tasks/agent-task%3Ademo-c32-project%3Adata-cleaning-task-8918cf70feb5450a83eaa3720b85b97470eb7fc2?taskVersion=1",
+        "mode": "simple",
+        "as": "operator"
+      },
+      {
+        "id": "quality",
+        "change": "ui-05-decisions-trace-audit-quality-report-and-agent",
+        "path": "/assessment/quality",
+        "mode": "full",
+        "as": "operator"
+      }
+    ],
+    "byChange": {
+      "ui-01-design-shell-and-overview": {
+        "uniquePages": [],
+        "visits": 0,
+        "ok": 0,
+        "uncovered": 0,
+        "failed": 0
+      },
+      "ui-02-auth-ops-engineering-and-knowledge": {
+        "uniquePages": [],
+        "visits": 0,
+        "ok": 0,
+        "uncovered": 0,
+        "failed": 0
+      },
+      "ui-03-documents-monitoring-and-identification": {
+        "uniquePages": [],
+        "visits": 0,
+        "ok": 0,
+        "uncovered": 0,
+        "failed": 0
+      },
+      "ui-04-assessment-warning-and-response": {
+        "uniquePages": [],
+        "visits": 0,
+        "ok": 0,
+        "uncovered": 0,
+        "failed": 0
+      },
+      "ui-05-decisions-trace-audit-quality-report-and-agent": {
+        "uniquePages": [],
+        "visits": 0,
+        "ok": 0,
+        "uncovered": 0,
+        "failed": 0
+      }
+    },
+    "uncoveredPages": [],
+    "failedPages": [],
+    "actualHorizontalScrollObserved": false
+  },
+  "results": [],
+  "pageErrors": [],
+  "queryFailures": [
+    {
+      "combo": null,
+      "path": "/api/v1/session",
+      "transport": "net::ERR_ABORTED"
+    },
+    {
+      "combo": null,
+      "path": "/api/v1/session",
+      "status": 401,
+      "error": null,
+      "requestPayload": null
+    },
+    {
+      "combo": "1440x900@100",
+      "path": "/api/v1/session",
+      "transport": "net::ERR_ABORTED"
+    },
+    {
+      "combo": "1440x900@100",
+      "path": "/api/v1/session",
+      "status": 401,
+      "error": null,
+      "requestPayload": null
+    },
+    {
+      "combo": "1440x900@100",
+      "path": "/api/v1/projects/demo-c32-project/queries/risk-identification.record-catalog",
+      "transport": "net::ERR_ABORTED"
+    },
+    {
+      "combo": "1440x900@100",
+      "path": "/api/v1/projects/demo-c32-project/queries/agent-task.read",
+      "transport": "net::ERR_ABORTED"
+    },
+    {
+      "combo": "1440x900@100",
+      "path": "/api/v1/projects/demo-c32-project/queries/agent-task.read",
+      "transport": "net::ERR_ABORTED"
+    },
+    {
+      "combo": "1440x900@100",
+      "path": "/api/v1/projects/demo-c32-project/queries/projection.query",
+      "status": 404,
+      "error": "NOT_FOUND",
+      "responseBody": "{\"schemaVersion\":\"1\",\"requestId\":\"164fa0d5-7e34-4d05-a34c-3799addb2a60\",\"code\":\"NOT_FOUND\",\"retryable\":false,\"occurredAt\":\"2026-12-20T23:04:37.708Z\",\"references\":[{\"kind\":\"query-result\",\"reference\":{\"entityId\":\"c30-projection-unavailable\",\"versionId\":\"1\"}}]}",
+      "requestPayload": "{\"queryType\":\"trace-chain\",\"subjectRef\":{\"kind\":\"knowledge-release\",\"reference\":{\"entityId\":\"knowledge-release-c03c803a-6916-4adc-ab87-b8092d597af8\",\"versionId\":\"1\"}}}"
+    },
+    {
+      "combo": "1440x900@100",
+      "path": "/api/v1/projects/demo-c32-project/queries/agent-task.read",
+      "transport": "net::ERR_ABORTED"
+    },
+    {
+      "combo": "1440x900@100",
+      "path": "/api/v1/administration",
+      "transport": "net::ERR_NETWORK_CHANGED"
+    },
+    {
+      "combo": "1440x900@100",
+      "path": "/api/v1/projects/demo-c32-project/queries/agent-task.read",
+      "transport": "net::ERR_ABORTED"
+    },
+    {
+      "combo": "1440x900@100",
+      "path": "/api/v1/projects/demo-c32-project/queries/risk-identification.run-read",
+      "status": 404,
+      "error": "NOT_FOUND",
+      "responseBody": "{\"schemaVersion\":\"1\",\"requestId\":\"22017bda-5aa2-4dc5-a336-1ef98b0021aa\",\"code\":\"NOT_FOUND\",\"retryable\":false,\"occurredAt\":\"2026-12-20T23:05:00.248Z\",\"references\":[]}",
+      "requestPayload": "{\"runId\":\"workflow-run:demo-c32-project:waiting\",\"reviewGroupRef\":{\"kind\":\"identification-group\",\"reference\":{\"entityId\":\"identification-group:workflow-run:demo-c32-project:waiting:group-pending\",\"versionId\":\"439801b2b2050d6a4a2b18afcf9bf811a3a8f938188e704cd8a2ed2af9b2975b\"}}}"
+    },
+    {
+      "combo": "1440x900@100",
+      "path": "/api/v1/projects/demo-c32-project/queries/agent-task.read",
+      "transport": "net::ERR_ABORTED"
+    },
+    {
+      "combo": "1440x900@100",
+      "path": "/api/v1/session/logout",
+      "transport": "net::ERR_ABORTED"
+    },
+    {
+      "combo": "1440x900@100",
+      "path": "/api/v1/session",
+      "status": 401,
+      "error": "AUTHENTICATION_REQUIRED",
+      "responseBody": "{\"schemaVersion\":\"1\",\"requestId\":\"24090689-ea67-479e-9535-82cb83b2d297\",\"code\":\"AUTHENTICATION_REQUIRED\",\"retryable\":false,\"occurredAt\":\"2026-12-20T23:05:14.203Z\",\"references\":[]}",
+      "requestPayload": null
+    }
+  ],
+  "layoutFindings": [],
+  "findings": {
+    "failedIssues": [],
+    "layoutFindings": [],
+    "accessibilityFindings": [],
+    "uncoveredPages": []
+  }
+}

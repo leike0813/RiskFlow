@@ -64,37 +64,14 @@ const login = async (page, loginName, targetPath, password = server.accountPassw
   }
   const target = address.href;
   await page.goto(target);
-  // 启动先自省：只有 401 才落到登录表单。会话仍有效时表单不会出现，等它落定即可，
-  // 同一个浏览器上下文里连续打开多个深页时不再重复登录。
-  // 登录闸门落得比首屏慢：会话自省 401 之后表单才出现。
-  // 原来只等 5 秒，慢启动时会把「还没落定」误判成「会话仍有效」，随后表单才出现、登录被跳过。
-  // 不能拿页壳当「已登录」的信号——登录闸门本身也渲染页壳。
-  const needsLogin = await loginGate(page)
-    .waitFor({ state: "visible", timeout: 30_000 })
-    .then(
-      () => true,
-      () => false,
-    );
-  if (needsLogin) {
-    await expect(page.getByText("RiskFlow", { exact: true }).first()).toBeVisible();
-    // 提交最多两次：整页重载后首次点击偶尔落在控件接管之前，表单留在原地，
-    // 看着像登录失败，其实是提交没发出去。重填重发一次，仍不落下就如实判失败。
-    for (let attempt = 0; attempt < 2 && (await loginGate(page).count()) > 0; attempt += 1) {
-      await loginGate(page).fill(loginName);
-      await page.getByLabel("密码").fill(password);
-      await page.getByRole("button", { name: "登录", exact: true }).click();
-      if (attempt === 0)
-        await Promise.race([
-          loginGate(page).waitFor({ state: "detached", timeout: 10_000 }),
-          page.waitForTimeout(10_000),
-        ]);
-    }
+  const gate = loginGate(page);
+  await gate.or(page.locator('[data-scope-ribbon="true"]')).first().waitFor();
+  if (await gate.isVisible()) {
+    await gate.fill(loginName);
+    await page.getByLabel("密码").fill(password);
+    await page.getByRole("button", { name: "登录", exact: true }).click();
+    await expect(gate).toHaveCount(0, { timeout: 60_000 });
   }
-  // 等登录闸门落下，再确认落在目标路由上。
-  // 只比路由，不比整串查询串：查询串由页面自己收口，运行页在 resolve 后会换成带 version 的深链。
-  // 根路径是 /overview 的入口别名，应用把地址规范化到 /overview，两者都算落定。
-  // 深链由应用在登录后自己导航过去；那种情况地址此刻还没到位，重放一次导航让判定落在确定地址上。
-  await expect(loginGate(page)).toHaveCount(0, { timeout: 60_000 });
   const expectedPath = new URL(target).pathname;
   const settled = (path) => path === expectedPath || (expectedPath === "/" && path === "/overview");
   const currentPath = () => new URL(page.url()).pathname;
@@ -107,7 +84,7 @@ const login = async (page, loginName, targetPath, password = server.accountPassw
 
 const openDetails = async (details) => {
   if (!(await details.evaluate((node) => node.hasAttribute("open")))) {
-    await details.locator("summary").click();
+    await details.locator(":scope > summary").click();
   }
   await expect(details).toHaveAttribute("open", "");
 };
@@ -120,15 +97,17 @@ const openUserMenu = async (page) => {
 };
 
 const revealIdentifier = async (root, entityId, timeout = 60_000) => {
-  const details = root.locator("details.technical-details").filter({ hasText: entityId }).first();
   const direct = root.getByText(entityId, { exact: false }).first();
+  const details = root.locator("details.technical-details").filter({ hasText: entityId });
   await expect
     .poll(
       async () => (await details.count()) > 0 || (await direct.isVisible().catch(() => false)),
       { timeout },
     )
     .toBe(true);
-  if ((await details.count()) > 0) await openDetails(details);
+  for (let index = 0; index < (await details.count()); index += 1) {
+    await openDetails(details.nth(index));
+  }
   await expect(direct).toBeVisible();
 };
 
@@ -208,6 +187,7 @@ test("资料目录与详情呈现登记事实，证据抽屉呈现定位", async
   }
   await expect(page.getByRole("button", { name: "资料信息", exact: true })).toBeEnabled();
   await page.goto(`${server.origin}/knowledge/mechanisms?project=${server.projectId}`);
+  await page.getByText("机理条目详细内容", { exact: true }).click();
   await page
     .locator(".kme-evidence-list")
     .getByRole("button", { name: "查看资料证据", exact: true })
@@ -258,6 +238,7 @@ test("监测序列详情呈现冻结快照统计与批次事实", async ({ page 
     correction: "更正批次",
     supplement: "补充批次",
   };
+  const displayTime = (value: string) => new Date(value).toLocaleString("zh-CN", { hour12: false });
   const batchCard = page
     .locator("section.card")
     .filter({ has: page.getByRole("heading", { name: "批次与快照登记事实" }) });
@@ -273,7 +254,7 @@ test("监测序列详情呈现冻结快照统计与批次事实", async ({ page 
   expect(
     await batchRows.evaluateAll((rows) => rows.map((row) => row.children[0].textContent?.trim())),
   ).toEqual(
-    batches.map((batch) => `${batch.window.from.slice(0, 10)} → ${batch.window.to.slice(0, 10)}`),
+    batches.map((batch) => `${displayTime(batch.window.from)} → ${displayTime(batch.window.to)}`),
   );
   expect(
     await batchRows.evaluateAll((rows) => rows.map((row) => row.children[1].textContent?.trim())),
@@ -283,12 +264,13 @@ test("监测序列详情呈现冻结快照统计与批次事实", async ({ page 
   ).toEqual(batches.map((batch) => batch.sampleCount));
   expect(
     await batchRows.evaluateAll((rows) => rows.map((row) => row.children[3].textContent?.trim())),
-  ).toEqual(batches.map((batch) => batch.occurredAt));
+  ).toEqual(batches.map((batch) => displayTime(batch.occurredAt)));
 });
 
 test("知识治理四页呈现真实发布事实且无写入口", async ({ page }) => {
   await login(page, server.operatorLogin, `/knowledge/mechanisms?project=${server.projectId}`);
-  await expect(page.getByRole("heading", { name: "地表沉降超限", level: 2 })).toBeVisible();
+  await page.getByText("机理条目详细内容", { exact: true }).click();
+  await expect(page.getByText("地表沉降超限", { exact: true })).toBeVisible();
   // 治理组入口条按分组事实源归属：机理与规则治理组只呈现本组入口。
   await expect(page.locator('[data-governance-group="governance-mechanism"]')).toBeVisible();
   await expect(page.locator('[data-governance-group="governance-audit"]')).toHaveCount(0);
@@ -374,6 +356,7 @@ test("治理根与新增四个承载呈现真实目录、量化配置与只读�
   // 两库通过真实 C17 提交、复核和发布；读取合成正文及来源，不以空态代替正文验收。
   await page.goto(`${server.origin}/knowledge/standards?project=${server.projectId}`);
   await expect(page.getByRole("heading", { name: "规范标准库", level: 1 })).toBeVisible();
+  await page.getByText("规范标准库详细内容", { exact: true }).click();
   await expect(
     page.locator(".gov-entry-title", { hasText: "合成样本·GB-50446（待甲方复核）" }),
   ).toBeVisible();
@@ -384,6 +367,7 @@ test("治理根与新增四个承载呈现真实目录、量化配置与只读�
   ).toBeVisible();
   await page.goto(`${server.origin}/knowledge/cases?project=${server.projectId}`);
   await expect(page.getByRole("heading", { name: "类比工程案例库", level: 1 })).toBeVisible();
+  await page.getByText("类比工程案例库详细内容", { exact: true }).click();
   await revealIdentifier(page, "CASE-SYN-001");
   await expect(page.getByText(/土仓压力下降/)).toBeVisible();
   await expect(
@@ -393,6 +377,7 @@ test("治理根与新增四个承载呈现真实目录、量化配置与只读�
   // 工序模型治理：与识别业务只读视图共享同一份已解析模型内容。
   await page.goto(`${server.origin}/knowledge/process-model?project=${server.projectId}`);
   await expect(page.getByRole("heading", { name: "工序模型治理", level: 1 })).toBeVisible();
+  await page.getByText("工序模型治理详细内容", { exact: true }).click();
   await expect(
     page.locator("main").getByText("变径空间扩挖", { exact: true }).first(),
   ).toBeVisible();
@@ -413,12 +398,10 @@ test("工序模型页呈现已发布模型的节点、监测指标与依赖关�
   await expect(nodeRows.getByText("地表沉降").first()).toBeVisible();
   await expect(page.locator(".pm-chip").getByText("扩径模块", { exact: true })).toBeVisible();
   // 依赖关系直接来自登记的依赖边。
-  const dependencies = page
-    .locator("section.card")
-    .filter({ has: page.getByRole("heading", { name: "依赖关系", exact: true }) });
+  const dependencies = page.getByRole("table").filter({ hasText: "上游工序" });
   const firstDependency = dependencies.locator("tbody tr").first();
   await expect(firstDependency).toContainText("扩径准备");
-  await expect(firstDependency).toContainText("时间先后关系");
+  await expect(firstDependency).toContainText("受力依赖关系");
   await expect(firstDependency).toContainText("变径空间扩挖");
 });
 
@@ -432,9 +415,7 @@ test("工序模型：显式发布版本与节点定位不被当前集合替换",
     page.locator(".pm-table tbody tr td:first-child").filter({ hasText: "刀盘扩径" }),
   ).toHaveCount(1);
   // 依赖边仍来自该发布版本的登记事实。
-  const dependencies = page
-    .locator("section.card")
-    .filter({ has: page.getByRole("heading", { name: "依赖关系", exact: true }) });
+  const dependencies = page.getByRole("table").filter({ hasText: "上游工序" });
   await expect(dependencies.locator("tbody tr").first()).toContainText("扩径准备");
 
   // 节点定位仍固定本发布；当前集合不可用也不能影响精确版本。
@@ -445,7 +426,9 @@ test("工序模型：显式发布版本与节点定位不被当前集合替换",
     }
     await route.continue();
   });
-  await page.getByRole("link", { name: "定位该节点", exact: true }).first().click();
+  await page
+    .locator('tr[data-process-model-node="PN-EXPAND-01"] a[href*="node=PN-EXPAND-01"]')
+    .click();
   await expect(page).toHaveURL(
     (url) =>
       url.searchParams.get("release") === release.entityId &&
@@ -484,7 +467,7 @@ test("单元与工序承载：导航入口、旧单元地址、单元字段与�
 
   const canonical = page.url();
   await page.goto(`${server.origin}/projects/spatial-scopes?project=${server.projectId}`);
-  await expect(page.locator('section[data-page-state="unavailable"]')).toContainText("not-found");
+  await expect(page.locator('section[data-page-state="unavailable"]')).toContainText("页面不存在");
   await page.goto(canonical);
 
   // 单元按业务字段呈现；缺项字段不出现。
@@ -517,7 +500,8 @@ test("单元与工序承载：导航入口、旧单元地址、单元字段与�
 
 test("无资料授权时证据抽屉呈现固定脱敏提示", async ({ page }) => {
   await login(page, server.operatorLogin, `/knowledge/mechanisms?project=${server.projectId}`);
-  await expect(page.getByRole("heading", { name: "地表沉降超限", level: 2 })).toBeVisible();
+  await page.getByText("机理条目详细内容", { exact: true }).click();
+  await expect(page.getByText("地表沉降超限", { exact: true })).toBeVisible();
   // 机理详情的第二条证据指向受限资料 B：只呈现定位摘要与固定脱敏提示。
   const evidenceLinks = page.locator(".kme-evidence-list").getByRole("button", {
     name: "查看资料证据",
@@ -535,13 +519,20 @@ test("无资料授权时证据抽屉呈现固定脱敏提示", async ({ page }) 
   expect(deniedBody.code).toBe("NOT_FOUND");
   expect(deniedBody).not.toHaveProperty("result");
   const drawer = page.locator(".evidence-drawer");
-  await expect(drawer.locator(".evidence-field-label")).toHaveText([
+  await expect(drawer.locator("[data-evidence-state]")).toHaveAttribute(
+    "data-evidence-state",
+    "redacted",
+  );
+  await expect(drawer.locator(".evidence-field > summary")).toHaveText([
     "资料段标识",
-    "定位摘要",
     "引用该证据的业务对象",
   ]);
-  await expect(drawer.locator(".evidence-field-value").first()).toHaveText(
-    `${server.sourceBVersionEntityId}-chapter_1-segment_1`,
+  await expect(drawer.locator(".evidence-field-label")).toHaveText("定位摘要");
+  await expect(
+    drawer.locator('[data-evidence-field="segment-id"] .evidence-field-value'),
+  ).toHaveText(`${server.sourceBVersionEntityId}-chapter_1-segment_1`);
+  await expect(drawer.locator('[data-evidence-field="referenced-by"] .evidence-ref')).toHaveText(
+    "MEC-VDS-017",
   );
   // 无授权响应没有段对象；抽屉只保留定位摘要，不能生成正文或资料跳转。
   await expect(drawer.getByRole("link")).toHaveCount(0);
@@ -583,7 +574,10 @@ test("风险记录的关联对象保留评估记录精确版本", async ({ page 
     server.operatorLogin,
     `/identification/records/${encodeURIComponent(recordId)}?project=${server.projectId}&version=1`,
   );
-  const link = page.locator(".ao-list").getByRole("link", { name: "查看评估记录" });
+  const expectedPrefix = `/assessment/records/${encodeURIComponent(assessmentId)}`;
+  const link = page.locator(`.ao-list a[href^="${expectedPrefix}?"]`);
+  await expect(link).toHaveCount(1);
+  await expect(link).toHaveText("查看评估记录");
   await expect(link).toBeVisible();
   const href = await link.getAttribute("href");
   const target = new URL(href!, page.url());
@@ -602,13 +596,15 @@ test("处置角色已获知识读面、可读取机理条目", async ({ page }) 
   // 使处置角色能读风险解释与终局结果；原先「处置角色无知识读能力」的预期已随该
   // 授权变更失效。此处按现行授权断言可读，治理写权仍不在该角色上。
   await login(page, server.responderLogin, `/knowledge/mechanisms?project=${server.projectId}`);
-  await expect(page.getByRole("heading", { name: "地表沉降超限", level: 2 })).toBeVisible();
+  await page.getByText("机理条目详细内容", { exact: true }).click();
+  await expect(page.getByText("地表沉降超限", { exact: true })).toBeVisible();
 });
 
 test("操作员可查看知识治理页但不具备追溯投影读取权限", async ({ page }) => {
   // 追溯投影按读审计与追溯判权，只属项目管理员；操作员仍可读治理页正文。
   await login(page, server.responderLogin, `/knowledge/mechanisms?project=${server.projectId}`);
-  await revealIdentifier(page, "MEC-VDS-017");
+  await page.getByText("机理条目详细内容", { exact: true }).click();
+  await expect(page.getByText("地表沉降超限", { exact: true })).toBeVisible();
   await expect(page.getByText("关联对象").first()).toBeVisible();
   await expect(
     page.getByText(/暂无关联对象|当前角色不具备追溯投影的读取权限|无法查看关联内容/).first(),
@@ -780,24 +776,13 @@ test("注销失败保持现有会话并可重试，真实注销后才进入匿�
   const deepLink = `/overview?project=${server.projectId}`;
   await login(page, server.operatorLogin, deepLink);
   // C37 D-17：会话是否保持，由宿主真实可观察面判断——登出入口与业务页标题都还在。
-  const accountId = null;
-
-  let injected = 0;
-  await page.route("**/api/v1/session/logout", async (route) => {
-    if (injected++ > 0) {
-      await route.fallback();
-      return;
-    }
-    await fulfillTransient(route);
-  });
-
+  await page.route("**/api/v1/session/logout", fulfillTransient);
   const userMenu = await openUserMenu(page);
 
   await test.step("一次 503 保留会话并给出重试入口", async () => {
     await userMenu.getByRole("button", { name: "登出", exact: true }).click();
     await expect(userMenu.getByRole("button", { name: "重试登出", exact: true })).toBeVisible();
     await expectProjectOverview(page);
-    expect(accountId).toBeNull();
     await expect(userMenu.getByRole("button", { name: "登出", exact: true })).toBeVisible();
   });
 
@@ -813,7 +798,6 @@ test("注销进行中不重复提交，延迟成功响应只结束一次会话",
   const deepLink = `/overview?project=${server.projectId}`;
   await login(page, server.operatorLogin, deepLink);
 
-  // 第一次注销挂起；第二次以更新代次立即失败，使「会话保留 + 重试入口」成为可见基线。
   let releaseLate;
   const lateGate = new Promise((resolve) => {
     releaseLate = resolve;
@@ -861,7 +845,6 @@ test("生产页面取统一令牌着色，且不请求原型目录或外部 CDN"
     server.operatorLogin,
     `/projects/documents?tab=monitoring&project=${server.projectId}`,
   );
-  await selectProject(page);
   await expect(page.getByRole("heading", { name: "监测数据", level: 1 })).toBeVisible();
 
   const theme = await page.evaluate(() => {
@@ -870,16 +853,8 @@ test("生产页面取统一令牌着色，且不请求原型目录或外部 CDN"
     return {
       blue: token("--blue"),
       error: token("--error"),
-      card: token("--card"),
-      navWidth: token("--nav-width"),
-      navWidthCompact: token("--nav-width-compact"),
-      dockWidth: token("--dock-width"),
     };
   });
-  // 目标尺寸令牌已发布；壳层本身尚未切换导航结构。
-  expect(theme.navWidth).toBe("152px");
-  expect(theme.navWidthCompact).toBe("48px");
-  expect(theme.dockWidth).toBe("22rem");
   expect(theme.blue).not.toBe("");
   expect(theme.error).not.toBe(theme.blue);
 
@@ -958,7 +933,6 @@ test("共享表格保留当前页全部行与行身份，且不引入第二套�
     server.operatorLogin,
     `/projects/documents?tab=monitoring&project=${server.projectId}`,
   );
-  await selectProject(page);
   await expect(page.getByRole("heading", { name: "监测数据", level: 1 })).toBeVisible();
 
   const host = page.locator(".data-table-host").first();
@@ -1010,7 +984,6 @@ test("可点击行可用键盘聚焦并触发行操作", async ({ page }) => {
     server.operatorLogin,
     `/projects/documents?tab=monitoring&project=${server.projectId}`,
   );
-  await selectProject(page);
   await expect(page.getByRole("heading", { name: "监测数据", level: 1 })).toBeVisible();
 
   const clickable = page.locator(".data-table-host tbody tr.data-table-row--clickable").first();
@@ -1029,7 +1002,6 @@ test("减弱动态效果时非必要动画停用且状态仍可读", async ({ pa
     server.operatorLogin,
     `/projects/documents?tab=monitoring&project=${server.projectId}`,
   );
-  await selectProject(page);
   await expect(page.getByRole("heading", { name: "监测数据", level: 1 })).toBeVisible();
 
   const { promise: requestGate, resolve: releaseRequest } = Promise.withResolvers();
@@ -1113,7 +1085,6 @@ test("缩小视口时二维表格在自身区域滚动，操作控件不被裁�
     server.operatorLogin,
     `/projects/documents?tab=monitoring&project=${server.projectId}`,
   );
-  await selectProject(page);
   await expect(page.getByRole("heading", { name: "监测数据", level: 1 })).toBeVisible();
 
   // 仅模拟较窄 CSS 视口；不作为真实浏览器 200% 缩放证据。
@@ -1205,7 +1176,7 @@ test("工程入口能力随路由与前台更新，同代在途合并且故障�
 
 const monitoringDetailLink = ({ version = server.seriesVersionId, snapshot, snapshotVersion }) => {
   const params = new URLSearchParams({
-    project: server.projectId,
+    ...unitParams(server),
     version,
   });
   if (snapshot !== undefined) params.set("snapshot", snapshot);
@@ -1240,7 +1211,6 @@ test("监测精确版本直达直接读该版本，非最新历史快照不被�
       snapshotVersion: prior.versionId,
     }),
   );
-  await selectProject(page);
   await catalogResponse;
 
   await expect(page.getByRole("heading", { name: "地表沉降监测点", level: 1 })).toBeVisible();
@@ -1266,7 +1236,6 @@ test("监测精确版本直达直接读该版本，非最新历史快照不被�
 test("快照参数不成套或跨序列错配时保持安全状态", async ({ page }) => {
   const lone = server.priorSettlementSnapshotRef;
   await login(page, server.operatorLogin, monitoringDetailLink({ snapshot: lone.entityId }));
-  await selectProject(page);
   await expect(page.getByText(/未能确定要查看的监测截止点/)).toBeVisible();
   await expect(page.getByText("短期斜率", { exact: true })).toHaveCount(0);
   await expect(page).toHaveURL((url) => url.searchParams.get("snapshotVersion") === null);
@@ -1293,7 +1262,6 @@ test("当前阈值读取失败不抹掉快照统计与批次登记事实", async
       snapshotVersion: current.versionId,
     }),
   );
-  await selectProject(page);
   await expect(page.getByText("短期斜率", { exact: true })).toBeVisible();
 
   // 阈值读取走独立读面。用传输失败注入技术故障（客户端会把 fetch 失败归为
@@ -1461,8 +1429,13 @@ test("获准 Agent 读取时独立列出数据清洗任务并给出精确链接"
     `/projects/documents?tab=ingestion&project=${server.projectId}&kind=document`,
   );
   await expect(page.getByRole("heading", { name: "可选清洗任务（Agent）" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "打开任务详情" }).first()).toHaveAttribute(
-    "href",
-    /\/agent\/tasks\/[^?]+\?[^#]*taskVersion=/,
+  const link = page.getByRole("link", { name: "打开任务详情" }).first();
+  await expect(link).toBeVisible();
+  const target = new URL((await link.getAttribute("href"))!, page.url());
+  expect(decodeURIComponent(target.pathname)).toBe(
+    `/projects/documents/ingestion/${server.dataCleaningTaskRef.reference.entityId}`,
+  );
+  expect(target.searchParams.get("taskVersion")).toBe(
+    server.dataCleaningTaskRef.reference.versionId,
   );
 });

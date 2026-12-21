@@ -56,9 +56,13 @@ import {
   SourceFileUploadServiceV1,
   SourceProcessingServiceV1,
 } from "../../../../packages/adapters/dist/engineering-data/context-source/index.js";
-import { createPostgresMonitoringStore } from "../../../../packages/adapters/dist/engineering-data/monitoring/index.js";
+import {
+  createPostgresMonitoringStore,
+  createSeriesObservationsReader,
+} from "../../../../packages/adapters/dist/engineering-data/monitoring/index.js";
 import {
   createApprovalFinalizationPortV1,
+  createIdentificationSupplementPortV1,
   createPostgresRiskCandidateFinalizationAdapter,
   createPostgresRiskRecordTraceReader,
 } from "../../../../packages/adapters/dist/identification/candidate-finalization/index.js";
@@ -2821,24 +2825,34 @@ export const startBusinessBrowserServer = async ({
       issuedAt: "2030-06-01T07:40:00.000Z",
     });
 
-    /**
-     * CH-9 搜索／待办续页：两处都按默认页大小 20 分页，而默认种子只有一个待决审批提交集，
-     * 凑不满一页。这里用正式审批端口登记 24 条同关键词的待决提交：
-     * 关键词 `ch9-page` 只出现在 target 标识里，因此搜索续页与待办续页读的是同一批登记行。
-     */
+    // 待办读取审批提交，搜索读取历史复核任务，各准备超过一页的数据。
     const ch9PagedApprovalSubmissions = [];
+    let historicalReview;
     if (searchDockAcceptance) {
+      const { seedReviewTask } =
+        await import("../../../../packages/adapters/test/review-audit/fixture.ts");
       for (let index = 0; index < 24; index += 1) {
         const suffix = `ch9-page-${String(index).padStart(2, "0")}`;
+        const targetEntityId = `identification-group:${PROJECT_ID}:ch9-page-${index}`;
+        const waitingRunEntityId = runIdFor(suffix);
+        const issuedAt = new Date(
+          Date.parse("2030-06-01T07:50:00.000Z") + index * 1_000,
+        ).toISOString();
         ch9PagedApprovalSubmissions.push(
-          await submitApproval(suffix, {
-            targetEntityId: `identification-group:${PROJECT_ID}:ch9-page-${index}`,
-            waitingRunEntityId: runIdFor(`ch9-${suffix}`),
-            issuedAt: new Date(
-              Date.parse("2030-06-01T07:50:00.000Z") + index * 1_000,
-            ).toISOString(),
-          }),
+          await submitApproval(suffix, { targetEntityId, waitingRunEntityId, issuedAt }),
         );
+        const { reviewTaskRef } = await seedReviewTask(
+          { postgres: { adminPool: adminRuntime.pool } },
+          {
+            projectId: PROJECT_ID,
+            suffix,
+            reviewType: "identification-group",
+            target: kindRef("identification-group", targetEntityId),
+            waitingRunRef: kindRef("workflow-run", waitingRunEntityId),
+            requestedAt: issuedAt,
+          },
+        );
+        historicalReview ??= reviewTaskRef.reference;
       }
     }
 
@@ -3363,6 +3377,7 @@ export const startBusinessBrowserServer = async ({
       });
       const envelope = StandardizedRiskRecordEnvelopeSchema.parse({
         riskRecordId: input.recordRef.reference.entityId,
+        placement: input.placement,
         record: {
           processNodeId: input.processNodeId,
           riskSource: input.riskSource,
@@ -3446,29 +3461,13 @@ export const startBusinessBrowserServer = async ({
       ],
       sourceSegmentIds: [sourceA.segmentIds[0]],
       mechanismEntryIds: ["MEC-VDS-017"],
-      spatialScopeRefs: [spatialScopeRef],
+      spatialScopeRefs: [pageMigration ? businessSpatialScopeRef : spatialScopeRef],
       sourceVersionRefs: [sourceA.sourceVersionRef],
       evidenceReferences: [sampleEvidence],
       modelConfidence: 0.8,
       compositeValue: 0.8,
       occurredAt: "2030-06-01T08:10:00.000Z",
     };
-    await insertRecord("record-auto", acceptedRecordInput);
-    const dashboardRiskRefs = [];
-    if (dashboardAcceptance) {
-      for (let index = 0; index < 55; index += 1) {
-        const suffix = `dashboard-${String(index).padStart(2, "0")}`;
-        const recordRef = kindRef("standardized-risk-record", `risk-record:${suffix}`, "v2");
-        await insertRecord(suffix, {
-          ...acceptedRecordInput,
-          recordRef,
-          occurredAt: new Date(
-            Date.parse("2030-06-01T07:00:00.000Z") + index * 1_000,
-          ).toISOString(),
-        });
-        dashboardRiskRefs.push(recordRef);
-      }
-    }
     // 第二条记录的人工验收路线 + 证据跨共享/受限两资料（A 段 2 可读、B 段 1 仅脱敏定位）。
     await insertRecord("record-review", {
       recordRef: recordReviewRef,
@@ -4985,6 +4984,147 @@ export const startBusinessBrowserServer = async ({
         ].map((ref) => [ref.reference.entityId, ref]),
       ).values(),
     ];
+    // 合成样本，待甲方复核。新增工序使空间产生新修订，历史记录继续指向原版本。
+    let unit;
+    if (pageMigration) {
+      const issuedAt = new Date().toISOString();
+      const govern = async (commandId, action) => {
+        const result = await knowledgeGovernance.governSystem({
+          sessionToken: adminSession.sessionToken,
+          command: {
+            schemaVersion: "1",
+            scope: "system",
+            commandId,
+            idempotencyKey: commandId,
+            issuedAt,
+            action,
+          },
+        });
+        if (result.kind !== "succeeded") throw new Error(commandId + JSON.stringify(result.error));
+        return result.result;
+      };
+      const revision = await govern("demo-kind-submit", {
+        kind: "submit-revision",
+        definitionType: "engineering-process-kind",
+        subjectKey: "变径空间扩挖",
+        candidateArtifactRef: convertibleMetadataRef,
+        evidenceReferences: [sampleEvidence],
+      });
+      const published = await govern("demo-kind-publish", {
+        kind: "publish-approved-release",
+        revisionRef: revision.knowledgeRevisionRef,
+        effectiveFrom: issuedAt,
+        reason: "合成样本，待甲方复核",
+      });
+      const maintain = async (kind, payload, target) => {
+        const commandId = "demo-" + kind + (payload.monitoringSeriesRef?.reference.entityId ?? "");
+        const authorization = await operatorAuth(
+          commandId,
+          "engineering-data." + kind,
+          payload.sourceVersionRef ? [payload.sourceVersionRef] : [],
+        );
+        const result = await registry.unitMaintenance({
+          kind,
+          commandId,
+          idempotencyKey: commandId,
+          projectId: PROJECT_ID,
+          actorId: authorization.actorId,
+          issuedAt: NOW,
+          authorization,
+          payload,
+          ...(target ? { unit: target } : {}),
+        });
+        if (result.kind !== "succeeded") throw new Error(commandId + JSON.stringify(result.error));
+        return result.result;
+      };
+      const saved = await maintain("maintain-process", {
+        operation: "save",
+        businessSpatialScopeRef,
+        position: 0,
+        missingMaterials: [],
+        reason: "合成样本，待甲方复核",
+        definition: {
+          name: "试验区段扩挖",
+          kindRef: published.knowledgeReleaseRef.reference,
+          ownership: "spatial",
+          status: "active",
+          effectivePeriod: { validFrom: issuedAt },
+        },
+      });
+      unit = {
+        businessSpatialScopeRef: saved.businessSpatialScopeRef,
+        engineeringProcessRef: saved.processRef,
+      };
+      const create = { operation: "create", reason: "合成样本，待甲方复核" };
+      const approvedModel = await publishApprovedRelease(
+        await submitIdentificationPackage("process-model", {
+          ...packageHeader,
+          definitionType: "process-model",
+          nodes: ["扩径准备", "变径空间扩挖", "刀盘扩径", "盾体扩径", "缩径转换"].map(
+            (kind, index) => ({
+              ...processNode("PN-EXPAND-0" + (index + 1), kind, ["准备"], ["完成"]),
+              evidence: [knowledgeEvidence],
+            }),
+          ),
+          dependencyEdges: [1, 2, 3, 4].map((n) => ({
+            edgeId: "step-" + n,
+            fromNodeId: "PN-EXPAND-0" + n,
+            toNodeId: "PN-EXPAND-0" + (n + 1),
+            relationType: "受力依赖关系",
+            evidence: [knowledgeEvidence],
+          })),
+        }),
+      );
+      const processModelReleaseRef = {
+        kind: "process-model-release",
+        reference: approvedModel.reference,
+      };
+      await maintain("bind-process", {
+        ...create,
+        processRef: saved.processRef,
+        processModelReleaseRef,
+        nodeId: "PN-EXPAND-02",
+      });
+      acceptedRecordInput.placement = {
+        unit,
+        processModelReleaseRef,
+        bindingStatus: "bound",
+        classification: "assigned",
+      };
+      acceptedRecordInput.spatialScopeRefs = [unit.businessSpatialScopeRef];
+      await maintain("bind-segment", { ...create, ...retainedSourceSegments[0] }, unit);
+      for (const series of [settlementSeries, slurryPressureSeries])
+        await maintain(
+          "bind-monitoring-series",
+          {
+            ...create,
+            monitoringSeriesRef: kindRef(
+              "monitoring-series",
+              series.seriesRef.reference.entityId,
+              series.seriesVersionId,
+            ),
+          },
+          unit,
+        );
+    }
+
+    await insertRecord("record-auto", acceptedRecordInput);
+    const dashboardRiskRefs = [];
+    if (dashboardAcceptance) {
+      for (let index = 0; index < 55; index += 1) {
+        const suffix = `dashboard-${String(index).padStart(2, "0")}`;
+        const recordRef = kindRef("standardized-risk-record", `risk-record:${suffix}`, "v2");
+        await insertRecord(suffix, {
+          ...acceptedRecordInput,
+          recordRef,
+          occurredAt: new Date(
+            Date.parse("2030-06-01T07:00:00.000Z") + index * 1_000,
+          ).toISOString(),
+        });
+        dashboardRiskRefs.push(recordRef);
+      }
+    }
+
     const freezeAssessment = async (commandId, snapshot, unit) => {
       const authorization = await operatorAuth(
         commandId,
@@ -5017,9 +5157,14 @@ export const startBusinessBrowserServer = async ({
         throw new Error(`C11 评估准备冻结失败: ${JSON.stringify(frozen).slice(0, 600)}`);
       return frozen.result.assessmentPreparationSnapshotRef;
     };
+    const assessmentScope = unit?.businessSpatialScopeRef ?? spatialScopeRef;
+    const assessmentSnapshot = unit
+      ? await registerApplicabilitySnapshot("demo-migration-applicability", assessmentScope)
+      : applicabilitySnapshotRef;
     const preparationSnapshotRef = await freezeAssessment(
       preparationCommandId,
-      applicabilitySnapshotRef,
+      assessmentSnapshot,
+      unit,
     );
 
     // C19 组装适用规则集：消费准备快照投影与已发布配置，产出待发布的规则集修订。
@@ -5041,7 +5186,7 @@ export const startBusinessBrowserServer = async ({
       authorization: assemblyAuthorization,
       projectRevisionRef: { kind: "project-revision", reference: projectRevisionRef.reference },
       preparationSnapshotRef,
-      applicabilitySnapshotRef: applicabilitySnapshotRef,
+      applicabilitySnapshotRef: assessmentSnapshot,
       applicability: {
         constructionMethod: "变径盾构法",
         stratumCondition: "富水软弱地层",
@@ -5554,122 +5699,6 @@ export const startBusinessBrowserServer = async ({
     const ch9RecommendationRisk = searchDockAcceptance
       ? await registerExternalRiskEvent("ch9-acknowledged")
       : undefined;
-    // 合成样本，待甲方复核。新增工序使空间产生新修订，历史记录继续指向原版本。
-    let unit;
-    if (pageMigration) {
-      const issuedAt = new Date().toISOString();
-      const govern = async (commandId, action) => {
-        const result = await knowledgeGovernance.governSystem({
-          sessionToken: adminSession.sessionToken,
-          command: {
-            schemaVersion: "1",
-            scope: "system",
-            commandId,
-            idempotencyKey: commandId,
-            issuedAt,
-            action,
-          },
-        });
-        if (result.kind !== "succeeded") throw new Error(commandId + JSON.stringify(result.error));
-        return result.result;
-      };
-      const revision = await govern("demo-kind-submit", {
-        kind: "submit-revision",
-        definitionType: "engineering-process-kind",
-        subjectKey: "变径空间扩挖",
-        candidateArtifactRef: convertibleMetadataRef,
-        evidenceReferences: [sampleEvidence],
-      });
-      const published = await govern("demo-kind-publish", {
-        kind: "publish-approved-release",
-        revisionRef: revision.knowledgeRevisionRef,
-        effectiveFrom: issuedAt,
-        reason: "合成样本，待甲方复核",
-      });
-      const maintain = async (kind, payload, target) => {
-        const commandId = "demo-" + kind + (payload.monitoringSeriesRef?.reference.entityId ?? "");
-        const authorization = await operatorAuth(
-          commandId,
-          "engineering-data." + kind,
-          payload.sourceVersionRef ? [payload.sourceVersionRef] : [],
-        );
-        const result = await registry.unitMaintenance({
-          kind,
-          commandId,
-          idempotencyKey: commandId,
-          projectId: PROJECT_ID,
-          actorId: authorization.actorId,
-          issuedAt: NOW,
-          authorization,
-          payload,
-          ...(target ? { unit: target } : {}),
-        });
-        if (result.kind !== "succeeded") throw new Error(commandId + JSON.stringify(result.error));
-        return result.result;
-      };
-      const saved = await maintain("maintain-process", {
-        operation: "save",
-        businessSpatialScopeRef,
-        position: 0,
-        missingMaterials: [],
-        reason: "合成样本，待甲方复核",
-        definition: {
-          name: "试验区段扩挖",
-          kindRef: published.knowledgeReleaseRef.reference,
-          ownership: "spatial",
-          status: "active",
-          effectivePeriod: { validFrom: issuedAt },
-        },
-      });
-      unit = {
-        businessSpatialScopeRef: saved.businessSpatialScopeRef,
-        engineeringProcessRef: saved.processRef,
-      };
-      const create = { operation: "create", reason: "合成样本，待甲方复核" };
-      const approvedModel = await publishApprovedRelease(
-        await submitIdentificationPackage("process-model", {
-          ...packageHeader,
-          definitionType: "process-model",
-          nodes: ["扩径准备", "变径空间扩挖", "刀盘扩径", "盾体扩径", "缩径转换"].map(
-            (kind, index) => ({
-              ...processNode("PN-EXPAND-0" + (index + 1), kind, ["准备"], ["完成"]),
-              evidence: [knowledgeEvidence],
-            }),
-          ),
-          dependencyEdges: [1, 2, 3, 4].map((n) => ({
-            edgeId: "step-" + n,
-            fromNodeId: "PN-EXPAND-0" + n,
-            toNodeId: "PN-EXPAND-0" + (n + 1),
-            relationType: "受力依赖关系",
-            evidence: [knowledgeEvidence],
-          })),
-        }),
-      );
-      await maintain("bind-process", {
-        ...create,
-        processRef: saved.processRef,
-        processModelReleaseRef: {
-          kind: "process-model-release",
-          reference: approvedModel.reference,
-        },
-        nodeId: "PN-EXPAND-02",
-      });
-      await maintain("bind-segment", { ...create, ...retainedSourceSegments[0] }, unit);
-      for (const series of [settlementSeries, slurryPressureSeries])
-        await maintain(
-          "bind-monitoring-series",
-          {
-            ...create,
-            monitoringSeriesRef: kindRef(
-              "monitoring-series",
-              series.seriesRef.reference.entityId,
-              series.seriesVersionId,
-            ),
-          },
-          unit,
-        );
-    }
-
     const scoringReview = {
       withEvidence: await createSyntheticScoringReview("with-evidence", {
         withEvidence: true,
@@ -6295,6 +6324,11 @@ export const startBusinessBrowserServer = async ({
       db: appRuntime.db,
       access,
       artifactStore,
+      // 与生产组合（scripts/deployment/composition/api-ports.mjs）一致：测点观测取数由监测模块拥有。
+      seriesObservations: createSeriesObservationsReader({
+        access,
+        monitoring: monitoringStore,
+      }),
       resolvers: {
         resolveReadQuery: (query, options) => registry.resolveReadQuery(query, options),
         resolveSnapshotQuery: (query, options) =>
@@ -6803,10 +6837,9 @@ export const startBusinessBrowserServer = async ({
             );
             value = {
               candidateVersion,
-              operations: requirements.map((requirement, index) => {
+              operations: requirements.map((requirement) => {
                 if (
                   candidateVersion === 1 &&
-                  index === requirements.length - 1 &&
                   factScenarios.get(payload.inputSnapshotRef.reference.entityId) === "partial"
                 )
                   return {
@@ -7084,6 +7117,10 @@ export const startBusinessBrowserServer = async ({
           descriptors: workflowPackageDescriptorsV1({ "data-cleaning": { maxTurns: 4 } }),
         }).management,
         ruleFactReview,
+        identificationSupplement: createIdentificationSupplementPortV1(
+          cleaning.agentTaskAdapter,
+          candidate,
+        ),
         ruleCompilation: projectRules.http,
         sourceProcessing: new SourceProcessingServiceV1({
           access,
@@ -7280,9 +7317,9 @@ export const startBusinessBrowserServer = async ({
       graphVersion: DEMO_RISK_FLOW_CONFIG.subGraphVersions.assessment,
       retryPolicyRef: DEMO_RISK_FLOW_CONFIG.retryPolicyRef,
       riskInput: { kind: "standardized-risk-record", reference: recordAutoRef.reference },
-      spatialScopeRef,
+      spatialScopeRef: assessmentScope,
       projectRevisionRef,
-      applicabilityMetadataSnapshotRef: applicabilitySnapshotRef,
+      applicabilityMetadataSnapshotRef: assessmentSnapshot,
       monitoringSnapshotRefs: [
         settlementMonitoringSnapshotRef,
         slurryPressureMonitoringSnapshotRef,
@@ -7290,11 +7327,6 @@ export const startBusinessBrowserServer = async ({
     };
     let migrationTaskRef;
     if (pageMigration) {
-      const snapshot = await registerApplicabilitySnapshot(
-        "demo-migration-applicability",
-        unit.businessSpatialScopeRef,
-      );
-      const preparation = await freezeAssessment("demo-migration-freeze", snapshot, unit);
       const commandId = "demo-migration-assess";
       const authorization = await operatorAuth(
         commandId,
@@ -7311,8 +7343,8 @@ export const startBusinessBrowserServer = async ({
         unit,
         authorization,
         payload: {
-          preparationSnapshotRef: preparation,
-          changedInputRefs: [snapshot],
+          preparationSnapshotRef,
+          changedInputRefs: [assessmentSnapshot],
           reason: "applicability-metadata",
         },
       });
@@ -7912,6 +7944,8 @@ export const startBusinessBrowserServer = async ({
        * 审批提交与待确认命令均由真实写端口登记。
        */
       searchDock: {
+        historicalReview,
+        recommendationRisk: ch9RecommendationRisk,
         pagedApprovalSubmissions: ch9PagedApprovalSubmissions,
         commandTasks: ch9CommandTasks.map((item) => ({
           taskRef: item.taskRef,

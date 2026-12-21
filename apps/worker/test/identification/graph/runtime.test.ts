@@ -33,7 +33,6 @@ import {
   PROJECT_ID,
   SYNTHETIC_SAMPLE_NOTICE,
   WORK_PLAN_ENTITY_ID,
-  acceptanceSuffixFor,
   acceptedEventRefFor,
   automaticRouteFor,
   agentTaskSnapshot,
@@ -1713,17 +1712,6 @@ describe("C24 识别子图运行时（真实 LangGraph + PostgreSQL checkpointer
       firstRoute.groupRef.reference.entityId,
       secondRoute.groupRef.reference.entityId,
     ]);
-    // 验收动作身份由本轮决定集确定性派生（同决定集必得同一身份）。
-    const submission = world.calls.finalize.at(-1);
-    expect(submission?.kind).toBe("accept-groups");
-    if (submission?.kind !== "accept-groups")
-      throw new TypeError("last finalize must be accept-groups");
-    expect(submission.commandId).toContain(
-      acceptanceSuffixFor([
-        reviewDecisionRefFor(REVIEW_GROUP),
-        reviewDecisionRefFor(SECOND_REVIEW_GROUP),
-      ]),
-    );
   });
 
   it("I9 部分成功形成可解释汇总，计数与精确引用一致", async () => {

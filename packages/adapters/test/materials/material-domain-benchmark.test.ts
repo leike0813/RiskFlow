@@ -426,8 +426,7 @@ describe.sequential("资料领域真实规模基准", () => {
     fixture = await startMaterialMigrationFixture(67);
     // 既有 fixture 的历史登记：迁移后形成真实原件与两次解析成果。
     await seedLegacyMaterialSnapshot(fixture);
-    // 迁移到当前最新：成员修订角色已按单值角色模型落库，开通工程写入的是新角色名。
-    await fixture.migrateTo(76);
+    await fixture.migrateTo(Infinity);
 
     benchPool = new Pool(fixture.postgres.app);
     benchDb = new Kysely<PostgresDatabase>({

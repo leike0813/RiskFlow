@@ -346,35 +346,30 @@ export class AssessmentConfigurationResolverV1 {
   async resolveConfigurationSet(
     request: ResolveAssessmentConfigurationSetV1,
   ): Promise<AssessmentConfigurationResolutionV1> {
-    if (
-      request.projectId !== request.authorization.projectId ||
-      request.actorId !== request.authorization.actorId
-    ) {
-      failAssessmentConfiguration(
-        "assessment-configuration-project-mismatch",
-        ASSESSMENT_CONFIGURATION_SET_TARGET_REF_V1,
-        "AUTHORIZATION_DENIED",
-      );
-    }
-    if (
-      !REQUIRED_RESOLUTION_ACTIONS_V1.every((action) =>
-        request.authorization.grantedActions.includes(action),
-      )
-    ) {
-      failAssessmentConfiguration(
-        "assessment-configuration-capability-required",
-        ASSESSMENT_CONFIGURATION_SET_TARGET_REF_V1,
-        "AUTHORIZATION_DENIED",
-      );
-    }
     const parsed = ResolveAssessmentConfigurationSetV1Schema.safeParse(request);
     if (!parsed.success) {
+      const denied = parsed.error.issues.find(
+        (issue) =>
+          issue.code === "custom" &&
+          (issue.path[0] === "projectId" ||
+            issue.path[0] === "actorId" ||
+            issue.path[1] === "grantedActions"),
+      );
+      if (denied) {
+        failAssessmentConfiguration(
+          denied.path[0] === "authorization"
+            ? "assessment-configuration-capability-required"
+            : "assessment-configuration-project-mismatch",
+          ASSESSMENT_CONFIGURATION_SET_TARGET_REF_V1,
+          "AUTHORIZATION_DENIED",
+        );
+      }
       failAssessmentConfiguration(
         "assessment-configuration-request-invalid",
         ASSESSMENT_CONFIGURATION_SET_TARGET_REF_V1,
       );
     }
-    const valid = parsed.data as ResolveAssessmentConfigurationSetV1;
+    const valid = parsed.data;
     const purpose = valid.purpose ?? "full";
     const requiredTypes = [...ASSESSMENT_CONFIGURATION_TYPES_BY_PURPOSE[purpose]];
     const resolution = await this.#ports.resolveConfigurationMembers({

@@ -7,6 +7,7 @@ import { StatusTag, type StatusTone } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { useEngineering, usePageQuery, useProjectPath, type PageState } from "../api/engineering";
 import { clientError } from "../api/client";
+import { readApprovalDetail } from "../api/operations";
 import { IsoDateTimeSchema } from "@riskflow/contracts/common";
 import {
   readReviewActivities,
@@ -70,6 +71,7 @@ const refValue = (ref: KindRef): string =>
   `${ref.kind} · ${ref.reference.entityId}@${ref.reference.versionId}`;
 
 interface ActivityFeed {
+  readonly subjectRef?: KindRef;
   /** 已取得的页按游标顺序保留：新活动到来不改动既有行的位置。 */
   readonly pages: readonly ReviewActivityPageView[];
   readonly nextCursor?: string | undefined;
@@ -93,11 +95,17 @@ const useActivityFeed = (
         throw clientError("NOT_FOUND");
       if (sourceType !== "全部" && SOURCE_TYPE_LABEL[sourceType] === undefined)
         throw clientError("NOT_FOUND");
+      let subject = subjectRef;
+      if (subject?.kind === "review-task") {
+        const detail = await readApprovalDetail(projectId, subject.reference, signal);
+        if (detail.kind !== "historical-review") throw clientError("NOT_FOUND");
+        subject = detail.reviewTaskRef;
+      }
       const page = await readReviewActivities(
         projectId,
         {
           ...(sourceType === "全部" ? {} : { sourceType }),
-          ...(subjectRef === undefined ? {} : { subjectRef }),
+          ...(subject === undefined ? {} : { subjectRef: subject }),
           ...(asOfRecordedAt === undefined ? {} : { asOfRecordedAt }),
           ...(resultCode === undefined ? {} : { resultCode }),
         },
@@ -105,6 +113,7 @@ const useActivityFeed = (
       );
       return {
         pages: [page],
+        ...(subject && { subjectRef: subject }),
         ...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }),
       };
     },
@@ -331,8 +340,8 @@ function AuditLogContent() {
   /** 续页只追加，不重取首页：新活动到达时既有行位置不变。 */
   const loadMore = async () => {
     const projectId = selector.projectId;
-    if (projectId === null || cursor === undefined) return;
-    const asOf = state.kind === "ready" ? state.value.pages[0]?.asOfRecordedAt : undefined;
+    if (projectId === null || cursor === undefined || state.kind !== "ready") return;
+    const asOf = state.value.pages[0]?.asOfRecordedAt;
     const sequence = loadSequence.current + 1;
     loadSequence.current = sequence;
     loadController.current?.abort();
@@ -345,7 +354,7 @@ function AuditLogContent() {
         projectId,
         {
           ...(sourceType === "全部" ? {} : { sourceType }),
-          ...(subjectRef === undefined || subjectRef === "invalid" ? {} : { subjectRef }),
+          ...(state.value.subjectRef && { subjectRef: state.value.subjectRef }),
           // 续页沿用首屏固定读时点：本次翻页的历史不因后续新增活动而改变。
           ...(asOf === undefined ? {} : { asOfRecordedAt: asOf }),
           ...(resultCode === undefined ? {} : { resultCode }),

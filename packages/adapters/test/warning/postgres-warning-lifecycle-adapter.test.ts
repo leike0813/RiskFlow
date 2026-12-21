@@ -981,37 +981,22 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
     if (opened.kind !== "succeeded") return;
     const warningRef = opened.result.warningRecordRefs[0]!;
     const taskRef = opened.result.warningResponseTaskRefs[0]!;
-    const [left, right] = await Promise.all([
-      state
-        .acknowledgeCommand({
-          commandId: "c26-ack-concurrent-a",
-          warningRecordRef: warningRef,
-          warningResponseTaskRef: taskRef,
-        })
-        .then((command) => state.adapter.acknowledge(command as never)),
-      state
-        .acknowledgeCommand({
-          commandId: "c26-ack-concurrent-b",
-          warningRecordRef: warningRef,
-          warningResponseTaskRef: taskRef,
-        })
-        .then((command) => state.adapter.acknowledge(command as never)),
+    const target = { warningRecordRef: warningRef, warningResponseTaskRef: taskRef };
+    const left = await state.acknowledgeCommand({ ...target, commandId: "c26-ack-concurrent-a" });
+    const right = await state.acknowledgeCommand({ ...target, commandId: "c26-ack-concurrent-b" });
+    if (left.kind !== "acknowledge" || right.kind !== "acknowledge")
+      throw new Error("确认命令无效");
+    const results = await Promise.all([
+      state.adapter.acknowledge(left),
+      state.adapter.acknowledge(right),
     ]);
-    const results = [left, right];
     expect(results.filter((result) => result.kind === "succeeded")).toHaveLength(1);
-    expect(
-      results
-        .filter((result) => result.kind === "failed")
-        .map((result) => (result.kind === "failed" ? result.error.code : "")),
-    ).toEqual(["BUSINESS_BLOCKED"]);
+    expect(results.find((result) => result.kind === "failed")?.error.code).toBe("BUSINESS_BLOCKED");
     expect(await state.acknowledgementRows({ warningRecordRef: warningRef })).toHaveLength(1);
-    expect(
-      (await state.countEvents("warning.warning-acknowledged.v1", "c26-ack-concurrent-a")) +
-        (await state.countEvents("warning.warning-acknowledged.v1", "c26-ack-concurrent-b")),
-    ).toBe(1);
-    expect((await state.lastEvent("warning.warning-acknowledged.v1"))?.producerCommandId).toBe(
-      left.kind === "succeeded" ? "c26-ack-concurrent-a" : "c26-ack-concurrent-b",
-    );
+    for (const [index, command] of [left, right].entries()) {
+      const count = await state.countEvents("warning.warning-acknowledged.v1", command.commandId);
+      expect(count).toBe(results[index]?.kind === "succeeded" ? 1 : 0);
+    }
   }, 300_000);
 
   it("000044 迁移可重复 up 且逆序 down 后能重新建立七表", async () => {
@@ -2002,6 +1987,14 @@ describe("C26 预警与处置任务 PostgreSQL 链", () => {
   };
 
   describe.sequential("CH-3 仪表盘预警来源", () => {
+    // 仪表盘会单独复制预警行，避免缺少处置任务的样本进入待办查询。
+    let fixture: WarningLifecyclePostgresFixtureV1;
+    beforeAll(async () => {
+      fixture = await startWarningLifecycleFixture();
+    }, 300_000);
+    afterAll(async () => {
+      await fixture?.close();
+    }, 120_000);
     it("开放任务、任务预警与全量/未确认等级分布各自取数且互不混用", async () => {
       const state = fixture!;
       const assessment = await state.assess({ suffix: "dashboard-facts" });

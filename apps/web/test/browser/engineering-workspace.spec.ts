@@ -121,6 +121,20 @@ const postJson = async (page, path, body) =>
   );
 
 let rawSequence = 0;
+const readIngestionWorkspace = async (page, workspaceId) => {
+  const response = await postJson(
+    page,
+    `/api/v1/projects/${server.projectId}/source-ingestion/queries`,
+    {
+      queryId: `ingestion-${Date.now().toString(36)}-${++rawSequence}`,
+      requestedAt: new Date().toISOString(),
+      payload: { kind: "workspace", workspaceId },
+    },
+  );
+  expect(response.status, JSON.stringify(response.body)).toBe(200);
+  expect(response.body.kind, JSON.stringify(response.body)).toBe("succeeded");
+  return response.body.result.workspace;
+};
 const accessQuery = (page, payload) =>
   postJson(page, `/api/v1/projects/${server.projectId}/access/queries`, {
     ...payload,
@@ -277,12 +291,8 @@ test("基础模式待办合并未接入提示，临时故障只重试该项", as
   server.setBasicTodos(true);
   server.setTodoReviewFailure(true);
   try {
-    await login(
-      page,
-      server.operatorLogin,
-      withProject(pages.F6.path + pages.F6.children[0].suffix),
-    );
-    const panel = page.locator("aside [data-todo-panel]");
+    await login(page, server.operatorLogin, withProject("/overview?tab=todo"));
+    const panel = page.locator("main [data-todo-panel]");
     const review = panel.locator('[data-todo-source="reviews"]');
     const note = panel.getByRole("status").filter({ hasText: "系统管理员" });
     await expect(note).toBeVisible();
@@ -810,8 +820,9 @@ test("授权空间可新建与修订，并能选择目录页外的真实空间",
 
 test("资料工作区取消导入零写、批量草稿自动解析并保留原件、表格与历史修订", async ({ page }) => {
   page.setDefaultTimeout(15_000);
-  await login(page, server.operatorLogin, withUnit(pages.S2.path));
+  await login(page, server.operatorLogin, withProject(pages.S2.path));
   await expect(page.getByRole("heading", { name: "工程资料", level: 1 })).toBeVisible();
+  expect(new URL(page.url()).searchParams.has("processRef")).toBe(false);
 
   const runId = Date.now().toString(36);
   const tableFile = `workspace-table-${runId}.md`;
@@ -867,11 +878,27 @@ test("资料工作区取消导入零写、批量草稿自动解析并保留原�
     before.map((entry) => entry.batchId).sort(),
   );
 
-  // 确认后两条文件进入同一待整理批次；建批与逐文件暂存均走正式命令。
-  await submitImportBatch(page, "source-imports/commands", 3, async () => {
+  // 中断其中一份上传，另一份仍应写入原批次。
+  let interrupted;
+  await page.route("**/source-imports/commands", (route) => {
+    const { payload } = route.request().postDataJSON();
+    if (!interrupted && payload.kind === "stage-file") {
+      interrupted = payload;
+      return route.abort("connectionreset");
+    }
+    return route.continue();
+  });
+  await submitImportBatch(page, "source-imports/commands", 2, async () => {
     await page.getByRole("button", { name: "确认导入", exact: true }).click();
     await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
   });
+  await submitImportBatch(page, "source-imports/commands", 1, async () => {
+    await page.getByRole("button", { name: "重试未上传文件" }).click();
+    await confirmationDialog(page).getByRole("button", { name: "确认提交", exact: true }).click();
+  });
+  await page.unroute("**/source-imports/commands");
+  expect(writeRequests).toHaveLength(4);
+  expect(writeRequests.at(-1).postDataJSON().payload).toEqual(interrupted);
   await expect(draftList.getByRole("listitem").filter({ hasText: tableFile })).toBeVisible({
     timeout: 60_000,
   });
@@ -985,12 +1012,13 @@ test("资料工作区取消导入零写、批量草稿自动解析并保留原�
 
   const tableDraft = draftList.getByRole("listitem").filter({ hasText: tableFile });
   await expect(tableDraft.getByText("已完成", { exact: true })).toBeVisible({ timeout: 30_000 });
-  const review = page.waitForResponse(async (response) => {
-    if (!response.url().endsWith("/source-ingestion/queries")) return false;
-    return (await response.json()).result?.workspace?.status === "review";
-  });
   await tableDraft.getByRole("button", { name: "核对整理结果" }).click();
-  const { sources, plan } = (await (await review).json()).result.workspace;
+  await expect(page).toHaveURL((url) => url.searchParams.has("ingestion"));
+  const workspaceId = new URL(page.url()).searchParams.get("ingestion");
+  await expect
+    .poll(async () => (await readIngestionWorkspace(page, workspaceId)).status)
+    .toBe("review");
+  const { sources, plan } = await readIngestionWorkspace(page, workspaceId);
   const { sourceKey } = sources.find((source) => source.fileName === tableFile);
   expect(plan.documents).toContainEqual(
     expect.objectContaining({ sourceKey, documentType: "monitoring-observations" }),
@@ -1418,20 +1446,7 @@ test("监测导入经资料智能整理核对、固定分类与单位换算登�
   await expect(originalPane.locator("pre")).toContainText("sample_key,point_id,sampled_at", {
     timeout: 30_000,
   });
-  const readIngestion = async () => {
-    const response = await postJson(
-      page,
-      `/api/v1/projects/${server.projectId}/source-ingestion/queries`,
-      {
-        queryId: `ingestion-${runId}-${++rawSequence}`,
-        requestedAt: new Date().toISOString(),
-        payload: { kind: "workspace", workspaceId },
-      },
-    );
-    expect(response.status, JSON.stringify(response.body)).toBe(200);
-    expect(response.body.kind, JSON.stringify(response.body)).toBe("succeeded");
-    return response.body.result.workspace;
-  };
+  const readIngestion = () => readIngestionWorkspace(page, workspaceId);
   const reviewWorkspace = await readIngestion();
   expect(reviewWorkspace.status).toBe("review");
   const typeBySource = Object.fromEntries(
@@ -1985,7 +2000,7 @@ test("公共资料按指定账号发布，取消保留范围且未列入账号�
   await expect(page.getByRole("tab", { name: "导入记录", exact: true })).toHaveCount(0);
 });
 
-test("工程规则编制读取精确来源、覆盖与差异，停靠区意见续编且取消发布零写", async ({ page }) => {
+test("工程规则编制读取精确来源、覆盖与差异，按编制意见续编且取消发布零写", async ({ page }) => {
   page.setDefaultTimeout(15000);
   const sessionId = await server.createCompilationSession(Date.now().toString(36));
   const route = withProject(`${pages.F6.path + pages.F6.children[1].suffix}?session=${sessionId}`);
@@ -2023,7 +2038,6 @@ test("工程规则编制读取精确来源、覆盖与差异，停靠区意见�
   await expect(source.getByText("合成现场条件核查，待甲方复核", { exact: true })).toBeVisible();
   await source.getByRole("button", { name: "关闭对照" }).click();
   await expect(source).not.toBeVisible();
-  await page.getByRole("tab", { name: "助手工作", exact: true }).click();
   const chat = page.getByRole("region", { name: "工程规则编制对话", exact: true });
   await expect(chat).toBeVisible();
   const feedbackText = "补充现场记录要求，合成意见待甲方复核";

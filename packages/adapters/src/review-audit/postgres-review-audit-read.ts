@@ -1,8 +1,5 @@
 import { hasApprovalAmendment } from "./postgres-approval-adapter.js";
-import {
-  placedOutsideUnitPredicate,
-  readUnitPlacement,
-} from "../evaluation-units/unit-placement.js";
+import { unitFromRow } from "../evaluation-units/unit-placement.js";
 import { isDeepStrictEqual } from "node:util";
 
 import { sql, type Kysely, type SqlBool } from "kysely";
@@ -177,6 +174,7 @@ interface ActivityViewRow {
 }
 
 interface AuditEntryRow {
+  assistant?: { sessionId: string; turnId: string } | null;
   audit_entry_id: string;
   project_id: string;
   action: string;
@@ -446,7 +444,12 @@ const submissionStatusFromRow = (row: ApprovalSubmissionDetailRow): ApprovalSubm
   return status.data;
 };
 
-const queueItemFromRow = (row: ApprovalSubmissionDetailRow): DecisionQueueItemV1 => {
+const queueItemFromRow = (
+  row: ApprovalSubmissionDetailRow & {
+    unit_row: Parameters<typeof unitFromRow>[0] | null;
+    submitter_name: string | null;
+  },
+): DecisionQueueItemV1 => {
   const approvalSubmissionRef = submissionRefFromRow(row);
   return DecisionQueueItemV1Schema.parse({
     approvalSubmissionRef,
@@ -454,9 +457,10 @@ const queueItemFromRow = (row: ApprovalSubmissionDetailRow): DecisionQueueItemV1
     submittedBy: row.submitted_by,
     submittedAt: asIso(row.submitted_at),
     status: submissionStatusFromRow(row),
-    // 同一审批点与稳定目标实体下的新版本提交在同事务内把旧待决行置为 superseded，
-    // 部分唯一索引保证待决行唯一；目标对象自身的版本取代由拥有方判定，本读面不读其它模块私表。
-    stale: false,
+    ...(row.submission_reason && { submissionReason: row.submission_reason }),
+    ...(row.unit_row && { unit: unitFromRow(row.unit_row) }),
+    ...(row.submitter_name && { submitterName: row.submitter_name }),
+    stale: row.superseded_at !== null,
   });
 };
 
@@ -588,15 +592,12 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1, ReviewTod
     if (after !== undefined && after.subjectRef.kind !== "approval-submission") return denied();
     try {
       await this.#verifyContext(request);
-      let builder = this.#db
-        .selectFrom(APPROVAL_SUBMISSIONS_TABLE)
-        .selectAll()
+      let builder = this.#submissions(request)
         .select(
           sql<string>`to_char(submitted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`.as(
             "submitted_at_text",
           ),
         )
-        .where("project_id", "=", request.projectId)
         .where("status", "=", "submitted")
         .where(sql<SqlBool>`submitted_at <= ${request.asOf}::timestamptz`);
       if (after !== undefined) {
@@ -628,9 +629,12 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1, ReviewTod
           }),
           submittedAt: row.submitted_at_text,
           summary: searchSummaryV1("待决审批提交", row.approval_submission_id),
+          ...(row.unit_row && { unit: unitFromRow(row.unit_row) }),
+          ...(row.submitter_name && { submitterName: row.submitter_name }),
           item: {
             approvalSubmissionRef: submissionRefFromRow(row),
             submittedByActorId: row.submitted_by,
+            ...(row.submission_reason && { submissionReason: row.submission_reason }),
             submittedAt: asIso(row.submitted_at),
             status: submissionStatusFromRow(row),
           },
@@ -696,14 +700,40 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1, ReviewTod
    * 精确提交详情：工程 + 提交实体 + 身份版本单点定位后核验原完整事实。
    * 完整引用传入时继续复验审批点与冻结对象；定位不到、事实错配与无权同形失败，不提供存在性 oracle。
    */
+  #submissions(query: { projectId: string }) {
+    return this.#db
+      .selectFrom(APPROVAL_SUBMISSIONS_TABLE)
+      .leftJoinLateral(
+        sql<Parameters<typeof unitFromRow>[0]>`(
+        select u.business_spatial_scope_entity_id,u.business_spatial_scope_version_id,
+               u.engineering_process_entity_id,u.engineering_process_version_id
+        from business.evaluation_unit_placements u
+        where u.project_id=approval_submissions.project_id and (
+          (u.fact_kind='approval-submission' and u.fact_entity_id=approval_submission_id and u.fact_version_id=approval_submissions.version_id)
+          or (u.fact_kind='workflow-run' and u.fact_entity_id=waiting_run_ref#>>'{reference,entityId}'
+              and u.fact_version_id=waiting_run_ref#>>'{reference,versionId}')
+          or (u.fact_kind=target_kind and u.fact_entity_id=target_entity_id and u.fact_version_id=target_version_id))
+        order by (u.fact_kind='approval-submission') desc,(u.fact_kind='workflow-run') desc limit 1
+      )`.as("placement"),
+        (join) => join.onTrue(),
+      )
+      .selectAll(APPROVAL_SUBMISSIONS_TABLE)
+      .select([
+        sql<
+          string | null
+        >`(select display_name from business.local_accounts where account_id=approval_submissions.submitted_by)`.as(
+          "submitter_name",
+        ),
+        sql<Parameters<typeof unitFromRow>[0] | null>`to_jsonb(placement)`.as("unit_row"),
+      ])
+      .where("project_id", "=", query.projectId);
+  }
+
   async #submissionDetail(
     query: Extract<ReviewAuditReadQueryV1, { readonly kind: "submission-detail" }>,
   ): Promise<ApprovalSubmissionDetailV1 | HistoricalReviewV1> {
     const requested = query.payload.approvalSubmissionRef;
-    const row = await this.#db
-      .selectFrom(APPROVAL_SUBMISSIONS_TABLE)
-      .selectAll()
-      .where("project_id", "=", query.projectId)
+    const row = await this.#submissions(query)
       .where("approval_submission_id", "=", requested.reference.entityId)
       .where("version_id", "=", requested.reference.versionId)
       .executeTakeFirst();
@@ -785,16 +815,9 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1, ReviewTod
             storedDecisionRef.data,
           );
 
-    const unit = await readUnitPlacement(
-      this.#db as unknown as Kysely<PostgresDatabase>,
-      query.projectId,
-      {
-        factKind: "approval-submission",
-        ...approvalSubmissionRef.reference,
-      },
-    );
     return ApprovalSubmissionDetailV1Schema.parse({
-      ...(unit === undefined ? {} : { unit }),
+      ...(row.unit_row && { unit: unitFromRow(row.unit_row) }),
+      ...(row.submitter_name && { submitterName: row.submitter_name }),
       kind: "submission-detail",
       ...(row.submission_reason ? { submissionReason: row.submission_reason } : {}),
       approvalSubmissionRef,
@@ -942,19 +965,24 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1, ReviewTod
     });
     if (cursor !== undefined && cursor.binding !== binding) throw closed("cursor-binding");
 
-    let builder = this.#db
-      .selectFrom(APPROVAL_SUBMISSIONS_TABLE)
-      .selectAll()
-      .where("project_id", "=", query.projectId)
+    let builder = this.#submissions(query)
       .where("status", "=", "submitted")
-      .where(
-        placedOutsideUnitPredicate({
-          projectId: query.projectId,
-          unit: query.unit,
-          factKind: "approval-submission",
-          factEntityId: sql.ref("approval_submissions.approval_submission_id"),
-          factVersionId: sql.ref("approval_submissions.version_id"),
-        }),
+      .$if(query.unit !== undefined, (q) =>
+        q.where((eb) =>
+          eb.or([
+            eb("placement.business_spatial_scope_entity_id", "is", null),
+            eb.and({
+              "placement.business_spatial_scope_entity_id":
+                query.unit!.businessSpatialScopeRef.reference.entityId,
+              "placement.business_spatial_scope_version_id":
+                query.unit!.businessSpatialScopeRef.reference.versionId,
+              "placement.engineering_process_entity_id":
+                query.unit!.engineeringProcessRef.reference.entityId,
+              "placement.engineering_process_version_id":
+                query.unit!.engineeringProcessRef.reference.versionId,
+            }),
+          ]),
+        ),
       );
     if (payload.approvalPoint !== undefined) {
       builder = builder.where("approval_point", "=", payload.approvalPoint);
@@ -1146,7 +1174,9 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1, ReviewTod
       .selectAll()
       .where("project_id", "=", query.projectId)
       .where("recorded_at", "<=", new Date(asOfRecordedAt));
-    if (payload.sourceType !== undefined)
+    if (payload.sourceType === "operations")
+      builder = builder.where("source_type", "!=", "security-audit");
+    else if (payload.sourceType !== undefined)
       builder = builder.where("source_type", "=", payload.sourceType);
     if (payload.resultCode !== undefined)
       builder = builder.where("result_code", "=", payload.resultCode);
@@ -1213,11 +1243,27 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1, ReviewTod
   ): Promise<ReviewActivityEntryV1[]> {
     const payload = query.payload;
     // 该来源只呈现 `business-audit`，且不带结果码：指定其它来源或结果码时不参与本次读取。
-    if (payload.sourceType !== undefined && payload.sourceType !== "business-audit") return [];
+    if (
+      payload.sourceType !== undefined &&
+      payload.sourceType !== "business-audit" &&
+      payload.sourceType !== "operations"
+    )
+      return [];
     if (payload.resultCode !== undefined) return [];
     let builder = this.#db
       .selectFrom(AUDIT_ENTRIES_TABLE)
       .selectAll()
+      .select(
+        sql<{ sessionId: string; turnId: string } | null>`(
+        select jsonb_build_object('sessionId',a.session_id,'turnId',a.turn_id)
+        from business.assistant_actions a
+        where a.project_id=entries.project_id and a.actor_id=entries.actor_ref
+          and a.command_id=split_part(entries.command_id,':',1)
+          and (entries.command_id=a.command_id
+            or (a.branch in ('startAssessment','startIdentification') and entries.action='workflow.start-run-bound' and entries.command_id=a.command_id||':start-run')
+            or (a.branch='generateRecommendation' and entries.action='agent-task.start-task' and entries.command_id=a.command_id||':agent'))
+      )`.as("assistant"),
+      )
       .where("project_id", "=", query.projectId)
       .where("recorded_at", "<=", new Date(asOfRecordedAt))
       .where("action", "not in", [
@@ -1228,6 +1274,21 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1, ReviewTod
         "approval.withdraw",
         "approval.decide",
       ]);
+    if (payload.sourceType === "operations") {
+      builder = builder.where("action", "not in", [
+        "artifact.read-started",
+        "artifact.read-denied",
+        "engineering-data.source-segments-query",
+        "engineering-data.read-identification-preparation",
+        "engineering-data.monitoring-series-read",
+        "engineering-data.monitoring-snapshot-query",
+        "knowledge.read-assessment-basis-release-set.succeeded",
+        "artifact.read-succeeded",
+        "artifact.put",
+        "agent-task.heartbeat",
+        "workflow.projection-query",
+      ]);
+    }
     const subject = payload.subjectRef;
     if (subject !== undefined) {
       const reference = referenceKey(subject);
@@ -1299,6 +1360,7 @@ const entryFromViewRow = (row: ActivityViewRow): ReviewActivityEntryV1 => {
 const entryFromAuditRow = (row: AuditEntryRow): ReviewActivityEntryV1 =>
   ReviewActivityEntryV1Schema.parse({
     activityId: row.audit_entry_id,
+    assistant: row.assistant ?? undefined,
     sourceType: "business-audit",
     activityCode: "business.recorded",
     actionCode: row.action,

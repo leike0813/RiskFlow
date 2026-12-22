@@ -70,7 +70,12 @@ import {
   type MonitoringDeliveryObservationInputV1,
   type MonitoringDeliverySourceInputV1,
 } from "../api/monitoringWorkspace";
-import { listMonitoringSeries, type MonitoringSeriesItemView } from "../api/operations";
+import {
+  listMonitoringSeries,
+  readCurrentReleaseSet,
+  readKnowledgeRelease,
+  type MonitoringSeriesItemView,
+} from "../api/operations";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { Card } from "../components/Card";
 import { PageStateView } from "../components/PageStateView";
@@ -1105,6 +1110,30 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
 
   const sourcePreviewValue =
     sourcePreview.state.kind === "ready" ? sourcePreview.state.value : null;
+  const sample = sourcePreviewValue?.rows.find((row) => row.pointId === groupEditor?.value.pointId);
+  const publishedMappings = usePageQuery(
+    async (id, signal) => {
+      if (!groupEditor) return [];
+      const members = (await readCurrentReleaseSet(id, signal)).filter(
+        (m) => m.definitionType === "indicator-field-mapping",
+      );
+      if (members.length !== 1) return [];
+      const { body } = await readKnowledgeRelease(id, members[0]!.releaseRef, signal);
+      return body.definitionType === "indicator-field-mapping" ? body.mappings : [];
+    },
+    [!!groupEditor],
+  );
+  const candidates =
+    publishedMappings.state.kind === "ready" && groupEditor
+      ? publishedMappings.state.value.filter(
+          ({ origin, sourceUnit }) =>
+            origin.parameterCode &&
+            origin.monitoringIndicator &&
+            sourceUnit === groupEditor.value.canonicalUnit &&
+            (!groupEditor.value.monitoringIndicator ||
+              origin.monitoringIndicator === groupEditor.value.monitoringIndicator),
+        )
+      : [];
   const sourceBaselineByPoint = new Map(
     (sourcePreviewValue?.baselines ?? []).map((baseline) => [baseline.pointId, baseline]),
   );
@@ -2805,8 +2834,52 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
         {groupEditor !== undefined && (
           <div className="mjimp-group-editor">
             <p className="mjimp-note">
-              测点编号 {groupEditor.value.pointId} 来自已确认的整理结果。
+              测点 {groupEditor.value.pointId}
+              {sample && (
+                <>
+                  {" "}
+                  · {formatLocalDateTimeV1(sample.sampledAt)} · {sample.value} {sample.unit}
+                </>
+              )}
             </p>
+            {candidates.length ? (
+              <label className="mjimp-field">
+                按已发布的指标映射填写
+                <Select
+                  value={null}
+                  placeholder="核对指标和单位后选用"
+                  options={candidates.map((m) => ({
+                    value: m.mappingId,
+                    label: [
+                      m.origin.monitoringIndicator,
+                      m.origin.metric,
+                      m.sourceUnit,
+                      m.origin.parameterCode,
+                    ]
+                      .filter(Boolean)
+                      .join(" · "),
+                  }))}
+                  onChange={(id: string) => {
+                    const origin = candidates.find((m) => m.mappingId === id)?.origin;
+                    if (origin?.monitoringIndicator && origin.parameterCode)
+                      setGroupEditor({
+                        ...groupEditor,
+                        value: {
+                          ...groupEditor.value,
+                          monitoringIndicator: origin.monitoringIndicator,
+                          parameterCode: origin.parameterCode,
+                        },
+                      });
+                  }}
+                />
+              </label>
+            ) : (
+              <p role="status">
+                {publishedMappings.refreshing
+                  ? "正在查找指标映射…"
+                  : "没有可选映射。请与项目管理员核对该测点的指标、参数码和单位。"}
+              </p>
+            )}
             <div className="mjimp-form-grid">
               {(
                 [

@@ -53,6 +53,7 @@ const readCursor = z.string().min(1);
  */
 export const ReviewActivityEntryV1Schema = z.strictObject({
   activityId: IdentifierSchema,
+  assistant: z.strictObject({ sessionId: z.uuid(), turnId: z.uuid() }).optional(),
   sourceType: ReviewActivitySourceTypeV1Schema,
   activityCode: ReviewActivityCodeV1Schema,
   actionCode: IdentifierSchema.optional(),
@@ -97,7 +98,7 @@ const decisionQueuePayload = z.strictObject({
 });
 const activitiesPayload = z.strictObject({
   subjectRef: ContractReferenceV1Schema.optional(),
-  sourceType: ReviewActivitySourceTypeV1Schema.optional(),
+  sourceType: z.union([ReviewActivitySourceTypeV1Schema, z.literal("operations")]).optional(),
   resultCode: IdentifierSchema.optional(),
   asOfRecordedAt: IsoDateTimeSchema.optional(),
   cursor: readCursor.optional(),

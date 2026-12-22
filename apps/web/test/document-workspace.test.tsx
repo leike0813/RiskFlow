@@ -235,6 +235,12 @@ describe("工程资料工作区局部交互", () => {
     const wrong = matchRecoveryFiles([item("item-a", "a.txt", 3)], [new File(["abcd"], "a.txt")]);
     expect(wrong.pairs).toEqual([]);
     expect(wrong.unmatchedFiles).toHaveLength(1);
+    const duplicate = item("another", "a.txt", 3);
+    for (const result of [
+      matchRecoveryFiles([...items, duplicate], files),
+      matchRecoveryFiles(items, [...files, new File(["xyz"], "a.txt")]),
+    ])
+      expect(result.pairs.map((pair) => pair.itemId)).toEqual(["item-b"]);
   });
 
   it("原件与解析结果分页互不影响，翻页清除各自表格偏移", () => {
@@ -374,13 +380,13 @@ describe("资料列表与阅读器接缝", () => {
             key: "doc@2",
             name: "监测记录",
             fileName: "monitor.xlsx",
-            detail: "monitor.xlsx · 版本 2",
+            detail: "版本 2",
             status: <span>已解析</span>,
           },
           {
             key: "doc@3",
             name: "施工日志",
-            detail: "日志 · 版本 3",
+            detail: "版本 3",
             status: <span>未解析</span>,
           },
         ]}
@@ -399,7 +405,8 @@ describe("资料列表与阅读器接缝", () => {
       />,
     );
     expect(markup).toContain("XLSX");
-    expect(markup).toContain("monitor.xlsx · 版本 2");
+    expect(markup).toContain("monitor.xlsx");
+    expect(markup).toContain("版本 2");
     expect(markup).toContain("1 项已选");
     expect(markup).toContain("dw-current");
     expect(markup).toContain("已解析");

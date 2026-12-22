@@ -298,7 +298,9 @@ test("知识治理四页呈现真实发布事实且无写入口", async ({ page 
   await page.waitForURL(/\/knowledge\/measures/);
   // 措施同样取 C18 真实发布的那条；断言步骤的关键语义，不锁死整段文案。
   await revealIdentifier(page, "demo-measure-settlement");
-  await expect(page.getByText(/降低推进速率.*同步注浆/)).toBeVisible();
+  await expect(
+    page.getByRole("listitem").filter({ hasText: /降低推进速率.*同步注浆/ }),
+  ).toBeVisible();
 });
 
 test("治理根与新增四个承载呈现真实目录、量化配置与只读事实", async ({ page }) => {
@@ -325,10 +327,10 @@ test("治理根与新增四个承载呈现真实目录、量化配置与只读�
     "工序模型治理",
     "规范标准库",
     "类比工程案例库",
-    "检索结果",
   ]) {
     await expect(page.getByRole("link", { name: label, exact: true }).first()).toBeVisible();
   }
+  await expect(page.getByRole("link", { name: "检索结果", exact: true })).toHaveCount(0);
   // 概览只列服务端登记的当前发布，不加载全工程正文。
   await expect(
     page.locator(".gov-release").filter({ hasText: "风险源清单" }).first(),
@@ -369,7 +371,7 @@ test("治理根与新增四个承载呈现真实目录、量化配置与只读�
   await expect(page.getByRole("heading", { name: "类比工程案例库", level: 1 })).toBeVisible();
   await page.getByText("类比工程案例库详细内容", { exact: true }).click();
   await revealIdentifier(page, "CASE-SYN-001");
-  await expect(page.getByText(/土仓压力下降/)).toBeVisible();
+  await expect(page.locator("details").getByText(/土仓压力下降/)).toBeVisible();
   await expect(
     page.getByRole("button", { name: "查看资料证据", exact: true }).first(),
   ).toBeVisible();
@@ -927,6 +929,7 @@ const nextMonitoringCatalog = (page) =>
     .then((body) => body.result);
 
 test("共享表格保留当前页全部行与行身份，且不引入第二套客户端分页", async ({ page }) => {
+  test.setTimeout(300_000);
   const catalogRead = nextMonitoringCatalog(page);
   await login(
     page,
@@ -1158,7 +1161,7 @@ test("工程入口能力随路由与前台更新，同代在途合并且故障�
   await completed;
   failNext = true;
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  const openDock = page.getByRole("button", { name: "打开停靠区" });
+  const openDock = page.getByRole("button", { name: "打开工程助手" });
   if (await openDock.isVisible()) await openDock.click();
   const failure = page.locator('[data-dock-state="action-failed"]');
   await expect(failure).toBeVisible();

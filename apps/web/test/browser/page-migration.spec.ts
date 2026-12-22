@@ -92,11 +92,16 @@ test("子区段登记的工程资料可直接编制并回读原文", async ({ pa
   await expect(row.getByText("已完成", { exact: true })).toBeVisible({ timeout: 30000 });
   await page.goto(server.origin + "/scope/rules" + query);
   await main.getByRole("button", { name: "新建编制" }).click();
-  await page.getByLabel("空间范围", { exact: true }).click();
+  const spaces = page.getByLabel("空间范围", { exact: true });
+  await spaces.click();
+  // 此次仅编制子区段，移除默认带入的当前区段。
+  await spaces.press("Backspace");
   await options.filter({ hasText: scope }).click();
-  await page.getByLabel("工序", { exact: true }).focus();
-  await page.keyboard.press("ArrowDown");
-  await options.filter({ hasText: "变径空间扩挖" }).click();
+  await page.keyboard.press("Escape");
+  // 当前工序已唯一绑定到发布节点，不再重新选择。
+  await expect(
+    page.getByLabel("工序", { exact: true }).locator("xpath=ancestor::label[1]"),
+  ).toContainText("变径空间扩挖");
   const submit = async (label: string) => {
     await page.getByRole("button", { name: label, exact: true }).click();
     const response = page.waitForResponse(
@@ -106,7 +111,6 @@ test("子区段登记的工程资料可直接编制并回读原文", async ({ pa
     expect((await response).ok()).toBe(true);
   };
   await submit("确认来源选择");
-  await page.getByRole("tab", { name: "助手工作" }).click();
   await page.getByLabel("编制意见").fill("交接时留存复测记录");
   await submit("按意见编制");
   await expect(async () => {
@@ -124,7 +128,7 @@ test("缺单元停读，旧地址不跳转，看板携带单元", async ({ page 
   page.on("request", (r) => {
     if (r.method() === "POST") requests.push(r.url());
   });
-  for (const path of ["/identification", "/assessment", "/warnings", "/projects/documents"]) {
+  for (const path of ["/identification", "/assessment", "/warnings"]) {
     await page.goto(server.origin + path + "?project=" + server.projectId);
     await expect(main.locator(".app-start-guide")).toBeVisible();
   }
@@ -135,6 +139,8 @@ test("缺单元停读，旧地址不跳转，看板携带单元", async ({ page 
       ),
     ),
   ).toEqual([]);
+  await page.goto(server.origin + "/projects/documents?project=" + server.projectId);
+  await expect(main.getByRole("button", { name: "导入文件" })).toBeEnabled();
   for (const path of ["/ops/backup", "/review-audit", "/projects/overview"]) {
     await page.goto(server.origin + path + query);
     const unavailable = main.locator('section[data-page-state="unavailable"]');
@@ -238,7 +244,7 @@ test("评估依据、决定队列的全部范围只读", async ({ page }) => {
   const scoringRow = main.locator(
     `tr[data-review-queue-row=${JSON.stringify(scoringRef.entityId)}]`,
   );
-  await expect(scoringRow).toContainText("synthetic-c25-scoring-candidate-missing-evidence");
+  await expect(scoringRow.getByRole("button", { name: /指标评分/ })).toBeVisible();
   await scoringRow.getByRole("link", { name: "详情", exact: true }).click();
   const revise = main.locator("[data-review-decision=return-for-revision] button");
   await expect(revise).toBeDisabled();
@@ -407,15 +413,17 @@ test("助手回应现有提案，返回原单元不追加业务写入", async ({
   expect(writes).toHaveLength(1);
 });
 
-test("助手按任务进入并经确认取消排队任务", async ({ page }) => {
+test("助手按精确任务地址进入并经确认取消排队任务", async ({ page }) => {
   const main = await login(page);
-  await page.goto(server.origin + "/agent" + query);
-  await main
-    .getByRole("listitem")
-    .filter({ hasText: "排队中" })
-    .getByRole("button", { name: /非结构化知识/ })
-    .first()
-    .click();
+  const { entityId, versionId } = server.agentAudit.authoringTaskRef.reference;
+  await page.goto(
+    server.origin +
+      "/agent/tasks/" +
+      encodeURIComponent(entityId) +
+      query +
+      "&taskVersion=" +
+      encodeURIComponent(versionId),
+  );
   const header = main.locator("[data-assistant-header]");
   await expect(header).toContainText("排队中");
   await main.getByRole("button", { name: "取消任务" }).click();

@@ -392,9 +392,9 @@ const readTodoSourceToEnd = async (page, source) => {
 /** 命令待办项的详情链接：待办只给原任务精确地址，不带任何自造跳转参数。 */
 const commandItemHref = async (page, proposalEntityId) => {
   const source = await waitTodoSettled(page, "commands");
-  const item = source.locator("[data-todo-item]", { hasText: proposalEntityId });
+  const item = source.locator(`[data-todo-item-ref="${proposalEntityId}"]`);
   await expect(item).toHaveCount(1);
-  const href = await item.getByRole("link", { name: "详情" }).getAttribute("href");
+  const href = await item.getByRole("link").getAttribute("href");
   expect(href).toBeTruthy();
   return href;
 };
@@ -543,9 +543,9 @@ test("四来源真实未决：各来源只列自己的未决事项，已处理�
     ),
   ).toHaveCount(1);
   await expect(
-    commands.locator("[data-todo-item]", {
-      hasText: fixture.waitingCommand.proposalRef.reference.entityId,
-    }),
+    commands.locator(
+      `[data-todo-item-ref="${fixture.waitingCommand.proposalRef.reference.entityId}"]`,
+    ),
   ).toHaveCount(1);
 
   await expect(reviews, "已决定的复核任务不得进入待办").not.toContainText(
@@ -561,11 +561,11 @@ test("四来源真实未决：各来源只列自己的未决事项，已处理�
     fixture.adoptedRecommendation.reference.entityId,
   );
 
-  // 停靠双页签是同一份待办内容的第二个入口。
-  const openDock = page.getByRole("button", { name: "打开停靠区" });
+  const openDock = page.getByRole("button", { name: "打开工程助手" });
   if (await openDock.isVisible()) await openDock.click();
-  await expect(page.locator('[data-dock-tab="todo"]')).toBeVisible();
-  await expect(page.locator('[data-dock-tab="agent"]')).toBeVisible();
+  const assistant = page.getByRole("complementary", { name: "工程助手" });
+  await expect(assistant).toBeVisible();
+  await expect(assistant.getByRole("tab", { name: "待办" })).toHaveCount(0);
 });
 
 /**
@@ -595,16 +595,16 @@ test("待办四来源并列且不合并计数，处置类条目指向规范承�
 
   // 处置类条目：风险主线标识与规范承载地址成套给出。
   const warnings = await waitTodoSettled(page, "warnings");
-  const warningItem = warnings.locator("[data-todo-item]", {
-    hasText: fixture.listedWarning.warningRecordRef.reference.entityId,
-  });
+  const warningItem = warnings.locator(
+    `[data-todo-item-ref="${fixture.listedWarning.warningRecordRef.reference.entityId}"]`,
+  );
   await expect(warningItem).toHaveCount(1);
   const mainline = warningItem.locator("[data-todo-mainline]");
   await expect(mainline).toHaveCount(1);
   expect(await mainline.getAttribute("data-todo-mainline-ref")).toBe(
     fixture.listedWarning.taskRef.reference.entityId,
   );
-  const warningHref = await warningItem.getByRole("link", { name: "详情" }).getAttribute("href");
+  const warningHref = await warningItem.getByRole("link").getAttribute("href");
   const warningTarget = new URL(warningHref, "https://placeholder.invalid");
   expect(warningTarget.pathname).toBe(
     `/warnings/tasks/${encodeURIComponent(fixture.listedWarning.taskRef.reference.entityId)}`,
@@ -622,16 +622,14 @@ test("待办四来源并列且不合并计数，处置类条目指向规范承�
   );
 
   const recommendations = await waitTodoSettled(page, "recommendations");
-  const recommendationItem = recommendations.locator("[data-todo-item]", {
-    hasText: fixture.listedRecommendation.reference.entityId,
-  });
+  const recommendationItem = recommendations.locator(
+    `[data-todo-item-ref="${fixture.listedRecommendation.reference.entityId}"]`,
+  );
   await expect(recommendationItem).toHaveCount(1);
   const recommendationMainline = recommendationItem.locator("[data-todo-mainline]");
   await expect(recommendationMainline).toHaveCount(1);
   expect(await recommendationMainline.getAttribute("data-todo-mainline-ref")).toBeTruthy();
-  const recommendationHref = await recommendationItem
-    .getByRole("link", { name: "详情" })
-    .getAttribute("href");
+  const recommendationHref = await recommendationItem.getByRole("link").getAttribute("href");
   const recommendationTarget = new URL(recommendationHref, "https://placeholder.invalid");
   expect(recommendationTarget.pathname.startsWith("/warnings/tasks/")).toBe(true);
   expect(recommendationTarget.searchParams.get("version")).toBeTruthy();
@@ -783,7 +781,7 @@ test("分组导航与辅助入口：复核根不是一级入口，旧根不可�
 
   // 辅助入口：Agent 与系统管理不在六项一级导航里，但仍作为独立入口可达。
   await page.goto(`${server.origin}${withProject("/agent")}`);
-  await expect(page.getByRole("heading", { name: "智能助手工作台", level: 1 })).toBeVisible({
+  await expect(page.getByRole("heading", { name: "工作流", level: 1 })).toBeVisible({
     timeout: 60_000,
   });
 });

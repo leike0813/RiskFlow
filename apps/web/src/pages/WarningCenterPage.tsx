@@ -22,10 +22,42 @@ import {
 } from "../api/operations";
 import "./WarningCenterPage.css";
 import { TechnicalDetails } from "../components/TechnicalDetails";
+import { WARNING_TRIGGER_TYPE_VALUES } from "@riskflow/contracts/vocabulary";
 
 /** 表格行是弱类型记录：引用字段统一由此读出，形状漂移已在解码层挡住。 */
 const referenceOf = (value: unknown): { entityId: string; versionId: string } =>
   (value as { readonly reference: { entityId: string; versionId: string } }).reference;
+
+/** 触发类型筛选只取领域枚举，当前页与翻页都不改变可选项。 */
+export function WarningTriggerTypeFilter({
+  value,
+  onChange,
+}: {
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+}) {
+  return (
+    <div
+      className="wc-filter"
+      role="group"
+      aria-label="触发类型"
+      data-warning-trigger-options="true"
+    >
+      <span className="wc-filter-label">触发类型</span>
+      {["", ...WARNING_TRIGGER_TYPE_VALUES].map((option) => (
+        <button
+          key={option === "" ? "all" : option}
+          type="button"
+          className={`wc-chip${value === option ? " wc-chip--active" : ""}`}
+          aria-pressed={value === option}
+          onClick={() => onChange(option)}
+        >
+          {option === "" ? "全部" : option}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 /**
  * P-WR-01 预警中心（design D-02、D-05）。
@@ -169,11 +201,6 @@ function Warnings() {
     },
   ];
 
-  const triggerTypes: string[] =
-    state.kind === "ready"
-      ? [...new Set(state.value.items.map((item: WarningCatalogItemView) => item.triggerType))]
-      : [];
-
   return (
     <>
       <div className="page">
@@ -231,22 +258,13 @@ function Warnings() {
             <Card
               title="预警列表"
               extra={
-                <div className="wc-filter">
-                  <span className="wc-filter-label">触发类型</span>
-                  {["", ...triggerTypes].map((value) => (
-                    <button
-                      key={value === "" ? "all" : value}
-                      type="button"
-                      className={`wc-chip${triggerType === value ? " wc-chip--active" : ""}`}
-                      onClick={() => {
-                        setTriggerType(value);
-                        setCursor(undefined);
-                      }}
-                    >
-                      {value === "" ? "全部" : value}
-                    </button>
-                  ))}
-                </div>
+                <WarningTriggerTypeFilter
+                  value={triggerType}
+                  onChange={(value) => {
+                    setTriggerType(value);
+                    setCursor(undefined);
+                  }}
+                />
               }
             >
               {page.items.length === 0 ? (

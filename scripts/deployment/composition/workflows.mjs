@@ -4,6 +4,24 @@ import {
   workflowPackageDescriptorsV1,
 } from "../../../apps/worker/dist/index.js";
 
+export async function readAssistantPrompt(governance, pool, ref) {
+  const entityId = "assistant-dialog";
+  if (!ref) {
+    const { rows } = await pool.query(
+      "select release from business.workflow_package_releases where workflow_id=$1 order by revision desc limit 1",
+      [entityId],
+    );
+    const descriptor = workflowPackageDescriptorsV1().find((d) => d.id === entityId);
+    ref = rows[0]?.release.releaseRef ?? {
+      entityId,
+      versionId: "default-" + descriptor.codeVersion,
+    };
+  }
+  const release = await governance.exact(ref);
+  if (release?.workflowId !== entityId || release.action === "deactivate")
+    throw new Error("ASSISTANT_PROMPT_UNAVAILABLE");
+  return { releaseRef: ref, prompt: release.configuration.prompts.system };
+}
 const min = (left, right) => (left === undefined ? right : Math.min(left, right));
 
 const limitsFor = (config, policies) => {

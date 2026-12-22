@@ -165,6 +165,7 @@ const errorCodeFor = (status: number, body: unknown): string => {
 };
 
 const requestJson = async (input: {
+  readonly stream?: (response: Response) => Promise<unknown>;
   readonly fetcher: C09Fetch;
   readonly path: string;
   readonly method: "GET" | "POST";
@@ -180,7 +181,7 @@ const requestJson = async (input: {
       cache: "no-store",
       signal: input.signal,
       headers: {
-        accept: HTTP_JSON_MEDIA_TYPE_V1,
+        accept: input.stream ? "application/x-ndjson" : HTTP_JSON_MEDIA_TYPE_V1,
         ...(input.method === "POST" ? { "content-type": HTTP_JSON_MEDIA_TYPE_V1 } : {}),
       },
       ...(input.method === "POST" ? { body: JSON.stringify(input.body ?? {}) } : {}),
@@ -189,6 +190,12 @@ const requestJson = async (input: {
     if (input.signal.aborted) throw input.signal.reason ?? error;
     throw new C09HttpError(makeSafeHttpError({ code: "TRANSIENT_FAILURE", retryable: true }));
   }
+  if (
+    response.ok &&
+    input.stream &&
+    response.headers.get("content-type")?.startsWith("application/x-ndjson")
+  )
+    return input.stream(response);
   const body = await readJsonBody(response);
   if (!response.ok) {
     if (
@@ -285,6 +292,7 @@ export const getRaw = async (request: {
   });
 
 export const postRaw = async (request: {
+  readonly stream?: (response: Response) => Promise<unknown>;
   readonly path: string;
   readonly body: unknown;
   readonly signal?: AbortSignal;
@@ -295,6 +303,7 @@ export const postRaw = async (request: {
     path: request.path,
     method: "POST",
     body: request.body,
+    ...(request.stream ? { stream: request.stream } : {}),
     signal: request.signal ?? new AbortController().signal,
   });
 

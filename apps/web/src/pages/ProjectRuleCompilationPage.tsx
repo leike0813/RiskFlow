@@ -19,6 +19,7 @@ import {
 import type { EvidenceReferenceV2, VersionReference } from "@riskflow/contracts/common";
 import type { ProcessModelReleaseRefV1 } from "@riskflow/contracts/ports";
 import { useEngineering, useProjectPath } from "../api/engineering";
+import { readUnitBindings } from "../api/unitMaintenance";
 import {
   currentSpatialRevisionByScope,
   readEngineeringWorkspaceContext,
@@ -1111,6 +1112,7 @@ export default function ProjectRuleCompilationPage() {
 }
 
 function CompilationWorkspace({ projectId }: { projectId: string }) {
+  const { selector } = useEngineering();
   const afterConfirmation = useRef<(() => void) | undefined>(undefined);
   const closeConfirmation = () => {
     const complete = afterConfirmation.current;
@@ -1123,8 +1125,8 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
   const confirmationScope = useProjectConfirmationScope();
   const [tick, setTick] = useState(0);
   const [prepareMode, setPrepareMode] = useState<"new" | "revision">();
-  const [scopeIds, setScopeIds] = useState<string[]>([]);
-  const [nodeIds, setNodeIds] = useState<string[]>([]);
+  const [selectedSpaces, setScopeIds] = useState<string[]>();
+  const [selectedNodes, setNodeIds] = useState<string[]>();
   const [purposes, setPurposes] = useState<ProjectRuleScopeV1["purposes"]>([
     "identification-constraint",
     "manual-check",
@@ -1485,6 +1487,44 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
       spatialDirectory.state.kind === "ready" ? spatialDirectory.state.value : [],
     ).values(),
   ].filter((space) => space.status === "active");
+  const binding = useSystemRead(
+    async (signal) => {
+      if (prepareMode !== "new" || !selector.engineeringProcessRef) return undefined;
+      const page = await readUnitBindings(projectId, selector.engineeringProcessRef, signal);
+      if (page.nextCursor) return undefined;
+      const active = page.items.filter(
+        (item) => item.kind === "bind-process" && item.status === "active",
+      );
+      const match = active.length === 1 ? active[0] : undefined;
+      return match?.kind === "bind-process" ? match : undefined;
+    },
+    [
+      projectId,
+      prepareMode,
+      selector.engineeringProcessRef?.reference.entityId,
+      selector.engineeringProcessRef?.reference.versionId,
+    ],
+  );
+  const suggestion = binding.state.kind === "ready" ? binding.state.value : undefined;
+  const release =
+    preparation.state.kind === "ready"
+      ? preparation.state.value?.processModelReleaseRef
+      : undefined;
+  const suggestedSpace = selector.spatialScopeRef && text(selector.spatialScopeRef.reference);
+  const scopeIds =
+    selectedSpaces ??
+    (prepareMode === "new" &&
+    suggestedSpace &&
+    currentSpaces.some((space) => text(space.spatialScopeRef.reference) === suggestedSpace)
+      ? [suggestedSpace]
+      : []);
+  const nodeIds =
+    selectedNodes ??
+    (suggestion &&
+    release &&
+    text(suggestion.processModelReleaseRef.reference) === text(release.reference)
+      ? [suggestion.nodeId]
+      : []);
   const selectedSpatialScopes = currentSpaces
     .filter((space) => scopeIds.includes(text(space.spatialScopeRef.reference)))
     .map((space) => space.spatialScopeRef);
@@ -1526,11 +1566,6 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
       ) : undefined,
     [projectId, session, refresh],
   );
-  const setPanel = tasks.setCompilationPanel;
-  useEffect(() => {
-    setPanel(chat && sessionId ? { key: `${projectId}/${sessionId}`, content: chat } : undefined);
-    return () => setPanel(undefined);
-  }, [setPanel, projectId, sessionId, chat]);
   useEffect(() => {
     setSourceEvidence(undefined);
   }, [sessionId, draftRef?.entityId, draftRef?.versionId]);
@@ -1657,8 +1692,8 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
             type="primary"
             disabled={list.state.kind !== "ready"}
             onClick={() => {
-              setScopeIds([]);
-              setNodeIds([]);
+              setScopeIds(undefined);
+              setNodeIds(undefined);
               setReferenceIds([]);
               setSupplement("");
               setReason("");
@@ -1672,6 +1707,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
       </header>
 
       <ProjectNavigationGroups />
+      {chat}
 
       <div className="rf-stepper" role="navigation" aria-label="工程规则编制步骤">
         <button
@@ -2218,7 +2254,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                   </p>
                 )}
                 <label>
-                  空间范围
+                  适用区段（可多选）
                   <Select
                     mode="multiple"
                     value={scopeIds}
@@ -2257,7 +2293,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                 {value.processModelReleaseRef && (
                   <>
                     <p>
-                      工序模型第 {value.processModelReleaseRef.reference.versionId} 版
+                      当前工序模型
                       {value.process?.body.definitionType === "process-model" &&
                         ` · ${value.process.body.nodes.length} 道工序`}
                     </p>

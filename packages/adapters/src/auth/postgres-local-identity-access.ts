@@ -4447,6 +4447,18 @@ export const createPostgresLocalIdentityAccess = (
     if (revisionIds.length === 0) {
       return { kind: "spatial-scopes", projectId, items: [] };
     }
+    const descriptions = await sql<{
+      scope_id: string;
+      name: string;
+      worksite_location: string | null;
+    }>`
+      SELECT s.scope_id, r.name, r.worksite_location
+      FROM business.engineering_spatial_segments s
+      JOIN business.engineering_spatial_segment_revisions r
+        ON r.project_id=s.project_id AND r.scope_id=s.scope_id AND r.revision_id=s.current_revision_id
+      WHERE s.project_id=${projectId} AND s.scope_id IN (${sql.join(page.map((row) => row.scope_id))})
+    `.execute(database);
+    const labels = new Map(descriptions.rows.map((row) => [row.scope_id, row]));
     const revisions = await database
       .selectFrom("business.access_spatial_scope_revisions")
       .select(["revision_id", "scope_id", "parent_scope_id", "status"])
@@ -4477,9 +4489,12 @@ export const createPostgresLocalIdentityAccess = (
       const parentScopeId = revision.parent_scope_id ?? undefined;
       const parentRevisionId =
         parentScopeId === undefined ? undefined : parentByScope.get(parentScopeId);
+      const label = labels.get(revision.scope_id);
       return [
         {
           scopeId: revision.scope_id,
+          ...(label?.name ? { name: label.name } : {}),
+          ...(label?.worksite_location ? { location: label.worksite_location } : {}),
           scopeRef: scopeRef(revision.scope_id, revision.revision_id),
           ...(parentScopeId === undefined || parentRevisionId === undefined
             ? {}

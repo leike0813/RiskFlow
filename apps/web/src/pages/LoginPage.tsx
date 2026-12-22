@@ -28,12 +28,16 @@ export default function LoginPage() {
       if (await login(loginName.trim(), password)) goNext();
       else setPending(false);
     } catch (cause) {
-      if (cause instanceof C09HttpError && cause.error.code === "AUTHENTICATION_REQUIRED") {
-        setError("登录名或密码不正确");
-      } else if (cause instanceof C09HttpError && cause.error.code === "NOT_FOUND") {
-        setError("账户不可用或无权访问");
+      if (
+        cause instanceof C09HttpError &&
+        (cause.error.code === "AUTHENTICATION_REQUIRED" || cause.error.code === "NOT_FOUND")
+      ) {
+        // 匿名失败不区分口令错误、账号不存在或已停用，避免泄露账号状态。
+        setError(
+          "登录名或密码不正确。无法登录请联系所在工程管理员核对账号、成员范围与首次改密状态。",
+        );
       } else {
-        setError("登录服务暂时不可用，请稍后重试");
+        setError("登录服务暂时不可用，请稍后重试；持续失败请联系系统管理员。");
       }
       setPending(false);
     }
@@ -149,6 +153,14 @@ export default function LoginPage() {
                   {error}
                 </div>
               )}
+
+              <div className="login-field-help" role="note">
+                <span>首次登录请使用分配的实名账号与初始口令，登录后按提示设置个人口令。</span>
+                <br />
+                <span>
+                  无法登录时请联系所在工程管理员或系统管理员核对账号、成员范围和口令状态；系统不会在登录失败时区分具体原因。
+                </span>
+              </div>
 
               {/*
                 提交中不禁用按钮：会话代次守卫负责丢弃被取代的旧请求，

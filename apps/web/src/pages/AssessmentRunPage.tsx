@@ -1,5 +1,6 @@
 import { randomId } from "../shared/randomId.js";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Dialog } from "../agent/AssistantDialog";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Card } from "../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
@@ -85,6 +86,7 @@ const stageStateLabel = (state: string): string =>
  * 只含实体 ID 的书签先经显式 resolve 取可见版本，随后替换 URL 为带 version 的深链。
  */
 export default function AssessmentRunPage() {
+  const assistant = useContext(Dialog);
   const { runId } = useParams<{ runId: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const { selector } = useEngineering();
@@ -254,6 +256,18 @@ export default function AssessmentRunPage() {
             ) : (
               <>
                 <Card title="运行登记">
+                  {assistant && (
+                    <button
+                      className="rf-btn"
+                      type="button"
+                      disabled={!!assistant.pending}
+                      onClick={() =>
+                        assistant.openWork({ kind: "run", ref: value.runRef.reference })
+                      }
+                    >
+                      查看本次工作
+                    </button>
+                  )}
                   <dl>
                     <FieldRow label="运行引用">
                       <VersionRefText reference={value.runRef.reference} />

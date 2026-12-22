@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RiskFlow · 助手交互评审原型</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#1c3143;font:14px/1.65 system-ui,"Microsoft YaHei",sans-serif;background:#f4f7fa;--line:#dce4ec;--blue:#195ccd}
+button,textarea,select{font:inherit;color:inherit}button,select{border:1px solid var(--line);border-radius:8px;padding:7px 12px;background:white;cursor:pointer}button:hover,select:hover{border-color:var(--blue)}.on,.ask{background:#e8f1ff;color:#174eae;border-color:transparent}.primary{background:var(--blue);color:white;border-color:transparent}button:disabled{opacity:.55;cursor:default}
+header,nav,footer,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.push{margin-left:auto}header,nav{padding:11px 22px;background:white;border-bottom:1px solid var(--line)}header strong{font-size:19px;color:var(--blue);margin-right:22px}nav button,.link{border:0;color:var(--blue);background:transparent}nav button:not(.on){color:#536578}nav button:hover,.link:hover{background:#eff5ff}
+body{display:flex;flex-direction:column;height:100dvh;min-width:920px}main{display:grid;grid-template-columns:1fr clamp(360px,29vw,470px);min-height:0;flex:1}main.closed{grid-template-columns:1fr}article{padding:26px clamp(18px,3vw,60px);overflow:auto}article>div{max-width:1000px;margin:auto}section,aside{background:white;border:1px solid var(--line)}section{border-radius:14px;padding:24px;margin-top:18px}h1,h2,h3,p{margin:0 0 12px}h1{font-size:24px}h2{font-size:18px}h3{font-size:15px}small,.sub{color:#627489;font-size:13px}table{width:100%;border-collapse:collapse;text-align:left;margin:18px 0}td,th{padding:13px 10px;border-bottom:1px solid var(--line)}th{background:#f5f8fc;font-weight:500;color:#52647a}.ok{color:#09715d}.note{border-left:3px solid #6095e9;padding:10px 15px;background:#f2f7ff;margin:20px 0}
+aside{display:flex;min-height:0;flex-direction:column;border-width:0 0 0 1px}aside>div{padding:16px 20px}#stream{flex:1;overflow:auto;border-top:1px solid var(--line)}.ask,.msg{margin:0 0 24px;white-space:pre-wrap;overflow-wrap:anywhere}.ask{padding:11px 15px;border-radius:16px 16px 4px 16px;width:fit-content;max-width:90%;margin-left:auto;color:#163f78}.msg b{display:block;color:var(--blue);font-size:13px;margin-bottom:5px}.msg button{display:block;margin-top:9px;font-size:13px;text-align:left}.composer{border:1px solid #bfcee0;box-shadow:0 3px 12px #29456c0b;border-radius:14px;padding:10px}textarea{width:100%;resize:none;border:none;padding:6px;outline:none}.composer:focus-within{border-color:var(--blue)}.chip{padding:3px 9px;border-radius:7px;background:#e6f5f0;color:#08765d;font-size:12px}footer{background:#172c42;color:white;padding:10px 20px;font-size:13px}footer button{padding:4px 10px;color:white;background:transparent;border-color:#63768d}footer .on{background:white;color:#193e72}footer span{color:#cad8ea}details{margin-top:12px}.hide{display:none}
+</style>
+<body>
+<header><strong>▦　RiskFlow</strong>芳白城际广白区间　 /　GB-LINE-SEC01 模拟断面　 /　刀盘扩径 <button class="push" onclick="toggle()">工程助手</button></header>
+<nav id="nav"></nav>
+<main><article id="page"></article><aside><div class="row"><strong>工程助手</strong><select id="thread" aria-label="切换会话" onchange="switchThread(this.value)"><option value="free">沉降记录核对</option><option value="run">刀盘扩径 · 识别</option></select><button class="push" aria-label="收起助手" onclick="toggle()">×</button></div><div id="stream"></div><div id="bottom"></div></aside></main>
+<footer><strong>交互原型</strong><span>主区切页后，能否接着同一段对话工作？</span><button onclick="reset(0)">资料追问</button><button onclick="reset(1)">工作流续办</button><button onclick="reset(2)">失败重试</button><span class="push">合成样本，待甲方复核 · 离线演示</span></footer>
+<script>
+const $=id=>document.getElementById(id)
+const titles=['工程资料','工作流','待办','识别结果']
+const q='DB-01 两次读数相差多少？', follow='平均每小时增加多少？'
+const esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+const btn=(name,action,style='')=>'<button class="'+style+'" onclick="'+action+'">'+name+'</button>'
+const msg=(s,user=false)=>user?'<div class="ask">'+esc(s)+'</div>':'<div class="msg"><b>工程助手</b>'+s+'</div>'
+let state
+function reset(n){
+ state={tab:n===1?1:0,run:n===1,done:false,step:n===2?2:0,open:true,draft:['',''],asked:false,focus:false}
+ document.querySelectorAll('footer button').forEach((b,i)=>b.className=i===n?'on':'')
+ draw()
+}
+function toggle(){state.open=!state.open;draw()}
+function switchThread(t){state.run=t==='run';state.open=true;draw()}
+function tab(i){state.tab=i;state.focus=false;draw()}
+function source(){tab(0);state.focus=true;draw()}
+function resume(){state.done=true;state.run=true;state.open=true;tab(3)}
+function retry(){state.step=3;draw()}
+function send(){
+ const i=+state.run,v=state.draft[i].trim()
+ if(!v)return
+ if(state.run&&state.done&&v==='依据是什么？')state.asked=true
+ else if(!state.run&&state.step===0&&v===q)state.step=1
+ else if(!state.run&&state.step===1&&v===follow)state.step=3
+ else { $('hint').textContent='仅演示上方示例问题，未发送。';return }
+ state.draft[i]='';draw()
+}
+function draw(){
+ const {tab:t,run,done,step,open,asked,draft,focus}=state
+ const status=done?'已完成':'等待现场回应'
+ const file='盾构区间地表沉降监测记录.md'
+ $('nav').innerHTML=titles.map((v,i)=>btn(v,'tab('+i+')',t===i?'on':'')).join('')
+ document.querySelector('main').className=open?'':'closed'
+ document.querySelector('aside').className=open?'':'hide'
+ $('thread').value=run?'run':'free'
+ const pages=[
+ '<h1>'+file+'</h1><div class="sub">版本 1　 ·　2026 年 12 月 21 日　 ·　<span class="ok">已解析</span></div><section><h2>盾构区间地表沉降监测记录</h2>合成样本，待甲方复核<table '+(focus?'style="background:#e5f1ff"':'')+'><tr><th>测点</th><th>采集时间（北京时间）</th><th>累计沉降量</th></tr><tr><td>DB-01</td><td>2026-12-21　08:00</td><td>3.2 mm</td></tr><tr><td>DB-01</td><td>2026-12-21　12:00</td><td>5.4 mm</td></tr></table>交接时请复核测点位置及两次读数，留存复测记录。</section>',
+ '<h1>工作流</h1><section><h2>本次工序</h2><table><tr><th>运行</th><th>状态</th><th>当前步骤</th><th></th></tr><tr><td>刀盘扩径 · 风险识别</td><td>'+status+'</td><td>'+(done?'结果登记':'现场核实')+'</td><td>'+btn('查看对话',"switchThread(\'run\')")+'</td></tr></table><details><summary>运行明细</summary>资料读取　✓　　检索审阅　✓　　现场核实　'+(done?'✓':'等待')+'　　登记结果　'+(done?'✓':'未开始')+'</details></section>',
+ '<h1>待办</h1><section>'+(done?'本次现场核实已完成。':'<h2>核实地表沉降测点</h2><p>刀盘扩径 · 风险识别</p><p>两次读数是否来自同一测点？</p>'+btn('查看监测记录','source()')+' '+btn('是，均为 DB-01，提交并续办','resume()','primary'))+'</section>',
+ '<h1>识别结果</h1><section>'+(done?'<span class="chip">已登记</span><h2>过挖与地表沉降</h2>现场核实已完成。两次测量均来自 DB-01。<div class="note">关联依据　·　'+file+'　版本 1</div>'+btn('查看原文','source()')+' '+btn('查看工作流','tab(1)'):'本次识别等待现场核实。 '+btn('查看待办','tab(2)'))+'</section>'
+ ]
+ $('page').innerHTML='<div>'+pages[t]+'</div>'
+ const link=btn('DB-01 · 监测记录 v1 ↗','source()','link')
+ let html=run?msg('已从风险识别页发起刀盘扩径识别。')+msg('已读取监测记录，完成检索审阅。'+link)+msg('需要核实两次读数是否来自同一测点。'+(done?'':btn('去现场核实','tab(2)','primary'))):msg('可以根据当前监测记录核对读数。')
+ if(run&&done)html+=msg('已核实，均为 DB-01。',true)+msg('已续办并登记识别结果。'+btn('查看识别结果 ↗','tab(3)'))
+ if(run&&asked)html+=msg('依据是什么？',true)+msg('两次读数分别为 3.2 mm 和 5.4 mm，现场已确认测点相同。'+link)
+ if(!run&&step)html+=msg(q,true)+msg('08:00 为 3.2 mm，12:00 为 5.4 mm。\n累计沉降量增加了 2.2 mm。'+link)
+ if(!run&&step>1)html+=msg(follow,true)+(step===2?msg('未能生成回答。没有执行任何业务操作。'+btn('重试这次提问','retry()')):msg('相隔 4 小时，平均每小时增加 0.55 mm。\n（5.4 − 3.2）÷ 4 = 0.55 mm/h'+link))
+ $('stream').innerHTML=html
+ const sample=run?asked?'':'依据是什么？':step===0?q:step===1?follow:''
+ $('bottom').innerHTML=run&&!done?'<div class="note">等待现场回应</div>'+btn('查看工作流','tab(1)'):!run&&step===2?'保留了原问题，可以直接重试。':!sample?'<small>示例已结束</small> '+btn('重新体验','reset('+(run?1:0)+')','link'):(sample?btn(sample,"fillSample()",'link'):'')+'<div class="composer"><textarea aria-label="输入消息" placeholder="输入示例问题" oninput="state.draft[+state.run]=this.value" onkeydown="if(event.key===\'Enter\'&&!event.shiftKey&&!event.isComposing){event.preventDefault();send()}">'+esc(draft[+run])+'</textarea><div class="row"><small id="hint">'+(run?'只读追问':'当前工序 · 示例问答')+'</small>'+btn('发送','send()','primary push')+'</div></div>'
+ window.fillSample=()=>{state.draft[+run]=sample;$('bottom').querySelector('textarea').value=sample}
+ $('stream').scrollTop=$('stream').scrollHeight
+}
+reset(0)
+</script></body></html>

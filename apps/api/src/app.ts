@@ -143,6 +143,7 @@ import {
 } from "./http.js";
 import { SsePolicyV1Schema, normalizeSsePolicy, serveSse, type SsePolicyV1 } from "./sse.js";
 import { SystemOperationsQueryRequestV1Schema } from "./operations.js";
+import { serveAssistant } from "./assistant.js";
 
 /** 边缘复查：调用者必须持有路由条目声明的全部动作，缺一即拒绝。 */
 const holdsAllActions = (
@@ -776,6 +777,20 @@ const runSystem = async (input: {
   if (sessionError !== undefined) return sessionError;
   input.reply.header("cache-control", "no-store");
   try {
+    if (input.entry.kind === "assistant" || input.entry.kind === "assistant-events") {
+      return await serveAssistant({
+        runRequest: input.options.runRequest,
+        request: input.request,
+        reply: input.reply,
+        ports: input.ports,
+        access: input.options.access,
+        projectId: pathProjectId(input.request),
+        sessionToken: token as string,
+        requestId: input.requestId,
+        events: input.entry.kind === "assistant-events",
+        ssePolicy: normalizeSsePolicy(input.options.ssePolicy),
+      });
+    }
     if (
       input.entry.kind === "material-import-command" ||
       input.entry.kind === "material-import-query"

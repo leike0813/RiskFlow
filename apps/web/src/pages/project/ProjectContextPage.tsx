@@ -95,6 +95,23 @@ const readProjectRevisionDraftV1 = (key: string): ProjectRevisionDraftV1 | null 
   }
 };
 
+function CurrentProjectButton() {
+  const [params, setParams] = useSearchParams();
+  return (
+    <button
+      type="button"
+      className="ar-chip"
+      onClick={() => {
+        const next = new URLSearchParams(params);
+        next.delete("revision");
+        setParams(next);
+      }}
+    >
+      查看当前工程
+    </button>
+  );
+}
+
 export default function ProjectContextPage() {
   const { selector } = useEngineering();
   const projectId = selector.projectId;
@@ -120,8 +137,8 @@ export default function ProjectContextPage() {
         {revisionUnresolved ? (
           <Card title="工程上下文">
             <p className="pjwf-error" role="alert">
-              无法定位地址中的工程修订；请检查 revision 是否为当前工程的完整
-              「工程标识@版本」，本页不回退到当前修订。
+              无法定位这份历史记录。
+              <CurrentProjectButton />
             </p>
           </Card>
         ) : (
@@ -201,8 +218,8 @@ function ContextBody({
             <Card title="追加工程业务修订">
               <div className="rf-guide-bar rf-guide-bar--muted" role="status">
                 <span>
-                  地址指定了历史工程修订，本页保持只读；如需追加新修订，请移除 revision
-                  参数后打开当前版本。
+                  这是历史版本。请打开当前工程后再修订。
+                  <CurrentProjectButton />
                 </span>
               </div>
             </Card>

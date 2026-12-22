@@ -101,7 +101,6 @@ export default function GovernanceWorkspacePage() {
       : [],
   );
 
-  const retrievalEntry = mechanismEntries.get("/identification/retrieval-result");
   const secondaryGroups = GOVERNANCE_GROUP_IDS_V1.filter((id) => id !== "governance-mechanism");
 
   return (
@@ -180,16 +179,6 @@ export default function GovernanceWorkspacePage() {
 
       <Card title="其他治理与协同入口">
         <div className="gov-other-groups">
-          {retrievalEntry && (
-            <div className="gov-other-group">
-              <span className="gov-other-group__label">识别检索</span>
-              <ul className="gov-entries">
-                <li className="gov-entry">
-                  <Link to={projectPath(retrievalEntry.path)}>{retrievalEntry.label}</Link>
-                </li>
-              </ul>
-            </div>
-          )}
           {secondaryGroups.map((groupId) => {
             const group = GOVERNANCE_GROUPS_V1[groupId];
             return (

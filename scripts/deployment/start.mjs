@@ -1898,7 +1898,16 @@ export const createDeploymentAuthorizedModelGatewayV1 = ({
   });
 };
 
+import { withAssistantCapacity } from "./composition/assistant-capacity.mjs";
+import {
+  assistantStarts,
+  createAssistantDirectory,
+  createAssistantRunReader,
+  identificationFor,
+} from "./composition/assistant-read.mjs";
+import { createAssistantRuntime } from "./composition/assistant.mjs";
 export const createDeploymentModelGatewayV1 = ({
+  capacityPool,
   config: input,
   secrets,
   access,
@@ -1965,7 +1974,7 @@ export const createDeploymentModelGatewayV1 = ({
       );
     return gateway;
   };
-  return createDeploymentAuthorizedModelGatewayV1({
+  const authorized = createDeploymentAuthorizedModelGatewayV1({
     access,
     readArtifactManifest,
     gateway: {
@@ -1975,6 +1984,13 @@ export const createDeploymentModelGatewayV1 = ({
       streamConversation: (request, signal) => resolve(request).streamConversation(request, signal),
     },
   });
+  return capacityPool
+    ? withAssistantCapacity(authorized, {
+        pool: capacityPool,
+        limit: config.worker.maxConcurrency,
+        key: config.instanceId,
+      })
+    : authorized;
 };
 
 /** 模型消息协议上限（core ModelMessageV1Schema.messages.max）；上下文投影按它收口。 */
@@ -2409,6 +2425,7 @@ export const createDeploymentGraphsV1 = async (input) => {
       authorizationScope,
     });
     const modelGateway = createDeploymentModelGatewayV1({
+      capacityPool: Number(input.finalMigrationVersion) >= 81 ? foundation.runtime.pool : undefined,
       config,
       secrets: input.secrets,
       access,
@@ -3150,6 +3167,8 @@ export const createDeploymentWorkerV1 = async (input) => {
             leaseDurationMs: input.config.worker.leaseTimeoutMs,
             maxConcurrentTasks: input.config.worker.maxConcurrency,
             modelGateway: createDeploymentModelGatewayV1({
+              capacityPool:
+                Number(input.finalMigrationVersion) >= 81 ? foundation.runtime.pool : undefined,
               config: input.config,
               secrets: input.secrets,
               access: foundation.access,
@@ -4055,6 +4074,27 @@ export const createDeploymentApiV1 = async (input) => {
         },
       },
       ...documentWorkspace,
+      ...(!administrationOnly && Number(input.finalMigrationVersion) >= 82
+        ? {
+            assistant: createAssistantRuntime(host),
+            ...assistantStarts(foundation.runtime.pool),
+            ...(host.tasks
+              ? {
+                  assistantCalibrationResult: async (projectId, ref) => {
+                    const task = await host.tasks.getTask(ref);
+                    if (
+                      task?.envelope.projectId === projectId &&
+                      task.state.resultRef?.status === "completed"
+                    )
+                      return task.state.resultRef;
+                  },
+                }
+              : {}),
+            assistantDirectory: createAssistantDirectory(foundation.runtime.pool),
+            assistantRunReader: createAssistantRunReader(foundation.runtime.pool),
+            assistantIdentification: identificationFor(foundation),
+          }
+        : {}),
       ...(foundation.workflowGovernance
         ? { workflowManagement: foundation.workflowGovernance.management }
         : {}),

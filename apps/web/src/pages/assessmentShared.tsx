@@ -5,7 +5,11 @@
  * 页面与运行页共用同一份名称，URL 只表达选择而不缓存领域正文。
  * 不建全站页面配置、路由转换框架或泛型状态层。
  */
-import type { ContractReferenceV1 } from "@riskflow/contracts/ports";
+import {
+  ASSESSMENT_CHANGED_INPUT_MAX_V1,
+  ContractReferenceV1Schema,
+  type ContractReferenceV1,
+} from "@riskflow/contracts/ports";
 import {
   WORKFLOW_REASSESSMENT_REASONS_V1,
   type WorkflowReassessmentReasonV1,
@@ -13,9 +17,12 @@ import {
 import type { PageState } from "../api/engineering";
 import { pages } from "../app/pageAddressTable";
 import type {
+  ApplicabilityCatalogItemView,
+  ApplicabilityMetadataView,
   AssessmentRecordCatalogItemView,
   AssessmentRecordView,
   KindRef,
+  MonitoringSnapshotView,
   VersionRef,
   WarningCatalogItemView,
 } from "../api/operations";
@@ -131,6 +138,177 @@ export const pendingCatalogQueryV1 = (input: {
   ...(input.spatialScopeRef === null ? {} : { spatialScopeRef: input.spatialScopeRef }),
   ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
 });
+
+/** 完整业务引用的去重键：同实体不同版本不合并。 */
+export const assessmentReferenceKeyV1 = (reference: ContractReferenceV1 | KindRef): string =>
+  JSON.stringify(reference);
+
+/** 把目录里的种类引用转成契约引用：不在契约联合内的引用不进入变化集合。 */
+export const asAssessmentChangeReferenceV1 = (reference: KindRef): ContractReferenceV1 | null => {
+  const parsed = ContractReferenceV1Schema.safeParse({
+    kind: reference.kind,
+    reference: reference.reference,
+  });
+  return parsed.success ? parsed.data : null;
+};
+
+/** 变化引用合并：按完整引用去重，并守住契约的 1～64 项上界。 */
+export const mergeAssessmentChangedRefsV1 = (
+  current: readonly ContractReferenceV1[],
+  incoming: readonly ContractReferenceV1[],
+): { readonly refs: readonly ContractReferenceV1[]; readonly overflow: boolean } => {
+  const seen = new Set(current.map(assessmentReferenceKeyV1));
+  const refs = [...current];
+  for (const reference of incoming) {
+    const key = assessmentReferenceKeyV1(reference);
+    if (seen.has(key)) continue;
+    if (refs.length >= ASSESSMENT_CHANGED_INPUT_MAX_V1) return { refs, overflow: true };
+    seen.add(key);
+    refs.push(reference);
+  }
+  return { refs, overflow: false };
+};
+
+/** 适用性三维度的业务名称：快照按钮以条件为主标题，版本只作辅助定位。 */
+export const applicabilityConditionsLabelV1 = (metadata: ApplicabilityMetadataView): string =>
+  `工法 ${metadata.constructionMethod} · 地层 ${metadata.stratumCondition} · 阶段 ${metadata.engineeringStage}`;
+
+/** 当前页只有唯一候选且无后续页时，才自动带入该适用性快照。 */
+export const uniqueApplicabilitySnapshotRefV1 = (input: {
+  readonly items: readonly ApplicabilityCatalogItemView[];
+  readonly selected: KindRef | null;
+  readonly hasNextPage: boolean;
+}): KindRef | null =>
+  input.selected === null && !input.hasNextPage && input.items.length === 1
+    ? input.items[0]!.snapshotRef
+    : null;
+
+/** 当前页只有唯一风险输入且无后续页时，才自动带入该风险对象。 */
+export const uniquePendingRiskInputV1 = <T extends { readonly riskInput: KindRef }>(input: {
+  readonly items: readonly T[];
+  readonly selected: KindRef | null;
+  readonly hasNextPage: boolean;
+}): KindRef | null =>
+  input.selected === null && !input.hasNextPage && input.items.length === 1
+    ? input.items[0]!.riskInput
+    : null;
+
+/** 监测快照的缺测摘要：只数已登记时点，不把缺测折成正常取值。 */
+export const monitoringGapSummaryV1 = (
+  snapshot: MonitoringSnapshotView,
+): {
+  readonly totalCount: number;
+  readonly availableCount: number;
+  readonly interpolatedCount: number;
+  readonly missingCount: number;
+  readonly unit: string | undefined;
+  readonly window: MonitoringSnapshotView["window"];
+  readonly cutoff: string;
+} => {
+  const points = snapshot.alignedPoints;
+  return {
+    totalCount: points.length,
+    availableCount: points.filter((point) => point.status === "available").length,
+    interpolatedCount: points.filter((point) => point.status === "interpolated").length,
+    missingCount: points.filter((point) => point.status === "missing").length,
+    unit: points.find((point) => point.unit !== "")?.unit,
+    window: snapshot.window,
+    cutoff: snapshot.cutoff,
+  };
+};
+
+const indicatorReferenceKeysV1 = (
+  indicator: AssessmentRecordView["indicators"][number],
+): Set<string> => {
+  const keys = new Set(indicator.sourceReferences.map(assessmentReferenceKeyV1));
+  for (const evidence of indicator.evidenceReferences) {
+    if ("sourceVersion" in evidence) {
+      keys.add(
+        assessmentReferenceKeyV1({
+          kind: "source-version",
+          reference: evidence.sourceVersion,
+        }),
+      );
+    }
+  }
+  return keys;
+};
+
+/** 前次评估中与已选变化直接关联的指标；只按记录保存的来源引用匹配。 */
+export const affectedAssessmentIndicatorsV1 = (
+  record: AssessmentRecordView,
+  changedRefs: readonly ContractReferenceV1[],
+): readonly {
+  readonly indicatorId: string;
+  readonly name: string;
+  readonly actualValue: unknown;
+  readonly grade: string;
+  readonly baseScore: string;
+}[] => {
+  const changedKeys = new Set(changedRefs.map(assessmentReferenceKeyV1));
+  return record.indicators
+    .filter((indicator) =>
+      [...indicatorReferenceKeysV1(indicator)].some((key) => changedKeys.has(key)),
+    )
+    .map((indicator) => ({
+      indicatorId: indicator.indicatorId,
+      name: indicator.name ?? indicator.indicatorId,
+      actualValue: indicator.actualValue,
+      grade: indicator.grade,
+      baseScore: indicator.baseScore,
+    }));
+};
+
+/**
+ * 重评的既有监测预填：优先只取与前次指标来源相连的变化项；
+ * 只有前次记录完全没有指标来源时才沿用原监测候选，并在界面明确待核。
+ */
+export const reassessmentPrefillReferencesV1 = (
+  record: AssessmentRecordView,
+): {
+  readonly refs: readonly ContractReferenceV1[];
+  readonly narrowed: boolean;
+} => {
+  const monitoring = record.changedInputRefs.filter(isMonitoringChangeReferenceV1);
+  const indicatorKeys = new Set(
+    record.indicators.flatMap((indicator) => [...indicatorReferenceKeysV1(indicator)]),
+  );
+  if (indicatorKeys.size === 0) return { refs: monitoring, narrowed: false };
+  return {
+    refs: monitoring.filter((reference) => indicatorKeys.has(assessmentReferenceKeyV1(reference))),
+    narrowed: true,
+  };
+};
+
+/** 适用性条件是否相对前次记录发生变化。 */
+export const applicabilityChangedV1 = (
+  previous: ApplicabilityMetadataView,
+  current: ApplicabilityMetadataView,
+): boolean =>
+  previous.constructionMethod !== current.constructionMethod ||
+  previous.stratumCondition !== current.stratumCondition ||
+  previous.engineeringStage !== current.engineeringStage;
+
+/** 本次已选输入生成的精确变化引用：变化适用性与已选监测快照，不含无关历史项。 */
+export const reassessmentGeneratedReferencesV1 = (input: {
+  readonly previous: AssessmentRecordView;
+  readonly applicability: ApplicabilityCatalogItemView | null;
+  readonly monitoringRefs: readonly KindRef[];
+}): readonly ContractReferenceV1[] => {
+  const refs: ContractReferenceV1[] = [];
+  if (
+    input.applicability !== null &&
+    applicabilityChangedV1(input.previous.applicability, input.applicability.metadata)
+  ) {
+    const reference = asAssessmentChangeReferenceV1(input.applicability.snapshotRef);
+    if (reference !== null) refs.push(reference);
+  }
+  for (const monitoring of input.monitoringRefs) {
+    const reference = asAssessmentChangeReferenceV1(monitoring);
+    if (reference !== null) refs.push(reference);
+  }
+  return refs;
+};
 
 /**
  * 并列区两侧的冻结事实：各自只带自己的版本，不共用严重度刻度。

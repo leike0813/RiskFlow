@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@ant-design/x": "2.10.0",
+    "@ant-design/x-markdown": "2.10.0",
     "@riskflow/contracts": "workspace:*",
     "antd": "6.6.6",
     "echarts": "5.6.0",

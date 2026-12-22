@@ -5747,6 +5747,7 @@ export const EngineeringDataCatalogQueryV1Schema = z.discriminatedUnion("kind", 
   querySchema(
     "source-catalog",
     z.strictObject({
+      evidenceScopeRef: SpatialScopeRefV1Schema.optional(),
       cursor: c32ReadCursor.optional(),
       pageSize: c32ReadPageSize.optional(),
       documentType: c32ReadText.optional(),
@@ -5827,6 +5828,7 @@ export type KnowledgeRevisionLifecycleStatusV1 = z.infer<
 >;
 
 export const KnowledgeGovernanceListItemV1Schema = z.strictObject({
+  summary: z.string().min(1).max(240).optional(),
   subjectKey: IdentifierSchema.optional(),
   definitionRef: KnowledgeDefinitionRefV1Schema,
   definitionType: KnowledgeDefinitionTypeV1Schema,
@@ -7089,6 +7091,7 @@ export const APPROVAL_POINT_COMMAND_BRANCHES_V1 = {
  * 只读授权不等于写权；批准、退回、改判、撤回与重提各按自身合法分支判定。
  */
 export const ApprovalSubmissionDetailV1Schema = ApprovalSubmissionV1Schema.extend({
+  submitterName: IdentifierSchema.optional(),
   kind: z.literal("submission-detail"),
   projectId: IdentifierSchema,
   unit: EvaluationUnitRefV1Schema.optional(),
@@ -7121,6 +7124,9 @@ export const DecisionQueueItemV1Schema = z.strictObject({
   status: ApprovalSubmissionStatusV1Schema,
   /** 触发原因仅在有登记事实时输出；提交登记行不存该字段时不得伪造。 */
   triggerReason: IdentifierSchema.optional(),
+  submissionReason: z.string().trim().min(1).max(4000).optional(),
+  submitterName: IdentifierSchema.optional(),
+  unit: EvaluationUnitRefV1Schema.optional(),
   /** 目标版本已被取代时由拥有方计算置真，调用方无需自行比对版本。 */
   stale: z.boolean(),
 });
@@ -9433,6 +9439,8 @@ const reviewTodoItemBaseV1 = {
 /** 复核待办项：待决审批提交事实与精确提交主体。 */
 export const ReviewTodoReviewItemV1Schema = z.strictObject({
   source: z.literal("reviews"),
+  unit: EvaluationUnitRefV1Schema.optional(),
+  submitterName: IdentifierSchema.optional(),
   subjectRef: ApprovalSubmissionIdentityRefV1Schema,
   ...reviewTodoItemBaseV1,
   item: ApprovalSubmissionV1Schema,

@@ -122,25 +122,14 @@ export const spatialRevisionBelongsToProjectRevision = (
   revision.projectRevisionRef.reference.entityId === projectRevisionRef.reference.entityId &&
   revision.projectRevisionRef.reference.versionId === projectRevisionRef.reference.versionId;
 
-const workspaceTimeLabel = (value: string): string => new Date(value).toLocaleString("zh-CN");
-
-const workspaceChainageLabel = (chainage: SpatialBusinessRevisionView["chainage"]): string =>
-  chainage === undefined ? "里程未登记" : `${chainage.start}–${chainage.end} 米`;
-
-/** 同名区段的业务名称保持不变，以工点、里程、精确实体与业务版本作为可核对后缀。 */
-export const spatialRevisionSelectionLabel = (revision: SpatialBusinessRevisionView): string => {
-  const validTo =
-    revision.effectivePeriod.validTo === undefined
-      ? "持续"
-      : workspaceTimeLabel(revision.effectivePeriod.validTo);
-  return [
-    revision.name,
-    revision.worksiteLocation,
-    workspaceChainageLabel(revision.chainage),
-    `业务修订 ${revision.spatialScopeRef.reference.versionId}`,
-    `生效 ${workspaceTimeLabel(revision.effectivePeriod.validFrom)} 至 ${validTo}`,
-  ].join(" · ");
-};
+export const spatialRevisionSelectionLabel = ({
+  name,
+  worksiteLocation,
+  chainage,
+}: SpatialBusinessRevisionView): string =>
+  [name, worksiteLocation, chainage && `${chainage.start}–${chainage.end} 米`]
+    .filter(Boolean)
+    .join(" · ");
 
 const workspacePath = (projectId: string, suffix: string): string =>
   `/api/v1/projects/${encodeURIComponent(projectId)}/${suffix}`;

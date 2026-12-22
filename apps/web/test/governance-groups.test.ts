@@ -84,9 +84,7 @@ describe("治理三组的分组事实源", () => {
       governanceGroupEntriesV1(groupId).filter((entry) => entry.context === "project"),
     );
     for (const entry of projectEntries) {
-      expect(BUSINESS_ROUTE_REGISTRY_V1.byId(entry.routeId)?.contextRequirement).toBe(
-        entry.routeId === "business.knowledge.retrieval.result" ? "process" : "project",
-      );
+      expect(BUSINESS_ROUTE_REGISTRY_V1.byId(entry.routeId)?.contextRequirement).toBe("project");
     }
   });
 

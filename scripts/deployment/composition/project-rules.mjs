@@ -1186,7 +1186,7 @@ export const createDeploymentManualRuleCheckValidatorV2 = ({
         target.kind === "structural-component") &&
       !scope.processNodeIds.includes(target.nodeId)
     )
-      return false;
+      return "target-invalid";
     if (
       !(await validateTarget({
         projectId,
@@ -1213,7 +1213,7 @@ export const createDeploymentManualRuleCheckValidatorV2 = ({
         },
       }))
     )
-      return false;
+      return "target-invalid";
     for (const [index, evidence] of check.evidence.entries()) {
       if (evidence.kind === "file") {
         const read = await materialArtifacts.readFileEvidence({
@@ -1221,16 +1221,17 @@ export const createDeploymentManualRuleCheckValidatorV2 = ({
           invocationId: `${requestId}:evidence:${index}`,
           evidence,
         });
-        if (read.material.original.ownerScope.kind === "project") {
-          if (read.material.original.ownerScope.projectId !== projectId) return false;
-          const placement = await materialStore.readPlacement(read.material.original.materialId);
-          if (
-            !placement?.spatialScopeRefs.some((ref) =>
-              isDeepStrictEqual(ref, check.spatialScopeRef),
-            )
-          )
-            return false;
-        }
+        const { original } = read.material;
+        if (
+          original.ownerScope.kind === "project" &&
+          (original.ownerScope.projectId !== projectId ||
+            !(await materialStore.coversEvidenceScope(
+              original.materialId,
+              projectId,
+              check.spatialScopeRef,
+            )))
+        )
+          return false;
       } else {
         const evidenceAuthorization = await authorize({
           projectId,

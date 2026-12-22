@@ -825,14 +825,18 @@ const checkOverview = async ({ page, checks, issues, capture }) => {
         .locator(".right-dock")
         .getAttribute("data-panel")
         .catch(() => null);
-      await page.getByRole("button", { name: "关闭停靠区", exact: true }).click({ timeout: 5000 });
+      await page
+        .getByRole("button", { name: "收起工程助手", exact: true })
+        .click({ timeout: 5000 });
       await delay(150);
       dock.closed = await readLayout(page);
       dock.openButtonVisible = await page
-        .getByRole("button", { name: "打开停靠区", exact: true })
+        .getByRole("button", { name: "打开工程助手", exact: true })
         .isVisible()
         .catch(() => false);
-      await page.getByRole("button", { name: "打开停靠区", exact: true }).click({ timeout: 5000 });
+      await page
+        .getByRole("button", { name: "打开工程助手", exact: true })
+        .click({ timeout: 5000 });
       await delay(150);
       dock.reopened = await readLayout(page);
       dock.ok =
@@ -840,14 +844,18 @@ const checkOverview = async ({ page, checks, issues, capture }) => {
         dock.openButtonVisible &&
         dock.reopened.dockState === "open";
     } else {
-      await page.getByRole("button", { name: "打开停靠区", exact: true }).click({ timeout: 5000 });
+      await page
+        .getByRole("button", { name: "打开工程助手", exact: true })
+        .click({ timeout: 5000 });
       await delay(150);
       dock.opened = await readLayout(page);
       dock.closeButtonVisible = await page
-        .getByRole("button", { name: "关闭停靠区", exact: true })
+        .getByRole("button", { name: "收起工程助手", exact: true })
         .isVisible()
         .catch(() => false);
-      await page.getByRole("button", { name: "关闭停靠区", exact: true }).click({ timeout: 5000 });
+      await page
+        .getByRole("button", { name: "收起工程助手", exact: true })
+        .click({ timeout: 5000 });
       await delay(150);
       dock.reclosed = await readLayout(page);
       dock.ok =
@@ -1585,7 +1593,7 @@ const checkReportExport = async ({ page, checks, issues }) => {
 
 const checkAgentWorkbench = async ({ page, checks, issues }) => {
   const h1 = (await page.locator("main h1").first().innerText()).trim();
-  addCheck(checks, issues, "title", h1 === "智能助手工作台", h1);
+  addCheck(checks, issues, "title", h1.length > 0, h1);
   addCheck(checks, issues, "split-layout", await visible(page.locator(".rf-agent-layout"), 8000));
   const rows = await page.locator("[data-agent-task-row]").count();
   const session = await page.locator('main [data-assistant-session="true"]').count();

@@ -1,3 +1,4 @@
+export { createAssistantStore } from "./assistant.js";
 import type { IdempotentConsumerV1, OutboxV1, TransactionUnitV1 } from "@riskflow/core/persistence";
 
 import { bootstrapPostgresFoundation } from "./bootstrap.js";

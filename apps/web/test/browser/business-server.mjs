@@ -4847,6 +4847,7 @@ export const startBusinessBrowserServer = async ({
     // 同一次发布里放两条规则在组装时会被拒。C19 内部按用途派生各自的读取身份：同一
     // requestId 读两个工件会在 C04 访问记录上撞出幂等冲突（commandId 是 requestId+outcome，
     // 幂等键却按用途不同）。
+    let authoringTaskRef;
     for (const indicatorId of DEMO_CONFIGURATION_INDICATOR_IDS) {
       const authoringCommandId = `${PROJECT_ID}:c19-authoring-${indicatorId}`;
       const authoringPrepared = await scoringRules.prepareAuthoring({
@@ -4884,8 +4885,9 @@ export const startBusinessBrowserServer = async ({
           `C19 prepareAuthoring 失败: ${JSON.stringify(authoringPrepared).slice(0, 600)}`,
         );
       }
+      authoringTaskRef = authoringPrepared.agentTaskRef;
       const authoringTask = await scoringAgentTasksRef.current.getTask(
-        authoringPrepared.agentTaskRef,
+        authoringTaskRef,
       );
       if (authoringTask === undefined) {
         throw new Error("C19 编制任务未持久化");
@@ -8051,6 +8053,7 @@ export const startBusinessBrowserServer = async ({
        * C35 验收句柄：全部是本装配真实写入的事实，供浏览器按精确引用核对渲染与下载。
        */
       agentAudit: {
+        authoringTaskRef,
         /** C15 数据清洗任务的真实任务引用：有真实工具行动、候选与确定性校验。 */
         agentTask: {
           entityId: dataCleaningTaskRef.reference.entityId,

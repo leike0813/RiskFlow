@@ -10,12 +10,29 @@ import { pages } from "../src/app/pageAddressTable.js";
 import { MissingItemsNotice } from "../src/components/MissingItemsNotice.js";
 import { RiskMatrixVersionChart } from "../src/charts/RiskMatrixChart.js";
 import { projectSameVersionMigrationsV1 } from "../src/pages/AssessmentMatrixSection.js";
-import { EmptyTaskRelations } from "../src/pages/WarningTaskPage.js";
+import {
+  EmptyTaskRelations,
+  decisionRelationFactsV1,
+  executionRelationFactsV1,
+  feedbackRelationFactsV1,
+  recommendationRelationFactsV1,
+} from "../src/pages/WarningTaskPage.js";
+import { WarningTriggerTypeFilter } from "../src/pages/WarningCenterPage.js";
+import {
+  privateDeviationFactsV1,
+  publicDeviationFactsV1,
+} from "../src/pages/ResponseFeedbackSection.js";
 import { ObservationCompare } from "../src/components/ObservationCompare.js";
-import { assessmentBatchItemsV1 } from "../src/pages/PendingAssessmentPage.js";
+import {
+  assessmentBatchItemsV1,
+  pendingRiskDetailPathV1,
+  pendingRiskStartPathV1,
+} from "../src/pages/PendingAssessmentPage.js";
 import {
   ASSESSMENT_PREPARATION_MISSING_LABELS_V1,
   ASSESSMENT_SCAN_PAGE_BUDGET_V1,
+  affectedAssessmentIndicatorsV1,
+  applicabilityChangedV1,
   assessmentConclusionSideV1,
   assessmentTabsFor,
   assessmentPreparationMissingLabel,
@@ -23,13 +40,20 @@ import {
   isMonitoringChangeReferenceV1,
   latestUnacknowledgedWarningV1,
   mapPageStateV1,
+  monitoringGapSummaryV1,
   pendingCatalogQueryV1,
+  reassessmentGeneratedReferencesV1,
+  reassessmentPrefillReferencesV1,
   reassessmentEntryFactsV1,
   scanFirstPageV1,
+  uniqueApplicabilitySnapshotRefV1,
+  uniquePendingRiskInputV1,
 } from "../src/pages/assessmentShared.js";
 import type {
   AssessmentRecordCatalogItemView,
   AssessmentRecordView,
+  ApplicabilityCatalogItemView,
+  MonitoringSnapshotView,
   WarningCatalogItemView,
 } from "../src/api/operations.js";
 
@@ -642,5 +666,349 @@ describe("重评预填候选", () => {
         changedInputRefs: [monitoringRef],
       }),
     ).toEqual({ previousAssessmentRecordRef: null, reason: null, changedInputRefs: [] });
+  });
+});
+
+describe("初评唯一候选与监测缺测", () => {
+  const applicability = (
+    entityId: string,
+    constructionMethod = "盾构",
+  ): ApplicabilityCatalogItemView => ({
+    snapshotRef: {
+      kind: "applicability-metadata-snapshot",
+      reference: { entityId, versionId: "1" },
+    },
+    metadata: {
+      constructionMethod,
+      stratumCondition: "软土",
+      engineeringStage: "施工",
+    },
+  });
+
+  it("只在当前页唯一且无后续页时带入适用性快照", () => {
+    const one = [applicability("app-1")];
+    expect(
+      uniqueApplicabilitySnapshotRefV1({
+        items: one,
+        selected: null,
+        hasNextPage: false,
+      })?.reference.entityId,
+    ).toBe("app-1");
+    expect(
+      uniqueApplicabilitySnapshotRefV1({
+        items: [applicability("app-1"), applicability("app-2")],
+        selected: null,
+        hasNextPage: false,
+      }),
+    ).toBeNull();
+    expect(
+      uniqueApplicabilitySnapshotRefV1({ items: one, selected: null, hasNextPage: true }),
+    ).toBeNull();
+    expect(
+      uniqueApplicabilitySnapshotRefV1({
+        items: one,
+        selected: one[0]!.snapshotRef,
+        hasNextPage: false,
+      }),
+    ).toBeNull();
+  });
+
+  it("只在当前页唯一且无后续页时带入风险输入", () => {
+    const items = [{ riskInput: recordItem("r-1", "1", 2).riskInput }];
+    expect(
+      uniquePendingRiskInputV1({ items, selected: null, hasNextPage: false })?.reference.entityId,
+    ).toBe("record-r-1");
+    expect(uniquePendingRiskInputV1({ items, selected: null, hasNextPage: true })).toBeNull();
+  });
+
+  it("缺测摘要逐点计数，不把缺测折成可用观测", () => {
+    const snapshot = {
+      monitoringSnapshotRef: {
+        kind: "monitoring-snapshot",
+        reference: { entityId: "snap-1", versionId: "1" },
+      },
+      monitoringSeriesRef: {
+        kind: "monitoring-series",
+        reference: { entityId: "series-1", versionId: "1" },
+      },
+      cutoff: "2026-03-03T08:00:00.000Z",
+      recordedAt: "2026-03-03T08:05:00.000Z",
+      window: { from: "2026-03-01T00:00:00.000Z", to: "2026-03-03T00:00:00.000Z" },
+      availability: "partial" as const,
+      coverageRatio: 0.5,
+      availabilityReasons: [],
+      alignedPoints: [
+        {
+          sampledAt: "2026-03-01T00:00:00.000Z",
+          value: 10,
+          unit: "mm",
+          status: "available" as const,
+        },
+        {
+          sampledAt: "2026-03-02T00:00:00.000Z",
+          value: 12,
+          unit: "mm",
+          status: "interpolated" as const,
+        },
+        {
+          sampledAt: "2026-03-03T00:00:00.000Z",
+          value: null,
+          unit: "mm",
+          status: "missing" as const,
+        },
+      ],
+      features: {
+        shortTermSlope: { featureType: "short-term-slope", status: "unavailable" as const },
+        acceleration: { featureType: "acceleration", status: "unavailable" as const },
+        dominantFrequency: { featureType: "dominant-frequency", status: "unavailable" as const },
+        anomalyScore: { featureType: "anomaly-score", status: "unavailable" as const },
+      },
+      monitoringBatchRefs: [],
+      evidenceReferences: [],
+    } satisfies MonitoringSnapshotView;
+    const gap = monitoringGapSummaryV1(snapshot);
+    expect(gap.totalCount).toBe(3);
+    expect(gap.availableCount).toBe(1);
+    expect(gap.interpolatedCount).toBe(1);
+    expect(gap.missingCount).toBe(1);
+    expect(gap.unit).toBe("mm");
+    expect(gap.cutoff).toBe(snapshot.cutoff);
+  });
+});
+
+describe("重评变化引用与受影响指标", () => {
+  const monitoring = (entityId: string) => ({
+    kind: "monitoring-snapshot" as const,
+    reference: { entityId, versionId: "1" },
+  });
+  const previous = {
+    applicability: {
+      constructionMethod: "盾构",
+      stratumCondition: "软土",
+      engineeringStage: "施工",
+    },
+    indicators: [
+      {
+        indicatorId: "indicator-1",
+        name: "地表沉降",
+        actualValue: 12,
+        grade: "2",
+        baseScore: "4",
+        sourceReferences: [monitoring("snap-related")],
+        evidenceReferences: [],
+      },
+      {
+        indicatorId: "indicator-2",
+        name: "拱顶下沉",
+        actualValue: 3,
+        grade: "1",
+        baseScore: "2",
+        sourceReferences: [monitoring("snap-other")],
+        evidenceReferences: [],
+      },
+    ],
+    changedInputRefs: [monitoring("snap-related"), monitoring("snap-history-only")],
+  } as unknown as AssessmentRecordView;
+
+  it("只列与本次变化来源相连的前次指标", () => {
+    const affected = affectedAssessmentIndicatorsV1(previous, [monitoring("snap-related")]);
+    expect(affected.map((item) => item.indicatorId)).toEqual(["indicator-1"]);
+  });
+
+  it("预填只取与前次指标相连的监测变化，不把无关历史变化全选", () => {
+    const prefill = reassessmentPrefillReferencesV1(previous);
+    expect(prefill.narrowed).toBe(true);
+    expect(prefill.refs.map((entry) => entry.reference.entityId)).toEqual(["snap-related"]);
+  });
+
+  it("前次记录没有指标来源时沿用原监测候选并明确待核", () => {
+    const prefill = reassessmentPrefillReferencesV1({
+      ...previous,
+      indicators: [],
+    } as unknown as AssessmentRecordView);
+    expect(prefill.narrowed).toBe(false);
+    expect(prefill.refs.map((entry) => entry.reference.entityId)).toEqual([
+      "snap-related",
+      "snap-history-only",
+    ]);
+  });
+
+  it("仅变化适用性和已选监测进入本次生成引用", () => {
+    const changedApplicability = {
+      snapshotRef: {
+        kind: "applicability-metadata-snapshot" as const,
+        reference: { entityId: "app-new", versionId: "1" },
+      },
+      metadata: {
+        constructionMethod: "明挖",
+        stratumCondition: "软土",
+        engineeringStage: "施工",
+      },
+    };
+    const unchangedApplicability = {
+      ...changedApplicability,
+      metadata: {
+        constructionMethod: "盾构",
+        stratumCondition: "软土",
+        engineeringStage: "施工",
+      },
+    };
+    expect(applicabilityChangedV1(previous.applicability, changedApplicability.metadata)).toBe(
+      true,
+    );
+    expect(applicabilityChangedV1(previous.applicability, unchangedApplicability.metadata)).toBe(
+      false,
+    );
+    const refs = reassessmentGeneratedReferencesV1({
+      previous,
+      applicability: changedApplicability,
+      monitoringRefs: [monitoring("snap-selected")],
+    });
+    expect(refs.map((entry) => entry.reference.entityId)).toEqual(["app-new", "snap-selected"]);
+    expect(
+      reassessmentGeneratedReferencesV1({
+        previous,
+        applicability: unchangedApplicability,
+        monitoringRefs: [],
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe("处置关系条目的业务摘要", () => {
+  it("全范围保留风险详情，移除行内启动", () => {
+    const path = (value: string) => "/project/" + value;
+    const riskInput = recordItem("r-1", "1", 2).riskInput;
+    expect(pendingRiskDetailPathV1(path, riskInput, true)).toContain("allScopes=1");
+    expect(pendingRiskDetailPathV1(path, riskInput, true)).toContain(riskInput.reference.entityId);
+    expect(pendingRiskStartPathV1(path, riskInput, true)).toBeNull();
+    expect(pendingRiskStartPathV1(path, riskInput, false)).toContain("mode=start");
+  });
+
+  it("预警触发类型筛选不随当前页消失", () => {
+    const html = renderToStaticMarkup(
+      <WarningTriggerTypeFilter value="监测指标越限" onChange={() => undefined} />,
+    );
+    expect(html).toContain("趋势/加速度/异常评分越限");
+    expect(html).toContain("多指标联合规则命中");
+    expect(hookValues(html, "aria-pressed")).toEqual(["false", "false", "true", "false", "false"]);
+  });
+
+  it("建议条目以措施内容与采纳状态区分", () => {
+    const facts = recommendationRelationFactsV1(
+      {
+        implementationOrder: ["measure-1", "measure-2"],
+        measureItems: [
+          { measureId: "measure-1", content: "降低开挖速度" },
+          { measureId: "measure-2", content: "加强支护" },
+        ],
+      },
+      "adopted",
+    );
+    expect(facts.primary).toBe("降低开挖速度");
+    expect(facts.secondary).toContain("2 项措施");
+    expect(facts.secondary).toContain("已采纳");
+  });
+
+  it("执行条目按时间、位置和效果复核区分，编号留给追溯", () => {
+    const facts = executionRelationFactsV1(
+      {
+        occurredAt: "2026-03-04T08:00:00.000Z",
+        source: { sourceKind: "independent-action", measureReleaseRefs: [] },
+        feedbackRefs: [{ kind: "feedback", reference: { entityId: "f", versionId: "1" } }],
+      },
+      "下穿铁路段",
+    );
+    expect(facts.primary).toContain("执行");
+    expect(facts.primary).toContain("2026");
+    expect(facts.secondary).toContain("下穿铁路段");
+    expect(facts.secondary).toContain("独立行动");
+    expect(facts.secondary).toContain("效果复核 1 条");
+  });
+
+  it("采纳与效果复核分开表述", () => {
+    const decision = decisionRelationFactsV1({
+      state: "adopted",
+      decidedAt: "2026-03-04T09:00:00.000Z",
+    });
+    expect(decision.primary).toBe("措施已采纳");
+    const feedback = feedbackRelationFactsV1({
+      occurredAt: "2026-03-05T09:00:00.000Z",
+      deviation: undefined,
+      forecastAvailability: { kind: "unavailable", reasonCode: "missing-series" },
+    });
+    expect(feedback.primary).toContain("效果复核");
+    expect(feedback.secondary).toContain("无预测");
+    expect(feedback.secondary).not.toContain("missing-series");
+  });
+});
+
+describe("偏差反馈的业务摘要", () => {
+  const deviationView = {
+    deviationPolicyRef: { entityId: "policy-1", versionId: "1" },
+    basis: "monitoring",
+    targetIndicatorId: "settlement",
+    unit: "mm",
+    predictedValue: 10,
+    actualValue: 14,
+    deviationValue: 4,
+    thresholdExceeded: true,
+    direction: "over",
+    riskMatrixRef: { entityId: "matrix-1", versionId: "1" },
+    predictedRiskState: { likelihoodScore: 2, consequenceScore: 3, riskLevel: "L2" },
+    actualRiskState: { likelihoodScore: 3, consequenceScore: 3, riskLevel: "L3" },
+    evidenceReferences: [
+      {
+        sourceVersion: { entityId: "source-1", versionId: "1" },
+        locator: { sourceSegmentId: "segment-1" },
+      },
+    ],
+    computedAt: "2026-03-05T09:00:00.000Z",
+  };
+
+  it("私有偏差解释解析出预计值、实际值、偏差与超限状态", () => {
+    const facts = privateDeviationFactsV1(deviationView);
+    expect(facts?.predictedValue).toBe(10);
+    expect(facts?.actualValue).toBe(14);
+    expect(facts?.deviationValue).toBe(4);
+    expect(facts?.thresholdExceeded).toBe(true);
+    expect(facts?.evidenceReferences).toHaveLength(1);
+  });
+
+  it("结构不可读时不冒充无偏差", () => {
+    expect(privateDeviationFactsV1({ basis: "unknown" })).toBeNull();
+  });
+
+  it("公共偏差记录解析出前后风险状态与复核状态", () => {
+    const record = {
+      deviationRecordId: "deviation-1",
+      responseRecommendationId: "recommendation-1",
+      predictedRiskChange: { likelihoodScore: 2, consequenceScore: 3, riskLevel: "L2" },
+      actualRiskChange: { likelihoodScore: 3, consequenceScore: 3, riskLevel: "L3" },
+      deviationValue: 1,
+      deviationThresholdVersion: { entityId: "threshold-1", versionId: "1" },
+      evidenceReferences: [
+        {
+          sourceVersion: { entityId: "source-1", versionId: "1" },
+          locator: { sourceSegmentId: "segment-1" },
+        },
+      ],
+      calibrationRecommendation: "calibration-1",
+      reviewStatus: "pending",
+      version: {
+        reference: { entityId: "deviation-1", versionId: "1" },
+        effectivePeriod: { validFrom: "2026-03-05T00:00:00.000Z" },
+        systemTime: { recordedAt: "2026-03-05T00:00:00.000Z" },
+      },
+      audit: {
+        actorId: "actor-1",
+        action: "record-deviation",
+        recordedAt: "2026-03-05T00:00:00.000Z",
+      },
+    };
+    const facts = publicDeviationFactsV1(record);
+    expect(facts?.reviewStatus).toBe("pending");
+    expect(facts?.predictedRiskChange.riskLevel).toBe("L2");
+    expect(facts?.actualRiskChange.riskLevel).toBe("L3");
   });
 });

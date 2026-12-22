@@ -99,6 +99,8 @@ import * as workflowGovernanceMigration from "../../src/postgres/migrations/plat
 import * as approvalMigration from "../../src/postgres/migrations/review-audit/reshape-command-and-read-surfaces/000077_approval_submissions_and_decisions.js";
 import * as placementMigration from "../../src/postgres/migrations/platform/reshape-command-and-read-surfaces/000078_evaluation_unit_placements.js";
 import * as processMigration from "../../src/postgres/migrations/engineering-data/establish-evaluation-units-and-bindings/000079_engineering_processes_and_bindings.js";
+import * as assistantMigration from "../../src/postgres/migrations/agent-task/restore-engineering-assistant-dialog/000081_assistant_dialog.js";
+import * as assistantWorkDirectoryMigration from "../../src/postgres/migrations/agent-task/rebuild-engineering-assistant-conversations/000082_assistant_work_directory.js";
 import * as openingMigration from "../../src/postgres/migrations/platform/name-projects-at-opening/000080_project_opening_name.js";
 import * as membershipSingleRoleMigration from "../../src/postgres/migrations/platform/unify-authorization-on-actions/000076_membership_single_role.js";
 
@@ -756,6 +758,20 @@ const testMigrationManifest = [
         processMigration,
       ],
       [80, "platform", "name-projects-at-opening", "project_opening_name", openingMigration],
+      [
+        81,
+        "agent-task",
+        "restore-engineering-assistant-dialog",
+        "assistant_dialog",
+        assistantMigration,
+      ],
+      [
+        82,
+        "agent-task",
+        "rebuild-engineering-assistant-conversations",
+        "assistant_work_directory",
+        assistantWorkDirectoryMigration,
+      ],
     ] as const
   ).map(([sequence, domain, change, name, module]) => ({
     root: "production" as const,
@@ -2542,6 +2558,185 @@ describe("PostgreSQL foundation", () => {
           cleanup.release();
         }
       }
+      await migratorRuntime.close();
+    }
+  }, 120_000);
+
+  it("000082 建工作目录索引并保留旧会话，回退在跨类别同引用时拒绝且不删数据", async () => {
+    expect(fixture).toBeDefined();
+    const migratorRuntime = createPostgresRuntime(fixture!.migrator, "riskflow_migrator");
+    const projectId = nextId("assistant-work-project");
+    const actorId = nextId("assistant-work-actor");
+    const runRef = { entityId: nextId("assistant-work-run"), versionId: "v1" };
+    const standaloneRef = {
+      entityId: nextId("assistant-work-standalone"),
+      versionId: "v1",
+    };
+    const sharedRef = { entityId: nextId("assistant-work-shared"), versionId: "v1" };
+    const taskId = nextId("assistant-work-task");
+    const ids = {
+      free: crypto.randomUUID(),
+      run: crypto.randomUUID(),
+      standalone: crypto.randomUUID(),
+      sharedRun: crypto.randomUUID(),
+      sharedStandalone: crypto.randomUUID(),
+      laterFree: crypto.randomUUID(),
+    };
+    const releaseRef = { entityId: "release-000082", versionId: "1" };
+    const modelRef = { entityId: "model-000082", versionId: "1" };
+    const sessionInfo = (id: string, extra: Record<string, unknown> = {}) => ({
+      id,
+      title: "旧会话",
+      releaseRef,
+      modelRef,
+      ...extra,
+    });
+    const directoryIndexes = [
+      "assistant_work",
+      "command_receipts_start_run_directory_idx",
+      "command_receipts_start_run_root_idx",
+      "agent_tasks_directory_idx",
+      "agent_tasks_parent_run_ref_idx",
+    ];
+    const indexExists = async (name: string): Promise<boolean> =>
+      (
+        await fixture!.adminPool.query<{ present: string | null }>(
+          "SELECT to_regclass($1)::text AS present",
+          ["business." + name],
+        )
+      ).rows[0]?.present !== null;
+    const indexDefinitions = async (): Promise<ReadonlyMap<string, string>> =>
+      new Map(
+        (
+          await fixture!.adminPool.query<{ indexname: string; indexdef: string }>(
+            "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname='business' AND indexname=ANY($1::text[])",
+            [directoryIndexes],
+          )
+        ).rows.map((row) => [row.indexname, row.indexdef]),
+      );
+    const insertSession = async (id: string, info: Record<string, unknown>) =>
+      fixture!.adminPool.query(
+        "INSERT INTO business.assistant_sessions(project_id,actor_id,id,info) VALUES($1,$2,$3,$4::jsonb)",
+        [projectId, actorId, id, info],
+      );
+    try {
+      await assistantWorkDirectoryMigration.down(migratorRuntime.db as never);
+      expect(await indexExists("assistant_run")).toBe(true);
+      for (const name of directoryIndexes) expect(await indexExists(name)).toBe(false);
+
+      // 重建 000081 数据：无根自由会话、根会话和凭原任务关系认领的独立会话。
+      await fixture!.adminPool.query(
+        `INSERT INTO business.agent_tasks(agent_task_id,version_id,project_id,task_type,trigger_mode,
+          agent_task_ref,envelope,parent_run_ref,frozen_input_ref,authorization_context_ref,
+          frozen_authorization,budget_policy_ref,budget_policy,budget_ledger,command_id,idempotency_key,created_at)
+        VALUES($1,'1',$2,'data-cleaning','embedded','{}'::jsonb,jsonb_build_object('actorId',$3::text),
+          jsonb_build_object('kind','workflow-run','reference',$4::jsonb),'{}'::jsonb,'{}'::jsonb,'{}'::jsonb,
+          '{}'::jsonb,'{}'::jsonb,'{}'::jsonb,$5,$6,now())`,
+        [taskId, projectId, actorId, standaloneRef, taskId + "-command", taskId + "-idempotency"],
+      );
+      await insertSession(ids.free, sessionInfo(ids.free));
+      await insertSession(ids.run, sessionInfo(ids.run, { runRef }));
+      await insertSession(ids.standalone, sessionInfo(ids.standalone, { runRef: standaloneRef }));
+
+      await assistantWorkDirectoryMigration.up(migratorRuntime.db as never);
+      expect(await indexExists("assistant_run")).toBe(false);
+      expect(await indexExists("assistant_work")).toBe(true);
+      const definitions = await indexDefinitions();
+      expect(definitions.size).toBe(directoryIndexes.length);
+      expect(definitions.get("assistant_work")).toMatch(/CREATE UNIQUE INDEX/u);
+      expect(definitions.get("assistant_work")).toMatch(/coalesce/i);
+      expect(definitions.get("command_receipts_start_run_directory_idx")).toContain(
+        "workflow.start-run",
+      );
+      expect(definitions.get("command_receipts_start_run_directory_idx")).toContain(
+        "completed_at IS NOT NULL",
+      );
+      expect(definitions.get("command_receipts_start_run_root_idx")).toContain("result_ref");
+      expect(definitions.get("agent_tasks_directory_idx")).toContain("agent_task_id");
+      expect(definitions.get("agent_tasks_parent_run_ref_idx")).toContain("parent_run_ref");
+
+      const stored = new Map(
+        (
+          await fixture!.adminPool.query<{ id: string; info: Record<string, unknown> }>(
+            "SELECT id,info FROM business.assistant_sessions WHERE project_id=$1 AND actor_id=$2",
+            [projectId, actorId],
+          )
+        ).rows.map((row) => [row.id, row.info]),
+      );
+      expect(stored.get(ids.free)).toEqual(sessionInfo(ids.free));
+      expect(stored.get(ids.run)).toEqual(sessionInfo(ids.run, { runRef }));
+      expect(stored.get(ids.standalone)).toEqual(
+        sessionInfo(ids.standalone, { runRef: standaloneRef, workKind: "standalone" }),
+      );
+
+      // 同一引用可分属根与独立工作；无 runRef 的自由会话继续并存。
+      await insertSession(
+        ids.sharedRun,
+        sessionInfo(ids.sharedRun, { runRef: sharedRef, workKind: "run" }),
+      );
+      await insertSession(
+        ids.sharedStandalone,
+        sessionInfo(ids.sharedStandalone, { runRef: sharedRef, workKind: "standalone" }),
+      );
+      await insertSession(ids.laterFree, sessionInfo(ids.laterFree));
+
+      // 回退先恢复旧唯一键：跨类别同引用使该步失败，新索引和会话保留。
+      await expect(
+        assistantWorkDirectoryMigration.down(migratorRuntime.db as never),
+      ).rejects.toThrow();
+      expect(await indexExists("assistant_work")).toBe(true);
+      expect(await indexExists("assistant_run")).toBe(false);
+      const preserved = await fixture!.adminPool.query<{ id: string }>(
+        "SELECT id FROM business.assistant_sessions WHERE project_id=$1 AND actor_id=$2 ORDER BY id",
+        [projectId, actorId],
+      );
+      expect(new Set(preserved.rows.map((row) => row.id))).toEqual(
+        new Set([
+          ids.free,
+          ids.run,
+          ids.standalone,
+          ids.sharedRun,
+          ids.sharedStandalone,
+          ids.laterFree,
+        ]),
+      );
+
+      await fixture!.adminPool.query(
+        "DELETE FROM business.assistant_sessions WHERE project_id=$1 AND actor_id=$2 AND id=$3",
+        [projectId, actorId, ids.sharedStandalone],
+      );
+      await assistantWorkDirectoryMigration.down(migratorRuntime.db as never);
+      expect(await indexExists("assistant_run")).toBe(true);
+      expect(await indexExists("assistant_work")).toBe(false);
+      for (const name of directoryIndexes.slice(1)) expect(await indexExists(name)).toBe(false);
+      const afterRollback = await fixture!.adminPool.query<{
+        id: string;
+        info: Record<string, unknown>;
+      }>("SELECT id,info FROM business.assistant_sessions WHERE project_id=$1 AND actor_id=$2", [
+        projectId,
+        actorId,
+      ]);
+      expect(afterRollback.rows.map((row) => row.id).sort()).toEqual(
+        [ids.free, ids.run, ids.standalone, ids.sharedRun, ids.laterFree].sort(),
+      );
+      expect(afterRollback.rows.find((row) => row.id === ids.standalone)?.info).toMatchObject({
+        runRef: standaloneRef,
+        workKind: "standalone",
+      });
+    } finally {
+      await assistantWorkDirectoryMigration.up(migratorRuntime.db as never).catch(() => undefined);
+      await fixture!.adminPool
+        .query("DELETE FROM business.assistant_sessions WHERE project_id=$1 AND actor_id=$2", [
+          projectId,
+          actorId,
+        ])
+        .catch(() => undefined);
+      await fixture!.adminPool
+        .query("DELETE FROM business.agent_tasks WHERE project_id=$1 AND agent_task_id=$2", [
+          projectId,
+          taskId,
+        ])
+        .catch(() => undefined);
       await migratorRuntime.close();
     }
   }, 120_000);

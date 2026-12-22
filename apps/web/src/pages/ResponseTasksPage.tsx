@@ -2,7 +2,7 @@ import { TechnicalDetails } from "../components/TechnicalDetails";
 import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
 import { UnitLabel, useWarningScope } from "./responseShared.js";
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Card } from "../components/Card";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { PageStateView } from "../components/PageStateView";
@@ -41,7 +41,9 @@ const WARNING_TABS = responseTabs.map((tab) => ({
  */
 export default function ResponseTasksPage() {
   const projectPath = useProjectPath();
-  const [status, setStatus] = useState("");
+  const [params, setParams] = useSearchParams();
+  const filter = params.get("status");
+  const status = filter === "open" || filter === "closed" ? filter : "";
   const { unit, all, toggle, scopeKey } = useWarningScope();
   const [paging, setPaging] = useState<{ key: string; cursor: string | undefined }>();
   const cursor = paging?.key === scopeKey ? paging.cursor : undefined;
@@ -181,7 +183,10 @@ export default function ResponseTasksPage() {
                         type="button"
                         className={`wc-chip${status === value ? " wc-chip--active" : ""}`}
                         onClick={() => {
-                          setStatus(value);
+                          const next = new URLSearchParams(params);
+                          if (value) next.set("status", value);
+                          else next.delete("status");
+                          setParams(next);
                           setCursor(undefined);
                           setSelectedMainline(undefined);
                         }}
@@ -193,8 +198,11 @@ export default function ResponseTasksPage() {
                 }
               >
                 <p className="ar-note" data-response-task-page-count="true">
-                  本页 {page.items.length}{" "}
-                  条处置任务（页内分组口径；措施状态与最新风险等级分列呈现，不合并为单一状态）
+                  {page.items.length
+                    ? "本页 " + page.items.length + " 条处置任务"
+                    : status
+                      ? "没有符合筛选条件的处置任务，可切换为全部。"
+                      : "当前范围暂无处置任务。"}
                 </p>
                 {groups.map((group) => {
                   const selected = selectedMainline === group.key;

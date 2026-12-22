@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { Dialog } from "../../agent/AssistantDialog";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { Button, Checkbox, Space } from "antd";
 import { Link } from "react-router-dom";
 
@@ -118,6 +119,8 @@ export function UnitIdentificationControls({
     >
   >(() => new Map());
   const [checking, setChecking] = useState(false);
+  const assistant = useContext(Dialog);
+  const [workRefs, setWorkRefs] = useState<Record<string, VersionReference>>({});
   const [runs, setRuns] = useState<Record<string, string>>({});
   useEffect(
     () => setPreflights(new Map()),
@@ -151,6 +154,7 @@ export function UnitIdentificationControls({
       }
     }
     setRuns({});
+    setWorkRefs({});
     setPreflights(next);
     setChecking(false);
   };
@@ -305,6 +309,16 @@ export function UnitIdentificationControls({
                           : submitted === "workflow"
                             ? "已提交，请查看下方任务进度。"
                             : "请在下方任务详情查看等待原因。"}
+                        {assistant && workRefs[option.key] && (
+                          <Button
+                            disabled={!!assistant.pending}
+                            onClick={() =>
+                              assistant.openWork({ kind: "run", ref: workRefs[option.key]! })
+                            }
+                          >
+                            查看本次工作
+                          </Button>
+                        )}
                       </p>
                     ) : (
                       <>
@@ -367,6 +381,8 @@ export function UnitIdentificationControls({
                                   response.result.resultRef?.kind === "workflow-run"
                                 ) {
                                   const { kind } = response.result;
+                                  const ref = response.result.resultRef.reference;
+                                  setWorkRefs((previous) => ({ ...previous, [option.key]: ref }));
                                   setRuns((previous) => ({
                                     ...previous,
                                     [option.key]: kind,

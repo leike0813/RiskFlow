@@ -136,8 +136,35 @@
 }
 
 .rf-check-card.is-pending {
-  border-color: var(--warn-amber-border);
-  background: var(--warn-amber-soft);
+  border-inline-start: 3px solid var(--warn-amber-border);
+}
+
+.rf-check-card fieldset {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  gap: var(--space-2);
+}
+
+.rf-check-card legend {
+  font-weight: 600;
+  padding: 0;
+  margin-bottom: var(--space-2);
+}
+
+.rf-check-card select[size] {
+  height: auto;
+  max-width: 100%;
+  padding: 0;
+}
+
+.rf-check-card option {
+  padding: 6px 10px;
+}
+
+.rf-check-card > .runs-page-btn {
+  align-self: flex-start;
 }
 
 .rf-check-card__head {

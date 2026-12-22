@@ -102,8 +102,33 @@ import type { PostgresLocalIdentityAccess } from "../auth/postgres-local-identit
 
 const iso = (value: Date | string): string => new Date(value).toISOString();
 
+/** 先取当前归属再核对业务修订，不能让旧版命中已撤销的范围。 */
+export const currentEvidencePlacement = (
+  materialId: string | import("kysely").RawBuilder<string>,
+  projectId: string,
+  scope: import("@riskflow/contracts/ports").SpatialScopeRefV1,
+) => sql<boolean>`EXISTS (
+  SELECT 1 FROM (
+    SELECT project_id, status, spatial_scope_refs FROM business.material_placements
+    WHERE material_id = ${materialId} ORDER BY revision DESC LIMIT 1
+  ) placement
+  WHERE placement.project_id = ${projectId} AND placement.status = 'active'
+    AND placement.spatial_scope_refs @> ${JSON.stringify([scope])}::jsonb
+)`;
+
 export class PostgresMaterialStoreV1 implements MaterialReadStoreV1 {
   constructor(private readonly db: Kysely<PostgresDatabase>) {}
+
+  async coversEvidenceScope(
+    materialId: string,
+    projectId: string,
+    scope: import("@riskflow/contracts/ports").SpatialScopeRefV1,
+  ) {
+    const result = await sql<{ matches: boolean }>`
+      SELECT ${currentEvidencePlacement(materialId, projectId, scope)} AS matches
+    `.execute(this.db);
+    return result.rows[0]?.matches === true;
+  }
 
   async readProjectCompilationMaterialIds(input: {
     projectId: string;

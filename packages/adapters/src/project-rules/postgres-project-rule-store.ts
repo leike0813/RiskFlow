@@ -639,7 +639,7 @@ export class PostgresProjectRuleStoreV1 {
       scope: PublishedProjectRuleDocumentV1["document"]["availableScopes"][number];
       authorization: AuthorizationContextV2;
       requestId: string;
-    }): Promise<boolean>;
+    }): Promise<boolean | "target-invalid">;
   }) {
     const command = RuleCompilationCommandV1Schema.parse(input.command);
     const action = command.action;
@@ -719,16 +719,18 @@ export class PostgresProjectRuleStoreV1 {
         if (!scopes.length)
           this.#fail("BUSINESS_BLOCKED", command.commandId, "manual-check-scope-mismatch");
         let validated = false;
+        let targetMatched = false;
         for (const scope of scopes) {
-          if (
-            await input.validateCheck({
-              check,
-              rule,
-              scope,
-              authorization: decision.context,
-              requestId: command.commandId,
-            })
-          ) {
+          const result = await input.validateCheck({
+            check,
+            rule,
+            scope,
+            authorization: decision.context,
+            requestId: command.commandId,
+          });
+          if (result === "target-invalid") continue;
+          targetMatched = true;
+          if (result === true) {
             validated = true;
             break;
           }
@@ -737,7 +739,7 @@ export class PostgresProjectRuleStoreV1 {
           this.#fail(
             "BUSINESS_BLOCKED",
             command.commandId,
-            "manual-check-evidence-or-target-invalid",
+            targetMatched ? "manual-check-evidence-invalid" : "manual-check-target-invalid",
           );
         const recordedAt = this.#now();
         const record = ManualRuleCheckV2Schema.parse({

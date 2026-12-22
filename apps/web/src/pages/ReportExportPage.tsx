@@ -44,6 +44,24 @@ const factKindLabels: Readonly<Record<string, string>> = {
   "calibration-suggestion": "校准建议",
 };
 
+const statusLabels: Record<string, string> = {
+  pending: "未开始",
+  running: "正在办理",
+  waiting: "等待办理",
+  "retryable-failure": "失败，可重试",
+  completed: "已完成",
+  "terminal-failure": "已失败",
+  cancelled: "已取消",
+};
+const missingLabels: Record<string, string> = {
+  warning: "预警",
+  recommendation: "处置建议",
+  forecast: "预测",
+  feedback: "反馈",
+  deviation: "偏差分析",
+  calibration: "校准建议",
+};
+
 const ruleBasisStatusLabels: Readonly<Record<string, string>> = {
   current: "当前依据",
   superseded: "已有新版，保留原依据",
@@ -117,30 +135,32 @@ function PreviewItemCard({
       <article className="rf-preview-item" data-report-preview-kind="run-summary">
         <div className="rf-preview-item-head">
           <StatusTag tone="running">运行摘要</StatusTag>
-          <StatusTag tone="neutral">{item.status}</StatusTag>
+          <StatusTag tone="neutral">{statusLabels[item.status] ?? "待核对"}</StatusTag>
         </div>
-        <div className="rf-preview-item-title mono">{refValue(item.workflowRunRef)}</div>
-        <div className="rf-preview-item-meta">
-          <span>
-            入口身份：
-            <span className="mono">
-              {item.entryIdentity.entityId}@{item.entryIdentity.versionId}
-            </span>
-          </span>
-          {item.latestResultRef !== undefined && (
+        <TechnicalDetails title="查看记录与版本">
+          <div className="rf-preview-item-title mono">{refValue(item.workflowRunRef)}</div>
+          <div className="rf-preview-item-meta">
             <span>
-              最新结果：<span className="mono">{refValue(item.latestResultRef)}</span>
+              入口身份：
+              <span className="mono">
+                {item.entryIdentity.entityId}@{item.entryIdentity.versionId}
+              </span>
             </span>
-          )}
-          {item.parentRunRef !== undefined && (
+            {item.latestResultRef !== undefined && (
+              <span>
+                最新结果：<span className="mono">{refValue(item.latestResultRef)}</span>
+              </span>
+            )}
+            {item.parentRunRef !== undefined && (
+              <span>
+                父运行：<span className="mono">{refValue(item.parentRunRef)}</span>
+              </span>
+            )}
             <span>
-              父运行：<span className="mono">{refValue(item.parentRunRef)}</span>
+              审计引用：<span className="mono">{refValue(item.auditTrailRef)}</span>
             </span>
-          )}
-          <span>
-            审计引用：<span className="mono">{refValue(item.auditTrailRef)}</span>
-          </span>
-        </div>
+          </div>
+        </TechnicalDetails>
       </article>
     );
   }
@@ -150,24 +170,26 @@ function PreviewItemCard({
       <article className="rf-preview-item" data-report-preview-kind="report-absence">
         <div className="rf-preview-item-head">
           <StatusTag tone="warn">未完成事项</StatusTag>
-          <span className="mono">{item.tailKind}</span>
+          <span>{missingLabels[item.tailKind] ?? "待核对"}</span>
         </div>
-        <div className="rf-preview-item-title">
-          未完成原因码：<span className="mono">{item.reasonCode}</span>
-        </div>
-        <div className="rf-preview-item-meta">
-          <span>
-            所属运行：<span className="mono">{refValue(item.workflowRunRef)}</span>
-          </span>
-          {item.lastEstablishedRef !== undefined && (
+        <TechnicalDetails title="查看记录与版本">
+          <div className="rf-preview-item-title">
+            未完成原因码：<span className="mono">{item.reasonCode}</span>
+          </div>
+          <div className="rf-preview-item-meta">
             <span>
-              最近已成立对象：<span className="mono">{refValue(item.lastEstablishedRef)}</span>
+              所属运行：<span className="mono">{refValue(item.workflowRunRef)}</span>
             </span>
-          )}
-          <span>
-            审计引用：<span className="mono">{refValue(item.auditTrailRef)}</span>
-          </span>
-        </div>
+            {item.lastEstablishedRef !== undefined && (
+              <span>
+                最近已成立对象：<span className="mono">{refValue(item.lastEstablishedRef)}</span>
+              </span>
+            )}
+            <span>
+              审计引用：<span className="mono">{refValue(item.auditTrailRef)}</span>
+            </span>
+          </div>
+        </TechnicalDetails>
       </article>
     );
   }
@@ -180,20 +202,22 @@ function PreviewItemCard({
           {factKindLabels[item.factRef.kind] ?? item.factRef.kind}
         </StatusTag>
       </div>
-      <div className="rf-preview-item-title mono">{refValue(item.factRef)}</div>
-      <div className="rf-preview-item-meta">
-        <span>
-          所属运行：<span className="mono">{refValue(item.workflowRunRef)}</span>
-        </span>
-        {item.evidenceLocator !== undefined && (
+      <TechnicalDetails title="查看记录与版本">
+        <div className="rf-preview-item-title mono">{refValue(item.factRef)}</div>
+        <div className="rf-preview-item-meta">
           <span>
-            证据定位：<span className="mono">{item.evidenceLocator.sourceSegmentId}</span>
+            所属运行：<span className="mono">{refValue(item.workflowRunRef)}</span>
           </span>
-        )}
-        <span>
-          审计引用：<span className="mono">{refValue(item.auditTrailRef)}</span>
-        </span>
-      </div>
+          {item.evidenceLocator !== undefined && (
+            <span>
+              证据定位：<span className="mono">{item.evidenceLocator.sourceSegmentId}</span>
+            </span>
+          )}
+          <span>
+            审计引用：<span className="mono">{refValue(item.auditTrailRef)}</span>
+          </span>
+        </div>
+      </TechnicalDetails>
       {item.projectRuleBases !== undefined && item.projectRuleBases.length > 0 && (
         <details className="rf-rule-basis">
           <summary>工程规则依据（{item.projectRuleBases.length}）</summary>
@@ -444,14 +468,14 @@ function ReportExportContent() {
         return (
           <span className="rv-cell-stack">
             <span className="mono">{timeLabel(item.recordedAt)}</span>
-            <span className="rv-muted">JSON 正式工件</span>
+            <span className="rv-muted">风险概览 · JSON</span>
           </span>
         );
       },
     },
     {
       key: "technical",
-      title: "报告与来源引用",
+      title: "报告内容",
       width: 240,
       render: (row) => {
         const item = row as unknown as ReportHistoryItemView;
@@ -509,22 +533,19 @@ function ReportExportContent() {
       <header className="page-header">
         <div>
           <h1 className="page-title">报告导出</h1>
-          <p className="page-subtitle">
-            锚定已登记的只读查询来源与导出策略，分节预览三类条目并经统一确认导出服务端真实 JSON
-            工件。
-          </p>
+          <p className="page-subtitle">核对报告范围、业务记录和未完成事项后，生成报告。</p>
         </div>
         <StatusTag tone="review">合成样本，待甲方复核</StatusTag>
       </header>
 
       <GovernanceGroupNav groupId="governance-audit" />
 
-      <div className="rf-export-callout" role="note">
-        <strong>只读导出口径：</strong>
-        导出严格锚定当前精确来源引用（<span className="mono">query-result</span>
-        ），非法来源三键整页拒绝且绝不回落历史来源；仅输出服务端校验通过的版本化 JSON
-        工件，保留来源、合成样本标记与待甲方复核资格。
-      </div>
+      {sourceRejected && (
+        <p role="alert">
+          无法识别这份报告的来源。请回到<Link to={projectPath("/overview?tab=runs")}>任务记录</Link>
+          重新选择。
+        </p>
+      )}
 
       <PageStateView
         state={state}
@@ -539,34 +560,29 @@ function ReportExportContent() {
               <section className="au-card" aria-label="报告来源">
                 <div className="au-card-head">
                   <div>
-                    <h3>1. 只读报告来源</h3>
-                    <p className="au-card-sub">
-                      来源由已登记的 <span className="mono">risk-overview</span> 查询结果固定。
-                    </p>
+                    <h3>1. 报告来源</h3>
                   </div>
                   <StatusTag tone={activeSource === undefined ? "neutral" : "success"}>
-                    {activeSource === undefined ? "未选定来源" : "已锚定来源"}
+                    {activeSource === undefined ? "未选定来源" : "已选定"}
                   </StatusTag>
                 </div>
 
                 {activeSource !== undefined ? (
                   <>
-                    <div className="rf-option-card is-selected">
-                      <div className="rf-option-top">
-                        <span className="rf-option-title">已选定只读查询结果</span>
-                        <StatusTag tone="neutral">{activeSource.kind}</StatusTag>
-                      </div>
-                      <div className="rf-option-meta mono">
-                        {activeSource.reference.entityId} · {activeSource.reference.versionId}
-                      </div>
-                    </div>
+                    <strong>
+                      风险概览
+                      {historyItems
+                        .filter((item) => refValue(item.sourceRef) === refValue(activeSource))
+                        .map((item) => " · " + timeLabel(item.recordedAt) + " 的报告")
+                        .at(0) ?? " · 当前查询结果"}
+                    </strong>
                     <TechnicalDetails
                       items={[{ label: "报告来源", value: refValue(activeSource) }]}
                     />
                   </>
                 ) : (
                   <p className="au-note">
-                    当前地址未带入精确来源；请前往
+                    请前往
                     <Link to={projectPath("/overview?tab=runs")}>总览任务记录</Link>
                     选择查询结果，或从右侧历史报告中引用来源。
                   </p>
@@ -574,14 +590,14 @@ function ReportExportContent() {
 
                 {historyItems.length > 0 && (
                   <div className="au-actions">
-                    {historyItems.slice(0, 4).map((item, index) => (
+                    {historyItems.slice(0, 4).map((item) => (
                       <button
                         key={`${item.exportArtifactRef.reference.entityId}@${item.exportArtifactRef.reference.versionId}`}
                         type="button"
                         className="au-btn"
                         onClick={() => selectSourceFromHistory(item.sourceRef)}
                       >
-                        选择第 {index + 1} 份历史报告来源
+                        使用 {timeLabel(item.recordedAt)} 的风险概览
                       </button>
                     ))}
                   </div>
@@ -591,10 +607,8 @@ function ReportExportContent() {
               <section className="au-card" aria-label="报告策略">
                 <div className="au-card-head">
                   <div>
-                    <h3>2. 导出策略与生成确认</h3>
-                    <p className="au-card-sub">
-                      服务端统一输出版本化 JSON 工件，超限时不会产出不完整报告。
-                    </p>
+                    <h3>2. 报告内容</h3>
+                    <p className="au-card-sub">选择要包含的内容，超过上限时请缩小范围。</p>
                   </div>
                   <StatusTag tone="neutral">JSON</StatusTag>
                 </div>
@@ -621,17 +635,15 @@ function ReportExportContent() {
                                   setPreviewState({ kind: "idle" });
                                 }}
                               />
-                              <span>报告策略 {index + 1}</span>
+                              <span>
+                                {item.sections
+                                  .map((section) => reportSectionNames[section] ?? section)
+                                  .join("、")}
+                              </span>
                             </label>
                             <StatusTag tone="neutral">JSON</StatusTag>
                           </div>
-                          <div className="rf-option-tags">
-                            {item.sections.map((section) => (
-                              <StatusTag key={section} tone="neutral">
-                                {reportSectionNames[section] ?? section}
-                              </StatusTag>
-                            ))}
-                          </div>
+
                           <div className="rf-option-meta mono">
                             上限：{item.maxPages} 页 / {item.maxItems} 条 / {item.maxBytes} 字节
                           </div>
@@ -654,7 +666,7 @@ function ReportExportContent() {
                 )}
 
                 {activeSource === undefined || policy === undefined ? (
-                  <p className="au-note">选定合法报告来源与范围策略后，方可预览或确认生成报告。</p>
+                  <p className="au-note">选好报告来源和内容后即可预览。</p>
                 ) : (
                   <>
                     <div className="au-actions">
@@ -736,7 +748,7 @@ function ReportExportContent() {
 
                     {generated !== undefined && (
                       <div className="au-success-box">
-                        <div>报告已生成（服务端版本化 JSON 工件）。</div>
+                        <div>报告已生成，可下载 JSON 文件。</div>
                         <TechnicalDetails
                           items={[{ label: "报告编号", value: refValue(generated) }]}
                         />
@@ -766,7 +778,7 @@ function ReportExportContent() {
                 <ul className="au-list">
                   <li>报告只包含已登记来源中的条目与引用，不含页面推导的风险统计。</li>
                   <li>报告范围以策略配置为准；未登记内容保持空缺并如实列入未完成事项。</li>
-                  <li>报告不含资料原文、模型正文或思维链，仅下载服务端真实 JSON 工件。</li>
+                  <li>下载内容不含资料原文或模型回复。</li>
                 </ul>
               </TechnicalDetails>
             </div>
@@ -775,7 +787,7 @@ function ReportExportContent() {
               <section className="au-card" aria-label="结构化分节预览">
                 <div className="au-card-head">
                   <div>
-                    <h3>结构化分节分页预览</h3>
+                    <h3>报告预览</h3>
                     <p className="au-card-sub">
                       完整解码本页三类条目（运行摘要 / 业务记录 / 未完成事项）并保留服务端游标续页。
                     </p>
@@ -823,7 +835,10 @@ function ReportExportContent() {
                     </div>
 
                     {previewState.kind === "error" && (
-                      <p className="rv-fail">报告范围暂时无法预览，请稍后重试。</p>
+                      <p className="rv-fail">
+                        无法预览所选范围。请重试，或从
+                        <Link to={projectPath("/overview?tab=runs")}>任务记录</Link>重新选择。
+                      </p>
                     )}
 
                     {previewState.kind === "ready" && (
@@ -866,7 +881,9 @@ function ReportExportContent() {
                                         ? engineering.value.spatialScopes.find(
                                             (s) =>
                                               s.spatialScopeRef.reference.entityId ===
-                                              ref.reference.entityId,
+                                                ref.reference.entityId &&
+                                              s.spatialScopeRef.reference.versionId ===
+                                                ref.reference.versionId,
                                           )?.name
                                         : undefined) ?? "已登记授权范围",
                                   )
@@ -928,7 +945,7 @@ function ReportExportContent() {
                         />
                       </>
                     )}
-                    <p className="au-note">预览仅核对本页结构化条目与范围，不替代正式导出工件。</p>
+                    <p className="au-note">下载的报告包含全部页。</p>
                   </>
                 )}
               </section>
@@ -937,9 +954,7 @@ function ReportExportContent() {
                 <div className="au-card-head">
                   <div>
                     <h3>历史导出工件（JSON）</h3>
-                    <p className="au-card-sub">
-                      下载内容来自服务端已登记工件，与生成时一致，保留来源、合成样本与待甲方复核标记。
-                    </p>
+                    <p className="au-card-sub">历史报告保留生成时的内容与来源。</p>
                   </div>
                   <StatusTag tone="neutral">{historyItems.length} 份</StatusTag>
                 </div>

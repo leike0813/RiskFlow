@@ -1,17 +1,22 @@
+import { TodoPanel } from "../shell/dock/TodoPanel";
 /**
- * 智能助手全屏工作台（/agent）。
+ * 工程助手工作台（/agent）。
  *
  * 列表、状态筛选、当前任务与处理过程共用 `useAgentTask()` 的精确任务事实，
- * 页面不另发轮询、不缓存第二份任务列表，也不提供自由输入、空间/工序伪过滤或假 Token 汇总。
+ * 自由会话与停靠栏共享同一个对话上下文。
  */
 import { formatLocalDateTimeV1 as timeLabel } from "../components/HistoryBatchList";
-import { useEffect } from "react";
+import { useContext, useEffect, useState } from "react";
+import Conversations from "@ant-design/x/es/conversations";
+import { Button, Segmented, Checkbox, Input, Select } from "antd";
 import { Link } from "react-router-dom";
 
-import { KpiCard } from "../components/KpiCard";
+import { assistantRequest } from "../api/assistant";
+import type { AssistantResult, AssistantWorkItem } from "@riskflow/contracts";
 import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
-import { useEngineering, useProjectPath } from "../api/engineering";
+import { useProjectPath } from "../api/engineering";
+import { Dialog, workTaskPath } from "../agent/AssistantDialog";
 import { useAgentTask } from "../agent/AgentTaskProvider";
 import { AssistantSession, assistantSessionPropsV1 } from "../agent/AssistantSession";
 import {
@@ -20,8 +25,6 @@ import {
   AGENT_TRIGGER_MODE_LABELS,
   AgentCard,
   AgentEmpty,
-  AgentField,
-  AgentFields,
   TaskStatusChip,
   agentTaskDetailPath,
 } from "../agent/agentShared";
@@ -42,12 +45,298 @@ const STATUS_FILTER_OPTIONS = [
 ] as const;
 
 export default function AgentWorkbenchPage() {
-  const { selector } = useEngineering();
+  const d = useContext(Dialog);
+  const [section, setSection] = useState("工作流");
+  const count = d?.count;
+  useEffect(() => {
+    count?.((n) => n + 1);
+    return () => count?.((n) => n - 1);
+  }, [count]);
+  if (!d) return <WorkflowTasks />;
+  return (
+    <div className="assistant-workbench">
+      <h1 className="page-title">助手</h1>
+      <Segmented
+        options={["工作流", "会话历史", "待我回应"]}
+        value={section}
+        onChange={setSection}
+      />
+      {section === "工作流" ? (
+        <WorkDirectory key={d.scope} />
+      ) : section === "会话历史" ? (
+        <AgentCard title="自由对话">
+          <Conversations
+            items={d.sessions.map((item) => ({
+              key: item.id,
+              label:
+                item.title + (item.ended ? " · 已结束" : "") + " · " + timeLabel(item.updatedAt),
+              disabled: !!d.pending,
+            }))}
+            activeKey={d.mode === "free" ? (d.page?.session.id ?? "") : ""}
+            onActiveChange={(id) => {
+              d.openFree(id);
+              d.show();
+            }}
+          />
+          {d.before && (
+            <Button onClick={() => void d.read({ kind: "list", before: d.before })}>
+              更早会话
+            </Button>
+          )}
+          {d.mode === "free" && d.page && !d.page.session.ended && d.canManage && (
+            <Button disabled={!!d.pending} onClick={() => void d.end()}>
+              结束当前会话
+            </Button>
+          )}
+        </AgentCard>
+      ) : (
+        <>
+          <AgentCard title="本工程待办理事项">
+            <TodoPanel />
+          </AgentCard>
+          <AgentCard title="等待中的工作">
+            <WorkDirectory key={d.scope} waiting />
+          </AgentCard>
+        </>
+      )}
+    </div>
+  );
+}
+function WorkDirectory({ waiting = false }: { waiting?: boolean }) {
+  const d = useContext(Dialog)!;
+  const [picked, setPicked] = useState<AssistantWorkItem[]>([]);
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState<AssistantWorkItem["status"] | undefined>(
+    waiting ? "waiting" : undefined,
+  );
+  const [scoped, setScoped] = useState(waiting && !!d.unit);
+  const [items, setItems] = useState<AssistantWorkItem[]>([]);
+  const [before, setBefore] = useState<string>();
+  const [next, setNext] = useState<string>();
+  const [error, setError] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [busy, setBusy] = useState(true);
+  const [expanded, setExpanded] = useState<string>();
+  useEffect(() => {
+    setPicked([]);
+    setExpanded(undefined);
+  }, [d.scope, query, status, scoped]);
+  useEffect(() => {
+    const active = new AbortController();
+    setBusy(true);
+    setError(false);
+    if (!before) setItems([]);
+    const timer = setTimeout(async () => {
+      try {
+        const result = await assistantRequest(
+          d.project,
+          { kind: "works", query, status, unit: scoped ? d.unit : undefined, before },
+          active.signal,
+        );
+        if (active.signal.aborted || result.kind !== "works") return;
+        setItems((old) => (before ? [...old, ...result.items] : result.items));
+        setNext(result.nextCursor);
+      } catch {
+        if (!active.signal.aborted) {
+          setError(true);
+          setPicked([]);
+          setItems([]);
+          setNext(undefined);
+        }
+      } finally {
+        if (!active.signal.aborted) setBusy(false);
+      }
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      active.abort();
+    };
+  }, [query, status, scoped, d.scope, before, d.project, retry]);
+  const description = (item: AssistantWorkItem) => (
+    <div className="dialog-links">
+      <strong>{item.title}</strong>
+      <span>
+        {timeLabel(item.startedAt)} · {AGENT_TASK_STATUS_LABELS[item.status] ?? "待核实"}
+      </span>
+      {item.scope && <span>{item.scope}</span>}
+      {item.result && <span>{item.result}</span>}
+    </div>
+  );
+  return (
+    <section className="awb-page">
+      <div className="awb-filter-bar">
+        <Input.Search
+          allowClear
+          placeholder="查找工作"
+          aria-label="工作名称"
+          value={query}
+          maxLength={120}
+          onChange={(event) => {
+            setBefore(undefined);
+            setQuery(event.target.value);
+          }}
+        />
+        {!waiting && (
+          <Select
+            aria-label="工作状态"
+            allowClear
+            placeholder="全部状态"
+            options={STATUS_FILTER_OPTIONS.filter((o) => o.value && o.value !== "pending")}
+            value={status}
+            onChange={(v) => {
+              setBefore(undefined);
+              setStatus(v);
+            }}
+          />
+        )}
+        {d.unit && (
+          <Checkbox
+            checked={scoped}
+            onChange={(e) => {
+              setBefore(undefined);
+              setScoped(e.target.checked);
+            }}
+          >
+            当前范围
+          </Checkbox>
+        )}
+      </div>
+      {picked.length === 2 && (
+        <AgentCard title="比较工作">
+          <div className="work-compare">
+            {picked.map((w) => (
+              <div key={JSON.stringify(w.work)}>
+                {description(w)}
+                <WorkDetail item={w} compare />
+              </div>
+            ))}
+          </div>
+        </AgentCard>
+      )}
+      {error && (
+        <p role="alert">
+          工作目录读取失败
+          <Button
+            onClick={() => {
+              setBefore(undefined);
+              setRetry((n) => n + 1);
+            }}
+          >
+            重试
+          </Button>
+        </p>
+      )}
+      <ul aria-busy={busy} className="awb-task-list">
+        {items.map((item) => {
+          const key = JSON.stringify(item.work);
+          const selected = picked.some((w) => JSON.stringify(w.work) === key);
+          return (
+            <li className="awb-task-item" key={key}>
+              <div className="awb-task-top">
+                {description(item)}
+                <Checkbox
+                  checked={selected}
+                  disabled={!selected && picked.length === 2}
+                  onChange={() =>
+                    setPicked(
+                      selected
+                        ? picked.filter((w) => JSON.stringify(w.work) !== key)
+                        : [...picked, item],
+                    )
+                  }
+                >
+                  比较
+                </Checkbox>
+                <Button
+                  aria-expanded={expanded === key}
+                  onClick={() => setExpanded(expanded === key ? undefined : key)}
+                >
+                  详情
+                </Button>
+                <Button disabled={!!d.pending} onClick={() => d.openWork(item.work)}>
+                  打开对话
+                </Button>
+              </div>
+              {expanded === key && <WorkDetail item={item} />}
+            </li>
+          );
+        })}
+      </ul>
+      {!busy && !error && !items.length && !next && (
+        <AgentEmpty>{scoped ? "当前范围没有匹配的工作" : "没有匹配的工作"}</AgentEmpty>
+      )}
+      {!busy && next && <Button onClick={() => setBefore(next)}>更多工作</Button>}
+    </section>
+  );
+}
+function WorkDetail({ item, compare = false }: { item: AssistantWorkItem; compare?: boolean }) {
+  const { project } = useContext(Dialog)!;
+  const path = useProjectPath();
+  const [detail, setDetail] = useState<Extract<AssistantResult, { kind: "workflow" }> | null>();
+  useEffect(() => {
+    const active = new AbortController();
+    void assistantRequest(project, { kind: "workflow", work: item.work }, active.signal)
+      .then((result) => {
+        if (!active.signal.aborted && result.kind === "workflow") setDetail(result);
+      })
+      .catch(() => {
+        if (!active.signal.aborted) setDetail(null);
+      });
+    return () => active.abort();
+  }, [project, item]);
+  if (!detail) return <p role="status">{detail === null ? "暂时无法读取本次工作" : "正在读取…"}</p>;
+  const last = detail.steps?.findLast((step) => step.summary || step.link);
+  const action =
+    detail.item?.status === "waiting"
+      ? (detail.approval ??
+        detail.steps?.findLast(
+          (step) => step.waitingKind && step.waitingKind === detail.item?.waitingKind && step.link,
+        )?.link)
+      : undefined;
+  const outcome = detail.item?.result ?? last?.summary;
+  return (
+    <div className="dialog-links">
+      {detail.item?.scope && detail.item.scope !== item.scope && <span>{detail.item.scope}</span>}
+      {detail.item?.status === "waiting" && (
+        <strong>
+          整项工作仍在等待{detail.item.waitingKind === "project-rule-check" ? "现场核查" : "回应"}
+        </strong>
+      )}
+      {action?.path && <Link to={path(action.path)}>{action.label}</Link>}
+      {compare ? (
+        <span>{outcome ?? "尚无结果"}</span>
+      ) : (
+        <>
+          {detail.item?.result && <strong>{detail.item.result}</strong>}
+          {detail.steps
+            ?.filter((step) => step.summary || step.link)
+            .map((step) => (
+              <div key={step.id ?? step.at}>
+                {timeLabel(step.at)} · {step.summary}
+                {step.link !== action && step.link?.path && (
+                  <Link to={path(step.link.path)}>{step.link.label}</Link>
+                )}
+              </div>
+            ))}
+          {detail.tasks?.map(({ taskRef, taskType, status }) => (
+            <Link key={JSON.stringify(taskRef)} to={path(workTaskPath(taskRef))}>
+              {label(AGENT_TASK_TYPE_LABELS, taskType)} · {label(AGENT_TASK_STATUS_LABELS, status)}
+            </Link>
+          ))}
+          {!detail.item?.result &&
+            !detail.tasks?.length &&
+            !detail.steps?.some((step) => step.summary) && <span>暂无可展示的步骤</span>}
+        </>
+      )}
+    </div>
+  );
+}
+function WorkflowTasks() {
+  const d = useContext(Dialog);
   const projectPath = useProjectPath();
   const {
     list,
     taskRef,
-    hasSelection,
     detail,
     filters,
     setFilters,
@@ -60,19 +349,7 @@ export default function AgentWorkbenchPage() {
     lastUpdatedAt,
     sessionOrigin,
   } = useAgentTask();
-  const projectId = selector.projectId;
   const tasks = list?.items ?? [];
-
-  // 首次进入工作台且尚未选择任务时，把当前任务列表页的第一条设为共享选择。
-  useEffect(() => {
-    if (hasSelection) return;
-    const first = tasks[0];
-    if (first !== undefined) openTask(first.agentTaskRef);
-  }, [openTask, hasSelection, tasks]);
-
-  const waitingCount = tasks.filter((item) => item.status === "waiting").length;
-  const pendingCount = tasks.filter((item) => item.status === "pending").length;
-  const runningCount = tasks.filter((item) => item.status === "running").length;
 
   const selectStatus = (status: string) => {
     const next = {
@@ -86,12 +363,7 @@ export default function AgentWorkbenchPage() {
   return (
     <div className="page awb-page">
       <header className="page-header">
-        <div>
-          <h1 className="page-title">智能助手工作台</h1>
-          <p className="page-subtitle">
-            与右侧停靠区及独立详情页共享同一任务事实源，呈现真实状态、行动步骤与 V2 原台账预算。
-          </p>
-        </div>
+        {!d && <h1 className="page-title">工作流</h1>}
         <div className="awb-header-actions">
           {lastUpdatedAt !== undefined && (
             <StatusTag tone="neutral">最近刷新 {timeLabel(lastUpdatedAt)}</StatusTag>
@@ -101,36 +373,6 @@ export default function AgentWorkbenchPage() {
           </button>
         </div>
       </header>
-
-      <section className="awb-kpi-grid" aria-label="本页助手任务统计">
-        <KpiCard
-          label="本页已加载任务"
-          value={list === undefined ? "—" : tasks.length}
-          unit="项"
-          tag={filters.status ? label(AGENT_TASK_STATUS_LABELS, filters.status) : "全部状态"}
-          tone="blue"
-          meta="与停靠栏共用同一有界列表"
-        />
-        <KpiCard
-          label="等待人工回应"
-          value={list === undefined ? "—" : waitingCount}
-          unit="项"
-          tone={waitingCount > 0 ? "warn" : "default"}
-          meta="含规则补证、确认提案与待续办项"
-        />
-        <KpiCard
-          label="排队等待调度"
-          value={list === undefined ? "—" : pendingCount}
-          unit="项"
-          meta="排队态未占执行资源，不承诺未登记队位"
-        />
-        <KpiCard
-          label="执行中任务"
-          value={list === undefined ? "—" : runningCount}
-          unit="项"
-          meta="单在途 5 秒节拍只读刷新，不占执行配额"
-        />
-      </section>
 
       <div className="awb-filter-bar">
         <div
@@ -156,9 +398,6 @@ export default function AgentWorkbenchPage() {
             );
           })}
         </div>
-        <span className="awb-task-meta">
-          按创建时间从新到旧排列；点击任务在右栏同屏核对或进入独立详情页。
-        </span>
       </div>
 
       <div className="rf-agent-layout">
@@ -207,7 +446,10 @@ export default function AgentWorkbenchPage() {
                         type="button"
                         className="awb-task-open"
                         aria-pressed={isSelected}
-                        onClick={() => openTask(itemRef)}
+                        disabled={!!d?.pending}
+                        onClick={() => {
+                          openTask(itemRef);
+                        }}
                       >
                         <span className="awb-task-title">
                           {label(AGENT_TASK_TYPE_LABELS, itemRef.taskType)}
@@ -223,9 +465,6 @@ export default function AgentWorkbenchPage() {
                       </div>
                     </div>
                     <div className="awb-task-footer">
-                      <span className="awb-task-meta mono">
-                        {itemRef.reference.entityId} · {itemRef.reference.versionId}
-                      </span>
                       <Link
                         className="awb-detail-link"
                         to={projectPath(agentTaskDetailPath(itemRef))}
@@ -250,11 +489,9 @@ export default function AgentWorkbenchPage() {
               })}
             </ul>
           )}
-          <p className="ag-note">任务按创建时间从新到旧排列。点击“立即刷新”返回最新记录。</p>
         </AgentCard>
 
         <div className="awb-right-col">
-          {/* 会话视图与停靠、任务详情是同一个组件：同一份任务事实，不各写一套。 */}
           <AssistantSession
             {...assistantSessionPropsV1({
               detail,
@@ -267,21 +504,6 @@ export default function AgentWorkbenchPage() {
               onConfirmProposal: () => refreshNow(),
             })}
           />
-
-          <AgentCard title="读取状态">
-            <AgentFields>
-              <AgentField label="最近刷新">
-                {lastUpdatedAt === undefined ? "尚未刷新" : timeLabel(lastUpdatedAt)}
-              </AgentField>
-              <AgentField label="当前状态筛选">
-                {filters.status ? label(AGENT_TASK_STATUS_LABELS, filters.status) : "全部状态"}
-              </AgentField>
-            </AgentFields>
-            <p className="ag-note">
-              切换工程后会清空旧上下文并重新读取当前工程的助手任务；刷新只读不占用执行配额。
-            </p>
-            <TechnicalDetails items={[{ label: "工程编号", value: projectId ?? "尚未选择工程" }]} />
-          </AgentCard>
         </div>
       </div>
     </div>

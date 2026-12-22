@@ -84,16 +84,19 @@ export function DocumentLibraryPane({
                 <button
                   type="button"
                   className="dw-file"
+                  title={
+                    entry.fileName && entry.fileName !== entry.name
+                      ? entry.name + "\n" + entry.fileName
+                      : entry.name
+                  }
                   aria-current={current ? "page" : undefined}
                   onClick={() => onOpen(entry.key)}
                 >
-                  <span className="dw-file-type">
-                    {entry.fileName?.split(".").pop()?.toUpperCase() ?? "文档"}
-                  </span>
-                  <span className="dw-file-name">
-                    {entry.name}
-                    <small>{entry.detail}</small>
-                  </span>
+                  <span className="dw-file-name">{entry.name}</span>
+                  <small>
+                    {entry.fileName?.match(/\.([a-z0-9]{1,8})$/i)?.[1]?.toUpperCase() ?? "文档"} ·{" "}
+                    {entry.detail}
+                  </small>
                   {entry.status}
                 </button>
               </li>

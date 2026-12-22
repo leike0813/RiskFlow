@@ -423,6 +423,7 @@ function Workspace() {
   const [shareVisibility, setShareVisibility] = useState<"shared" | "specified">("shared");
   const [shareAccounts, setShareAccounts] = useState("");
   const [batchId, setBatchId] = useState<string>();
+  const [retryFiles, setRetryFiles] = useState<{ batchId: string; pairs: RecoveryPairV1[] }>();
   const [recovery, setRecovery] = useState<
     Readonly<{
       batchId: string;
@@ -577,6 +578,12 @@ function Workspace() {
       ? imports.state.value.batches
       : [];
   const batch = batches.find((entry) => entry.batchId === batchId) ?? batches[0];
+  const missingFiles =
+    batch?.items.filter((entry) => !entry.uploaded && entry.status === "draft") ?? [];
+  const retryPairs =
+    retryFiles && retryFiles.batchId === batch?.batchId
+      ? retryFiles.pairs.filter((pair) => missingFiles.some((item) => item.itemId === pair.itemId))
+      : [];
   /** 只读当前批次引用的整理工作区；不罗列全库，超过一页的整理任务同样可见。 */
   const batchIngestionIds = [
     ...new Set(
@@ -767,7 +774,7 @@ function Workspace() {
     key: refKey(entry.sourceVersionRef),
     name: entry.name,
     ...(entry.fileName === undefined ? {} : { fileName: entry.fileName }),
-    detail: `${entry.fileName ?? entry.category} · 版本 ${entry.versionSequence}`,
+    detail: `版本 ${entry.versionSequence}`,
     status: (
       <StatusTag
         tone={
@@ -978,13 +985,13 @@ function Workspace() {
     }
     const match = matchRecoveryFiles(batch.items, incoming);
     if (match.pairs.length === 0) {
-      setFileError("没有找到同名、同大小的未上传文件。");
+      setFileError("无法唯一匹配待上传文件，请核对文件名和大小。");
       return;
     }
     setRecovery({ batchId: batch.batchId, pairs: match.pairs });
     setFileError(
       match.unmatchedFiles.length > 0
-        ? `${match.unmatchedFiles.length} 个文件与未上传项不匹配，未加入恢复。`
+        ? `${match.unmatchedFiles.length} 个文件无法唯一匹配，未加入恢复。`
         : undefined,
     );
     setShowRecovery(true);
@@ -1128,10 +1135,17 @@ function Workspace() {
       if (batchCommand?.payload.kind === "stage-file") {
         setBatchId(batchCommand.payload.batchId);
         setSection("drafts");
+        const pairs = stageCommands.flatMap(({ payload }, index) => {
+          const file = uploadFiles[index];
+          return payload.kind === "stage-file" && file && failedUploads.includes(payload.itemId)
+            ? [{ itemId: payload.itemId, fileName: file.name, byteLength: file.size, file }]
+            : [];
+        });
+        setRetryFiles(pairs.length ? { batchId: batchCommand.payload.batchId, pairs } : undefined);
       }
       setFileError(
         failedUploads.length > 0
-          ? `${failedUploads.length} 个文件未上传。请选择同名、同大小的原文件恢复。`
+          ? `${failedUploads.length} 个文件未上传。可单独重试，已上传的文件会保留。`
           : undefined,
       );
       setSelected([]);
@@ -1615,18 +1629,24 @@ function Workspace() {
                         {fileError}
                       </p>
                     )}
-                    {batch &&
-                      batch.items.some((entry) => !entry.uploaded && entry.status === "draft") && (
-                        <div className="dw-recovery">
-                          <span>有文件尚未上传。</span>
-                          <Button
-                            onClick={() => recoveryInput.current?.click()}
-                            disabled={!writable}
-                          >
-                            重新选择未上传文件
-                          </Button>
-                        </div>
-                      )}
+                    {batch && missingFiles.length > 0 && (
+                      <div className="dw-recovery">
+                        <span>
+                          尚未上传：{missingFiles.map((entry) => entry.fileName).join("、")}
+                        </span>
+                        {retryPairs.length > 0 &&
+                          action("重试未上传文件", () =>
+                            plan(
+                              prepareRecoveryImport(projectId!, batch.batchId, retryPairs),
+                              "重试未上传文件",
+                              `${retryPairs.length} 个文件`,
+                            ),
+                          )}
+                        <Button onClick={() => recoveryInput.current?.click()} disabled={!writable}>
+                          重新选择未上传文件
+                        </Button>
+                      </div>
+                    )}
                     <div className="dw-list-tools">
                       <Checkbox
                         checked={
@@ -2267,7 +2287,7 @@ function Workspace() {
         }}
         width={520}
       >
-        <p className="dw-drawer-copy">只接受与待整理项同名、同大小的原文件。</p>
+        <p className="dw-drawer-copy">请核对以下文件确为原件。仅补传清单中的文件。</p>
         {fileError && (
           <p className="dw-alert" role="alert">
             {fileError}
@@ -2301,7 +2321,40 @@ function Workspace() {
         width={500}
       >
         <form className="dw-metadata" onSubmit={(event) => event.preventDefault()}>
-          {!editingFormal && <p className="dw-drawer-copy">留空字段沿用原值。</p>}
+          {!editingFormal && selectedDrafts.length > 1 && (
+            <>
+              <p>仅将填写的字段应用到这 {selectedDrafts.length} 份资料，其余保留各自原值。</p>
+              <dl>
+                {(
+                  [
+                    ["资料类型", (m) => documentTypeLabel(m.documentType)],
+                    ["提供单位", (m) => m.sourceOrganization],
+                    ["形成时间", (m) => localTime(m.formedAt)],
+                    ["交付时间", (m) => localTime(m.occurredAt)],
+                    [
+                      "覆盖区段",
+                      (m) =>
+                        scopes.find(
+                          (s) =>
+                            s.spatialScopeRef.reference.entityId ===
+                            m.spatialScopeRef?.reference.entityId,
+                        )?.name,
+                    ],
+                  ] as [string, (m: SourceWorkspaceMetadataV1) => string | undefined][]
+                ).map(([label, read]) => {
+                  const values = new Set(
+                    selectedDrafts.map((entry) => read(entry.metadata) || "未填写"),
+                  );
+                  return (
+                    <div key={label}>
+                      <dt>{label}</dt>
+                      <dd>{values.size === 1 ? [...values][0] : "各份不同"}</dd>
+                    </div>
+                  );
+                })}
+              </dl>
+            </>
+          )}
           {(editingFormal || selectedDrafts.length === 1) && (
             <label>
               资料名称

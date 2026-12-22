@@ -31,6 +31,7 @@ import {
 } from "./api/context.js";
 import { SessionProvider } from "./api/session.js";
 import { SESSION_REQUIRED_EVENT } from "./api/sessionEvents.js";
+import { AssistantProvider } from "./agent/AssistantDialog.js";
 import { AgentTaskProvider } from "./agent/AgentTaskProvider.js";
 import { EvidenceProvider } from "./components/EvidenceDrawer.js";
 import { App, type AppPropsV1 } from "./app/App.js";
@@ -520,12 +521,17 @@ const AppRoot = (): ReactNode => {
                 </button>
               )}
             <EngineeringGate
+              key={identitySessionKey}
               context={webContext}
               directoryName={
                 memberProjects?.items.find((item) => item.projectId === webContext.projectId)?.name
               }
               search={search}
               canReadBusiness={session.kind === "authenticated"}
+              canSend={
+                projectActions.kind === "ready" &&
+                projectActions.actions.includes("manage-assistant-session")
+              }
               canUseAgentTask={
                 projectActions.kind === "ready" &&
                 projectActions.actions.includes("read-project-business-facts")
@@ -594,6 +600,7 @@ const EngineeringGate = ({
   search,
   canReadBusiness,
   canUseAgentTask,
+  canSend,
   children,
 }: {
   readonly context: WebContextV1;
@@ -603,6 +610,7 @@ const EngineeringGate = ({
   readonly canReadBusiness: boolean;
   /** 当前工程是否已获准 `agent-task.read`；未就绪或被拒都按不发起读取处理。 */
   readonly canUseAgentTask: boolean;
+  readonly canSend: boolean;
   readonly children: ReactNode;
 }): ReactNode => {
   // 工程 context-read 直接由 URL 选择器驱动：它自己就是 Provider 的生产者，
@@ -675,7 +683,13 @@ const EngineeringGate = ({
         allowed={canUseAgentTask}
       >
         {/* 证据抽屉是迁入页面的共享入口：由 Provider 统一持有当前定位目标。 */}
-        <EvidenceProvider>{children}</EvidenceProvider>
+        <AssistantProvider
+          key={state.kind === "forbidden" ? null : selector.projectId}
+          project={canUseAgentTask && state.kind === "ready" ? (selector.projectId ?? "") : ""}
+          canSend={canSend}
+        >
+          <EvidenceProvider>{children}</EvidenceProvider>
+        </AssistantProvider>
       </AgentTaskProvider>
     </EngineeringProvider>
   );

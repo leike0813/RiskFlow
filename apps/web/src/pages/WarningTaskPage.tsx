@@ -7,15 +7,26 @@ import { PageStateView } from "../components/PageStateView";
 import { RiskBadge } from "../components/RiskBadge";
 import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
+import {
+  ResponseRecommendationSchema,
+  WarningRecordSchema,
+  type ResponseRecommendation,
+} from "@riskflow/contracts/records";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import {
   locateWarningResponseRecord,
   readAssessmentRecordCatalog,
+  readExecutionRecord,
+  readFeedbackRecord,
+  readResponseRecommendation,
   readWarningDecision,
+  readWarningRecord,
   readRiskRecord,
   readWarningResponseResolve,
   readWarningTask,
   readWarningTaskRelations,
+  type ExecutionView,
+  type FeedbackView,
   type KindRef,
   type RecordCatalogView,
   type RiskRecordDetailView,
@@ -112,6 +123,179 @@ export function EmptyTaskRelations({ relations }: { relations: WarningTaskRelati
         ))}
       </div>
     </div>
+  );
+}
+
+/** 关系目录的业务摘要：编号只留在技术详情，主标题说清是哪件事。 */
+export interface RelationRecordFactsV1 {
+  readonly primary: string;
+  readonly secondary?: string;
+}
+
+export const recommendationRelationFactsV1 = (
+  body: Pick<ResponseRecommendation, "implementationOrder" | "measureItems">,
+  decisionState?: "adopted" | "declined",
+): RelationRecordFactsV1 => {
+  const firstId = body.implementationOrder[0];
+  const first =
+    firstId === undefined
+      ? undefined
+      : body.measureItems.find((item) => item.measureId === firstId);
+  return {
+    primary: first?.content ?? "措施内容未登记",
+    secondary: `${body.measureItems.length} 项措施 · ${
+      decisionState === "adopted" ? "已采纳" : decisionState === "declined" ? "已拒绝" : "待决定"
+    }`,
+  };
+};
+
+export const executionRelationFactsV1 = (
+  value: Pick<ExecutionView, "occurredAt" | "source" | "feedbackRefs">,
+  spatialScopeName?: string,
+): RelationRecordFactsV1 => ({
+  primary: `执行 ${formatLocalDateTimeV1(value.occurredAt)}`,
+  secondary: `${spatialScopeName ?? "空间名称未登记"} · ${
+    value.source.sourceKind === "adopted-recommendation" ? "采纳建议" : "独立行动"
+  } · ${value.feedbackRefs.length === 0 ? "待效果复核" : `效果复核 ${value.feedbackRefs.length} 条`}`,
+});
+
+export const decisionRelationFactsV1 = (
+  value: Pick<Awaited<ReturnType<typeof readWarningDecision>>, "state" | "decidedAt">,
+): RelationRecordFactsV1 => ({
+  primary: value.state === "adopted" ? "措施已采纳" : "措施已拒绝",
+  secondary: formatLocalDateTimeV1(value.decidedAt),
+});
+
+export const feedbackRelationFactsV1 = (
+  value: Pick<FeedbackView, "occurredAt" | "deviation" | "forecastAvailability">,
+): RelationRecordFactsV1 => ({
+  primary: `效果复核 ${formatLocalDateTimeV1(value.occurredAt)}`,
+  secondary:
+    value.deviation === undefined
+      ? value.forecastAvailability.kind === "available"
+        ? "偏差解释尚未登记"
+        : "尚无预测可供对比"
+      : "偏差解释已登记",
+});
+
+export const warningRelationFactsV1 = (
+  value: Pick<Awaited<ReturnType<typeof readWarningRecord>>, "record" | "acknowledgement">,
+): RelationRecordFactsV1 => {
+  const body = WarningRecordSchema.safeParse(value.record);
+  return {
+    primary: body.success ? body.data.triggerType : "预警触发类型未登记",
+    secondary: value.acknowledgement === undefined ? "待确认预警" : "预警已确认",
+  };
+};
+
+/** 当前页逐条读取摘要；单条读取失败只回落编号，不影响其它条目。 */
+export const readRelationRecordFactsV1 = async (
+  projectId: string,
+  relation: ResponseRelationKind,
+  ref: KindRef,
+  signal?: AbortSignal,
+  spatialScopeName?: (ref: KindRef) => string | undefined,
+): Promise<RelationRecordFactsV1 | null> => {
+  switch (relation) {
+    case "warning":
+      return warningRelationFactsV1(await readWarningRecord(projectId, ref, {}, signal));
+    case "recommendation": {
+      const value = await readResponseRecommendation(projectId, ref, signal);
+      const body = ResponseRecommendationSchema.safeParse(value.recommendation);
+      if (!body.success) return { primary: "建议正文结构未登记" };
+      const decisionState =
+        value.decision.kind === "succeeded" ? value.decision.decision?.state : undefined;
+      return recommendationRelationFactsV1(body.data, decisionState);
+    }
+    case "decision":
+      return decisionRelationFactsV1(await readWarningDecision(projectId, ref, signal));
+    case "execution": {
+      const value = await readExecutionRecord(projectId, ref, {}, signal);
+      return executionRelationFactsV1(value, spatialScopeName?.(value.spatialScopeRef));
+    }
+    case "feedback":
+      return feedbackRelationFactsV1(await readFeedbackRecord(projectId, ref, {}, signal));
+    default:
+      return null;
+  }
+};
+
+/** 当前页关系条目：摘要读面逐条有界，编号只作追溯辅助留在技术详情。 */
+function RelationRecordList({
+  relation,
+  refs,
+  selectedRecordRef,
+  onSelect,
+}: {
+  readonly relation: ResponseRelationKind;
+  readonly refs: readonly KindRef[];
+  readonly selectedRecordRef: KindRef | null;
+  readonly onSelect: (ref: KindRef) => void;
+}) {
+  const { state: engineering } = useEngineering();
+  const [offset, setOffset] = useState(0);
+  const page = refs.slice(offset, offset + 5);
+  const refsKey = JSON.stringify(page);
+  const summaries = usePageQuery<readonly (RelationRecordFactsV1 | null)[]>(
+    async (projectId, signal) => {
+      const nameOf = (ref: KindRef): string | undefined => {
+        if (engineering.kind !== "ready") return undefined;
+        return engineering.value.spatialScopes.find(
+          (scope) =>
+            scope.spatialScopeRef.reference.entityId === ref.reference.entityId &&
+            scope.spatialScopeRef.reference.versionId === ref.reference.versionId,
+        )?.name;
+      };
+      return Promise.all(
+        page.map((ref) =>
+          readRelationRecordFactsV1(projectId, relation, ref, signal, nameOf).catch(() => null),
+        ),
+      );
+    },
+    [relation, refsKey, engineering.kind],
+  );
+  return (
+    <>
+      <ul className="ar-ref-list" data-relation-records={relation}>
+        {page.map((ref, index) => {
+          const recordSelected =
+            selectedRecordRef !== null &&
+            selectedRecordRef.kind === ref.kind &&
+            selectedRecordRef.reference.entityId === ref.reference.entityId &&
+            selectedRecordRef.reference.versionId === ref.reference.versionId;
+          const facts =
+            summaries.state.kind === "ready" ? (summaries.state.value[index] ?? null) : null;
+          return (
+            <li key={`${ref.kind}-${ref.reference.entityId}-${ref.reference.versionId}`}>
+              <button
+                type="button"
+                className={`ar-chip${recordSelected ? " wrt-record-chip--active" : ""}`}
+                aria-current={recordSelected ? "true" : undefined}
+                data-relation-index={index + 1}
+                onClick={() => onSelect(ref)}
+              >
+                {facts === null
+                  ? `${RESPONSE_RELATION_LABELS[relation]} ${index + 1}`
+                  : facts.primary}
+                {facts?.secondary !== undefined && (
+                  <span className="ar-note"> · {facts.secondary}</span>
+                )}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {offset > 0 && (
+        <button className="ar-chip" onClick={() => setOffset(offset - 5)}>
+          上一组
+        </button>
+      )}
+      {offset + 5 < refs.length && (
+        <button className="ar-chip" onClick={() => setOffset(offset + 5)}>
+          下一组
+        </button>
+      )}
+    </>
   );
 }
 
@@ -420,7 +604,7 @@ export default function WarningTaskPage() {
                               label: "关闭前任务版本",
                               value: `${value.closure.previousTaskRef.reference.entityId} · ${value.closure.previousTaskRef.reference.versionId}`,
                             },
-                            { label: "关闭原因码", value: value.closure.reasonCode },
+                            { label: "关闭原因", value: value.closure.reasonCode },
                             { label: "关闭操作者", value: value.closure.actorId },
                             {
                               label: "关闭审计",
@@ -535,31 +719,13 @@ export default function WarningTaskPage() {
                                 </>
                               ) : (
                                 <>
-                                  <ul className="ar-ref-list">
-                                    {page.relations.refs.map((ref, recordIndex) => {
-                                      const recordSelected =
-                                        selectedRecordRef !== null &&
-                                        selectedRecordRef.kind === ref.kind &&
-                                        selectedRecordRef.reference.entityId ===
-                                          ref.reference.entityId &&
-                                        selectedRecordRef.reference.versionId ===
-                                          ref.reference.versionId;
-                                      return (
-                                        <li
-                                          key={`${ref.kind}-${ref.reference.entityId}-${ref.reference.versionId}`}
-                                        >
-                                          <button
-                                            type="button"
-                                            className={`ar-chip${recordSelected ? " wrt-record-chip--active" : ""}`}
-                                            aria-current={recordSelected ? "true" : undefined}
-                                            onClick={() => selectRecord(ref)}
-                                          >
-                                            {label} {recordIndex + 1}
-                                          </button>
-                                        </li>
-                                      );
-                                    })}
-                                  </ul>
+                                  <RelationRecordList
+                                    key={JSON.stringify([relationContext, activeTab, cursor])}
+                                    relation={activeTab}
+                                    refs={page.relations.refs}
+                                    selectedRecordRef={selectedRecordRef}
+                                    onSelect={selectRecord}
+                                  />
                                   <TechnicalDetails
                                     items={page.relations.refs.map((ref, recordIndex) => ({
                                       label: `${label} ${recordIndex + 1}`,

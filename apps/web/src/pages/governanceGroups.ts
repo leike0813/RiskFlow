@@ -85,12 +85,6 @@ export const GOVERNANCE_GROUPS_V1 = {
         path: `${pages.F2.path}/cases`,
         context: "project",
       },
-      {
-        routeId: "business.knowledge.retrieval.result",
-        label: "检索结果",
-        path: `${pages.S3.path}${pages.S3.children[1].suffix}`,
-        context: "project",
-      },
     ],
   },
   "governance-members": {

@@ -2,7 +2,8 @@ import { useState } from "react";
 import { SourceEvidencePicker, type SelectedEvidenceView } from "../ResponseExecutionSection";
 import { KNOWLEDGE_MODELING_SUBMIT_REVISION_REQUIRED_ACTIONS as checkActions } from "@riskflow/contracts/ports";
 import { clientError } from "../../api/client";
-import { C09_CLIENT_V1 } from "../../api/http";
+import { C09_CLIENT_V1, C09HttpError } from "../../api/http";
+import { useSession } from "../../api/session";
 import { useEngineering, usePageQuery } from "../../api/engineering";
 import type { IdentificationRunDetailView } from "../../api/operations";
 import { prepareRuleCompilation, sendRuleCompilation } from "../../api/projectRules";
@@ -24,89 +25,135 @@ function CheckForm({ item, onSaved }: { item: Check; onSaved: () => void }) {
   const [result, setResult] = useState<keyof typeof outcomes>();
   const [reason, setReason] = useState("");
   const [selected, setSelected] = useState<readonly SelectedEvidenceView[]>([]);
+  const [issue, setIssue] = useState("");
+  const [reload, setReload] = useState(0);
   if (scope?.kind !== "project") return null;
   const segments = selected.map(({ reference }) => reference);
   const correcting = item.checkRefs.length > 0;
   return (
     <>
-      <SourceEvidencePicker value={selected} onChange={setSelected} label="现场核查依据" />
-      {segments.length > 128 && <p role="alert">一次核查最多选择 128 段依据。</p>}
-      <label>
-        核查结果{" "}
-        <select
-          value={result ?? ""}
-          onChange={(e) => setResult(e.target.value as keyof typeof outcomes)}
-        >
-          <option value="">请选择</option>
-          {Object.entries(outcomes).map(([v, label]) => (
-            <option key={v} value={v}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </label>
-      {correcting && (
-        <label>
-          {" "}
-          更正理由{" "}
-          <input value={reason} maxLength={4000} onChange={(e) => setReason(e.target.value)} />
-        </label>
-      )}
-      <ConfirmButton
-        label={correcting ? "更正现场核查" : "登记现场核查"}
-        scope={scope}
-        requiredPermission={{ kind: "business", actions: checkActions }}
-        availability={
-          result && segments.length && segments.length <= 128 && (!correcting || reason.trim())
-            ? { kind: "allowed" }
-            : { kind: "unavailable", reason: "context-incomplete" }
-        }
-        intentRevision={JSON.stringify([item, segments, result, reason])}
-        createPlan={() => {
-          if (!result) throw clientError("CONTRACT_INVALID");
-          const { ruleSetReleaseRef, ruleRef, targetRef, spatialScopeRef, observedAt } = item;
-          const request = prepareRuleCompilation(scope.projectId, {
-            kind: "record-segment-check",
-            check: {
-              schemaVersion: "2",
-              ruleSetReleaseRef,
-              ruleRef,
-              targetRef,
-              spatialScopeRef,
-              observedAt,
-              result,
-              segments,
-              ...(correcting
-                ? { supersedesCheckRefs: item.checkRefs, correctionReason: reason.trim() }
-                : {}),
-            },
-          });
-          return {
-            confirmationId: "confirm-" + request.commandId,
-            operationId: "project-rule-compilation",
-            scope,
-            targets: [ruleSetReleaseRef, spatialScopeRef],
-            inputVersions: [ruleRef, ...segments.map((s) => s.sourceVersion)],
-            expectedFacts: [item.name],
-            summary: {
-              action: "登记现场核查",
-              target: item.name + " · " + outcomes[result],
-              impact: "保存 " + segments.length + " 段核查依据。核查齐备后由原发起人继续识别。",
-            },
-            externalEffects: ["保存核查结果"],
-            impact: "standard",
-            commandId: request.commandId,
-            idempotencyKey: request.idempotencyKey,
-            request,
-          };
-        }}
-        submit={async ({ request }) => {
-          const saved = await sendRuleCompilation(scope.projectId, request);
-          if (saved.kind !== "commit") throw clientError("CONTRACT_INVALID");
-          return { kind: "reference", resultRef: saved.receipt.resultRef };
-        }}
-        onSucceeded={onSaved}
+      {issue && <p role="alert">{issue}</p>}
+      <SourceEvidencePicker
+        key={reload}
+        evidenceScopeRef={item.spatialScopeRef}
+        value={selected}
+        onChange={setSelected}
+        purpose="check"
       />
+      {!segments.length && (
+        <button type="button" className="runs-page-btn" onClick={() => setReload((n) => n + 1)}>
+          刷新记录
+        </button>
+      )}
+      {segments.length > 0 && (
+        <>
+          {segments.length > 128 && <p role="alert">一次核查最多选择 128 段依据。</p>}
+          <label>
+            核查结果{" "}
+            <select
+              value={result ?? ""}
+              onChange={(e) => setResult(e.target.value as keyof typeof outcomes)}
+            >
+              <option value="">请选择</option>
+              {Object.entries(outcomes).map(([v, label]) => (
+                <option key={v} value={v}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {correcting && (
+            <label>
+              {" "}
+              更正理由{" "}
+              <input value={reason} maxLength={4000} onChange={(e) => setReason(e.target.value)} />
+            </label>
+          )}
+          <ConfirmButton
+            label={correcting ? "更正现场核查" : "登记现场核查"}
+            scope={scope}
+            requiredPermission={{ kind: "business", actions: checkActions }}
+            availability={
+              result && segments.length && segments.length <= 128 && (!correcting || reason.trim())
+                ? { kind: "allowed" }
+                : { kind: "unavailable", reason: "context-incomplete" }
+            }
+            intentRevision={JSON.stringify([item, segments, result, reason])}
+            createPlan={() => {
+              if (!result) throw clientError("CONTRACT_INVALID");
+              const { ruleSetReleaseRef, ruleRef, targetRef, spatialScopeRef, observedAt } = item;
+              const request = prepareRuleCompilation(scope.projectId, {
+                kind: "record-segment-check",
+                check: {
+                  schemaVersion: "2",
+                  ruleSetReleaseRef,
+                  ruleRef,
+                  targetRef,
+                  spatialScopeRef,
+                  observedAt,
+                  result,
+                  segments,
+                  ...(correcting
+                    ? { supersedesCheckRefs: item.checkRefs, correctionReason: reason.trim() }
+                    : {}),
+                },
+              });
+              return {
+                confirmationId: "confirm-" + request.commandId,
+                operationId: "project-rule-compilation",
+                scope,
+                targets: [ruleSetReleaseRef, spatialScopeRef],
+                inputVersions: [ruleRef, ...segments.map((s) => s.sourceVersion)],
+                expectedFacts: [item.name],
+                summary: {
+                  action: "登记现场核查",
+                  target: item.name + " · " + outcomes[result],
+                  impact: "保存 " + segments.length + " 段核查依据。核查齐备后由原发起人继续识别。",
+                },
+                externalEffects: ["保存核查结果"],
+                impact: "standard",
+                commandId: request.commandId,
+                idempotencyKey: request.idempotencyKey,
+                request,
+              };
+            }}
+            submit={async ({ request }) => {
+              const saved = await sendRuleCompilation(scope.projectId, request).catch(
+                (error: unknown) => {
+                  if (error instanceof C09HttpError) {
+                    const blocker = error.error.references[0];
+                    const reason =
+                      blocker?.kind === "rule-compilation-session"
+                        ? blocker.reference.entityId
+                        : undefined;
+                    if (
+                      reason === "manual-check-evidence-invalid" ||
+                      error.error.code === "NOT_FOUND"
+                    ) {
+                      setSelected([]);
+                      setReload((n) => n + 1);
+                      setIssue(
+                        "核查未登记。所选依据已不可用，请核对资料归属和访问权限，重新选择本次记录。",
+                      );
+                    } else if (
+                      reason === "manual-check-target-invalid" ||
+                      reason === "manual-check-scope-mismatch"
+                    ) {
+                      setIssue(
+                        "核查未登记。当前对象与规则适用范围不符，请项目管理员核对工序与已发布规则后重新打开任务。",
+                      );
+                    }
+                  }
+                  throw error;
+                },
+              );
+              if (saved.kind !== "commit") throw clientError("CONTRACT_INVALID");
+              return { kind: "reference", resultRef: saved.receipt.resultRef };
+            }}
+            onSucceeded={onSaved}
+          />
+        </>
+      )}
     </>
   );
 }
@@ -120,16 +167,27 @@ export function ManualChecks({
 }) {
   const scope = useProjectConfirmationScope();
   const { state } = useEngineering();
+  const { metadata } = useSession();
+  const initiatedHere = metadata?.accountRef.entityId === detail.startedBy;
   const access = usePageQuery(C09_CLIENT_V1.readProjectAccessPresentation, []);
   const checks = detail.manualChecks ?? [];
-  const [editing, setEditing] = useState<number>();
+  const [editing, setEditing] = useState<string>();
+  const [saved, setSaved] = useState<string>();
   const unit = detail.processWorkItem?.unit;
   const revision = state.kind === "ready" ? state.value.currentProjectRevisionRef : undefined;
   const ready = checks.length > 0 && checks.every((check) => check.ready);
   const preflight = usePageQuery(
     async (id) =>
-      !ready || !unit || !revision ? null : preflightUnit(prepareUnitPreflight(id, unit, revision)),
-    [ready, detail.runRef.reference.versionId, revision?.reference.versionId],
+      !ready || !initiatedHere || !unit || !revision
+        ? null
+        : preflightUnit(prepareUnitPreflight(id, unit, revision)),
+    [
+      ready,
+      initiatedHere,
+      detail.runRef.reference.entityId,
+      detail.runRef.reference.versionId,
+      revision?.reference.versionId,
+    ],
   );
   if (!unit || !revision || scope?.kind !== "project") return null;
   const allowed =
@@ -144,50 +202,66 @@ export function ManualChecks({
       : undefined;
   return (
     <>
+      {saved && (
+        <p role="status">
+          已登记「{saved}」。
+          {ready ? "核查齐备，识别尚未继续。" : "仍有核查未满足，请核对下方待办。"}
+        </p>
+      )}
       {!checks.length && <p>当前未读到核查清单，请项目管理员检查规则发布范围和资料权限。</p>}
       <div className="rf-check-list">
-        {checks.map((check, index) => (
-          <section
-            key={JSON.stringify([check.requiredManifestRef, check.ruleRef, check.checkRefs])}
-            className={`rf-check-card${check.ready ? "" : " is-pending"}`}
-          >
-            <div className="rf-check-card__head">
-              <h4>
-                {check.name} · {check.target}
-              </h4>
-              <StatusTag tone={check.ready ? "success" : "warn"}>
-                {check.ready ? "已核查" : "待核查"}
-              </StatusTag>
-            </div>
-            <p>
-              {formatLocalDateTimeV1(check.observedAt)} · {check.requirement}
-            </p>
-            <p>所需依据包括{check.requiredEvidence.join("、")}。</p>
-            {check.ready ? (
-              <p>已核查，满足要求。</p>
-            ) : allowed ? (
-              editing === index || checks.length === 1 ? (
-                <CheckForm
-                  item={check}
-                  onSaved={() => {
-                    setEditing(undefined);
-                    refresh();
-                  }}
-                />
+        {checks.map((check) => {
+          const key = JSON.stringify([
+            check.requiredManifestRef,
+            check.ruleRef,
+            check.targetRef,
+            check.spatialScopeRef,
+            check.checkRefs,
+          ]);
+          return (
+            <section key={key} className={`rf-check-card${check.ready ? "" : " is-pending"}`}>
+              <div className="rf-check-card__head">
+                <h4>{check.name}</h4>
+                <StatusTag tone={check.ready ? "success" : "warn"}>
+                  {check.ready ? "已核查" : "待核查"}
+                </StatusTag>
+              </div>
+              <p>
+                {formatLocalDateTimeV1(check.observedAt)} · {check.requirement}
+              </p>
+              <details>
+                <summary>所需依据</summary>
+                {check.requiredEvidence.join("、")}
+              </details>
+              {check.ready ? (
+                <p>已核查，满足要求。</p>
+              ) : allowed ? (
+                editing === key || checks.length === 1 ? (
+                  <CheckForm
+                    item={check}
+                    onSaved={() => {
+                      setSaved(check.name);
+                      setEditing(undefined);
+                      refresh();
+                    }}
+                  />
+                ) : (
+                  <button type="button" className="runs-page-btn" onClick={() => setEditing(key)}>
+                    填写核查结果
+                  </button>
+                )
               ) : (
-                <button type="button" className="runs-page-btn" onClick={() => setEditing(index)}>
-                  填写核查结果
-                </button>
-              )
-            ) : (
-              <p>请项目管理员核查后刷新本页。</p>
-            )}
-          </section>
-        ))}
+                <p>请项目管理员核查后刷新本页。</p>
+              )}
+            </section>
+          );
+        })}
       </div>
-      {ready && !resumeWaiting && (
+      {ready && !initiatedHere && <p>核查已齐备，请原发起人在本任务继续识别。</p>}
+      {ready && initiatedHere && !resumeWaiting && (
         <p>
-          核查已齐备，请原发起人刷新本任务继续。{status?.missing[0]}
+          {preflight.refreshing ? "正在核对续办条件…" : "核查已齐备，尚不能继续识别。"}
+          {status?.missing[0]}
           <button type="button" onClick={preflight.retry}>
             重新检查续办条件
           </button>

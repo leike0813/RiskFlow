@@ -930,7 +930,7 @@ export default function MaterialLibraryPage() {
           if (!recoveryBatch) return;
           const match = matchRecoveryFiles(recoveryBatch.items, incoming);
           if (!match.pairs.length) {
-            setFileError("未找到同名、同大小的原批次文件");
+            setFileError("无法唯一匹配待上传文件，请核对文件名和大小。");
             return;
           }
           setRecovery({ batchId: recoveryBatch.batchId, pairs: match.pairs });

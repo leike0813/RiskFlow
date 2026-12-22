@@ -135,9 +135,11 @@ test("生产页面双模式对照与桌面窗口可用性", async ({ page }, tes
     await page.goto(`${server.origin}/overview?project=${server.projectId}`);
     await modeButton(page, "simple").click();
     await expect(page.locator(".app-user-menu > summary")).toBeInViewport();
-    const closeDock = page.getByRole("button", { name: "关闭停靠区", exact: true });
+    const closeDock = page.getByRole("button", { name: "收起工程助手", exact: true });
     if (await closeDock.isVisible()) await closeDock.click();
-    const dock = await page.getByRole("button", { name: "打开停靠区", exact: true }).boundingBox();
+    const dock = await page
+      .getByRole("button", { name: "打开工程助手", exact: true })
+      .boundingBox();
     const user = await page.locator(".app-user-menu > summary").boundingBox();
     expect(user).not.toBeNull();
     expect(dock).not.toBeNull();

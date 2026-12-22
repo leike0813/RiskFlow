@@ -685,6 +685,7 @@ describe.sequential("PostgreSQL review-audit adapter", () => {
       await approvals.decide({
         ...approvalIdentity(projectId, "other-point-decide"),
         approvalSubmissionRef: otherPoint.submission.approvalSubmissionRef,
+        submissionReason: "核对沉降变化",
         targetRef: targetRef("identification-group", "group-other-point"),
         decision: { reviewType: "identification-group", kind: "approve-unchanged" },
       }),
@@ -842,6 +843,11 @@ describe.sequential("PostgreSQL review audit read adapter", () => {
     ).toMatchObject({ unit: unit("a") });
     await submit("second", "a");
     const foreign = await submit("third", "b");
+    // 旧提交仅在业务目标上登记了单元。
+    await requireFixture().postgres.adminPool.query(
+      `delete from business.evaluation_unit_placements where project_id=$1 and fact_kind='approval-submission' and fact_entity_id=$2`,
+      [projectId, foreign.reference.entityId],
+    );
     const query = (scope: string, cursor?: string) => ({
       ...readQuery(projectId, auth, "decision-queue", {
         pageSize: 1,
@@ -892,6 +898,7 @@ describe.sequential("PostgreSQL review audit read adapter", () => {
         approvalSubmissionRef: foreign,
       }),
     );
+    expect((await detail()).unit).toEqual(unit("b"));
     const resubmitAction = async () =>
       (await detail()).actions.find(
         (action) =>
@@ -1043,6 +1050,7 @@ describe.sequential("PostgreSQL review audit read adapter", () => {
         approvalPoint: "identification-acceptance",
         targetRef: targetRef("identification-group", "group-queue"),
         waitingRunRef: runRef("run-queue"),
+        reason: "核对沉降变化",
       }),
     );
 
@@ -1112,6 +1120,63 @@ describe.sequential("PostgreSQL review audit read adapter", () => {
     ).toEqual([first.submission.approvalSubmissionRef.reference.entityId]);
   });
 
+  it("助手发起的运行保留发起人和轮次，近似命令不关联", async () => {
+    const projectId = "assistant-audit";
+    const auth = authorizationFor(projectId);
+    const reader = readAdapterFor(requireFixture(), auth);
+    const pool = requireFixture().postgres.adminPool;
+    const sessionId = crypto.randomUUID(),
+      turnId = crypto.randomUUID(),
+      command = crypto.randomUUID();
+    await pool.query(
+      "insert into business.assistant_sessions(project_id,actor_id,id,info) values($1,$2,$3,'{}')",
+      [projectId, auth.actorId, sessionId],
+    );
+    await pool.query("insert into business.assistant_turns values ($1,$2,$3,$4,1,'{}')", [
+      projectId,
+      auth.actorId,
+      sessionId,
+      turnId,
+    ]);
+    await pool.query(
+      "insert into business.assistant_actions(project_id,actor_id,session_id,turn_id,command_id,branch,target) values ($1,$2,$3,$4,$5,'startAssessment','{}')",
+      [projectId, auth.actorId, sessionId, turnId, command],
+    );
+    for (const suffix of [":start-run", ":other", ":read"]) {
+      await pool.query(
+        `insert into audit.entries(audit_entry_id,project_id,action,target_ref,actor_ref,authorization_context_ref,version_ref,occurred_at,recorded_at,command_id,idempotency_key)
+        values ($1,$2,$6,'{}',$3,'{}','{}',$4,$4,$5,$5)`,
+        [
+          crypto.randomUUID(),
+          projectId,
+          auth.actorId,
+          REVIEW_TEST_TIMESTAMP,
+          command + suffix,
+          suffix === ":read" ? "artifact.read-succeeded" : "workflow.start-run-bound",
+        ],
+      );
+    }
+    const result = (await succeededResult(
+      reader,
+      readQuery(projectId, auth, "activities", {}),
+    )) as ReviewActivityPageV1;
+    expect(result.items.map((i) => i.actionCode)).toContain("artifact.read-succeeded");
+    const operations = (await succeededResult(
+      reader,
+      readQuery(projectId, auth, "activities", { sourceType: "operations" }),
+    )) as ReviewActivityPageV1;
+    expect(operations.items.map((i) => i.actionCode)).toEqual([
+      "workflow.start-run-bound",
+      "workflow.start-run-bound",
+    ]);
+    expect(result.items.filter((i) => i.assistant)).toMatchObject([
+      {
+        actorRef: auth.actorId,
+        commandId: command + ":start-run",
+        assistant: { sessionId, turnId },
+      },
+    ]);
+  });
   it("活动读按固定排序归并历史事实，续页游标绑定筛选且越权同形失败", async () => {
     const projectId = "project-activities";
     const authorization = authorizationFor(projectId);

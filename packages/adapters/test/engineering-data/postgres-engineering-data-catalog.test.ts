@@ -842,6 +842,28 @@ describe("C32 PostgreSQL engineering data catalog adapter", () => {
       sourceSegmentSetRef,
     });
     expect(result.result.items[0]?.cleaningAvailability).toBeUndefined();
+
+    // 普通目录可读的资料不能自动成为其它空间修订的核查依据。
+    const queryId = "c32-other-evidence-scope";
+    const candidates = await catalog.read({
+      queryId,
+      projectId,
+      actorId: managerId,
+      requestedAt: now,
+      authorization: await authorization(queryId, "engineering-data.source-catalog"),
+      kind: "source-catalog",
+      payload: {
+        pageSize: 1,
+        evidenceScopeRef: {
+          ...spatialScopeRef,
+          reference: { ...spatialScopeRef.reference, versionId: "999" },
+        },
+      },
+    });
+    expect(candidates).toMatchObject({
+      kind: "succeeded",
+      result: { kind: "source-catalog", totalCount: 0, items: [] },
+    });
   });
 
   it("monitoring-catalog 列出序列与序列详情", async () => {

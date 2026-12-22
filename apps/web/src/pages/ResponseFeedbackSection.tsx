@@ -1,24 +1,71 @@
 import { useState, type ReactElement } from "react";
 import { Link } from "react-router-dom";
 import { Card } from "../components/Card";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { PageStateView } from "../components/PageStateView";
 import { StatusTag } from "../components/StatusTag";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
 import { readFeedbackRecord, type FeedbackView, type KindRef } from "../api/operations";
-import { FieldRow, SemanticNotice, VersionRefText } from "./assessmentResponseShared";
+import { FieldRow, VersionRefText } from "./assessmentResponseShared";
 import { ResponseRecordLink } from "./responseShared";
+import { DeviationViewV1Schema, type DeviationViewV1 } from "@riskflow/contracts/ports";
+import { DeviationRecordSchema, type DeviationRecord } from "@riskflow/contracts/records";
 import "./assessment-response.css";
 
+const scalarText = (value: unknown): string =>
+  value === undefined
+    ? "未登记"
+    : typeof value === "object" && value !== null
+      ? JSON.stringify(value)
+      : String(value);
+
+/** 证据定位按登记形状呈现；未知形状保留 JSON，不猜来源。 */
+const evidenceText = (value: unknown): string => {
+  if (typeof value !== "object" || value === null) return String(value);
+  const record = value as Record<string, unknown>;
+  const sourceVersion = record.sourceVersion as
+    { readonly entityId?: unknown; readonly versionId?: unknown } | undefined;
+  if (
+    sourceVersion !== undefined &&
+    typeof sourceVersion.entityId === "string" &&
+    typeof sourceVersion.versionId === "string"
+  ) {
+    const locator = record.locator as { readonly sourceSegmentId?: unknown } | undefined;
+    return `${sourceVersion.entityId} · ${sourceVersion.versionId}${
+      typeof locator?.sourceSegmentId === "string" ? ` · ${locator.sourceSegmentId}` : ""
+    }`;
+  }
+  if (record.kind === "project-rule-clause") {
+    const inventory = record.clauseInventoryRef as
+      { readonly entityId?: unknown; readonly versionId?: unknown } | undefined;
+    if (
+      typeof inventory?.entityId === "string" &&
+      typeof inventory.versionId === "string" &&
+      typeof record.clauseId === "string"
+    )
+      return `规则条款 ${inventory.entityId} · ${inventory.versionId} · ${record.clauseId}`;
+  }
+  return JSON.stringify(value);
+};
+
+const riskStateText = (value: DeviationRecord["predictedRiskChange"]): string =>
+  `P ${value.likelihoodScore} · C ${value.consequenceScore} · 等级 ${value.riskLevel}`;
+
+const reviewStatusText: Readonly<Record<DeviationRecord["reviewStatus"], string>> = {
+  pending: "待复核",
+  approved: "已批准",
+  rejected: "已拒绝",
+};
+
 /** 私有计算偏差是只读解释，不是公共偏差记录；两者分别呈现，不互相冒充。 */
-const deviationSummary = (
-  deviation: unknown,
-): { readonly key: string; readonly value: string }[] => {
-  if (typeof deviation !== "object" || deviation === null) return [];
-  const record = deviation as Record<string, unknown>;
-  return Object.entries(record).map(([key, value]) => ({
-    key,
-    value: typeof value === "object" && value !== null ? JSON.stringify(value) : String(value),
-  }));
+export const privateDeviationFactsV1 = (deviation: unknown): DeviationViewV1 | null => {
+  const parsed = DeviationViewV1Schema.safeParse(deviation);
+  return parsed.success ? parsed.data : null;
+};
+
+export const publicDeviationFactsV1 = (record: unknown): DeviationRecord | null => {
+  const parsed = DeviationRecordSchema.safeParse(record);
+  return parsed.success ? parsed.data : null;
 };
 
 /** 处置正文的动作上下文；反馈是只读事实，关联引用取自反馈记录本身。 */
@@ -79,13 +126,13 @@ export default function ResponseFeedbackSection(input: ResponseFeedbackSectionPr
       {(value) => {
         const governance = value.governance;
         const nextCursor = governance.kind === "succeeded" ? governance.nextCursor : undefined;
+        const publicDeviation =
+          governance.kind === "succeeded"
+            ? publicDeviationFactsV1(governance.deviationRecord)
+            : null;
+        const privateDeviation = privateDeviationFactsV1(value.deviation);
         return (
           <>
-            <div style={{ marginBottom: 12 }}>
-              <SemanticNotice tone="info" title="反馈与偏差口径">
-                反馈环与偏差环共用同一真实反馈读面；左侧公共偏差记录（C29）与右侧只读计算偏差解释分栏隔离呈现，不引用未冻结当前阈值。
-              </SemanticNotice>
-            </div>
             <Card title="反馈登记">
               <dl>
                 <FieldRow label="反馈引用">
@@ -120,9 +167,7 @@ export default function ResponseFeedbackSection(input: ResponseFeedbackSectionPr
                   {value.forecastAvailability.kind === "available" ? (
                     <StatusTag tone="success">预测已给出取值</StatusTag>
                   ) : (
-                    <StatusTag tone="review">
-                      预测不可用（{value.forecastAvailability.reasonCode}）
-                    </StatusTag>
+                    <StatusTag tone="review">未取得预测，暂时无法对比</StatusTag>
                   )}
                 </FieldRow>
               </dl>
@@ -130,49 +175,127 @@ export default function ResponseFeedbackSection(input: ResponseFeedbackSectionPr
 
             <div className="rf-diff-pair" style={{ marginTop: 16 }}>
               <section className="rf-diff-box" aria-label="公共偏差记录">
-                <h3 className="ar-card-title">公共偏差记录（C29）</h3>
+                <h3 className="ar-card-title">偏差复核记录</h3>
                 {governance.kind === "failed" ? (
                   <>
-                    <p className="ar-note">公共偏差记录当前不可用（{governance.errorCode}）。</p>
+                    <p className="ar-note">暂时无法读取偏差复核记录。</p>
                     <button type="button" className="ar-chip" onClick={feedback.retry}>
                       重试
                     </button>
                   </>
                 ) : governance.deviationRecordRef === undefined ? (
-                  <p className="ar-note">尚未形成公共偏差记录。</p>
+                  <p className="ar-note">尚无偏差复核记录。</p>
                 ) : (
                   <dl>
                     <FieldRow label="偏差记录引用">
                       <VersionRefText reference={governance.deviationRecordRef.reference} />
                     </FieldRow>
-                    {governance.deviationRecord !== undefined && (
-                      <FieldRow label="记录正文">
-                        <pre className="ar-record-body">
-                          {JSON.stringify(governance.deviationRecord, null, 2)}
-                        </pre>
+                    {publicDeviation === null ? (
+                      <FieldRow label="偏差正文">
+                        <span className="ar-note">已登记偏差记录，正文暂不可读或结构未登记。</span>
                       </FieldRow>
+                    ) : (
+                      <>
+                        <FieldRow label="预计风险">
+                          {riskStateText(publicDeviation.predictedRiskChange)}
+                        </FieldRow>
+                        <FieldRow label="实际风险">
+                          {riskStateText(publicDeviation.actualRiskChange)}
+                        </FieldRow>
+                        <FieldRow label="偏差值">{publicDeviation.deviationValue}</FieldRow>
+                        <FieldRow label="是否需复核">
+                          <StatusTag
+                            tone={publicDeviation.reviewStatus === "pending" ? "review" : "success"}
+                          >
+                            {reviewStatusText[publicDeviation.reviewStatus]}
+                          </StatusTag>
+                        </FieldRow>
+                        <FieldRow label="校准建议">
+                          {publicDeviation.calibrationRecommendation}
+                        </FieldRow>
+                        <FieldRow label="依据">
+                          {publicDeviation.evidenceReferences.length} 条已登记证据
+                        </FieldRow>
+                      </>
+                    )}
+                    {governance.deviationRecord !== undefined && (
+                      <TechnicalDetails
+                        items={[
+                          {
+                            label: "公共偏差记录正文",
+                            value: JSON.stringify(governance.deviationRecord),
+                          },
+                        ]}
+                      />
                     )}
                   </dl>
                 )}
               </section>
 
               <section className="rf-diff-box rf-diff-box--after" aria-label="计算偏差解释">
-                <h3 className="ar-card-title">计算偏差解释（只读）</h3>
+                <h3 className="ar-card-title">预测与实测对比</h3>
                 {value.deviation === undefined ? (
-                  <p className="ar-note">暂无已登记的偏差解释。</p>
+                  <p className="ar-note">
+                    尚未登记偏差解释，不能据此视为无偏差。请核对观测是否缺失或反馈是否完成。
+                  </p>
+                ) : privateDeviation === null ? (
+                  <p className="ar-note">无法读取偏差，请核对预测和实测记录。</p>
                 ) : (
                   <dl>
-                    {deviationSummary(value.deviation).map((entry) => (
-                      <FieldRow key={entry.key} label={entry.key}>
-                        <span className="mono">{entry.value}</span>
-                      </FieldRow>
-                    ))}
+                    <FieldRow label="指标">{privateDeviation.targetIndicatorId}</FieldRow>
+                    <FieldRow label="预计值">
+                      {scalarText(privateDeviation.predictedValue)}
+                      {privateDeviation.unit === "" ? "" : `（${privateDeviation.unit}）`}
+                    </FieldRow>
+                    <FieldRow label="实际值">
+                      {scalarText(privateDeviation.actualValue)}
+                      {privateDeviation.unit === "" ? "" : `（${privateDeviation.unit}）`}
+                    </FieldRow>
+                    <FieldRow label="偏差">
+                      {scalarText(privateDeviation.deviationValue)}
+                      {privateDeviation.direction === "" ? "" : ` · ${privateDeviation.direction}`}
+                    </FieldRow>
+                    <FieldRow label="是否需复核">
+                      <StatusTag tone={privateDeviation.thresholdExceeded ? "review" : "neutral"}>
+                        {privateDeviation.thresholdExceeded
+                          ? "偏差超过冻结阈值，需要复核"
+                          : "未超过冻结偏差阈值"}
+                      </StatusTag>
+                    </FieldRow>
+                    <FieldRow label="依据">
+                      {privateDeviation.basis} · {privateDeviation.evidenceReferences.length} 条证据
+                    </FieldRow>
+                    <FieldRow label="计算时间">{privateDeviation.computedAt}</FieldRow>
                   </dl>
                 )}
-                <p className="ar-note">
-                  这是领域侧按冻结偏差策略计算的只读解释，不是公共偏差记录；阈值正文需另行取得
-                  冻结的偏差策略发布，页面不引用当前阈值。
-                </p>
+                <TechnicalDetails
+                  items={[
+                    ...(value.deviation === undefined
+                      ? []
+                      : [
+                          {
+                            label: "偏差解释正文",
+                            value: JSON.stringify(value.deviation),
+                          },
+                        ]),
+                    ...(privateDeviation === null
+                      ? []
+                      : [
+                          {
+                            label: "冻结偏差策略",
+                            value: `${privateDeviation.deviationPolicyRef.entityId} · ${privateDeviation.deviationPolicyRef.versionId}`,
+                          },
+                          {
+                            label: "风险矩阵",
+                            value: `${privateDeviation.riskMatrixRef.entityId} · ${privateDeviation.riskMatrixRef.versionId}`,
+                          },
+                          ...privateDeviation.evidenceReferences.map((evidence, index) => ({
+                            label: `依据 ${index + 1}`,
+                            value: evidenceText(evidence),
+                          })),
+                        ]),
+                  ]}
+                />
               </section>
             </div>
 

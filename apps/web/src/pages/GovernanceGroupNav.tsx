@@ -34,11 +34,6 @@ const MECHANISM_VISUAL_GROUPS: readonly {
     label: "规范与案例",
     paths: ["/knowledge/standards", "/knowledge/cases"],
   },
-  {
-    id: "retrieval",
-    label: "检索",
-    paths: ["/identification/retrieval-result"],
-  },
 ];
 
 /**

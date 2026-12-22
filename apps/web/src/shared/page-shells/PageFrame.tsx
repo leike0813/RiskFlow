@@ -222,7 +222,17 @@ export const PageFrame = <T,>({
         {body}
       </div>
       <p className="visually-hidden" role="status" aria-live="polite">
-        {state.kind}
+        {
+          {
+            idle: "等待加载",
+            loading: "正在加载",
+            ready: "已加载",
+            empty: "暂无结果",
+            forbidden: "无权查看",
+            unavailable: "暂不可用",
+            error: "加载失败",
+          }[state.kind]
+        }
       </p>
     </section>
   );

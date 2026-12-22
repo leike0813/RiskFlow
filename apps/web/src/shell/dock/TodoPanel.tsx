@@ -1,3 +1,4 @@
+import { UnitLabel } from "../../pages/responseShared";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
@@ -10,7 +11,7 @@ import type {
 import { projectPathWithSelector } from "../../api/context.js";
 import { useEngineeringOptional } from "../../api/engineering.js";
 import { C09HttpError } from "../../api/http.js";
-import { readReviewTodo, reviewAuditPath, type ReviewTodoRequestV1 } from "../../api/searchDock.js";
+import { readReviewTodo, type ReviewTodoRequestV1 } from "../../api/searchDock.js";
 import { TechnicalDetails } from "../../components/TechnicalDetails";
 import { formatLocalDateTimeV1 } from "../../components/HistoryBatchList";
 
@@ -59,7 +60,7 @@ export const reviewTodoItemPath = (item: ReviewTodoItemV1): string => {
   switch (item.source) {
     case "reviews": {
       const { entityId, versionId } = item.subjectRef.reference;
-      return reviewAuditPath(entityId, versionId);
+      return `/decisions/${encode(entityId)}?version=${encode(versionId)}`;
     }
     case "warnings": {
       // 处置类来源指向风险聚合后的规范承载：任务版本与子记录三键成套给出。
@@ -148,7 +149,21 @@ const useTodoSource = (projectId: string, source: ReviewTodoSourceV1) => {
         const status = result.sources[source];
         setState(status ?? { kind: "error", retryable: false });
         if (status?.kind === "ready") {
-          setLoaded((previous) => [...previous.slice(0, pageStartRef.current), ...status.items]);
+          setLoaded((previous) => {
+            const rows = [...previous.slice(0, pageStartRef.current), ...status.items];
+            return [
+              ...new Map(
+                rows.map((item) => [
+                  JSON.stringify([
+                    item.subjectRef.kind,
+                    item.subjectRef.reference.entityId,
+                    item.subjectRef.reference.versionId,
+                  ]),
+                  item,
+                ]),
+              ).values(),
+            ];
+          });
         }
       },
       (error: unknown) => {
@@ -228,7 +243,7 @@ const TodoSourceBlock = ({
               const mainline = todoRiskMainline(item);
               return (
                 <li
-                  key={`${item.source}:${item.subjectRef.reference.entityId}`}
+                  key={`${item.source}:${item.subjectRef.reference.entityId}:${item.subjectRef.reference.versionId}`}
                   data-todo-item="true"
                   data-todo-item-source={item.source}
                   data-todo-item-ref={item.subjectRef.reference.entityId}
@@ -252,9 +267,23 @@ const TodoSourceBlock = ({
                         ? (AGENT_TASK_TYPE_LABELS[item.agentTaskRef.taskType] ?? "待确认操作")
                         : mainline?.summary}
                   </span>
+                  {item.source === "reviews" && item.unit && <UnitLabel unit={item.unit} />}
+                  {item.source === "reviews" && item.submitterName && (
+                    <span>{item.submitterName}</span>
+                  )}
+                  {item.source === "reviews" && item.item.submissionReason && (
+                    <span>{item.item.submissionReason}</span>
+                  )}
+                  {item.source === "warnings" && item.item.riskLevelOrdinal !== undefined && (
+                    <span>风险等级 {item.item.riskLevelOrdinal}</span>
+                  )}
                   <span className="todo-time mono">{formatLocalDateTimeV1(item.submittedAt)}</span>
                   <Link className="todo-link" to={projectPath(reviewTodoItemPath(item))}>
-                    详情
+                    {item.source === "reviews"
+                      ? "核对并决定"
+                      : item.source === "commands"
+                        ? "核对操作"
+                        : "查看处置任务"}
                   </Link>
                   <TechnicalDetails
                     items={[
@@ -310,7 +339,7 @@ const TodoSourceBlock = ({
 /**
  * CH-9 待办内容（设计 D-08）。
  *
- * 停靠区与总览主区共用同一份四来源读取：每个来源独立请求、独立分页与独立失败，
+ * 助手工作台与总览主区共用同一份四来源读取：每个来源独立请求、独立分页与独立失败，
  * 一个来源失败不会清空其它来源。这里只读，不提供任何决定或确认动作。
  */
 export const TodoPanel = (): ReactNode => {

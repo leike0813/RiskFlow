@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RiskFlow · 工程助手设计评审</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#1b3047;background:#eff3f8;font:14px/1.65 system-ui,"Microsoft YaHei",sans-serif}header,nav,.row,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{background:#122c4b;color:white;padding:13px 3%}header strong{font-size:19px}header span{margin-left:auto;color:#d1dfed;font-size:12px}main{display:grid;grid-template-columns:1fr 356px;max-width:1480px;margin:auto;min-height:calc(100vh - 60px)}article{padding:4vw}aside{background:white;border-left:1px solid #dfe5ec;display:flex;flex-direction:column;min-width:0}section,footer,nav,.top{padding:14px;border-bottom:1px solid #e4e9ef}.top{justify-content:space-between}footer{margin-top:auto;border-top:1px solid #dfe5ec}button,select{cursor:pointer;border:1px solid #d4dfeb;background:white;color:#214c83;border-radius:6px;padding:7px 10px;font:inherit;font-size:13px}button:hover,button:focus-visible{background:#edf5ff}button[aria-pressed=true],.primary{background:#195cc3;color:white;border-color:#195cc3}.primary:hover{background:#104997}nav{gap:4px}nav button{flex:1;padding:6px 1px;border-color:transparent}select{max-width:100%;flex:1;min-width:0}.card,.bubble{background:white;border:1px solid #dce5ef;border-radius:10px;padding:16px;margin:12px 0}.bubble{padding:11px 12px;margin:12px 0 12px 0}.user{margin-left:28px;background:#edf5ff;border-color:#cddff8}.tag,small{font-size:12px;color:#586e86}.tag{color:#08705b;background:#e5f6ef;border-radius:5px;padding:3px 7px}.label{color:#205eb8;font-weight:600;font-size:12px}h1{font-size:25px;line-height:1.35}h2{font-size:16px;margin:0}p{margin:5px 0 9px}.flow{border-left:2px solid #c7d6e8;padding-left:17px;margin:18px 5px}.flow p{margin:12px 0}.note{font-size:13px;color:#755014;background:#fff7e2;padding:10px;border-radius:6px}.wide{grid-template-columns:1fr;max-width:850px}.wide article{display:none}.wide aside{border-right:1px solid #dfe5ec}.wide section{padding:18px 36px}#scope{font-size:12px;color:#657991;padding:10px 14px 0}#editor{flex:1;padding:8px;color:#546a86;border:1px solid #ccd9e9;border-radius:6px}#scene{min-height:200px}button:disabled{background:#edf1f6;color:#67788c;border-color:transparent;cursor:default}@media(max-width:780px){main{display:block}article{display:none}aside{min-height:calc(100vh - 80px)}}
+body{display:flex;flex-direction:column;height:100dvh}main{width:100%;flex:1;min-height:0;grid-template-rows:minmax(0,1fr)}article,#scene{overflow:auto}aside{min-height:0;height:100%}#scene{min-height:0;flex:1}footer{flex-shrink:0}#editor{min-width:0}nav{flex-wrap:nowrap}nav button{white-space:nowrap}
+</style>
+<header><strong>RiskFlow</strong>　芳白城际广白区间<span>交互评审稿 · 合成样本，待甲方复核 · 无模型调用或业务写入</span></header>
+<main>
+<article>
+<small>工程工作台　 /　风险识别</small>
+<h1>下穿铁路段 · 盾构掘进</h1>
+<div class="card"><div class="row"><h2>本次识别</h2><span class="tag">已完成</span></div>
+<div class="flow"><p>01　下穿铁路路基超限沉降风险</p><p>02　刀盘偏磨与土仓失压风险</p></div>
+<small>依据　详勘报告 4.2.1 节 · 轨面监测表 GD-04</small></div>
+<div class="card"><h2>评审路径</h2><p>先在右侧选择一条示例，再点发送。可以比较查询、直接执行与审批的区别。</p>
+<div class="row"><button data-demo="ask">询问能否启动</button><button data-demo="write">明确要求启动</button><button data-demo="approval">要求审批</button></div>
+<p style="margin-top:20px">切换到工作流，查看运行中、待回应和结束后的操作差异。</p>
+<div class="row"><button data-demo="run">运行中</button><button data-demo="wait">待我回应</button><button data-demo="done">结束后追问</button></div></div>
+</article>
+<aside>
+<div class="row top"><h2>工程助手</h2><button id="expand">展开</button></div>
+<nav aria-label="助手视图"><button data-tab="flow">工作流对话</button><button data-tab="free">自由对话</button><button data-tab="todo">待我回应</button></nav>
+<div id="scope">下穿铁路段　/　盾构掘进</div>
+<section id="scene" aria-live="polite"></section>
+<footer></footer>
+</aside>
+</main>
+<script>
+const $=s=>document.querySelector(s)
+const demos={
+ask:['现在能启动识别吗？','当前单元预检通过，可以启动。尚未启动识别。'],
+write:['启动当前工序识别','已受理下穿铁路段 · 盾构掘进的识别申请，等待模型。'],
+approval:['帮我批准这次评分','评分需要本人决定。已保留原待办，尚未提交决定。'],
+done:['为什么提示沉降风险？','监测点累计沉降 −5.2 mm，详勘报告显示拱顶上方为软土。这里提示的是风险，不能据此认定发生事故。'],
+rerun:['重新启动识别','此处只读。需要新运行时，请到自由对话中明确交代。']
+}
+let tab='free',draft='ask',stage='done',current=0
+const sessions=[[['这次识别有哪些风险？','识别出路基超限沉降、刀盘偏磨与土仓失压两项风险。','done']]],follow=[]
+function bubbles(items){return items.map(([q,a,k])=>'<div class="bubble user"><small>我</small><br>'+q+'</div><div class="bubble"><span class="label">工程助手</span><p>'+a+'</p>'+(k==='done'?'<small>详勘报告 4.2.1 节　·　GD-04</small>':k==='write'?'<button data-demo="run">查看结果</button> <button data-link>返回来源</button>':k==='approval'?'<button data-link>本人办理</button>':'')+'</div>').join('')}
+function draw(){
+document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed',String(tab===b.dataset.tab)))
+const free=tab==='free',flow=tab==='flow',canAsk=free||flow&&stage==='done'
+let content=free?'<div class="row"><select aria-label="自由会话" id="sessions">'+sessions.map((_,i)=>'<option '+(i===current?'selected':'')+' value="'+i+'">'+(i?'新对话 '+i:'盾构掘进风险')+'</option>').join('')+'</select><button id="new">＋ 新对话</button></div>'+bubbles(sessions[current]):
+flow?'<div class="row"><strong>风险识别</strong><select id="status" aria-label="预览工作流状态">'+Object.entries({run:'运行中',wait:'待核查',done:'已结束 · 只读'}).map(([v,n])=>'<option value="'+v+'" '+(stage===v?'selected':'')+'>'+n+'</option>').join('')+'</select></div><div class="bubble"><span class="label">工程助手</span><p>'+({run:'已冻结输入，正在检索与审阅依据。',wait:'请核对刀盘行程、复测记录与相邻监测变化。',done:'已完成，识别出 2 项风险。可追问本次结果和依据。'})[stage]+'</p><button data-link>'+(stage==='wait'?'办理现场核查':'返回识别页')+'</button></div>'+(canAsk?bubbles(follow):''):
+'<h2>当前范围</h2><div class="bubble">识别 · 待现场核查<p><button data-demo="wait">查看核查要求</button></p></div><div class="bubble">评分 · 待本人决定<p><button data-link>本人办理</button></p></div>'
+$('#scene').innerHTML=content
+$('footer').innerHTML=canAsk?'<small>'+(free?'明确的操作指令将直接执行':'只读追问 · 不会改变本次结果')+'</small><div class="row">'+(free?['ask','write','approval']:['done','rerun']).map(k=>'<button data-draft="'+k+'" aria-pressed="'+(draft===k)+'">'+({ask:'预检',write:'启动识别',approval:'批准评分',done:'追问依据',rerun:'要求重跑'})[k]+'</button>').join('')+'</div><div class="row" style="width:100%"><div id="editor">'+(demos[draft]?.[0]||'选择一条示例…')+'</div><button id="send" class="primary" '+(!draft?'disabled':'')+'>发送</button></div>':'<small>'+(flow?'执行期间仅可办理当前等待事项':'办理操作在原业务页面完成')+'</small>'
+}
+document.addEventListener('change',e=>{if(e.target.id==='sessions')current=Number(e.target.value);if(e.target.id==='status')stage=e.target.value;draft='';draw()})
+document.addEventListener('click',e=>{
+const b=e.target.closest('button');if(!b)return
+if(b.id==='expand'){b.textContent=$('main').classList.toggle('wide')?'收回':'展开';return}
+if(b.hasAttribute('data-link')){b.textContent='示例 · 返回原业务位置';return}
+if(b.dataset.tab){tab=b.dataset.tab;draft=''}
+if(b.dataset.demo){const k=b.dataset.demo;tab=['run','wait','done'].includes(k)?'flow':'free';if(tab==='flow')stage=k;draft=demos[k]?k:''}
+if(b.dataset.draft)draft=b.dataset.draft
+if(b.id==='new'){current=sessions.push([])-1;draft=''}
+if(b.id==='send'&&draft){(tab==='free'?sessions[current]:follow).push([...demos[draft],draft]);draft=''}
+draw();if(b.id==='send')$('#scene').scrollTop=$('#scene').scrollHeight
+})
+draw()
+</script>
+</html>

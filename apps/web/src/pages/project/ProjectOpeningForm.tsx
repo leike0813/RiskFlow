@@ -73,9 +73,15 @@ export function ProjectOpeningForm({
             </option>
           ))}
         </select>
-        {active.length === 0 && (
-          <p className="pjwf-note">当前没有可用系统账号；先在系统管理中创建账号。</p>
-        )}
+        {active.length === 0 ? (
+          <p className="pjwf-note" role="status">
+            尚无可用负责人账号。请先在上方“创建账号”登记负责人；本表单已填写的工程名称会保留，创建完成后回到这里选择负责人。
+          </p>
+        ) : manager === undefined ? (
+          <p className="pjwf-note" role="status">
+            请选择初始工程风险负责人后再开通；开通后可继续添加其他成员。
+          </p>
+        ) : null}
       </div>
       <button
         type="button"

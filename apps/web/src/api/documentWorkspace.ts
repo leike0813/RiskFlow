@@ -87,7 +87,6 @@ export type RecoveryPairV1 = Readonly<{
 type RecoveryMatchV1 = Readonly<{
   pairs: readonly RecoveryPairV1[];
   unmatchedFiles: readonly File[];
-  remainingItemIds: readonly string[];
 }>;
 
 /** Recovery matches only the frozen name and byte length, never a newly generated item id. */
@@ -98,33 +97,26 @@ export function matchRecoveryFiles(
   >[],
   files: readonly File[],
 ): RecoveryMatchV1 {
-  const available = new Map<
-    string,
-    Pick<SourceImportItemV1, "itemId" | "fileName" | "byteLength" | "status" | "uploaded">[]
-  >();
-  for (const item of items) {
-    if (item.status !== "draft" || item.uploaded) continue;
-    const key = `${item.fileName}\u0000${item.byteLength}`;
-    const queue = available.get(key) ?? [];
-    queue.push(item);
-    available.set(key, queue);
-  }
+  const pending = items.filter((item) => item.status === "draft" && !item.uploaded);
   const pairs: RecoveryPairV1[] = [];
   const unmatchedFiles: File[] = [];
+  // 只有两边都能唯一定位的原件才恢复，避免按选择顺序把文件挂错。
   for (const file of files) {
-    const queue = available.get(`${file.name}\u0000${file.size}`);
-    const item = queue?.shift();
-    if (item === undefined) {
+    const matches = pending.filter(
+      (item) => item.fileName === file.name && item.byteLength === file.size,
+    );
+    const item = matches[0];
+    if (
+      !item ||
+      matches.length !== 1 ||
+      files.filter((other) => other.name === file.name && other.size === file.size).length !== 1
+    ) {
       unmatchedFiles.push(file);
       continue;
     }
     pairs.push({ itemId: item.itemId, fileName: item.fileName, byteLength: item.byteLength, file });
   }
-  return {
-    pairs,
-    unmatchedFiles,
-    remainingItemIds: [...available.values()].flatMap((queue) => queue.map((item) => item.itemId)),
-  };
+  return { pairs, unmatchedFiles };
 }
 
 /** One failed file is recorded and the same worker continues with its remaining queue. */

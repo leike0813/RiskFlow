@@ -151,10 +151,25 @@ export const EmbeddingRequestV1Schema = z
   .superRefine(validateInvocationBase);
 export type EmbeddingRequestV1 = z.infer<typeof EmbeddingRequestV1Schema>;
 
+const toolCall = z.strictObject({
+  id: z.string().min(1).max(256),
+  name: z.string().min(1).max(128),
+  arguments: z.string().max(65536),
+});
 export const ConversationRequestV1Schema = z
   .strictObject({
     ...invocationBaseShape,
     conversationRef: VersionReferenceSchema,
+    tools: z
+      .array(
+        z.strictObject({
+          name: z.string().min(1).max(128),
+          description: boundedMessageText,
+          parameters: z.record(z.string(), z.unknown()),
+        }),
+      )
+      .optional(),
+    exchanges: z.array(z.strictObject({ call: toolCall, result: boundedMessageText })).optional(),
     promptTemplateRef: VersionReferenceSchema,
     messages: z.array(ModelMessageV1Schema).min(1).max(256),
     maxOutputTokens: positiveSafeInteger,
@@ -262,7 +277,8 @@ export const ConversationReceiptV1Schema = z.strictObject({
   ...resultBase,
   conversationRef: VersionReferenceSchema,
   promptTemplateRef: VersionReferenceSchema,
-  finishReason: ModelTerminationReasonV1Schema,
+  finishReason: z.union([ModelTerminationReasonV1Schema, z.literal("tool_calls")]),
+  toolCalls: z.array(toolCall).min(1).optional(),
   deltaCount: nonNegativeSafeInteger,
   responseByteLength: nonNegativeSafeInteger,
 });

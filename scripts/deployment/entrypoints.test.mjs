@@ -5112,7 +5112,10 @@ describe("部署基础输入装配", () => {
         result: {
           unit,
           canStart: false,
-          missing: expect.arrayContaining(["合成专项方案", expect.stringContaining("运行策略")]),
+          missing: expect.arrayContaining([
+            "合成专项方案",
+            expect.stringMatching(/运行绑定|运行策略/),
+          ]),
           readableSegmentCount: 0,
           unboundSegmentCount: 0,
         },
@@ -5867,7 +5870,7 @@ describe("部署基础输入装配", () => {
     const { configFile, manifestFile, config } = await foundationFixture();
     const input = await loadDeploymentFoundationInputV1({ configFile, manifestFile, role: "api" });
     expect(input.role).toBe("api");
-    expect(input.finalMigrationVersion).toBe("000080");
+    expect(input.finalMigrationVersion).toBe("000082");
     // api 职责 = 应用库 + checkpointer + 模型凭据 + 鉴权；worker/迁移/运维密码不进入本机。
     expect(Object.keys(input.secrets).sort()).toEqual([
       "auth-hmac-key",

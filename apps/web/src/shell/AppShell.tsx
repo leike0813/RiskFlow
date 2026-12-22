@@ -1,5 +1,5 @@
 import { pages } from "../app/pageAddressTable.js";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { ActionV1 } from "@riskflow/contracts/vocabulary";
 
@@ -28,12 +28,10 @@ import {
 } from "./ScopeRibbon.js";
 import {
   RightDock,
-  dockContributionsV1,
+  canOpenAssistant,
   type AgentContributionV1,
   type DockPanelV1,
-  type TodoContributionV1,
 } from "./dock/RightDock.js";
-import { TodoPanel } from "./dock/TodoPanel.js";
 import { isSearchShortcutV1, SearchPanel } from "./SearchPanel.js";
 import "./AppShell.css";
 import { useViewMode } from "../app/viewMode.js";
@@ -56,9 +54,6 @@ export type ContextEvidenceV1 =
       sourceSegmentId: string;
     }>
   | Readonly<{ kind: "error"; error: SafeHttpErrorV1 }>;
-
-/** 停靠区待办内容：外壳提供具体实现，停靠区只认识槽。 */
-const TODO_DOCK_CONTRIBUTION: TodoContributionV1 = { kind: "ready", slot: () => <TodoPanel /> };
 
 export type {
   WebProcessNodeOptionV1,
@@ -89,7 +84,6 @@ export type AppShellPropsV1 = Readonly<{
   registry: WebRouteRegistryV1;
   context: WebContextV1;
   routeContent?: ReactNode | undefined;
-  todoInMain?: boolean | undefined;
   actions?: readonly ActionV1[] | undefined;
   /** 入口动作读取的技术故障：保留已获准位置并给出重试，不解释为零事项。 */
   actionFailure?: Readonly<{ error: SafeHttpErrorV1; retry: () => void }> | undefined;
@@ -329,7 +323,6 @@ export const AppShell = ({
   registry,
   context,
   routeContent,
-  todoInMain,
   actions,
   actionFailure,
   projectOptions,
@@ -385,42 +378,14 @@ export const AppShell = ({
     return () => query.removeEventListener("change", onChange);
   }, []);
   const toggleNavCompact = (): void => setNavCompactManual(!(navCompactManual ?? navAutoCompact));
-  // S01 D-10：简洁视图默认展开停靠区并选中首个获权页签（优先助手，无助手权时待办，
-  // 两类入口权都被拒时整体收起）。完整视图沿用既有待办默认。
-  const dockContributions = useMemo(() => dockContributionsV1(actions), [actions]);
-  const defaultDockPanel = useMemo<DockPanelV1>(() => {
-    if (mode === "full") return "todo";
-    if (dockContributions.includes("agent")) return "agent";
-    if (dockContributions.includes("todo")) return "todo";
-    return "closed";
-  }, [mode, dockContributions]);
-  // 用户显式选择的停靠页签；还没有选择时按模式与入口权算默认值。
-  // 停靠区只呈现已获权的页签：默认页签本身不可用时整体收起，而不是让停靠区
-  // 在渲染后再把状态改写成收起——那会把用户的选择改写成一次未经选择的收起。
-  const permittedDockPanel = useCallback(
-    (panel: DockPanelV1): boolean => panel === "closed" || dockContributions.includes(panel),
-    [dockContributions],
-  );
-  const [dockOverride, setDockOverride] = useState<DockPanelV1 | null>(initialDockPanel ?? null);
-  // 用户是否显式选择过停靠页签（含路由传入的初始页签）：窄宽自动收起不改写用户的选择。
-  const [dockUserChosen, setDockUserChosen] = useState(initialDockPanel !== undefined);
-  const changeDockPanel = useCallback((panel: DockPanelV1): void => {
-    setDockOverride(panel);
-    setDockUserChosen(true);
-  }, []);
-  const requestedDockPanel = dockOverride ?? defaultDockPanel;
-  const dockPanel: DockPanelV1 =
-    dockAutoCollapsed && !dockUserChosen
-      ? "closed"
-      : permittedDockPanel(requestedDockPanel)
-        ? requestedDockPanel
-        : permittedDockPanel(defaultDockPanel)
-          ? defaultDockPanel
-          : "closed";
+  const [dockOverride, changeDockPanel] = useState<DockPanelV1 | undefined>(initialDockPanel);
+  const dockPanel: DockPanelV1 = canOpenAssistant(actions)
+    ? (dockOverride ?? (dockAutoCollapsed ? "closed" : "agent"))
+    : "closed";
   const agentFocusKey =
     agentContribution?.kind === "ready" ? agentContribution.focusKey : undefined;
   useEffect(() => {
-    if (agentFocusKey) setDockOverride("agent");
+    if (agentFocusKey) changeDockPanel("agent");
   }, [agentFocusKey]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -780,11 +745,6 @@ export const AppShell = ({
         onPanelChange={changeDockPanel}
         actions={actions}
         actionFailure={actionFailure}
-        todoContribution={
-          todoInMain
-            ? { kind: "ready", slot: () => <a href="#main-content">待办已在主区打开</a> }
-            : TODO_DOCK_CONTRIBUTION
-        }
         agentContribution={agentContribution}
       />
       <dialog

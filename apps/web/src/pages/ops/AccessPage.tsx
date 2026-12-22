@@ -167,8 +167,30 @@ const materialAccessGrantable = (account: SystemAccountView): boolean =>
   !account.materialLibraryAccess.canMaintain &&
   !account.materialLibraryAccess.inherited;
 
-const scopeLabel = (scope: SystemSpatialScopeView) =>
-  scope.parentScopeRef === undefined ? "整个工程" : scope.scopeId;
+export const scopePaths = (
+  scopes: readonly SystemSpatialScopeView[],
+): ReadonlyMap<string, string> => {
+  const byId = new Map(scopes.map((scope) => [scope.scopeId, scope]));
+  const paths = new Map<string, string>();
+  const pathFor = (scope: SystemSpatialScopeView, visiting: Set<string>): string => {
+    const cached = paths.get(scope.scopeId);
+    if (cached !== undefined) return cached;
+    if (visiting.has(scope.scopeId)) return `区段 ${scope.scopeId}（父级引用成环）`;
+    visiting.add(scope.scopeId);
+    const parentId = scope.parentScopeRef?.reference.entityId;
+    const parent = parentId === undefined ? undefined : byId.get(parentId);
+    const label =
+      scope.parentScopeRef === undefined
+        ? "整个工程"
+        : [scope.name ?? `区段 ${scope.scopeId}`, scope.location].filter(Boolean).join(" · ");
+    const path = parent === undefined ? label : `${pathFor(parent, visiting)} / ${label}`;
+    visiting.delete(scope.scopeId);
+    paths.set(scope.scopeId, path);
+    return path;
+  };
+  for (const scope of scopes) pathFor(scope, new Set());
+  return paths;
+};
 
 function MembershipForm({
   projectId,
@@ -210,6 +232,10 @@ function MembershipForm({
   const account = candidates.find((a) => a.accountRef.entityId === accountId);
   const selected = activeScopes.filter((scope) => keys.includes(scopeKey(scope.scopeRef)));
   const ready = account !== undefined && selected.length > 0 && selected.length === keys.length;
+  const scopeLabels = scopePaths(scopes);
+  const selectedScopeNames = selected
+    .map((scope) => scopeLabels.get(scope.scopeId) ?? `区段 ${scope.scopeId}`)
+    .join("；");
   const action = !member ? "添加成员" : status === "removed" ? "移除成员访问" : "修订成员访问";
   if (editingId !== null && !member)
     return (
@@ -220,7 +246,6 @@ function MembershipForm({
   const submit = () => {
     if (!ready) return;
     const roleLabel = PRESET_ROLE_LABEL[role] ?? role;
-    const scopeNames = selected.map(scopeLabel).join("、");
     const change = member
       ? `角色由“${PRESET_ROLE_LABEL[member.role] ?? member.role}”调整为“${roleLabel}”，原范围 ${member.spatialScopeRefs.length} 个`
       : `角色为${roleLabel}`;
@@ -239,14 +264,14 @@ function MembershipForm({
         action,
         project: projectName,
         target: accountLabel(account.displayName, account.loginName),
-        impact: `${change}。授权范围为${scopeNames}，状态为${MEMBERSHIP_STATUS_LABEL[status] ?? status}。`,
+        impact: `${change}。授权范围为${selectedScopeNames}，状态为${MEMBERSHIP_STATUS_LABEL[status] ?? status}。`,
       },
       expectedFacts: [
         `工程：${projectId}`,
         `成员：${membershipId}`,
         `账号：${accountId}`,
         `角色：${roleLabel}`,
-        `空间范围：${scopeNames}`,
+        `空间范围：${selectedScopeNames}`,
         `状态：${MEMBERSHIP_STATUS_LABEL[status] ?? status}`,
         "该成员后续业务访问按新权限判定，历史审计保留。",
       ],
@@ -255,6 +280,7 @@ function MembershipForm({
   return (
     <div className="op-form" style={{ marginTop: 16 }}>
       <h4>{member ? "成员权限修订" : "添加工程成员"}</h4>
+      <p className="op-context">工程：{projectName}</p>
       <div className="op-form-row">
         <div className="op-form-field">
           <label htmlFor="access-member-account">成员账号</label>
@@ -319,12 +345,17 @@ function MembershipForm({
                   setKeys(checked ? keys.filter((item) => item !== key) : [...keys, key])
                 }
               >
-                {scopeLabel(scope)}
+                {scopeLabels.get(scope.scopeId) ?? `区段 ${scope.scopeId}`}
                 {scope.status !== "active" && "（已停用）"}
               </button>
             );
           })}
         </div>
+        <p className="op-note" data-membership-scope-preview="true">
+          {selected.length === 0
+            ? "尚未选择空间范围；多个范围不会默认全选。"
+            : `将授予 ${selected.length} 个范围：${selectedScopeNames}`}
+        </p>
       </div>
       <div className="op-form-row">
         <button type="button" className="op-btn op-btn-primary" disabled={!ready} onClick={submit}>
@@ -518,6 +549,11 @@ export default function AccessPage() {
             {outcomes.map((outcome, index) => (
               <li key={`${outcome.action}-${index}`}>
                 <div className="op-muted">{outcome.action} → 已登记</div>
+                {outcome.action === "创建账号" && (
+                  <div className="op-note">
+                    如需开通工程，请回到“开通工程”选择新负责人；已填工程名称会保留。
+                  </div>
+                )}
                 <TechnicalDetails
                   items={[
                     { label: "操作对象", value: outcome.target },
@@ -1066,73 +1102,87 @@ export default function AccessPage() {
                             title="空间范围目录"
                             onRetry={scopes.reload}
                           >
-                            {(scopeList) => (
-                              <>
-                                {scopeList.length === 0 ? (
-                                  <p className="op-muted">该工程当前没有登记空间范围。</p>
-                                ) : (
-                                  <>
-                                    <div className="op-table-wrap">
-                                      <table className="op-table">
-                                        <thead>
-                                          <tr>
-                                            <th scope="col">空间范围</th>
-                                            <th scope="col">状态</th>
-                                          </tr>
-                                        </thead>
-                                        <tbody>
-                                          {scopeList.map((scope) => (
-                                            <tr key={scope.scopeId}>
-                                              <td>
-                                                <div>空间范围</div>
-                                                <div className="op-muted">{scopeLabel(scope)}</div>
-                                              </td>
-                                              <td>
-                                                <StatusTag
-                                                  tone={STATUS_TONE[scope.status] ?? "neutral"}
-                                                >
-                                                  {SCOPE_STATUS_LABEL[scope.status] ?? scope.status}
-                                                </StatusTag>
-                                              </td>
+                            {(scopeList) => {
+                              const scopePathIndex = scopePaths(scopeList);
+                              return (
+                                <>
+                                  {scopeList.length === 0 ? (
+                                    <p className="op-muted">该工程当前没有登记空间范围。</p>
+                                  ) : (
+                                    <>
+                                      <p className="op-note">
+                                        授权目录只提供精确范围标识与父级引用；业务名称需由有权查看工程区段的人员核对。选择多个范围时不会默认全选。
+                                      </p>
+                                      <div className="op-table-wrap">
+                                        <table className="op-table">
+                                          <thead>
+                                            <tr>
+                                              <th scope="col">空间范围</th>
+                                              <th scope="col">状态</th>
                                             </tr>
-                                          ))}
-                                        </tbody>
-                                      </table>
-                                    </div>
-                                    <TechnicalDetails
-                                      items={scopeList.flatMap((scope, index) => [
-                                        {
-                                          label: `空间范围 ${index + 1}`,
-                                          value: `${scope.scopeId} · ${scope.scopeRef.reference.entityId} · ${scope.scopeRef.reference.versionId}`,
-                                        },
-                                        ...(scope.parentScopeRef === undefined
-                                          ? []
-                                          : [
-                                              {
-                                                label: `父范围 ${index + 1}`,
-                                                value: `${scope.parentScopeRef.reference.entityId} · ${scope.parentScopeRef.reference.versionId}`,
-                                              },
-                                            ]),
-                                      ])}
-                                    />
-                                  </>
-                                )}
+                                          </thead>
+                                          <tbody>
+                                            {scopeList.map((scope) => (
+                                              <tr key={scope.scopeId}>
+                                                <td>
+                                                  <div>空间范围</div>
+                                                  <div className="op-muted">
+                                                    {selectedProjectName ?? selectedProjectId} /{" "}
+                                                    {scopePathIndex.get(scope.scopeId) ??
+                                                      `区段 ${scope.scopeId}`}
+                                                  </div>
+                                                </td>
+                                                <td>
+                                                  <StatusTag
+                                                    tone={STATUS_TONE[scope.status] ?? "neutral"}
+                                                  >
+                                                    {SCOPE_STATUS_LABEL[scope.status] ??
+                                                      scope.status}
+                                                  </StatusTag>
+                                                </td>
+                                              </tr>
+                                            ))}
+                                          </tbody>
+                                        </table>
+                                      </div>
+                                      <TechnicalDetails
+                                        items={scopeList.flatMap((scope, index) => [
+                                          {
+                                            label: `空间范围 ${index + 1}`,
+                                            value: `${scope.scopeId} · ${scope.scopeRef.reference.entityId} · ${scope.scopeRef.reference.versionId}`,
+                                          },
+                                          ...(scope.parentScopeRef === undefined
+                                            ? []
+                                            : [
+                                                {
+                                                  label: `父范围 ${index + 1}`,
+                                                  value: `${scope.parentScopeRef.reference.entityId} · ${scope.parentScopeRef.reference.versionId}`,
+                                                },
+                                              ]),
+                                        ])}
+                                      />
+                                    </>
+                                  )}
 
-                                {can("revise-membership") && (
-                                  <MembershipForm
-                                    key={JSON.stringify([selectedProjectId, selectedMembershipKey])}
-                                    projectId={selectedProjectId}
-                                    projectName={selectedProjectName ?? selectedProjectId}
-                                    accounts={accountList}
-                                    members={membershipList}
-                                    scopes={scopeList}
-                                    editingId={selectedMembershipKey}
-                                    onCancel={() => setSelectedMembershipKey(null)}
-                                    onSubmit={ask}
-                                  />
-                                )}
-                              </>
-                            )}
+                                  {can("revise-membership") && (
+                                    <MembershipForm
+                                      key={JSON.stringify([
+                                        selectedProjectId,
+                                        selectedMembershipKey,
+                                      ])}
+                                      projectId={selectedProjectId}
+                                      projectName={selectedProjectName ?? selectedProjectId}
+                                      accounts={accountList}
+                                      members={membershipList}
+                                      scopes={scopeList}
+                                      editingId={selectedMembershipKey}
+                                      onCancel={() => setSelectedMembershipKey(null)}
+                                      onSubmit={ask}
+                                    />
+                                  )}
+                                </>
+                              );
+                            }}
                           </SystemReadView>
                         </>
                       )}

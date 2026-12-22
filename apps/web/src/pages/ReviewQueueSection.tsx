@@ -1,7 +1,8 @@
+import { UnitLabel } from "./responseShared";
 import { randomId } from "../shared/randomId";
 import { availabilityFromBusiness } from "../shared/actions";
-import { useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { ApprovalPointV1Schema } from "@riskflow/contracts/vocabulary";
 import {
   APPROVAL_POINT_COMMAND_BRANCHES_V1,
@@ -43,9 +44,11 @@ import { submitCommandBatch, type BatchItem } from "../shared/commandBatch";
 import { pages, objectPath } from "../app/pageAddressTable";
 import {
   ApprovalBody,
+  approvalPointEffect,
   approvalLabels,
   canSubmitApproval,
   prepareApproval,
+  approvalTargetLabel,
 } from "./ReviewDetailPage";
 import "./ReviewQueueSection.css";
 
@@ -54,20 +57,6 @@ const batchDecision = {
   "scoring-acceptance": "approve-candidate",
   "calibration-approval": "approve-draft-creation",
 } as const;
-
-const pointEffectHint = {
-  "identification-acceptance": "阻塞识别入账生效",
-  "scoring-acceptance": "阻塞评估定级生效",
-  "response-adoption": "单独逐项采纳 · 不参与批量",
-  "calibration-approval": "批准生成未发布草案",
-} as const;
-
-const targetKindLabels: Record<string, string> = {
-  "identification-group": "识别候选分组",
-  "assessment-record": "风险评估记录",
-  "recommendation-candidate": "处置建议候选",
-  "calibration-suggestion": "校准建议",
-};
 
 function submissionPath(entityId: string, versionId: string, readOnly: boolean) {
   return (
@@ -211,9 +200,7 @@ function QueueItems({
     <>
       {readOnly && (
         <div className="rq-readonly-banner" role="note">
-          <span>
-            全部范围仅供只读查看；切换该开关不会改动顶部范围三元组，请落回具体范围后再决定。
-          </span>
+          <span>请选择对应的区段和工序后办理。</span>
         </div>
       )}
       {!readOnly && rows.length > 0 && point && point !== "response-adoption" && (
@@ -222,9 +209,7 @@ function QueueItems({
             <span className="rf-batch-bar-title">
               已选 {rows.length} 项 · {approvalLabels[point]}
             </span>
-            <span className="rf-batch-bar-note">
-              逐项顺序发送独立决定命令（不合并批量接口，部分失败逐项隔离；处置采纳与预警确认排除批量）。
-            </span>
+            <span className="rf-batch-bar-note">逐项办理，已通过的事项无需重办。</span>
           </div>
           <div className="rf-batch-bar-actions">
             <button type="button" className="rq-link-action" onClick={() => setSelected([])}>
@@ -318,21 +303,21 @@ function QueueItems({
             <thead>
               <tr>
                 <th style={{ width: 34 }} aria-label="批量选择" />
-                <th>审批点</th>
-                <th>目标引用与摘要</th>
+                <th>审批类型</th>
+                <th>待核对事项</th>
                 <th>提交信息</th>
                 <th>状态</th>
                 <th>操作</th>
               </tr>
             </thead>
             <tbody>
-              {page.items.map((item) => {
+              {page.items.map((item, index) => {
                 const { approvalSubmissionRef: ref, submittedAt, submittedBy, stale } = item;
                 const { entityId, versionId } = ref.reference;
                 const isSelected =
                   activeItem?.approvalSubmissionRef.reference.entityId === entityId;
                 const canBatch = !readOnly && !stale && ref.approvalPoint !== "response-adoption";
-                const targetKindLabel = targetKindLabels[ref.targetRef.kind] ?? ref.targetRef.kind;
+                const targetKindLabel = approvalTargetLabel(ref);
                 return (
                   <tr
                     key={entityId}
@@ -344,7 +329,7 @@ function QueueItems({
                         <input
                           className="rq-check"
                           type="checkbox"
-                          aria-label={"选择 " + ref.targetRef.reference.entityId}
+                          aria-label={"选择 " + targetKindLabel + " " + (index + 1)}
                           disabled={point !== undefined && ref.approvalPoint !== point}
                           checked={selected.includes(entityId)}
                           onChange={(event) =>
@@ -362,7 +347,9 @@ function QueueItems({
                     <td>
                       <div className="rq-point-cell">
                         <span className="rq-point-name">{approvalLabels[ref.approvalPoint]}</span>
-                        <span className="rq-point-hint">{pointEffectHint[ref.approvalPoint]}</span>
+                        <span className="rq-point-hint">
+                          {approvalPointEffect[ref.approvalPoint]}
+                        </span>
                       </div>
                     </td>
                     <td>
@@ -372,17 +359,21 @@ function QueueItems({
                           className="rq-target-btn"
                           onClick={() => setActiveId(entityId)}
                         >
-                          {targetKindLabel} · {ref.targetRef.reference.entityId}
+                          {targetKindLabel} · 第 {index + 1} 项
                         </button>
+                        {item.unit && <UnitLabel unit={item.unit} />}
                         <div className="rq-target-meta">
-                          <span className="mono">{ref.targetRef.reference.versionId}</span>
-                          {item.triggerReason && <span>触发：{item.triggerReason}</span>}
+                          <span>
+                            {item.submissionReason ??
+                              item.triggerReason ??
+                              "请打开详情核对本项依据"}
+                          </span>
                         </div>
                       </div>
                     </td>
                     <td>
                       <div className="rq-submitter">
-                        <span className="rq-submitter-id mono">{submittedBy}</span>
+                        <span className="rq-submitter-id">{item.submitterName ?? submittedBy}</span>
                         <span className="rq-submitter-time">
                           {formatLocalDateTimeV1(submittedAt)}
                         </span>
@@ -649,7 +640,7 @@ export function CloseTaskForm({
   return (
     <div className="rq-close-form">
       <label>
-        关闭原因码
+        关闭原因
         <input value={reason} onChange={(event) => setReason(event.target.value)} />
       </label>
       <ConfirmButton
@@ -717,9 +708,6 @@ export default function ReviewQueueSection() {
         <header className="page-header">
           <div>
             <h1 className="page-title">决定队列</h1>
-            <p className="page-subtitle">
-              按四类审批点分组核对与决定；预警确认单列处理且不关闭处置任务。
-            </p>
           </div>
         </header>
         <Card title="决定队列">
@@ -743,6 +731,7 @@ export default function ReviewQueueSection() {
 
 function ScopedQueue() {
   const [search, setSearch] = useSearchParams();
+  const location = useLocation();
   const allScopes = search.get("allScopes") === "1";
   const projectPath = useProjectPath();
   const point = ApprovalPointV1Schema.safeParse(search.get("approvalPoint")).data;
@@ -779,11 +768,15 @@ function ScopedQueue() {
     [allScopes, unit, warningCursor],
   );
 
+  useEffect(() => {
+    if (location.hash !== "#pending-warnings") return;
+    document.getElementById("pending-warnings")?.scrollIntoView({ block: "start" });
+  }, [location.hash]);
+
   const queueItems = state.kind === "ready" ? state.value.items : [];
   const batchEligibleCount = queueItems.filter(
     (item) => !item.stale && item.approvalPoint !== "response-adoption",
   ).length;
-  const staleCount = queueItems.filter((item) => item.stale).length;
   const pendingWarnings =
     warnings.state.kind === "ready"
       ? warnings.state.value.items.filter((item) => !item.acknowledged)
@@ -794,9 +787,7 @@ function ScopedQueue() {
       <header className="page-header">
         <div>
           <h1 className="page-title">决定队列</h1>
-          <p className="page-subtitle">
-            四类审批点分组核对与顺序批量提交；预警确认单列登记且不关闭处置任务。
-          </p>
+          {allScopes && <p className="rq-point-hint">全部范围（只读）</p>}
         </div>
       </header>
 
@@ -805,37 +796,32 @@ function ScopedQueue() {
           label="本页待决提交"
           value={state.kind === "ready" ? queueItems.length : "—"}
           unit="项"
-          tag={point ? approvalLabels[point] : "四类审批点"}
+          tag={point ? approvalLabels[point] : "全部审批类型"}
           meta={allScopes ? "全部范围只读模式" : "按当前选定评估单元与工序收窄"}
           tone="blue"
         />
-        <KpiCard
-          label="可批量同点待决"
-          value={state.kind === "ready" ? batchEligibleCount : "—"}
-          unit="项"
-          meta="排除处置采纳、预警确认与版本已变更项"
-        />
-        <KpiCard
-          label="版本已变更"
-          value={state.kind === "ready" ? staleCount : "—"}
-          unit="项"
-          tone={staleCount > 0 ? "warn" : "default"}
-          meta="已过期提交需在详情重新核对最新状态"
-        />
+        {!allScopes && (
+          <KpiCard
+            label="可同类批量办理"
+            value={state.kind === "ready" ? batchEligibleCount : "—"}
+            unit="项"
+            meta="处置采纳和预警确认须逐项办理"
+          />
+        )}
         <KpiCard
           label="本页待确认预警"
           value={warnings.state.kind === "ready" ? pendingWarnings.length : "—"}
           unit="条"
-          tag="单列确认"
+
           tone={pendingWarnings.length > 0 ? "warn" : "default"}
-          meta="仅登记已读接管，不进入审批批量"
+          meta="确认后仍需办理处置任务"
         />
       </div>
 
       <Card title="审批待决队列">
         <div className="rq-filter" data-review-queue-filters="true">
           <div className="rq-filter-chips">
-            <span className="rq-filter-label">审批点</span>
+            <span className="rq-filter-label">审批类型</span>
             {["", ...ApprovalPointV1Schema.options].map((value) => {
               const active = value === (point ?? "");
               return (
@@ -920,95 +906,99 @@ function ScopedQueue() {
 
       {point === "response-adoption" && !allScopes && <OpenTasks />}
 
-      <Card title="预警确认（单列）">
-        <div className="rq-warning-banner" role="note">
-          预警确认单独成组，不进入批准/退回或批量提交；确认仅登记已读接管事实，不关闭关联处置任务。
-        </div>
-        <PageStateView
-          state={warnings.state}
-          title="待确认预警"
-          emptyMessage="当前范围没有待确认预警"
-          forbiddenHint="无法读取预警目录"
-          onRetry={warnings.retry}
-        >
-          {(warningPage) => {
-            const pending = warningPage.items.filter((item) => !item.acknowledged);
-            return (
-              <>
-                {pending.length ? (
-                  <ul className="rq-list">
-                    {pending.map((item) => {
-                      const warning = item.warningRecordRef.reference;
-                      const itemKey = `${warning.entityId}:${warning.versionId}`;
-                      const target =
-                        pages.S5.path +
-                        objectPath(pages.S5.children[0]!.suffix, warning.entityId) +
-                        "?version=" +
-                        encodeURIComponent(warning.versionId);
-                      const ackExpanded = !allScopes && activeAckId === itemKey;
-                      return (
-                        <li key={itemKey} className="rq-item">
-                          <div className="rq-item-top">
-                            <div>
-                              <div className="rq-item-title">
-                                {item.riskEventSummary ?? item.triggerType}
+      <div id="pending-warnings">
+        <Card title="待确认预警">
+          <div className="rq-warning-banner" role="note">
+            确认收到预警后，仍需办理处置任务。
+          </div>
+          <PageStateView
+            state={warnings.state}
+            title="待确认预警"
+            emptyMessage="当前范围没有待确认预警"
+            forbiddenHint="无法读取预警目录"
+            onRetry={warnings.retry}
+          >
+            {(warningPage) => {
+              const pending = warningPage.items.filter((item) => !item.acknowledged);
+              return (
+                <>
+                  {pending.length ? (
+                    <ul className="rq-list">
+                      {pending.map((item) => {
+                        const warning = item.warningRecordRef.reference;
+                        const itemKey = `${warning.entityId}:${warning.versionId}`;
+                        const target =
+                          pages.S5.path +
+                          objectPath(pages.S5.children[0]!.suffix, warning.entityId) +
+                          "?version=" +
+                          encodeURIComponent(warning.versionId);
+                        const ackExpanded = !allScopes && activeAckId === itemKey;
+                        return (
+                          <li key={itemKey} className="rq-item">
+                            <div className="rq-item-top">
+                              <div>
+                                <div className="rq-item-title">
+                                  {item.riskEventSummary ?? item.triggerType}
+                                </div>
+                                <div className="rq-item-meta">
+                                  <span>触发：{item.triggerType}</span>
+                                  <span>级别：{item.warningLevel}</span>
+                                  <span>发生时间：{formatLocalDateTimeV1(item.occurredAt)}</span>
+                                </div>
                               </div>
-                              <div className="rq-item-meta">
-                                <span>触发：{item.triggerType}</span>
-                                <span>级别：{item.warningLevel}</span>
-                                <span>发生时间：{formatLocalDateTimeV1(item.occurredAt)}</span>
-                              </div>
-                            </div>
-                            <div className="rq-row-actions">
-                              {!allScopes && (
-                                <button
-                                  type="button"
-                                  className={`rq-link-action${ackExpanded ? " rq-link-action--active" : ""}`}
-                                  onClick={() => setActiveAckId(ackExpanded ? undefined : itemKey)}
+                              <div className="rq-row-actions">
+                                {!allScopes && (
+                                  <button
+                                    type="button"
+                                    className={`rq-link-action${ackExpanded ? " rq-link-action--active" : ""}`}
+                                    onClick={() =>
+                                      setActiveAckId(ackExpanded ? undefined : itemKey)
+                                    }
+                                  >
+                                    {ackExpanded ? "收起确认" : "核对并确认"}
+                                  </button>
+                                )}
+                                <Link
+                                  className="rq-link-action"
+                                  to={projectPath(target + (allScopes ? "&allScopes=1" : ""))}
                                 >
-                                  {ackExpanded ? "收起确认" : "核对并确认"}
-                                </button>
-                              )}
-                              <Link
-                                className="rq-link-action"
-                                to={projectPath(target + (allScopes ? "&allScopes=1" : ""))}
-                              >
-                                查看预警详情
-                              </Link>
+                                  查看预警详情
+                                </Link>
+                              </div>
                             </div>
-                          </div>
-                          {ackExpanded && (
-                            <WarningAckPanel
-                              item={item}
-                              onAcknowledged={() => {
-                                setActiveAckId(undefined);
-                                warnings.retry();
-                              }}
-                            />
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : (
-                  <p className="rq-empty">当前页没有待确认预警</p>
-                )}
-                {warningPage.nextCursor && (
-                  <div className="rq-pager">
-                    <button
-                      type="button"
-                      className="rq-link-action"
-                      onClick={() => setWarningCursor(warningPage.nextCursor)}
-                    >
-                      查看更多预警
-                    </button>
-                  </div>
-                )}
-              </>
-            );
-          }}
-        </PageStateView>
-      </Card>
+                            {ackExpanded && (
+                              <WarningAckPanel
+                                item={item}
+                                onAcknowledged={() => {
+                                  setActiveAckId(undefined);
+                                  warnings.retry();
+                                }}
+                              />
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : (
+                    <p className="rq-empty">当前页没有待确认预警</p>
+                  )}
+                  {warningPage.nextCursor && (
+                    <div className="rq-pager">
+                      <button
+                        type="button"
+                        className="rq-link-action"
+                        onClick={() => setWarningCursor(warningPage.nextCursor)}
+                      >
+                        查看更多预警
+                      </button>
+                    </div>
+                  )}
+                </>
+              );
+            }}
+          </PageStateView>
+        </Card>
+      </div>
     </section>
   );
 }

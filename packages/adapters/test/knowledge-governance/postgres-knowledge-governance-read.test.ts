@@ -813,6 +813,7 @@ describe("C32 PostgreSQL knowledge governance read adapter", () => {
     expect(result.result.totalCount).toBe(1);
     expect(result.result.items[0]).toMatchObject({
       definitionRef: { reference: { entityId: "def-mec" } },
+      summary: expect.stringContaining("1 条依据"),
       lifecycleStatus: "draft",
     });
     const inReview = await adapter.read(

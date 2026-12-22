@@ -48,7 +48,7 @@ export const pages = {
     section: "projects",
     stage: "B",
     mode: "simple",
-    contextRequirement: "process",
+    contextRequirement: "project",
     navigation: { id: "library", icon: "doc" },
     children: [
       {

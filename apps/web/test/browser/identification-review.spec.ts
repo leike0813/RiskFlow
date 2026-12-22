@@ -863,7 +863,7 @@ test("复核决定：通过、拒绝、批量通过与重复提交幂等", async
   // 批量通过：勾选两个可决定任务，逐项原样通过。
   await page.getByRole("button", { name: "关闭复核" }).click();
   for (const task of ids().batchTasks) {
-    await page.getByLabel("选择 " + task.targetRef.reference.entityId).check();
+    await reviewTaskRow(queue, task.reference.entityId).getByRole("checkbox").check();
   }
   await page.getByRole("button", { name: "批量通过（2）" }).click();
   const batchDialog = confirmationDialog(page);

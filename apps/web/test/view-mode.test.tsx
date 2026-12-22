@@ -148,16 +148,9 @@ describe("简洁视图停靠默认", () => {
       </ViewModeProvider>,
     );
 
-  it("默认展开并选中首个获权页签，两类入口权都被拒时整体收起", () => {
-    // 有助手读权：默认选中助手页签。
-    expect(renderShell(["read-project-business-facts", "read-audit-and-trace"])).toContain(
-      'data-panel="agent"',
-    );
-    // 无助手读权：默认选中待办页签，不渲染助手页签。
-    const todoOnly = renderShell(["read-audit-and-trace"]);
-    expect(todoOnly).toContain('data-panel="todo"');
-    expect(todoOnly).not.toContain('data-dock-tab="agent"');
-    // 两类入口权都被拒：停靠区整体收起。
-    expect(renderShell([])).toContain('data-panel="closed"');
+  it("工程助手独立按工程业务读权展示", () => {
+    expect(renderShell(["read-project-business-facts"])).toContain('data-panel="agent"');
+    for (const html of [renderShell(["read-audit-and-trace"]), renderShell([])])
+      expect(html).not.toContain('aria-label="工程助手"');
   });
 });

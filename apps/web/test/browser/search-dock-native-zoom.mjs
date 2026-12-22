@@ -17,14 +17,14 @@ import { fileURLToPath, URL } from "node:url";
 
 import { chromium, expect } from "@playwright/test";
 
-import { startBusinessBrowserServer } from "./business-server.mjs";
+import { startBusinessBrowserServer, unitParams } from "./business-server.mjs";
 
 const CHANGE_ROOT = resolve(
   dirname(fileURLToPath(import.meta.url)),
-  "../../../../openspec/changes/deliver-search-dock-and-navigation",
+  "../../../../openspec/changes/restore-engineering-assistant-dialog",
 );
 const EVIDENCE_DIR = resolve(CHANGE_ROOT, "evidence");
-const SHOT_DIR = resolve(EVIDENCE_DIR, "native-zoom");
+const SHOT_DIR = resolve(EVIDENCE_DIR, "native-zoom-matrix");
 
 /** 三种桌面外窗口；每种都实际跑 100% 与原生 200%。 */
 const WINDOWS = [
@@ -77,7 +77,11 @@ const applyNativeZoom = async (xWindowId, steps) => {
 /** 二维溢出与实际滚动：只有真的能改 scrollLeft 才记为发生滚动。 */
 const measureOverflow = async (page) =>
   page.evaluate(() => {
-    const hosts = [...globalThis.document.querySelectorAll(".data-table-host, .ar-table-scroll")];
+    const hosts = [
+      ...globalThis.document.querySelectorAll(
+        ".rf-matrix-wrap, .data-table-host, .ar-table-scroll",
+      ),
+    ];
     const scroller =
       hosts.find((host) => host.clientWidth > 0 && host.scrollWidth > host.clientWidth) ??
       hosts.find((host) => host.clientWidth > 0) ??
@@ -104,20 +108,24 @@ const measureOverflow = async (page) =>
     };
   });
 
-/** 焦点可见：用 :focus-visible 的实际 outline 判定，不看类名或文案。 */
+/** 焦点可见：用 :focus-visible 的实际焦点环 判定，不看类名或文案。 */
 const focusIsVisible = async (page) =>
   page.evaluate(() => {
     const active = globalThis.document.activeElement;
     if (active === null || active === globalThis.document.body) return false;
     const style = globalThis.getComputedStyle(active);
-    return style.outlineStyle !== "none" && parseFloat(style.outlineWidth || "0") > 0;
+    return (
+      active.matches(":focus-visible") &&
+      (style.boxShadow !== "none" ||
+        (style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0))
+    );
   });
 
 /** 深链必须带工程与资料来源声明，否则所属读按「未声明来源」拒绝。 */
 const withProject = (server, pathname) => {
   const [base, existing = ""] = pathname.split("?");
   const params = new globalThis.URLSearchParams(existing);
-  params.set("project", server.projectId);
+  for (const [key, value] of Object.entries(unitParams(server))) params.set(key, value);
   params.set(
     "assessmentSources",
     JSON.stringify({
@@ -159,29 +167,8 @@ const postBranch = (page, server, branch, envelope, kind) =>
     },
   );
 
-/**
- * 建立本轮取证需要的真实事实：运行一次初评，取回真正读得出正文的预警（含处置任务与
- * 评估记录），并把一条同关键词复核任务留在待决状态供键盘搜索使用。
- */
+// 复用业务服务器已登记的初评，核实预警正文可读。
 const buildFacts = async (page, server) => {
-  const commandId = "search-dock-zoom-assess";
-  const started = await postBranch(
-    page,
-    server,
-    "workflow.start-run",
-    {
-      schemaVersion: "1",
-      commandId,
-      idempotencyKey: commandId,
-      issuedAt: new Date().toISOString(),
-      requestedSpatialScopeRefs: [],
-      requestedSourceVersionRefs: [],
-      payload: { ...server.assessStartInput, entryMode: "assess" },
-    },
-    "commands",
-  );
-  expect(started.status, JSON.stringify(started.body)).toBe(200);
-
   const catalog = await postBranch(
     page,
     server,
@@ -245,19 +232,18 @@ const runCombination = async ({
       captureBeyondViewport: false,
     });
     writeFileSync(resolve(SHOT_DIR, `${slug}-${suffix}.png`), Buffer.from(data, "base64"));
-    captured.push(`native-zoom/${slug}-${suffix}.png`);
+    captured.push(`native-zoom-matrix/${slug}-${suffix}.png`);
   };
 
   // ---- 键盘搜索：Ctrl+K 打开，输入精确标识，焦点环可见，Escape 收起并把焦点交还触发按钮。
   await page.goto(`${server.origin}${withProject(server, "/overview?tab=todo")}`);
-  await page.waitForLoadState("domcontentloaded");
+  const reviews = page.locator('[data-todo-source="reviews"]').first();
+  await expect(reviews).toHaveAttribute("data-todo-state", "ready", { timeout: 60_000 });
   const panel = page.locator("[data-search-panel]");
-  // 整页导航后外壳尚未挂载时首个按键会被丢掉：重试直到面板真的出现。
-  await expect(async () => {
-    if ((await panel.count()) === 0) await page.keyboard.press("Control+k");
-    await expect(panel).toBeVisible({ timeout: 2_000 });
-  }).toPass({ timeout: 60_000 });
+  await page.keyboard.press("Control+k");
+  await expect(panel).toBeVisible();
   const keyword = facts.warning.taskRef.reference.entityId;
+  await panel.locator("[data-search-type-filter]").selectOption("warning-response-task");
   await panel.locator("[data-search-input]").fill(keyword);
   const hit = panel.locator('[data-search-result-kind="warning-response-task"]').first();
   await expect(hit).toBeVisible({ timeout: 60_000 });
@@ -276,11 +262,9 @@ const runCombination = async ({
   expect(todoOverflow.pageOverflow).toBe(false);
   expect(todoOverflow.mainHorizontalOverflow).toBe(false);
   if (todoOverflow.overflow) expect(todoOverflow.scrolled).toBe(true);
-  const reviews = page.locator('[data-todo-source="reviews"]').first();
-  await expect(reviews).toHaveAttribute("data-todo-state", "ready", { timeout: 60_000 });
   const firstPageItems = await reviews
     .locator("[data-todo-item]")
-    .evaluateAll((items) => items.map((item) => item.textContent));
+    .evaluateAll((items) => items.map((item) => item.dataset.todoItemRef));
   const continueButton = reviews.locator("[data-todo-continue]");
   await expect(continueButton).toBeVisible();
   await continueButton.click();
@@ -296,7 +280,7 @@ const runCombination = async ({
     .locator('[data-todo-source="reviews"]')
     .first()
     .locator("[data-todo-item]")
-    .evaluateAll((items) => items.map((item) => item.textContent));
+    .evaluateAll((items) => items.map((item) => item.dataset.todoItemRef));
   const appendedItems = appendedPage.slice(firstPageItems.length);
   expect(appendedItems.length, "待办续页必须真的读到新增事项").toBeGreaterThan(0);
   expect(new Set(appendedPage).size, "待办续页不得出现重复事项").toBe(appendedPage.length);
@@ -305,12 +289,13 @@ const runCombination = async ({
   // ---- 精确复核：全屏覆盖层可打开并承载同一份精确正文。
   const taskId = approvalSubmission.reference.entityId;
   const versionId = approvalSubmission.reference.versionId;
-  await page
-    .locator(`[data-todo-item-ref="${taskId}"]`)
-    .getByRole("link", { name: "详情" })
-    .click();
+  const decision = page.locator(`[data-todo-item-ref="${taskId}"]`).getByRole("link");
+  const target = new URL(await decision.getAttribute("href"), server.origin);
+  expect(target.pathname).toBe(`/decisions/${encodeURIComponent(taskId)}`);
+  expect(target.searchParams.get("version")).toBe(versionId);
+  await decision.click();
   await expect(page.locator("[data-review-overlay]")).toBeVisible({ timeout: 60_000 });
-  await expect(page.locator("[data-review-detail]")).toHaveAttribute(
+  await expect(page.locator("[data-review-detail] [data-review-status]")).toHaveAttribute(
     "data-review-status",
     "submitted",
     { timeout: 60_000 },
@@ -332,13 +317,13 @@ const runCombination = async ({
     await queueDecision.focus();
     await page.keyboard.press("Enter");
     // 确认层是原生 dialog；用它的标题唯一定位，避免与复核正文同时命中。
-    const dialog = page.getByRole("dialog", { name: "确认命令" });
+    const dialog = page.locator('dialog[aria-labelledby="confirmation-title"]');
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("button", { name: "取消", exact: true })).toBeFocused();
     cancelFocusVisible = await focusIsVisible(page);
     expect(cancelFocusVisible).toBe(true);
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog", { name: "确认命令" })).toHaveCount(0);
+    await expect(page.locator('dialog[aria-labelledby="confirmation-title"]')).toHaveCount(0);
     await expect(overlay).toBeVisible();
   } finally {
     page.off("request", onRequest);
@@ -350,19 +335,21 @@ const runCombination = async ({
     response.url().includes("/commands/risk-identification.approve-acceptance"),
   );
   await page
-    .getByRole("dialog", { name: "确认命令" })
+    .locator('dialog[aria-labelledby="confirmation-title"]')
     .getByRole("button", { name: "确认提交" })
     .click();
   const decided = await submitted;
   expect(decided.status(), JSON.stringify(await decided.json())).toBe(200);
-  await expect(page.locator("[data-review-detail]")).toHaveAttribute(
+  await expect(page.locator("[data-review-detail] [data-review-status]")).toHaveAttribute(
     "data-review-status",
-    "decided",
+    "approved",
   );
   await capture("review-confirmed");
   await page.getByRole("button", { name: "关闭复核" }).click();
   await expect(overlay).toHaveCount(0);
-  expect(new URL(page.url()).searchParams.get("tab")).toBe("todo");
+  await expect(page).not.toHaveURL((target) =>
+    target.pathname.endsWith("/" + encodeURIComponent(taskId)),
+  );
 
   return {
     width: windowSize.width,
@@ -400,7 +387,10 @@ const runCombination = async ({
 };
 
 export const runNativeZoomEvidence = async () => {
-  const server = await startBusinessBrowserServer({ searchDockAcceptance: true });
+  const server = await startBusinessBrowserServer({
+    pageMigration: true,
+    searchDockAcceptance: true,
+  });
   let browser;
   const results = [];
   try {
@@ -455,7 +445,7 @@ export const runNativeZoomEvidence = async () => {
   }
   mkdirSync(EVIDENCE_DIR, { recursive: true });
   const record = {
-    change: "deliver-search-dock-and-navigation",
+    change: "restore-engineering-assistant-dialog",
     date: new Date().toISOString().slice(0, 10),
     qualification: "合成样本，待甲方复核",
     projectId: server.projectId,

@@ -602,7 +602,26 @@ export class NetworkApiModelGateway implements ModelGatewayPortV1 {
     const config = this.#deployment(request, "streamConversation", "openai-chat");
     const payload = {
       model: config.modelId,
-      messages: request.messages,
+      messages: [
+        ...request.messages,
+        ...(request.exchanges ?? []).flatMap(({ call, result }) => [
+          {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                id: call.id,
+                type: "function",
+                function: { name: call.name, arguments: call.arguments },
+              },
+            ],
+          },
+          { role: "tool", tool_call_id: call.id, content: result },
+        ]),
+      ],
+      ...(request.tools?.length
+        ? { tools: request.tools.map((tool) => ({ type: "function", function: tool })) }
+        : {}),
       max_tokens: request.maxOutputTokens,
       reasoning_effort: config.reasoningEffort,
       stream: true,
@@ -643,7 +662,8 @@ export class NetworkApiModelGateway implements ModelGatewayPortV1 {
       let responseBytes = 0;
       let deltaCount = 0;
       let sequence = 0;
-      let finishReason: "stop" | "length" | undefined;
+      let finishReason: ConversationReceiptV1["finishReason"] | undefined;
+      const calls = new Map<number, { id: string; name: string; arguments: string }>();
       let wireUsage: unknown;
       let done = false;
       const thinking = new ThinkingContentFilter();
@@ -674,12 +694,33 @@ export class NetworkApiModelGateway implements ModelGatewayPortV1 {
         if (choice.index !== 0)
           throw this.#error(request, "MODEL_PROTOCOL_ERROR", "stream.choice-index", false);
         if (choice.finish_reason !== null && choice.finish_reason !== undefined) {
-          const parsed = ModelTerminationReasonV1Schema.safeParse(choice.finish_reason);
+          const parsed =
+            choice.finish_reason === "tool_calls" && request.tools?.length
+              ? { success: true as const, data: "tool_calls" as const }
+              : ModelTerminationReasonV1Schema.safeParse(choice.finish_reason);
           if (!parsed.success)
             throw this.#error(request, "MODEL_PROTOCOL_ERROR", "stream.finish", false);
           finishReason = parsed.data;
         }
         const delta = record(choice.delta) ?? {};
+        if (Array.isArray(delta.tool_calls))
+          for (const raw of delta.tool_calls) {
+            const part = record(raw);
+            const index = part?.index;
+            if (
+              !request.tools?.length ||
+              typeof index !== "number" ||
+              !Number.isSafeInteger(index) ||
+              index < 0
+            )
+              throw this.#error(request, "MODEL_PROTOCOL_ERROR", "stream.tool", false);
+            const call = calls.get(index) ?? { id: "", name: "", arguments: "" };
+            const fn = record(part?.function);
+            if (typeof part?.id === "string") call.id += part.id;
+            if (typeof fn?.name === "string") call.name += fn.name;
+            if (typeof fn?.arguments === "string") call.arguments += fn.arguments;
+            calls.set(index, call);
+          }
         const content = typeof delta.content === "string" ? thinking.push(delta.content) : "";
         const clean = sanitizeProtocolValue(event);
         const cleanEvent = record(clean)!;
@@ -734,6 +775,13 @@ export class NetworkApiModelGateway implements ModelGatewayPortV1 {
         throw this.#error(request, "MODEL_STREAM_INTERRUPTED", "stream.terminal", true, {
           counts: { responseBytes, deltaCount },
         });
+      if (
+        (finishReason === "tool_calls") !== !!calls.size ||
+        [...calls.values()].some(
+          (call) => !call.id || !request.tools?.some((t) => t.name === call.name),
+        )
+      )
+        throw this.#error(request, "MODEL_PROTOCOL_ERROR", "stream.tool-end", false);
       const usageFinal = this.#usage(
         request,
         wireUsage,
@@ -759,6 +807,7 @@ export class NetworkApiModelGateway implements ModelGatewayPortV1 {
         conversationRef: request.conversationRef,
         promptTemplateRef: request.promptTemplateRef,
         finishReason,
+        ...(calls.size ? { toolCalls: [...calls.values()] } : {}),
         deltaCount,
         responseByteLength: responseBytes,
       });

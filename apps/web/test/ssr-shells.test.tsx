@@ -26,10 +26,12 @@ import {
   type NavigationPermissionStateV1,
   type WebNavEntryIdV1,
 } from "../src/shell/navigation.js";
-import { dockContributionsV1, RightDock } from "../src/shell/dock/RightDock.js";
+import { RightDock } from "../src/shell/dock/RightDock.js";
 import { AppShell, type AppShellPropsV1 } from "../src/shell/AppShell.js";
 import { SearchPanel, SEARCH_TYPE_FILTERS_V1 } from "../src/shell/SearchPanel.js";
 import RiskOverviewPage, { OverviewScopeMatrix } from "../src/pages/RiskOverviewPage.js";
+import { scopePaths } from "../src/pages/ops/AccessPage.js";
+import { healthBusinessImpact } from "../src/pages/ops/HealthPage.js";
 import { OverviewUnitDrawer } from "../src/pages/OverviewUnitDrawer.js";
 import { AssessmentDonutChart } from "../src/pages/RiskOverviewCharts.js";
 import { ChangePasswordForm } from "../src/components/ChangePasswordForm.js";
@@ -44,7 +46,7 @@ import {
   resolveWebRoute,
   WEB_ROUTE_REGISTRY_V1,
 } from "../src/app/routes.js";
-import { AgentDockContent, type AgentDockViewV1 } from "../src/agent/AgentDock.js";
+import { AssistantSession, assistantSessionPropsV1 } from "../src/agent/AssistantSession.js";
 import { AgentTaskProvider } from "../src/agent/AgentTaskProvider.js";
 import {
   engineeringContextValueFrom,
@@ -97,6 +99,66 @@ const action = (label: string, availability: WebActionV1["availability"]): WebAc
   invoke: () => undefined,
 });
 
+describe("IP-04 业务可用性", () => {
+  it("授权范围按精确父级路径区分，不把 scopeId 当业务名称", () => {
+    const rootRef = {
+      kind: "spatial-scope" as const,
+      reference: { entityId: "root", versionId: "1" },
+    };
+    const leftRef = {
+      kind: "spatial-scope" as const,
+      reference: { entityId: "left", versionId: "1" },
+    };
+    const rightRef = {
+      kind: "spatial-scope" as const,
+      reference: { entityId: "right", versionId: "1" },
+    };
+    const paths = scopePaths([
+      { scopeId: "root", scopeRef: rootRef, status: "active" },
+      {
+        scopeId: "left",
+        name: "东段",
+        scopeRef: leftRef,
+        parentScopeRef: rootRef,
+        status: "active",
+      },
+      { scopeId: "right", scopeRef: rightRef, parentScopeRef: rootRef, status: "active" },
+      {
+        scopeId: "left-child",
+        name: "联络通道",
+        location: "铁路下方",
+        scopeRef: {
+          kind: "spatial-scope" as const,
+          reference: { entityId: "left-child", versionId: "1" },
+        },
+        parentScopeRef: leftRef,
+        status: "active",
+      },
+    ]);
+    const leftChild = paths.get("left-child") ?? "";
+    expect(leftChild).toContain("东段");
+    expect(leftChild.indexOf("东段")).toBeLessThan(leftChild.indexOf("联络通道"));
+    expect(leftChild).toContain("铁路下方");
+    expect(paths.get("right")).not.toContain("left-child");
+    expect(paths.get("root")).not.toContain("left");
+  });
+
+  it("健康状态只在已登记依赖内说明业务影响，未知项保持待诊断", () => {
+    expect(healthBusinessImpact({ componentId: "postgresql", status: "unavailable" }).status).toBe(
+      "affected",
+    );
+    expect(healthBusinessImpact({ componentId: "postgresql", status: "unknown" }).status).toBe(
+      "undetermined",
+    );
+    expect(
+      healthBusinessImpact({ componentId: "unregistered", status: "unavailable" }),
+    ).toMatchObject({ status: "undetermined", affected: [] });
+    expect(healthBusinessImpact({ componentId: "model-gateway", status: "available" }).status).toBe(
+      "none",
+    );
+  });
+});
+
 describe("C10 Web shell SSR 结构", () => {
   it.each([true, false])("系统级公共资料不依赖工程，管理员资格为 %s", (admin) => {
     const html = renderToStaticMarkup(
@@ -128,7 +190,7 @@ describe("C10 Web shell SSR 结构", () => {
       navEntriesForMode(WEB_NAV_ENTRIES_V1, "simple").length,
     );
     expect(authenticated).toContain('aria-label="业务导航"');
-    expect(authenticated).toContain('aria-label="待办与助手工作停靠区"');
+    expect(authenticated).toContain('aria-label="工程助手"');
     expect((authenticated.match(/id="main-heading"/g) ?? []).length).toBe(1);
     expect(authenticated).toContain('data-page-state="unavailable"');
     expect(authenticated).not.toContain("Mock");
@@ -388,68 +450,19 @@ describe("C10 Web shell SSR 结构", () => {
     expect(html).toContain("已入库 3");
   });
 
-  it("停靠区以待办与助手工作两个独立入口呈现，互不要求能力交集", () => {
-    // 未知资格：保留两个位置与原因，而不是假装无权。
-    expect(dockContributionsV1(undefined)).toEqual(["todo", "agent"]);
-    // 只授予待办入口：助手页签消失，待办不受影响。
-    expect(dockContributionsV1(["read-audit-and-trace"])).toEqual(["todo"]);
-    // 只授予助手入口：待办页签消失，助手工作不受影响。
-    expect(dockContributionsV1(["read-project-business-facts"])).toEqual(["agent"]);
-    // 两项入口权都被拒：停靠区整体收起，不渲染空页签或假计数。
-    expect(dockContributionsV1([])).toEqual([]);
-
-    const todoOnly = renderToStaticMarkup(
-      <RightDock
-        initialPanel="todo"
-        actions={["read-audit-and-trace"]}
-        todoContribution={{ kind: "ready", slot: () => <span data-todo-body="true">todo</span> }}
-      />,
-    );
-    expect(todoOnly).toContain('data-dock-tabs="todo"');
-    expect(todoOnly).toContain('data-dock-tab="todo"');
-    expect(todoOnly).not.toContain('data-dock-tab="agent"');
-    expect(todoOnly).toContain('data-todo-body="true"');
-    // 旧的上下文页签不再存在。
-    expect(todoOnly).not.toContain('data-dock-tab="context"');
-
-    const agentOnly = renderToStaticMarkup(
+  it.each([
+    ["read-project-business-facts", true],
+    ["read-audit-and-trace", false],
+  ] as const)("右侧助手独立判权 %s", (action, allowed) => {
+    const html = renderToStaticMarkup(
       <RightDock
         initialPanel="agent"
-        actions={["read-project-business-facts"]}
-        agentContribution={{
-          kind: "ready",
-          slot: () => <span data-agent-task="agent-task">agent</span>,
-        }}
-      />,
-    );
-    expect(agentOnly).toContain('data-dock-tabs="agent"');
-    expect(agentOnly).not.toContain('data-dock-tab="todo"');
-    expect(agentOnly).toContain('data-agent-task="agent-task"');
-
-    const both = renderToStaticMarkup(
-      <RightDock
-        initialPanel="todo"
-        actions={["read-audit-and-trace", "read-project-business-facts"]}
-        todoContribution={{ kind: "unavailable" }}
-      />,
-    );
-    expect(both).toContain('data-dock-tabs="todo,agent"');
-    expect(both).toContain('data-dock-tab="todo"');
-    expect(both).toContain('data-dock-tab="agent"');
-    expect(both).toContain('data-dock-state="unavailable"');
-
-    const denied = renderToStaticMarkup(
-      <RightDock
-        initialPanel="agent"
-        actions={[]}
+        actions={[action]}
         agentContribution={{ kind: "ready", slot: () => <span>agent-body</span> }}
       />,
     );
-    // 两项都被拒：不出现页签、内容或打开按钮。
-    expect(denied).toContain('data-dock-tabs=""');
-    expect(denied).not.toContain("agent-body");
-    expect(denied).not.toContain('role="tab"');
-    expect(denied).not.toContain("打开停靠区");
+    expect(html.includes("agent-body")).toBe(allowed);
+    expect(html).not.toContain('role="tab"');
   });
 
   it("renders typed confirmation semantics without exposing arbitrary payload text", () => {
@@ -514,12 +527,12 @@ describe("C10 Web shell SSR 结构", () => {
     expect(html).toMatch(/请.*(确认|检查|联系)/);
   });
 
-  it("停靠区只承载待办与助手内容，旧上下文证据槽不再出现", () => {
+  it("停靠区只承载助手内容，旧上下文证据槽不再出现", () => {
     const agent = renderToStaticMarkup(
       <RightDock initialPanel="agent" agentContribution={{ kind: "unavailable" }} />,
     );
     expect(agent).toContain('data-dock-state="unavailable"');
-    expect(agent).toContain('aria-label="助手工作"');
+    expect(agent).toContain('aria-label="工程助手"');
     const readyAgent = renderToStaticMarkup(
       <RightDock
         initialPanel="agent"
@@ -530,7 +543,7 @@ describe("C10 Web shell SSR 结构", () => {
       />,
     );
     expect(readyAgent).toContain('data-agent-task="agent-task"');
-    expect(readyAgent).toContain('role="tablist"');
+    expect(readyAgent).not.toContain('role="tablist"');
     // 证据与上下文摘要随页面呈现，停靠区不再有证据槽或上下文页签。
     expect(readyAgent).not.toContain("data-evidence-kind");
     expect(readyAgent).not.toContain("上下文");
@@ -561,7 +574,6 @@ describe("C10 Web shell SSR 结构", () => {
     expect(redacted).toContain('data-context-summary="true"');
     expect(redacted).toContain('data-evidence-kind="redacted"');
     expect(redacted).not.toContain("secret source body");
-    expect(redacted).toContain('data-dock-tabs="todo,agent"');
 
     const full = shell({
       evidenceContextRevision: 2,
@@ -659,90 +671,6 @@ describe("C10 Web 会话恢复外壳", () => {
 });
 
 /** 停靠区 Agent 标签的真实内容：与工作台、任务详情读同一份共享任务事实。 */
-describe("停靠区 Agent 内容槽", () => {
-  const taskRef: AgentTaskRefView = {
-    kind: "agent-task",
-    reference: { entityId: "agent-task-1", versionId: "v1" },
-    taskType: "data-cleaning",
-    triggerMode: "embedded",
-    modelDeploymentRef: { entityId: "model-1", versionId: "v1" },
-    promptTemplateRef: { entityId: "prompt-1", versionId: "v1" },
-    toolPolicyRef: { entityId: "tools-1", versionId: "v1" },
-    budgetPolicyRef: { entityId: "budget-1", versionId: "v1" },
-    incrementSchemaRef: { entityId: "increment-1", versionId: "v1" },
-    validationPolicyRef: { entityId: "validation-1", versionId: "v1" },
-  };
-
-  const renderDock = (view: AgentDockViewV1): string =>
-    renderToStaticMarkup(
-      <MemoryRouter>
-        <AgentDockContent
-          view={view}
-          projectPath={(path) => path}
-          onSelectTask={() => undefined}
-          onConfirmProposal={() => undefined}
-          onRetry={() => undefined}
-        />
-      </MemoryRouter>,
-    );
-
-  it("未选任务时列出当前工程的真实任务并保留工作台入口", () => {
-    const html = renderDock({
-      list: {
-        asOfRecordedAt: "2026-10-15T00:00:00.000Z",
-        items: [
-          {
-            agentTaskRef: taskRef,
-            status: "completed",
-            taskVersion: 3,
-            initiatorActorId: "account-1",
-            parentRunRef: {
-              kind: "workflow-run",
-              reference: { entityId: "run-1", versionId: "v1" },
-            },
-            frozenInputRef: {
-              kind: "cleaning-input",
-              reference: { entityId: "input-1", versionId: "v1" },
-            },
-            createdAt: "2026-10-14T00:00:00.000Z",
-            updatedAt: "2026-10-15T00:00:00.000Z",
-          },
-        ],
-      },
-      taskRef: undefined,
-      detail: undefined,
-      loading: false,
-      error: "",
-    });
-    expect(html).not.toContain("agent-task-1");
-    expect(html).toContain("已完成");
-    expect(html).toContain("数据清洗与部分可用判断");
-    expect(html).toContain('href="/agent"');
-  });
-
-  it("当前工程没有任务时呈现诚实空态，不伪造任务", () => {
-    const html = renderDock({
-      list: { asOfRecordedAt: "2026-10-15T00:00:00.000Z", items: [] },
-      taskRef: undefined,
-      detail: undefined,
-      loading: false,
-      error: undefined,
-    });
-    expect(html).toContain("暂无");
-    expect(html).not.toContain("agent-task-1");
-  });
-
-  it("停靠区页签只由入口资格筛选，不受证据状态影响", () => {
-    const html = renderToStaticMarkup(
-      <RightDock initialPanel="agent" agentContribution={{ kind: "unavailable" }} />,
-    );
-    expect(html).toContain('data-dock-tabs="todo,agent"');
-    expect(html).toContain('data-panel="agent"');
-    expect(html).not.toContain('data-dock-tab="context"');
-  });
-});
-
-/** CH-9 共享 Agent 正文与统一复核正文：断言结构与稳定标记，不钉中文文案。 */
 describe("CH-9 助手共享正文与统一复核详情", () => {
   const agentTaskRef: AgentTaskRefView = {
     kind: "agent-task",
@@ -863,24 +791,19 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
       </MemoryRouter>,
     );
 
-  const dockView: AgentDockViewV1 = {
-    list: undefined,
-    taskRef: agentTaskRef,
-    detail: agentDetail,
-    loading: false,
-    error: "",
-  };
-
-  it("停靠栏与任务详情渲染同一份正文标记，工作台未选中任务时是真实空态", () => {
-    const dock = withProviders(
-      <AgentDockContent
-        view={dockView}
-        projectPath={(path) => path}
-        onSelectTask={() => undefined}
-        onConfirmProposal={() => undefined}
-        onRetry={() => undefined}
+  const renderTask = (detail: AgentTaskDetailView) =>
+    withProviders(
+      <AssistantSession
+        {...assistantSessionPropsV1({
+          detail,
+          failure: undefined,
+          origin: undefined,
+          onConfirmProposal: () => undefined,
+        })}
       />,
     );
+  it("工作台与任务详情渲染同一份正文标记，工作台未选中任务时是真实空态", () => {
+    const dock = renderTask(agentDetail);
     const workbench = withProviders(<AgentWorkbenchPage />);
     const detail = renderDetailPage();
 
@@ -893,15 +816,7 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
   });
 
   it("简洁视图隐藏工具行动，且有下一页的段各自保留显式续读控件", () => {
-    const dock = withProviders(
-      <AgentDockContent
-        view={dockView}
-        projectPath={(path) => path}
-        onSelectTask={() => undefined}
-        onConfirmProposal={() => undefined}
-        onRetry={() => undefined}
-      />,
-    );
+    const dock = renderTask(agentDetail);
     const segments = [...dock.matchAll(/data-agent-segment="([^"]+)"/g)].map((match) => match[1]);
     expect(segments).toEqual(["result", "candidates", "budget"]);
     // 分页段各有自己的续读控件；没有下一游标时是禁用态，而不是藏起来。
@@ -932,15 +847,7 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
       domainReview: { ...candidate, kind: "input-required", partialResultRef: artifact },
       actions: [{ branch: "agent-task.resume-task", availability: "allowed" }],
     };
-    const partial = withProviders(
-      <AgentDockContent
-        view={{ ...dockView, detail: factDetail }}
-        projectPath={(path) => path}
-        onSelectTask={() => undefined}
-        onConfirmProposal={() => undefined}
-        onRetry={() => undefined}
-      />,
-    );
+    const partial = renderTask(factDetail);
     expect(partial.match(/<textarea/g)).toHaveLength(1);
     const reviewTask = {
       kind: "review-task" as const,
@@ -952,18 +859,10 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
         reference: { entityId: "fact-parent", versionId: "v1" },
       },
     };
-    const review = withProviders(
-      <AgentDockContent
-        view={{
-          ...dockView,
-          detail: { ...factDetail, domainReview: { ...candidate, reviewTaskRef: reviewTask } },
-        }}
-        projectPath={(path) => path}
-        onSelectTask={() => undefined}
-        onConfirmProposal={() => undefined}
-        onRetry={() => undefined}
-      />,
-    );
+    const review = renderTask({
+      ...factDetail,
+      domainReview: { ...candidate, reviewTaskRef: reviewTask },
+    });
     expect(review).toContain("运行事实与依据");
     expect(review).not.toContain("/review/fact-review?version=v2");
     expect(review).not.toContain("<textarea");

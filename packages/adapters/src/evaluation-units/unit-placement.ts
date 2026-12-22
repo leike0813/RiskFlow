@@ -128,7 +128,7 @@ export class EvaluationUnitPlacementConflictError extends Error {
   }
 }
 
-const unitFromRow = (row: {
+export const unitFromRow = (row: {
   business_spatial_scope_entity_id: string;
   business_spatial_scope_version_id: string;
   engineering_process_entity_id: string;

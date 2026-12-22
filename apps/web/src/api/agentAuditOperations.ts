@@ -649,6 +649,7 @@ export const readAgentCandidateValidation = async (
 // ------------------------------------------------------------------ 审计活动
 
 export interface ReviewActivityView {
+  readonly assistant?: { readonly sessionId: string; readonly turnId: string };
   readonly activityId: string;
   readonly sourceType: string;
   readonly activityCode: string;
@@ -722,6 +723,14 @@ export const readReviewActivities = async (
       const waitingRunRef = optionalRef(record.waitingRunRef);
       return {
         activityId: asString(record.activityId),
+        ...(record.assistant === undefined
+          ? {}
+          : {
+              assistant: {
+                sessionId: asString(asRecord(record.assistant).sessionId),
+                turnId: asString(asRecord(record.assistant).turnId),
+              },
+            }),
         sourceType: asString(record.sourceType),
         activityCode: asString(record.activityCode),
         ...(actionCode === undefined ? {} : { actionCode }),
@@ -1050,6 +1059,8 @@ export interface SystemMembershipView {
 }
 
 export interface SystemSpatialScopeView {
+  readonly name?: string;
+  readonly location?: string;
   readonly scopeId: string;
   readonly scopeRef: KindRef;
   readonly parentScopeRef?: KindRef;
@@ -1150,6 +1161,8 @@ export const listSystemSpatialScopes = async (
     const record = asRecord(item);
     return {
       scopeId: asString(record.scopeId),
+      ...(record.name === undefined ? {} : { name: asString(record.name) }),
+      ...(record.location === undefined ? {} : { location: asString(record.location) }),
       scopeRef: asKindRef(record.scopeRef),
       ...(record.parentScopeRef === undefined
         ? {}

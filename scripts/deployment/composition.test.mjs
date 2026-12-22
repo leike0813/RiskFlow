@@ -1050,7 +1050,10 @@ describe("I1 领域组合（合成端口与真实规则核心）", () => {
           },
         }),
       },
-      materialStore: { readPlacement: async () => ({ spatialScopeRefs: [fileScope] }) },
+      materialStore: {
+        coversEvidenceScope: async (id, project, scope) =>
+          id === "file" && project === fileProject && scope === fileScope,
+      },
     });
     const input = {
       authorization,

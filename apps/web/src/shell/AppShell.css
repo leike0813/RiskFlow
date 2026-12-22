@@ -521,31 +521,10 @@ button[disabled] {
   flex: none;
 }
 
-.dock-toolbar [role="tablist"] {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+.dock-toolbar h2 {
+  margin: 0;
+  font-size: 15px;
 }
-
-.dock-toolbar [role="tab"] {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 30px;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
-  font-size: var(--text-xs);
-  line-height: var(--text-xs-lh);
-  font-weight: 500;
-  color: var(--text-2);
-}
-
-.dock-toolbar [role="tab"][aria-selected="true"] {
-  font-weight: 600;
-  color: var(--blue);
-  background: var(--blue-soft);
-}
-
 .dock-toolbar > button {
   min-height: 28px;
   padding: 0 8px;
@@ -561,8 +540,9 @@ button[disabled] {
   }
 }
 
-.dock-panel section[role="tabpanel"] {
-  padding: 12px;
+.dock-panel > [data-dock-state="ready"] {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
   overflow-y: auto;

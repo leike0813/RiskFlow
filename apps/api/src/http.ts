@@ -1,5 +1,11 @@
 import { Buffer } from "node:buffer";
 
+import {
+  AssistantRequestSchema,
+  AssistantResultSchema,
+  type VersionReference,
+} from "@riskflow/contracts";
+import type { AssistantRuntime } from "@riskflow/core/model";
 import { z, type ZodType } from "zod";
 import {
   WorkflowManagementCommandResultV1Schema,
@@ -622,6 +628,56 @@ export type QualityProjectionCandidateSelectionV1 =
   | Readonly<{ kind: "rejected"; result: ProjectionQueryResultV1 }>;
 
 export interface ApiPortsV1 {
+  readonly assistant?: AssistantRuntime;
+  readonly assistantAssessmentInput?: (
+    projectId: string,
+    actorId: string,
+    snapshot: VersionReference,
+    unit: z.infer<typeof EvaluationUnitRefV1Schema>,
+  ) => Promise<VersionReference | undefined>;
+  readonly assistantStartedRun?: (
+    projectId: string,
+    actorId: string,
+    commandId: string,
+  ) => Promise<VersionReference | undefined>;
+  readonly assistantCalibrationResult?: (
+    projectId: string,
+    ref: import("@riskflow/contracts/ports").AgentTaskRefV1,
+  ) => Promise<import("@riskflow/contracts/ports").AgentTaskResultRefV1 | undefined>;
+  readonly assistantIdentification?: (
+    projectId: string,
+    commandId: string,
+    ref: VersionReference,
+  ) => Promise<VersionReference | undefined>;
+  readonly assistantDirectory?: (
+    projectId: string,
+    actorId: string,
+    request:
+      | Extract<import("@riskflow/contracts").AssistantRequest, { kind: "works" }>
+      | { work: import("@riskflow/contracts").AssistantWorkKey; before?: string | undefined },
+    scopeDigest: string,
+  ) => Promise<{
+    items: import("@riskflow/contracts").AssistantWorkItem[];
+    identificationRef?: VersionReference;
+    assessmentRefs?: VersionReference[];
+    nextCursor?: string;
+    tasks?: NonNullable<
+      Extract<import("@riskflow/contracts").AssistantResult, { kind: "workflow" }>["tasks"]
+    >;
+    steps?: import("@riskflow/contracts").AssistantStep[];
+    approval?: VersionReference;
+  }>;
+  readonly assistantRunReader?: (
+    projectId: string,
+    taskRef: VersionReference,
+    parentRunRef: VersionReference,
+    actorId: string,
+  ) => Promise<{
+    runRef: VersionReference;
+    terminal: boolean;
+    steps?: import("@riskflow/contracts").AssistantStep[];
+    approval?: VersionReference | undefined;
+  }>;
   readonly materialCatalog?: Pick<MaterialCatalogReaderV1, "read">;
   readonly projectMaterialMaintenance?: ProjectMaterialMaintenancePortV1;
   readonly materialCommands?: Pick<MaterialLibraryCommandServiceV1, "execute">;
@@ -2027,6 +2083,8 @@ export type HttpSystemRouteKindV1 =
   | "monitoring-delivery-command"
   | "monitoring-delivery-query"
   | "rule-fact-query"
+  | "assistant"
+  | "assistant-events"
   | "rule-fact-revision"
   | "source-ingestion-command"
   | "source-ingestion-query"
@@ -2073,6 +2131,28 @@ const systemRouteEntry = (entry: HttpSystemRouteEntryV1): HttpSystemRouteEntryV1
   Object.freeze(entry);
 
 export const HTTP_SYSTEM_ROUTE_CATALOG_V1: readonly HttpSystemRouteEntryV1[] = Object.freeze([
+  systemRouteEntry({
+    method: "POST",
+    path: "/api/v1/projects/:projectId/assistant",
+    kind: "assistant",
+    requiredActions: ["read-project-business-facts"],
+    operationId: "assistant.session",
+    requestSchema: AssistantRequestSchema,
+    resultSchema: z.strictObject({ kind: z.literal("succeeded"), result: AssistantResultSchema }),
+    requiresSession: true,
+    mediaType: HTTP_JSON_MEDIA_TYPE_V1,
+    activationPortKeys: ["assistant", "projectAccessPresentation"],
+  }),
+  systemRouteEntry({
+    method: "GET",
+    path: "/api/v1/projects/:projectId/assistant/:id/events",
+    kind: "assistant-events",
+    requiredActions: ["read-project-business-facts"],
+    operationId: "assistant.events",
+    requiresSession: true,
+    mediaType: HTTP_SSE_MEDIA_TYPE_V1,
+    activationPortKeys: ["assistant", "projectAccessPresentation"],
+  }),
   systemRouteEntry({
     method: "POST" as const,
     path: "/api/v1/projects/:projectId/rule-compilation",

@@ -1513,12 +1513,17 @@ describe.sequential("工程规则编制会话持久化", () => {
     expect(
       await f.store.readRuntimeReadiness({ ...v2Read, snapshot: boundSnapshot }),
     ).toMatchObject({ contexts: [{ ready: true }] });
-    await expect(
-      f.store.recordManualCheck({
-        ...(await requestCheck("manual-invalid", "satisfied")),
-        validateCheck: async () => false,
-      }),
-    ).rejects.toMatchObject({ code: "BUSINESS_BLOCKED" });
+    for (const [result, blockerKind] of [
+      [false, "manual-check-evidence-invalid"],
+      ["target-invalid", "manual-check-target-invalid"],
+    ] as const) {
+      await expect(
+        f.store.recordManualCheck({
+          ...(await requestCheck(blockerKind, "satisfied")),
+          validateCheck: async () => result,
+        }),
+      ).rejects.toMatchObject({ code: "BUSINESS_BLOCKED", blockerKind });
+    }
     await expect(
       f.store.recordManualCheck(
         await requestCheck("manual-missing-correction", "satisfied", [versionRef("missing")]),

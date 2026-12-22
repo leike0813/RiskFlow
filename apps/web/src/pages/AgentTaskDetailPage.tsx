@@ -4,7 +4,7 @@
  * 页面只保留任务概况与固定依据；处理过程由共享 `AssistantSession` 渲染，
  * 与停靠栏、工作台使用同一份精确任务事实。
  */
-import { useEffect, useMemo, type ReactElement } from "react";
+import type { ReactElement } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import { formatLocalDateTimeV1 as timeLabel } from "../components/HistoryBatchList";
@@ -30,30 +30,7 @@ export default function AgentTaskDetailPage(): ReactElement {
   const projectPath = useProjectPath();
   const taskId = params.taskId ?? "";
   const taskVersion = searchParams.get("taskVersion") ?? "";
-  const { taskRef, detail, openTask, refreshNow, loading, failure, sessionOrigin } = useAgentTask();
-
-  const located = useMemo(
-    () =>
-      taskId === "" || taskVersion === ""
-        ? undefined
-        : {
-            kind: "agent-task" as const,
-            reference: { entityId: taskId, versionId: taskVersion },
-          },
-    [taskId, taskVersion],
-  );
-
-  useEffect(() => {
-    if (located === undefined) return;
-    if (
-      taskRef !== undefined &&
-      taskRef.reference.entityId === located.reference.entityId &&
-      taskRef.reference.versionId === located.reference.versionId
-    ) {
-      return;
-    }
-    openTask(located);
-  }, [located, openTask, taskRef]);
+  const { detail, refreshNow, loading, failure, sessionOrigin } = useAgentTask();
 
   // 详情必须属于深链指向的精确身份，迟到的上一任务响应不得作为当前任务呈现。
   const currentDetail =
@@ -75,11 +52,13 @@ export default function AgentTaskDetailPage(): ReactElement {
           <div>
             <h1 className="page-title">{title}</h1>
             <p className="page-subtitle">
-              {currentDetail === undefined
-                ? failure !== undefined
-                  ? "暂时无法读取任务详情，可按原地址重试。"
-                  : "正在读取任务详情…"
-                : `创建于 ${timeLabel(currentDetail.summary.createdAt)}`}
+              {!taskId || !taskVersion
+                ? "任务地址不完整"
+                : currentDetail === undefined
+                  ? failure !== undefined
+                    ? "暂时无法读取任务详情，可按原地址重试。"
+                    : "正在读取任务详情…"
+                  : `创建于 ${timeLabel(currentDetail.summary.createdAt)}`}
             </p>
           </div>
           <div className="agd-header-actions">
@@ -108,7 +87,7 @@ export default function AgentTaskDetailPage(): ReactElement {
                 detail: currentDetail,
                 failure: currentDetail === undefined ? failure : undefined,
                 origin: sessionOrigin,
-                onRetry: refreshNow,
+                onRetry: failure && !loading ? refreshNow : undefined,
                 onConfirmProposal: () => refreshNow(),
               })}
             />

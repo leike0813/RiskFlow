@@ -528,53 +528,29 @@ const AppShellBody = ({
       setSelfPathname(pathOfTarget(browserTarget));
     }
   }, [browserTarget, pathname, props.pathname]);
-  // 登录/改密后由 `next` 回到带 `?project=` 的深链时，URL 才是工程上下文的真实来源。
-  // 宿主只在挂载时读过一次 URL，之后不再同步——这会让回跳后的页面永远停在空工程。
-  // 依赖整条路由目标而不只是 pathname：同一路径上换 `?project=`（浏览器前进后退、
-  // 页面内 pushState）同样是真实的工程切换，漏掉它会让旧工程的在途读取与节拍继续跑。
+  // 先恢复深链指定的工程与范围。否则页面会在旧上下文发出首读，随后又被重新挂载。
+  const search = routerSearch ?? (typeof window === "undefined" ? "" : window.location.search);
+  const fromUrl = selectorFromSearch(search);
+  const process = fromUrl.engineeringProcessRef;
+  const restoringScope =
+    fromUrl.projectId !== null &&
+    (fromUrl.projectId !== context.projectId ||
+      (searchExpressesRange(search) &&
+        (!sameSpatialScope(fromUrl.spatialScopeRef ?? null, context.spatialScopeRef) ||
+          process?.reference.entityId !== context.engineeringProcessRef?.reference.entityId ||
+          process?.reference.versionId !== context.engineeringProcessRef?.reference.versionId)));
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const search = window.location.search;
-    const fromUrl = selectorFromSearch(search);
-    const projectFromUrl = fromUrl.projectId;
-    // 工程从 URL 恢复：范围三元组随同一工程一并恢复，深链才不会退回工程级范围。
-    if (projectFromUrl !== null && projectFromUrl !== context.projectId) {
-      applyContext({
-        type: "replace",
-        context: {
-          revision: context.revision,
-          projectId: projectFromUrl,
-          spatialScopeRef: fromUrl.spatialScopeRef ?? null,
-          engineeringProcessRef: fromUrl.engineeringProcessRef ?? undefined,
-        },
-      });
-      return;
-    }
-    // URL 未明示同一工程时不认范围：不成套或非法的值按未选择处理。
-    if (projectFromUrl === null || projectFromUrl !== context.projectId) return;
-    // URL 未表达范围时保持上下文范围：既有的 `scope`／`scopeVersion` 是页面自己的
-    // 精确修订深链参数，不是范围三元组，不能据此清掉上下文里已有的范围。
-    if (!searchExpressesRange(search)) return;
-    const scopeRef = fromUrl.spatialScopeRef ?? null;
-    const engineeringProcessRef = fromUrl.engineeringProcessRef ?? null;
-    if (
-      sameSpatialScope(scopeRef, context.spatialScopeRef) &&
-      engineeringProcessRef?.reference.entityId ===
-        context.engineeringProcessRef?.reference.entityId &&
-      engineeringProcessRef?.reference.versionId ===
-        context.engineeringProcessRef?.reference.versionId
-    )
-      return;
+    if (!restoringScope) return;
     applyContext({
       type: "replace",
       context: {
         revision: context.revision,
-        projectId: context.projectId,
-        spatialScopeRef: scopeRef,
-        engineeringProcessRef: engineeringProcessRef ?? undefined,
+        projectId: fromUrl.projectId,
+        spatialScopeRef: fromUrl.spatialScopeRef ?? null,
+        engineeringProcessRef: process ?? undefined,
       },
     });
-  }, [routeTarget]);
+  }, [routeTarget, restoringScope]);
 
   const navigate = (routeId: string): void => {
     const target = registry.byId(routeId);
@@ -738,34 +714,35 @@ const AppShellBody = ({
       route={effectiveResolution}
       registry={registry}
       context={context}
-      todoInMain={
-        pathname === "/overview" && new URLSearchParams(routerSearch ?? "").get("tab") === "todo"
-      }
       routeContent={
-        <Fragment key={`${pathname}:${context.revision}`}>
-          <ScopeActionProvider onContextAction={contextChange}>
-            {isReviewRoute ? (
-              // 精确复核同一份正文：页内打开是全屏覆盖层，刷新直达是同一视图整页呈现。
-              <ReviewOverlay hasBackground={reviewBackground !== undefined} onClose={closeReview}>
-                {routeContentFor({
+        restoringScope ? (
+          <p role="status">正在恢复工程范围…</p>
+        ) : (
+          <Fragment key={`${pathname}:${context.revision}`}>
+            <ScopeActionProvider onContextAction={contextChange}>
+              {isReviewRoute ? (
+                // 精确复核同一份正文：页内打开是全屏覆盖层，刷新直达是同一视图整页呈现。
+                <ReviewOverlay hasBackground={reviewBackground !== undefined} onClose={closeReview}>
+                  {routeContentFor({
+                    resolution: effectiveResolution,
+                    context,
+                    actions: props.actions,
+                    routeContent: props.routeContent,
+                    systemAdministrator: props.systemAdministrator,
+                  })}
+                </ReviewOverlay>
+              ) : (
+                routeContentFor({
                   resolution: effectiveResolution,
                   context,
                   actions: props.actions,
                   routeContent: props.routeContent,
                   systemAdministrator: props.systemAdministrator,
-                })}
-              </ReviewOverlay>
-            ) : (
-              routeContentFor({
-                resolution: effectiveResolution,
-                context,
-                actions: props.actions,
-                routeContent: props.routeContent,
-                systemAdministrator: props.systemAdministrator,
-              })
-            )}
-          </ScopeActionProvider>
-        </Fragment>
+                })
+              )}
+            </ScopeActionProvider>
+          </Fragment>
+        )
       }
       actions={props.actions}
       actionFailure={props.actionFailure}

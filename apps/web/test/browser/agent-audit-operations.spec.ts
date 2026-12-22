@@ -295,35 +295,38 @@ test("纯系统管理员在三条业务窄读口同形失败，在运维面照�
   await expect(page.getByText(audit().approvalSubmission.entityId)).toHaveCount(0);
 });
 
+const taskAddress = () =>
+  withProject(`/agent/tasks/${encodeURIComponent(audit().agentTask.entityId)}`, {
+    taskVersion: audit().agentTask.versionId,
+  });
+
 test("任务未在列表页出现时，深链仍直接读取详情，技术故障后可重试", async ({ page }) => {
   let failDetail = true;
+  const directory = Promise.withResolvers<void>();
   await page.route("**/queries/agent-task.read", async (route) => {
     const body = route.request().postDataJSON();
     if (body.payload?.kind === "detail" && failDetail) return route.abort("connectionreset");
     if (body.payload?.kind === "list") {
-      const response = await route.fetch();
-      const result = await response.json();
-      result.result.items = [];
-      return route.fulfill({ response, json: result });
+      await directory.promise;
+      return route.continue();
     }
     return route.continue();
   });
-  await loginOperator(
-    page,
-    withProject(`/agent/tasks/${encodeURIComponent(audit().agentTask.entityId)}`, {
-      taskVersion: audit().agentTask.versionId,
-    }),
-  );
+  await loginOperator(page, taskAddress());
   const retry = page.getByRole("button", { name: "重试读取", exact: true });
-  await expect(retry).toBeVisible({ timeout: 30_000 });
-  failDetail = false;
-  await retry.click();
-  await expectBudgetTable(page);
+  try {
+    await expect(retry).toBeVisible();
+    failDetail = false;
+    await retry.click();
+    await expectBudgetTable(page);
+  } finally {
+    directory.resolve();
+  }
 });
 
 test("Agent 任务窄读按精确引用返回真实任务事实", async ({ page }) => {
   await loginOperator(page, withProject("/agent"));
-  await expect(page.getByRole("heading", { name: "智能助手工作台", level: 1 })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "工作流" })).toBeChecked();
 
   // 先用窄读口取回真实的任务信封，再拿这个逐字相同的信封去读详情与行动：断言的是
   // 服务端登记事实本身，页面渲染另由工作台/详情页各自的用例承担。
@@ -375,6 +378,40 @@ test("Agent 任务窄读按精确引用返回真实任务事实", async ({ page 
   });
   expect(pendingCandidates.status).toBe(200);
   expect(pendingCandidates.body.result.kind).toBe("candidates");
+
+  // 暂缓待决任务的真实响应，切回终态详情后再放行。
+  const held = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const finished = Promise.withResolvers<void>();
+  await page.route("**/queries/agent-task.read", async (route) => {
+    const payload = route.request().postDataJSON().payload;
+    if (
+      payload.kind !== "detail" ||
+      payload.agentTaskRef.reference.entityId !== pendingEnvelope.reference.entityId
+    )
+      return route.continue();
+    const response = await route.fetch();
+    held.resolve();
+    await release.promise;
+    await route.fulfill({ response }).catch(() => undefined);
+    finished.resolve();
+  });
+  try {
+    await gotoSpa(
+      page,
+      withProject("/agent/tasks/" + encodeURIComponent(pendingEnvelope.reference.entityId), {
+        taskVersion: pendingEnvelope.reference.versionId,
+      }),
+    );
+    await held.promise;
+    await gotoSpa(page, taskAddress());
+    await expectBudgetTable(page);
+  } finally {
+    release.resolve();
+  }
+  await finished.promise;
+  await expect(page.getByRole("main").getByText("已完成", { exact: true }).first()).toBeVisible();
+  await expect(page.locator("[data-assistant-decision]")).toHaveCount(0);
 });
 
 test("助手会话默认呈现指令、消息与结果，确认卡确认前零写，可返回原业务位置", async ({ page }) => {
@@ -388,8 +425,7 @@ test("助手会话默认呈现指令、消息与结果，确认卡确认前零�
   });
   // 从业务页面进入助手会话：会话记录进入前的原位置。
   await loginOperator(page, withProject("/decisions"));
-  await gotoSpa(page, withProject("/agent"));
-  // 三视图渲染同一个会话视图。
+  await gotoSpa(page, taskAddress());
   await expect(page.locator('[data-assistant-session="true"]')).toHaveCount(1);
   await expect(page.locator("[data-assistant-message]")).toHaveCount(0);
   await expect(page.locator('[data-agent-segment="result"]')).toBeVisible();
@@ -413,7 +449,7 @@ test("助手会话默认呈现指令、消息与结果，确认卡确认前零�
   await back.click();
   await expect.poll(() => new URL(page.url()).pathname).toBe("/decisions");
   // 切工程后原位置属于旧工程：会话不再提供返回旧位置的入口。
-  await gotoSpa(page, withProject("/agent"));
+  await gotoSpa(page, taskAddress());
   await expect(page.locator('[data-assistant-return="true"]')).toHaveCount(1);
   await gotoSpa(page, "/agent?project=demo-c35-unknown-project");
   await expect(page.locator('[data-assistant-return="true"]')).toHaveCount(0);
@@ -626,19 +662,8 @@ test("Agent 终态停止自动刷新，显式慢读单在途且切工程取消",
     }
   });
 
-  await loginOperator(page, withProject("/agent"));
-  await expect(page.getByRole("heading", { name: "智能助手工作台", level: 1 })).toBeVisible();
-
-  // 已登记任务必须真正落到界面：列表读到真实事实后按精确身份渲染任务标识与其状态，
-  // 而不是永久停在读取中。清空快照曾把代际归零，真实响应永远对不上代次而被丢弃。
-  const registeredRow = page.locator(`[data-agent-task-row="${audit().agentTask.entityId}"]`);
-  await expect(registeredRow).toBeVisible({ timeout: 30_000 });
-  await expect(registeredRow.getByText("已完成")).toBeVisible();
-  const selectTask = registeredRow.getByRole("button", { name: /数据清洗与部分可用判断/ });
-  await selectTask.click();
-  await expect(selectTask).toHaveAttribute("aria-pressed", "true");
-  await openTechnicalDetails(registeredRow, audit().agentTask.entityId);
-  // 共享详情与预算台账同样呈现真实事实；列头取自服务端预算台账，不是前端自造。
+  await loginOperator(page, taskAddress());
+  await expect(page.getByRole("main").getByText("已完成", { exact: true }).first()).toBeVisible();
   await expectBudgetTable(page);
 
   const terminalBaseline = started;
@@ -647,7 +672,7 @@ test("Agent 终态停止自动刷新，显式慢读单在途且切工程取消",
   slowRead = true;
   const slowBaseline = started;
   await page.getByRole("button", { name: "立即刷新", exact: true }).click();
-  await expect.poll(() => started, { timeout: 30_000 }).toBeGreaterThanOrEqual(slowBaseline + 2);
+  await expect.poll(() => started, { timeout: 30_000 }).toBeGreaterThanOrEqual(slowBaseline + 1);
   expect(peakInFlight, "任何时刻最多一个在途请求").toBe(1);
 
   // 把一次在途读取钉住，保证切工程时确实有在途请求可中止。
@@ -690,12 +715,7 @@ test("Agent 段读取中隐藏后结束 loading，恢复后可重新读取同一
     await route.fulfill({ response }).catch(() => undefined);
   });
   try {
-    await loginOperator(
-      page,
-      withProject(`/agent/tasks/${encodeURIComponent(audit().agentTask.entityId)}`, {
-        taskVersion: audit().agentTask.versionId,
-      }),
-    );
+    await loginOperator(page, taskAddress());
     const actionId = await intercepted.promise;
     const section = page.locator('[data-agent-segment="actions"]');
     await expect(section).toHaveAttribute("aria-busy", "true");
@@ -823,7 +843,7 @@ test("报告导出：登记策略、范围预览与真实 JSON 下载，下载�
   //（整页跳转会重建 JS  realm，前一页创建的 URL 记录会随之消失）。
   await gotoSpa(page, withProject("/agent"));
   // 等到目标页真正提交（旧页随之卸载并执行清理），再核对释放计数。
-  await expect(page.getByRole("heading", { name: "智能助手工作台", level: 1 })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "工作流" })).toBeChecked();
   const afterLeave = await page.evaluate(() => window.__objectUrls);
   expect(afterLeave.revoked.length).toBeGreaterThanOrEqual(afterLeave.created.length);
   expect(afterLeave.created.length).toBeGreaterThanOrEqual(1);

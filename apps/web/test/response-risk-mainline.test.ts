@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { WarningTaskCatalogItemView } from "../src/api/operations.js";
-import { todoSourceCountsV1 } from "../src/shell/dock/TodoPanel.js";
+import { reviewTodoItemPath, todoSourceCountsV1 } from "../src/shell/dock/TodoPanel.js";
 import {
   RESPONSE_LATEST_RISK_LEVEL_LABEL,
   RESPONSE_MEASURE_STATUS_FIELD_LABEL,
@@ -203,4 +203,14 @@ it("同一风险在同一空间的不同工序分别呈现处置主线", () => {
     },
   }));
   expect(groupResponseTasksByRisk(entries)).toHaveLength(2);
+});
+
+it("待决定项保留提交版本并打开办理页", () => {
+  const item = {
+    source: "reviews",
+    subjectRef: { kind: "approval-submission", reference: { entityId: "a/b", versionId: "v+2" } },
+  } as Parameters<typeof reviewTodoItemPath>[0];
+  const target = new URL(reviewTodoItemPath(item), "https://localhost");
+  expect(target.pathname).toBe("/decisions/a%2Fb");
+  expect(target.searchParams.get("version")).toBe("v+2");
 });

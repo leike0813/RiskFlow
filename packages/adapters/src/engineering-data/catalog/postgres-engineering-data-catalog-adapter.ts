@@ -5,6 +5,7 @@ import { sql, type Expression, type Kysely, type SqlBool } from "kysely";
 
 import type { EvaluationUnitRefV1 } from "@riskflow/contracts/common";
 import { monitoringSeriesUnitPredicate } from "../monitoring/monitoring-series-unit-predicate.js";
+import { currentEvidencePlacement } from "../../materials/postgres-material-store.js";
 
 import {
   EngineeringDataCatalogQueryV1Schema,
@@ -18,6 +19,7 @@ import {
   searchSourceResumeV1,
   searchSummaryV1,
   SpatialScopeRefV1Schema,
+  SourceSegmentSetRefV1Schema,
   type AuthorizationContextV2,
   type CleaningAvailabilityV1,
   type EngineeringDataCatalogPortV1,
@@ -908,6 +910,68 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
       .where(filter);
   }
 
+  async #evidenceSources(
+    query: Extract<EngineeringDataCatalogQueryV1, { kind: "source-catalog" }>,
+    decision: AuthorizationDecisionV1,
+    scope: SpatialScopeRefV1,
+    offset: number,
+    limit: number,
+  ): Promise<EngineeringDataCatalogResultV1> {
+    const projectId = query.projectId;
+    const visible = await this.#access.workspaceVisibility(
+      decision.context,
+      CATALOG_BRANCH["source-catalog"],
+    );
+    const access = visible(
+      sql`jsonb_build_array(v.source_version_ref)`,
+      sql`${JSON.stringify([scope])}::jsonb`,
+    );
+    const placement = currentEvidencePlacement(sql<string>`original.material_id`, projectId, scope);
+    // 仅返回可以定位到同一份原件和解析成果的资料。权限和归属过滤先于分页。
+    const { rows } = await sql<{
+      source_version_ref: unknown;
+      source_segment_set_ref: unknown;
+      source_id: string;
+      source_name: string;
+      occurred_at: Date;
+      total: string;
+    }>`
+      SELECT v.source_version_ref, s.source_segment_set_ref, v.source_id,
+             d.source_name, d.occurred_at, count(*) OVER () AS total
+      FROM (${this.#visibleSourceVersions(projectId, decision).selectAll()}) v
+      JOIN business.source_deliveries d USING (project_id, source_delivery_id)
+      JOIN business.source_segment_sets s ON s.project_id=v.project_id AND s.source_version_id=v.source_version_id
+      JOIN business.material_source_aliases a ON a.project_id=v.project_id
+        AND a.source_entity_id=v.source_version_id AND a.source_version_id=v.version_id AND a.mapping_status='resolved'
+      JOIN business.material_originals original ON original.original_id=a.original_id AND original.version_id=a.original_version_id
+      JOIN business.material_items m ON m.material_id=original.material_id
+      JOIN business.material_parse_aliases p ON p.project_id=v.project_id AND p.segment_set_id=s.source_segment_set_id
+        AND p.segment_set_version_id=s.version_id AND p.mapping_status='resolved'
+      JOIN business.material_parse_results r ON r.owner_namespace=p.project_id AND r.parse_result_id=p.parse_result_id
+        AND r.version_id=p.parse_result_version_id AND r.status='succeeded'
+        AND r.original_id=a.original_id AND r.original_version_id=a.original_version_id
+      WHERE (${access}) AND (m.owner_kind='system' OR (${placement}))
+        AND EXISTS (SELECT 1 FROM business.source_segments seg WHERE seg.project_id=v.project_id
+          AND seg.source_segment_set_id=s.source_segment_set_id)
+        ${query.payload.documentType === undefined ? sql`` : sql`AND d.source_metadata->>'documentType' = ${query.payload.documentType}`}
+      ORDER BY v.recorded_at DESC, v.source_version_id DESC LIMIT ${limit} OFFSET ${offset}
+    `.execute(this.#db);
+    const totalCount = Number(rows[0]?.total ?? 0);
+    return succeeded({
+      kind: "source-catalog",
+      items: rows.map((row) => ({
+        sourceVersionRef: SourceVersionRefV1Schema.parse(row.source_version_ref),
+        sourceSegmentSetRef: SourceSegmentSetRefV1Schema.parse(row.source_segment_set_ref),
+        sourceId: row.source_id,
+        sourceName: row.source_name,
+        occurredAt: asIso(row.occurred_at),
+        parseStatus: "parsed" as const,
+      })),
+      totalCount,
+      ...(offset + limit < totalCount ? { nextCursor: encodeCursor(offset + limit) } : {}),
+    });
+  }
+
   async #readSourceCatalog(
     query: Extract<EngineeringDataCatalogQueryV1, { kind: "source-catalog" }>,
     decision: AuthorizationDecisionV1,
@@ -916,6 +980,15 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
     const cursor = decodeCursor(query.payload.cursor);
     if (cursor === "invalid") {
       return failed(readDenied(query.queryId, query.kind));
+    }
+    if (query.payload.evidenceScopeRef) {
+      return this.#evidenceSources(
+        query,
+        decision,
+        query.payload.evidenceScopeRef,
+        cursor ?? 0,
+        pageSize,
+      );
     }
     const rows = await this.#visibleSourceVersions(query.projectId, decision)
       .selectAll()

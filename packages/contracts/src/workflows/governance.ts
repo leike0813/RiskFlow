@@ -9,6 +9,7 @@ export const WorkflowPackageIdV1Schema = z.enum([
   "assessment",
   "rule-compilation",
   "risk-candidate-generation",
+  "assistant-dialog",
   ...AgentTaskTypeV1Schema.options,
 ]);
 

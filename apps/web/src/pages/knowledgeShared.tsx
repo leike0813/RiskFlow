@@ -1,3 +1,4 @@
+import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
 import { useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Input } from "antd";
@@ -614,6 +615,39 @@ function DraftAction({
   );
 }
 
+function definitionSummary(body: GovernanceBodyView) {
+  const names = (entries: (string | undefined)[]) => entries.filter(Boolean).slice(0, 3).join("、");
+  switch (body.definitionType) {
+    case "process-model":
+      return names(body.nodes.map((n) => n.processKind));
+    case "risk-mechanism":
+      return names(body.mechanisms.map((m) => m.mechanismType));
+    case "structured-scoring-rule":
+      return names(
+        body.members.map(({ indicatorName, rule }) => {
+          const threshold = rule.scoringThresholds[0];
+          return [indicatorName, threshold && `阈值 ${threshold.value} · 评分 ${threshold.score}`]
+            .filter(Boolean)
+            .join(" · ");
+        }),
+      );
+    case "indicator-system":
+      return names(body.indicators.map((i) => i.name));
+    case "measure-library":
+      return names(body.measures.map((m) => m.steps[0]?.instruction));
+    case "standard-library":
+      return names(body.entries.map((e) => e.standardIdentity + " " + e.standardVersion));
+    case "case-library":
+      return names(body.entries.flatMap((e) => e.events));
+    case "applicable-rule-set":
+      return body.includedMembers.length + " 条适用规则";
+    case "risk-matrix":
+      return body.matrix.riskLevels.length + " 个风险等级";
+    default:
+      return "";
+  }
+}
+
 function GovernanceCatalogContent({
   definitionType,
   title,
@@ -675,7 +709,10 @@ function GovernanceCatalogContent({
     },
     [definitionType, status, cursor, selectionKey],
   );
-  const first = catalog.state.kind === "ready" ? catalog.state.value?.items[0] : undefined;
+  const [preview, setPreview] = useState<string>();
+  const entries = catalog.state.kind === "ready" ? catalog.state.value?.items : undefined;
+  const first =
+    entries?.find((item) => item.definitionRef.reference.entityId === preview) ?? entries?.[0];
   const currentSelection: GovernanceExactSelectionV1 =
     first?.currentReleaseRef !== undefined
       ? { kind: "release", releaseRef: first.currentReleaseRef }
@@ -741,7 +778,7 @@ function GovernanceCatalogContent({
               ) : (
                 <DataTable
                   columns={[
-                    { key: "name", title: "对象类型" },
+                    { key: "name", title: "对象与适用内容" },
                     { key: "status", title: "治理状态" },
                     { key: "version", title: "当前版本" },
                     { key: "updatedAt", title: "更新时间" },
@@ -751,10 +788,26 @@ function GovernanceCatalogContent({
                     return {
                       key: item.definitionRef.reference.entityId,
                       definition: item.definitionRef.reference.entityId,
-                      name: definitionTypeLabel(item.definitionType),
+                      name: (
+                        <>
+                          {item.summary && <div>{item.summary}</div>}
+                          {first === item && detail.state.kind === "ready" && detail.state.value ? (
+                            definitionSummary(detail.state.value.body) ||
+                            definitionTypeLabel(item.definitionType)
+                          ) : (
+                            <button
+                              type="button"
+                              className="kme-chip"
+                              onClick={() => setPreview(item.definitionRef.reference.entityId)}
+                            >
+                              查看{definitionTypeLabel(item.definitionType)}摘要
+                            </button>
+                          )}
+                        </>
+                      ),
                       status: <LifecycleTag status={item.lifecycleStatus} />,
                       version: ref === undefined ? "—" : ref.reference.versionId,
-                      updatedAt: item.updatedAt,
+                      updatedAt: formatLocalDateTimeV1(item.updatedAt),
                     };
                   })}
                   onRowClick={(row) => {

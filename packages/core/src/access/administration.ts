@@ -125,6 +125,8 @@ export const SystemMembershipDirectoryItemV1Schema = z.strictObject({
 export type SystemMembershipDirectoryItemV1 = z.infer<typeof SystemMembershipDirectoryItemV1Schema>;
 
 export const SystemSpatialScopeDirectoryItemV1Schema = z.strictObject({
+  name: z.string().optional(),
+  location: z.string().optional(),
   scopeId: IdentifierSchema,
   scopeRef: SpatialScopeRefV1Schema,
   parentScopeRef: SpatialScopeRefV1Schema.optional(),

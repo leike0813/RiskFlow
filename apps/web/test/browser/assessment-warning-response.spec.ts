@@ -1960,7 +1960,7 @@ test("启动向导以完整精确引用提交初评，命令载荷精确且返�
   await page.getByLabel("证据段", { exact: true }).selectOption(server.sourceA.segmentIds[0]);
   await page.getByLabel("字段路径", { exact: true }).fill("acceptance.value");
   await page.getByRole("button", { name: "保存资料字段", exact: true }).click();
-  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
   await expect(page.getByRole("button", { name: "启动评估", exact: true })).toBeDisabled();
   await page.getByLabel("资料字段值", { exact: true }).fill("126");
   await page.getByRole("button", { name: "保存资料字段", exact: true }).click();
@@ -2173,7 +2173,7 @@ test("重评按当前单元读取前驱和变化依据，失效版本不能提�
     JSON.stringify(previous),
   );
   const history = read("reassessment-history");
-  await page.getByRole("button", { name: "历史已登记引用", exact: true }).click();
+  await page.getByRole("button", { name: "历史变化", exact: true }).click();
   const result = await history;
   expect(result.request().postDataJSON()).toMatchObject({
     unit: server.unit,
@@ -2682,13 +2682,16 @@ test("总览接入与待办导航保留工程且零命令，无资料资格时�
     ["资料目录", "/projects/documents"],
     ["监测数据", "/projects/documents", "monitoring"],
     ["查看待办", "/overview", "todo"],
-    ["查看预警目录", "/warnings"],
-    ["查看处置任务", "/warnings/tasks"],
+    ["查看未确认预警", "/decisions"],
+    ["查看开放处置任务", "/warnings/tasks"],
   ]) {
     await page.locator("main").getByRole("link", { name, exact: true }).click();
     await expect.poll(() => new URL(page.url()).pathname).toBe(pathname);
     expect(new URL(page.url()).searchParams.get("project")).toBe(server.projectId);
     if (tab !== undefined) expect(new URL(page.url()).searchParams.get("tab")).toBe(tab);
+    if (pathname === "/decisions") expect(new URL(page.url()).hash).toBe("#pending-warnings");
+    if (pathname === "/warnings/tasks")
+      expect(new URL(page.url()).searchParams.get("status")).toBe("open");
     if (tab === "todo")
       await expect(page.locator('[data-overview-tab="todo"] [data-todo-panel]')).toBeVisible();
     await page.goBack();
@@ -3190,7 +3193,7 @@ test("任务关闭经高影响确认形成新版本，取消零写入且历史�
     if (request.url().endsWith("/commands/warning-response.close-task")) writes += 1;
   };
   page.on("request", count);
-  await page.getByLabel("关闭原因码").fill("acceptance-complete");
+  await page.getByLabel("关闭原因").fill("acceptance-complete");
   const trigger = page.getByRole("button", { name: "关闭任务", exact: true });
   await trigger.click();
   const dialog = confirmationDialog(page);
@@ -3216,7 +3219,7 @@ test("任务关闭经高影响确认形成新版本，取消零写入且历史�
   await expect(page).toHaveURL(
     (url) => url.searchParams.get("version") === closedRef.reference.versionId,
   );
-  await expect(page.getByLabel("关闭原因码")).toHaveCount(0);
+  await expect(page.getByLabel("关闭原因")).toHaveCount(0);
   const closedRecord = await read({ operation: "task-read", warningResponseTaskRef: closedRef });
   expect(closedRecord.status).toBe("closed");
   expect(closedRecord.closure.previousTaskRef).toEqual(taskRef);

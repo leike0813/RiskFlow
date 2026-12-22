@@ -1,3 +1,6 @@
+import { ResponseRecommendationSchema } from "@riskflow/contracts/records";
+import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
+import { readSourceDocument } from "../api/documentWorkspace";
 import { randomId } from "../shared/randomId.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { EvidenceReferenceSchema, type EvidenceReference } from "@riskflow/contracts/common";
@@ -223,29 +226,54 @@ const segmentHeading = (segment: SourceSegmentView): string =>
     segment.pageNumber === undefined ? "" : ` · 第 ${segment.pageNumber} 页`
   }`;
 
-const SEGMENT_KIND_LABEL: Readonly<Record<string, string>> = {
-  chapter: "章节",
-  table: "表格",
-  "monitoring-window": "监测时段",
-};
-
 /** 来源资料有界分页；选中来源后再读该资料的一页段结构，不扫描全库。 */
 export function SourceEvidencePicker({
   value,
   onChange,
-  label = "执行证据",
+  purpose = "execution",
+  evidenceScopeRef,
 }: {
-  readonly label?: string;
+  readonly purpose?: "check" | "execution";
+  readonly evidenceScopeRef: KindRef;
   readonly value: readonly SelectedEvidenceView[];
   readonly onChange: (next: readonly SelectedEvidenceView[]) => void;
 }) {
   const [cursor, setCursor] = useState<string>();
-  const [activeSource, setActiveSource] = useState<SourceCatalogItemView | null>(null);
+  const projectPath = useProjectPath();
+  const checking = purpose === "check";
+  const label = checking ? "现场核查依据" : "执行证据";
+  const [chosen, setChosen] = useState<string>("");
   const sources = usePageQuery<SourceCatalogPageView>(
     (projectId, signal) =>
-      listSourceCatalog(projectId, cursor === undefined ? {} : { cursor }, signal),
-    [cursor],
+      listSourceCatalog(
+        projectId,
+        { ...(checking ? { evidenceScopeRef } : {}), ...(cursor ? { cursor } : {}) },
+        signal,
+      ),
+    [checking, cursor, evidenceScopeRef.reference.entityId, evidenceScopeRef.reference.versionId],
   );
+  const catalog = sources.state.kind === "ready" ? sources.state.value : undefined;
+  const inTaskScope = (item: SourceCatalogItemView | SourceSegmentView) =>
+    item.spatialScopeRefs?.some(
+      (ref) => ref.reference.entityId === evidenceScopeRef.reference.entityId,
+    );
+  const records = catalog?.items
+    .filter((item) => item.sourceSegmentSetRef !== undefined)
+    .sort((a, b) => Number(!!inTaskScope(b)) - Number(!!inTaskScope(a)));
+  const activeSource =
+    records?.find((item) => JSON.stringify(item.sourceVersionRef) === chosen) ??
+    (checking && catalog?.totalCount === 1 ? records?.[0] : null) ??
+    null;
+  const describe = (item: SourceCatalogItemView) => {
+    const at = item.formedAt ?? item.occurredAt;
+    return [
+      sourceLabel(item),
+      at && new Date(at).toLocaleString("zh-CN"),
+      !checking && inTaskScope(item) && "本区段",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  };
   const segments = usePageQuery<SourceSegmentSetView | null>(
     (projectId, signal) =>
       activeSource === null || activeSource.sourceSegmentSetRef === undefined
@@ -263,6 +291,45 @@ export function SourceEvidencePicker({
       activeSource?.sourceSegmentSetRef?.reference.versionId,
     ],
   );
+  const source = activeSource?.sourceVersionRef.reference;
+  const documentUrl =
+    source &&
+    projectPath(
+      "/projects/documents/" +
+        encodeURIComponent(source.entityId) +
+        "?version=" +
+        encodeURIComponent(source.versionId),
+    );
+  const content = usePageQuery(
+    async (projectId, signal) =>
+      source
+        ? readSourceDocument(
+            projectId,
+            {
+              kind: "content",
+              sourceVersionRef: { kind: "source-version", reference: source },
+            },
+            signal,
+          )
+        : null,
+    [source?.entityId, source?.versionId],
+  );
+  const body = content.state.kind === "ready" ? content.state.value : null;
+  const excerpts = new Map<string, string>();
+  if (body?.kind === "content" && body.state === "ready") {
+    for (const block of body.blocks) {
+      if (block.sourceSegmentId && block.text.trim()) {
+        excerpts.set(
+          block.sourceSegmentId,
+          ((excerpts.get(block.sourceSegmentId) ?? "") + " " + block.text).trim().slice(0, 240),
+        );
+      }
+    }
+  }
+  const heading = (segment: SourceSegmentView) => {
+    const excerpt = excerpts.get(segment.sourceSegmentId);
+    return excerpt ? excerpt + (excerpt.length === 240 ? "…" : "") : segmentHeading(segment);
+  };
   const toggle = (item: SourceCatalogItemView, segment: SourceSegmentView): void => {
     const parsed = EvidenceReferenceSchema.safeParse({
       locator: { sourceSegmentId: segment.sourceSegmentId },
@@ -277,8 +344,8 @@ export function SourceEvidencePicker({
             ...value,
             {
               reference: parsed.data,
-              sourceLabel: sourceLabel(item),
-              heading: segmentHeading(segment),
+              sourceLabel: describe(item),
+              heading: heading(segment),
             },
           ],
     );
@@ -286,9 +353,7 @@ export function SourceEvidencePicker({
   return (
     <fieldset className="ar-form-field">
       <legend>{label}</legend>
-      {value.length === 0 ? (
-        <p className="ar-note">尚未选择{label}。</p>
-      ) : (
+      {value.length > 0 && (
         <ul className="ar-ref-list">
           {value.map((selected) => (
             <li key={evidenceKey(selected.reference)}>
@@ -321,53 +386,77 @@ export function SourceEvidencePicker({
       <PageStateView
         state={sources.state}
         title="来源资料"
-        emptyMessage="当前工程暂无已登记资料"
+        emptyMessage="当前区段暂无可用记录"
         onRetry={sources.retry}
       >
-        {(page) => (
-          <>
-            <label className="ar-form-field">
-              来源资料
-              <select
-                value={activeSource === null ? "" : JSON.stringify(activeSource.sourceVersionRef)}
-                onChange={(event) => {
-                  const found = page.items.find(
-                    (item) => JSON.stringify(item.sourceVersionRef) === event.target.value,
-                  );
-                  setActiveSource(found ?? null);
-                }}
-              >
-                <option value="">请选择来源资料</option>
-                {page.items.map((item) => (
-                  <option
-                    key={JSON.stringify(item.sourceVersionRef)}
-                    value={JSON.stringify(item.sourceVersionRef)}
+        {(page) =>
+          page.items.length === 0 ? (
+            <p>
+              暂无可用记录。请项目管理员
+              <Link target="_blank" rel="noopener" to={projectPath("/projects/documents")}>
+                核对归属或补充记录
+              </Link>
+            </p>
+          ) : (
+            <>
+              <p>
+                {checking ? "找不到本次记录？请项目管理员" : "请核对措施、区段和执行时间。"}
+                <Link target="_blank" rel="noopener" to={projectPath("/projects/documents")}>
+                  核对归属或补充记录
+                </Link>
+              </p>
+              {checking && page.totalCount === 1 && activeSource ? (
+                <strong>{describe(activeSource)}</strong>
+              ) : (
+                <label className="ar-form-field">
+                  {checking ? "打开本区段记录，勾选支持结论的段落" : "执行记录"}
+                  <select
+                    size={checking ? Math.min(6, records?.length ?? 0) : undefined}
+                    value={chosen}
+                    onChange={(event) => setChosen(event.target.value)}
                   >
-                    {sourceLabel(item)} · {item.documentType ?? "类型未登记"} ·{" "}
-                    {item.formedAt === undefined
-                      ? "时间未登记"
-                      : item.formedAt.slice(0, 16).replace("T", " ")}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {activeSource !== null && (
-              <TechnicalDetails
-                items={[
-                  {
-                    label: "资料版本",
-                    value: `${activeSource.sourceVersionRef.reference.entityId} · ${activeSource.sourceVersionRef.reference.versionId}`,
-                  },
-                ]}
+                    <option value="" hidden={checking}>
+                      选择要核对的记录
+                    </option>
+                    {records?.map((item) => (
+                      <option
+                        key={JSON.stringify(item.sourceVersionRef)}
+                        value={JSON.stringify(item.sourceVersionRef)}
+                      >
+                        {describe(item)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {documentUrl && (
+                <Link target="_blank" rel="noopener" to={documentUrl}>
+                  在新窗口核对原件
+                </Link>
+              )}
+              {cursor && (
+                <button
+                  type="button"
+                  className="ar-chip"
+                  onClick={() => {
+                    setChosen("");
+                    setCursor(undefined);
+                  }}
+                >
+                  回到首批
+                </button>
+              )}
+              <NextPageButton
+                nextCursor={page.nextCursor}
+                onContinue={(next) => {
+                  setChosen("");
+                  setCursor(next);
+                }}
+                label="更多记录"
               />
-            )}
-            <NextPageButton
-              nextCursor={page.nextCursor}
-              onContinue={setCursor}
-              label="续页（来源资料）"
-            />
-          </>
-        )}
+            </>
+          )
+        }
       </PageStateView>
       {activeSource === null ? null : activeSource.sourceSegmentSetRef === undefined ? (
         <p className="ar-note">该资料尚未登记可选择的资料段。</p>
@@ -398,11 +487,21 @@ export function SourceEvidencePicker({
                           checked={selected}
                           onChange={() => toggle(activeSource, segment)}
                         />{" "}
-                        {segmentHeading(segment)}
-                        {"（"}
-                        {SEGMENT_KIND_LABEL[segment.kind] ?? "资料段"}
-                        {"）"}
+                        {heading(segment)}
                       </label>
+                      {documentUrl && (
+                        <Link
+                          target="_blank"
+                          rel="noopener"
+                          to={
+                            documentUrl +
+                            "&view=parsed&segment=" +
+                            encodeURIComponent(segment.sourceSegmentId)
+                          }
+                        >
+                          查看上下文
+                        </Link>
+                      )}
                     </li>
                   );
                 })}
@@ -529,13 +628,31 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
           ),
     [taskRef?.reference.entityId, taskRef?.reference.versionId, mode, recommendationCursor],
   );
+  const { state: engineering } = useEngineering();
+  const recorded = execution.state.kind === "ready" ? execution.state.value : null;
+  const recommendationToRead =
+    recorded?.source.sourceKind === "adopted-recommendation"
+      ? recorded.source.recommendationRef
+      : recommendationRef;
   const selectedRecommendation = usePageQuery(
     (projectId, signal) =>
-      recommendationRef === null
+      recommendationToRead === null
         ? Promise.resolve(null)
-        : readResponseRecommendation(projectId, recommendationRef, signal),
-    [recommendationRef?.reference.entityId, recommendationRef?.reference.versionId],
+        : readResponseRecommendation(projectId, recommendationToRead, signal),
+    [recommendationToRead?.reference.entityId, recommendationToRead?.reference.versionId],
   );
+  const advice =
+    selectedRecommendation.state.kind === "ready" && selectedRecommendation.state.value
+      ? ResponseRecommendationSchema.safeParse(selectedRecommendation.state.value.recommendation)
+      : null;
+  const locationName =
+    engineering.kind === "ready" && recorded
+      ? engineering.value.spatialScopes.find(
+          (s) =>
+            s.spatialScopeRef.reference.entityId === recorded.spatialScopeRef.reference.entityId &&
+            s.spatialScopeRef.reference.versionId === recorded.spatialScopeRef.reference.versionId,
+        )?.name
+      : undefined;
   const measures = usePageQuery(
     (projectId, signal) =>
       mode !== "independent-action"
@@ -848,7 +965,8 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
                                             <input
                                               type="checkbox"
                                               checked={selected}
-                                              onChange={() =>
+                                              onChange={() => {
+                                                setSelectedEvidence([]);
                                                 setMeasureRefs(
                                                   selected
                                                     ? measureRefs.filter(
@@ -857,8 +975,8 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
                                                           JSON.stringify(ref),
                                                       )
                                                     : [...measureRefs, ref],
-                                                )
-                                              }
+                                                );
+                                              }}
                                             />
                                             措施库 {index + 1} · 版本 {release.reference.versionId}
                                           </label>
@@ -890,13 +1008,16 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
                           onChange={(event) => setExecutedAt(event.target.value)}
                         />
                       </label>
-                      <SourceEvidencePicker
-                        value={selectedEvidence}
-                        onChange={setSelectedEvidence}
-                      />
+                      {task.state.kind === "ready" && task.state.value && (
+                        <SourceEvidencePicker
+                          key={JSON.stringify([taskRef, recommendationRef, measureRefs])}
+                          evidenceScopeRef={task.state.value.spatialScopeRef}
+                          value={selectedEvidence}
+                          onChange={setSelectedEvidence}
+                        />
+                      )}
                     </FieldCard>
                     <FieldCard title="登记">
-                      <p className="ar-note">执行身份取当前已核实主体，不可自由编辑。</p>
                       <ConfirmButton
                         label="登记执行"
                         availability={availabilityFromBusiness(
@@ -953,30 +1074,32 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
               value === null ? null : (
                 <>
                   <dl>
-                    <FieldRow label="执行引用">
-                      <VersionRefText reference={value.executionRecordRef.reference} />
+                    <FieldRow label="执行时间">{formatLocalDateTimeV1(value.occurredAt)}</FieldRow>
+                    <FieldRow label="执行位置">{locationName ?? "未登记位置名称"}</FieldRow>
+                    <FieldRow label="措施">
+                      {value.source.sourceKind === "independent-action"
+                        ? "独立行动 · " + value.source.measureReleaseRefs.length + " 项措施库版本"
+                        : advice?.success
+                          ? advice.data.measureItems.map((item) => item.content).join("；")
+                          : "已采纳建议，暂未读到措施内容"}
                     </FieldRow>
-                    <FieldRow label="来源">
-                      {value.source.sourceKind === "adopted-recommendation" ? (
-                        <VersionRefText reference={value.source.recommendationRef.reference} />
-                      ) : (
-                        <ul className="ar-ref-list">
-                          {value.source.measureReleaseRefs.map((ref) => (
-                            <li key={JSON.stringify(ref)}>
-                              <VersionRefText reference={ref.reference} />
-                            </li>
-                          ))}
-                        </ul>
-                      )}
+                    <FieldRow label="效果复核">
+                      {value.feedbackRefs.length ? "已登记反馈" : "尚未登记反馈"}
                     </FieldRow>
                     <TechnicalDetails
                       items={[
+                        {
+                          label: "执行记录",
+                          value:
+                            value.executionRecordRef.reference.entityId +
+                            " · " +
+                            value.executionRecordRef.reference.versionId,
+                        },
                         { label: "执行账号", value: value.executedByActorId },
                         { label: "登记账号", value: value.recordedByActorId },
                       ]}
                     />
-                    <FieldRow label="发生时间">{value.occurredAt}</FieldRow>
-                    <FieldRow label="证据引用">
+                    <FieldRow label="执行依据">
                       共 {value.evidenceReferences.length} 条已登记证据
                       <TechnicalDetails
                         items={value.evidenceReferences.map((ref, index) => ({

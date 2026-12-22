@@ -191,7 +191,7 @@ const checkOverviewAndShell = async ({ page, capture, assertNoPageErrors, combin
   await expect(page.locator(".ov-metric-line").first()).toBeVisible({ timeout: 60_000 });
   await capture("overview");
 
-  const openDock = page.getByRole("button", { name: "打开停靠区", exact: true });
+  const openDock = page.getByRole("button", { name: "打开工程助手", exact: true });
   if (await openDock.isVisible()) await openDock.click();
   const expanded = await readLayout(page);
   const searchTrigger = page.locator("[data-search-trigger]");
@@ -211,11 +211,11 @@ const checkOverviewAndShell = async ({ page, capture, assertNoPageErrors, combin
   await expect(page.locator(".app-shell")).toHaveAttribute("data-nav", "compact");
   await expect(navToggle).toHaveAttribute("aria-label", "展开导航");
 
-  const closeDock = page.getByRole("button", { name: "关闭停靠区", exact: true });
+  const closeDock = page.getByRole("button", { name: "收起工程助手", exact: true });
   await expect(closeDock).toBeVisible();
   await closeDock.click();
   await expect(page.locator(".app-shell")).toHaveAttribute("data-dock", "closed");
-  await expect(page.getByRole("button", { name: "打开停靠区", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "打开工程助手", exact: true })).toBeVisible();
 
   const collapsed = await readLayout(page);
   expect(collapsed.navWidth).toBeLessThan(expanded.navWidth);

@@ -177,7 +177,7 @@ const DASHBOARD_SOURCE_LABELS_V1: Record<DashboardSourceKeyV1, string> = {
 /** 统计口径说明：工程级、授权空间合计或所选空间。 */
 const dashboardScopeText = (scope: RiskDashboardScopeV1): string =>
   scope.kind === "project"
-    ? "工程级口径"
+    ? "全工程"
     : scope.spatialScopeRef === undefined
       ? "授权空间合计"
       : "所选空间";
@@ -549,9 +549,7 @@ export function OverviewScopeMatrix({
       <div className="rf-card-head">
         <div className="ov-matrix-head-left">
           <h2 className="rf-card-title">空间单元 × 工程工序范围定位</h2>
-          <span className="rf-card-sub">
-            点击任一已登记单元格锁定当前范围并打开轻量单元侧抽屉（只呈现已登记事实）
-          </span>
+          <span className="rf-card-sub">选择单元格可切换当前范围并查看工序</span>
         </div>
         <div className="rf-filter-group" role="group" aria-label="按单元登记状态筛选">
           {filterItems.map((item) => (
@@ -895,7 +893,7 @@ export default function RiskOverviewPage() {
             }
             meta={
               summaries.warnings.kind === "ready"
-                ? `开放处置任务 ${summaries.warnings.data.openTaskCount} 项（独立口径）`
+                ? `${dashboardScopeText(summaries.warnings.scope)} · 开放处置任务 ${summaries.warnings.data.openTaskCount} 项`
                 : "预警与处置来源暂不可用"
             }
           />
@@ -905,14 +903,12 @@ export default function RiskOverviewPage() {
             unit={summaries.reviews.kind === "ready" ? "项" : undefined}
             tag={
               summaries.reviews.kind === "ready"
-                ? "全工程口径"
+                ? "全工程"
                 : sourceFailureText(summaries.reviews.error)
             }
             tone={summaries.reviews.kind === "ready" ? "blue" : "warn"}
             meta={
-              summaries.reviews.kind === "ready"
-                ? "含已过期待复核，不与预警/任务相加"
-                : "复核来源暂不可用"
+              summaries.reviews.kind === "ready" ? "含已过期但尚未决定的复核" : "复核来源暂不可用"
             }
           />
         </section>
@@ -938,7 +934,6 @@ export default function RiskOverviewPage() {
         <section className="rf-card ov-scope-card" aria-label="当前范围状态">
           <div className="rf-card-head">
             <h2 className="rf-card-title">当前范围状态</h2>
-            <span className="rf-card-sub">仅呈现上下文与各来源真实统计口径及统计时点</span>
           </div>
           <div className="rf-card-body">
             <CurrentScopeSection
@@ -985,11 +980,9 @@ export default function RiskOverviewPage() {
                           </li>
                         ))}
                       </ul>
-                      <p className="ov-note">
-                        工程级待决定口径，包含已过期但仍待决定的复核；已过期不等于已决定，也不受空间筛选。
-                      </p>
+                      <p className="ov-note">全工程待复核事项，包含已过期未决定项。</p>
                     </TechnicalDetails>
-                    <Link to={projectPath(pages.F1.path)}>查看决定队列</Link>
+                    <Link to={projectPath(pages.F1.path + "?allScopes=1")}>查看全工程决定队列</Link>
                   </>
                 )}
               </SourceCard>
@@ -1017,9 +1010,7 @@ export default function RiskOverviewPage() {
                           </li>
                         ))}
                       </ul>
-                      <p className="ov-note">
-                        仅未确认预警参与按等级待决口径；全部预警等级分布不作该分母。
-                      </p>
+                      <p className="ov-note">按等级统计未确认的预警。</p>
                       <p className="ov-note">全部已登记预警等级分布（含已确认预警）</p>
                       <ul className="ov-status-list" aria-label="全部预警等级分布">
                         {data.warningLevelCounts.map((entry) => (
@@ -1032,13 +1023,20 @@ export default function RiskOverviewPage() {
                         ))}
                       </ul>
                     </TechnicalDetails>
-                    <Link to={projectPath("/warnings")}>查看预警目录</Link>
+                    <Link
+                      to={
+                        projectPath(unit ? "/decisions" : "/decisions?allScopes=1") +
+                        "#pending-warnings"
+                      }
+                    >
+                      查看未确认预警
+                    </Link>
                   </>
                 )}
               </SourceCard>
               <SourceCard
                 title="开放处置任务"
-                note="开放任务口径"
+                note="尚未关闭"
                 summary={summaries.warnings}
                 retry={retryPage}
               >
@@ -1056,7 +1054,15 @@ export default function RiskOverviewPage() {
                         任务开放不等于预警未确认，也不与复核、预警数量相加成风险事件总数。
                       </p>
                     </TechnicalDetails>
-                    <Link to={projectPath("/warnings/tasks")}>查看处置任务</Link>
+                    <Link
+                      to={projectPath(
+                        unit
+                          ? "/warnings/tasks?status=open"
+                          : "/warnings/tasks?status=open&allScopes=1",
+                      )}
+                    >
+                      查看开放处置任务
+                    </Link>
                   </>
                 )}
               </SourceCard>

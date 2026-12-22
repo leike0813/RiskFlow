@@ -476,7 +476,11 @@ export default function IdentificationRunPage() {
                     )}
                     {detail.waitingRef.kind === "project-rule-check" &&
                       (version === null && searchParams.get("allScopes") !== "1" ? (
-                        <ManualChecks detail={detail} refresh={retry} />
+                        <ManualChecks
+                          key={detail.runRef.reference.entityId}
+                          detail={detail}
+                          refresh={retry}
+                        />
                       ) : (
                         <Link
                           to={projectPath(

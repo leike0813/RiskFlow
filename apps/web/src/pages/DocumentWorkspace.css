@@ -267,10 +267,12 @@
 .dw-file {
   width: 100%;
   min-width: 0;
-  display: flex;
+  grid-column: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-2);
+  gap: var(--space-1);
+  padding: 0;
   color: var(--text);
   text-align: left;
   background: transparent;
@@ -286,22 +288,23 @@
   outline-offset: 2px;
 }
 
-.dw-file-type {
-  flex: 0 0 auto;
-  min-width: 2.75rem;
-  color: var(--text-2);
-  font-size: var(--text-sm);
-  line-height: var(--text-sm-lh);
+.dw-file:only-child {
+  grid-column: 1 / -1;
+}
+
+.dw-file-name,
+.dw-file small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .dw-file-name {
-  flex: 1 1 auto;
-  min-width: 0;
+  grid-column: 1 / -1;
   font-weight: 600;
-  overflow-wrap: anywhere;
 }
 
-.dw-file-name small,
+.dw-file small,
 .dw-drafts small,
 .dw-file-queue small,
 .dw-selected-list small {
@@ -314,7 +317,6 @@
 }
 
 .dw-file .ant-tag {
-  flex: 0 0 auto;
   margin-inline-end: 0;
 }
 
@@ -656,10 +658,6 @@
 
   .dw-file-row {
     padding-inline: 0;
-  }
-
-  .dw-file-type {
-    display: none;
   }
 }
 

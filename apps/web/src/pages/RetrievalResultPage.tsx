@@ -1,12 +1,12 @@
 import { makeSafeHttpError } from "../api/http";
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Card } from "../components/Card";
 import { DataTable } from "../components/DataTable";
 import { EvidenceLink } from "../components/EvidenceLink";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { C09HttpError } from "../api/http";
-import { useEngineering, type PageState } from "../api/engineering";
+import { useEngineering, useProjectPath, type PageState } from "../api/engineering";
 import {
   readRetrievalResult,
   type RetrievalHitView,
@@ -112,6 +112,7 @@ export function HybridRetrievalRankList({ hits }: { readonly hits: readonly Retr
  */
 export default function RetrievalResultPage() {
   const { selector } = useEngineering();
+  const projectPath = useProjectPath();
   const [searchParams] = useSearchParams();
   const resultEntityId = searchParams.get("result");
   const resultVersionId = searchParams.get("version");
@@ -172,7 +173,9 @@ export default function RetrievalResultPage() {
         {state.kind === "loading" && <Card title="检索结果">加载中…</Card>}
         {state.kind === "empty" && (
           <Card title="检索结果">
-            <div className="rr-empty">未指定检索结果引用</div>
+            <div className="rr-empty">
+              请从<Link to={projectPath("/identification")}>识别任务</Link>查看本次检索结果。
+            </div>
           </Card>
         )}
         {state.kind === "forbidden" && (

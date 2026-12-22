@@ -80,6 +80,32 @@ export const assessmentBatchItemsV1 = (
     },
   }));
 
+/** 全范围详情保留风险身份；办理入口只在具体单元出现。 */
+export const pendingRiskDetailPathV1 = (
+  projectPath: (path: string) => string,
+  riskInput: PendingRiskItemView["riskInput"],
+  allScopes: boolean,
+): string =>
+  projectPath(
+    `${pages.S4.path}?tab=records&riskKind=${encodeURIComponent(riskInput.kind)}` +
+      `&riskId=${encodeURIComponent(riskInput.reference.entityId)}` +
+      `&riskVersion=${encodeURIComponent(riskInput.reference.versionId)}` +
+      (allScopes ? "&allScopes=1" : ""),
+  );
+
+export const pendingRiskStartPathV1 = (
+  projectPath: (path: string) => string,
+  riskInput: PendingRiskItemView["riskInput"],
+  allScopes: boolean,
+): string | null =>
+  allScopes
+    ? null
+    : projectPath(
+        `assessment?mode=start&riskKind=${encodeURIComponent(riskInput.kind)}` +
+          `&riskId=${encodeURIComponent(riskInput.reference.entityId)}` +
+          `&riskVersion=${encodeURIComponent(riskInput.reference.versionId)}`,
+      );
+
 /**
  * P-RA-01 待评估风险（design D-02、D-04）。
  *
@@ -289,18 +315,10 @@ function PendingAssessmentQueue() {
       title: "待评估风险",
       width: 280,
       render: (row) => {
-        if (allScopes) return null;
         const riskInput = tableRow<PendingRiskItemView>(row).riskInput;
         return (
           <div className="ar-cell">
-            <Link
-              className="mono"
-              to={projectPath(
-                `${pages.S4.path}?tab=records&riskKind=${encodeURIComponent(riskInput.kind)}` +
-                  `&riskId=${encodeURIComponent(riskInput.reference.entityId)}` +
-                  `&riskVersion=${encodeURIComponent(riskInput.reference.versionId)}`,
-              )}
-            >
+            <Link className="mono" to={pendingRiskDetailPathV1(projectPath, riskInput, allScopes)}>
               {tableRow<PendingRiskItemView>(row).riskEventSummary ?? "风险名称未登记"}
             </Link>
             <span className="ar-note">
@@ -392,16 +410,12 @@ function PendingAssessmentQueue() {
       title: "操作",
       width: 110,
       render: (row) => {
+        if (allScopes) return <span className="ar-note">只读，回具体单元办理</span>;
         const riskInput = tableRow<PendingRiskItemView>(row).riskInput;
+        const to = pendingRiskStartPathV1(projectPath, riskInput, allScopes);
+        if (to === null) return null;
         return (
-          <Link
-            className="ar-chip"
-            to={projectPath(
-              `assessment?mode=start&riskKind=${encodeURIComponent(riskInput.kind)}` +
-                `&riskId=${encodeURIComponent(riskInput.reference.entityId)}` +
-                `&riskVersion=${encodeURIComponent(riskInput.reference.versionId)}`,
-            )}
-          >
+          <Link className="ar-chip" to={to}>
             启动评估
           </Link>
         );

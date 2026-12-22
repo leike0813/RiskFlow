@@ -1,3 +1,4 @@
+import { useSession } from "../api/session";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Card } from "../components/Card";
@@ -20,9 +21,9 @@ import { readReferenceTriple } from "./knowledgeShared";
 import { GovernanceGroupNav } from "./GovernanceGroupNav";
 import "./ReviewDetailPage.css";
 
-/** 活动来源中文呈现（契约 ReviewActivitySourceTypeV1 四值）。 */
 const SOURCE_TYPE_LABEL: Record<string, string> = {
-  "business-audit": "业务审计",
+  operations: "业务操作",
+  "business-audit": "完整业务审计",
   "review-task": "复核任务",
   "review-rejection": "复核拒绝",
   "security-audit": "安全审计",
@@ -47,6 +48,56 @@ const ACTIVITY_CODE_LABEL: Record<string, string> = {
   "security.authorization-rejected": "授权被拒",
   "business.recorded": "业务已登记",
 };
+
+const actions: Record<string, string> = {
+  "risk-flow-graph.identification": "更新识别进度",
+  "risk-flow-graph.assessment": "更新评估进度",
+  "risk-flow-graph.summarize": "汇总风险结果",
+  "risk-flow-graph.prepare": "准备运行资料",
+  "identification-graph.wait": "识别等待办理",
+  "identification-graph.start": "进入风险识别",
+  "identification-graph.i0": "冻结识别输入",
+  "identification-graph.i1": "核对识别知识",
+  "identification-graph.i2": "安排识别工序",
+  "identification-graph.i3": "检索识别依据",
+  "identification-graph.i6": "合并重复风险",
+  "identification-graph.i9": "汇总识别结果",
+  "agent-task.task-complete": "完成助手任务",
+  "agent-task.action-complete": "完成助手操作",
+  "access.revise-source-access": "调整资料访问权限",
+  "engineering-data.create-applicability-snapshot": "记录适用条件",
+  "workflow.start-run-bound": "启动工作流",
+  "approval.submit": "提交审批",
+  "approval.decide": "作出审批决定",
+  "knowledge.project-rule.confirm-and-publish": "确认并发布工程规则",
+  "knowledge.project-rule.record-manual-check": "登记现场核查",
+  "knowledge.publish-approved-release": "发布已批准的知识",
+  "knowledge.publish-derived-release": "发布派生知识",
+  "artifact.read-denied": "工件访问被拒绝",
+  "engineering-data.source-segments-query": "查看资料段",
+  "engineering-data.monitoring-series-read": "查看监测序列",
+  "engineering-data.monitoring-snapshot-query": "查看监测快照",
+  "knowledge.read-assessment-basis-release-set.succeeded": "查看评估依据",
+  "risk-identification.start-unit": "启动单元识别",
+  "materials.revise-placement": "调整资料归属",
+  "materials.request-parse": "请求解析资料",
+  "projection.export.generated": "生成报告",
+  "projection.export.requested": "申请导出报告",
+  "warning-response.record-execution": "登记执行",
+  "warning-response.record-feedback": "登记反馈",
+  "warning-response.acknowledge": "确认预警",
+  "warning-response.close-task": "关闭处置任务",
+  "artifact.read-started": "开始读取工件",
+  "artifact.read-succeeded": "已读取工件",
+  "artifact.put": "保存工件",
+  "agent-task.execution": "执行助手任务",
+  "agent-task.heartbeat": "更新任务运行状态",
+  "workflow.projection-query": "查询运行结果",
+};
+const activityLabel = (item: ReviewActivityView) =>
+  (item.actionCode && actions[item.actionCode]) ||
+  ACTIVITY_CODE_LABEL[item.activityCode] ||
+  "查看活动";
 
 const RESULT_TONE: Record<string, StatusTone> = {
   rejected: "failed",
@@ -175,9 +226,7 @@ function AuditInspectorPanel({ item }: { readonly item: ReviewActivityView | und
           )}
         </div>
 
-        <h3 className="rf-audit-inspector-title">
-          {ACTIVITY_CODE_LABEL[item.activityCode] ?? item.activityCode}
-        </h3>
+        <h3 className="rf-audit-inspector-title">{activityLabel(item)}</h3>
 
         <div>
           <h4 className="rf-audit-section-title">三类审计时间</h4>
@@ -213,6 +262,22 @@ function AuditInspectorPanel({ item }: { readonly item: ReviewActivityView | und
                 <dt>动作码</dt>
                 <dd className="mono">{item.actionCode}</dd>
               </div>
+            )}
+            {item.assistant && (
+              <>
+                <div className="rf-audit-kv-row">
+                  <dt>执行方式</dt>
+                  <dd>工程助手</dd>
+                </div>
+                <div className="rf-audit-kv-row">
+                  <dt>会话</dt>
+                  <dd className="mono">{item.assistant.sessionId}</dd>
+                </div>
+                <div className="rf-audit-kv-row">
+                  <dt>轮次</dt>
+                  <dd className="mono">{item.assistant.turnId}</dd>
+                </div>
+              </>
             )}
             {item.commandId !== undefined && (
               <div className="rf-audit-kv-row">
@@ -280,6 +345,7 @@ export default function AuditLogPage() {
 }
 
 function AuditLogContent() {
+  const { metadata } = useSession();
   const { selector } = useEngineering();
   const [searchParams, setSearchParams] = useSearchParams();
   // 精确主题三键成套才定位：缺项、重复或空值由页面拒绝，不回落整个工程的活动。
@@ -288,7 +354,8 @@ function AuditLogContent() {
     "subjectId",
     "subjectVersion",
   ]);
-  const sourceType = searchParams.get("sourceType") ?? "全部";
+  const sourceType =
+    searchParams.get("sourceType") ?? (subjectRef === undefined ? "operations" : "全部");
   const sourceTypes = searchParams.getAll("sourceType");
   const resultCodes = searchParams.getAll("resultCode");
   const resultCode = resultCodes[0];
@@ -355,7 +422,7 @@ function AuditLogContent() {
         {
           ...(sourceType === "全部" ? {} : { sourceType }),
           ...(state.value.subjectRef && { subjectRef: state.value.subjectRef }),
-          // 续页沿用首屏固定读时点：本次翻页的历史不因后续新增活动而改变。
+          // 续页沿用首屏记录截至 本次翻页的历史不因后续新增活动而改变。
           ...(asOf === undefined ? {} : { asOfRecordedAt: asOf }),
           ...(resultCode === undefined ? {} : { resultCode }),
           cursor,
@@ -390,9 +457,7 @@ function AuditLogContent() {
       <header className="page-header">
         <div>
           <h1 className="page-title">版本与操作审计</h1>
-          <p className="page-subtitle">
-            按发生时间倒序核查业务审计、复核任务、复核拒绝与安全授权活动，保留固定读时点与安全原因码。
-          </p>
+          <p className="page-subtitle">按时间查看业务操作、复核和安全授权记录。</p>
         </div>
         <button type="button" className="rv-btn" onClick={refresh}>
           刷新首屏并更新读时点
@@ -408,11 +473,10 @@ function AuditLogContent() {
             <span className="mono">
               {firstPageAsOf === undefined ? "待首屏确定" : timeLabel(firstPageAsOf)}
             </span>
-            （游标续页沿用此时点，不改变既有行序）
           </span>
           {subjectRef !== undefined && subjectRef !== "invalid" && (
             <span className="rf-audit-subject-chip">
-              精确主体：{refValue(subjectRef)}
+              已限定到所选对象
               <button
                 type="button"
                 className="rf-audit-subject-clear"
@@ -446,8 +510,7 @@ function AuditLogContent() {
                   aria-pressed={sourceType === value}
                   onClick={() => {
                     const next = new URLSearchParams(searchParams);
-                    if (value === "全部") next.delete("sourceType");
-                    else next.set("sourceType", value);
+                    next.set("sourceType", value);
                     setSearchParams(next);
                   }}
                 >
@@ -512,7 +575,7 @@ function AuditLogContent() {
             </div>
             <div className="rv-chip-note">
               {subjectRef === undefined
-                ? "当前显示本工程全部可查看活动。"
+                ? "当前筛选适用于本工程。"
                 : subjectRef === "invalid"
                   ? "所选查看对象信息不完整，请返回重新选择。"
                   : "当前只显示所选对象的活动。"}
@@ -568,15 +631,11 @@ function AuditLogContent() {
                                   className="rf-audit-row-btn"
                                   onClick={() => setSelectedId(row.activityId)}
                                 >
-                                  {ACTIVITY_CODE_LABEL[row.activityCode] ?? row.activityCode}
+                                  {activityLabel(row)}
                                 </button>
-                                <div className="rf-audit-row-sub mono">
-                                  {row.subjectRef !== undefined
-                                    ? refValue(row.subjectRef)
-                                    : row.targetRef !== undefined
-                                      ? refValue(row.targetRef)
-                                      : row.activityId}
-                                </div>
+                                {row.assistant && (
+                                  <span className="rf-audit-row-sub">工程助手执行</span>
+                                )}
                               </td>
                               <td>
                                 <StatusTag tone="neutral">
@@ -586,6 +645,8 @@ function AuditLogContent() {
                               <td className="mono">
                                 {row.actorRef === undefined ? (
                                   <span className="rv-muted">未登记</span>
+                                ) : row.actorRef === metadata?.accountRef.entityId ? (
+                                  "本人"
                                 ) : (
                                   row.actorRef
                                 )}

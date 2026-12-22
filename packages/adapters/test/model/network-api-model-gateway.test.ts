@@ -732,6 +732,57 @@ describe("network API model gateway", () => {
     });
   });
 
+  it("按工具序号合并流式参数，不把参数输出为正文", async () => {
+    const fetcher = new ScriptedFetch();
+    const chunks = [
+      {
+        tool_calls: [
+          {
+            index: 0,
+            id: "c1",
+            type: "function",
+            function: { name: "read", arguments: '{"value":' },
+          },
+        ],
+      },
+      { tool_calls: [{ index: 0, function: { arguments: "2}" } }] },
+    ];
+    fetcher.enqueue(
+      streamResponse([
+        ...chunks.map(
+          (delta) =>
+            "data: " +
+            JSON.stringify({ choices: [{ index: 0, delta, finish_reason: null }] }) +
+            "\n\n",
+        ),
+        'data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}\n\n',
+        "data: [DONE]\n\n",
+      ]),
+    );
+    const handle = createNetworkApiModelGateway({
+      deployments: [chatDeployment()],
+      artifactStore: new ArtifactStoreLatch(),
+      credentials: { "minimax-key": "test-secret" },
+      fetchImpl: fetcher.fetch,
+      now: () => new Date("2030-01-01T00:00:01.000Z"),
+    }).streamConversation(
+      ConversationRequestV1Schema.parse({
+        ...testRequestBase,
+        modelDeploymentRef: chatDeployment().deploymentRef,
+        conversationRef: { entityId: "conversation", versionId: "v1" },
+        promptTemplateRef: { entityId: "prompt", versionId: "v1" },
+        messages: [{ role: "user", content: "查询" }],
+        tools: [{ name: "read", description: "读取", parameters: { type: "object" } }],
+        maxOutputTokens: 128,
+      }),
+    );
+    const text = [];
+    for await (const part of handle.deltas) text.push(part.text);
+    expect(text).toEqual([]);
+    const receipt = await handle.completed;
+    expect(JSON.parse(receipt.toolCalls![0]!.arguments)).toEqual({ value: 2 });
+  });
+
   it("streams only user-facing content and never persists internal thinking fields or blocks", async () => {
     const fetcher = new ScriptedFetch();
     const store = new ArtifactStoreLatch();

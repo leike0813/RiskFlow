@@ -38,7 +38,9 @@ const graphPackages = [
   { id: "rule-compilation", title: "工程规则编制流程", definition: ruleCompilation },
 ] as const;
 
+import { defaultPrompt as assistantPrompt } from "./assistant-dialog/prompt.js";
 const modelPackages = {
+  "assistant-dialog": { title: "工程助手", prompt: assistantPrompt },
   "data-cleaning": { title: "资料清洗", prompt: cleaningPrompt },
   "knowledge-authoring": { title: "知识编制", prompt: authoringPrompt },
   "retrieval-review": { title: "检索审阅", prompt: retrievalPrompt },
@@ -50,7 +52,7 @@ const modelPackages = {
   "rule-fact-extraction": { title: "规则事实提取", prompt: ruleFactPrompt },
   "risk-candidate-generation": { title: "风险候选生成", prompt: candidatePrompt },
 } satisfies Record<
-  AgentTaskTypeV1 | "risk-candidate-generation",
+  AgentTaskTypeV1 | "risk-candidate-generation" | "assistant-dialog",
   { title: string; prompt: string }
 >;
 
@@ -92,7 +94,7 @@ export const workflowPackageDescriptorsV1 = (
       defaultConfiguration: { prompts: {}, parameters: {} },
     })),
     ...Object.entries(modelPackages).map(([id, { title, prompt }]) => {
-      const candidate = id === "risk-candidate-generation";
+      const candidate = id === "risk-candidate-generation" || id === "assistant-dialog";
       return {
         id,
         title,

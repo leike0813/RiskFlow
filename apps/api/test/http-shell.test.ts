@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { invokeAssistant } from "../src/assistant-tools.js";
 import { makeArtifactError } from "@riskflow/core/artifacts";
 import { MaterialError } from "@riskflow/core/materials";
 import { PersistenceErrorV1Schema } from "@riskflow/core/persistence";
@@ -4994,6 +4995,91 @@ describe("CH-2 当前工程入口能力呈现路由", () => {
     projectId: "project-a",
     actions,
     authorizationPolicyRef: { entityId: "access-policy", versionId: "v2" },
+  });
+  it("助手读取评估按单元过滤，业务区段不覆盖登录授权范围", async () => {
+    const access = accessStub();
+    const result = await invokeAssistant(
+      {
+        actorId: "actor",
+        projectId: "project-a",
+        requestId: "q",
+        sessionToken: "opaque-token",
+        unit,
+        signal: new AbortController().signal,
+        access: {
+          ...access,
+          authorize: async (request) => {
+            expect(request.requestedSpatialScopeRefs).toEqual([]);
+            return access.authorize(request);
+          },
+        },
+        ports: {
+          riskAssessmentRead: {
+            read: async (query) => {
+              expect(query.unit).toEqual(unit);
+              return {
+                kind: "succeeded",
+                result: { kind: "record-catalog", actorId: "actor", items: [], actions: [] },
+              };
+            },
+          },
+        },
+      },
+      "risk-assessment.read",
+      { operation: "record-catalog", pageSize: 10 },
+    );
+    expect(result).toMatchObject({ kind: "record-catalog", items: [] });
+  });
+  it("会话管理权独立校验，撤权后历史回答和派生内容不回显", async () => {
+    const id = crypto.randomUUID();
+    const base = {
+      createdAt: NOW,
+      unit,
+      state: "completed",
+      actions: [],
+      sources: [],
+      modelRefs: [],
+    };
+    const hidden = { kind: "materials", sources: [{ entityId: "source", versionId: "v1" }] };
+    const turns = [[], [hidden], [hidden, { kind: "overview" }]].map((checks, i) => ({
+      ...base,
+      checks,
+      id: crypto.randomUUID(),
+      version: i + 1,
+      text: "问题" + i,
+      answer: "回答" + i,
+    }));
+    const app = buildApi({
+      access: accessStub(),
+      publicOrigin: ORIGIN,
+      ports: {
+        projectAccessPresentation: { read: async () => presentation() as never },
+        assistant: {
+          store: {
+            get: async () => ({
+              session: { id, title: "测试", version: 3, ended: false, updatedAt: NOW },
+              turns,
+              more: false,
+            }),
+          },
+        } as never,
+      },
+    });
+    const post = (payload: Record<string, unknown>) =>
+      app.inject({
+        method: "POST",
+        headers: { origin: ORIGIN, cookie: HTTP_COOKIE_NAME_V1 + "=opaque-token" },
+        url: "/api/v1/projects/project-a/assistant",
+        payload,
+      });
+    try {
+      const read = await post({ kind: "detail", id });
+      expect(read.statusCode).toBe(200);
+      expect(read.json().result.turns.map((t: { version: number }) => t.version)).toEqual([1]);
+      expect((await post({ kind: "end", id, version: 3 })).statusCode).toBe(404);
+    } finally {
+      await app.close();
+    }
   });
   const presentationApp = (
     read: (request: Record<string, unknown>) => Promise<unknown>,

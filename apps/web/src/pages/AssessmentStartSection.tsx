@@ -4,6 +4,7 @@ import { CLEANING_AVAILABILITY_LABEL } from "./ops/opsShared";
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
+  ASSESSMENT_CHANGED_INPUT_MAX_V1,
   ContractReferenceV1Schema,
   ASSESSMENT_REASON_V1_VALUES,
   type AssessmentReasonV1,
@@ -28,37 +29,51 @@ import {
   readAssessmentRecord,
   readAssessmentRecordCatalog,
   readCurrentReleaseSet,
+  readMonitoringSnapshot,
   readMonitoringSeriesDetail,
   readPendingRiskCatalog,
   readRiskRecord,
   readReassessmentHistory,
   sendStartAssessment,
   type EntryContextView,
+  type ApplicabilityMetadataView,
   type KindRef,
   type MonitoringSeriesDetailView,
   type MonitoringSeriesPageView,
+  type MonitoringSnapshotView,
   type PendingCatalogView,
   type RecordCatalogView,
   type ReassessmentHistoryView,
   type ReleaseSetMemberView,
 } from "../api/operations";
-import { FieldCard, NextPageButton } from "./assessmentResponseShared";
+import { FieldCard, FieldRow, NextPageButton } from "./assessmentResponseShared";
 import {
+  affectedAssessmentIndicatorsV1,
+  applicabilityChangedV1,
+  applicabilityConditionsLabelV1,
+  asAssessmentChangeReferenceV1,
+  assessmentReferenceKeyV1,
   assessmentRefUpdate,
   assessmentReassessmentReasonCandidateV1,
   assessmentRiskInputUpdate,
-  isMonitoringChangeReferenceV1,
+  mergeAssessmentChangedRefsV1,
+  monitoringGapSummaryV1,
+  reassessmentGeneratedReferencesV1,
+  reassessmentPrefillReferencesV1,
   type AssessmentStartSelectionV1,
   pendingCatalogQueryV1,
+  uniqueApplicabilitySnapshotRefV1,
+  uniquePendingRiskInputV1,
   withAssessmentSelection,
   type AssessmentSelectionUpdateV1,
 } from "./assessmentShared";
 import "./assessment-response.css";
 import AssessmentSourceFields from "./AssessmentSourceFields";
 import { ExternalEventImport } from "./ExternalEventImport";
+import { ObjectScope } from "./responseShared";
 
 /** 变化引用总量上限：结构化选项与粘贴共用同一份边界。 */
-const CHANGED_INPUT_MAX = 64;
+const CHANGED_INPUT_MAX = ASSESSMENT_CHANGED_INPUT_MAX_V1;
 
 const reasonLabels: Record<AssessmentReasonV1, string> = {
   "monitoring-snapshot": "监测快照",
@@ -97,20 +112,18 @@ const entryModeLabel = (value: string): string =>
 const referenceText = (reference: { readonly entityId: string; readonly versionId: string }) =>
   `${reference.entityId} · ${reference.versionId}`;
 
+/** 指标实际值按登记形状呈现，不把对象折成占位文字。 */
+const scalarText = (value: unknown): string =>
+  value === undefined
+    ? "未登记"
+    : typeof value === "object" && value !== null
+      ? JSON.stringify(value)
+      : String(value);
+
 const newCommandId = randomId;
 
-/** 引用去重键：同实体不同版本不合并；目录条目的种类引用与契约引用共用。 */
-const referenceKey = (reference: ContractReferenceV1 | KindRef): string =>
-  JSON.stringify(reference);
-
-/** 把目录里的种类引用转成契约引用：不在契约联合内的引用不进入变化集合。 */
-const asChangeReference = (reference: KindRef): ContractReferenceV1 | null => {
-  const parsed = ContractReferenceV1Schema.safeParse({
-    kind: reference.kind,
-    reference: reference.reference,
-  });
-  return parsed.success ? parsed.data : null;
-};
+const referenceKey = assessmentReferenceKeyV1;
+const asChangeReference = asAssessmentChangeReferenceV1;
 
 /**
  * 粘贴内容解析：接受完整单引用或引用数组。
@@ -136,22 +149,7 @@ const parsePastedReferences = (
   return { refs, error: null };
 };
 
-/** 合并变化引用：按完整引用去重，并守住 1～64 项边界。 */
-const mergeChangedReferences = (
-  current: readonly ContractReferenceV1[],
-  incoming: readonly ContractReferenceV1[],
-): { readonly refs: ContractReferenceV1[]; readonly overflow: boolean } => {
-  const seen = new Set(current.map(referenceKey));
-  const refs = [...current];
-  for (const reference of incoming) {
-    const key = referenceKey(reference);
-    if (seen.has(key)) continue;
-    if (refs.length >= CHANGED_INPUT_MAX) return { refs, overflow: true };
-    seen.add(key);
-    refs.push(reference);
-  }
-  return { refs, overflow: false };
-};
+const mergeChangedReferences = mergeAssessmentChangedRefsV1;
 
 /** 监测快照的可见选项名：对象、指标、截止点与真实可用性。 */
 const snapshotLabel = (snapshot: {
@@ -349,6 +347,58 @@ function MonitoringDirectory({
   );
 }
 
+/** 已选监测快照的观测时段与缺测事实：逐项读取，单项失败不影响其它选择。 */
+function MonitoringSelectionFacts({
+  selections,
+}: {
+  readonly selections: readonly MonitoringSelectionView[];
+}) {
+  return (
+    <ul className="ar-ref-list" data-monitoring-selection-facts="true">
+      {selections.map((selection) => (
+        <li key={selection.seriesRef.reference.entityId}>
+          <span>
+            {selection.monitoringObject} · {selection.monitoringIndicator} ·{" "}
+            {displayRegisteredAt(selection.cutoff)}
+          </span>
+          <MonitoringSnapshotGap snapshotRef={selection.snapshotRef} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function MonitoringSnapshotGap({ snapshotRef }: { readonly snapshotRef: KindRef }) {
+  const snapshot = usePageQuery<MonitoringSnapshotView | null>(
+    (projectId, signal) => readMonitoringSnapshot(projectId, snapshotRef, [], signal),
+    [snapshotRef.reference.entityId, snapshotRef.reference.versionId],
+  );
+  if (snapshot.state.kind === "loading") {
+    return <span className="ar-note">正在读取观测时段与缺测…</span>;
+  }
+  if (snapshot.state.kind !== "ready" || snapshot.state.value === null) {
+    return (
+      <span className="ar-note">
+        观测时段与缺测暂不可读
+        {(snapshot.state.kind === "error" || snapshot.state.kind === "unavailable") && (
+          <button type="button" className="ar-chip" onClick={snapshot.retry}>
+            重试
+          </button>
+        )}
+      </span>
+    );
+  }
+  const gap = monitoringGapSummaryV1(snapshot.state.value);
+  return (
+    <span className="ar-note" data-monitoring-gap={gap.missingCount}>
+      观测时段 {displayRegisteredAt(gap.window.from)} 至 {displayRegisteredAt(gap.window.to)}，
+      观测点 {gap.availableCount}/{gap.totalCount}，插值 {gap.interpolatedCount}，缺测{" "}
+      {gap.missingCount}
+      {gap.unit === undefined ? "" : `（${gap.unit}）`}
+    </span>
+  );
+}
+
 /** 当前生效发布集合：按需读取一页，只作为变化引用的常用来源。 */
 function ReleaseSetOptions({
   onToggle,
@@ -417,7 +467,7 @@ function HistoryChangedOptions({
   return (
     <PageStateView
       state={history.state}
-      title="历史已登记引用"
+      title="历史变化"
       emptyMessage="该风险输入暂无已登记的变化引用"
       onRetry={history.retry}
     >
@@ -494,10 +544,10 @@ function ChangedInputPicker({
   }
   return (
     <div className="ar-form-field">
-      变化引用（1～64 项完整业务引用）
+      补充其他变化
       <ul className="ar-ref-list">
         {changedRefs.length === 0 ? (
-          <li className="ar-note">尚未选择变化引用。</li>
+          <li className="ar-note">没有额外变化。</li>
         ) : (
           changedRefs.map((reference) => (
             <li key={referenceKey(reference)}>
@@ -543,15 +593,17 @@ function ChangedInputPicker({
           </ul>
         </>
       )}
-      <div
-        role="button"
-        tabIndex={0}
-        className="ar-chip"
-        onPaste={onPaste}
-        aria-label="粘贴已复制的业务引用"
-      >
-        粘贴已复制的业务引用
-      </div>
+      <TechnicalDetails title="从其他记录粘贴">
+        <div
+          role="button"
+          tabIndex={0}
+          className="ar-chip"
+          onPaste={onPaste}
+          aria-label="粘贴已复制的业务引用"
+        >
+          在这里粘贴已复制的记录
+        </div>
+      </TechnicalDetails>
       {pasteError !== null && <p className="ar-note">变化引用不可用：{pasteError}。</p>}
       <button type="button" className="ar-chip" onClick={() => setReleaseOpen((value) => !value)}>
         {releaseOpen ? "收起当前发布" : "当前发布"}
@@ -564,7 +616,7 @@ function ChangedInputPicker({
             className="ar-chip"
             onClick={() => setHistoryOpen((value) => !value)}
           >
-            {historyOpen ? "收起历史已登记引用" : "历史已登记引用"}
+            {historyOpen ? "收起历史变化" : "历史变化"}
           </button>
           {historyOpen && (
             <HistoryChangedOptions
@@ -637,6 +689,10 @@ export default function AssessmentStartSection({
   const [reason, setReason] = useState<AssessmentReasonV1>("applicability-metadata");
   const [historicalBackfill, setHistoricalBackfill] = useState(false);
   const [effectiveAt, setEffectiveAt] = useState("");
+  const [applicabilityChoice, setApplicabilityChoice] = useState<{
+    readonly key: string;
+    readonly metadata: ApplicabilityMetadataView;
+  }>();
 
   const entryMode: "assess" | "reassess" =
     selection.entryMode.kind === "selected" ? selection.entryMode.value : "assess";
@@ -745,6 +801,44 @@ export default function AssessmentStartSection({
   );
   const pending = sharedPending ?? ownPending;
 
+  // 只有当前页唯一且没有后续页时才自动带入，多个候选留给本人核对。
+  useEffect(() => {
+    if (
+      invalidSelection ||
+      applicabilityCursor !== undefined ||
+      entry.state.kind !== "ready" ||
+      entry.state.value === null
+    )
+      return;
+    const unique = uniqueApplicabilitySnapshotRefV1({
+      items: entry.state.value.applicabilityItems,
+      selected: applicability,
+      hasNextPage: entry.state.value.applicabilityNextCursor !== undefined,
+    });
+    if (unique !== null) updateSelection(assessmentRefUpdate("applicability", unique));
+  }, [invalidSelection, applicabilityCursor, entry.state, applicability, updateSelection]);
+
+  // 初评的首屏只有唯一边界内未评估候选时才自动带入，多解或已评估风险留给本人选择。
+  useEffect(() => {
+    if (invalidSelection || riskCursor !== undefined || pending.state.kind !== "ready") return;
+    if (pending.state.value === null) return;
+    if (entryMode !== "assess") return;
+    const candidates = pending.state.value.items.filter(
+      (item) => item.assessmentState === "unassessed",
+    );
+    const unique = uniquePendingRiskInputV1({
+      items: candidates,
+      selected: riskInput,
+      hasNextPage: pending.state.value.nextCursor !== undefined,
+    });
+    if (unique === null) return;
+    updateSelection({
+      ...assessmentRiskInputUpdate(unique),
+      ...assessmentRefUpdate("previous", null),
+      riskInput: undefined,
+    });
+  }, [invalidSelection, riskCursor, pending.state, riskInput, entryMode, updateSelection]);
+
   // 前驱目录按所选精确风险输入查询：没有精确风险输入就不发起查询。
   const predecessors = usePageQuery<RecordCatalogView | null>(
     (projectId, signal) =>
@@ -821,9 +915,8 @@ export default function AssessmentStartSection({
     const candidateReason = assessmentReassessmentReasonCandidateV1(record.reassessmentReason);
     setReason(candidateReason === "weight-strategy" ? "weight-or-strategy" : candidateReason);
     // 前驱读取可能晚于用户粘贴，保留已选引用及其校验提示。
-    setChangedRefs((selected) =>
-      selected.length ? selected : record.changedInputRefs.filter(isMonitoringChangeReferenceV1),
-    );
+    const prefill = reassessmentPrefillReferencesV1(record);
+    setChangedRefs((selected) => (selected.length ? selected : prefill.refs));
   }, [reassessPrefillKey, predecessorRecord.state, previousRecord, updateSelection]);
 
   const riskSources = usePageQuery<readonly KindRef[] | null>(
@@ -874,6 +967,44 @@ export default function AssessmentStartSection({
   const monitoringSnapshotRefs = Object.values(monitoringSelections).map(
     (selection) => selection.snapshotRef,
   );
+  const entryValue = entry.state.kind === "ready" ? entry.state.value : null;
+  const pendingValue = pending.state.kind === "ready" ? pending.state.value : null;
+  const previousRecordValue =
+    predecessorRecord.state.kind === "ready" ? predecessorRecord.state.value : null;
+  const selectedRiskItem =
+    riskInput === null || pendingValue === null
+      ? undefined
+      : pendingValue.items.find((item) => referenceKey(item.riskInput) === referenceKey(riskInput));
+  const selectedApplicabilityItem =
+    applicability === null || entryValue === null
+      ? undefined
+      : entryValue.applicabilityItems.find(
+          (item) => referenceKey(item.snapshotRef) === referenceKey(applicability),
+        );
+  const selectedApplicabilityMetadata =
+    selectedApplicabilityItem?.metadata ??
+    (applicability !== null && applicabilityChoice?.key === referenceKey(applicability)
+      ? applicabilityChoice.metadata
+      : undefined);
+  const selectedApplicability =
+    applicability !== null && selectedApplicabilityMetadata !== undefined
+      ? { snapshotRef: applicability, metadata: selectedApplicabilityMetadata }
+      : null;
+  // 本次选择产生的精确变化引用，与手工选择合并后遵守同一 1～64 项边界。
+  const generatedChangeRefs =
+    entryMode === "reassess" && previousRecordValue !== null
+      ? reassessmentGeneratedReferencesV1({
+          previous: previousRecordValue,
+          applicability: selectedApplicability,
+          monitoringRefs: monitoringSnapshotRefs,
+        })
+      : [];
+  const mergedChangeRefs = mergeChangedReferences(changedRefs, generatedChangeRefs);
+  const effectiveChangeRefs = mergedChangeRefs.refs;
+  const affectedIndicators =
+    previousRecordValue === null
+      ? []
+      : affectedAssessmentIndicatorsV1(previousRecordValue, effectiveChangeRefs);
   const changeSummary = (reference: ContractReferenceV1): string | null => {
     const key = referenceKey(reference);
     const selection = Object.values(monitoringSelections).find(
@@ -887,7 +1018,7 @@ export default function AssessmentStartSection({
     }
     return null;
   };
-  const changedComplete = changedRefs.length >= 1 && changedRefs.length <= CHANGED_INPUT_MAX;
+  const changedComplete = effectiveChangeRefs.length >= 1 && !mergedChangeRefs.overflow;
   const missing =
     revisionRef === null ||
     riskInput === null ||
@@ -906,7 +1037,7 @@ export default function AssessmentStartSection({
   // 重评入口事实：前驱、原因与变化引用进身份，改写即换新身份。
   const startChangedInputRefs =
     entryMode === "reassess"
-      ? changedRefs
+      ? effectiveChangeRefs
       : [scope, revisionRef, riskInput, applicability, ...monitoringSnapshotRefs]
           .filter((ref): ref is KindRef => ref !== null)
           .map(asContractReference);
@@ -1003,11 +1134,15 @@ export default function AssessmentStartSection({
                             aria-pressed={selected}
                             className="rf-snap-card"
                             style={{ width: "100%" }}
-                            onClick={() =>
+                            onClick={() => {
+                              setApplicabilityChoice({
+                                key: referenceKey(item.snapshotRef),
+                                metadata: item.metadata,
+                              });
                               updateSelection({
                                 ...assessmentRefUpdate("applicability", item.snapshotRef),
-                              })
-                            }
+                              });
+                            }}
                           >
                             <span className="rf-snap-card-title">
                               快照 {index + 1}（第 {item.snapshotRef.reference.versionId} 版）
@@ -1040,6 +1175,41 @@ export default function AssessmentStartSection({
           )
         }
       </PageStateView>
+
+      <Card title="本次评估输入" style={{ marginTop: 16 }}>
+        <div data-assessment-input-summary="true">
+          <ObjectScope unit={unit} />
+          <dl style={{ marginTop: 8 }}>
+            <FieldRow label="风险">
+              {riskInput === null ? (
+                <span className="ar-note">尚未选择风险输入</span>
+              ) : (
+                <span>
+                  {selectedRiskItem?.riskEventSummary ?? "风险名称未登记"}
+                  <span className="ar-note"> · {riskKindLabel(riskInput.kind)}</span>
+                </span>
+              )}
+            </FieldRow>
+            <FieldRow label="适用条件">
+              {applicability === null ? (
+                <span className="ar-note">尚未选择适用性快照</span>
+              ) : selectedApplicabilityMetadata !== undefined ? (
+                applicabilityConditionsLabelV1(selectedApplicabilityMetadata)
+              ) : (
+                <span className="ar-note">已选适用性快照，条件按版本定位</span>
+              )}
+            </FieldRow>
+            <FieldRow label="监测输入">
+              {monitoringSelections === undefined ||
+              Object.keys(monitoringSelections).length === 0 ? (
+                <span className="ar-note">尚未选择监测快照</span>
+              ) : (
+                <MonitoringSelectionFacts selections={Object.values(monitoringSelections)} />
+              )}
+            </FieldRow>
+          </dl>
+        </div>
+      </Card>
 
       <Card title="风险输入" style={{ marginTop: 16 }}>
         <div className="wc-filter" role="group" aria-label="风险输入来源">
@@ -1276,7 +1446,64 @@ export default function AssessmentStartSection({
               riskInput={riskInput}
               summaryFor={changeSummary}
             />
-            <p className="ar-note">请选择前驱评估记录和变化依据。</p>
+            {previousRecordValue !== null && (
+              <div className="ar-form-field" data-reassessment-impact="true">
+                <span className="wc-filter-label">前次评估到本次</span>
+                <p className="ar-note">
+                  适用条件 前次：{applicabilityConditionsLabelV1(previousRecordValue.applicability)}
+                  {selectedApplicabilityMetadata === undefined
+                    ? "；本次尚未选择"
+                    : `；本次：${applicabilityConditionsLabelV1(selectedApplicabilityMetadata)}`}
+                </p>
+                {selectedApplicabilityMetadata !== undefined && (
+                  <p
+                    className="ar-note"
+                    data-applicability-changed={
+                      applicabilityChangedV1(
+                        previousRecordValue.applicability,
+                        selectedApplicabilityMetadata,
+                      )
+                        ? "true"
+                        : "false"
+                    }
+                  >
+                    {applicabilityChangedV1(
+                      previousRecordValue.applicability,
+                      selectedApplicabilityMetadata,
+                    )
+                      ? "适用条件已变化，已纳入重评。"
+                      : "适用条件与前次一致。"}
+                  </p>
+                )}
+                <span className="wc-filter-label">前次受影响指标</span>
+                {affectedIndicators.length === 0 ? (
+                  <p className="ar-note">
+                    已选变化未匹配到前次指标来源，请人工核对是否需补充变化依据。
+                  </p>
+                ) : (
+                  <ul
+                    className="ar-ref-list"
+                    data-affected-indicator-count={affectedIndicators.length}
+                  >
+                    {affectedIndicators.map((indicator) => (
+                      <li key={indicator.indicatorId}>
+                        {indicator.name} · 实际值 {scalarText(indicator.actualValue)} · 档位{" "}
+                        {indicator.grade} · 基础分 {indicator.baseScore}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+            <p className="ar-note">
+              本次重评有 {effectiveChangeRefs.length} 项变化
+              {generatedChangeRefs.length === 0
+                ? "。"
+                : `，其中 ${generatedChangeRefs.length} 项已根据所选记录带入。`}
+            </p>
+            {mergedChangeRefs.overflow && (
+              <p role="alert">变化引用最多 {CHANGED_INPUT_MAX} 项，请减少本次选择。</p>
+            )}
           </>
         )}
       </Card>

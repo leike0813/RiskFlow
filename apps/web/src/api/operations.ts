@@ -291,6 +291,7 @@ export interface SourceCatalogPageView {
 export const listSourceCatalog = async (
   projectId: string,
   options: {
+    readonly evidenceScopeRef?: KindRef;
     readonly cursor?: string;
     readonly documentType?: string;
     readonly sourceVersionRefs?: readonly KindRef[];
@@ -305,6 +306,7 @@ export const listSourceCatalog = async (
         ? {}
         : { sourceVersionRefs: options.sourceVersionRefs }),
       payload: {
+        ...(options.evidenceScopeRef ? { evidenceScopeRef: options.evidenceScopeRef } : {}),
         ...(options.cursor === undefined ? {} : { cursor: options.cursor }),
         pageSize: 50,
         ...(options.documentType === undefined ? {} : { documentType: options.documentType }),
@@ -316,7 +318,7 @@ export const listSourceCatalog = async (
   const items = asArray(result.items).map(asRecord);
   if (items.length > 50) throw drift();
   const summaries = new Map<string, Record<string, unknown>>();
-  if (items.length > 0) {
+  if (items.length > 0 && !options.evidenceScopeRef) {
     const qualified = asRecord(
       await submitQuery({
         projectId,
@@ -801,6 +803,7 @@ export type KnowledgeDefinitionType =
 export type GovernanceLifecycleStatus = "draft" | "in-review" | "published" | "deactivated";
 
 export interface GovernanceListItemView {
+  readonly summary?: string;
   readonly definitionRef: KindRef;
   readonly definitionType: string;
   readonly lifecycleStatus: GovernanceLifecycleStatus;
@@ -849,6 +852,7 @@ export const listKnowledgeDefinitions = async (
       return {
         definitionRef: asKindRef(record.definitionRef),
         definitionType: asString(record.definitionType),
+        ...(record.summary === undefined ? {} : { summary: asString(record.summary) }),
         lifecycleStatus: asString(record.lifecycleStatus) as GovernanceLifecycleStatus,
         ...(record.currentRevisionRef === undefined
           ? {}

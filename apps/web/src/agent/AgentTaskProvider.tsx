@@ -19,8 +19,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { UNSAFE_LocationContext } from "react-router-dom";
+import { matchRoutes, UNSAFE_LocationContext } from "react-router-dom";
 
+import { pages } from "../app/pageAddressTable";
 import { selectorFromSearch } from "../api/context.js";
 import {
   agentReadFailureOf,
@@ -83,10 +84,6 @@ const EMPTY_SEGMENT: AgentSegmentState<never> = Object.freeze({ items: [], loadi
 
 export interface AgentTaskContextValue extends AgentTaskSnapshot {
   readonly hasSelection: boolean;
-  readonly compilationPanel?: { readonly key: string; readonly content: ReactNode };
-  setCompilationPanel: (
-    panel: { readonly key: string; readonly content: ReactNode } | undefined,
-  ) => void;
   readonly allowed: boolean;
   /**
    * 会话级原位置：进入助手会话前的业务位置。
@@ -111,6 +108,12 @@ export interface AgentTaskContextValue extends AgentTaskSnapshot {
   /** 绑定候选版本读取逐项校验；换候选先清游标，传 undefined 收起。 */
   selectCandidateVersion: (candidateVersion: number | undefined) => void;
 }
+
+const detailRoutes = [pages.S2, pages.S9].flatMap((page) =>
+  page.children
+    .filter((child) => child.suffix.endsWith("/:taskId"))
+    .map((child) => ({ path: page.path + child.suffix })),
+);
 
 const EMPTY_SNAPSHOT: AgentTaskSnapshot = { generation: 0, loading: false };
 
@@ -185,7 +188,6 @@ export function AgentTaskProvider(props: {
   readonly allowed?: boolean;
   readonly children: ReactNode;
 }): ReactElement {
-  const allowed = props.allowed !== false;
   const [snapshot, setSnapshot] = useState<AgentTaskSnapshot>(EMPTY_SNAPSHOT);
   // 会话级原位置：与本 Provider 同生命周期。位置取自路由，不写 WebContextV1，
   // 也不在服务端任务上伪造锚点字段。
@@ -194,10 +196,9 @@ export function AgentTaskProvider(props: {
   const locationSearch = location?.location.search ?? "";
   const locationHash = location?.location.hash ?? "";
   // 原位置按当前工程上下文判定：URL 不带工程参数时也能识别切工程。
-  const originProjectId = sessionOriginProjectV1(
-    props.projectId,
-    selectorFromSearch(locationSearch).projectId,
-  );
+  const routeProject = selectorFromSearch(locationSearch).projectId;
+  const allowed = props.allowed !== false && (!routeProject || routeProject === props.projectId);
+  const originProjectId = sessionOriginProjectV1(props.projectId, routeProject);
   const [sessionOrigin, setSessionOrigin] = useState<SessionOriginV1 | undefined>(undefined);
   useEffect(() => {
     setSessionOrigin((current) =>
@@ -208,12 +209,11 @@ export function AgentTaskProvider(props: {
       ),
     );
   }, [locationPathname, locationSearch, locationHash, originProjectId]);
-  const [compilationPanel, setCompilationPanel] = useState<{ key: string; content: ReactNode }>();
-  useEffect(() => setCompilationPanel(undefined), [props.projectId, allowed]);
   const [filters, setFiltersState] = useState<AgentTaskFilters>({});
   const [listCursor, setListCursor] = useState<string | undefined>();
   const [pageRefresh, setPageRefresh] = useState(0);
   const [activeViews, setActiveViews] = useState(0);
+  const hasView = activeViews > 0;
   const [visible, setVisible] = useState(
     () => typeof document === "undefined" || document.visibilityState !== "hidden",
   );
@@ -226,14 +226,30 @@ export function AgentTaskProvider(props: {
     document.addEventListener("visibilitychange", change);
     return () => document.removeEventListener("visibilitychange", change);
   }, []);
-  const [taskRef, setTaskRef] = useState<Pick<AgentTaskRefView, "kind" | "reference"> | undefined>(
-    undefined,
+  const [selection, setTaskRef] = useState<
+    Pick<AgentTaskRefView, "kind" | "reference"> | undefined
+  >(undefined);
+
+  const route = matchRoutes(detailRoutes, locationPathname)?.[0];
+  const routeId = route?.params.taskId;
+  const routeVersion = new URLSearchParams(locationSearch).get("taskVersion");
+  const onDetail = !!route;
+  const taskRef = useMemo(
+    () =>
+      onDetail
+        ? routeId && routeVersion
+          ? {
+              kind: "agent-task" as const,
+              reference: { entityId: routeId, versionId: routeVersion },
+            }
+          : undefined
+        : selection,
+    [onDetail, routeId, routeVersion, selection],
   );
 
   // 代际、计时器与在途请求都放在 ref：切工程/注销时先自增代际并中止，
   // 任何在途响应回来时对不上代际就直接丢弃。
   const generationRef = useRef(0);
-  const inFlightRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const abortRef = useRef<AbortController | undefined>(undefined);
 
@@ -258,7 +274,6 @@ export function AgentTaskProvider(props: {
     abortRef.current = undefined;
     for (const controller of pageControllersRef.current) controller.abort();
     pageControllersRef.current.clear();
-    inFlightRef.current = false;
     segmentGenerationRef.current += 1;
     validationGenerationRef.current += 1;
     taskRefValueRef.current = undefined;
@@ -279,18 +294,18 @@ export function AgentTaskProvider(props: {
     setTaskRef(undefined);
     setFiltersState({});
     setListCursor(undefined);
-  }, [props.projectId, clearPending]);
+  }, [props.projectId, allowed, clearPending]);
+
+  useEffect(() => {
+    clearPending();
+    setSnapshot((current) => ({
+      generation: generationRef.current,
+      loading: false,
+      ...(current.list ? { list: current.list } : {}),
+    }));
+  }, [onDetail, routeId, routeVersion, clearPending]);
 
   useEffect(() => () => clearPending(), [clearPending]);
-
-  // 资格被拒或工程变化时清空 Agent 事实并停止刷新；服务端继续拥有任务事实本身。
-  useEffect(() => {
-    if (allowed) return;
-    clearPending();
-    setSnapshot({ generation: generationRef.current, loading: false });
-    setTaskRef(undefined);
-    setFiltersState({});
-  }, [allowed, clearPending]);
 
   /**
    * 段读的收口：独立在途、独立失败。任务身份变化后迟到的页由代际丢弃；
@@ -424,54 +439,77 @@ export function AgentTaskProvider(props: {
   const load = useCallback(
     async (generation: number) => {
       const projectId = props.projectId;
-      if (!allowed || projectId === undefined || inFlightRef.current) return;
-      inFlightRef.current = true;
+      if (
+        !allowed ||
+        projectId === undefined ||
+        (onDetail && !taskRef) ||
+        (abortRef.current && !abortRef.current.signal.aborted)
+      )
+        return;
       const controller = new AbortController();
       abortRef.current = controller;
       setSnapshot((current) =>
         current.generation === generation ? { ...current, loading: true } : current,
       );
-      // 每次窄读独立收口：目录读失败不再跳过目标任务的详情读取，
-      // 失败按真实错误码与诊断引用呈现，不折成权限拒绝。
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
       const read = async <T,>(run: () => Promise<T>): Promise<AgentReadOutcome<T>> => {
         try {
           return { value: await run() };
         } catch (error) {
           if (controller.signal.aborted) return {};
-          return { failure: agentReadFailureOf(error) };
+          return {
+            failure: signal.aborted
+              ? { code: "TRANSIENT_FAILURE", retryable: true }
+              : agentReadFailureOf(error),
+          };
         }
       };
       try {
-        const listed = await read(() =>
-          readAgentTaskList(
-            projectId,
-            {
-              ...(filters.taskType === undefined ? {} : { taskType: filters.taskType }),
-              ...(filters.status === undefined ? {} : { status: filters.status }),
-              ...(filters.parentRunRef === undefined ? {} : { parentRunRef: filters.parentRunRef }),
-              ...(listCursor === undefined ? {} : { cursor: listCursor }),
-            },
-            controller.signal,
-          ),
-        );
+        const listed: AgentReadOutcome<AgentTaskListView> = onDetail
+          ? {}
+          : await read(() =>
+              readAgentTaskList(
+                projectId,
+                {
+                  ...(filters.taskType === undefined ? {} : { taskType: filters.taskType }),
+                  ...(filters.status === undefined ? {} : { status: filters.status }),
+                  ...(filters.parentRunRef === undefined
+                    ? {}
+                    : { parentRunRef: filters.parentRunRef }),
+                  ...(listCursor === undefined ? {} : { cursor: listCursor }),
+                },
+                signal,
+              ),
+            );
         const selected = taskRef;
         const detailed: AgentReadOutcome<AgentTaskDetailView> =
           selected === undefined
             ? {}
-            : await read(() => readAgentTaskDetail(projectId, selected, controller.signal));
+            : await read(async () => {
+                const value = await readAgentTaskDetail(projectId, selected, signal);
+                const ref = value.summary.agentTaskRef.reference;
+                if (
+                  ref.entityId !== selected.reference.entityId ||
+                  ref.versionId !== selected.reference.versionId
+                )
+                  throw new Error("TASK_REFERENCE_MISMATCH");
+                return value;
+              });
         const selectedRef = detailed.value?.summary.agentTaskRef;
         // 代际不匹配说明工程已切换或会话已注销；中止的读同样不写回。
         if (generation !== generationRef.current || controller.signal.aborted) return;
         // 段的窄读需要完整任务身份；迟到或中止的响应不更新这份引用。
         taskRefValueRef.current = selectedRef;
-        const failure = listed.failure ?? detailed.failure;
+        const failure = detailed.failure ?? listed.failure;
         const lastUpdatedAt = new Date().toISOString();
         if (failure !== undefined) {
           // 失败如实结束加载并保留已读到的事实；下一轮节拍或重试再读。
           setSnapshot((current) =>
             current.generation === generation
               ? {
-                  ...current,
+                  ...(failure.code === "NOT_FOUND" || failure.code === "AUTHENTICATION_REQUIRED"
+                    ? {}
+                    : current),
                   generation,
                   ...(listed.value === undefined ? {} : { list: listed.value }),
                   ...(detailed.value === undefined ? {} : { detail: detailed.value }),
@@ -488,7 +526,7 @@ export function AgentTaskProvider(props: {
           current.generation === generation
             ? {
                 generation,
-                ...(listed.value === undefined ? {} : { list: listed.value }),
+                ...((listed.value ?? current.list) ? { list: listed.value ?? current.list } : {}),
                 // 关闭任务后不再回填上一份任务与详情：段落、正文同时归零。
                 ...(selectedRef === undefined || detailed.value === undefined
                   ? {}
@@ -502,7 +540,6 @@ export function AgentTaskProvider(props: {
         );
       } finally {
         if (abortRef.current === controller) {
-          inFlightRef.current = false;
           abortRef.current = undefined;
         }
       }
@@ -514,25 +551,26 @@ export function AgentTaskProvider(props: {
       filters.status,
       filters.parentRunRef,
       taskRef,
+      onDetail,
       listCursor,
     ],
   );
   useEffect(() => {
-    if (allowed && props.projectId !== undefined && activeViews > 0 && visible)
+    if (allowed && props.projectId !== undefined && hasView && visible)
       void load(generationRef.current);
-  }, [load, allowed, props.projectId, activeViews, visible]);
+  }, [load, allowed, props.projectId, hasView, visible]);
 
   const terminal =
     snapshot.detail !== undefined &&
     ["completed", "cancelled", "failed"].includes(snapshot.detail.summary.status);
   // 单在途节拍刷新：上一轮结束（或超时）后才安排下一轮，慢读不会堆叠请求。
   useEffect(() => {
-    if (!allowed || props.projectId === undefined || activeViews === 0 || !visible) {
+    if (!allowed || props.projectId === undefined || !hasView || !visible) {
       abortRef.current?.abort();
       for (const controller of pageControllersRef.current) controller.abort();
       return undefined;
     }
-    if (terminal) return undefined;
+    if (terminal || (onDetail && snapshot.failure)) return undefined;
     let current = true;
     const generation = generationRef.current;
     const tick = () => {
@@ -549,14 +587,12 @@ export function AgentTaskProvider(props: {
         timerRef.current = undefined;
       }
     };
-  }, [allowed, load, props.projectId, activeViews, visible, terminal]);
+  }, [allowed, load, props.projectId, hasView, visible, terminal, onDetail, snapshot.failure]);
 
   const value = useMemo<AgentTaskContextValue>(
     () => ({
       ...snapshot,
       hasSelection: taskRef !== undefined,
-      ...(compilationPanel ? { compilationPanel } : {}),
-      setCompilationPanel,
       allowed,
       ...(sessionOrigin === undefined ? {} : { sessionOrigin }),
       actionPage,
@@ -569,6 +605,7 @@ export function AgentTaskProvider(props: {
         setFiltersState(next);
       },
       openTask: (next) => {
+        if (onDetail) return;
         if (
           next.reference.entityId === taskRef?.reference.entityId &&
           next.reference.versionId === taskRef.reference.versionId
@@ -648,7 +685,6 @@ export function AgentTaskProvider(props: {
       allowed,
       snapshot,
       sessionOrigin,
-      compilationPanel,
       actionPage,
       candidatePage,
       validationPage,
@@ -660,6 +696,7 @@ export function AgentTaskProvider(props: {
       loadValidationPage,
       retainView,
       clearPending,
+      onDetail,
       taskRef,
     ],
   );

@@ -6,6 +6,18 @@
   gap: var(--space-4);
 }
 
+.work-compare {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: var(--space-4);
+}
+.awb-filter-bar > .ant-input-search {
+  width: min(100%, 300px);
+}
+.awb-filter-bar > .ant-select {
+  min-width: 130px;
+}
+
 .awb-header-actions {
   display: flex;
   align-items: center;

@@ -614,6 +614,7 @@ const revisionRefOf = (row: KnowledgeRevisionRow) => ({
 
 /** 目录派生行：稳定定义 + 当前修订/发布 + 生命周期状态 + 更新时间。 */
 interface GovernanceCatalogRowV1 {
+  readonly summary: string | null;
   readonly definition_id: string;
   readonly definition_version_id: string;
   readonly definition_type: string;
@@ -734,7 +735,13 @@ const releaseRefOf = (row: KnowledgeReleaseRow) => ({
 
 export interface PostgresKnowledgeGovernanceReadAdapterOptionsV1 {
   readonly db: Kysely<PostgresDatabase>;
-  readonly access: LocalIdentityAccessV1;
+  readonly access: LocalIdentityAccessV1 &
+    Partial<
+      Pick<
+        import("../auth/postgres-local-identity-access.js").PostgresLocalIdentityAccess,
+        "workspaceVisibility"
+      >
+    >;
   readonly artifactStore: ArtifactStoreV1;
   /**
    * 精确登记工件 manifest 的读取接缝（design D-06）：复用 C04 组合根已有的
@@ -799,7 +806,7 @@ const governanceRequestDenied = (value: unknown): boolean => {
 
 export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernanceReadPortV1 {
   readonly #db: Kysely<GovernanceReadDatabase>;
-  readonly #access: LocalIdentityAccessV1;
+  readonly #access: PostgresKnowledgeGovernanceReadAdapterOptionsV1["access"];
   readonly #artifactStore: ArtifactStoreV1;
   readonly #readManifest: ArtifactManifestReaderV1;
   readonly #authorizeDownstream: KnowledgeGovernanceDownstreamAuthorizerV1 | undefined;
@@ -903,10 +910,35 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
       payload.keyword,
       payload.lifecycleStatus,
     );
+    const visible = await this.#access.workspaceVisibility?.(
+      query.authorization,
+      "knowledge-modeling.governance-read",
+    );
+    const allowed =
+      visible?.(sql`jsonb_build_array(v.source_version_ref)`, sql`v.spatial_scope_refs`) ??
+      sql`false`;
     const rows = await sql<GovernanceCatalogRowV1>`
-      SELECT * FROM (${filtered}) AS catalog_state
-      ORDER BY updated_at DESC, definition_id ASC
-      LIMIT ${pageSize} OFFSET ${offset}
+      SELECT page.*, nullif(left(concat_ws(' · ',d.source_name,
+        CASE WHEN scores.item_count IS NOT NULL THEN scores.item_count || ' 条评分规则' END,
+        CASE WHEN jsonb_array_length(r.evidence_references)>0 THEN jsonb_array_length(r.evidence_references) || ' 条依据' END
+      ),240),'') AS summary
+      FROM (
+        SELECT * FROM (${filtered}) AS catalog_state
+        ORDER BY updated_at DESC, definition_id ASC LIMIT ${pageSize} OFFSET ${offset}
+      ) page
+      LEFT JOIN business.knowledge_releases rel ON rel.project_id=${query.projectId}
+        AND rel.release_id=page.release_id AND rel.version_id=page.release_version_id
+      LEFT JOIN business.knowledge_revisions r ON r.project_id=${query.projectId}
+        AND r.revision_id=coalesce(rel.revision_id,page.revision_id)
+        AND r.version_id=coalesce(rel.revision_version_id,page.revision_version_id)
+      LEFT JOIN business.scoring_rule_revision_metadata scores ON scores.project_id=r.project_id
+        AND scores.revision_id=r.revision_id AND scores.version_id=r.version_id
+      LEFT JOIN business.source_versions v ON v.project_id=r.project_id
+        AND v.source_version_id=r.evidence_references->0->'sourceVersion'->>'entityId'
+        AND v.version_id=r.evidence_references->0->'sourceVersion'->>'versionId'
+        AND v.access_status='ready' AND (${allowed})
+      LEFT JOIN business.source_deliveries d ON d.project_id=v.project_id AND d.source_delivery_id=v.source_delivery_id
+      ORDER BY page.updated_at DESC, page.definition_id ASC
     `.execute(this.#db);
     const counted = await sql<{ total_count: string | number }>`
       SELECT count(*)::bigint AS total_count FROM (${filtered}) AS counted_state
@@ -919,6 +951,7 @@ export class PostgresKnowledgeGovernanceReadAdapter implements KnowledgeGovernan
       },
       definitionType: row.definition_type as KnowledgeDefinitionTypeV1,
       ...(row.subject_key ? { subjectKey: row.subject_key } : {}),
+      ...(row.summary ? { summary: row.summary } : {}),
       lifecycleStatus: row.lifecycle_status as KnowledgeGovernanceLifecycleFilterV1,
       ...(row.revision_id === null || row.revision_version_id === null
         ? {}

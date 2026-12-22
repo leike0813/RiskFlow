@@ -11,6 +11,7 @@ import {
   type ApprovalSubmissionRefV1,
   type ModuleBranchV1,
 } from "@riskflow/contracts/ports";
+import type { ApprovalPointV1 } from "@riskflow/contracts/vocabulary";
 import { Card } from "../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { PageStateView } from "../components/PageStateView";
@@ -36,7 +37,7 @@ import { useResponseReceipt } from "./assessmentResponseShared";
 import { ResponseMonitoringPicker } from "./ResponseExecutionSection";
 import { AssessmentScoringReview } from "./AssessmentScoringReview";
 import { calibrationOperationSummary } from "./ResponseCalibrationSection";
-import { ResponseRecordLink } from "./responseShared";
+import { ResponseRecordLink, UnitLabel } from "./responseShared";
 import "./ReviewDetailPage.css";
 
 type IdentificationReviewDetailView = {
@@ -50,6 +51,30 @@ export const approvalLabels = {
   "scoring-acceptance": "指标评分",
   "response-adoption": "处置建议",
   "calibration-approval": "校准建议",
+};
+
+const targetKindLabels: Record<string, string> = {
+  "identification-group": "识别候选分组",
+  "assessment-record": "风险评估记录",
+  "recommendation-candidate": "处置建议候选",
+  "calibration-suggestion": "校准建议",
+};
+
+export const approvalTargetLabel = (ref: ApprovalSubmissionRefV1) =>
+  targetKindLabels[ref.targetRef.kind] ?? approvalLabels[ref.approvalPoint];
+
+export const approvalPointEffect: Record<ApprovalPointV1, string> = {
+  "identification-acceptance": "阻塞识别入账生效",
+  "scoring-acceptance": "阻塞评估定级生效",
+  "response-adoption": "单独逐项采纳 · 不参与批量",
+  "calibration-approval": "批准生成未发布草案",
+};
+
+export const approvalPointConsequence: Record<ApprovalPointV1, string> = {
+  "identification-acceptance": "通过后识别候选可按原结果登记；退回只回到本次提交处理。",
+  "scoring-acceptance": "通过后评分定级生效；退回需补充或修订依据。",
+  "response-adoption": "采纳后生成正式处置建议，不自动执行。",
+  "calibration-approval": "批准只生成未发布校准草案，不直接改变现行配置。",
 };
 const statusLabels = {
   submitted: "待决定",
@@ -459,7 +484,7 @@ export function IdentificationCandidateSection({
 }
 
 /**
- * 校准逐项确定性校验：只读列表。
+ * 校准建议明细：只读列表。
  * 逐项结果不构成部分接受——人工决定始终是整个建议的批准生成草稿／拒绝／退回。
  */
 export function CalibrationValidationList({
@@ -469,16 +494,6 @@ export function CalibrationValidationList({
 }) {
   return (
     <div className="rv-calibration">
-      <dl className="rv-field-grid">
-        <div className="rv-field">
-          <dt>建议状态</dt>
-          <dd className="mono">{validation.status}</dd>
-        </div>
-        <div className="rv-field">
-          <dt>校验策略</dt>
-          <dd>已登记确定性校验策略</dd>
-        </div>
-      </dl>
       {validation.rationale && <p>{validation.rationale}</p>}
       {validation.operations.length === 0 ? (
         <p className="rv-muted">该建议没有登记确定性校验项。</p>
@@ -510,7 +525,7 @@ export function CalibrationValidationList({
         </ul>
       )}
       <p className="rv-muted" data-review-calibration-decision="whole-suggestion">
-        逐项校验只读；人工决定只作用于整个建议，不提供逐项接受、也不直接改配置。
+        本次决定适用于整份建议。
       </p>
       <TechnicalDetails
         items={[{ label: "校验策略", value: validation.validationPolicyRef.versionId }]}
@@ -626,9 +641,28 @@ export function ApprovalBody({ detail, onDecided, readOnly = false }: BodyProps)
           <StatusTag tone={statusTone}>{statusLabels[detail.status]}</StatusTag>
           <span className="rv-summary-time">{formatLocalDateTimeV1(detail.submittedAt)}</span>
         </div>
-        {detail.submissionReason && (
-          <div className="rv-reason-box">提交理由：{detail.submissionReason}</div>
-        )}
+        <dl className="rv-field-grid" data-approval-summary="true">
+          <div className="rv-field">
+            <dt>对象类型</dt>
+            <dd>{approvalTargetLabel(ref)}</dd>
+          </div>
+          <div className="rv-field">
+            <dt>办理范围</dt>
+            <dd>{detail.unit ? <UnitLabel unit={detail.unit} /> : "工程范围"}</dd>
+          </div>
+          <div className="rv-field">
+            <dt>提交人</dt>
+            <dd>{detail.submitterName ?? detail.submittedByActorId}</dd>
+          </div>
+          <div className="rv-field">
+            <dt>提交建议或理由</dt>
+            <dd>{detail.submissionReason ?? "未登记；请逐项核对对象与依据"}</dd>
+          </div>
+          <div className="rv-field">
+            <dt>决定后果</dt>
+            <dd>{approvalPointConsequence[ref.approvalPoint]}</dd>
+          </div>
+        </dl>
         {decision && (
           <div className="rv-reason-box">
             <strong>{decisionLabels[decision.decision.kind] ?? decision.decision.kind}</strong> ·{" "}

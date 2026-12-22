@@ -3809,6 +3809,12 @@ export const createPostgresLocalIdentityAccess = (
       const root = current.scopeNodes.find(
         (node) => node.scopeId === current.project.root_scope_id,
       )!;
+      const frozenScopes = recorded.context.spatialScopeRefs.flatMap((ref) => {
+        const node = current.scopeNodes.find(
+          (node) => node.scopeId === ref.reference.entityId && node.status === "active",
+        );
+        return node === undefined ? [] : [scopeRef(node.scopeId, node.revisionId)];
+      });
       const visible: SourceVersionRefV1[] = [];
       for (const source of sources) {
         const policy = await querySourcePolicy(
@@ -3830,17 +3836,15 @@ export const createPostgresLocalIdentityAccess = (
           scopeNodes: current.scopeNodes,
           requireBody: true,
         });
-        const frozenScopes = recorded.context.spatialScopeRefs.flatMap((ref) => {
-          const node = current.scopeNodes.find(
-            (node) => node.scopeId === ref.reference.entityId && node.status === "active",
-          );
-          return node === undefined ? [] : [scopeRef(node.scopeId, node.revisionId)];
-        });
-        if (
-          access.bodyAllowed &&
-          allSpatialScopesCovered(frozenScopes, policy.spatialScopeRefs, current.scopeNodes)
-        )
-          visible.push(source);
+        if (!access.bodyAllowed) continue;
+        // 成员须有整份正文权限，识别任务可使用本区段与其他区段共用的依据。
+        const matches =
+          branch === "knowledge-modeling.hybrid-evidence"
+            ? policy.spatialScopeRefs.some((ref) =>
+                allSpatialScopesCovered(frozenScopes, [ref], current.scopeNodes),
+              )
+            : allSpatialScopesCovered(frozenScopes, policy.spatialScopeRefs, current.scopeNodes);
+        if (matches) visible.push(source);
       }
       await appendSecurityAudit(
         tx,

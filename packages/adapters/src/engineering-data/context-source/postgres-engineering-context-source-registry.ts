@@ -1519,7 +1519,9 @@ export class PostgresEngineeringContextSourceRegistry
       const current = await readUnitRun?.(request);
       if (current !== "idle") {
         preflight.canStart = false;
-        let message = current ? "本单元已有在途运行" : "工程尚未配置识别运行策略";
+        let message = current
+          ? "本单元已有在途运行"
+          : "请运维人员为本工程配置运行绑定和识别策略，重载后再预检。";
         if (typeof current === "object") {
           if ("blocked" in current) message = current.blocked;
           else if ("resumeKnowledge" in current) {

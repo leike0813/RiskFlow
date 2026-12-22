@@ -2384,7 +2384,7 @@ describe("C11 PostgreSQL context/source registry", () => {
       result: { kind: "binding" },
     });
     if (created.kind !== "succeeded" || created.result.kind !== "binding") return;
-    const preflight = async (id: string, target = unit) =>
+    const preflight = async (id: string, target = unit, managementOnly = false) =>
       fixture.registry.unitPreflight(
         {
           ...(await envelope(id, "risk-identification.preflight-unit")),
@@ -2392,7 +2392,7 @@ describe("C11 PostgreSQL context/source registry", () => {
           unit: target,
           payload: { projectRevisionRef: state.projectRevisionRef },
         },
-        async () => "idle",
+        managementOnly ? undefined : async () => "idle",
       );
     expect(await preflight("unit-before-cleaning")).toMatchObject({
       kind: "succeeded",
@@ -2503,6 +2503,10 @@ describe("C11 PostgreSQL context/source registry", () => {
     if (cleared.kind !== "succeeded" || cleared.result.kind !== "process") return;
     const readyUnit = { ...unit, businessSpatialScopeRef: cleared.result.businessSpatialScopeRef };
     const ready = await preflight("unit-can-start", readyUnit);
+    expect(await preflight("unit-management-only", readyUnit, true)).toMatchObject({
+      kind: "succeeded",
+      result: { canStart: false, readableSegmentCount: 1, missing: [expect.any(String)] },
+    });
     expect(ready, JSON.stringify(ready)).toMatchObject({
       kind: "succeeded",
       result: { canStart: true, readableSegmentCount: 1, unboundSegmentCount: 1 },

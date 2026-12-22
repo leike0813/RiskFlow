@@ -3313,7 +3313,11 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
           sameRef(fact.memberRef.reference, member.memberRef.reference),
         );
         if (!fact || fact.contentDigest !== member.contentDigest)
-          throw incomplete("retrieval-member-missing", reviewedRow.retrievalArtifactSetRef);
+          throw incomplete(
+            "retrieval-member-missing",
+            reviewedRow.retrievalArtifactSetRef,
+            input.workItemRef,
+          );
         retrievalEvidence.push({
           memberRef: member.memberRef,
           source: member.source,
@@ -3355,10 +3359,18 @@ export class IdentificationContextService implements RetrievalReviewTaskPortV1 {
       }
       const entry = entryOf(read, member.sourceKind, member.sourceEntryId);
       if (entry === undefined)
-        throw incomplete("retrieval-member-missing", reviewedRow.retrievalArtifactSetRef);
+        throw incomplete(
+          "retrieval-member-missing",
+          reviewedRow.retrievalArtifactSetRef,
+          input.workItemRef,
+        );
       const text = retrievalMemberText(member.sourceKind, entry);
       if (!text)
-        throw incomplete("retrieval-member-text-missing", reviewedRow.retrievalArtifactSetRef);
+        throw incomplete(
+          "retrieval-member-text-missing",
+          reviewedRow.retrievalArtifactSetRef,
+          input.workItemRef,
+        );
       retrievalEvidence.push({
         memberRef: member.memberRef,
         sourceKind: member.sourceKind,

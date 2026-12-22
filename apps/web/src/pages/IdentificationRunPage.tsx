@@ -113,6 +113,8 @@ const workItemFailureLabel: Record<string, string> = {
   "model-context-persistence": "识别依据保存失败",
   "retrieval-review-cancelled": "检索审阅已取消",
   "retrieval-review-failed": "检索审阅失败",
+  "retrieval-member-missing": "已选依据不可用，请核对资料范围和读取权限",
+  "retrieval-member-text-missing": "已选依据缺少正文",
   "retrieval-review-invalid-pool": "补充检索的资料范围无效",
   "retrieval-review-no-selected-evidence": "未选中可用证据",
 };

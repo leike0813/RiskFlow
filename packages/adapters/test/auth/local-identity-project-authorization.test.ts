@@ -1189,6 +1189,38 @@ describe.sequential("local identity and project authorization", () => {
       registeredByAccountId: roleAccountIds["business-viewer"]!,
     });
     sourceGrantId = sourceCreated.resultRef.entityId;
+    const shared = { ...sourceOne, reference: { entityId: "shared-basis", versionId: "1" } };
+    const viewer = roleAccountIds["business-viewer"]!;
+    await access!.administerProject({
+      kind: "revise-source-access",
+      projectId: "project-a",
+      commandId: "shared-basis",
+      idempotencyKey: "shared-basis",
+      expectedVersion: "none",
+      authorizationContextRef: managerRegistrationContext!.authorizationContextRef,
+      sourceVersionRef: shared,
+      visibility: "restricted",
+      allowedAccountIds: [viewer, roleAccountIds.child!],
+      spatialScopeRefs: [rootScopeRef!, childScopeRef!],
+      registeredByAccountId: viewer,
+    });
+    for (const actorId of [viewer, roleAccountIds.child!, roleAccountIds["field-responder"]!]) {
+      const { context } = await access!.authorizeBusinessAction({
+        actorId,
+        projectId: "project-a",
+        branch: "knowledge-modeling.hybrid-evidence",
+        actions: ["start-identification"],
+        invocationId: `shared-basis-${actorId}`,
+        requestedSpatialScopeRefs: [childScopeRef!],
+        requestedSourceVersionRefs: [],
+      });
+      expect(
+        await access!.filterVisibleSources!({
+          authorization: context,
+          sourceVersionRefs: [shared, sourceOne],
+        }),
+      ).toEqual(actorId === viewer ? [shared] : []);
+    }
     const viewerEvidence = await access!.authorize({
       invocation: { kind: "human-session", sessionToken: roleSessionTokens["business-viewer"]! },
       invocationId: "authorize-viewer-source-one",

@@ -1827,6 +1827,7 @@ describe("C21 relationship-context and retrieval review", () => {
         pool: entry.pool,
         poolRank: 1,
       }));
+      let visible = true;
       const harness = makeHarness({
         payload: {
           ...baseline,
@@ -1927,7 +1928,7 @@ describe("C21 relationship-context and retrieval review", () => {
                 expect(frozen.requestedPool).toBe("reference");
               return {
                 manifests: [],
-                members: (byPool ? pooledMembers : [member]).map((source) => ({
+                members: (visible ? (byPool ? pooledMembers : [member]) : []).map((source) => ({
                   ...source,
                   text: "冻结检索原文",
                 })) as never,
@@ -2045,6 +2046,12 @@ describe("C21 relationship-context and retrieval review", () => {
           workItemRef,
           authorization: authorization(),
         });
+      visible = false;
+      await expect(assemble()).rejects.toMatchObject({
+        details: { blockerKind: "retrieval-member-missing" },
+        workItemRef,
+      });
+      visible = true;
       if (pending) {
         await expect(assemble()).rejects.toMatchObject({
           details: { blockerKind: "rule-fact-input-required" },

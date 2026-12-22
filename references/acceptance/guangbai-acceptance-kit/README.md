@@ -29,6 +29,8 @@ node scripts/acceptance/guangbai/environment.mjs --batch "$BATCH"
 1. 核对 `environment.json` 中的空库回执、正式迁移版本及构建标识。用输出的 `baseUrl` 打开真实 Chromium，核对实际浏览器版本与 `host.json` 一致。初始系统管理员通过输出的 `login` 和私有 `passwordFile` 登录改密，经界面开通工程与两个角色互斥的账号。
 2. 初始配置仅支持管理。按本次工程标识和实际部署准备完整业务配置，放在输出的 `configFile` 同目录下的 `business.json`。配置沿用官方格式，将批准的策略目录文件放在该私有目录内，`policyCatalog.filePath` 使用其绝对路径，`catalogRef` 与文件及绑定一致。可设置 `policyCatalog`、`models`、`sourceIngestionBindings`、`projectBindings`、`governancePreparationBindings`、`retrievalQuality`、`documentConversion` 和补充的 `database.secretFileRefs`。模型、MinerU、嵌入服务与所需凭据由部署方提供。只在该私有目录保存配置和秘密，禁止放入批次证据。
 3. 在无在途业务时向环境进程发送 `kill -HUP <输出的 pid>`。预检通过后 API 和 Worker 在原库、原地址重启，收到 `activeConfig` 后核对工程数量和可用性。重载失败时先核对配置和原服务，未就绪的步骤记 BLOCKED。
+   - 运维核对 `projectBindings` 包含本次工程及其流程、清洗、识别和评估策略。资料理解与治理准备单独启用时，仍需配置完整运行绑定。真实业务模型验收使用 MiniMax 中国端点 `https://api.minimax.cn/v1` 的 `DeepSeek-Flash`。
+   - 项目管理员核对本工程已发布的工序模型、评估配置和指标，确认编制策略可用，再编制并确认工程规则。核对机理与检索索引就绪，完成工程资料清洗准备并绑定到单元，重新预检。缺少发布时记录具体缺项，不借用其他工程的发布引用。
 4. 用户按[任务卡](任务卡.md)分三段切换账号执行，逐次记录求助。调试组与留出组分开，输入不夹带预期标签。以真实发布、运行和决定为准，缺少预警等前置事实就登记阻塞。
 5. 用有权读取本工程的当前会话取证。通过私密输入设置环境变量 `RISKFLOW_SESSION_COOKIE`（Cookie 请求头的值），`RISKFLOW_CA` 指向本次输出的 `tlsCaPath`。禁止把会话值写入命令历史、截图或记录。工程、风险记录标识和版本均取本批回执。有多次评估时追加 `--assessment "$ASSESSMENT"`，值为链边上的评估标识和版本，以 `@` 连接。
 

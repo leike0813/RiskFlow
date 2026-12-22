@@ -22,6 +22,14 @@
 - [评估记录](new-assessment.png) 3bed764b 与 ee0eb3ef 均为 P=3、C=8、第 3 级暂评。压力 177 kPa，沉降 8.6 mm 达到 5 mm 阈值。地层项缺少资料取值，未参与评分。
 - 对两条预警选同一模拟现场 gb07-s03-may12-resourced 第 1 版。渗流突涌 7814fbec 经任务 dd44d31f 得到[正式建议](new-recommendation.png) 5cce40f9，[追溯 7/8](new-trace-0.png) 可打开同版本。过挖与地表沉降 a7ae6af4 经任务 c4cee5f6 返回规范校验不通过，措施 04 缺监测记录及交班日志的复核依据，[追溯 6/8](new-trace-1.png) 无建议入口。未代为采纳、执行或登记偏差。
 
+## 归档后实机回归
+
+2026-12-22，基线 `b919cbfc31f219b4e0906ef7bd6c29eae2cd996e`，合成样本，待甲方复核。广白隔离副本，桌面 Google Chrome、HTTPS Cookie、真实 PostgreSQL、Qdrant、API 和 Worker。用 `node_modules/.bin/tsc -b apps/api apps/worker apps/web` 与 `node_modules/.bin/vite build apps/web` 构建。业务模型为 MiniMax 中国端点 `https://api.minimax.cn/v1` 的 DeepSeek-Flash。
+
+- IP-01 保留《编制依据.md》原两名指定账号和下穿铁路段，增加主线区段。09:29:00 在 GB-LINE-SEC01 模拟断面启动刀盘扩径识别，运行 `ef1669a2f553a51bbe80dedd1007fa1d` 通过 I1，[进入 I3](cross-scope-i3.png)。按《13-主线刀盘行程与复测.md》第 5、7 行登记核查满足。
+- IP-02 检索审阅任务 `a0741905` 于 09:30:27 完成。数据库已登记 reviewed-retrieval，尚未生成本次 model-context。此时将《编制依据.md》恢复为仅下穿铁路段，回读确认两名指定账号不变。预检后继续原识别，页面返回已提交，运行[完成 I9 汇总](withdrawn-work-item.png)。[工作项结果](withdrawn-summary.png)显示已选依据不可用，计划 1、完成 0、失败 1、零结果 0，未生成新模型上下文。其他工作项不受影响由原多项自动化用例覆盖。
+- IP-03 另开管理模式 API，使用同一隔离库，工程运行绑定及对应检索质量数据集为空。[单元预检](management-preflight.png)保留 5 个可读段落和 3 个未绑定段落，可启动 0，提示运维配置本工程运行绑定与识别策略后重载。此次未验证全新空库到自动评估。
+
 ## 浏览器套件
 
 使用桌面 Google Chrome，单工作进程、零重试。运行 apps/web/test/browser 下的 assessment-warning-response、engineering-workspace、identification-review 和 simplified-workflow-acceptance 四份规格。部分用例通过请求拦截构造边界场景，真实模型结论仅取上面的业务操作和独立实时测试。

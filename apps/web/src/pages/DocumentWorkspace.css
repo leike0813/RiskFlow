@@ -1,6 +1,7 @@
 @import "./workspaceLayout.css";
 
 .dw-workspace {
+  container: documents / inline-size;
   display: flex;
   flex-direction: column;
   height: calc(100dvh - var(--topbar-height) - 32px);
@@ -292,7 +293,6 @@
   grid-column: 1 / -1;
 }
 
-.dw-file-name,
 .dw-file small {
   white-space: nowrap;
   overflow: hidden;
@@ -300,6 +300,12 @@
 }
 
 .dw-file-name {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   grid-column: 1 / -1;
   font-weight: 600;
 }
@@ -593,7 +599,18 @@
   padding-block: var(--space-4);
 }
 
-@media (max-width: 64rem) {
+@container documents (max-width: 54rem) {
+  .dw-body[data-reading="true"] > .dw-library,
+  .dw-body[data-reading="false"] > .dw-reader:has(.dw-welcome) {
+    display: none;
+  }
+  .dw-body[data-reading="false"]:has(.dw-welcome) > .dw-library {
+    width: 100%;
+    max-height: none;
+    border: 0;
+  }
+}
+@container documents (max-width: 40rem) {
   .dw-toolbar {
     grid-template-columns: minmax(0, 1fr);
     align-items: stretch;

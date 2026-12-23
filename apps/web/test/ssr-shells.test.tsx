@@ -957,16 +957,21 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
       evidenceLocator: { sourceSegmentId: "segment-1" },
       modelConfidence: 0.87,
     };
+    const candidateSetRef = {
+      kind: "identification-candidate-set" as const,
+      reference: { entityId: "revision-1", versionId: "v1" },
+    };
     const html = renderToStaticMarkup(
       <IdentificationCandidateSection
         detail={{
-          revisedCandidateRefs: [],
+          revisedCandidateRefs: [candidateSetRef],
           reviewCandidates: [
             {
               candidateRef: {
                 kind: "content-artifact",
                 reference: { entityId: "candidate-artifact-1", versionId: "v2" },
               },
+              revisions: [{ candidateSetRef, output: { ...output, riskEvent: "changed-event" } }],
               candidateId: "candidate-1",
               candidateVersion: 2,
               nodeId: "node-1",
@@ -978,9 +983,10 @@ describe("CH-9 助手共享正文与统一复核详情", () => {
     );
     expect(html).toContain('data-review-candidate-body-state="ready"');
     expect(html).toContain('data-identification-candidate-body="candidate-artifact-1"');
-    for (const value of ["source-1", "factor-1", "event-1", "triggers", "segment-1", "0.87"]) {
+    for (const value of ["source-1", "factor-1", "event-1", "changed-event", "triggers", "0.87"]) {
       expect(html).toContain(value);
     }
+    expect(html).not.toContain("segment-1");
     expect(html).not.toContain("data-review-decision=");
   });
 
@@ -1519,7 +1525,7 @@ describe("CH-9 搜索面板与待办承载", () => {
     expect((matrixHtml.match(/data-scope-matrix-cell="true"/g) ?? []).length).toBe(2);
     expect(matrixHtml).toContain('aria-pressed="true"');
     expect(matrixHtml).toContain("补充勘察报告");
-    expect(matrixHtml).toContain("未绑定泛化工序");
+    expect(matrixHtml).toContain("未选工序分类");
 
     const drawerHtml = renderToStaticMarkup(
       <MemoryRouter>

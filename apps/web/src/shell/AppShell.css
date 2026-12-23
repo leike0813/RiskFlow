@@ -673,6 +673,13 @@ button[disabled] {
   font-weight: 500;
 }
 
+.todo-preview {
+  justify-self: start;
+  color: var(--text);
+  font-size: var(--text-xs);
+}
+
+.todo-items li > p,
 .todo-items .technical-details {
   grid-column: 1 / -1;
 }

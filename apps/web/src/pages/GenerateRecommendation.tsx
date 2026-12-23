@@ -1,3 +1,5 @@
+import { recommendationBlockMessage } from "@riskflow/contracts";
+import { useAssistantSelection } from "../agent/AssistantDialog";
 import { useState } from "react";
 import { clientError, type PreparedCommandV1 } from "../api/client";
 import {
@@ -28,15 +30,6 @@ const resumeRequest = (key: string, request: PreparedCommandV1) => {
   }
   return request;
 };
-const reasons: Record<string, string> = {
-  "measure-category-unbound": "请系统管理员在处置策略中绑定该风险或其原机理条目的类别。",
-  "measure-candidates-empty": "请项目管理员核对措施库的风险类别、适用条件和预警触发类型。",
-  "measure-candidates-unavailable": "请项目管理员核对措施库发布与处置配置。",
-  "site-context-missing": "请系统管理员补充本区段可读的现场记录。",
-  "agent-task-failed": "建议生成失败。请在智能助手任务中查看失败原因。",
-  "task-unavailable": "请刷新并打开当前版本的未关闭任务。",
-  "recommendation-validation-rejected": "请项目管理员核对工程规则及现场限制。",
-};
 
 export default function GenerateRecommendation({
   task,
@@ -52,6 +45,16 @@ export default function GenerateRecommendation({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const site = sites[index];
+  useAssistantSelection(
+    scope?.kind === "project" ? scope.projectId : undefined,
+    site && task.unit && !pending && !busy
+      ? { kind: "generateRecommendation", task: task.taskRef.reference, site: site.siteContextRef }
+      : undefined,
+    () => {
+      select(-1);
+      refresh();
+    },
+  );
   if (scope?.kind !== "project") return null;
   const key =
     "riskflow:recommendation:" +
@@ -87,7 +90,7 @@ export default function GenerateRecommendation({
           setMessage("正在生成建议，可稍后查看结果。");
           break;
         case "blocked":
-          setMessage(reasons[result.reasonCode] ?? "请核对处置依据后重试。");
+          setMessage(recommendationBlockMessage(result.reasonCode));
           break;
         case "recorded":
         case "candidate":

@@ -1601,6 +1601,9 @@ const stageI1: StageHandlerV1 = async ({ ports, run, state }) => {
     };
   else if (!priorSnapshot && ports.governedInput) {
     const prepared = await ports.governedInput.prepare({
+      ...(run.currentResume?.kind === "knowledge-ready" && run.currentResume.projectRuleReleaseRef
+        ? { projectRuleReleaseRef: run.currentResume.projectRuleReleaseRef }
+        : {}),
       projectId: run.projectId,
       actorId: run.actorId,
       requestId: actionIdFor(run, "I1:governed-input"),

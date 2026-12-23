@@ -3031,12 +3031,33 @@ describe.sequential("PostgreSQL risk identification read adapter (C33)", () => {
       candidateSetVersions: [sha("review-body-candidate-set")],
     });
     const payload = { runRef: seeded.runRef, reviewGroupRef: seeded.pendingGroupRef };
+    const query = readQuery(f, "run-read", payload);
+    const groups = [
+      seeded.pendingGroupRef,
+      {
+        ...seeded.pendingGroupRef,
+        reference: { ...seeded.pendingGroupRef.reference, versionId: "other" },
+      },
+    ];
+    const summaries = await f.reader.readGroupSummaries({
+      projectId: query.projectId,
+      actorId: query.actorId,
+      groups,
+    });
+    expect(summaries.size).toBe(1);
+    expect(summaries.get(seeded.pendingGroupRef)).toBe("event");
     const result = await f.reader.read(readQuery(f, "run-read", payload));
     expect(result).toMatchObject({
       kind: "succeeded",
       result: {
         reviewCandidates: [
           {
+            evidenceReferences: [
+              {
+                locator: { sourceSegmentId: "segment-c33" },
+                sourceVersion: plainRef("source-version-c33"),
+              },
+            ],
             correctionSource: {
               sourceCandidateSetRef: seeded.candidateSetRefs[0],
               sourceValidatedCandidateSetRef: refOf(
@@ -3057,9 +3078,10 @@ describe.sequential("PostgreSQL risk identification read adapter (C33)", () => {
             },
           },
         ],
-        revisedCandidateRefs: seeded.candidateSetRefs,
       },
     });
+    if (result.kind !== "succeeded") throw new Error();
+    expect(result.result.revisedCandidateRefs).toBeUndefined();
     const other = await seedCompletedRun(f, { suffix: "review-other", validAt: TIMESTAMP });
     for (const reviewGroupRef of [
       other.pendingGroupRef,

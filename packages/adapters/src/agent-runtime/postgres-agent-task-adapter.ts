@@ -122,6 +122,10 @@ import {
   AgentTaskResultRefV1Schema,
   DiagnosticArtifactRefV1Schema,
   AgentTaskRefV1Schema,
+  IdentificationSupplementCommandV1Schema,
+  type IdentificationSupplementCommandV1,
+  type IdentificationSupplementResultV1,
+  type ContentArtifactRefV1,
   AgentTaskTypeV1Schema,
   AuthorizationContextV2Schema,
   CancelAgentTaskCommandV1Schema,
@@ -166,7 +170,7 @@ import {
 import { PostgresPersistenceError, mapPostgresError } from "../postgres/pool.js";
 import { RuleRuntimeFactRevisionV1Schema } from "@riskflow/contracts/project-rules";
 import { getPostgresTransaction, PostgresTransactionUnit } from "../postgres/transaction-unit.js";
-import { placementsOutsideUnit } from "../evaluation-units/unit-placement.js";
+import { placementsOutsideUnit, readUnitPlacement } from "../evaluation-units/unit-placement.js";
 import type { PostgresDatabase } from "../postgres/types.js";
 import type { PostgresLocalIdentityAccess } from "../auth/postgres-local-identity-access.js";
 
@@ -2562,6 +2566,106 @@ export class PostgresAgentTaskAdapter
     return { evidence: written, revision };
   }
 
+  async #checkSupplement(
+    valid: Pick<IdentificationSupplementCommandV1, "unit" | "projectId">,
+    taskRef: AgentTaskRefV1,
+    supplement: {
+      kind: string;
+      partialResultRef: ContentArtifactRefV1;
+      recordArtifactRef?: ContentArtifactRefV1;
+    },
+    current: AgentTaskSnapshotV1,
+    context: TransactionContextV1,
+  ) {
+    const parent = current.envelope.parentRunRef;
+    if (
+      !parent ||
+      (supplement.kind === "record-site-note" &&
+        (!valid.unit ||
+          !isDeepStrictEqual(
+            valid.unit,
+            await readUnitPlacement(getPostgresTransaction(context), valid.projectId, {
+              factKind: parent.kind,
+              ...parent.reference,
+            }),
+          ))) ||
+      (
+        await placementsOutsideUnit(getPostgresTransaction(context), {
+          projectId: valid.projectId,
+          unit: valid.unit,
+          facts: [
+            taskRef,
+            parent,
+            supplement.partialResultRef,
+            ...(supplement.recordArtifactRef ? [supplement.recordArtifactRef] : []),
+          ].map((ref) => ({ factKind: ref.kind, ...ref.reference })),
+        })
+      ).size > 0
+    ) {
+      throw new AgentRuntimeError(
+        makeAgentError({
+          code: "AGENT_AUTHORIZATION_DENIED",
+          category: "authorization",
+          stage: "resume.rule-facts.scope",
+          taskRef,
+        }),
+      );
+    }
+  }
+
+  async recordSiteNote(
+    command: IdentificationSupplementCommandV1,
+  ): Promise<IdentificationSupplementResultV1> {
+    try {
+      const valid = IdentificationSupplementCommandV1Schema.parse(command);
+      const note = valid.payload;
+      if (note.kind !== "record-site-note") throw new Error("INVALID_NOTE");
+      const taskRef = note.agentTaskRef;
+      const { branch } = resumePermission(true);
+      await this.#verify(valid.authorization, valid.projectId, branch, valid.commandId);
+      await this.#commandTransaction(
+        commandFor({ ...valid, kind: branch, payload: valid }),
+        taskRef,
+        branch,
+        async (transaction, current, _now, context) => {
+          await this.#checkSupplement(valid, taskRef, note, current, context);
+          const wait = current.execution?.domainReview;
+          if (
+            !wait ||
+            !("partialResultRef" in wait) ||
+            wait.siteNote ||
+            current.envelope.taskType !== "rule-fact-extraction" ||
+            current.state.taskVersion !== note.expectedTaskVersion ||
+            current.state.status !== "waiting-user-confirmation" ||
+            !isDeepStrictEqual(wait.partialResultRef, note.partialResultRef)
+          )
+            throw new AgentRuntimeError(
+              makeAgentError({
+                code: "AGENT_STALE_VERSION",
+                category: "concurrency",
+                stage: "task.site-note",
+                taskRef,
+                currentTaskVersion: current.state.taskVersion,
+              }),
+            );
+          await transaction
+            .updateTable("business.agent_tasks")
+            .set({
+              execution: jsonValue({
+                ...current.execution,
+                domainReview: { ...wait, siteNote: note.text },
+              }),
+            })
+            .where("agent_task_id", "=", taskId(taskRef))
+            .execute();
+        },
+      );
+      return { kind: "succeeded", result: { kind: "site-note-recorded", agentTaskRef: taskRef } };
+    } catch (error) {
+      return { kind: "failed", error: this.#moduleError(error, command.projectId) };
+    }
+  }
+
   async resumeTask(command: ResumeAgentTaskCommandV1) {
     try {
       const valid = ResumeAgentTaskCommandV1Schema.parse(command);
@@ -2596,33 +2700,7 @@ export class PostgresAgentTaskAdapter
         taskRef,
         branch,
         async (transaction, current, now, context) => {
-          if (structured) {
-            const parent = current.envelope.parentRunRef;
-            if (
-              !parent ||
-              (
-                await placementsOutsideUnit(getPostgresTransaction(context), {
-                  projectId: valid.projectId,
-                  unit: valid.unit,
-                  facts: [
-                    taskRef,
-                    parent,
-                    supplement.partialResultRef,
-                    ...(supplement.kind === "attach-record" ? [supplement.recordArtifactRef] : []),
-                  ].map((ref) => ({ factKind: ref.kind, ...ref.reference })),
-                })
-              ).size > 0
-            ) {
-              throw new AgentRuntimeError(
-                makeAgentError({
-                  code: "AGENT_AUTHORIZATION_DENIED",
-                  category: "authorization",
-                  stage: "resume.rule-facts.scope",
-                  taskRef,
-                }),
-              );
-            }
-          }
+          if (structured) await this.#checkSupplement(valid, taskRef, supplement, current, context);
           if (reviewSupplement && reviewResume) {
             const wait = current.execution?.domainReview;
             if (

@@ -1046,7 +1046,7 @@ test("修正候选取上游精确引用进入确认，取消不提交", async ({
       version: task.reference.versionId,
     }),
   );
-  await page.getByRole("combobox", { name: "修正候选" }).selectOption({ index: 0 });
+  await expect(page.getByRole("combobox", { name: "修正候选" })).toHaveCount(0);
   const writes = [];
   page.on("request", (request) => {
     if (request.url().includes("/commands/")) writes.push(request.url());

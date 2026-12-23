@@ -17,6 +17,7 @@ import {
   VersionReferenceSchema,
 } from "../common/index.js";
 import {
+  KnowledgeReleaseRefV1Schema,
   AcceptanceRouteSetRefV1Schema,
   ContentArtifactRefV1Schema,
   AgentTaskRefV1Schema,
@@ -146,6 +147,7 @@ export type ProjectRuleCompilationInputSnapshot = z.infer<
 
 /** 与来源版本和段集合按同一索引对齐，避免复制整份来源引用。 */
 const unitSelection = z.strictObject({
+  projectRuleReleaseRef: KnowledgeReleaseRefV1Schema.optional(),
   unit: EvaluationUnitRefV1Schema,
   assessmentMonitoringSnapshotRefs: z.array(MonitoringSnapshotRefV1Schema).optional(),
   processBindings: z

@@ -2,11 +2,22 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import {
+  type AssistantSelection,
+  acceptsSelection,
+  directRequest,
+  selectionActions,
+  recommendationBlockMessage,
+  RuleCompilationCommandV1Schema,
+  RuleCompilationCommandResultV1Schema,
   VersionReferenceSchema,
   type EvaluationUnitRefV1,
   type VersionReference,
 } from "@riskflow/contracts";
 import {
+  IdentificationSupplementSuccessV1Schema,
+  MonitoringCatalogSeriesDetailV1Schema,
+  ProjectionExportSuccessV1Schema,
+  KnowledgeGovernanceSuccessV1Schema,
   RecommendationSuccessV1Schema,
   EngineeringFreezeSuccessV1Schema,
   WarningResponseRecordSuccessV1Schema,
@@ -16,8 +27,15 @@ import {
   UnitPreflightV1Schema,
   StartWorkflowRunResultV1Schema,
 } from "@riskflow/contracts/ports";
-import type { LocalIdentityAccessV1 } from "@riskflow/core/access";
 import {
+  MonitoringDeliveryCommandV1Schema,
+  type MonitoringDeliveryCommandV1,
+  type MonitoringDeliveryReceiptV1,
+  SourceImportCommandV1Schema,
+} from "@riskflow/contracts/engineering-workspace";
+import type { BuildApiOptionsV1 } from "./app.js";
+import {
+  KnowledgeDraftPayloadSchema,
   activeHttpRouteCatalog,
   assembleCommandRequest,
   assembleQueryRequest,
@@ -28,9 +46,25 @@ import {
 } from "./http.js";
 
 export type AssistantToolContext = {
+  selection?: AssistantSelection | undefined;
+  submitMonitoring?:
+    | ((
+        command: MonitoringDeliveryCommandV1,
+        actorId: string,
+        signal: AbortSignal,
+      ) => Promise<MonitoringDeliveryReceiptV1>)
+    | undefined;
+  saveDraft?:
+    | ((
+        body: unknown,
+        actorId: string,
+        scope: EvaluationUnitRefV1["businessSpatialScopeRef"],
+        signal: AbortSignal,
+      ) => Promise<unknown>)
+    | undefined;
   runRequest?: (<T>(operation: () => T) => T) | undefined;
   ports: ApiPortsV1;
-  access: LocalIdentityAccessV1;
+  access: BuildApiOptionsV1["access"];
   sessionToken: string;
   projectId: string;
   actorId: string;
@@ -55,10 +89,14 @@ export async function invokeAssistant(
   const entry = activeHttpRouteCatalog(ports).find((r) => r.branch === branch);
   if (!entry) throw new Error("UNAVAILABLE");
   const requestedAt = new Date().toISOString();
+  let current = entry.mode === "command" ? unit?.businessSpatialScopeRef : undefined;
+  if (current && ctx.access.readCurrentSpatialScopeRef) {
+    current = await ctx.access.readCurrentSpatialScopeRef(projectId, current.reference.entityId);
+    if (!current) throw new Error("UNIT_STALE");
+  }
   const scope = {
     // 查询按 unit 过滤业务记录，授权沿用原读面的可见范围，允许核对跨区段的来源。
-    requestedSpatialScopeRefs:
-      entry.mode === "command" && unit ? [unit.businessSpatialScopeRef] : [],
+    requestedSpatialScopeRefs: current ? [current] : [],
     requestedSourceVersionRefs: sources.map((reference) => ({
       kind: "source-version" as const,
       reference,
@@ -137,50 +175,129 @@ export async function preflight(ctx: AssistantToolContext) {
 }
 const version = z.string().regex(/^[-A-Za-z0-9._:]+@[-A-Za-z0-9._:]+$/u);
 const versions = z.array(version).min(1).max(20);
-const instant = z.iso.datetime({offset:true});
+const instant = z.iso.datetime({ offset: true });
 
 // 模型标注参数角色，服务端逐项核对本人原话。未识别的限定条件不能当作授权。
-function command(name:string,description:string,verbs:string[],subjects:string[],fields:Record<string,z.ZodType>,extra:string[]=[]){
- const parameters=z.strictObject(fields);
- const accepts=(text:string)=>verbs.some(v=>text.includes(v)) && subjects.every(s=>text.includes(s));
- return {name,description,parameters,accepts,
- targets(text:string,raw:unknown):unknown[]{
-  const parsed=parameters.safeParse(raw);
-  if(!parsed.success || !accepts(text))return [];
-  let rest=text.replaceAll(/\s/gu,"");
-  const values:string[]=[];
-  for(const field of Object.keys(fields)){
-    const value=parsed.data[field];
-    if(value===undefined)continue;
-    const tokens=Array.isArray(value)?value:[value];
-    if(new Set(tokens).size!==tokens.length)return [];
-    const literal=tokens.join("、");
-    const phrase=field+literal;
-    if(!rest.includes(phrase)||rest.indexOf(phrase)!==rest.lastIndexOf(phrase))return [];
-    rest=rest.replace(phrase,"");
-    values.push(literal);
-  }
-  if(!verbs.some(v=>rest.includes(v)))return [];
-  for(const word of [...verbs,...subjects,...extra,"麻烦","帮我","请","现在","立即","直接","把","给我","使用","用","为","对","将","的","一下","吧","，",",","。","！","!"])rest=rest.replaceAll(word,"");
-  if(rest)return [];
-  if(name==="generateRecommendation"){
-    const tasks=versions.parse(parsed.data["处置任务"]);
-    const site=parsed.data["现场"];
-    return tasks.map(id=>({warningResponseTaskRef:tagged("warning-response-task",id),siteContextRef:typeof site==="string"?reference(site):undefined}));
-  }
-  return [values.length?values:{}];
- }};
+function command(
+  name: string,
+  description: string,
+  verbs: string[],
+  subjects: string[],
+  fields: Record<string, z.ZodType>,
+  extra: string[] = [],
+) {
+  const parameters = z.strictObject(fields);
+  const accepts = (text: string) =>
+    verbs.some((v) => text.includes(v)) && subjects.every((s) => text.includes(s));
+  return {
+    name,
+    description,
+    parameters,
+    accepts,
+    targets(text: string, raw: unknown): unknown[] {
+      const parsed = parameters.safeParse(raw);
+      if (!parsed.success || !accepts(text)) return [];
+      let rest = text.replaceAll(/\s/gu, "");
+      const values: string[] = [];
+      for (const field of Object.keys(fields)) {
+        const value = parsed.data[field];
+        if (value === undefined) continue;
+        const tokens = Array.isArray(value) ? value : [value];
+        if (new Set(tokens).size !== tokens.length) return [];
+        const literal = tokens.join("、");
+        const phrase = field + literal;
+        if (!rest.includes(phrase) || rest.indexOf(phrase) !== rest.lastIndexOf(phrase)) return [];
+        rest = rest.replace(phrase, "");
+        values.push(literal);
+      }
+      if (
+        !directRequest(
+          rest,
+          verbs,
+          subjects.filter((s) => !Object.hasOwn(fields, s)),
+          extra,
+        )
+      )
+        return [];
+      if (name === "generateRecommendation") {
+        const tasks = versions.parse(parsed.data["处置任务"]);
+        const site = parsed.data["现场"];
+        return tasks.map((id) => ({
+          warningResponseTaskRef: tagged("warning-response-task", id),
+          siteContextRef: typeof site === "string" ? reference(site) : undefined,
+        }));
+      }
+      return [values.length ? values : {}];
+    },
+  };
 }
-const launch=["启动","开始","发起"];
-const start=command("startIdentification","启动当前范围的风险识别",launch,["识别"],{},["当前","本次","这个","本","单元","工序","范围","风险","一次","做"]);
-const recommendation=command("generateRecommendation","为指定处置任务生成处置建议",["生成"],["处置建议"],{现场:version.optional(),处置任务:versions});
-const assess=command("startAssessment","用评估准备快照启动评估",launch,["评估"],{评估准备快照:version});
-const freeze=command("freezeAssessment","冻结当前风险的评估输入",["冻结"],["评估输入"],{风险记录:version,适用性快照:version,监测快照:versions});
-const monitoring=command("freezeMonitoring","冻结监测快照",["冻结"],["监测序列"],{监测序列:version,截止:instant,可用性策略:version});
-const scoring=command("submitScoring","将已有评分候选送审",["送审"],["评分候选"],{评分候选:version},["提交"]);
-const execution=command("recordExecution","登记本人执行已采纳建议的事实",["登记"],["本人执行"],{已采纳建议:version,时间:instant,依据资料:version,资料段:z.string().regex(/^[-A-Za-z0-9._:]+$/u)});
-const feedback=command("recordFeedback","登记执行反馈",["登记"],["反馈"],{执行记录:version,监测快照:version,反馈工件:version,实际评估:version,时间:instant});
-const calibration=command("createCalibration","根据已完成的任务生成校准建议并送审",["生成"],["校准建议"],{偏差记录:version,任务:version,校验策略:version});
+const launch = ["启动", "开始", "发起"];
+const start = command("startIdentification", "启动当前范围的风险识别", launch, ["识别"], {}, [
+  "当前",
+  "本次",
+  "这个",
+  "本",
+  "单元",
+  "工序",
+  "范围",
+  "风险",
+  "一次",
+  "做",
+]);
+const recommendation = command(
+  "generateRecommendation",
+  "为指定处置任务生成处置建议",
+  ["生成"],
+  ["处置建议"],
+  { 现场: version.optional(), 处置任务: versions },
+);
+const assess = command("startAssessment", "用评估准备快照启动评估", launch, ["评估"], {
+  评估准备快照: version,
+});
+const freeze = command("freezeAssessment", "冻结当前风险的评估输入", ["冻结"], ["评估输入"], {
+  风险记录: version,
+  适用性快照: version,
+  监测快照: versions,
+});
+const monitoring = command("freezeMonitoring", "冻结监测快照", ["冻结"], ["监测序列"], {
+  监测序列: version,
+  截止: instant,
+  可用性策略: version,
+});
+const scoring = command(
+  "submitScoring",
+  "将已有评分候选送审",
+  ["送审"],
+  ["评分候选"],
+  { 评分候选: version },
+  ["提交"],
+);
+const execution = command(
+  "recordExecution",
+  "登记本人执行已采纳建议的事实",
+  ["登记"],
+  ["本人执行"],
+  {
+    已采纳建议: version,
+    时间: instant,
+    依据资料: version,
+    资料段: z.string().regex(/^[-A-Za-z0-9._:]+$/u),
+  },
+);
+const feedback = command("recordFeedback", "登记执行反馈", ["登记"], ["反馈"], {
+  执行记录: version,
+  监测快照: version,
+  反馈工件: version,
+  实际评估: version,
+  时间: instant,
+});
+const calibration = command(
+  "createCalibration",
+  "根据已完成的任务生成校准建议并送审",
+  ["生成"],
+  ["校准建议"],
+  { 偏差记录: version, 任务: version, 校验策略: version },
+);
 
 function reference(value: string) {
   const [entityId, versionId] = value.split("@");
@@ -190,9 +307,38 @@ function tagged(kind: string, value: string) {
   return { kind, reference: reference(value) };
 }
 function receiptLink(label: string, ref: VersionReference, path: string) {
-  return { label: label + " · " + ref.entityId + "@" + ref.versionId, path };
+  return { label, resultRef: ref, path };
 }
 export function assistantOperations(ctx: AssistantToolContext) {
+  const selected = ctx.selection;
+  if (selected) {
+    const ports = ctx.ports;
+    const enabled = {
+      "record-site-note": ports.identificationSupplement && ports.agentTaskRead,
+      registerSource: ports.sourceImports,
+      registerMonitoring:
+        ports.monitoringDeliveries && ports.engineeringDataCatalog && ctx.submitMonitoring,
+      compileRuleDraft: ports.ruleCompilation,
+      saveKnowledgeDraft: ports.knowledgeModeling && ports.knowledgeDraft && ctx.saveDraft,
+      generateRecommendation: ports.warningResponse && ports.warningResponseRead,
+      exportReport: ports.projection,
+    };
+    if (!enabled[selected.kind]) return [];
+    const name = selected.kind;
+    const [verb, object] = selectionActions[name];
+    const parameters = z.strictObject({});
+    const accepts = (text: string) => acceptsSelection(text, selected);
+    return [
+      {
+        name,
+        description: verb + "当前页面已选的" + object + "，使用已准备好的内容，不需要另填参数",
+        parameters,
+        accepts,
+        targets: (text: string, raw: unknown) =>
+          accepts(text) && parameters.safeParse(raw).success ? [{}] : [],
+      },
+    ];
+  }
   return [
     ...(ctx.ports.startUnit && ctx.ports.unitPreflight ? [start] : []),
     ...(ctx.ports.warningResponse && ctx.ports.warningResponseRead ? [recommendation] : []),
@@ -215,6 +361,19 @@ export async function executeAssistantOperation(
 ) {
   if (!ctx.unit) throw new Error("UNIT_REQUIRED");
   const projectRevisionRef = name === start.name ? undefined : await currentRevision(ctx);
+  if (ctx.selection) {
+    if (ctx.selection.kind !== name || !projectRevisionRef) throw new Error("NOT_READY");
+    z.strictObject({}).parse(args);
+    const selected = ctx.selection;
+    if (selected.kind !== "generateRecommendation") {
+      const execute = () => executeSelected(ctx, selected, commandId, projectRevisionRef);
+      return ctx.runRequest ? ctx.runRequest(execute) : execute();
+    }
+    args = {
+      warningResponseTaskRef: { kind: "warning-response-task", reference: selected.task },
+      siteContextRef: selected.site,
+    };
+  }
   const values = () => z.array(z.string()).parse(args);
   if (name === freeze.name || name === monitoring.name) {
     const [target, timeOrApplicability, policyOrSnapshot] = z
@@ -456,21 +615,26 @@ export async function executeAssistantOperation(
         commandId,
       ),
     );
-    if (receipt.kind === "blocked" && receipt.reasonCode === "task-unavailable")
-      throw new Error("UNIT_STALE");
-    if (receipt.kind === "blocked" && receipt.reasonCode === "site-context-missing")
-      throw new Error("SITE_REQUIRED");
-    if (
-      receipt.kind !== "processing" &&
-      receipt.kind !== "recorded" &&
-      receipt.kind !== "candidate"
-    )
+    if (!["processing", "candidate", "recorded", "blocked"].includes(receipt.kind))
       throw new Error("NOT_READY");
     const { entityId, versionId } = warningResponseTaskRef.reference;
     return {
       receipt,
+      ...(receipt.kind === "blocked"
+        ? {
+            rejected: true,
+            outcome: "未生成处置建议。" + recommendationBlockMessage(receipt.reasonCode),
+          }
+        : {}),
       link: {
-        label: receipt.kind === "processing" ? "处置建议生成中" : "查看处置建议",
+        label:
+          receipt.kind === "blocked"
+            ? "核对处置任务"
+            : receipt.kind === "processing"
+              ? "处置建议生成中"
+              : receipt.kind === "candidate"
+                ? "查看处置候选"
+                : "查看处置建议",
         path:
           "/warnings/tasks/" +
           encodeURIComponent(entityId) +
@@ -483,7 +647,7 @@ export async function executeAssistantOperation(
   if (name !== start.name) throw new Error("UNAVAILABLE");
   z.strictObject({}).parse(args);
   if (!preparation?.check.canStart) throw new Error("NOT_READY");
-  const {payload}=preparation;
+  const { payload } = preparation;
   const { receipt, run } = await startRun(
     ctx,
     "risk-identification.start-unit",
@@ -508,6 +672,296 @@ export async function executeAssistantOperation(
         : "/identification",
     },
   };
+}
+
+export function taskLink(ref: VersionReference) {
+  return {
+    label: "查看任务",
+    path:
+      "/agent/tasks/" +
+      encodeURIComponent(ref.entityId) +
+      "?taskVersion=" +
+      encodeURIComponent(ref.versionId),
+  };
+}
+
+async function executeSelected(
+  ctx: AssistantToolContext,
+  selected: Exclude<AssistantSelection, { kind: "generateRecommendation" }>,
+  commandId: string,
+  projectRevisionRef: unknown,
+) {
+  const { ports, projectId, sessionToken, signal, actorId, unit } = ctx;
+  if (!unit) throw new Error("UNIT_REQUIRED");
+  signal.throwIfAborted();
+  const scope = { projectId, sessionToken };
+  const envelope = {
+    schemaVersion: "1",
+    commandId,
+    idempotencyKey: commandId,
+    issuedAt: new Date().toISOString(),
+  };
+  switch (selected.kind) {
+    case "record-site-note": {
+      const ref = selected.agentTaskRef.reference;
+      const task = z
+        .object({ actions: z.array(z.object({ branch: z.string(), availability: z.string() })) })
+        .parse(
+          await invokeAssistant(ctx, "agent-task.read", {
+            kind: "detail",
+            agentTaskRef: { kind: "agent-task", reference: ref },
+          }),
+        );
+      if (
+        !task.actions.some(
+          (a) => a.branch === "risk-identification.supplement" && a.availability === "allowed",
+        )
+      )
+        throw new Error("NOT_READY");
+      const receipt = IdentificationSupplementSuccessV1Schema.parse(
+        await invokeAssistant(ctx, "risk-identification.supplement", selected, commandId),
+      );
+      if (
+        receipt.kind !== "site-note-recorded" ||
+        !isDeepStrictEqual(receipt.agentTaskRef, selected.agentTaskRef)
+      )
+        throw new Error("NOT_READY");
+      return {
+        receipt,
+        outcome: "现场说明已登记，任务仍待本人回应。",
+        link: { ...taskLink(ref), label: "查看现场说明（仍待本人回应）", resultRef: ref },
+      };
+    }
+    case "registerSource": {
+      const { batchId, itemId, expectedRevision } = selected;
+      const port = ports.sourceImports!;
+      const { result } = await port.read({
+        ...scope,
+        queryId: randomUUID(),
+        requestedAt: envelope.issuedAt,
+        payload: { kind: "batch", batchId },
+      });
+      if (
+        result.kind !== "batch" ||
+        result.batch.batchId !== batchId ||
+        result.batch.revision !== expectedRevision
+      )
+        throw new Error("UNIT_STALE");
+      const item = result.batch.items.find((i) => i.itemId === itemId);
+      if (
+        !item?.uploaded ||
+        item.status !== "draft" ||
+        !isDeepStrictEqual(item.metadata.projectRevisionRef, projectRevisionRef) ||
+        !isDeepStrictEqual(item.metadata.spatialScopeRef, unit.businessSpatialScopeRef)
+      )
+        throw new Error("UNIT_STALE");
+      signal.throwIfAborted();
+      const response = await port.execute({
+        ...scope,
+        ...SourceImportCommandV1Schema.parse({
+          ...envelope,
+          payload: {
+            kind: "commit-batch",
+            batchId,
+            expectedRevision,
+            itemIds: [itemId],
+            parse: true,
+          },
+        }),
+      });
+      if (response.result.kind !== "batch" || response.result.batch.batchId !== batchId)
+        throw new Error("NOT_READY");
+      const saved = response.result.batch.items.find((i) => i.itemId === itemId);
+      if (!saved || !["queued", "registering", "parsing", "succeeded"].includes(saved.status))
+        throw new Error("NOT_READY");
+      return {
+        receipt: {
+          batchId,
+          itemId,
+          status: saved.status,
+          sourceVersionRef: saved.sourceVersionRef,
+        },
+        outcome: saved.sourceVersionRef
+          ? "资料已登记。"
+          : "资料登记已受理，请在待整理列表查看处理进度。",
+        link: {
+          label: saved.sourceVersionRef ? "查看已登记资料" : "资料登记已受理",
+          path: "/projects/documents",
+        },
+      };
+    }
+    case "registerMonitoring": {
+      const command = MonitoringDeliveryCommandV1Schema.parse({
+        ...envelope,
+        delivery: selected.delivery,
+      });
+      const [observation] = command.delivery.observations;
+      if (!observation || command.delivery.observations.length !== 1 || observation.correctionOf)
+        throw new Error("NOT_READY");
+      const series = MonitoringCatalogSeriesDetailV1Schema.parse(
+        await invokeAssistant(ctx, "engineering-data.monitoring-catalog", {
+          monitoringSeriesRef: observation.monitoringSeriesRef,
+          pageSize: 1,
+        }),
+      );
+      if (
+        !isDeepStrictEqual(series.monitoringSeriesRef, observation.monitoringSeriesRef) ||
+        series.canonicalUnit !== observation.unit ||
+        !isDeepStrictEqual(series.spatialScopeRef, unit.businessSpatialScopeRef)
+      )
+        throw new Error("UNIT_STALE");
+      const receipt = await ctx.submitMonitoring!(command, actorId, signal);
+      const sequence = receipt.sequences[0];
+      if (
+        receipt.recordedBy !== actorId ||
+        receipt.deliveryRef.reference.entityId !== command.delivery.deliveryId ||
+        !sequence ||
+        !isDeepStrictEqual(sequence.monitoringSeriesRef, series.monitoringSeriesRef)
+      )
+        throw new Error("NOT_READY");
+      return {
+        receipt,
+        outcome:
+          sequence.status === "succeeded"
+            ? `${series.monitoringObject}已登记观测值 ${observation.value} ${observation.unit}。`
+            : "监测交付已登记，序列处理失败，请核对交付详情。",
+        link: {
+          resultRef: receipt.deliveryRef.reference,
+          label: "查看监测记录",
+          path:
+            "/projects/documents/monitoring/" +
+            encodeURIComponent(series.monitoringSeriesRef.reference.entityId) +
+            "?version=" +
+            encodeURIComponent(series.monitoringSeriesRef.reference.versionId),
+        },
+      };
+    }
+    case "compileRuleDraft": {
+      const { sessionId, expectedRevision } = selected;
+      const port = ports.ruleCompilation!;
+      const current = await port.read({
+        ...scope,
+        invocationId: randomUUID(),
+        requestedAt: envelope.issuedAt,
+        query: { kind: "read-session", sessionId },
+      });
+      if (
+        current.kind !== "session" ||
+        current.session.sessionId !== sessionId ||
+        current.session.projectId !== projectId ||
+        current.session.revision !== expectedRevision
+      )
+        throw new Error("UNIT_STALE");
+      signal.throwIfAborted();
+      const command = RuleCompilationCommandV1Schema.parse({
+        ...envelope,
+        action: {
+          kind: "compile-revision",
+          sessionId,
+          expectedRevision,
+          userRequest: "按本次会话已选依据和已提交意见编制规则草稿",
+        },
+      });
+      const response = RuleCompilationCommandResultV1Schema.parse(
+        await port.execute({ ...scope, command, expectedScope: unit.businessSpatialScopeRef }),
+      );
+      if (response.kind !== "workflow" || response.result.kind === "failed")
+        throw new Error("NOT_READY");
+      const run =
+        response.result.kind === "waiting"
+          ? response.result.workflowRunRef
+          : response.result.result.workflowRunRef;
+      if (!run) throw new Error("NOT_READY");
+      return {
+        receipt: response,
+        outcome: "规则编制已受理，请查看编制进度。",
+        link: {
+          label: "查看规则编制进度",
+          work: { kind: "standalone" as const, ref: run.reference },
+          path: "/scope/rules?session=" + encodeURIComponent(sessionId),
+        },
+      };
+    }
+    case "saveKnowledgeDraft": {
+      const draft = KnowledgeDraftPayloadSchema.parse(selected.draft);
+      const selectedPackage = draft.candidatePackage;
+      if (
+        "projectRevisionRef" in selectedPackage &&
+        !isDeepStrictEqual(selectedPackage.projectRevisionRef, projectRevisionRef)
+      )
+        throw new Error("UNIT_STALE");
+      const definitionType =
+        "members" in selectedPackage ? "structured-scoring-rule" : selectedPackage.definitionType;
+      const page =
+        new Map([
+          ["risk-matrix", "matrix"],
+          ["measure-library", "measures"],
+          ["structured-scoring-rule", "rules"],
+          ["risk-mechanism", "mechanisms"],
+          ["process-model", "process-model"],
+          ["standard-library", "standards"],
+          ["case-library", "cases"],
+        ]).get(definitionType) ?? ("evidenceReferences" in draft ? "indicators" : undefined);
+      if (!page || !definitionType) throw new Error("NOT_READY");
+      const result = await ctx.saveDraft!(
+        {
+          ...envelope,
+          payload: draft,
+          requestedSpatialScopeRefs: [],
+          requestedSourceVersionRefs: [],
+        },
+        actorId,
+        unit.businessSpatialScopeRef,
+        signal,
+      );
+      const { result: receipt } = z
+        .object({ kind: z.literal("succeeded"), result: KnowledgeGovernanceSuccessV1Schema })
+        .parse(result);
+      if (receipt.kind !== "revision") throw new Error("NOT_READY");
+      return {
+        receipt,
+        link: {
+          label: "知识草稿已保存",
+          resultRef: receipt.knowledgeRevisionRef.reference,
+          path:
+            "/knowledge/" +
+            page +
+            "?" +
+            new URLSearchParams({
+              definitionType,
+              knowledgeRevision: receipt.knowledgeRevisionRef.reference.entityId,
+              knowledgeRevisionVersion: receipt.knowledgeRevisionRef.reference.versionId,
+            }),
+        },
+      };
+    }
+    case "exportReport": {
+      const { source, policy } = selected;
+      const receipt = ProjectionExportSuccessV1Schema.parse(
+        await invokeAssistant(
+          ctx,
+          "projection.export",
+          { sourceRef: { kind: "query-result", reference: source }, exportPolicyRef: policy },
+          commandId,
+        ),
+      );
+      return {
+        receipt,
+        outcome: "报告已生成，可以下载。",
+        link: {
+          label: "查看已生成报告",
+          resultRef: receipt.exportArtifactRef.reference,
+          path:
+            "/report/export?" +
+            new URLSearchParams({
+              sourceKind: "query-result",
+              sourceId: source.entityId,
+              sourceVersion: source.versionId,
+            }),
+        },
+      };
+    }
+  }
 }
 
 async function startRun(

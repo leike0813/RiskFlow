@@ -940,6 +940,7 @@ export const RuleCompilationCommandV1Schema = z.strictObject({
     }),
     z.strictObject({
       kind: z.literal("confirm-and-publish"),
+      resolvedIssueIds: z.array(IdentifierSchema).min(1).max(10000).optional(),
       reason: z.string().trim().min(1).max(4000),
       sessionId: IdentifierSchema,
       expectedRevision: z.number().int().positive(),
@@ -1057,6 +1058,11 @@ const draftSection = <T extends string, S extends z.ZodType>(section: T, schema:
 const draftSections = [
   z.strictObject({
     section: z.literal("header"),
+    publishedScopeIds: z.array(IdentifierSchema).max(512).optional(),
+    issueReview: z
+      .array(z.strictObject({ scopeId: IdentifierSchema, required: z.int().positive().nullable() }))
+      .max(512)
+      .optional(),
     reference: VersionReferenceSchema,
     projectId: IdentifierSchema,
     projectRevisionRef: ProjectRevisionRefV1Schema,
@@ -1353,6 +1359,7 @@ export const RuleFactReviewQueryV1Schema = z.discriminatedUnion("kind", [
     kind: z.literal("facts"),
     target: RuleFactReviewTargetV1Schema,
     ...ruleFactPage,
+    includeInputLabels: z.boolean().optional(),
     revisionRef: ContentArtifactRefV1Schema.optional(),
   }),
   z.strictObject({
@@ -1401,6 +1408,7 @@ export const RuleFactReviewResultV1Schema = z.discriminatedUnion("kind", [
       .array(
         z.strictObject({
           requirement: RuleRuntimeInputRequirementV1Schema,
+          inputLabel: ProjectRuleInputV1Schema.pick({ meaning: true, unit: true }).optional(),
           operation: RuleRuntimeFactOperationV1Schema.optional(),
           fact: RuleRuntimeFactEntryV1Schema.optional(),
           issue: RuleRuntimeFactIssueV1Schema.optional(),

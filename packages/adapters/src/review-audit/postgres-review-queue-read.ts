@@ -10,7 +10,7 @@ import {
   requiredActionsForBranchV1,
   ModuleErrorV1Schema,
   ReviewTaskIdentityRefV1Schema,
-  ReviewTypeV1Schema,
+  APPROVAL_POINT_REVIEW_TYPE_V1,
   RiskDashboardReviewsSourceRequestV1Schema,
   RiskDashboardReviewsSourceResultV1Schema,
   searchSourceResumeV1,
@@ -24,9 +24,9 @@ import {
   type SearchSourceResultV1,
 } from "@riskflow/contracts/ports";
 
+import { ApprovalPointV1Schema } from "@riskflow/contracts/vocabulary";
 import type { PostgresDatabase } from "../postgres/types.js";
 
-const REVIEW_TASKS_TABLE = "business.review_tasks";
 /**
  * 授权分支与错误阶段同为复核读面（design D-21）：队列读分支已退场，适配器 MUST NOT 再签发已退场
  * 分支；保留的搜索与仪表盘来源按 `review-audit.read` 复验当前授权。
@@ -52,6 +52,7 @@ interface ReviewTaskQueueDbRow {
 /** 局部交集扩展 Kysely 类型，不改动既有 `PostgresDatabase` 定义。 */
 type ReviewQueueReadDatabaseV1 = PostgresDatabase & {
   "business.review_tasks": ReviewTaskQueueDbRow;
+  "business.approval_submissions": { project_id: string; approval_point: string; status: string };
 };
 
 /** 复核域窄读的共同受权入参：搜索与仪表盘共用同一分支复验。 */
@@ -159,14 +160,7 @@ export interface PostgresReviewQueueReadAdapterOptionsV1 {
   readonly now?: () => Date;
 }
 
-/**
- * 复核域搜索与仪表盘来源适配器：在 review-audit 所有权域内组合既有 `business.review_tasks`
- * 登记行，不读其它模块私表、不新建表、不反写任务状态。每条查询先经 C05 `verify` 复验当前
- * 授权；无权与跨工程统一收口为逐字相同的 AUTHORIZATION_DENIED（不提供存在性 oracle）。
- *
- * 复核队列读与待办读随复核任务机制退场，待决对象改由决定队列读面按审批点承接；本适配器
- * 只保留搜索与仪表盘两个来源，并按 `review-audit.read` 复验当前授权（不得签发已退场分支）。
- */
+/** 搜索保留历史复核任务，工程看板只统计决定队列的待决提交。 */
 export class PostgresReviewQueueReadAdapter {
   readonly #db: Kysely<ReviewQueueReadDatabaseV1>;
   readonly #authorization: Pick<LocalIdentityAccessV1, "verify">;
@@ -207,12 +201,6 @@ export class PostgresReviewQueueReadAdapter {
     return decision.context;
   }
 
-  /**
-   * CH-3 仪表盘复核摘要（design D-04、D-05）。
-   *
-   * 复核摘要是工程级口径：不受总览空间筛选影响，只统计当前工程仍为 pending 的复核任务，
-   * 并按复核类型分组。
-   */
   async readDashboard(
     request: RiskDashboardReviewsSourceRequestV1,
   ): Promise<RiskDashboardReviewsSourceResultV1> {
@@ -228,13 +216,13 @@ export class PostgresReviewQueueReadAdapter {
       // 复核摘要是工程级口径：只按当前授权复验，不按空间筛选。
       await this.#verifyDashboard(valid);
       const rows = await this.#db
-        .selectFrom(REVIEW_TASKS_TABLE)
-        .select(["review_type"])
+        .selectFrom("business.approval_submissions")
+        .select("approval_point")
         .select((eb) => eb.fn.countAll<string>().as("count"))
         .where("project_id", "=", valid.projectId)
-        .where("status", "=", "pending")
-        .groupBy("review_type")
-        .orderBy("review_type", "asc")
+        .where("status", "=", "submitted")
+        .groupBy("approval_point")
+        .orderBy("approval_point", "asc")
         .limit(DASHBOARD_REVIEW_TYPE_LIMIT_V1 + 1)
         .execute();
       if (rows.length > DASHBOARD_REVIEW_TYPE_LIMIT_V1) {
@@ -243,16 +231,15 @@ export class PostgresReviewQueueReadAdapter {
           error: dashboardBlocked(valid.queryId, "dashboard-group-limit"),
         };
       }
-      const reviewTypeCounts = rows.map(({ review_type: reviewType, count: rawCount }) => {
+      const reviewTypeCounts = rows.map(({ approval_point, count: rawCount }) => {
         const count = Number(rawCount);
         if (!Number.isSafeInteger(count) || count < 0) {
           throw dashboardBlocked(valid.queryId, "dashboard-count-overflow");
         }
-        const parsedType = ReviewTypeV1Schema.safeParse(reviewType);
-        if (!parsedType.success) {
-          throw new Error("review task type is not a known review type");
-        }
-        return { reviewType: parsedType.data, count };
+        return {
+          reviewType: APPROVAL_POINT_REVIEW_TYPE_V1[ApprovalPointV1Schema.parse(approval_point)],
+          count,
+        };
       });
       const pendingCount = reviewTypeCounts.reduce((total, group) => total + group.count, 0);
       if (!Number.isSafeInteger(pendingCount)) {

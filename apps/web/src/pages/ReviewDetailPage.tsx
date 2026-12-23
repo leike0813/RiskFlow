@@ -1,3 +1,9 @@
+import { FrozenEvidenceLink } from "../components/EvidenceLink";
+import {
+  EvidenceAccessBody,
+  useEvidenceAccess,
+  type EvidenceTarget,
+} from "../components/EvidenceDrawer";
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
@@ -18,7 +24,8 @@ import { PageStateView } from "../components/PageStateView";
 import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
-import { usePageQuery, useProjectPath, type PageState } from "../api/engineering";
+import { projectPathWithSelector } from "../api/context";
+import { useEngineering, usePageQuery, useProjectPath, type PageState } from "../api/engineering";
 import { clientError, prepareCommand, type PreparedCommandV1 } from "../api/client";
 import { availabilityFromBusiness } from "../shared/actions.js";
 import { pages, objectPath } from "../app/pageAddressTable";
@@ -28,6 +35,7 @@ import {
   readCalibrationSuggestion,
   readIdentificationRun,
   readApprovalDetail,
+  readApprovalSubmission,
   sendApproval,
   type CalibrationView,
   type IdentificationReviewCandidateView,
@@ -200,8 +208,12 @@ export function ApprovalPanel({
   detail,
   onDecided,
   revisions = [],
+  candidates = [],
   readOnly = false,
-}: BodyProps & { revisions?: readonly KindRef[] }) {
+}: BodyProps & {
+  candidates?: readonly IdentificationReviewCandidateView[] | undefined;
+  revisions?: readonly KindRef[];
+}) {
   const navigate = useNavigate();
   const path = useProjectPath();
   const [reason, setReason] = useState("");
@@ -211,6 +223,16 @@ export function ApprovalPanel({
   const scope = useProjectConfirmationScope();
   const ref = detail.approvalSubmissionRef;
   const revision = revisions[index];
+  const revisionLabel = (item: KindRef, i: number) => {
+    const revised = candidates
+      .flatMap((c) => c.revisions ?? [])
+      .find(
+        (r) =>
+          r.candidateSetRef.reference.entityId === item.reference.entityId &&
+          r.candidateSetRef.reference.versionId === item.reference.versionId,
+      );
+    return revised ? "修正 " + (i + 1) + " · " + revised.output.riskEvent : "修正候选 " + (i + 1);
+  };
   const withdrawn = detail.status === "withdrawn";
   const actionLabel = (kind: string) =>
     ref.approvalPoint === "scoring-acceptance" && kind === "return-for-revision"
@@ -235,6 +257,7 @@ export function ApprovalPanel({
   if (readOnly || (!withdrawn && detail.status !== "submitted")) return null;
   const actions = (withdrawn ? ["resubmit"] : [...options[ref.approvalPoint], "withdraw"]).filter(
     (kind) =>
+      ((kind !== "confirm-merge" && kind !== "keep-separate") || candidates.length > 1) &&
       (kind !== "approve-revised-candidate" || revision) &&
       (kind !== "submit-revised-candidate" || ref.targetRef.kind === "recommendation-candidate") &&
       canSubmitApproval(detail, branchFor(ref, kind)),
@@ -274,7 +297,14 @@ export function ApprovalPanel({
       ],
       externalEffects: [impact],
       impact: "standard",
-      summary: { action: actionLabel(kind), target: approvalLabels[ref.approvalPoint], impact },
+      summary: {
+        action: actionLabel(kind),
+        target:
+          kind === "approve-revised-candidate" && revision
+            ? revisionLabel(revision, index)
+            : (candidates[0]?.output.riskEvent ?? approvalLabels[ref.approvalPoint]),
+        impact,
+      },
       commandId,
       idempotencyKey,
       request,
@@ -290,13 +320,13 @@ export function ApprovalPanel({
     );
   return (
     <Card title="处理提交">
-      {actions.includes("approve-revised-candidate") && (
+      {revisions.length > 1 && actions.includes("approve-revised-candidate") && (
         <label className="rv-form-field">
           <span>修正候选</span>
           <select value={index} onChange={(event) => setIndex(Number(event.target.value))}>
             {revisions.map((item, i) => (
-              <option key={i} value={i}>
-                候选 {i + 1} · {item.reference.versionId}
+              <option key={item.reference.versionId} value={i}>
+                {revisionLabel(item, i)}
               </option>
             ))}
           </select>
@@ -341,6 +371,17 @@ export function ApprovalPanel({
   );
 }
 
+function CandidateSource({ target, label }: { target: EvidenceTarget; label: string }) {
+  const [open, setOpen] = useState(false);
+  const state = useEvidenceAccess(open ? target : null);
+  return (
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>{label}</summary>
+      {open && <EvidenceAccessBody target={target} state={state} />}
+    </details>
+  );
+}
+
 export function IdentificationCandidateSection({
   detail,
 }: {
@@ -364,26 +405,14 @@ export function IdentificationCandidateSection({
         data-review-candidates="true"
         data-review-candidates-state={detail.revisedCandidateRefs.length === 0 ? "empty" : "ready"}
       >
-        {detail.revisedCandidateRefs.length === 0 ? (
-          <p className="rv-muted">当前没有可用的修正候选。</p>
-        ) : (
-          <ul className="rv-candidate-refs">
-            {detail.revisedCandidateRefs.map((candidateRef, index) => (
-              <li
-                key={`${candidateRef.kind}:${candidateRef.reference.entityId}:${candidateRef.reference.versionId}`}
-                data-identification-candidate={candidateRef.reference.entityId}
-              >
-                修正候选 {index + 1}
-              </li>
-            ))}
-          </ul>
+        {detail.revisedCandidateRefs.length > 0 && (
+          <TechnicalDetails
+            items={detail.revisedCandidateRefs.map((candidateRef, index) => ({
+              label: `修正候选 ${index + 1}`,
+              value: `${candidateRef.reference.entityId}@${candidateRef.reference.versionId}`,
+            }))}
+          />
         )}
-        <TechnicalDetails
-          items={detail.revisedCandidateRefs.map((candidateRef, index) => ({
-            label: `修正候选 ${index + 1}`,
-            value: `${candidateRef.reference.entityId}@${candidateRef.reference.versionId}`,
-          }))}
-        />
         <div data-review-candidate-body-state={candidateBodyState}>
           {candidateBodyState === "ready" ? (
             <div data-review-candidate-bodies="true">
@@ -430,28 +459,96 @@ export function IdentificationCandidateSection({
                         </dd>
                       </div>
                       <div className="rv-field">
-                        <dt>机理证据定位</dt>
-                        <dd className="mono">{candidate.output.evidenceLocator.sourceSegmentId}</dd>
-                      </div>
-                      {candidate.output.siteEvidenceLocator && (
-                        <div className="rv-field">
-                          <dt>现场证据定位</dt>
-                          <dd className="mono">
-                            {candidate.output.siteEvidenceLocator.sourceSegmentId}
-                          </dd>
-                        </div>
-                      )}
-                      <div className="rv-field">
                         <dt>模型置信度</dt>
                         <dd className="mono">{candidate.output.modelConfidence.toFixed(2)}</dd>
                       </div>
                     </dl>
+                    {candidate.revisions?.map(({ candidateSetRef, output }) => {
+                      const number =
+                        detail.revisedCandidateRefs.findIndex(
+                          (r) =>
+                            r.reference.entityId === candidateSetRef.reference.entityId &&
+                            r.reference.versionId === candidateSetRef.reference.versionId,
+                        ) + 1;
+                      const relations = (value: typeof output) =>
+                        value.riskElementRelations
+                          .map((r) => r.sourceElement + " —" + r.relation + "→ " + r.targetElement)
+                          .join("、");
+                      return (
+                        <section
+                          key={
+                            candidateSetRef.reference.entityId +
+                            "@" +
+                            candidateSetRef.reference.versionId
+                          }
+                        >
+                          <h5>
+                            修正 {number} · {output.riskEvent}
+                          </h5>
+                          {(
+                            [
+                              ["风险源", candidate.output.riskSource, output.riskSource],
+                              ["风险因素", candidate.output.riskFactor, output.riskFactor],
+                              ["风险事件", candidate.output.riskEvent, output.riskEvent],
+                              ["要素关系", relations(candidate.output), relations(output)],
+                            ] as const
+                          ).map(([field, before, after]) =>
+                            before === after ? null : (
+                              <p key={field}>
+                                {field} · <del>{before}</del> → <ins>{after}</ins>
+                              </p>
+                            ),
+                          )}
+                          {candidate.output.evidenceLocator.sourceSegmentId !==
+                            output.evidenceLocator.sourceSegmentId && (
+                            <TechnicalDetails title="机理依据已更换">
+                              <code>
+                                {candidate.output.evidenceLocator.sourceSegmentId} →{" "}
+                                {output.evidenceLocator.sourceSegmentId}
+                              </code>
+                            </TechnicalDetails>
+                          )}
+                        </section>
+                      );
+                    })}
+                    {candidate.evidenceReferences?.map((evidence, i) => {
+                      if (!("locator" in evidence)) return null;
+                      const segmentId = evidence.locator.sourceSegmentId;
+                      const label =
+                        segmentId === candidate.output.evidenceLocator.sourceSegmentId
+                          ? "机理依据"
+                          : "现场依据";
+                      return "kind" in evidence ? (
+                        <div key={i}>
+                          {label}
+                          <FrozenEvidenceLink evidence={evidence} />
+                        </div>
+                      ) : (
+                        <CandidateSource
+                          key={i}
+                          label={label}
+                          target={{ segmentId, sourceVersionRef: evidence.sourceVersion }}
+                        />
+                      );
+                    })}
                     <TechnicalDetails
                       items={[
                         {
                           label: `候选 ${index + 1} 引用`,
                           value: `${reference.entityId}@${reference.versionId}`,
                         },
+                        {
+                          label: "机理依据段",
+                          value: candidate.output.evidenceLocator.sourceSegmentId,
+                        },
+                        ...(candidate.output.siteEvidenceLocator
+                          ? [
+                              {
+                                label: "现场依据段",
+                                value: candidate.output.siteEvidenceLocator.sourceSegmentId,
+                              },
+                            ]
+                          : []),
                         { label: `候选 ${index + 1} 标识`, value: candidate.candidateId },
                         {
                           label: `候选 ${index + 1} 版本`,
@@ -494,7 +591,11 @@ export function CalibrationValidationList({
 }) {
   return (
     <div className="rv-calibration">
-      {validation.rationale && <p>{validation.rationale}</p>}
+      {validation.rationale && (
+        <TechnicalDetails title="查看建议原文">
+          <p>{validation.rationale}</p>
+        </TechnicalDetails>
+      )}
       {validation.operations.length === 0 ? (
         <p className="rv-muted">该建议没有登记确定性校验项。</p>
       ) : (
@@ -514,10 +615,12 @@ export function CalibrationValidationList({
               >
                 <span>{description}</span>{" "}
                 <StatusTag tone={operation.valid ? "success" : "failed"}>
-                  {operation.valid ? "通过" : "拒绝"}
+                  {operation.valid ? "规则检查通过" : "规则检查未通过"}
                 </StatusTag>
                 {operation.reasonCode === undefined ? null : (
-                  <span className="mono rv-muted">{operation.reasonCode}</span>
+                  <TechnicalDetails title="查看检查原因">
+                    <code>{operation.reasonCode}</code>
+                  </TechnicalDetails>
                 )}
               </li>
             );
@@ -525,7 +628,7 @@ export function CalibrationValidationList({
         </ul>
       )}
       <p className="rv-muted" data-review-calibration-decision="whole-suggestion">
-        本次决定适用于整份建议。
+        规则检查结果不代表已批准。
       </p>
       <TechnicalDetails
         items={[{ label: "校验策略", value: validation.validationPolicyRef.versionId }]}
@@ -544,9 +647,9 @@ export function CalibrationValidationPanel({ targetRef }: { readonly targetRef: 
     [targetRef.kind, targetRef.reference.entityId, targetRef.reference.versionId],
   );
   return (
-    <Card title="校准逐项确定性校验">
+    <Card title="建议变更与规则检查">
       <section
-        aria-label="校准逐项确定性校验"
+        aria-label="建议变更与规则检查"
         data-review-calibration-validation="true"
         data-review-calibration-state={state.kind}
       >
@@ -566,32 +669,58 @@ export function CalibrationValidationPanel({ targetRef }: { readonly targetRef: 
   );
 }
 
+async function readSubmittedCandidates(
+  detail: ApprovalSubmissionDetailV1,
+  projectId: string,
+  signal: AbortSignal,
+) {
+  const { approvalSubmissionRef: ref, waitingRunRef: run } = detail;
+  if (!run) throw clientError("CONTRACT_INVALID");
+  const result = await readIdentificationRun(
+    projectId,
+    {
+      runId: run.reference.entityId,
+      ...(ref.targetRef.kind === "identification-group" ? { reviewGroupRef: ref.targetRef } : {}),
+    },
+    signal,
+  );
+  const waiting = approvalWaitingRefV1(ref);
+  if (
+    !result.approvalSubmissionRefs.some(
+      (item) =>
+        item.reference.entityId === waiting.reference.entityId &&
+        item.reference.versionId === waiting.reference.versionId,
+    )
+  )
+    throw clientError("STALE_VERSION");
+  return result;
+}
+
+export function RiskEventPreview({ submission }: { submission: ApprovalSubmissionRefV1 }) {
+  const ref = submission.reference;
+  const { state, retry } = usePageQuery(
+    async (projectId, signal) => {
+      const detail = await readApprovalSubmission(projectId, ref, signal);
+      const run = await readSubmittedCandidates(detail, projectId, signal);
+      return run.reviewCandidates?.map((c) => c.output.riskEvent).join("、");
+    },
+    [ref.entityId, ref.versionId],
+  );
+  if (state.kind === "ready") return <p>{state.value || "未登记风险事件"}</p>;
+  if (state.kind === "forbidden") return <p>无权查看风险事件</p>;
+  if (state.kind === "error")
+    return (
+      <button type="button" onClick={retry}>
+        重试读取风险事件
+      </button>
+    );
+  return <p>正在读取风险事件…</p>;
+}
+
 function IdentificationBody({ detail, onDecided, readOnly }: BodyProps) {
   const { approvalSubmissionRef: ref, waitingRunRef: run } = detail;
   const { state, retry } = usePageQuery(
-    async (projectId, signal) => {
-      if (!run) throw clientError("CONTRACT_INVALID");
-      const result = await readIdentificationRun(
-        projectId,
-        {
-          runId: run.reference.entityId,
-          ...(ref.targetRef.kind === "identification-group"
-            ? { reviewGroupRef: ref.targetRef }
-            : {}),
-        },
-        signal,
-      );
-      const waiting = approvalWaitingRefV1(ref);
-      if (
-        !result.approvalSubmissionRefs.some(
-          (item) =>
-            item.reference.entityId === waiting.reference.entityId &&
-            item.reference.versionId === waiting.reference.versionId,
-        )
-      )
-        throw clientError("STALE_VERSION");
-      return result;
-    },
+    (projectId, signal) => readSubmittedCandidates(detail, projectId, signal),
     [run?.reference.entityId, ref.reference.entityId, ref.reference.versionId],
   );
   const data = state.kind === "ready" ? state.value : undefined;
@@ -613,6 +742,7 @@ function IdentificationBody({ detail, onDecided, readOnly }: BodyProps) {
       <ApprovalPanel
         detail={detail}
         revisions={revisions}
+        candidates={data?.reviewCandidates}
         onDecided={onDecided}
         readOnly={readOnly ?? false}
       />
@@ -622,6 +752,7 @@ function IdentificationBody({ detail, onDecided, readOnly }: BodyProps) {
 
 export function ApprovalBody({ detail, onDecided, readOnly = false }: BodyProps) {
   const { approvalSubmissionRef: ref, decision } = detail;
+  const { selector } = useEngineering();
   const statusTone =
     detail.status === "approved"
       ? "success"
@@ -641,6 +772,30 @@ export function ApprovalBody({ detail, onDecided, readOnly = false }: BodyProps)
           <StatusTag tone={statusTone}>{statusLabels[detail.status]}</StatusTag>
           <span className="rv-summary-time">{formatLocalDateTimeV1(detail.submittedAt)}</span>
         </div>
+        {readOnly && detail.status === "submitted" && (
+          <p role="status">
+            全部范围仅供查看。{" "}
+            {detail.actions.some((a) => canSubmitApproval(detail, a.branch)) ? (
+              <Link
+                to={projectPathWithSelector(
+                  "/decisions/" +
+                    encodeURIComponent(ref.reference.entityId) +
+                    "?version=" +
+                    encodeURIComponent(ref.reference.versionId),
+                  {
+                    ...selector,
+                    spatialScopeRef: detail.unit?.businessSpatialScopeRef ?? null,
+                    engineeringProcessRef: detail.unit?.engineeringProcessRef ?? null,
+                  },
+                )}
+              >
+                切换到该事项的办理范围
+              </Link>
+            ) : (
+              "当前账号仅可查看。"
+            )}
+          </p>
+        )}
         <dl className="rv-field-grid" data-approval-summary="true">
           <div className="rv-field">
             <dt>对象类型</dt>
@@ -652,11 +807,11 @@ export function ApprovalBody({ detail, onDecided, readOnly = false }: BodyProps)
           </div>
           <div className="rv-field">
             <dt>提交人</dt>
-            <dd>{detail.submitterName ?? detail.submittedByActorId}</dd>
+            <dd>{detail.submitterName ?? "未登记姓名"}</dd>
           </div>
           <div className="rv-field">
             <dt>提交建议或理由</dt>
-            <dd>{detail.submissionReason ?? "未登记；请逐项核对对象与依据"}</dd>
+            <dd>{detail.submissionReason ?? "未填写"}</dd>
           </div>
           <div className="rv-field">
             <dt>决定后果</dt>
@@ -711,12 +866,57 @@ export function ApprovalBody({ detail, onDecided, readOnly = false }: BodyProps)
   );
 }
 
+export function HistoricalReview({
+  detail,
+}: {
+  detail: import("@riskflow/contracts/ports").HistoricalReviewV1;
+}) {
+  const { decision, reviewTaskRef, reviewPolicyRef } = detail;
+  const target = reviewTaskRef.targetRef.reference;
+  return (
+    <Card title="历史复核记录">
+      <p>
+        {formatLocalDateTimeV1(detail.requestedAt)} ·{" "}
+        {detail.status === "decided"
+          ? "已决定"
+          : detail.status === "superseded"
+            ? "已被取代"
+            : "未决定"}
+      </p>
+      {decision && (
+        <p>
+          {decisionLabels[decision.decision.kind] ?? "已记录决定"} ·{" "}
+          {formatLocalDateTimeV1(decision.decidedAt)}
+        </p>
+      )}
+      <TechnicalDetails
+        items={[
+          { label: "发起人", value: detail.requestedBy },
+          { label: "对象", value: target.entityId + " · " + target.versionId },
+          ...(decision
+            ? [
+                { label: "决定人", value: decision.actorRef },
+                { label: "决定类型", value: decision.decision.kind },
+                { label: "原因码", value: decision.reasonCode },
+              ]
+            : []),
+          {
+            label: "复核策略",
+            value: reviewPolicyRef.entityId + " · " + reviewPolicyRef.versionId,
+          },
+          { label: "证据快照", value: JSON.stringify(detail.evidenceSnapshotRef) },
+          { label: "校验快照", value: JSON.stringify(detail.validationSnapshotRef) },
+        ]}
+      />
+    </Card>
+  );
+}
+
 export default function ReviewDetailPage() {
   const { submissionId: taskId } = useParams();
   const [search] = useSearchParams();
   const allScopes = search.get("allScopes") === "1";
   const versionId = search.get("version");
-  const projectPath = useProjectPath();
   const { state, retry } = usePageQuery(
     async (projectId, signal) => {
       if (!taskId || !versionId) throw clientError("CONTRACT_INVALID");
@@ -728,9 +928,6 @@ export default function ReviewDetailPage() {
     <div className="page" data-review-detail="true">
       <header className="page-header">
         <h1 className="page-title">审批详情</h1>
-        <Link to={projectPath(pages.F1.path + (allScopes ? "?allScopes=1" : ""))}>
-          返回决定队列
-        </Link>
       </header>
       <PageStateView
         state={state}
@@ -741,38 +938,7 @@ export default function ReviewDetailPage() {
       >
         {(detail) =>
           detail.kind === "historical-review" ? (
-            <Card title="历史复核记录">
-              <p>
-                {detail.requestedBy} · {detail.requestedAt} ·{" "}
-                {detail.status === "decided"
-                  ? "已决定"
-                  : detail.status === "superseded"
-                    ? "已被取代"
-                    : "未决定"}
-              </p>
-              <p>
-                {detail.reviewTaskRef.targetRef.reference.entityId} ·{" "}
-                {detail.reviewTaskRef.targetRef.reference.versionId}
-              </p>
-              {detail.decision && (
-                <p>
-                  {decisionLabels[detail.decision.decision.kind] ?? detail.decision.decision.kind} ·{" "}
-                  {detail.decision.actorRef} · {detail.decision.decidedAt} ·{" "}
-                  {detail.decision.reasonCode}
-                </p>
-              )}
-              <TechnicalDetails
-                items={[
-                  {
-                    label: "复核策略",
-                    value:
-                      detail.reviewPolicyRef.entityId + " · " + detail.reviewPolicyRef.versionId,
-                  },
-                  { label: "证据快照", value: JSON.stringify(detail.evidenceSnapshotRef) },
-                  { label: "校验快照", value: JSON.stringify(detail.validationSnapshotRef) },
-                ]}
-              />
-            </Card>
+            <HistoricalReview detail={detail} />
           ) : (
             <ApprovalBody
               key={JSON.stringify([

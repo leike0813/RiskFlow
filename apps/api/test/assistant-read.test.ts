@@ -1,12 +1,14 @@
 import { it, expect, vi } from "vitest";
 import {
+  readWorkAssessments,
+  summarizeRuleFacts,
   readAssistantWorkflow,
   readAssistantFacts,
   resolveAssistantTarget,
 } from "../src/assistant-read.js";
-import type { AssistantToolContext } from "../src/assistant-tools.js";
+import { invokeAssistant, type AssistantToolContext } from "../src/assistant-tools.js";
 vi.mock("../src/assistant-tools.js", () => ({
-  invokeAssistant: async () => ({
+  invokeAssistant: vi.fn(async () => ({
     summary: {
       agentTaskRef: {
         taskType: "assessment-scoring",
@@ -15,7 +17,7 @@ vi.mock("../src/assistant-tools.js", () => ({
       parentRunRef: { reference: { entityId: "p", versionId: "1" } },
       status: "completed",
     },
-  }),
+  })),
 }));
 it("已完成子任务不得解锁等待中的根运行", async () => {
   const task = { entityId: "a", versionId: "1" };
@@ -29,6 +31,44 @@ it("已完成子任务不得解锁等待中的根运行", async () => {
   } as unknown as AssistantToolContext;
   expect((await readAssistantWorkflow(ctx, task)).terminal).toBe(false);
   await expect(readAssistantFacts(ctx, "workflow", task)).rejects.toThrow();
+});
+
+it.each([true, false])("编制摘要只说明同版草稿的问题，版本匹配 %s", async (same) => {
+  const taskRef = { entityId: "agent", versionId: "1" };
+  const runRef = { entityId: "run", versionId: "1" };
+  const draftRef = { entityId: "draft", versionId: "3" };
+  vi.mocked(invokeAssistant).mockResolvedValueOnce({
+    summary: {
+      agentTaskRef: { reference: taskRef, taskType: "project-rule-compilation" },
+      parentRunRef: { reference: runRef },
+      status: "completed",
+    },
+  });
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce({
+      kind: "draft",
+      draftRef,
+      data: { section: "header", counts: { members: 1, clauses: 1, sources: 2, issues: 2 } },
+    })
+    .mockResolvedValueOnce({
+      kind: "draft",
+      draftRef: same ? draftRef : { ...draftRef, versionId: "2" },
+      data: { section: "issues", items: [{ description: "压力测点未注明", status: "open" }] },
+    });
+  const ctx = {
+    ports: {
+      ruleCompilation: { read },
+      assistantRunReader: async () => ({
+        runRef,
+        terminal: true,
+        draft: { sessionId: "session", draftRef, at: "2026-12-23T00:00:00Z" },
+      }),
+    },
+  } as unknown as AssistantToolContext;
+  const result = await readAssistantWorkflow(ctx, taskRef);
+  expect(result.terminal).toBe(true);
+  expect(result.steps?.[0]?.summary?.includes("压力测点")).toBe(same);
 });
 
 it("评估子任务按已核实的根运行开放只读追问", async () => {
@@ -64,6 +104,7 @@ it("资料同名不代选，正文按已选版本读取并保留解析依据", a
         blocks: [{ text: "监测结果" }],
       },
     })
+    .mockResolvedValueOnce({ result: { kind: "metadata", item: { ...entry, versionSequence: 2 } } })
     .mockRejectedValueOnce(new Error("DENIED"));
   const ctx = {
     ports: { sourceDocuments: { read } },
@@ -71,9 +112,107 @@ it("资料同名不代选，正文按已选版本读取并保留解析依据", a
   } as unknown as AssistantToolContext;
   expect(await resolveAssistantTarget(ctx, "materials", "概述《工程记录》")).toBeUndefined();
   expect(await resolveAssistantTarget(ctx, "materials", "概述《工程记录》")).toEqual(target);
-  expect((await readAssistantFacts(ctx, "materials", undefined, target)).facts).toMatchObject({
+  const result = await readAssistantFacts(ctx, "materials", undefined, target);
+  expect(result.sources[0]?.label).toContain(entry.name);
+  expect(result.facts).toMatchObject({
     excerpt: "监测结果",
     sources: [sourceVersionRef, parseResultRef],
   });
   await expect(readAssistantFacts(ctx, "materials", undefined, target)).rejects.toThrow();
+});
+
+it("同批缺证项只展示实际选中子运行的分数，不复用错版或无权的记录", async () => {
+  const root = { entityId: "root", versionId: "1" };
+  const child = { entityId: "a", versionId: "2" };
+  const selected = { kind: "workflow-run", reference: child };
+  const partial = {
+    kind: "run-read",
+    actorId: "actor",
+    actorRef: "actor",
+    runRef: { kind: "workflow-run", reference: root },
+    entryMode: "assess",
+    status: "completed",
+    stage: "result-summary",
+    graphVersion: root,
+    stateVersion: root,
+    startedAt: "2026-12-23T02:00:00Z",
+    stages: [],
+    resultRefs: [],
+    reviewTaskRefs: [],
+    actions: [],
+    assessmentRunRefs: [selected],
+    selectedAssessmentRunRef: selected,
+    partialAssessment: {
+      likelihoodScore: 0,
+      scoredIndicators: [],
+      triggerIndicators: [],
+      coverage: { excludedIndicators: [], provisionalIndicators: [], undeterminedThresholdIds: [] },
+    },
+  };
+  vi.mocked(invokeAssistant)
+    .mockRejectedValueOnce(new Error("DENIED"))
+    .mockResolvedValueOnce(partial)
+    .mockResolvedValueOnce(partial)
+    .mockResolvedValueOnce({
+      ...partial,
+      status: "waiting",
+      partialAssessment: undefined,
+      outcomes: {
+        resultOffset: 0,
+        assessmentRecordCount: 0,
+        assessmentRecordRefs: [],
+        warningRecordCount: 0,
+        warningRecordRefs: [],
+        selectedAssessment: {
+          status: "waiting",
+          stage: "A2",
+          waitingRef: {
+            kind: "business-preparation",
+            stage: "A2",
+            preparationRef: selected,
+            missingKinds: ["materials"],
+            missingInputs: ["掌子面压力"],
+          },
+        },
+      },
+      assessmentRunRefs: [{ ...selected, reference: root }],
+      selectedAssessmentRunRef: { ...selected, reference: root },
+    });
+  const target = {
+    risk: { kind: "standardized-risk-record", reference: root },
+    record: null,
+    child,
+    at: null,
+  };
+  const result = await readWorkAssessments({ ports: {} } as AssistantToolContext, root, [
+    { ...target, record: root },
+    { ...target, child: { ...child, versionId: "1" } },
+    target,
+    { ...target, child: root },
+  ]);
+  expect(result.items).toHaveLength(2);
+  expect(result.items[1]?.facts).toMatchObject({ missingInputs: ["掌子面压力"] });
+  expect(result.items[0]?.facts).toMatchObject({ likelihoodScore: 0 });
+  expect(
+    new URL(result.items[0]!.link.path, "https://localhost").searchParams.get(
+      "assessmentRunVersion",
+    ),
+  ).toBe("2");
+});
+
+it("规则事实只呈现本页核对分布，部分结果不能冒充全部", () => {
+  const page = {
+    kind: "facts",
+    partialResultRef: {},
+    totalCount: 51,
+    rows: ["ready", "needs-review", "missing", "rejected"].map((status) => ({
+      validation: { status },
+      fact: { value: "私有现场描述" },
+    })),
+  };
+  const summary = summarizeRuleFacts(page as unknown as Parameters<typeof summarizeRuleFacts>[0]);
+  expect(summary).toContain("部分");
+  expect(summary).toContain("51");
+  expect(summary).toContain("缺失 1");
+  expect(summary).not.toContain("私有现场描述");
 });

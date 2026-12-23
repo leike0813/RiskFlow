@@ -55,6 +55,7 @@ import {
   type ReviewTodoReviewItemV1,
   type ReviewTodoReviewsSourceV1,
   type ReviewTodoSourceRequestV1,
+  type ReviewGroupSummaryReaderV1,
   type ReviewTodoSourceResultV1,
   type WorkflowRunRefV1,
 } from "@riskflow/contracts/ports";
@@ -465,6 +466,7 @@ const queueItemFromRow = (
 };
 
 export interface PostgresReviewAuditReadOptionsV1 {
+  readonly summaries?: ReviewGroupSummaryReaderV1;
   /** 传 `runtime.db` 即可；类型为 `Kysely<PostgresDatabase & 本模块只读行形状>`。 */
   readonly db: unknown;
   /** C05 当前授权复验端口：披露任何事实之前按当前 actor/工程复验。 */
@@ -488,11 +490,13 @@ export interface PostgresReviewAuditReadOptionsV1 {
  * 后续新增活动不会污染本次历史分页。任何越界、错配或无法安全披露的事实都失败关闭。
  */
 export class PostgresReviewAuditRead implements ReviewAuditReadPortV1, ReviewTodoReviewsSourceV1 {
+  readonly #summaries: ReviewGroupSummaryReaderV1 | undefined;
   readonly #db: Kysely<ReviewAuditReadDatabaseV1>;
   readonly #authorization: PostgresReviewAuditReadOptionsV1["authorization"];
   readonly #now: () => Date;
 
   constructor(options: PostgresReviewAuditReadOptionsV1) {
+    this.#summaries = options.summaries;
     this.#db = options.db as unknown as Kysely<ReviewAuditReadDatabaseV1>;
     this.#authorization = options.authorization;
     this.#now = options.now ?? (() => new Date());
@@ -640,6 +644,10 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1, ReviewTod
           },
         }),
       );
+      await this.#fillSummaries(
+        request,
+        items.map((entry) => ({ ref: entry.item.approvalSubmissionRef, item: entry })),
+      );
       const last = items.at(-1);
       return {
         kind: "ready",
@@ -694,6 +702,26 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1, ReviewTod
       throw closed("authorization-decision");
     }
     return decision.context;
+  }
+
+  async #fillSummaries(
+    query: { projectId: string; actorId: string },
+    page: { ref: ApprovalSubmissionRefV1; item: { riskEventSummary?: string | undefined } }[],
+  ) {
+    if (!this.#summaries?.readGroupSummaries) return;
+    const groups = page.flatMap(({ ref }) =>
+      ref.targetRef.kind === "identification-group" ? [ref.targetRef] : [],
+    );
+    if (!groups.length) return;
+    const summaries = await this.#summaries
+      .readGroupSummaries({ projectId: query.projectId, actorId: query.actorId, groups })
+      .catch(() => undefined);
+    if (!summaries) return;
+    for (const { ref, item } of page) {
+      if (ref.targetRef.kind !== "identification-group") continue;
+      const event = summaries.get(ref.targetRef);
+      if (event) item.riskEventSummary = event;
+    }
   }
 
   /**
@@ -1007,9 +1035,14 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1, ReviewTod
     const page = rows.slice(0, pageSize);
     const last = page.at(-1);
 
+    const items = page.map(queueItemFromRow);
+    await this.#fillSummaries(
+      query,
+      items.map((item) => ({ ref: item.approvalSubmissionRef, item })),
+    );
     return {
       kind: "decision-queue",
-      items: page.map((row) => queueItemFromRow(row)),
+      items,
       ...(rows.length > pageSize && last !== undefined
         ? {
             nextCursor: encodeDecisionQueueCursor({
@@ -1258,8 +1291,11 @@ export class PostgresReviewAuditRead implements ReviewAuditReadPortV1, ReviewTod
         select jsonb_build_object('sessionId',a.session_id,'turnId',a.turn_id)
         from business.assistant_actions a
         where a.project_id=entries.project_id and a.actor_id=entries.actor_ref
-          and a.command_id=split_part(entries.command_id,':',1)
+          and a.command_id=case when entries.action='projection.export.generated'
+            then entries.idempotency_key else split_part(entries.command_id,':',1) end
           and (entries.command_id=a.command_id
+            or (a.branch='exportReport' and entries.action='projection.export.generated'
+              and a.receipt->'exportArtifactRef'->'reference'=entries.target_ref->'reference')
             or (a.branch in ('startAssessment','startIdentification') and entries.action='workflow.start-run-bound' and entries.command_id=a.command_id||':start-run')
             or (a.branch='generateRecommendation' and entries.action='agent-task.start-task' and entries.command_id=a.command_id||':agent'))
       )`.as("assistant"),

@@ -1,3 +1,4 @@
+import { useAssistantSelection } from "../agent/AssistantDialog";
 import type { ContractReferenceV1 } from "@riskflow/contracts/ports";
 import { formatLocalDateTimeV1 as timeLabel } from "../components/HistoryBatchList";
 import { useEffect, useRef, useState } from "react";
@@ -342,6 +343,21 @@ function ReportExportContent() {
   const policy =
     policies.length === 0 ? undefined : policies[Math.min(policyIndex, policies.length - 1)];
 
+  const showGenerated = (artifact: KindRef) => {
+    setGenerated(artifact);
+    setGenerateFailure(null);
+    setHistoryCursor(undefined);
+    historyQuery.retry();
+  };
+  useAssistantSelection(
+    selector.projectId,
+    activeSource && policy
+      ? { kind: "exportReport", source: activeSource.reference, policy: policy.policyRef }
+      : undefined,
+    ({ resultRef }) => {
+      if (resultRef) showGenerated({ kind: "export-artifact", reference: resultRef });
+    },
+  );
   const selectSourceFromHistory = (targetSource: KindRef) => {
     const next = new URLSearchParams(searchParams);
     next.set("sourceKind", targetSource.kind);
@@ -641,11 +657,13 @@ function ReportExportContent() {
                                   .join("、")}
                               </span>
                             </label>
-                            <StatusTag tone="neutral">JSON</StatusTag>
                           </div>
 
                           <div className="rf-option-meta mono">
-                            上限：{item.maxPages} 页 / {item.maxItems} 条 / {item.maxBytes} 字节
+                            上限：{item.maxPages} 页 / {item.maxItems} 条 /{" "}
+                            {item.maxBytes % 1048576 === 0
+                              ? `${item.maxBytes / 1048576} MiB`
+                              : `${item.maxBytes} 字节`}
                           </div>
                           <TechnicalDetails
                             items={[
@@ -717,10 +735,7 @@ function ReportExportContent() {
                           try {
                             const result = await sendReportExport(plan.request);
                             if (generateSequence.current === sequence) {
-                              setGenerated(result.exportArtifactRef);
-                              setGenerateFailure(null);
-                              setHistoryCursor(undefined);
-                              historyQuery.retry();
+                              showGenerated(result.exportArtifactRef);
                             }
                             return {
                               kind: "reference" as const,
@@ -788,9 +803,6 @@ function ReportExportContent() {
                 <div className="au-card-head">
                   <div>
                     <h3>报告预览</h3>
-                    <p className="au-card-sub">
-                      完整解码本页三类条目（运行摘要 / 业务记录 / 未完成事项）并保留服务端游标续页。
-                    </p>
                   </div>
                   <StatusTag tone="review">合成样本，待甲方复核</StatusTag>
                 </div>
@@ -905,7 +917,7 @@ function ReportExportContent() {
                               <dd>
                                 {previewState.nextCursor === undefined
                                   ? "本来源已显示全部"
-                                  : "存在更多服务端游标页"}
+                                  : "还有下一页"}
                               </dd>
                             </div>
                           </dl>
@@ -953,7 +965,7 @@ function ReportExportContent() {
               <section className="au-card" aria-label="历史报告">
                 <div className="au-card-head">
                   <div>
-                    <h3>历史导出工件（JSON）</h3>
+                    <h3>历史报告</h3>
                     <p className="au-card-sub">历史报告保留生成时的内容与来源。</p>
                   </div>
                   <StatusTag tone="neutral">{historyItems.length} 份</StatusTag>

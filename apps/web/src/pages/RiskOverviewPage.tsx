@@ -452,7 +452,7 @@ type ScopeMatrixFilterV1 = "all" | "missing" | "unbound" | "current";
  * 空间单元 × 工程工序范围定位网格（IP-07 / D-08）。
  *
  * 唯一数据来源为 `EngineeringContextView.spatialScopes`：只展示已登记真实事实
- * （有效 / 缺失资料 / 未绑定泛化工序 / 已停用 / 未登记该工序），禁止发 N×M 轮询或虚构跨单元风险等级。
+ * （有效 / 缺失资料 / 未选工序分类 / 已停用 / 未登记该工序），禁止发 N×M 轮询或虚构跨单元风险等级。
  */
 export function OverviewScopeMatrix({
   engineering,
@@ -642,16 +642,13 @@ export function OverviewScopeMatrix({
                                 缺项资料 {process.missingMaterials.length} 项
                               </span>
                             ) : !isBound ? (
-                              <span className="rf-chip rf-chip--neutral">未绑定泛化工序</span>
+                              <span className="rf-chip rf-chip--neutral">未选工序分类</span>
                             ) : (
                               <span className="rf-chip rf-chip--success">已登记有效</span>
                             )}
                             <span className="rf-chip rf-chip--neutral">
                               {process.ownership === "project" ? "工程级" : "区段级"}
                             </span>
-                          </span>
-                          <span className="rf-cell-summary">
-                            {isBound ? "已绑定泛化工序" : "尚未绑定泛化工序"}
                           </span>
                           {hasMissing ? (
                             <span className="rf-cell-missing">缺项：{missingPreview}</span>
@@ -907,9 +904,7 @@ export default function RiskOverviewPage() {
                 : sourceFailureText(summaries.reviews.error)
             }
             tone={summaries.reviews.kind === "ready" ? "blue" : "warn"}
-            meta={
-              summaries.reviews.kind === "ready" ? "含已过期但尚未决定的复核" : "复核来源暂不可用"
-            }
+            meta={summaries.reviews.kind === "ready" ? "待管理员决定" : "复核来源暂不可用"}
           />
         </section>
 
@@ -959,12 +954,11 @@ export default function RiskOverviewPage() {
           <section className="ov-board-left" aria-label="待处理摘要" data-overview-pending="true">
             <div className="ov-section-head">
               <h2 className="ov-section-title">待处理摘要</h2>
-              <span className="ov-note">三类事项按来源独立呈现，不合并总数、不宣称个人分派</span>
             </div>
             <div className="ov-source-grid">
               <SourceCard
                 title="待复核"
-                note="全工程 · 含已过期待复核"
+                note="全工程"
                 summary={summaries.reviews}
                 retry={retryPage}
               >
@@ -980,7 +974,6 @@ export default function RiskOverviewPage() {
                           </li>
                         ))}
                       </ul>
-                      <p className="ov-note">全工程待复核事项，包含已过期未决定项。</p>
                     </TechnicalDetails>
                     <Link to={projectPath(pages.F1.path + "?allScopes=1")}>查看全工程决定队列</Link>
                   </>

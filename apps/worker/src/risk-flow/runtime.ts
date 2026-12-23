@@ -793,6 +793,9 @@ const resumeValueOfCause = (cause: ResumeCauseV1): RiskFlowResumeValueV1 => {
       return {
         kind: "inputs-ready",
         knowledgePreparationTaskRef: cause.knowledgePreparationTaskRef,
+        ...(cause.projectRuleReleaseRef
+          ? { projectRuleReleaseRef: cause.projectRuleReleaseRef }
+          : {}),
       };
     case "human-decision-committed":
       // 只映射稳定决定引用：运行、建议与空间由 C41 精确采纳证明核对，父图不自行取用（design D2）。
@@ -1181,6 +1184,10 @@ export const createRiskFlowGraphRuntime = (
             identificationResumeCause: {
               kind: "knowledge-ready" as const,
               knowledgePreparationTaskRef,
+              ...(command.resumeCause.kind === "inputs-ready" &&
+              command.resumeCause.projectRuleReleaseRef
+                ? { projectRuleReleaseRef: command.resumeCause.projectRuleReleaseRef }
+                : {}),
             },
           }),
       ...(command.resumeCause.kind === "project-rule-checks-ready" ||

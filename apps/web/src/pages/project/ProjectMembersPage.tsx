@@ -69,21 +69,13 @@ const columns: DataTableColumn[] = [
     render: (row) => String(row.displayName),
   },
   {
-    key: "accountRef",
-    title: "账号",
-    width: 220,
-    render: (row) => <span className="mono">{String(row.accountRef)}</span>,
-  },
-  {
     key: "role",
     title: "工程角色",
-    width: 200,
     render: (row) => String(row.role),
   },
   {
     key: "scopes",
     title: "空间范围",
-    width: 220,
     render: (row) => (
       <span className="mono">
         {(row.scopes as readonly string[]).length === 0
@@ -95,7 +87,6 @@ const columns: DataTableColumn[] = [
   {
     key: "status",
     title: "状态",
-    width: 100,
     render: (row) => (
       <StatusTag tone={row.status === "active" ? "success" : "neutral"}>
         {row.status === "active" ? "有效" : "已移除"}
@@ -217,7 +208,7 @@ export default function ProjectMembersPage() {
       targets: [],
       inputVersions: [pending.expectedVersion],
       expectedFacts: [
-        `对象：工程成员 ${pending.accountId}`,
+        `工程成员：${member?.displayName ?? "未登记姓名"}`,
         `工程角色：${ROLE_LABEL[pending.role] ?? pending.role}`,
         `空间范围：${pending.spatialScopeRefs.map((ref) => scopeLabel(ref.reference.entityId)).join("、")}`,
         `成员状态：${pending.status === "removed" ? "移除" : "有效"}`,
@@ -254,9 +245,7 @@ export default function ProjectMembersPage() {
         <GovernanceGroupNav groupId="governance-members" />
 
         <div className="rf-guide-bar" role="note">
-          <span>
-            工程侧仅维护当前工程已有成员的空间与资料访问授权，不暴露全局账号目录；新增非成员账号由系统管理员在系统管理办理，维护评估单元业务字段请前往工程准备。
-          </span>
+          <span>新增成员请联系系统管理员。</span>
           <div className="rf-guide-bar__actions">
             <Link to={projectPath("/scope")} className="rf-btn rf-btn--sm">
               前往评估单元与工序
@@ -312,7 +301,6 @@ export default function ProjectMembersPage() {
                       columns={columns}
                       rows={items.map((item) => ({
                         displayName: item.displayName,
-                        accountRef: item.accountRef.entityId,
                         role: ROLE_LABEL[item.role] ?? item.role,
                         scopes: item.spatialScopeRefs.map((ref) =>
                           scopeLabel(ref.reference.entityId),
@@ -744,7 +732,15 @@ function SourceAccessEditor({
               const member = memberOptions.find((item) => item.accountRef.entityId === accountId);
               return (
                 <option key={accountId} value={accountId}>
-                  {member === undefined ? accountId : `${member.displayName}（${accountId}）`}
+                  {member === undefined
+                    ? "已授权成员（" + accountId.slice(-8) + "）"
+                    : memberOptions.some(
+                          (other) =>
+                            other.displayName === member.displayName &&
+                            other.accountRef.entityId !== accountId,
+                        )
+                      ? member.displayName + "（" + accountId.slice(-8) + "）"
+                      : member.displayName}
                 </option>
               );
             })}
@@ -919,7 +915,7 @@ function CreateSpatialScopeForm({
       targets: [],
       inputVersions: [parent.scopeRef],
       expectedFacts: [
-        `对象：新建授权空间（待命名，${scopeId}）`,
+        "新建授权空间，名称待填写",
         `父空间：${scopeLabel(parent.scopeRef.entityId)}`,
         "预计结果：新增独立空间身份，不改变已有空间版本",
       ],
@@ -957,10 +953,6 @@ function CreateSpatialScopeForm({
               </option>
             ))}
           </select>
-        </div>
-        <div className="pjwf-field">
-          <label htmlFor="pjwf-create-id">新空间标识（系统生成）</label>
-          <input id="pjwf-create-id" value={scopeId} readOnly className="mono" />
         </div>
       </div>
       {touched && issues.length > 0 ? (

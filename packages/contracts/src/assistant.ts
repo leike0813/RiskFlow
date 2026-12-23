@@ -1,3 +1,4 @@
+import { SiteNoteV1Schema } from "./ports/index.js";
 import { z } from "zod";
 import {
   EvaluationUnitRefV1Schema,
@@ -30,6 +31,128 @@ const workItem = z.strictObject({
 });
 export type AssistantWorkItem = z.infer<typeof workItem>;
 
+const reasons: Record<string, string> = {
+  "measure-category-unbound": "请系统管理员在处置策略中绑定该风险或其原机理条目的类别。",
+  "measure-candidates-empty": "请项目管理员核对措施库的风险类别、适用条件和预警触发类型。",
+  "measure-candidates-unavailable": "请项目管理员核对措施库发布与处置配置。",
+  "site-context-missing": "请系统管理员补充本区段可读的现场记录。",
+  "agent-task-failed": "建议生成失败。请在智能助手任务中查看失败原因。",
+  "task-unavailable": "请刷新并打开当前版本的未关闭任务。",
+  "recommendation-validation-rejected": "请项目管理员核对工程规则及现场限制。",
+};
+export const recommendationBlockMessage = (code: string) =>
+  Object.hasOwn(reasons, code) ? reasons[code]! : "请核对处置依据后重试。";
+
+const selection = z.discriminatedUnion("kind", [
+  SiteNoteV1Schema,
+  z.strictObject({
+    kind: z.literal("generateRecommendation"),
+    task: VersionReferenceSchema,
+    site: VersionReferenceSchema,
+  }),
+  z.strictObject({
+    kind: z.literal("registerSource"),
+    batchId: z.string().min(1),
+    expectedRevision: z.int().positive(),
+    itemId: z.string().min(1),
+  }),
+  z.strictObject({
+    kind: z.literal("registerMonitoring"),
+    delivery: z.record(z.string(), z.unknown()),
+  }),
+  z.strictObject({
+    kind: z.literal("compileRuleDraft"),
+    sessionId: z.string().min(1),
+    expectedRevision: z.int().positive(),
+  }),
+  z.strictObject({
+    kind: z.literal("saveKnowledgeDraft"),
+    draft: z.record(z.string(), z.unknown()),
+  }),
+  z.strictObject({
+    kind: z.literal("exportReport"),
+    source: VersionReferenceSchema,
+    policy: VersionReferenceSchema,
+  }),
+]);
+export type AssistantSelection = z.infer<typeof selection>;
+
+/** 知识对象类型的业务名称；目录与概览共用，不把契约枚举直接展示给用户。 */
+export const DEFINITION_TYPE_LABELS_V1 = {
+  "process-model": "工序模型",
+  "risk-mechanism": "风险源清单",
+  "standard-library": "规范标准库",
+  "case-library": "类比工程案例库",
+  "structured-scoring-rule": "结构化评分规则",
+  "applicable-rule-set": "适用规则集",
+  "risk-matrix": "风险矩阵",
+  "measure-library": "措施库",
+  "indicator-system": "指标体系",
+  "indicator-field-mapping": "字段映射",
+  "weight-set": "权重",
+  "scoring-strategy": "评分策略",
+  "risk-acceptance-threshold": "风险可接受阈值",
+  "monitoring-warning-threshold": "监测预警阈值",
+  "joint-trigger-policy": "联合触发规则",
+  "forecast-policy": "预测策略",
+  "deviation-policy": "偏差策略",
+} as const;
+
+export const selectionActions = {
+  "record-site-note": ["登记", "现场说明"],
+  registerSource: ["登记", "资料"],
+  registerMonitoring: ["登记", "监测记录"],
+  compileRuleDraft: ["编制", "规则草稿"],
+  saveKnowledgeDraft: ["保存", "知识草稿"],
+  generateRecommendation: ["生成", "处置建议"],
+  exportReport: ["导出", "报告"],
+} as const;
+// 只接受能完整归属于本轮动作和目标的原话，未识别的限定条件保留为疑义。
+export function directRequest(
+  text: string,
+  verbs: readonly string[],
+  objects: readonly string[],
+  qualifiers: readonly string[] = [],
+) {
+  let rest = text.replaceAll(/\s/gu, "");
+  const verb = verbs.find((word) => rest.includes(word));
+  if (!verb) return false;
+  rest = rest.replace(verb, "");
+  for (const word of objects) {
+    if (!rest.includes(word)) return false;
+    rest = rest.replace(word, "");
+  }
+  for (const word of qualifiers) rest = rest.replace(word, "");
+  return !rest.replace(
+    /麻烦|帮我|请|现在|立即|直接|把|给我|使用|用|为|对|将|的|一下|吧|[，,。！!]/gu,
+    "",
+  );
+}
+
+export function acceptsSelection(text: string, selected: AssistantSelection) {
+  const [verb, object] = selectionActions[selected.kind];
+  const qualifiers = ["当前", "选中", "这份", "本次", "这条"];
+  if (selected.kind === "generateRecommendation") qualifiers.push("现场记录", "现场", "根据", "按");
+  if (selected.kind === "saveKnowledgeDraft") {
+    const pkg = selected.draft.candidatePackage;
+    if (pkg && typeof pkg === "object") {
+      const type =
+        "members" in pkg
+          ? "structured-scoring-rule"
+          : "definitionType" in pkg
+            ? pkg.definitionType
+            : undefined;
+      const label =
+        typeof type === "string" && Object.hasOwn(DEFINITION_TYPE_LABELS_V1, type)
+          ? DEFINITION_TYPE_LABELS_V1[type as keyof typeof DEFINITION_TYPE_LABELS_V1]
+          : undefined;
+      if (label && text.includes(label))
+        return directRequest(text, [verb], [label, "草稿"], [...qualifiers, "知识"]);
+    }
+  }
+  return directRequest(text, [verb], [object], qualifiers);
+}
+
 export const AssistantRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("list"), before: id.optional() }),
   z.strictObject({ kind: z.literal("detail"), id, before: z.int().positive().optional() }),
@@ -57,15 +180,22 @@ export const AssistantRequestSchema = z.discriminatedUnion("kind", [
       version,
       turnId: id,
       text: message,
+      selection: selection.optional(),
       unit,
       taskRef: VersionReferenceSchema.optional(),
       work: AssistantWorkKeySchema.optional(),
     })
-    .refine((v) => !(v.taskRef && v.work)),
+    .refine(
+      (v) =>
+        !(v.taskRef && v.work) &&
+        (!v.selection ||
+          (!!v.unit && !v.taskRef && !v.work && acceptsSelection(v.text, v.selection))),
+    ),
   z.strictObject({ kind: z.literal("end"), id, version }),
 ]);
 export type AssistantRequest = z.infer<typeof AssistantRequestSchema>;
 export const AssistantLinkSchema = z.strictObject({
+  resultRef: VersionReferenceSchema.optional(),
   work: AssistantWorkKeySchema.optional(),
   label: z.string().min(1).max(1024),
   path: z
@@ -105,6 +235,8 @@ const turn = z.strictObject({
   answer: z.string(),
   retryRead: z.boolean().optional(),
   totalTokens: z.int().nonnegative().optional(),
+  partialTokens: z.int().nonnegative().optional(),
+  unconfirmedItems: z.array(z.int().positive()).optional(),
   sources: z.array(AssistantLinkSchema),
   actions: z.array(AssistantLinkSchema),
 });
@@ -112,6 +244,7 @@ export type AssistantTurn = z.infer<typeof turn>;
 export type AssistantStoredTurn = Omit<AssistantTurn, "sources" | "actions"> & {
   sources: unknown[];
   actions: unknown[];
+  selectionDigest?: string | undefined;
   checks: unknown[];
   modelRefs: unknown[];
 };
@@ -153,6 +286,7 @@ export const AssistantResultSchema = z.discriminatedUnion("kind", [
         z.strictObject({
           taskRef: VersionReferenceSchema,
           taskType: z.string(),
+          factSummary: z.string().optional(),
           status: z.string(),
           at: IsoDateTimeSchema,
         }),
@@ -160,6 +294,7 @@ export const AssistantResultSchema = z.discriminatedUnion("kind", [
       .max(64)
       .optional(),
     nextCursor: before,
+    nextTaskCursor: before,
     steps: z.array(step).max(128).optional(),
     approval: AssistantLinkSchema.optional(),
     detail: detail.optional(),
@@ -170,6 +305,7 @@ export const AssistantResultSchema = z.discriminatedUnion("kind", [
 export type AssistantResult = z.infer<typeof AssistantResultSchema>;
 
 export const AssistantStreamEventSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("accepted"), turnId: id }),
   z.strictObject({ kind: z.literal("activity"), turnId: id, activity }),
   z.strictObject({ kind: z.literal("delta"), turnId: id, text: z.string() }),
   z.strictObject({ kind: z.literal("final"), turnId: id, result: AssistantResultSchema }),

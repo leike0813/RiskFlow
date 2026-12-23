@@ -246,7 +246,10 @@ export function ProjectMembershipForm({
           <option value="">请选择工程成员</option>
           {memberships.map((item) => (
             <option key={item.membershipRef.entityId} value={item.membershipRef.entityId}>
-              {item.displayName}（{item.accountRef.entityId}）
+              {item.displayName}
+              {memberships.some(
+                (other) => other !== item && other.displayName === item.displayName,
+              ) && `（${item.accountRef.entityId.slice(-8)}）`}
             </option>
           ))}
         </select>
@@ -362,9 +365,6 @@ export function ProjectMembershipForm({
           ))}
         </ul>
       ) : null}
-      <p className="pjwf-note">
-        本页只修改或移除现有成员；新增成员仍在系统管理入口按账号目录登记，工程内不开放全局账号目录。
-      </p>
     </div>
   );
 }

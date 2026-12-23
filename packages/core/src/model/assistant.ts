@@ -37,7 +37,7 @@ export interface AssistantStore {
     scope: AssistantScope,
     id: string,
     version: number,
-    message: Pick<AssistantStoredTurn, "id" | "text" | "unit">,
+    message: Pick<AssistantStoredTurn, "id" | "text" | "unit" | "selectionDigest">,
   ): Promise<{ turn: AssistantStoredTurn; replay: boolean }>;
   update(
     scope: AssistantScope,
@@ -61,7 +61,9 @@ export interface AssistantStore {
     scope: AssistantScope,
     id: string,
     turnId: string,
-    item: { commandId: string; branch: string; target: unknown; receipt?: unknown },
+    item: { commandId: string; branch: string; target: unknown } & (
+      { receipt?: never; link?: never } | { receipt: unknown; link: AssistantLink }
+    ),
   ): Promise<void>;
 }
 export interface AssistantRuntime {
@@ -79,6 +81,7 @@ export const AssistantSourceKind = z.enum([
   "risks",
   "assessments",
   "warnings",
+  "identification",
   "preflight",
   "materials",
   "workflow",
@@ -97,9 +100,9 @@ const instruction = z.strictObject({
 export type AssistantOperation = {
   name: string;
   description: string;
-  accepts:(text:string)=>boolean;
-  parameters:z.ZodType;
-  targets:(text:string,parameters:unknown)=>unknown[];
+  accepts: (text: string) => boolean;
+  parameters: z.ZodType;
+  targets: (text: string, parameters: unknown) => unknown[];
 };
 type TurnInput = {
   runtime: AssistantRuntime;
@@ -115,7 +118,14 @@ type TurnInput = {
     unit?: EvaluationUnitRefV1,
     target?: string,
   ) => Promise<{ facts: unknown; sources: AssistantLink[] }>;
-  execute: (name: string, payload: unknown, index: number) => Promise<AssistantLink | {blocked:Record<string,unknown>;link:AssistantLink}>;
+  execute: (
+    name: string,
+    payload: unknown,
+    index: number,
+  ) => Promise<
+    | (AssistantLink & { outcome?: string; rejected?: boolean })
+    | { blocked: Record<string, unknown>; link: AssistantLink }
+  >;
   record: (evidence: unknown) => Promise<void>;
 };
 const result = (
@@ -197,7 +207,7 @@ export async function runAssistantTurn(input: TurnInput) {
         {
           name: "readProjectFacts",
           description:
-            "按当前权限查工程概况 overview、风险 risks、评估 assessments、预警 warnings、识别预检 preflight、资料目录及正文 materials。查询目录或预检请省略 target。只有精确资料名称或实体@版本才填 target，追问同一对象填 previous。",
+            "按当前权限查工程概况 overview、风险 risks、评估 assessments、预警 warnings、识别预检 preflight、资料目录及正文 materials。问当前工序最近识别的进度、等待原因或下一步，必须先查 identification，使用该运行的工序和状态。预检只说明启动条件，资料中提到的其他工序不代表当前任务。未查到任务或责任人就说明未知。查询运行、目录或预检请省略 target。只有精确资料名称或实体@版本才填 target，追问同一对象填 previous。",
           parameters: z.toJSONSchema(readArgs),
         },
       ];
@@ -222,7 +232,7 @@ export async function runAssistantTurn(input: TurnInput) {
               name: op.name,
               description:
                 op.description + "。仅本人明确要求执行时调用，询问、转述或假设不能执行。",
-              parameters: z.toJSONSchema(instruction.extend({target:op.parameters})),
+              parameters: z.toJSONSchema(instruction.extend({ target: op.parameters })),
             })),
           ]
         : reads;
@@ -278,21 +288,30 @@ export async function runAssistantTurn(input: TurnInput) {
         round === 0 &&
         receipt.toolCalls.length === 1 &&
         operations.find((item) => item.name === call.name);
-      const candidate = instruction.extend({target:z.unknown()}).safeParse(raw);
+      const candidate = instruction.extend({ target: z.unknown() }).safeParse(raw);
       if (!op || !candidate.success || candidate.data.instruction.trim() !== turn.text.trim())
         return result("未能核对本轮操作指令，请明确操作和目标。", actions, [], true);
-      const targets = op.targets(turn.text,candidate.data.target);
-      if (!targets.length || targets.length > 20) return result("请明确需要执行的操作和目标。",[],[],true);
+      const targets = op.targets(turn.text, candidate.data.target);
+      if (!targets.length || targets.length > 20)
+        return result("请明确需要执行的操作和目标。", [], [], true);
+      const receipts: string[] = [];
       for (const [index, target] of targets.entries()) {
         signal.throwIfAborted();
         try {
-          const outcome=await input.execute(op.name,target,index);
-          if("blocked" in outcome){
-            sources.set(outcome.link.path??outcome.link.label,outcome.link);
-            exchanges.push({call,result:JSON.stringify({executed:false,...outcome.blocked})});
+          const outcome = await input.execute(op.name, target, index);
+          if ("blocked" in outcome) {
+            sources.set(outcome.link.path ?? outcome.link.label, outcome.link);
+            exchanges.push({
+              call,
+              result: JSON.stringify({ executed: false, ...outcome.blocked }),
+            });
             break;
           }
-          actions.push(outcome);
+          const { outcome: summary, rejected, ...link } = outcome;
+          actions.push(link);
+          if (rejected)
+            return result([...receipts, summary ?? "操作未获受理。"].join("\n"), actions, [], true);
+          receipts.push(summary ?? `已收到操作回执（${link.label}）。`);
         } catch (error) {
           if (signal.aborted) throw error;
           return result(
@@ -303,7 +322,7 @@ export async function runAssistantTurn(input: TurnInput) {
           );
         }
       }
-      if(actions.length) exchanges.push({ call, result: JSON.stringify({ receipts: actions.map((a) => a.label) }) });
+      if (receipts.length) return result(receipts.join("\n"), actions, [...sources.values()]);
     }
   }
 }

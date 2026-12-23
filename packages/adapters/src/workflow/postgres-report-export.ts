@@ -558,6 +558,14 @@ class ReportExportService {
     if (scope === undefined) {
       return { kind: "failed", error: this.#blocked("report-export", "export-scope-unavailable") };
     }
+    // 区段版本由原报告冻结，当前授权修订与业务修订以区段实体关联。
+    if (
+      parsed.data.unit &&
+      (scope.spatialScopeRefs.length !== 1 ||
+        scope.spatialScopeRefs[0]!.reference.entityId !==
+          parsed.data.unit.businessSpatialScopeRef.reference.entityId)
+    )
+      return { kind: "failed", error: this.#notFound("report-export") };
     const digest = reportIdentityV1({
       projectId,
       actorId,

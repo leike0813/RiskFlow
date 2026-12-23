@@ -27,7 +27,7 @@ import {
   type PendingRiskItemView,
   type RecordCatalogView,
 } from "../api/operations";
-import { FieldRow, NextPageButton, stateTone, tableRow } from "./assessmentResponseShared";
+import { NextPageButton, stateTone, tableRow } from "./assessmentResponseShared";
 import {
   ASSESSMENT_ROUTE_TITLES,
   ASSESSMENT_SCAN_PAGE_BUDGET_V1,
@@ -506,7 +506,6 @@ function PendingAssessmentQueue() {
         <header className="page-header">
           <div>
             <h1 className="page-title">{ASSESSMENT_ROUTE_TITLES["/assessment"]}</h1>
-            <p className="page-subtitle">已入库风险输入的评估候选队列</p>
           </div>
         </header>
         <SectionTabs items={assessmentTabsFor(allScopes)} />
@@ -598,11 +597,20 @@ function PendingAssessmentQueue() {
                   {page.items.length === 0 && (
                     <p className="ar-note" data-scope-page-empty="true">
                       {page.nextCursor === undefined
-                        ? "当前页没有范围内的风险输入。"
-                        : "当前页没有范围内的风险输入，仍有后续页可继续读取。"}
+                        ? "当前范围没有匹配的待评估风险。"
+                        : "本页没有匹配项，可继续查看下一页。"}
+                      {currentUnit &&
+                        !allScopes &&
+                        riskInputKind === "risk-record" &&
+                        !cursor &&
+                        !page.nextCursor && (
+                          <Link to={projectPath(pages.S3.path)}>查看本次工序的识别结果</Link>
+                        )}
                     </p>
                   )}
-                  <DataTable columns={columns} rows={page.items.map((item) => ({ ...item }))} />
+                  {page.items.length > 0 && (
+                    <DataTable columns={columns} rows={page.items.map((item) => ({ ...item }))} />
+                  )}
                   <NextPageButton nextCursor={page.nextCursor} onContinue={setCursor} />
                 </>
               )}
@@ -628,21 +636,6 @@ function PendingAssessmentQueue() {
         )}
         {allScopes && formOpen && (
           <p className="ar-note">全部范围为只读，请回到具体单元启动评估。</p>
-        )}
-
-        {pending.state.kind === "ready" && pending.state.value !== null && (
-          <Card title="候选口径" style={{ marginTop: 16 }}>
-            <dl>
-              <FieldRow label="当前页条目">
-                <span data-scope-page-count="true">{pending.state.value.items.length} 条</span>
-              </FieldRow>
-              <FieldRow label="范围内总量">
-                <span className="ar-note" data-scope-total="unavailable">
-                  候选读面不返回范围内总量，页面不作推算
-                </span>
-              </FieldRow>
-            </dl>
-          </Card>
         )}
 
         {!allScopes && (

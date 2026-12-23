@@ -1,4 +1,4 @@
-import {z} from "zod";
+import { z } from "zod";
 import { it, expect, vi } from "vitest";
 import { runAssistantTurn } from "../../src/model/assistant.js";
 const ref = { entityId: "a", versionId: "1" };
@@ -30,7 +30,8 @@ function fixture(text: string) {
       {
         name: "start",
         description: "",
-        accepts: (text:string)=>text.startsWith("启动识别"),parameters:z.strictObject({}),
+        accepts: (text: string) => text.startsWith("启动识别"),
+        parameters: z.strictObject({}),
         targets: (text: string) => text.split("、"),
       },
     ],
@@ -84,15 +85,38 @@ it("终态工作流只做只读回答", async () => {
 it("模型改写本人指令不得提交", async () => {
   const { input, execute } = fixture("启动识别");
   vi.mocked(input.runtime.gateway.streamConversation).mockReturnValueOnce(
-    tool("start", {target:{}, instruction: "启动识别甲、启动识别乙" }),
+    tool("start", { target: {}, instruction: "启动识别甲、启动识别乙" }),
   );
   expect((await runAssistantTurn(input)).failed).toBe(true);
   expect(execute).not.toHaveBeenCalled();
 });
+it("登记后直接交付业务回执，不再取无关资料或改判登记结果", async () => {
+  const { input, execute } = fixture("启动识别");
+  vi.mocked(input.runtime.gateway.streamConversation).mockReturnValueOnce(
+    tool("start", { target: {}, instruction: input.turn.text }),
+  );
+  execute.mockResolvedValueOnce({ label: "查看任务", outcome: "已受理" });
+  const result = await runAssistantTurn(input);
+  expect(result.actions).toEqual([{ label: "查看任务" }]);
+  expect(result.answer).toContain("已受理");
+  expect(input.runtime.gateway.streamConversation).toHaveBeenCalledTimes(1);
+});
+it("业务拒绝保留原因与回执并停止后续项", async () => {
+  const { input, execute } = fixture("启动识别甲、启动识别乙");
+  vi.mocked(input.runtime.gateway.streamConversation).mockReturnValueOnce(
+    tool("start", { target: {}, instruction: input.turn.text }),
+  );
+  execute.mockResolvedValueOnce({ label: "核对任务", outcome: "缺少现场", rejected: true });
+  const result = await runAssistantTurn(input);
+  expect(result.failed).toBe(true);
+  expect(result.actions).toEqual([{ label: "核对任务" }]);
+  expect(result.answer).toContain("缺少现场");
+  expect(execute).toHaveBeenCalledTimes(1);
+});
 it("后项撤权不抹去已成立结果", async () => {
   const { input, execute } = fixture("启动识别甲、启动识别乙");
   vi.mocked(input.runtime.gateway.streamConversation).mockReturnValueOnce(
-    tool("start", {target:{}, instruction: input.turn.text }),
+    tool("start", { target: {}, instruction: input.turn.text }),
   );
   execute.mockResolvedValueOnce({ label: "甲" }).mockRejectedValueOnce(new Error("DENIED"));
   const result = await runAssistantTurn(input);

@@ -8,6 +8,17 @@
   flex-direction: column;
 }
 
+.rf-auth-layout.rf-login {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 28rem;
+  margin-inline: auto;
+}
+.rf-auth-layout.rf-login .rf-auth-aside {
+  border: 0;
+  padding-bottom: 0;
+  background: transparent;
+}
+
 .rf-auth-topbar {
   height: var(--topbar-height);
   padding: 0 var(--space-5);

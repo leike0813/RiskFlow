@@ -161,6 +161,18 @@ export const createRuleFactReviewServiceV1 = (ports: {
     const issues = new Map(bundle.factSet?.issues.map((item) => [item.requirementId, item]));
     const totalCount = bundle.manifest.requirements.length;
     const end = Math.min(query.offset + query.limit, totalCount);
+    const requirements = bundle.manifest.requirements.slice(query.offset, end);
+    const labels = new Map<string, { meaning: string; unit?: string | undefined }>();
+    if (query.includeInputLabels && requirements.length) {
+      // 依据不可读时仍保留已授权的历史事实。
+      const sources = await ports.sources(context, bundle.manifest).catch(() => undefined);
+      if (sources)
+        for (const requirement of requirements) {
+          const input = await sources.readInput(requirement).catch(() => undefined);
+          if (input)
+            labels.set(requirement.requirementId, { meaning: input.meaning, unit: input.unit });
+        }
+    }
     return RuleFactReviewResultV1Schema.parse({
       kind: "facts",
       target: query.target,
@@ -172,13 +184,16 @@ export const createRuleFactReviewServiceV1 = (ports: {
       ...(query.revisionRef ? { revisionRef: query.revisionRef } : {}),
       totalCount,
       ...(end < totalCount ? { nextOffset: end } : {}),
-      rows: bundle.manifest.requirements.slice(query.offset, end).map((requirement) => {
+      rows: requirements.map((requirement) => {
         const operation = operations.get(requirement.requirementId);
         const outcome = outcomes.get(requirement.requirementId);
         const fact = facts.get(requirement.requirementId);
         const issue = issues.get(requirement.requirementId);
         return {
           requirement,
+          ...(labels.has(requirement.requirementId)
+            ? { inputLabel: labels.get(requirement.requirementId) }
+            : {}),
           ...(operation ? { operation } : {}),
           ...(fact ? { fact } : {}),
           ...(issue ? { issue } : {}),

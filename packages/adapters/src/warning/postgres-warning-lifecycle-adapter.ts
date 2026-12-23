@@ -3339,7 +3339,7 @@ export class PostgresWarningLifecycleAdapter
         request,
         page.map((row) => row.warning_record_id),
       );
-      const items: ReviewTodoItemV1[] = [];
+      const items: Extract<ReviewTodoItemV1, { source: "warnings" }>[] = [];
       for (const row of page) {
         const triggerType = WarningTriggerTypeSchema.safeParse(row.trigger_type);
         // 闭集外的触发类型不臆造，直接跳过该行。
@@ -3379,6 +3379,11 @@ export class PostgresWarningLifecycleAdapter
           },
         });
       }
+      await this.#addAssessmentSummaries(
+        request,
+        verified,
+        items.map((entry) => entry.item),
+      );
       const last = items.at(-1);
       return {
         kind: "ready",
@@ -3561,6 +3566,77 @@ export class PostgresWarningLifecycleAdapter
     return this.#access.workspaceSpatialScopeRefs(authorization, "warning-response.read");
   }
 
+  async #addAssessmentSummaries(
+    command: Pick<
+      WarningResponseReadQueryV1,
+      "projectId" | "actorId" | "queryId" | "requestedAt" | "unit"
+    >,
+    verified: AuthorizationContextV2,
+    items: WarningCatalogItemV1[],
+  ) {
+    if (items.length > 0 && this.#assessmentRead !== undefined) {
+      const invocationId = `${command.queryId}:assessment-names`;
+      try {
+        const authorization = await this.#authorizeDownstream({
+          branch: "risk-assessment.read",
+          invocationId,
+          projectId: command.projectId,
+          actorId: command.actorId,
+          requestedAt: command.requestedAt,
+          requestedSpatialScopeRefs: verified.spatialScopeRefs,
+          requestedSourceVersionRefs: [],
+        });
+        const read = await this.#assessmentRead.read({
+          kind: "read",
+          queryId: invocationId,
+          projectId: command.projectId,
+          actorId: command.actorId,
+          requestedAt: command.requestedAt,
+          authorization,
+          unit: command.unit,
+          payload: {
+            operation: "record-catalog",
+            recordRefs: [
+              ...new Map(
+                items.map((item) => [
+                  JSON.stringify(item.assessmentRecordRef.reference),
+                  item.assessmentRecordRef,
+                ]),
+              ).values(),
+            ],
+            pageSize: 50,
+          },
+        });
+        if (read.kind === "failed" && read.error.code !== "AUTHORIZATION_DENIED") throw read.error;
+        if (read.kind === "succeeded" && read.result.kind === "record-catalog") {
+          const summaries = new Map(
+            read.result.items.map((item) => [
+              JSON.stringify(item.assessmentRecordRef.reference),
+              item,
+            ]),
+          );
+          for (const item of items) {
+            const summary = summaries.get(JSON.stringify(item.assessmentRecordRef.reference));
+            if (summary === undefined) continue;
+            Object.assign(item, {
+              ...(summary.riskEventSummary === undefined
+                ? {}
+                : { riskEventSummary: summary.riskEventSummary }),
+              ...(summary.basisSuperseded ? { basisSuperseded: true } : {}),
+              riskLevelOrdinal: summary.matrixPlot.riskLevelOrdinal,
+            });
+          }
+        }
+      } catch (error) {
+        const denied =
+          error instanceof AccessServiceError
+            ? error.details.code === "AUTHORIZATION_DENIED"
+            : ModuleErrorV1Schema.safeParse(error).data?.code === "AUTHORIZATION_DENIED";
+        if (!denied) throw error;
+      }
+    }
+  }
+
   /**
    * `warning-catalog`（design D-05、D-10）：空间与触发类型是两类独立筛选；按业务时点倒序、
    * 标识升序走 keyset 游标，SQL 一次 `LIMIT pageSize+1`。确认状态由独立确认事实证明。
@@ -3659,62 +3735,7 @@ export class PostgresWarningLifecycleAdapter
         acknowledged: acknowledged.has(row.warning_record_id),
       };
     });
-    if (items.length > 0 && this.#assessmentRead !== undefined) {
-      const invocationId = `${command.queryId}:assessment-names`;
-      try {
-        const authorization = await this.#authorizeDownstream({
-          branch: "risk-assessment.read",
-          invocationId,
-          projectId: command.projectId,
-          actorId: command.actorId,
-          requestedAt: command.requestedAt,
-          requestedSpatialScopeRefs: verified.spatialScopeRefs,
-          requestedSourceVersionRefs: [],
-        });
-        const read = await this.#assessmentRead.read({
-          kind: "read",
-          queryId: invocationId,
-          projectId: command.projectId,
-          actorId: command.actorId,
-          requestedAt: command.requestedAt,
-          authorization,
-          unit: command.unit,
-          payload: {
-            operation: "record-catalog",
-            recordRefs: items.map((item) => item.assessmentRecordRef),
-            pageSize: 50,
-          },
-        });
-        if (read.kind === "failed" && read.error.code !== "AUTHORIZATION_DENIED") throw read.error;
-        if (read.kind === "succeeded" && read.result.kind === "record-catalog") {
-          const summaries = new Map(
-            read.result.items.map((item) => [
-              JSON.stringify(item.assessmentRecordRef.reference),
-              item,
-            ]),
-          );
-          for (let index = 0; index < items.length; index += 1) {
-            const item = items[index]!;
-            const summary = summaries.get(JSON.stringify(item.assessmentRecordRef.reference));
-            if (summary === undefined) continue;
-            items[index] = {
-              ...item,
-              ...(summary.riskEventSummary === undefined
-                ? {}
-                : { riskEventSummary: summary.riskEventSummary }),
-              ...(summary.basisSuperseded ? { basisSuperseded: true } : {}),
-              riskLevelOrdinal: summary.matrixPlot.riskLevelOrdinal,
-            };
-          }
-        }
-      } catch (error) {
-        const denied =
-          error instanceof AccessServiceError
-            ? error.details.code === "AUTHORIZATION_DENIED"
-            : ModuleErrorV1Schema.safeParse(error).data?.code === "AUTHORIZATION_DENIED";
-        if (!denied) throw error;
-      }
-    }
+    await this.#addAssessmentSummaries(command, verified, items);
     return WarningResponseReadResultV1Schema.parse({
       kind: "succeeded",
       result: {

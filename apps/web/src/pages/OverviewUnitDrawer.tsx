@@ -166,7 +166,7 @@ export function OverviewUnitDrawer({
               ) : hasMissing ? (
                 <span className="rf-chip rf-chip--warn">缺项资料 {missingMaterials.length} 项</span>
               ) : !isBound ? (
-                <span className="rf-chip rf-chip--neutral">未绑定泛化工序</span>
+                <span className="rf-chip rf-chip--neutral">未选工序分类</span>
               ) : (
                 <span className="rf-chip rf-chip--success">已登记有效</span>
               )}
@@ -179,7 +179,7 @@ export function OverviewUnitDrawer({
             </h2>
             <p className="rf-drawer-sub">
               {spatialScope.worksiteLocation ?? "工点位置未登记"} ·{" "}
-              {isBound ? "已绑定泛化工序" : "尚未绑定泛化工序"}
+              {isBound ? "已选工序分类" : "尚未选工序分类"}
             </p>
           </div>
           <button
@@ -215,7 +215,7 @@ export function OverviewUnitDrawer({
                 <dd>{isInactive ? "已停用" : "启用中"}</dd>
               </div>
               <div>
-                <dt>泛化工序绑定</dt>
+                <dt>工序分类</dt>
                 <dd>{isBound ? "已绑定" : "未绑定"}</dd>
               </div>
             </dl>

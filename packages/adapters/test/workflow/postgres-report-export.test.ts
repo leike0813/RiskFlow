@@ -562,6 +562,21 @@ describe("C35 报告导出适配器", () => {
     const sourceRef = await registerOverviewQuery(`query-report-basic-${"source".repeat(40)}`);
     const { projection, report } = compose({ policies: [basePolicy()] });
 
+    const wrongScope = await projection.queryProjection.export({
+      ...exportRequest("export-out-of-scope", sourceRef),
+      unit: {
+        businessSpatialScopeRef: {
+          kind: "spatial-scope",
+          reference: { entityId: "other", versionId: "v1" },
+        },
+        engineeringProcessRef: {
+          kind: "engineering-process",
+          reference: { entityId: "excavation", versionId: "v1" },
+        },
+      },
+    });
+    expect(wrongScope.kind).toBe("failed");
+    expect(await generatedAuditCount("export-out-of-scope")).toBe(0);
     const exported = await projection.queryProjection.export(
       exportRequest("export-basic", sourceRef),
     );

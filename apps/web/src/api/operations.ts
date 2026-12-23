@@ -1839,26 +1839,28 @@ export const listConfigurationDrafts = async (projectId: string) => {
   );
 };
 
+export const knowledgeDraftPayload = ({
+  candidatePackage,
+  evidenceReferences,
+  baseReleaseRef,
+}: {
+  candidatePackage: Record<string, unknown>;
+  evidenceReferences?: EvidenceReference[];
+  baseReleaseRef?: KnowledgeReleaseRefV1 | undefined;
+}) => ({
+  candidatePackage,
+  ...(evidenceReferences && { evidenceReferences }),
+  ...(baseReleaseRef && { baseReleaseRef }),
+});
+
 export const prepareKnowledgeDraft = (
   projectId: string,
-  {
-    candidatePackage,
-    evidenceReferences,
-    baseReleaseRef,
-  }: {
-    candidatePackage: Record<string, unknown>;
-    evidenceReferences?: EvidenceReference[];
-    baseReleaseRef?: KnowledgeReleaseRefV1 | undefined;
-  },
+  draft: Parameters<typeof knowledgeDraftPayload>[0],
 ) =>
   prepareCommand({
     projectId,
     branch: "knowledge-modeling.submit-revision",
-    payload: {
-      candidatePackage,
-      ...(evidenceReferences && { evidenceReferences }),
-      ...(baseReleaseRef && { baseReleaseRef }),
-    },
+    payload: knowledgeDraftPayload(draft),
   });
 
 export const prepareRetrievalBasis = (
@@ -5484,6 +5486,7 @@ export type RuleFactReviewTargetView = RuleFactReviewTargetV1;
 export type RuleFactReviewQueryInput =
   | {
       readonly kind: "facts";
+      readonly includeInputLabels?: boolean;
       readonly target: RuleFactReviewTargetView;
       readonly offset?: number;
       readonly limit?: number;
@@ -5538,6 +5541,7 @@ export const readRuleFactReview = async (
       ? {
           offset: query.offset ?? 0,
           limit: query.limit ?? 25,
+          ...(query.includeInputLabels ? { includeInputLabels: true } : {}),
           ...(query.revisionRef === undefined ? {} : { revisionRef: query.revisionRef }),
         }
       : query.kind === "sources"

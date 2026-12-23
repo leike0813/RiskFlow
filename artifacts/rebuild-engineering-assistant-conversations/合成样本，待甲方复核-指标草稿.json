@@ -1,0 +1,98 @@
+[
+  {
+    "candidatePackage": {
+      "schemaVersion": "1",
+      "definitionType": "indicator-system",
+      "projectRevisionRef": {
+        "kind": "project-revision",
+        "reference": {
+          "entityId": "gb-simulation-project",
+          "versionId": "1"
+        }
+      },
+      "configurationSetRef": {
+        "entityId": "gb-simulation-assessment-20261215",
+        "versionId": "trial-20261223"
+      },
+      "content": {
+        "indicators": [
+          {
+            "indicatorId": "indicator-consequence-settlement",
+            "indicatorType": "后果严重性评估指标",
+            "group": "监测量测与周边环境",
+            "applicabilityConditions": [
+              {
+                "dimension": "施工工法数据",
+                "values": [
+                  "原位变径盾构"
+                ]
+              }
+            ],
+            "quantizationIntervalRef": {
+              "entityId": "quantization-interval-gb-sim-v1",
+              "versionId": "1"
+            },
+            "valueKind": "numeric",
+            "canonicalUnit": "mm",
+            "name": "地表沉降后果"
+          },
+          {
+            "indicatorId": "indicator-possibility-excavation",
+            "indicatorType": "发生可能性评估指标",
+            "group": "开挖与支护参数",
+            "applicabilityConditions": [
+              {
+                "dimension": "施工工法数据",
+                "values": [
+                  "原位变径盾构"
+                ]
+              }
+            ],
+            "quantizationIntervalRef": {
+              "entityId": "quantization-interval-gb-sim-v1",
+              "versionId": "1"
+            },
+            "valueKind": "numeric",
+            "canonicalUnit": "kPa",
+            "name": "开挖压力异常可能性"
+          },
+          {
+            "indicatorId": "indicator-possibility-stratum",
+            "indicatorType": "发生可能性评估指标",
+            "group": "地质与围岩条件",
+            "applicabilityConditions": [
+              {
+                "dimension": "地层条件数据",
+                "values": [
+                  "上软下硬复合地层",
+                  "中硬岩",
+                  "完整岩体",
+                  "富水中砂层",
+                  "岩溶发育灰岩",
+                  "粉质黏土"
+                ]
+              }
+            ],
+            "quantizationIntervalRef": {
+              "entityId": "quantization-interval-gb-sim-v1",
+              "versionId": "1"
+            },
+            "valueKind": "ordinal",
+            "name": "地层条件影响可能性"
+          }
+        ]
+      }
+    },
+    "evidenceReferences": [
+      {
+        "sourceVersion": {
+          "entityId": "s_afbbb1e83f976001c59bef22e84f1061",
+          "versionId": "1"
+        },
+        "locator": {
+          "sourceSegmentId": "s_afbbb1e83f976001c59bef22e84f1061-pa852ac6b0d29cb975069627fe03f69039ca36dcf7cc67178037adc9e1b2e8b37_document-lines_2_4"
+        }
+      }
+    ]
+  }
+]

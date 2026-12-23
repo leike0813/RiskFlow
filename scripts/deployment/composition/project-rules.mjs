@@ -541,6 +541,7 @@ export const createDeploymentIdentificationRuleFactSourcesV1 =
     inputSnapshots,
     readArtifactManifest,
     preparationReader,
+    cleaningStore,
     ruleStore,
     materials,
     monitoringStore,
@@ -586,15 +587,27 @@ export const createDeploymentIdentificationRuleFactSourcesV1 =
       !isDeepStrictEqual(inputSnapshot.projectRuleSnapshot, manifest.projectRuleSnapshot)
     )
       throw new TypeError("RULE_FACT_PARENT_INPUT_MISMATCH");
-    const preparation = await preparationReader.readExactPreparation({
-      ...(envelope.agentTaskRef ? { taskRef: envelope.agentTaskRef } : {}),
+    const request = {
       projectId,
       actorId,
       preparationSnapshotRef: inputSnapshot.preparationSnapshotRef,
       requestId,
       requestedAt: now(),
-    });
+    };
+    const preparation = inputSnapshot.unit
+      ? await cleaningStore.readUnitFactPreparation({
+          ...request,
+          authorization: await authorizeRead("engineering-data.evidence-access", requestId, [
+            inputSnapshot.unit.businessSpatialScopeRef,
+          ]),
+        })
+      : await preparationReader.readExactPreparation({
+          ...request,
+          ...(envelope.agentTaskRef ? { taskRef: envelope.agentTaskRef } : {}),
+        });
     if (preparation.kind !== "ok") throw preparation.error;
+    if (!isDeepStrictEqual(inputSnapshot.unit, preparation.snapshot.unitSelection?.unit))
+      throw new TypeError("RULE_FACT_PARENT_INPUT_MISMATCH");
     const evidence = new Map();
     let evidenceBytes = 0;
     const addEvidence = (item) => {
@@ -1693,7 +1706,7 @@ export const createDeploymentProjectRulesV1 = ({
     });
   };
   const http = {
-    async execute({ projectId, sessionToken, command: supplied }) {
+    async execute({ projectId, sessionToken, command: supplied, expectedScope }) {
       let command = RuleCompilationCommandV1Schema.parse(supplied);
       let action = command.action;
       const branch =
@@ -1972,6 +1985,11 @@ export const createDeploymentProjectRulesV1 = ({
                         },
                       });
                     };
+                    if (
+                      expectedScope &&
+                      (scopes.length !== 1 || !isDeepStrictEqual(scopes[0], expectedScope))
+                    )
+                      blockApplicabilityUnavailable();
                     let applicabilitySnapshots = preparation.manifest.applicabilitySnapshots;
                     if (applicabilitySnapshots) {
                       if (

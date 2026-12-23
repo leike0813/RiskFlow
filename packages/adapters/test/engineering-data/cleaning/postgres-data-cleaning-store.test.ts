@@ -990,6 +990,55 @@ describe("C15 PostgreSQL data cleaning store", () => {
     expect(audits.rows[0]?.target_ref).toEqual(snapshotRef);
   }, 240_000);
 
+  it("单元事实只读已选段，不打开整批清洗工件", async () => {
+    const world = await fixture.createWorld({ suffix: "fact-unit", documentKinds: ["csv"] });
+    const preparationSnapshotRef = await commitExactReadPreparation(world, "unit-fact-freeze");
+    const requestId = "read-unit-fact";
+    const authorization = await world.authorizeEvidenceAccess(requestId, world.sourceVersionRefs());
+    const read = await exactRead(world, "fixture-read", authorization, preparationSnapshotRef);
+    if (read.kind !== "ok") throw new Error();
+    const id = read.result.inputs.flatMap((item) => item.retainedSegmentIds)[0]!;
+    const unitSelection = {
+      unit: {
+        businessSpatialScopeRef: read.snapshot.spatialScopeRefs[0],
+        engineeringProcessRef: {
+          kind: "engineering-process",
+          reference: { entityId: "process", versionId: "1" },
+        },
+      },
+      readableSegmentIds: [[id]],
+      unboundSegmentCount: 0,
+    };
+    await fixture.postgres.adminPool.query(
+      "UPDATE business.identification_preparation_snapshots SET snapshot_payload=$2 WHERE project_id=$1",
+      [
+        world.projectId,
+        {
+          ...read.snapshot,
+          spatialScopeRefs: [unitSelection.unit.businessSpatialScopeRef],
+          unitSelection,
+        },
+      ],
+    );
+    const input = {
+      projectId: world.projectId,
+      requestId,
+      actorId: world.uploaderId,
+      authorization,
+      requestedAt: authorization.decidedAt,
+      preparationSnapshotRef,
+    };
+    const before = await exactReadCounts(world.projectId, requestId);
+    const selected = await world.pipeline.store.readUnitFactPreparation(input);
+    expect(selected.result.inputs.flatMap((item) => item.retainedSegmentIds)).toEqual([id]);
+    const after = await exactReadCounts(world.projectId, requestId);
+    expect(after.accessRecords).toBe(before.accessRecords);
+    expect(Number(after.audits)).toBe(Number(before.audits) + 1);
+    await expect(
+      world.pipeline.store.readUnitFactPreparation({ ...input, actorId: world.freezerId }),
+    ).rejects.toBeDefined();
+  }, 240000);
+
   it("检查点准备证明核验精确引用且不产生读取回执、审计或工件访问记录", async () => {
     const { world, snapshotRef } = await prepareExactReadWorld();
     const requestId = "c15-checkpoint-preparation-proof";

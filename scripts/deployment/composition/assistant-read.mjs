@@ -1,3 +1,4 @@
+import { mapAgentInternalStatus } from "../../../packages/core/dist/agent-runtime/index.js";
 import { identificationRunIdentityFor } from "../../../apps/worker/dist/identification/graph/index.js";
 export function assistantStarts(pool) {
   return {
@@ -84,16 +85,24 @@ export function createAssistantRunReader(pool) {
  (select i.parent_run_ref->'reference' from business.identification_graph_results i
  where i.project_id=a.project_id and i.run_id=$4 and i.parent_run_ref is not null limit 1)) as root,
  case a.task_type
+ when 'knowledge-authoring' then exists(select 1 from business.identification_knowledge_authoring_attempts k
+   where k.project_id=a.project_id and k.agent_task_ref=a.agent_task_ref and k.stage='completed'
+    and k.result_revision_ref is not null)
  when 'source-ingestion' then exists(select 1 from business.source_ingestion_workspaces s where s.project_id=a.project_id and s.agent_task_ref=a.agent_task_ref and s.status='confirmed')
  when 'data-cleaning' then exists(select 1 from business.data_cleaning_results d where d.project_id=a.project_id and d.agent_task_ref=a.agent_task_ref)
- else false end as finished
+ else false end as finished,
+ (select jsonb_build_object('sessionId',r.session_id,'draftRef',r.revision_record->'reference','at',r.recorded_at)
+   from business.rule_compilation_revisions r
+   where a.task_type='project-rule-compilation' and r.project_id=a.project_id
+    and r.revision_record->'agentTaskRef'=a.agent_task_ref
+    and r.workflow_run_ref=a.parent_run_ref and r.status='ready') as draft
  from business.agent_tasks a where a.project_id=$1 and a.agent_task_id=$2 and a.version_id=$3 and a.parent_run_ref->'reference'=$5::jsonb`,
       [projectId, taskRef.entityId, taskRef.versionId, parent.entityId, parent],
     );
     if (!row) throw new Error("TASK_UNAVAILABLE");
     const runRef = row.root ?? parent;
-    if (!row.root && row.task_type !== "project-rule-compilation")
-      return { runRef, terminal: row.finished };
+    if (!row.root)
+      return { runRef, terminal: row.finished || !!row.draft, draft: row.draft ?? undefined };
     const run = await pool.query(
       `select 1 from business.workflow_graph_results g
  join business.command_receipts c on c.project_id=g.project_id and c.run_id=g.run_id
@@ -216,7 +225,7 @@ with candidates as (
      a.agent_task_ref->'reference',a.task_type,
      case when a.task_type='source-ingestion' and a.status='completed' and not exists(
        select 1 from business.source_ingestion_workspaces s where s.project_id=a.project_id
-        and s.agent_task_ref=a.agent_task_ref and s.status='confirmed') then 'waiting' else a.status end
+        and s.agent_task_ref=a.agent_task_ref and s.status='confirmed') then 'waiting-user-confirmation' else a.status end
   from business.agent_tasks a where a.project_id=$1 and a.task_type=any($6::text[])
     and a.envelope->>'actorId'=$8
     and ($2::jsonb is null or a.parent_run_ref->'reference'=$2)
@@ -259,13 +268,9 @@ function workItem(row) {
       ? ({ "run-result": "completed", waiting: "waiting", "workflow-error": "unknown" }[
           row.result_kind
         ] ?? (row.result_kind ? "running" : "unknown"))
-      : ({
-          "terminal-failure": "failed",
-          failed: "failed",
-          completed: "completed",
-          waiting: "waiting",
-          cancelled: "cancelled",
-        }[row.status] ?? "running");
+      : row.status === "retryable-failure" || row.status === "pending"
+        ? "running"
+        : mapAgentInternalStatus(row.status);
   return {
     work: { kind: row.kind, ref: row.ref },
     title: workTitles[row.task_type ?? row.entry_mode] ?? "工程工作",
@@ -298,8 +303,14 @@ export function createAssistantDirectory(pool) {
     if (work) {
       const row = rows.find((row) => row.kind === work.kind);
       if (!row) return { items: [] };
-      const { rows: tasks } = await pool.query(
-        `select a.agent_task_ref->'reference' as "taskRef",a.task_type as "taskType",a.status,a.created_at as at
+      const taskPage = cursor?.kind === "tasks";
+      const { rows: tasks } =
+        cursor && !taskPage
+          ? { rows: [] }
+          : await pool.query(
+              `select a.created_at::text as boundary,a.agent_task_id as key,
+ case when a.task_type='rule-fact-extraction' and a.status in ('waiting-user-confirmation','completed') then a.agent_task_ref end as "factTask",
+ a.agent_task_ref->'reference' as "taskRef",a.task_type as "taskType",a.status,a.created_at as at
 from business.agent_tasks a where a.project_id=$1 and (
  a.parent_run_ref->'reference'=$2::jsonb or ($3='run' and (
  exists (select 1 from business.identification_graph_results i
@@ -311,9 +322,31 @@ from business.agent_tasks a where a.project_id=$1 and (
  join business.command_receipts c on c.project_id=g.project_id and c.run_id=g.run_id and c.command_kind='assessment-graph.start'
  where g.project_id=a.project_id and g.run_id=a.parent_run_ref->'reference'->>'entityId'
  and g.result_kind='entry-snapshot' and c.result_ref=a.parent_run_ref and p.causal_run_ref->'reference'=$2))))
-order by a.created_at,a.agent_task_id limit 64`,
-        [projectId, work.ref, work.kind],
-      );
+and ($4::timestamptz is null or (a.created_at,a.agent_task_id)>($4,$5))
+order by a.created_at,a.agent_task_id limit 65`,
+              [projectId, work.ref, work.kind, cursor?.at, cursor?.key],
+            );
+      const last = tasks[63];
+      const nextTaskCursor =
+        tasks.length > 64
+          ? Buffer.from(
+              JSON.stringify({
+                owner,
+                kind: "tasks",
+                at: last.boundary,
+                key: last.key,
+              }),
+            ).toString("base64url")
+          : undefined;
+      const taskItems = tasks.slice(0, 64).map(({ taskRef, taskType, status, at }) => ({
+        taskRef,
+        taskType,
+        status: mapAgentInternalStatus(status),
+        at: at.toISOString(),
+      }));
+      const factTask = tasks.slice(0, 64).findLast((t) => t.factTask)?.factTask;
+      const page = { items: [workItem(row)], tasks: taskItems, nextTaskCursor, factTask };
+      if (taskPage) return page;
       const timeline =
         work.kind === "run"
           ? await readRunSteps(pool, projectId, work.ref, actorId, cursor, owner)
@@ -324,14 +357,22 @@ order by a.created_at,a.agent_task_id limit 64`,
         ["assess", "reassess", "identify-and-assess"].includes(row.entry_mode)
       ) {
         const records = await pool.query(
-          `select r.record_id as "entityId", r.version_id as "versionId"
+          `select p.risk_input_ref as risk, c.result_ref->'reference' as child,
+            coalesce(r.recorded_at,(select max(done.recorded_at) from business.workflow_graph_results done
+              where done.project_id=g.project_id and done.run_id=g.run_id and done.result_kind='run-result')) as at,
+            case when r.record_id is not null then jsonb_build_object('entityId',r.record_id,'versionId',r.version_id) end as record
           from business.assessment_preparation_snapshots p
-          join business.assessment_input_snapshots i on i.project_id=p.project_id
+          left join business.workflow_graph_results g on g.project_id=p.project_id
+           and g.result_kind='entry-snapshot' and g.entry_identity->>'entityId'=p.snapshot_id
+           and g.entry_identity->>'versionId'=p.version_id
+          left join business.command_receipts c on c.project_id=p.project_id
+           and c.run_id=g.run_id and c.command_kind='assessment-graph.start'
+          left join business.assessment_input_snapshots i on i.project_id=p.project_id
            and i.preparation_snapshot_id=p.snapshot_id and i.preparation_snapshot_version_id=p.version_id
-          join business.risk_assessment_records r on r.project_id=i.project_id
+          left join business.risk_assessment_records r on r.project_id=i.project_id
            and r.input_snapshot_id=i.input_snapshot_id and r.input_snapshot_version_id=i.version_id
           where p.project_id=$1 and p.causal_run_ref->'reference'=$2
-          order by r.recorded_at desc,r.record_id,r.version_id limit 2`,
+          order by p.recorded_at,p.snapshot_id,p.version_id limit 5`,
           [projectId, work.ref],
         );
         timeline.assessmentRefs = records.rows;
@@ -349,14 +390,10 @@ order by a.created_at,a.agent_task_id limit 64`,
         if (children.rows.length === 1) timeline.identificationRef = children.rows[0].ref;
       }
       if (!cursor) {
-        const activity = await taskActivity(pool, tasks);
+        const activity = await taskActivity(pool, taskItems, projectId);
         timeline.steps = [...timeline.steps, ...activity].sort((a, b) => a.at.localeCompare(b.at));
       }
-      return {
-        items: [workItem(row)],
-        tasks: tasks.map((t) => ({ ...t, at: t.at.toISOString() })),
-        ...timeline,
-      };
+      return { ...page, ...timeline };
     }
     const items = [];
     for (const [index, row] of rows.entries()) {
@@ -378,42 +415,99 @@ order by a.created_at,a.agent_task_id limit 64`,
     return { items };
   };
 }
-async function taskActivity(pool, tasks) {
+async function taskActivity(pool, tasks, projectId) {
   if (!tasks.length) return [];
   const { rows } = await pool.query(
     `
+    with selected as (
+      select agent_task_id,agent_task_ref,version_id,result_ref,project_id
+      from business.agent_tasks where project_id=$2 and agent_task_id=any($1::text[])
+    ), outcomes as (
+      select a.agent_task_id,d.created_at as at,
+        concat('清洗输入 ',jsonb_array_length(d.result_payload->'inputs'),' 项，排除 ',
+          jsonb_array_length(d.result_payload->'exclusions'),' 项',
+          case when d.overall_availability='available' then '，结果可用' end) as summary
+      from selected a join business.data_cleaning_results d
+        on d.project_id=a.project_id and d.agent_task_ref=a.agent_task_ref
+      union all
+      select a.agent_task_id,k.recorded_at,'已提交知识修订'
+      from selected a join business.identification_knowledge_authoring_attempts k
+        on k.project_id=a.project_id and k.agent_task_ref=a.agent_task_ref
+      where k.stage='completed' and k.result_revision_ref is not null
+      union all
+      select a.agent_task_id,s.updated_at,
+        case when s.status='confirmed' then '资料接入已确认' else '等待核对资料接入方案' end
+      from selected a join business.source_ingestion_workspaces s
+        on s.project_id=a.project_id and s.agent_task_ref=a.agent_task_ref
+      where s.status in ('confirmed','review')
+      union all
+      select a.agent_task_id,r.recorded_at,
+        concat('关联 ',jsonb_array_length(r.candidate_payload->'matchedWarningRefs'),
+          ' 条预警，已排序 ',jsonb_array_length(r.candidate_payload->'selections'),' 项候选措施')
+      from selected a join business.recommendation_candidates r
+        on r.project_id=a.project_id and r.agent_task_id=a.agent_task_id
+        and r.agent_result_id=a.result_ref->'reference'->>'entityId'
+        and r.agent_result_version_id=a.result_ref->'reference'->>'versionId'
+      union all
+      select a.agent_task_id,c.recorded_at,'校准建议已送审'
+      from selected a join business.calibration_suggestions c
+        on c.project_id=a.project_id and c.agent_task_id=a.agent_task_id and c.agent_task_version_id=a.version_id
+      where c.review_task_id is not null
+    )
     select agent_task_id,action_id as id,action_type as type,status,recorded_at as at,
-      usage->>'inputTokens' as input,usage->>'outputTokens' as output,null as version
+      usage->>'inputTokens' as input,usage->>'outputTokens' as output,null as version,null as summary
     from business.agent_task_actions
     where agent_task_id=any($1::text[]) and action_type in ('model-invocation','domain-tool')
     union all
     select agent_task_id, candidate_version::text,'candidate',disposition,created_at,
-      null,null,candidate_version from business.agent_task_candidates where agent_task_id=any($1::text[])
+      null,null,candidate_version,
+      case when disposition='rejected' then case validation->'items'->0->>'reasonCode'
+        when 'coverage-clause-mismatch' then '条款与覆盖范围不一致'
+        when 'invalid-supplement-clause' then '补充条款无效'
+        when 'classification-coverage' then '资料分类覆盖不完整'
+        when 'source-position-invalid' then '原文定位无效' end
+      when jsonb_array_length(validation->'items')>0 then
+        concat('核对 ',jsonb_array_length(validation->'items'),' 项') end
+    from business.agent_task_candidates where agent_task_id=any($1::text[])
+    union all
+    select agent_task_id,'result','result',null,at,null,null,null,summary from outcomes
     order by at desc,id desc limit 64`,
-    [tasks.map((t) => t.taskRef.entityId)],
+    [tasks.map((t) => t.taskRef.entityId), projectId],
   );
-  return rows.map(({ agent_task_id, id, type, status, at, input, output, version }) => {
-    const task = tasks.find((t) => t.taskRef.entityId === agent_task_id);
-    const candidate = type === "candidate";
-    const model = type === "model-invocation";
-    const action = model ? "模型请求" : "业务工具";
-    const state =
-      { completed: "完成", failed: "失败", running: "执行中", cancelled: "取消" }[status] ??
-      "尚无最终结果";
-    const summary = candidate
-      ? "第 " +
-        version +
-        " 版候选" +
-        (status === "rejected" ? "未通过校验" : status === "completed" ? "已完成校验" : "待核对")
-      : action + " · " + state;
-    return {
-      id: JSON.stringify([agent_task_id, type, id]),
-      kind: "step",
-      at: at.toISOString(),
-      origin: candidate ? "system" : model ? "model" : "tool",
-      taskRef: task.taskRef,
-      summary,
-      ...(model && input && output ? { tokens: Number(input) + Number(output) } : {}),
-    };
-  });
+  return rows.map(
+    ({ agent_task_id, id, type, status, at, input, output, version, summary: detail }) => {
+      const task = tasks.find((t) => t.taskRef.entityId === agent_task_id);
+      const candidate = type === "candidate";
+      const model = type === "model-invocation";
+      const action = model ? "模型请求" : "业务工具";
+      const state =
+        { completed: "完成", failed: "失败", running: "执行中", cancelled: "取消" }[status] ??
+        "尚无最终结果";
+      const summary =
+        type === "result"
+          ? detail
+          : candidate
+            ? "第 " +
+              version +
+              " 版候选" +
+              (status === "rejected"
+                ? "未通过校验"
+                : status === "completed"
+                  ? "已完成校验"
+                  : "待核对") +
+              (detail ? " · " + detail : "")
+            : action + " · " + state;
+      return {
+        id: JSON.stringify([agent_task_id, type, id]),
+        kind: "step",
+        at: at.toISOString(),
+        origin: candidate || type === "result" ? "system" : model ? "model" : "tool",
+        taskRef: task.taskRef,
+        summary,
+        ...(model && input && output && Number(input) + Number(output) > 0
+          ? { tokens: Number(input) + Number(output) }
+          : {}),
+      };
+    },
+  );
 }

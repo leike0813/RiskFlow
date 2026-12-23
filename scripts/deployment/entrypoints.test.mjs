@@ -148,14 +148,16 @@ describe("knowledge failure settlement source", () => {
   );
 });
 
-describe("评估评分等待恢复", () => {
-  it("runOnce 后只按终态任务恢复精确父等待，并使用原发起授权源", async () => {
+describe("内嵌任务等待恢复", () => {
+  const types = ["assessment-scoring", "rule-fact-extraction"];
+  it.each(types)("%s 只按终态任务恢复精确父等待", async (taskType) => {
+    const fact = taskType === "rule-fact-extraction";
     const projectId = "project-scoring-resume";
     const actorId = "scoring-worker";
     const taskRefFor = (name) => ({
       kind: "agent-task",
       reference: { entityId: `task-${name}`, versionId: "v1" },
-      taskType: "assessment-scoring",
+      taskType,
       triggerMode: "embedded",
       modelDeploymentRef: { entityId: "model", versionId: "v1" },
       promptTemplateRef: { entityId: "prompt", versionId: "v1" },
@@ -190,7 +192,7 @@ describe("评估评分等待恢复", () => {
       envelope: {
         projectId,
         actorId,
-        taskType: "assessment-scoring",
+        taskType,
         agentTaskRef: taskRefs[name],
         parentRunRef,
         authorization: { projectId, actorId, authorizationContextRef },
@@ -211,18 +213,25 @@ describe("评估评分等待恢复", () => {
     const tasksByRef = new Map([
       ["running", taskFor("running", runRefFor("child-running"), "running")],
       ["wrong-parent", taskFor("wrongParent", runRefFor("other-child"), "completed")],
-      ["wrong-wait", taskFor("wrongWait", childRefs.wrongWait, "completed")],
-      ["exact", taskFor("exact", childRefs.exact, "completed")],
+      [
+        "wrong-wait",
+        taskFor("wrongWait", childRefs.wrongWait, fact ? "terminal-failure" : "completed"),
+      ],
+      ["exact", taskFor("exact", childRefs.exact, fact ? "terminal-failure" : "completed")],
     ]);
     const waits = [
       { projectId, runId: "run-running", agentTaskRef: taskRefs.running },
       { projectId, runId: "run-other-parent", agentTaskRef: taskRefs.wrongParent },
       {
         projectId,
-        runId: childRefs.wrongWait.reference.entityId,
+        runId: (fact ? parentRefs : childRefs).wrongWait.reference.entityId,
         agentTaskRef: taskRefs.wrongWait,
       },
-      { projectId, runId: childRefs.exact.reference.entityId, agentTaskRef: taskRefs.exact },
+      {
+        projectId,
+        runId: (fact ? parentRefs : childRefs).exact.reference.entityId,
+        agentTaskRef: taskRefs.exact,
+      },
     ];
     const tasks = {
       claim: vi.fn(async () => undefined),
@@ -297,7 +306,18 @@ describe("评估评分等待恢复", () => {
         },
       },
       riskFlow: { api: { workflow: { resumeRun } } },
-      workflowAdapter: { listAssessmentScoringWaits },
+      workflowAdapter: fact
+        ? {
+            listIdentificationFactWaits: listAssessmentScoringWaits,
+            readEventParentRun: async ({ identificationRunRef }) =>
+              (
+                await readLatestRunState({
+                  runId: identificationRunRef.reference.entityId,
+                  actorId,
+                })
+              ).state.parentRunRef,
+          }
+        : { listAssessmentScoringWaits },
       onTaskSettled,
     });
 
@@ -340,7 +360,9 @@ describe("评估评分等待恢复", () => {
         payload: expect.objectContaining({
           workflowRunRef: parentRefs.exact,
           expectedStateVersion: "parent-exact-state",
-          resumeCause: { kind: "agent-task-completed", agentTaskResultRef: expect.any(Object) },
+          resumeCause: fact
+            ? { kind: "agent-task-failed", agentTaskRef: taskRefs.exact }
+            : { kind: "agent-task-completed", agentTaskResultRef: expect.any(Object) },
         }),
       }),
     );
@@ -5002,6 +5024,15 @@ describe("部署基础输入装配", () => {
       });
       expect(host.ports.ruleCompilation).toBeUndefined();
       expect(host.ports.riskIdentification).toBeUndefined();
+      const resolveDraft = (scope) =>
+        host.ports.knowledgeDraft.resolveScopes("first-project", [monitorSource], scope);
+      const authorizedScopes = await resolveDraft();
+      expect(authorizedScopes?.length).toBeGreaterThan(0);
+      expect(await resolveDraft(childRef)).toEqual(authorizedScopes);
+      expect(await resolveDraft(uploadRequest.payload.spatialScopeRef)).toBeUndefined();
+      expect(
+        await resolveDraft({ ...childRef, reference: { ...childRef.reference, versionId: "old" } }),
+      ).toBeUndefined();
       const { makeAssessmentConfigurationFixtureSet } =
         await import("../../packages/core/test/assessment-config/fixture.ts");
       const document = makeAssessmentConfigurationFixtureSet({

@@ -627,6 +627,13 @@ export type QualityProjectionCandidateSelectionV1 =
     }>
   | Readonly<{ kind: "rejected"; result: ProjectionQueryResultV1 }>;
 
+export interface AssistantAssessmentTarget {
+  risk: { kind: string; reference: VersionReference };
+  child: VersionReference | null;
+  record: VersionReference | null;
+  at: Date | null;
+}
+
 export interface ApiPortsV1 {
   readonly assistant?: AssistantRuntime;
   readonly assistantAssessmentInput?: (
@@ -659,8 +666,10 @@ export interface ApiPortsV1 {
   ) => Promise<{
     items: import("@riskflow/contracts").AssistantWorkItem[];
     identificationRef?: VersionReference;
-    assessmentRefs?: VersionReference[];
+    assessmentRefs?: AssistantAssessmentTarget[];
+    factTask?: import("@riskflow/contracts/ports").AgentTaskRefV1;
     nextCursor?: string;
+    nextTaskCursor?: string;
     tasks?: NonNullable<
       Extract<import("@riskflow/contracts").AssistantResult, { kind: "workflow" }>["tasks"]
     >;
@@ -675,6 +684,7 @@ export interface ApiPortsV1 {
   ) => Promise<{
     runRef: VersionReference;
     terminal: boolean;
+    draft?: { sessionId: string; draftRef: VersionReference; at: string };
     steps?: import("@riskflow/contracts").AssistantStep[];
     approval?: VersionReference | undefined;
   }>;
@@ -702,6 +712,7 @@ export interface ApiPortsV1 {
     resolveScopes(
       projectId: string,
       sources: readonly SourceVersionRefV1[],
+      expectedBusinessScope?: SpatialScopeRefV1,
     ): Promise<SpatialScopeRefV1[] | undefined>;
     store: (input: {
       candidatePackage:

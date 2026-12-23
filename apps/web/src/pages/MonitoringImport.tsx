@@ -1,3 +1,4 @@
+import { useAssistantSelection } from "../agent/AssistantDialog";
 import { pages } from "../app/pageAddressTable.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -1242,6 +1243,22 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
         ? unavailable
         : baseWriteAvailability;
 
+  useAssistantSelection(
+    projectId,
+    deliveryAvailability.kind === "allowed" &&
+      deliveryPreview &&
+      !deliveryReceipt &&
+      deliverySeries &&
+      deliverySeries.spatialScopeRef.reference.entityId ===
+        context.spatialScopeRef?.reference.entityId &&
+      deliverySeries.spatialScopeRef.reference.versionId ===
+        context.spatialScopeRef.reference.versionId
+      ? { kind: "registerMonitoring", delivery: deliveryPreview.prepared.command.delivery }
+      : undefined,
+    ({ resultRef }) => {
+      if (resultRef) void reloadDeliveryReceipt(resultRef.entityId);
+    },
+  );
   const previewDelivery = (): void => {
     setDeliveryShowErrors(true);
     setDeliveryPreviewError(undefined);
@@ -1297,15 +1314,14 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
     }
   };
 
-  const reloadDeliveryReceipt = async (): Promise<void> => {
-    if (projectId === null || deliveryReceipt === undefined) return;
+  const reloadDeliveryReceipt = async (
+    target = deliveryReceipt?.deliveryRef.reference.entityId,
+  ): Promise<void> => {
+    if (projectId === null || target === undefined) return;
     setDeliverySubmitError(undefined);
     try {
-      const receipt = await readMonitoringDelivery(
-        projectId,
-        deliveryReceipt.deliveryRef.reference.entityId,
-      );
-      setDeliveryReceipt(receipt);
+      const receipt = await readMonitoringDelivery(projectId, target);
+      if (receipt.deliveryRef.reference.entityId === target) setDeliveryReceipt(receipt);
     } catch (error) {
       setDeliverySubmitError(monitoringFailure(error, "回执读取失败，请稍后重试。"));
     }
@@ -2154,7 +2170,11 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
             </div>
           </div>
         ) : null}
-        {deliveryReceipt === undefined || !deliveryPreviewCurrent || !deliverySeries ? null : (
+        {deliveryReceipt === undefined ||
+        deliveryReceipt.deliveryRef.reference.entityId !==
+          deliveryPreview?.prepared.command.delivery.deliveryId ||
+        !deliveryPreviewCurrent ||
+        !deliverySeries ? null : (
           <div>
             <MonitoringDeliveryReceiptView
               receipt={deliveryReceipt}

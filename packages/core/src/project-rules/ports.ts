@@ -26,6 +26,7 @@ export interface RuleCompilationHttpPortV1 {
     projectId: string;
     sessionToken: string;
     command: RuleCompilationCommandV1;
+    expectedScope?: import("@riskflow/contracts/common").SpatialScopeRefV1;
   }): Promise<RuleCompilationCommandResultV1>;
   read(input: {
     projectId: string;
@@ -91,6 +92,7 @@ export interface ProjectRulePublicationReaderV1 {
   }): Promise<{
     readonly items: readonly {
       readonly releaseRef: KnowledgeReleaseRefV1;
+      readonly publishedAt: string;
       readonly documentRef: ContentArtifactRefV1;
     }[];
     readonly nextCursor?: string;

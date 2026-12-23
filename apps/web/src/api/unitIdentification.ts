@@ -21,7 +21,12 @@ const unitCommand = (
   branch: "risk-identification.preflight-unit" | "risk-identification.start-unit",
   unit: EvaluationUnitRefV1,
   projectRevisionRef: KindRef,
-  resume?: VersionReference | Pick<StartUnitCommandV1["payload"], "resumeWaiting" | "selections">,
+  resume?:
+    | VersionReference
+    | Pick<
+        StartUnitCommandV1["payload"],
+        "resumeWaiting" | "selections" | "resumeKnowledge" | "projectRuleReleaseRef"
+      >,
 ): PreparedCommandV1 =>
   prepareCommand({
     projectId,
@@ -47,7 +52,12 @@ export const prepareUnitIdentification = (
   projectId: string,
   unit: EvaluationUnitRefV1,
   projectRevisionRef: KindRef,
-  resume?: VersionReference | Pick<StartUnitCommandV1["payload"], "resumeWaiting" | "selections">,
+  resume?:
+    | VersionReference
+    | Pick<
+        StartUnitCommandV1["payload"],
+        "resumeWaiting" | "selections" | "resumeKnowledge" | "projectRuleReleaseRef"
+      >,
 ): PreparedCommandV1 =>
   unitCommand(projectId, "risk-identification.start-unit", unit, projectRevisionRef, resume);
 

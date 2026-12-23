@@ -756,6 +756,7 @@ export const AgentDomainReviewReferenceV1Schema = z.union([
     ...agentDomainCandidate,
     kind: z.literal("input-required"),
     partialResultRef: ContentArtifactRefV1Schema,
+    siteNote: z.string().trim().min(1).max(32000).optional(),
     resumeEvidenceRef: DiagnosticArtifactRefV1Schema.optional(),
   }),
 ]);
@@ -1119,7 +1120,7 @@ export const RISK_IDENTIFICATION_APPROVE_ACCEPTANCE_REQUIRED_ACTIONS = [
 export const RISK_IDENTIFICATION_RETURN_ACCEPTANCE_REQUIRED_ACTIONS = [
   "accept-identification-results",
 ] as const satisfies readonly ActionV1[];
-/** 补充现场事实与修正（design D-09）：识别侧四类共用一个对外命令。 */
+/** 识别侧补充现场事实与修正共用同一权限。 */
 export const RISK_IDENTIFICATION_SUPPLEMENT_REQUIRED_ACTIONS = [
   "supplement-site-facts-and-corrections",
 ] as const satisfies readonly ActionV1[];
@@ -2377,11 +2378,17 @@ export const StartUnitCommandV1Schema = commandSchema(
   "start-unit",
   unitIdentificationInput
     .extend({
+      projectRuleReleaseRef: KnowledgeReleaseRefV1Schema.optional(),
       resumeKnowledge: VersionReferenceSchema.optional(),
       resumeWaiting: VersionReferenceSchema.optional(),
       selections: z.array(ProjectRuleRuntimeCheckSelectionV1Schema).min(1).max(10000).optional(),
     })
-    .refine((p) => !(p.resumeKnowledge && p.resumeWaiting) && (!p.selections || !!p.resumeWaiting)),
+    .refine(
+      (p) =>
+        !(p.projectRuleReleaseRef && p.resumeWaiting) &&
+        !(p.resumeKnowledge && p.resumeWaiting) &&
+        (!p.selections || !!p.resumeWaiting),
+    ),
   IDENTIFICATION_UNIT_REQUIRED_ACTIONS,
 );
 export type UnitPreflightCommandV1 = z.infer<typeof UnitPreflightCommandV1Schema>;
@@ -2389,6 +2396,17 @@ export type StartUnitCommandV1 = z.infer<typeof StartUnitCommandV1Schema>;
 export const UnitPreflightV1Schema = z.strictObject({
   unit: EvaluationUnitRefV1Schema,
   canStart: z.boolean(),
+  ruleOptions: z
+    .array(
+      z.strictObject({
+        releaseRef: KnowledgeReleaseRefV1Schema,
+        name: z.string().min(1).max(512),
+        publishedAt: IsoDateTimeSchema,
+      }),
+    )
+    .min(2)
+    .max(10000)
+    .optional(),
   resumeKnowledge: VersionReferenceSchema.optional(),
   resumeWaiting: VersionReferenceSchema.optional(),
   identificationRunRef: WorkflowRunRefV1Schema.optional(),
@@ -3261,7 +3279,7 @@ export type IdentificationCandidateRevisionV1 = z.infer<
 >;
 
 /**
- * 补充现场事实与修正（design D-09）：四类共用一个对外命令，由 payload 的 `kind` 判别，每类只提交
+ * 补充现场事实与修正（design D-09）：由 payload 的 `kind` 判别，每类只提交
  * 所属种类的必填字段。回答业务问题、附记录与表示暂不清楚锚定服务端已登记的待答问题——即处于
  * input-required 等待的识别 Agent 任务及其已登记部分集合；提交识别结果修正锚定精确候选与来源集合。
  * 运行身份、授权与业务单元由信封与服务端确定，客户端不得自报。
@@ -3290,7 +3308,14 @@ const identificationAnswers = [
   }),
 ] as const;
 
+export const SiteNoteV1Schema = z.strictObject({
+  kind: z.literal("record-site-note"),
+  ...identificationSupplementQuestionAnchorV1,
+  text: z.string().trim().min(1).max(32000),
+});
+
 export const IdentificationSupplementPayloadV1Schema = z.discriminatedUnion("kind", [
+  SiteNoteV1Schema,
   ...identificationAnswers,
   z.strictObject({
     kind: z.literal("result-correction"),
@@ -3314,6 +3339,7 @@ export type IdentificationSupplementCommandV1 = z.infer<
 >;
 
 export const IdentificationSupplementSuccessV1Schema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("site-note-recorded"), agentTaskRef: AgentTaskRefV1Schema }),
   z.strictObject({ kind: z.literal("question-answered"), agentTaskRef: AgentTaskRefV1Schema }),
   z.strictObject({
     kind: z.literal("record-attached"),
@@ -3769,6 +3795,7 @@ export const ResumeCauseV1Schema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("knowledge-ready"),
+    projectRuleReleaseRef: KnowledgeReleaseRefV1Schema.optional(),
     knowledgePreparationTaskRef: KnowledgePreparationTaskRefV1Schema,
   }),
   z.strictObject({
@@ -5530,6 +5557,7 @@ export const MonitoringCatalogSeriesDetailV1Schema = z.strictObject({
     monitoringIndicator: true,
     monitoringObject: true,
     canonicalUnit: true,
+    spatialScopeRef: true,
   }).shape,
   batches: z.array(MonitoringBatchCatalogItemV1Schema).max(100),
   snapshots: z.array(MonitoringSnapshotCatalogItemV1Schema).max(100),
@@ -6817,6 +6845,16 @@ export const RiskIdentificationRunReadSuccessV1Schema = z.strictObject({
         candidateVersion: z.number().int().positive(),
         nodeId: IdentifierSchema,
         output: ModelOutputResultSchema,
+        evidenceReferences: z.array(PersistedEvidenceReferenceSchema).max(256).optional(),
+        revisions: z
+          .array(
+            z.strictObject({
+              candidateSetRef: IdentificationCandidateSetRefV1Schema,
+              output: ModelOutputResultSchema,
+            }),
+          )
+          .max(256)
+          .optional(),
       }),
     )
     .max(64)
@@ -7116,7 +7154,16 @@ export type ApprovalSubmissionDetailV1 = z.infer<typeof ApprovalSubmissionDetail
  * 对象版本，可直接作为对应审批点的批准或退回命令的审批提交引用；审批对象标签由调用方从
  * 目标引用确定性渲染。不返回决定正文、理由正文、证据正文或数据库行。
  */
+export interface ReviewGroupSummaryReaderV1 {
+  readGroupSummaries(input: {
+    projectId: string;
+    actorId: string;
+    groups: readonly IdentificationGroupRefV1[];
+  }): Promise<ReadonlyMap<IdentificationGroupRefV1, string>>;
+}
+
 export const DecisionQueueItemV1Schema = z.strictObject({
+  riskEventSummary: z.string().min(1).max(512).optional(),
   approvalSubmissionRef: ApprovalSubmissionRefV1Schema,
   approvalPoint: ApprovalPointV1Schema,
   submittedBy: IdentifierSchema,
@@ -9439,6 +9486,7 @@ const reviewTodoItemBaseV1 = {
 /** 复核待办项：待决审批提交事实与精确提交主体。 */
 export const ReviewTodoReviewItemV1Schema = z.strictObject({
   source: z.literal("reviews"),
+  riskEventSummary: DecisionQueueItemV1Schema.shape.riskEventSummary,
   unit: EvaluationUnitRefV1Schema.optional(),
   submitterName: IdentifierSchema.optional(),
   subjectRef: ApprovalSubmissionIdentityRefV1Schema,

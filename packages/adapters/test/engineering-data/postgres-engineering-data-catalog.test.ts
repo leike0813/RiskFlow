@@ -907,6 +907,7 @@ describe("C32 PostgreSQL engineering data catalog adapter", () => {
     });
     expect(detail.kind).toBe("succeeded");
     if (detail.kind !== "succeeded" || detail.result.kind !== "monitoring-series-detail") return;
+    expect(detail.result.spatialScopeRef).toEqual(list.result.items[0]?.spatialScopeRef);
     expect(detail.result.batches).toHaveLength(1);
     expect(detail.result.batches[0]).toMatchObject({ relation: "original", sampleCount: 5 });
     expect(detail.result.snapshots).toHaveLength(1);

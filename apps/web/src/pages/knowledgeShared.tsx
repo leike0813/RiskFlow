@@ -1,3 +1,5 @@
+import { DEFINITION_TYPE_LABELS_V1 } from "@riskflow/contracts";
+import { useAssistantSelection } from "../agent/AssistantDialog";
 import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
 import { useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -47,26 +49,7 @@ export const KNOWLEDGE_ROUTE_TITLES_V1 = governancePathTitlesV1(GOVERNANCE_MECHA
 
 export type KnowledgeRoutePathV1 = keyof typeof KNOWLEDGE_ROUTE_TITLES_V1;
 
-/** 知识对象类型的业务名称；目录与概览共用，不把契约枚举直接展示给用户。 */
-export const DEFINITION_TYPE_LABELS_V1 = {
-  "process-model": "工序模型",
-  "risk-mechanism": "风险源清单",
-  "standard-library": "规范标准库",
-  "case-library": "类比工程案例库",
-  "structured-scoring-rule": "结构化评分规则",
-  "applicable-rule-set": "适用规则集",
-  "risk-matrix": "风险矩阵",
-  "measure-library": "措施库",
-  "indicator-system": "指标体系",
-  "indicator-field-mapping": "字段映射",
-  "weight-set": "权重",
-  "scoring-strategy": "评分策略",
-  "risk-acceptance-threshold": "风险可接受阈值",
-  "monitoring-warning-threshold": "监测预警阈值",
-  "joint-trigger-policy": "联合触发规则",
-  "forecast-policy": "预测策略",
-  "deviation-policy": "偏差策略",
-} as const;
+export { DEFINITION_TYPE_LABELS_V1 };
 
 export const definitionTypeLabel = (definitionType: string): string =>
   (DEFINITION_TYPE_LABELS_V1 as Readonly<Record<string, string>>)[definitionType] ?? "知识对象";
@@ -133,6 +116,14 @@ export function LifecycleFilters({
     </div>
   );
 }
+
+export const METRIC_LABEL: Record<string, string> = {
+  value: "原始读数",
+  "short-term-slope": "短期斜率",
+  acceleration: "加速度",
+  "dominant-frequency": "主频",
+  "anomaly-score": "异常评分",
+};
 
 /** 治理状态标签（知识页共用）。 */
 export function LifecycleTag({ status }: { status: string }) {
@@ -505,6 +496,18 @@ function DraftAction({
   const [reason, setReason] = useState("");
   const [draft, setDraft] = useState<Awaited<ReturnType<typeof readKnowledgeDraft>>>();
   const [fileError, setFileError] = useState("");
+  useAssistantSelection(
+    context?.scope.projectId,
+    !revision && draft
+      ? { kind: "saveKnowledgeDraft", draft: { candidatePackage: draft.candidatePackage } }
+      : undefined,
+    ({ resultRef }) => {
+      if (resultRef) {
+        setDraft(undefined);
+        onSaved({ kind: "knowledge-revision", reference: resultRef });
+      }
+    },
+  );
   if (!context) return null;
   const { scope, project } = context;
 

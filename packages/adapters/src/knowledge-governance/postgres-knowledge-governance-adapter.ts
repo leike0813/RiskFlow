@@ -808,8 +808,9 @@ export class PostgresKnowledgeGovernanceAdapter {
       definition_id: string;
       release_id: string;
       version_id: string;
+      effective_from: Date;
       candidate_artifact_ref: unknown;
-    }>`SELECT definition.definition_id, release.release_id, release.version_id,
+    }>`SELECT definition.definition_id, release.release_id, release.version_id, release.effective_from,
           revision.candidate_artifact_ref
       FROM business.knowledge_definitions definition
       JOIN business.knowledge_releases release
@@ -854,6 +855,7 @@ export class PostgresKnowledgeGovernanceAdapter {
           kind: "knowledge-release",
           reference: { entityId: row.release_id, versionId: row.version_id },
         }),
+        publishedAt: asIso(row.effective_from),
         documentRef: ContentArtifactRefV1Schema.parse(row.candidate_artifact_ref),
       })),
       ...(rows.rows.length > input.limit

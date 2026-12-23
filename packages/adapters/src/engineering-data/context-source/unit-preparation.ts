@@ -70,7 +70,7 @@ export async function inspectUnit(
         ids: string[];
         unbound: string[];
       }[];
-      bindings: unknown;
+      bindings: { nodeId: string; processModelReleaseRef: unknown }[] | null;
     }>`
  WITH preparation AS (
  SELECT p.snapshot_id,p.version_id,p.snapshot_payload,c.result_payload
@@ -137,7 +137,9 @@ export async function inspectUnit(
     readableSegmentCount: segments.reduce((n, x) => n + x.ids.length, 0),
     unboundSegmentCount: segments.reduce((n, x) => n + x.unbound.length, 0),
   });
-  if (!source || !preflight.canStart || command.kind === "preflight-unit") return { preflight };
+  if (!source || !preflight.canStart) return { preflight };
+  if (command.kind === "preflight-unit")
+    return { preflight, nodeIds: (source.bindings ?? []).map((binding) => binding.nodeId) };
   const original = IdentificationPreparationSnapshotV1Schema.parse(source.snapshot_payload);
   if (original.monitoringSnapshotRef) {
     const eligible = await sql`SELECT 1 FROM business.monitoring_snapshots m

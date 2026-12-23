@@ -39,11 +39,11 @@ import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
 import { KpiCard } from "../components/KpiCard";
 import { PageStateView } from "../components/PageStateView";
 import { StatusTag } from "../components/StatusTag";
-import { TechnicalDetails } from "../components/TechnicalDetails";
 import { submitCommandBatch, type BatchItem } from "../shared/commandBatch";
 import { pages, objectPath } from "../app/pageAddressTable";
 import {
   ApprovalBody,
+  HistoricalReview,
   approvalPointEffect,
   approvalLabels,
   canSubmitApproval,
@@ -113,24 +113,7 @@ function QueueDetailInspector({
       >
         {(detail) =>
           detail.kind === "historical-review" ? (
-            <Card title="历史复核记录">
-              <p>
-                {detail.requestedBy} · {formatLocalDateTimeV1(detail.requestedAt)} ·{" "}
-                {detail.status === "decided"
-                  ? "已决定"
-                  : detail.status === "superseded"
-                    ? "已被取代"
-                    : "未决定"}
-              </p>
-              <TechnicalDetails
-                items={[
-                  {
-                    label: "对象引用",
-                    value: `${detail.reviewTaskRef.targetRef.reference.entityId}@${detail.reviewTaskRef.targetRef.reference.versionId}`,
-                  },
-                ]}
-              />
-            </Card>
+            <HistoricalReview detail={detail} />
           ) : (
             <ApprovalBody
               key={JSON.stringify([
@@ -167,6 +150,12 @@ function QueueItems({
   const [activeId, setActiveId] = useState<string | undefined>(
     page.items[0]?.approvalSubmissionRef.reference.entityId,
   );
+  const activeRow = useRef<HTMLButtonElement>(null);
+  const inspector = useRef<HTMLDivElement>(null);
+  const inspect = (id: string) => {
+    setActiveId(id);
+    inspector.current?.scrollIntoView({ block: "start" });
+  };
   const results = useRef(new Map<string, BatchItem>());
   const rows = page.items.filter((item) =>
     selected.includes(item.approvalSubmissionRef.reference.entityId),
@@ -312,7 +301,7 @@ function QueueItems({
             </thead>
             <tbody>
               {page.items.map((item, index) => {
-                const { approvalSubmissionRef: ref, submittedAt, submittedBy, stale } = item;
+                const { approvalSubmissionRef: ref, submittedAt, stale } = item;
                 const { entityId, versionId } = ref.reference;
                 const isSelected =
                   activeItem?.approvalSubmissionRef.reference.entityId === entityId;
@@ -357,23 +346,24 @@ function QueueItems({
                         <button
                           type="button"
                           className="rq-target-btn"
-                          onClick={() => setActiveId(entityId)}
+                          ref={isSelected ? activeRow : undefined}
+                          onClick={() => inspect(entityId)}
                         >
-                          {targetKindLabel} · 第 {index + 1} 项
+                          {item.riskEventSummary ?? `${targetKindLabel} · 第 ${index + 1} 项`}
                         </button>
-                        {item.unit && <UnitLabel unit={item.unit} />}
-                        <div className="rq-target-meta">
-                          <span>
-                            {item.submissionReason ??
-                              item.triggerReason ??
-                              "请打开详情核对本项依据"}
-                          </span>
-                        </div>
+                        {item.unit && <UnitLabel compact unit={item.unit} />}
+                        {(item.submissionReason || item.triggerReason) && (
+                          <div className="rq-target-meta">
+                            {item.submissionReason ?? item.triggerReason}
+                          </div>
+                        )}
                       </div>
                     </td>
                     <td>
                       <div className="rq-submitter">
-                        <span className="rq-submitter-id">{item.submitterName ?? submittedBy}</span>
+                        <span className="rq-submitter-id">
+                          {item.submitterName ?? "未登记姓名"}
+                        </span>
                         <span className="rq-submitter-time">
                           {formatLocalDateTimeV1(submittedAt)}
                         </span>
@@ -391,7 +381,7 @@ function QueueItems({
                         <button
                           type="button"
                           className={`rq-link-action${isSelected ? " rq-link-action--active" : ""}`}
-                          onClick={() => setActiveId(entityId)}
+                          onClick={() => inspect(entityId)}
                         >
                           核对
                         </button>
@@ -410,7 +400,16 @@ function QueueItems({
           </table>
         </div>
 
-        <QueueDetailInspector item={activeItem} readOnly={readOnly} onDecided={retry} />
+        <div ref={inspector}>
+          <button
+            type="button"
+            className="rq-link-action"
+            onClick={() => activeRow.current?.focus()}
+          >
+            返回所选事项
+          </button>
+          <QueueDetailInspector item={activeItem} readOnly={readOnly} onDecided={retry} />
+        </div>
       </div>
     </>
   );
@@ -941,8 +940,10 @@ function ScopedQueue() {
                                   {item.riskEventSummary ?? item.triggerType}
                                 </div>
                                 <div className="rq-item-meta">
-                                  <span>触发：{item.triggerType}</span>
-                                  <span>级别：{item.warningLevel}</span>
+                                  {item.riskEventSummary && <span>触发：{item.triggerType}</span>}
+                                  {item.riskLevelOrdinal !== undefined && (
+                                    <span>风险等级 {item.riskLevelOrdinal}</span>
+                                  )}
                                   <span>发生时间：{formatLocalDateTimeV1(item.occurredAt)}</span>
                                 </div>
                               </div>

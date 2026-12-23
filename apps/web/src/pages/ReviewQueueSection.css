@@ -8,7 +8,7 @@
 
 .rq-kpi-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
   gap: var(--space-3);
 }
 
@@ -141,7 +141,7 @@
 /* F1 主从决策布局（对齐原型 .rf-dec-layout） */
 .rf-dec-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 32rem), 1fr));
   gap: var(--space-4);
   align-items: start;
 }
@@ -484,20 +484,4 @@
   text-align: center;
   color: var(--text-3);
   font-size: var(--text-sm);
-}
-
-@media (max-width: 1040px) {
-  .rq-kpi-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .rf-dec-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-@media (max-width: 640px) {
-  .rq-kpi-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }

@@ -1,3 +1,4 @@
+import { useAssistantSelection } from "./AssistantDialog";
 import { formatLocalDateTimeV1 as timeLabel } from "../components/HistoryBatchList";
 import { useViewMode } from "../app/viewMode.js";
 /**
@@ -178,8 +179,30 @@ function RuleFactTaskActions({
     setNotClear(false);
     setText("");
   }, [taskKey, selector.projectId]);
+  const partial = !!wait && "kind" in wait && wait.kind === "input-required";
+  useAssistantSelection(
+    selector.projectId,
+    partial &&
+      unit &&
+      current.summary.status === "waiting" &&
+      !wait.siteNote &&
+      !heldDetail &&
+      !notClear &&
+      text.trim() &&
+      current.actions.some(
+        (a) => a.branch === "risk-identification.supplement" && a.availability === "allowed",
+      )
+      ? {
+          kind: "record-site-note",
+          agentTaskRef: taskRef,
+          expectedTaskVersion: current.summary.taskVersion,
+          partialResultRef: wait.partialResultRef,
+          text: text.trim(),
+        }
+      : undefined,
+    refresh,
+  );
   if (!wait) return null;
-  const partial = "kind" in wait && wait.kind === "input-required";
   const revision =
     "kind" in wait && wait.kind === "revision-required"
       ? (revisionRef ?? wait.revisionRef)
@@ -199,6 +222,24 @@ function RuleFactTaskActions({
   const action = !partial ? "按修订继续" : identify && notClear ? "提交暂不清楚" : "补充并继续";
   return (
     <AgentCard title="运行事实">
+      <RuleFactsReview
+        key={current.summary.taskVersion}
+        {...("kind" in wait &&
+        !partial &&
+        current.summary.status === "waiting" &&
+        revise === "allowed"
+          ? {
+              availability: revise,
+              onRevised: (
+                _candidate: ContentArtifactRefV1 | undefined,
+                ref?: ContentArtifactRefV1,
+              ) => setRevisionRef(ref),
+            }
+          : {})}
+        target={{ kind: "task", agentTaskRef: taskRef }}
+      />
+
+      {partial && wait.siteNote && <p>已登记的现场说明：{wait.siteNote}</p>}
       {identify && !unit && <AgentEmpty>请先选择该任务的评估单元和工序。</AgentEmpty>}
       {partial && allowed && (!identify || unit) && current.summary.status === "waiting" ? (
         <>
@@ -213,7 +254,7 @@ function RuleFactTaskActions({
             </label>
           )}
           {(!identify || !notClear) && (
-            <label>
+            <label style={{ display: "grid", gap: 4, marginBlock: 8 }}>
               补充说明
               <textarea
                 aria-label="补充事实输入"
@@ -271,7 +312,7 @@ function RuleFactTaskActions({
               expectedFacts: ["agent-task-resume-requested"],
               externalEffects: [],
               impact: "standard",
-              summary: { action, target: taskRef.reference.entityId },
+              summary: { action, target: `运行事实提取 · ${timeLabel(current.summary.createdAt)}` },
               commandId: request.envelope.commandId,
               idempotencyKey: request.envelope.idempotencyKey,
               request,
@@ -293,22 +334,6 @@ function RuleFactTaskActions({
           }}
         />
       ) : null}
-      <RuleFactsReview
-        key={current.summary.taskVersion}
-        {...("kind" in wait &&
-        !partial &&
-        current.summary.status === "waiting" &&
-        revise === "allowed"
-          ? {
-              availability: revise,
-              onRevised: (
-                _candidate: ContentArtifactRefV1 | undefined,
-                ref?: ContentArtifactRefV1,
-              ) => setRevisionRef(ref),
-            }
-          : {})}
-        target={{ kind: "task", agentTaskRef: taskRef }}
-      />
     </AgentCard>
   );
 }
@@ -328,6 +353,7 @@ export function RuleFactRunContinuation({
   const [selection, setSelection] = useState<{
     taskRef: AgentTaskRefV1;
     factRef: ContentArtifactRefV1;
+    createdAt: string;
     runRef: WorkflowRunRefV1;
     version: string;
     availability: "allowed" | "denied" | "hidden" | "business-unavailable";
@@ -378,6 +404,7 @@ export function RuleFactRunContinuation({
         facts.kind === "facts" ? (facts.resultRef ?? facts.partialResultRef) : undefined;
       if (!factRef) throw clientError("BUSINESS_BLOCKED");
       setSelection({
+        createdAt: detail.summary.createdAt,
         taskRef,
         factRef,
         runRef,
@@ -446,7 +473,7 @@ export function RuleFactRunContinuation({
                 impact: "standard",
                 summary: {
                   action: "接纳事实并继续运行",
-                  target: selection.runRef.reference.entityId,
+                  target: `运行事实提取 · ${timeLabel(selection.createdAt)}`,
                 },
                 commandId: request.envelope.commandId,
                 idempotencyKey: request.envelope.idempotencyKey,

@@ -317,10 +317,10 @@ export default function AssessmentRunPage() {
                       <FieldRow label="后果严重性 C">
                         {value.partialAssessment.consequenceScore ?? "缺少评分依据"}
                       </FieldRow>
-                      {value.partialAssessment.scoredIndicators.map((item) => (
+                      {value.partialAssessment.scoredIndicators.map((item, index) => (
                         <FieldRow
                           key={item.indicatorId}
-                          label={item.indicatorName ?? item.indicatorId}
+                          label={item.indicatorName ?? `评分项 ${index + 1}`}
                         >
                           基础分 {item.baseScore}，计入 {item.weightedScore}
                         </FieldRow>

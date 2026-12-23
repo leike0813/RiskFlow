@@ -11,7 +11,7 @@ import Conversations from "@ant-design/x/es/conversations";
 import { Button, Segmented, Checkbox, Input, Select } from "antd";
 import { Link } from "react-router-dom";
 
-import { assistantRequest } from "../api/assistant";
+import { appendWorkPage, assistantRequest } from "../api/assistant";
 import type { AssistantResult, AssistantWorkItem } from "@riskflow/contracts";
 import { StatusTag } from "../components/StatusTag";
 import { TechnicalDetails } from "../components/TechnicalDetails";
@@ -273,17 +273,20 @@ function WorkDetail({ item, compare = false }: { item: AssistantWorkItem; compar
   const { project } = useContext(Dialog)!;
   const path = useProjectPath();
   const [detail, setDetail] = useState<Extract<AssistantResult, { kind: "workflow" }> | null>();
+  const [before, setBefore] = useState<string>();
+
   useEffect(() => {
     const active = new AbortController();
-    void assistantRequest(project, { kind: "workflow", work: item.work }, active.signal)
+    void assistantRequest(project, { kind: "workflow", work: item.work, before }, active.signal)
       .then((result) => {
-        if (!active.signal.aborted && result.kind === "workflow") setDetail(result);
+        if (!active.signal.aborted && result.kind === "workflow")
+          setDetail((old) => (before && old ? appendWorkPage(old, result, before) : result));
       })
       .catch(() => {
         if (!active.signal.aborted) setDetail(null);
       });
     return () => active.abort();
-  }, [project, item]);
+  }, [project, item, before]);
   if (!detail) return <p role="status">{detail === null ? "暂时无法读取本次工作" : "正在读取…"}</p>;
   const last = detail.steps?.findLast((step) => step.summary || step.link);
   const action =
@@ -307,7 +310,9 @@ function WorkDetail({ item, compare = false }: { item: AssistantWorkItem; compar
         <span>{outcome ?? "尚无结果"}</span>
       ) : (
         <>
-          {detail.item?.result && <strong>{detail.item.result}</strong>}
+          {detail.item?.result && detail.item.result !== last?.summary && (
+            <strong>{detail.item.result}</strong>
+          )}
           {detail.steps
             ?.filter((step) => step.summary || step.link)
             .map((step) => (
@@ -323,6 +328,12 @@ function WorkDetail({ item, compare = false }: { item: AssistantWorkItem; compar
               {label(AGENT_TASK_TYPE_LABELS, taskType)} · {label(AGENT_TASK_STATUS_LABELS, status)}
             </Link>
           ))}
+          {detail.nextTaskCursor && (
+            <Button onClick={() => setBefore(detail.nextTaskCursor)}>更多关联任务</Button>
+          )}
+          {detail.nextCursor && (
+            <Button onClick={() => setBefore(detail.nextCursor)}>更早记录</Button>
+          )}
           {!detail.item?.result &&
             !detail.tasks?.length &&
             !detail.steps?.some((step) => step.summary) && <span>暂无可展示的步骤</span>}

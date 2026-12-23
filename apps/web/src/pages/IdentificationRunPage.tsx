@@ -458,14 +458,17 @@ export default function IdentificationRunPage() {
                               `${pages.F1.path}/${encodeURIComponent(detail.waitingRef.ref.reference.entityId)}?version=${encodeURIComponent(detail.waitingRef.ref.reference.versionId)}`,
                             )}
                           >
-                            前往 F1 查看审批
+                            查看审批
                           </Link>
                         )}
                       </div>
                     </div>
                     {waitingWorkItems.size > 0 && (
                       <p>
-                        待核查工序：
+                        {detail.processWorkItem?.engineeringProcessName && (
+                          <>本次识别：{detail.processWorkItem.engineeringProcessName} · </>
+                        )}
+                        当前核查节点：
                         {detail.workItemCoverage
                           .filter(({ workItemRef }) =>
                             waitingWorkItems.has(workItemRef.reference.versionId),

@@ -1954,12 +1954,45 @@ export class PostgresProjectRuleStoreV1 {
       findings: validation.findings,
       changes: inventory.changes,
     };
-    if (query.section === "header")
+    if (query.section === "header") {
+      const published = await sql<{ scope_id: string }>`
+        SELECT DISTINCT r.scope_id
+        FROM business.project_rule_publication_batches b
+        CROSS JOIN LATERAL jsonb_array_elements(b.release_refs) AS rel
+        JOIN business.project_rule_input_ranges r
+          ON r.release_id = rel #>> '{reference,entityId}'
+          AND r.release_version_id = rel #>> '{reference,versionId}'
+        WHERE b.project_id = ${input.projectId} AND r.project_id = b.project_id
+          AND b.session_id = ${query.sessionId} AND b.revision_id = ${query.draftRef.entityId}
+          AND b.revision_version_id = ${query.draftRef.versionId}
+        LIMIT 512`.execute(this.options.db);
+      const pending = new Map<string, number>();
+      const blocked = new Set<string>();
+      for (const issue of document.issues) {
+        if (issue.status !== "open") continue;
+        for (const id of issue.scopeIds) {
+          pending.set(id, (pending.get(id) ?? 0) + 1);
+          if (issue.reason !== "missing-input") blocked.add(id);
+        }
+      }
+      for (const finding of validation.findings) {
+        if (finding.code === "missing-input") continue;
+        if (!finding.scopeIds.length) {
+          for (const id of pending.keys()) blocked.add(id);
+          break;
+        }
+        for (const id of finding.scopeIds) blocked.add(id);
+      }
       return result({
         kind: "draft",
         draftRef: query.draftRef,
         data: {
           section: "header",
+          publishedScopeIds: published.rows.map((row) => row.scope_id),
+          issueReview: [...pending].map(([scopeId, count]) => ({
+            scopeId,
+            required: blocked.has(scopeId) ? null : count,
+          })),
           reference: document.reference,
           projectId: document.projectId,
           projectRevisionRef: document.projectRevisionRef,
@@ -1973,6 +2006,7 @@ export class PostgresProjectRuleStoreV1 {
           ),
         },
       });
+    }
     if (query.section === "sources") {
       const sources = page(document.sources);
       const sourceLabels = [];
@@ -2332,11 +2366,6 @@ export class PostgresProjectRuleStoreV1 {
       !isDeepStrictEqual(action.inputManifestRef, revision.inputManifestRef)
     )
       this.#fail("BUSINESS_BLOCKED", command.commandId, "draft-not-ready");
-    if (
-      revision.readyScopeIds &&
-      action.availableScopes.some((scope) => !revision.readyScopeIds!.includes(scope.scopeId))
-    )
-      this.#fail("BUSINESS_BLOCKED", command.commandId, "selected-scope-not-ready");
     const read = (ref: ContentArtifactRefV1, purpose: string) =>
       this.#readArtifact(
         ref,
@@ -2426,6 +2455,10 @@ export class PostgresProjectRuleStoreV1 {
       )
     )
       this.#fail("BUSINESS_BLOCKED", command.commandId, "confirmation-scope-mismatch");
+    const decisions = new Set(action.resolvedIssueIds);
+    const reviewedScopes = new Set<string>();
+    if (decisions.size !== (action.resolvedIssueIds?.length ?? 0))
+      this.#fail("BUSINESS_BLOCKED", command.commandId, "confirmation-selection-mismatch");
     const selectedDraft = ProjectRuleDraftDocumentV1Schema.parse({
       ...draft,
       availableScopes: action.availableScopes,
@@ -2439,9 +2472,25 @@ export class PostgresProjectRuleStoreV1 {
       }),
       issues: draft.issues.flatMap((item) => {
         const selected = item.scopeIds.filter((id) => scopeIds.has(id));
-        return selected.length ? [{ ...item, scopeIds: selected }] : [];
+        if (!selected.length) return [];
+        if (item.status === "open") {
+          if (item.reason !== "missing-input" || !decisions.delete(item.issueId))
+            this.#fail("BUSINESS_BLOCKED", command.commandId, "selected-scope-not-ready");
+          for (const id of selected) reviewedScopes.add(id);
+          return [
+            { ...item, scopeIds: selected, status: "resolved" as const, resolution: action.reason },
+          ];
+        }
+        return [{ ...item, scopeIds: selected }];
       }),
     });
+    if (decisions.size)
+      this.#fail("BUSINESS_BLOCKED", command.commandId, "confirmation-selection-mismatch");
+    if (
+      revision.readyScopeIds &&
+      [...scopeIds].some((id) => !revision.readyScopeIds!.includes(id) && !reviewedScopes.has(id))
+    )
+      this.#fail("BUSINESS_BLOCKED", command.commandId, "selected-scope-not-ready");
     const scoringReadId = `${command.commandId}:scoring-read`;
     const scoringAuthorization = await input.authorize(
       scoringReadId,

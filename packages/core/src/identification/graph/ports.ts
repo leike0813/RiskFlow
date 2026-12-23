@@ -90,6 +90,7 @@ export type IdentificationGraphAuthorizeDownstreamV1 = (input: {
 /** 新运行准备时冻结；缺资料投影或正式规则时返回等待，不回退为 V1。 */
 export interface IdentificationGovernedInputProviderV2 {
   prepare(input: {
+    readonly projectRuleReleaseRef?: import("@riskflow/contracts/ports").KnowledgeReleaseRefV1;
     readonly projectId: string;
     readonly actorId: string;
     readonly requestId: string;

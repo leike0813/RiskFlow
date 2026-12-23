@@ -447,6 +447,9 @@ export interface PostgresWorkflowAdapterV1 {
       agentTaskRef: import("@riskflow/contracts/ports").AgentTaskRefV1;
     }[]
   >;
+  listIdentificationFactWaits(input: {
+    afterRunId?: string;
+  }): ReturnType<PostgresWorkflowAdapterV1["listAssessmentScoringWaits"]>;
   listProjectRuleCompilationWaits(input: {
     afterRunId?: string;
   }): ReturnType<PostgresWorkflowAdapterV1["listAssessmentScoringWaits"]>;
@@ -1244,49 +1247,48 @@ class WorkflowGraphPersistence {
     return this.#listAgentTaskWaits(input, "assessment-scoring", "A3");
   }
 
+  async listIdentificationFactWaits(input: { afterRunId?: string }) {
+    return this.#listAgentTaskWaits(input, "rule-fact-extraction", "identification");
+  }
+
   async listProjectRuleCompilationWaits(input: { afterRunId?: string }) {
     return this.#listAgentTaskWaits(input, "project-rule-compilation", "authoring");
   }
 
   async readProjectRuleCompilationAttempt(input: { projectId: string; sessionId: string }) {
-    const row = await this.#db
-      .selectFrom(RESULTS_TABLE)
-      .select(["run_id", "run_version_id"])
-      .where("project_id", "=", input.projectId)
-      .where("entry_mode", "=", "project-rule-compilation")
-      .where("result_kind", "=", "run-state")
-      .where(
-        sql<SqlBool>`frozen_refs @> ${JSON.stringify([{ kind: "rule-compilation-session", reference: { entityId: input.sessionId } }])}::jsonb`,
-      )
-      .orderBy("persisted_at", "desc")
-      .orderBy("run_version_id", "desc")
-      .limit(1)
-      .executeTakeFirst();
-    if (!row) return undefined;
-    const wait = await this.#db
-      .selectFrom(RESULTS_TABLE)
-      .select("waiting_ref")
-      .where("project_id", "=", input.projectId)
-      .where("run_id", "=", row.run_id)
-      .where("run_version_id", "=", row.run_version_id)
-      .where("result_kind", "=", "waiting")
-      .limit(1)
-      .executeTakeFirst();
-    const waiting = WaitingRefV1Schema.safeParse(wait?.waiting_ref);
+    // 等待与结算会改变状态版本，工作身份始终取编制任务的父运行。
+    const {
+      rows: [task],
+    } = await sql<{ parent_run_ref: unknown; waiting_ref: unknown }>`
+      select a.parent_run_ref, w.waiting_ref
+      from business.workflow_graph_results w
+      join business.agent_tasks a on a.project_id = w.project_id
+        and a.agent_task_id = w.waiting_ref->'agentTaskRef'->'reference'->>'entityId'
+        and a.agent_task_ref = w.waiting_ref->'agentTaskRef'
+        and a.parent_run_ref->'reference'->>'entityId' = w.run_id
+        and a.task_type = 'project-rule-compilation'
+      where w.project_id = ${input.projectId} and w.result_kind = 'waiting'
+        and w.run_id = (
+          select run_id from business.workflow_graph_results
+          where project_id = ${input.projectId} and entry_mode = 'project-rule-compilation'
+            and result_kind = 'run-state'
+            and frozen_refs @> ${JSON.stringify([{ kind: "rule-compilation-session", reference: { entityId: input.sessionId } }])}::jsonb
+          order by persisted_at desc, run_version_id desc limit 1
+        )
+      order by w.persisted_at desc, w.run_version_id desc limit 1
+    `.execute(this.#db);
+    if (!task) return undefined;
+    const waiting = WaitingRefV1Schema.parse(task.waiting_ref);
+    if (waiting.kind !== "agent-task") return undefined;
     return {
-      workflowRunRef: WorkflowRunRefV1Schema.parse({
-        kind: "workflow-run",
-        reference: { entityId: row.run_id, versionId: row.run_version_id },
-      }),
-      ...(waiting.success && waiting.data.kind === "agent-task"
-        ? { agentTaskRef: waiting.data.agentTaskRef }
-        : {}),
+      workflowRunRef: WorkflowRunRefV1Schema.parse(task.parent_run_ref),
+      agentTaskRef: waiting.agentTaskRef,
     };
   }
 
   async #listAgentTaskWaits(
     input: { afterRunId?: string },
-    taskType: "assessment-scoring" | "project-rule-compilation",
+    taskType: "assessment-scoring" | "project-rule-compilation" | "rule-fact-extraction",
     stage: string,
   ) {
     const rows = await this.#db
@@ -2659,6 +2661,7 @@ export const createPostgresWorkflowAdapter = (
     readQuery: (input) => persistence.readQuery(input),
   };
   return {
+    listIdentificationFactWaits: (input) => persistence.listIdentificationFactWaits(input),
     listAssessmentScoringWaits: (input) => persistence.listAssessmentScoringWaits(input),
     listProjectRuleCompilationWaits: (input) => persistence.listProjectRuleCompilationWaits(input),
     readProjectRuleCompilationAttempt: (input) =>

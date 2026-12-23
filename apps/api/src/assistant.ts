@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { isDeepStrictEqual } from "node:util";
 import type { FastifyRequest, FastifyReply } from "fastify";
@@ -35,10 +35,11 @@ import {
 import {
   readAssistantWorkflow,
   readWorkIdentification,
+  summarizeRuleFacts,
   readAssistantApproval,
   readAssistantWaiting,
   resolveAssistantTarget,
-  assessmentFacts,
+  readWorkAssessments,
   readAssistantFacts,
 } from "./assistant-read.js";
 
@@ -116,7 +117,8 @@ export async function serveAssistant(input: Input): Promise<FastifyReply> {
     }
     return context;
   }
-  const { actorId } = await authorize();
+  const authorization = await authorize();
+  const { actorId } = authorization;
   const scope = { actorId, projectId };
   const channel = (id: string) => JSON.stringify([projectId, actorId, id]);
   const streamId =
@@ -169,6 +171,9 @@ export async function serveAssistant(input: Input): Promise<FastifyReply> {
   reply.raw.once("close", () => controller.abort());
   const ctx: AssistantToolContext = {
     runRequest: input.runRequest,
+    selection: body.kind === "send" ? body.selection : undefined,
+    submitMonitoring: input.submitMonitoring,
+    saveDraft: input.saveDraft,
     ports,
     access,
     projectId,
@@ -184,18 +189,55 @@ export async function serveAssistant(input: Input): Promise<FastifyReply> {
     return ports.assistantDirectory(projectId, actorId, request, authorizationScopeDigest(current));
   }
   async function resolveWork(work: AssistantWorkKey, before?: string) {
-    const { items, steps, tasks, approval, nextCursor, identificationRef, assessmentRefs } =
-      await directory({
-        work,
-        before,
-      });
+    const {
+      items,
+      steps,
+      tasks,
+      approval,
+      nextCursor,
+      nextTaskCursor,
+      identificationRef,
+      assessmentRefs,
+      factTask,
+    } = await directory({
+      work,
+      before,
+    });
     const item = items[0];
     if (!item || !isDeepStrictEqual(item.work, work)) throw deny();
+    if (factTask && ports.ruleFactReview) {
+      const task = tasks?.find(
+        (t) =>
+          t.taskType === "rule-fact-extraction" && isDeepStrictEqual(t.taskRef, factTask.reference),
+      );
+      if (task)
+        task.factSummary = await ports.ruleFactReview
+          .query(
+            {
+              projectId,
+              actorId,
+              requestId: randomUUID(),
+              requestedAt: new Date().toISOString(),
+              authorization,
+            },
+            {
+              kind: "facts",
+              target: { kind: "task", agentTaskRef: factTask },
+              offset: 0,
+              limit: 50,
+            },
+          )
+          .then(summarizeRuleFacts)
+          .catch(() => "暂时无法读取事实，请打开任务核对。");
+    }
+    const sources: unknown[] = [];
     let terminal = ["completed", "failed", "cancelled"].includes(item.status);
     if (work.kind === "standalone") {
       if (!item.taskRef) throw deny();
       const original = await readAssistantWorkflow(ctx, item.taskRef);
       if (!isDeepStrictEqual(original.runRef, work.ref)) throw deny();
+      if ("facts" in original) sources.push(...materials(original.facts));
+      if (!before && original.steps) steps?.push(...original.steps);
       terminal = original.terminal || item.status === "failed" || item.status === "cancelled";
     }
     if (identificationRef && steps) {
@@ -215,7 +257,9 @@ export async function serveAssistant(input: Input): Promise<FastifyReply> {
         if (step) {
           step.summary = waiting
             ? identification.checks || "等待核查工程规则"
-            : identification.summary;
+            : identification.status === "completed"
+              ? identification.summary
+              : undefined;
           step.link = {
             label: waiting ? "查看依据并办理现场核查" : "查看识别任务",
             path: identification.path,
@@ -224,26 +268,35 @@ export async function serveAssistant(input: Input): Promise<FastifyReply> {
       }
     }
     const assessment =
-      assessmentRefs?.length === 1 && ports.riskAssessmentRead
-        ? await assessmentFacts({ ...ctx, unit: undefined }, assessmentRefs[0]!).catch(
-            () => undefined,
-          )
+      assessmentRefs?.length && ports.riskAssessmentRead && (terminal || item.status === "waiting")
+        ? await readWorkAssessments(ctx, work.ref, assessmentRefs)
         : undefined;
-    if (assessment) {
-      const { matrixPlot, possibility, consequence, provisional, excluded } = assessment.facts;
-      const finish = steps?.findLast((step) => step.kind === "finish");
-      if (finish && !finish.link) finish.link = assessment.sources[0];
-      item.result =
-        "第 " +
-        matrixPlot.riskLevelOrdinal +
-        " 级 · P=" +
-        possibility.score +
-        " · C=" +
-        consequence.score +
-        (provisional?.length ? " · 含暂评项" : "") +
-        (excluded?.length ? " · 含未参与项" : "");
+    const event = steps?.findLast((step) => step.kind === "finish" || step.kind === "wait");
+    if (assessment && event) {
+      for (const entry of assessment.items) {
+        steps?.push({
+          id: entry.link.path,
+          at: entry.at ?? event.at,
+          kind: "step",
+          stage: "assessment",
+          origin: "system",
+          summary: entry.name + " · " + entry.summary,
+          link: entry.link,
+        });
+      }
+      steps?.sort((a, b) => a.at.localeCompare(b.at));
+      if (assessment.more)
+        steps?.push({
+          id: assessment.path,
+          at: event.at,
+          kind: "step",
+          stage: "assessment",
+          origin: "system",
+          link: { label: "查看其余评估项", path: assessment.path },
+        });
     }
     return {
+      sources,
       work,
       workKind: work.kind,
       item,
@@ -254,19 +307,38 @@ export async function serveAssistant(input: Input): Promise<FastifyReply> {
       tasks,
       approval,
       nextCursor,
+      nextTaskCursor,
     };
   }
   async function factsForWork(work: AssistantWorkKey) {
     const run = await resolveWork(work);
     if (!run.terminal) throw deny();
-    if (run.assessment) return run.assessment;
-    const assessment = run.tasks?.find((t) => t.taskType === "assessment-scoring");
-    if (assessment) {
+    if (run.assessment?.items.length) {
+      const { items, more } = run.assessment;
+      return {
+        facts: {
+          work: run.item,
+          assessments: items.map(({ name, summary, facts }) => ({ name, summary, ...facts })),
+          more,
+          sources: items.flatMap((item) => item.sources),
+        },
+        sources: items.map((item) => ({
+          ...item.link,
+          label: items.length === 1 ? item.link.label : item.name + " · " + item.link.label,
+        })),
+      };
+    }
+    const scoring = run.tasks?.filter((t) => t.taskType === "assessment-scoring");
+    if (scoring?.length === 1 && !run.nextTaskCursor) {
+      const assessment = scoring[0]!;
       const current = await readAssistantWorkflow(ctx, assessment.taskRef);
       if (!isDeepStrictEqual(current.runRef, work.ref)) throw deny();
       return readAssistantFacts(ctx, "workflow", assessment.taskRef);
     }
-    return { facts: { work: run.item, steps: run.steps, tasks: run.tasks }, sources: [] };
+    return {
+      facts: { work: run.item, steps: run.steps, tasks: run.tasks, sources: run.sources },
+      sources: [],
+    };
   }
   const checks = new Map<string, Promise<{ facts: unknown }>>();
   async function visible(value: unknown) {
@@ -303,10 +375,8 @@ export async function serveAssistant(input: Input): Promise<FastifyReply> {
           z.object({ usage: z.object({ totalTokens: z.int().nonnegative() }) }).safeParse(m).data
             ?.usage.totalTokens,
       );
-      const totalTokens =
-        usage.length && usage.every((n) => n !== undefined)
-          ? usage.reduce((sum, n) => sum + n, 0)
-          : undefined;
+      const metered = usage.filter((n) => n !== undefined);
+      const tokens = metered.reduce((sum, n) => sum + n, 0);
       turns.push({
         id,
         version,
@@ -315,9 +385,14 @@ export async function serveAssistant(input: Input): Promise<FastifyReply> {
         state,
         answer,
         unit,
-        totalTokens,
+        ...(metered.length === 0
+          ? {}
+          : metered.length === usage.length
+            ? { totalTokens: tokens }
+            : { partialTokens: tokens }),
         activities: turn.activities,
         retryRead: turn.retryRead,
+        unconfirmedItems: turn.unconfirmedItems,
         actions: turn.actions.map((a) => AssistantLinkSchema.parse(a)),
         sources: turn.sources.map((s) => AssistantLinkSchema.parse(s)),
       });
@@ -346,6 +421,7 @@ export async function serveAssistant(input: Input): Promise<FastifyReply> {
               item: workPage.item,
               tasks: workPage.tasks,
               nextCursor: workPage.nextCursor,
+              nextTaskCursor: workPage.nextTaskCursor,
             }
           : {}),
         runRef,
@@ -368,7 +444,11 @@ export async function serveAssistant(input: Input): Promise<FastifyReply> {
       const { releaseRef } = await runtime.prompt();
       await store.create(scope, {
         id,
-        title: workflow ? "运行追问" : "对话 " + id.slice(0, 6),
+        title: workflow
+          ? "运行追问"
+          : body.kind === "send"
+            ? body.text.trim().replace(/\s+/gu, " ").slice(0, 32)
+            : "新对话",
         modelRef: runtime.model(projectId).ref,
         releaseRef,
         ...(workflow
@@ -399,8 +479,16 @@ export async function serveAssistant(input: Input): Promise<FastifyReply> {
     const { turn, replay } = await store.begin(scope, id, body.version, {
       id: turnId,
       text: body.text,
+      ...(body.selection
+        ? {
+            selectionDigest: createHash("sha256")
+              .update(JSON.stringify(body.selection))
+              .digest("hex"),
+          }
+        : {}),
       unit,
     });
+    if (streamId) write({ kind: "accepted", turnId });
     if (!replay) {
       const update = async (patch: Parameters<typeof store.update>[3]) => {
         await store.update(scope, id, turnId, patch);
@@ -428,6 +516,7 @@ export async function serveAssistant(input: Input): Promise<FastifyReply> {
         }
       }
       let reading = false;
+      let delivered = "";
       try {
         const history = (await project({ ...page, turns: page.turns.slice(-6) })).turns.filter(
           (t) => t.state === "completed",
@@ -452,6 +541,7 @@ export async function serveAssistant(input: Input): Promise<FastifyReply> {
           if (!write({ kind: "delta", turnId: streamId, text: buffer })) {
             await EventEmitter.once(reply.raw, "drain", { signal });
           }
+          delivered += buffer;
           buffer = "";
           lastFlush = Date.now();
         }
@@ -483,6 +573,7 @@ export async function serveAssistant(input: Input): Promise<FastifyReply> {
                   risks: "查询风险",
                   assessments: "核对评估记录",
                   warnings: "查询预警",
+                  identification: "查看当前工序最近一次识别",
                   preflight: "核对识别条件",
                   workflow: "核对本次工作",
                 };
@@ -513,10 +604,16 @@ export async function serveAssistant(input: Input): Promise<FastifyReply> {
                     };
                   const facts = body.work
                     ? await factsForWork(body.work)
-                    : await readAssistantFacts(ctx, kind, taskRef, target);
+                    : await readAssistantFacts(
+                        ctx,
+                        kind,
+                        taskRef,
+                        kind === "identification" ? undefined : target,
+                      );
                   const check = {
                     kind,
-                    target,
+                    target:
+                      kind === "identification" && !body.work ? materials(facts.facts)[0] : target,
                     unit,
                     taskRef,
                     work: body.work,
@@ -548,15 +645,31 @@ export async function serveAssistant(input: Input): Promise<FastifyReply> {
                   target: { unit, args, index },
                 };
                 await store.action(scope, id, turnId, action);
-                const { receipt, link } = await observe(
+                const executed = await observe(
                   assistantOperations(ctx).find((o) => o.name === name)?.description ??
                     "提交业务操作",
-                  () => executeAssistantOperation(ctx, name, args, action.commandId, preparation),
+                  async () => {
+                    const result = await executeAssistantOperation(
+                      ctx,
+                      name,
+                      args,
+                      action.commandId,
+                      preparation,
+                    );
+                    await store.action(scope, id, turnId, {
+                      ...action,
+                      receipt: result.receipt,
+                      link: result.link,
+                    });
+                    actions.push(result.link);
+                    return result;
+                  },
                 );
-                await store.action(scope, id, turnId, { ...action, receipt });
-                actions.push(link);
-                await update({ actions });
-                return link;
+                return {
+                  ...executed.link,
+                  ...("rejected" in executed ? { rejected: executed.rejected } : {}),
+                  ...("outcome" in executed ? { outcome: executed.outcome } : {}),
+                };
               },
             }),
         );
@@ -575,13 +688,14 @@ export async function serveAssistant(input: Input): Promise<FastifyReply> {
           );
         await update({
           state: signal.aborted ? "stopped" : "failed",
-          actions,
           retryRead: reading && !actions.length && !signal.aborted,
-          answer: signal.aborted
-            ? "已停止生成。"
-            : reading && !actions.length
-              ? "未能完成只读回答，未执行业务操作。"
-              : "本轮中断，请先核对业务回执。",
+          answer:
+            delivered ||
+            (signal.aborted
+              ? "已停止生成。"
+              : reading && !actions.length
+                ? "未能完成只读回答，未执行业务操作。"
+                : "本轮中断，请先核对业务回执。"),
         });
       }
     }

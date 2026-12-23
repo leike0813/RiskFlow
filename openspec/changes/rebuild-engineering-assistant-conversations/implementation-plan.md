@@ -32,8 +32,9 @@ Base commit `d89c06969d8226c7d23e75aead0a37f465fbbdb9`。工作树未清洁，HE
 |IP-04 / 4|U1.3、R3.3–5|W/pages/ 下 identification/UnitIdentificationControls.tsx、identification/ManualChecks.tsx、IdentificationRunPage.tsx、AssessmentStartSection.tsx、AssessmentRunPage.tsx、project/IngestionPage.tsx、ProjectRuleCompilationPage.tsx、WarningTaskPage.tsx|有精确回执才显式调用 openWork，办理后读原状态，避免第二条提交路径|
 |IP-05 / 5|R1.1–4、H2.1–2|K/model/gateway.ts ModelGatewayPortV1、K/model/schema.ts 会话请求，P/model/network-api-model-gateway.ts NetworkApiModelGateway，K/model/assistant.ts† runAssistantTurn，apps/worker/src/workflows/assistant-dialog/prompt.ts† defaultPrompt|增加可选原生工具流，复用模型请求和版本发布，去掉固定分类与单次选源。禁动既有冻结提示和专用节点|
 |IP-05 / 5|R1.2–4、H2.1–2|A/assistant.ts† serveAssistant、A/assistant-read.ts† readAssistantFacts、resolveAssistantTarget，C/assistant.ts† AssistantStreamEventSchema，W/api/assistant.ts† assistantRequest、W/agent/AssistantDialog.tsx†|逐次授权，串行观察结果，释放名额，按 turnId 合并正文与活动，重连读原轮次|
+|IP-06 / 6|R2.1–4|C/assistant.ts、K/model/assistant.ts、P/postgres/assistant.ts、A/app.ts、A/assistant.ts、A/assistant-tools.ts、W/agent/AssistantDialog.tsx、W/pages/{DocumentWorkspace,MonitoringImport,ProjectRuleCompilationPage,knowledgeShared,ReportExportPage}.tsx，apps/api/test/assistant-tools.test.ts、apps/web/test/assistant-dialog.test.tsx、packages/adapters/test/postgres/assistant.test.ts|C/ports/index.ts、P/engineering-data/catalog/postgres-engineering-data-catalog-adapter.ts 和同名领域 postgres-engineering-data-catalog.test.ts 返回序列区段。K/project-rules/ports.ts、scripts/deployment/composition/project-rules.mjs 核对编制范围，P/workflow/postgres-report-export.ts 及 postgres-report-export.test.ts 核对报告范围。绑定当前页选择和原指令，复用原端口，校验范围、版本和同轮重放。核对未选、越权、误发布及成功回执。|
 |IP-06 / 6|R2.1–4、H2.1–2|A/assistant-tools.ts† assistantOperations、executeAssistantOperation，A/assistant.ts† serveAssistant，K/model/assistant.ts† runAssistantTurn，A/http.ts，scripts/deployment/start.mjs|用 D-05 矩阵逐项接原类型化入口。移除正则取参。禁止模型指定身份、构造自由路由或代理人工决定|
-|IP-06 / 6|R2.1–4|P/postgres/assistant.ts† createAssistantStore，P/review-audit/postgres-review-audit-read.ts PostgresReviewAuditRead，K/review-audit/ui-read.ts ReviewActivityEntryV1Schema、W/api/agentAuditOperations.ts readReviewActivities、W/pages/AuditLogPage.tsx、packages/adapters/test/review-audit/postgres-review-audit-adapter.test.ts，C/assistant.ts† AssistantStoredTurn|按 D-06 登记、对账和回读执行方式，在审计列表和详情显示，运行 pnpm exec vitest run packages/adapters/test/review-audit/postgres-review-audit-adapter.test.ts，拒绝重放异载荷，保留原匿名历史语义|
+|IP-06 / 6|R2.1–5|P/postgres/assistant.ts† createAssistantStore，P/review-audit/postgres-review-audit-read.ts PostgresReviewAuditRead，K/review-audit/ui-read.ts ReviewActivityEntryV1Schema、W/api/agentAuditOperations.ts readReviewActivities、W/pages/AuditLogPage.tsx、packages/adapters/test/review-audit/postgres-review-audit-adapter.test.ts，C/assistant.ts† AssistantStoredTurn|按 D-06 登记、对账和回读执行方式，在审计列表和详情显示，运行 pnpm exec vitest run packages/adapters/test/review-audit/postgres-review-audit-adapter.test.ts，拒绝重放异载荷，保留原匿名历史语义|
 |IP-07 / 7|全部|本 change 的 delivery.md，执行后生成|记录实际版本、请求、身份、截图和未通过项，不改前序证据|
 
 ## 4. 调用与副作用顺序
@@ -70,3 +71,37 @@ IP-07 使用本机可见 Chrome、PostgreSQL 正式迁移、Cookie 与 https://a
 ## 7. 文件清单与升级条件
 
 §3、§6 为允许修改的并集，新增本 change 规划和执行后交付记录，不删除既有文件。保护旧工件、历史迁移、锁文件、部署凭据、原图与业务规则。计划外文件、新公共契约、跨层直读、需新增索引或依赖、上游缺少可独立办理的动作，按项目 §3 升级，先完成其余独立项。
+
+IP-06 R2.5 现场说明沿 packages/contracts/src/{assistant,ports/index}.ts、packages/adapters/src/{identification/candidate-finalization/approval-finalization-port,agent-runtime/postgres-agent-task-adapter}.ts、apps/api/src/{assistant-tools,assistant-read}.ts 和 apps/web/src/agent/AgentTaskContent.tsx 接入原登记事务，packages/adapters/test/agent-runtime/postgres-agent-task-adapter.test.ts 验证错版、幂等、仍待本人回应。apps/api/test/http-shell.test.ts 与 apps/api/test/assistant-tools.test.ts 覆盖入口。R2.3 在对话 DTO 追加未确认项序号，沿原会话读路径展示。IP-05 在助手契约区分部分计量，apps/api/test/http-shell.test.ts 与中断会话回读验证。
+
+IP-04/05/06 实机勘误。apps/api/src/{assistant,assistant-tools}.ts、packages/core/src/model/assistant.ts、packages/core/test/model/assistant.test.ts 以成功回执结束写操作，拒绝无关追查。packages/contracts/src/assistant.ts、apps/web/src/{api/assistant.ts,agent/AssistantDialog.tsx} 接收登记事件。apps/web/src/pages/MonitoringImport.tsx 按当前区段版本提供操作。packages/adapters/src/engineering-data/context-source/postgres-engineering-context-source-registry.ts 不将可续办提示混入缺项。以原预检测试、助手测试及实机核对。
+
+IP-04 部分评分。apps/api/src/{assistant,assistant-read}.ts 共用 run-read，沿完成消息链接原评估。apps/web/src/pages/{AssessmentRunPage,assessmentResponseShared}.tsx 在无指标名时显示参与情况和缺证原因。以同批风险补证前后实机对照验证。
+
+IP-04 同批复测勘误。apps/web/src/pages/AssessmentRecordPage.tsx 从结论区移除档位内码，保留明细。apps/api/src/assistant.ts 区分阈值尚无法判定与缺少配置，已定级摘要与主区暂评标注一致。
+
+IP-04 scripts/deployment/composition/assistant-read.mjs 在当页获权任务内聚合候选检查与已登记的业务产物。工程规则以同一任务同一编制运行的就绪修订为独立工作终态。知识编制以关联修订提交为准。apps/web/src/agent/AssistantDialog.tsx 按任务折叠调用记录，保留时间、用量和失败。scripts/deployment/assistant.test.mjs 核验独立工作终态，实机复测编制历史及追问。
+
+IP-06 apps/api/src/{app,http}.ts 将助手当前区段传给知识草稿 resolveScopes，scripts/deployment/start.mjs 在合并授权前验证每个来源业务区段，scripts/deployment/entrypoints.test.mjs 复用空库开通后登记的子区段监测资料，核对授权集合、错区段和错版。
+
+IP-04 规则草稿回链。scripts/deployment/composition/assistant-read.mjs 只传同任务、同运行就绪修订的会话号、版本和登记时刻。apps/api/src/{http,assistant-read,assistant}.ts 经本人 read-draft 读取该版本摘要，拒绝或错版不带出计数、链接。复用原规则页版本参数，验证历史追问和回链。
+
+IP-04 R3.5 scripts/deployment/composition/assistant-read.mjs、apps/api/src/{http,assistant-read,assistant}.ts 按准备版本回读各项、精确风险名称和来源，区分混合批次与单项。apps/api/test/assistant-read.test.ts 验证混合分流和错版。实机抽查双风险原记录、单项缺证和补证记录。
+
+IP-06 评估配置草稿。apps/web/src/{pages/AssessmentConfigurationImport.tsx,api/operations.ts} 共用 prepareKnowledgeDraft 的载荷和原基版查询，仅向 saveKnowledgeDraft 提供唯一选中的候选。apps/api/src/assistant-tools.ts 复用 KnowledgeDraftPayloadSchema 和现有登记分支，区分指标、矩阵及措施库链接。沿用 apps/web/test/api-client-openapi.test.ts、apps/api/test/{assistant-tools,http-shell}.test.ts，实机检查修订回读、原发布不变及拒绝发布。
+
+IP-06 packages/contracts/src/assistant.ts、apps/web/src/{agent/AssistantDialog,pages/knowledgeShared}.tsx 及 apps/api/src/assistant-tools.ts 共用页面对象授权检查与知识类型名。apps/api/test/assistant-tools.test.ts 增加对象前置、类型冲突、否定、提问及复合发布拒绝。生产 Chrome 验证页面所选配置和回执版本一致。
+
+IP-06 apps/web/src/pages/GenerateRecommendation.tsx 仅在可办理且已选现场时提供任务与现场版本。packages/contracts/src/assistant.ts、apps/api/src/assistant-tools.ts 沿用 generateRecommendation 的任务回读、单元校验和生成命令，apps/api/test/assistant-tools.test.ts 覆盖原话与目标，采纳仍须本人办理。
+
+IP-06 明确拒绝按原操作回执记账。packages/contracts/src/assistant.ts 共用原因说明，apps/api/src/{assistant-tools,assistant}.ts 将拒绝传给 packages/core/src/model/assistant.ts 结束本轮批处理。apps/web/src/{agent/AssistantDialog,pages/GenerateRecommendation}.tsx 留下原选择。packages/core/test/model/assistant.test.ts 区分已有回执的拒绝与断线。
+
+IP-04 scripts/deployment/composition/assistant-read.mjs 与 apps/api/src/http.ts 在当前任务页内传递一份等待或完成的规则事实任务引用。apps/api/src/{assistant,assistant-read}.ts 沿用当前 agent-task.read 和 ruleFactReview.query，packages/contracts/src/assistant.ts、apps/web/src/agent/AssistantDialog.tsx 仅在对应任务旁显示状态计数。apps/api/test/assistant-read.test.ts 验证部分结果不外泄、不误报全部。
+
+IP-04 scripts/deployment/assistant.test.mjs 核对 waiting-user-confirmation 在目录和关联任务均显示为等待回应。可重试失败不得解锁工作终态。
+
+IP-03/IP-04 packages/adapters/src/workflow/postgres-workflow-adapter.ts 的 readProjectRuleCompilationAttempt 沿会话最新运行与登记过的等待任务读取 parent_run_ref，scripts/deployment/material-domain.test.mjs 核对运行中和结算后的原工作引用。沿用编制页和助手精确引用契约。
+
+IP-04 apps/api/src/assistant-read.ts 沿 read-draft 读取非空问题页，复用同版草稿权限，首项摘要随完成步骤展示和追问，apps/api/test/assistant-read.test.ts 覆盖错版不混用和多项区分。
+
+IP-04 R3 实机核对。packages/contracts/src/project-rules/index.ts 和 packages/core/src/project-rules/fact-review.ts 增加可选逐页业务说明，apps/web/src/api/operations.ts 透传，apps/web/src/pages/RuleFactsReview.tsx 展示含义和本地时间，apps/web/src/agent/AgentTaskContent.tsx 使用业务标题。packages/core/test/project-rules-runtime-facts.test.ts 验证页界与缺失，复用 5d09b47a 桌面验收。

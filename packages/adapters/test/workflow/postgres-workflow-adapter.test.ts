@@ -482,7 +482,10 @@ describe("C30 workflow registration adapter", () => {
   }, 120_000);
 
   it("lists only A3 assessment-scoring waits in bounded stable pages without writes", async () => {
-    const taskRefFor = (suffix: string, taskType: "assessment-scoring" | "retrieval-review") => ({
+    const taskRefFor = (
+      suffix: string,
+      taskType: "assessment-scoring" | "retrieval-review" | "rule-fact-extraction",
+    ) => ({
       kind: "agent-task" as const,
       reference: { entityId: `waiting-task-${suffix}`, versionId: "v1" },
       taskType,
@@ -497,7 +500,7 @@ describe("C30 workflow registration adapter", () => {
     const waitingRowFor = (
       suffix: string,
       runId: string,
-      stage: "A3" | "A8",
+      stage: "A3" | "A8" | "identification",
       waitingRef: NonNullable<WorkflowGraphResultRowV1["waitingRef"]>,
     ) => ({
       ...resultRowFor("waiting", suffix),
@@ -519,7 +522,12 @@ describe("C30 workflow registration adapter", () => {
         { kind: "agent-task", agentTaskRef: taskRefFor(suffix, "assessment-scoring") },
       );
     });
+    const fact = waitingRowFor("fact", "fact-root", "identification", {
+      kind: "agent-task",
+      agentTaskRef: taskRefFor("fact", "rule-fact-extraction"),
+    });
     const noiseRows = [
+      fact,
       waitingRowFor("noise-type", `risk-flow-run:${PROJECT_ID}:noise-type`, "A3", {
         kind: "agent-task",
         agentTaskRef: taskRefFor("noise-type", "retrieval-review"),
@@ -607,6 +615,9 @@ describe("C30 workflow registration adapter", () => {
     );
 
     const before = await countWriteFacts();
+    expect(await fixture.adapter.listIdentificationFactWaits({})).toMatchObject([
+      { runId: fact.runId },
+    ]);
     const first = await fixture.adapter.listAssessmentScoringWaits({});
     const second = await fixture.adapter.listAssessmentScoringWaits({
       afterRunId: first.at(-1)?.runId,

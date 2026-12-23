@@ -228,98 +228,33 @@ function AuditInspectorPanel({ item }: { readonly item: ReviewActivityView | und
 
         <h3 className="rf-audit-inspector-title">{activityLabel(item)}</h3>
 
-        <div>
-          <h4 className="rf-audit-section-title">三类审计时间</h4>
-          <dl className="rf-audit-kv-grid">
-            <div className="rf-audit-kv-row">
-              <dt>发生时间</dt>
-              <dd className="mono">{timeLabel(item.occurredAt)}</dd>
-            </div>
-            <div className="rf-audit-kv-row">
-              <dt>记录时间</dt>
-              <dd className="mono">{timeLabel(item.recordedAt)}</dd>
-            </div>
-            <div className="rf-audit-kv-row">
-              <dt>写入时间</dt>
-              <dd className="mono">{timeLabel(item.persistedAt)}</dd>
-            </div>
-          </dl>
-        </div>
-
-        <div>
-          <h4 className="rf-audit-section-title">安全核对字段</h4>
-          <dl className="rf-audit-kv-grid">
-            <div className="rf-audit-kv-row">
-              <dt>操作账号标识</dt>
-              <dd className="mono">{item.actorRef ?? "未登记"}</dd>
-            </div>
-            <div className="rf-audit-kv-row">
-              <dt>活动码</dt>
-              <dd className="mono">{item.activityCode}</dd>
-            </div>
-            {item.actionCode !== undefined && (
-              <div className="rf-audit-kv-row">
-                <dt>动作码</dt>
-                <dd className="mono">{item.actionCode}</dd>
-              </div>
-            )}
-            {item.assistant && (
-              <>
-                <div className="rf-audit-kv-row">
-                  <dt>执行方式</dt>
-                  <dd>工程助手</dd>
-                </div>
-                <div className="rf-audit-kv-row">
-                  <dt>会话</dt>
-                  <dd className="mono">{item.assistant.sessionId}</dd>
-                </div>
-                <div className="rf-audit-kv-row">
-                  <dt>轮次</dt>
-                  <dd className="mono">{item.assistant.turnId}</dd>
-                </div>
-              </>
-            )}
-            {item.commandId !== undefined && (
-              <div className="rf-audit-kv-row">
-                <dt>命令编号</dt>
-                <dd className="mono">{item.commandId}</dd>
-              </div>
-            )}
-            {item.reasonCode !== undefined && (
-              <div className="rf-audit-kv-row">
-                <dt>安全原因码</dt>
-                <dd className="mono">{item.reasonCode}</dd>
-              </div>
-            )}
-          </dl>
-        </div>
-
-        <div>
-          <h4 className="rf-audit-section-title">已登记精确引用</h4>
-          {refEntries.length === 0 ? (
-            <p className="rv-muted">该条活动未附带精确对象引用。</p>
-          ) : (
-            <dl className="rf-audit-kv-grid">
-              {refEntries.map((entry) => (
-                <div key={entry.label} className="rf-audit-kv-row">
-                  <dt>{entry.label}</dt>
-                  <dd className="mono">{refValue(entry.ref)}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
-        </div>
-
+        <p>
+          {item.assistant && "工程助手 · "}
+          {timeLabel(item.occurredAt)}
+        </p>
         {tracePath !== undefined && (
           <div>
             <Link className="rf-audit-jump" to={tracePath} data-audit-jump-trace="true">
-              前往 F5 打开该风险主体全链路追溯 →
+              查看风险追溯 →
             </Link>
           </div>
         )}
 
         <TechnicalDetails
+          title="审计原始记录"
           items={[
+            { label: "操作账号标识", value: item.actorRef ?? "未登记" },
+            { label: "活动码", value: item.activityCode },
+            ...(item.actionCode ? [{ label: "动作码", value: item.actionCode }] : []),
+            ...(item.assistant
+              ? [
+                  { label: "会话", value: item.assistant.sessionId },
+                  { label: "轮次", value: item.assistant.turnId },
+                ]
+              : []),
+            ...(item.commandId ? [{ label: "命令编号", value: item.commandId }] : []),
+            ...(item.reasonCode ? [{ label: "原因码", value: item.reasonCode }] : []),
+            ...refEntries.map((entry) => ({ label: entry.label, value: refValue(entry.ref) })),
             { label: "活动编号", value: item.activityId },
             { label: "原始发生时间", value: item.occurredAt },
             { label: "原始记录时间", value: item.recordedAt },
@@ -647,8 +582,10 @@ function AuditLogContent() {
                                   <span className="rv-muted">未登记</span>
                                 ) : row.actorRef === metadata?.accountRef.entityId ? (
                                   "本人"
+                                ) : row.assistant ? (
+                                  "工程助手"
                                 ) : (
-                                  row.actorRef
+                                  "其他主体"
                                 )}
                               </td>
                               <td>
@@ -673,9 +610,6 @@ function AuditLogContent() {
                 )}
 
                 <div className="rf-audit-footer">
-                  <span className="rv-muted">
-                    审计条目按发生时间倒序且不可修改；证据仅保留定位码与安全原因码。
-                  </span>
                   {merged.nextCursor === undefined ? (
                     <span className="rv-muted">已显示全部活动。</span>
                   ) : (

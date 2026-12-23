@@ -265,6 +265,33 @@ describe("工程规则编制工作区", () => {
     ).toEqual([scope("A")]);
   });
 
+  it("发布仅处理选中范围内已核对的缺项，其他阻断仍生效", () => {
+    const draft = structuredClone(header);
+    if (draft.data.section !== "header") throw new Error();
+    draft.data.issueReview = [
+      { scopeId: "A", required: 1 },
+      { scopeId: "B", required: null },
+    ];
+    const current = structuredClone(session);
+    current.latestRevision!.readyScopeIds = [];
+    const issues = ["A", "B"].map((id) => ({ issueId: "issue-" + id, scopeIds: [id] }));
+    const submit = (id: string, selected = issues) =>
+      compilationConfirmAction(
+        current,
+        draft,
+        [id],
+        [scope(id)],
+        [artifactKey("draft-body")],
+        "已核对补充依据",
+        selected,
+      );
+    expect(() => submit("A", [])).toThrow();
+    expect(() => submit("B")).toThrow();
+    expect(submit("A").resolvedIssueIds).toEqual(["issue-A"]);
+    draft.data.publishedScopeIds = ["A"];
+    expect(() => submit("A")).toThrow();
+  });
+
   it("逐页选择和取消范围只改变该页，发布保留其它页的精确空间", () => {
     const first = compilationScopeSelection([], [scope("A")], ["A"]);
     const both = compilationScopeSelection(first, [scope("B")], ["B"]);

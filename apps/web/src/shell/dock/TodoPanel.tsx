@@ -1,3 +1,4 @@
+import { RiskEventPreview } from "../../pages/ReviewDetailPage";
 import { UnitLabel } from "../../pages/responseShared";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -204,6 +205,7 @@ const TodoSourceBlock = ({
   projectPath: (path: string) => string;
 }): ReactNode => {
   const { state: status, loaded } = data;
+  const [preview, setPreview] = useState<ReviewTodoItemV1>();
   const body = (): ReactNode => {
     if (status.kind === "loading") return <p>加载中…</p>;
     if (status.kind === "forbidden") return <p>无权查看此类待办。</p>;
@@ -239,7 +241,7 @@ const TodoSourceBlock = ({
           <p className="todo-empty">本页暂无事项。</p>
         ) : (
           <ul className="todo-items">
-            {loaded.map((item) => {
+            {loaded.map((item, index) => {
               const mainline = todoRiskMainline(item);
               return (
                 <li
@@ -267,12 +269,36 @@ const TodoSourceBlock = ({
                         ? (AGENT_TASK_TYPE_LABELS[item.agentTaskRef.taskType] ?? "待确认操作")
                         : mainline?.summary}
                   </span>
-                  {item.source === "reviews" && item.unit && <UnitLabel unit={item.unit} />}
+                  {item.source === "reviews" && item.riskEventSummary && (
+                    <span>{item.riskEventSummary}</span>
+                  )}
+                  {item.source === "reviews" &&
+                    !item.riskEventSummary &&
+                    item.item.approvalSubmissionRef.approvalPoint ===
+                      "identification-acceptance" && (
+                      <>
+                        <button
+                          className="todo-preview"
+                          type="button"
+                          aria-expanded={preview === item}
+                          onClick={() => setPreview(preview === item ? undefined : item)}
+                        >
+                          {preview === item ? "收起风险事件" : "预览风险事件"} · 第 {index + 1} 项
+                        </button>
+                        {preview === item && (
+                          <RiskEventPreview submission={item.item.approvalSubmissionRef} />
+                        )}
+                      </>
+                    )}
+                  {item.source === "reviews" && item.unit && <UnitLabel compact unit={item.unit} />}
                   {item.source === "reviews" && item.submitterName && (
                     <span>{item.submitterName}</span>
                   )}
                   {item.source === "reviews" && item.item.submissionReason && (
                     <span>{item.item.submissionReason}</span>
+                  )}
+                  {item.source === "warnings" && item.item.riskEventSummary && (
+                    <span>{item.item.triggerType}</span>
                   )}
                   {item.source === "warnings" && item.item.riskLevelOrdinal !== undefined && (
                     <span>风险等级 {item.item.riskLevelOrdinal}</span>

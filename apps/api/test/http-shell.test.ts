@@ -676,6 +676,7 @@ describe("正式资料与监测交付HTTP", () => {
 describe("运行事实HTTP接线", () => {
   it.each([
     { kind: "answer-question", answer: "有现场记录", resultKind: "question-answered" },
+    { kind: "record-site-note", text: "位于端头井北侧", resultKind: "site-note-recorded" },
     { kind: "not-clear", resultKind: "declared-not-clear" },
   ] as const)("识别待答 $kind 沿原任务、版本与单元提交", async ({ resultKind, ...reply }) => {
     const { taskFixture } =
@@ -5038,7 +5039,7 @@ describe("CH-2 当前工程入口能力呈现路由", () => {
       state: "completed",
       actions: [],
       sources: [],
-      modelRefs: [],
+      modelRefs: [{ usage: { totalTokens: 794 } }, {}],
     };
     const hidden = { kind: "materials", sources: [{ entityId: "source", versionId: "v1" }] };
     const turns = [[], [hidden], [hidden, { kind: "overview" }]].map((checks, i) => ({
@@ -5075,7 +5076,10 @@ describe("CH-2 当前工程入口能力呈现路由", () => {
     try {
       const read = await post({ kind: "detail", id });
       expect(read.statusCode).toBe(200);
-      expect(read.json().result.turns.map((t: { version: number }) => t.version)).toEqual([1]);
+      expect(read.json().result.turns).toEqual([
+        expect.objectContaining({ version: 1, partialTokens: 794 }),
+      ]);
+      expect(read.json().result.turns[0]).not.toHaveProperty("totalTokens");
       expect((await post({ kind: "end", id, version: 3 })).statusCode).toBe(404);
     } finally {
       await app.close();

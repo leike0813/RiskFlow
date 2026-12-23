@@ -87,6 +87,7 @@ import {
 import { createPostgresWorkflowAdapter } from "../../packages/adapters/dist/workflow/index.js";
 import {
   createDeploymentIdentificationV1,
+  readUnitRuleOptions,
   createDeploymentAcceptanceRoutesV1,
 } from "./composition/identification.mjs";
 import {
@@ -2556,6 +2557,7 @@ export const createDeploymentGraphsV1 = async (input) => {
               readArtifactManifest: foundation.readArtifactManifest,
               inputSnapshots: identification.compositions.graph.adapter,
               preparationReader: identification.readers.preparationKnowledge,
+              cleaningStore: identification.compositions.cleaning.store,
               ruleStore: projectRules.store,
               materials,
               monitoringStore: foundation.monitoringStore,
@@ -2829,9 +2831,9 @@ export const createDeploymentGraphsV1 = async (input) => {
   }
 };
 
-const resumeScoringParentV1 = async (
+const resumeTaskParentV1 = async (
   host,
-  { projectId, actorId, authorizationContextRef, assessmentRunRef, cause, identity },
+  { projectId, actorId, authorizationContextRef, childRunRef, cause, identity, expectedParentId },
 ) => {
   const { foundation, assessment, riskFlow } = host;
   const source = await foundation.access.readDeploymentAuthorizationSource({
@@ -2843,7 +2845,7 @@ const resumeScoringParentV1 = async (
   return foundation.authorizationScope.run(
     {
       authorization: source.context,
-      causalRunRef: source.context.causalRunRef ?? assessmentRunRef,
+      causalRunRef: source.context.causalRunRef ?? childRunRef,
     },
     async () => {
       const invocationId = `${identity}:read`;
@@ -2853,25 +2855,35 @@ const resumeScoringParentV1 = async (
         branch: "workflow.resume-run",
         invocationId,
       });
-      const child = await assessment.compositions.graph.registrationStore.readLatestRunState({
+      const read = {
         projectId,
-        runId: assessmentRunRef.reference.entityId,
         actorId,
         requestedAt: new Date().toISOString(),
         invocationId,
         authorization,
-      });
-      const parent = child?.state.parentRunRef;
-      if (parent === undefined) throw new TypeError("ASSESSMENT_SCORING_PARENT_MISSING");
-      const latest = await assessment.compositions.graph.registrationStore.readLatestRunState({
-        projectId,
+      };
+      const registration = assessment.compositions.graph.registrationStore;
+      const factFailure =
+        cause.kind === "agent-task-failed" &&
+        cause.agentTaskRef.taskType === "rule-fact-extraction";
+      const parent = factFailure
+        ? await host.workflowAdapter.readEventParentRun({
+            ...read,
+            identificationRunRef: childRunRef,
+          })
+        : (
+            await registration.readLatestRunState({
+              ...read,
+              runId: childRunRef.reference.entityId,
+            })
+          )?.state.parentRunRef;
+      if (factFailure && parent?.reference.entityId !== expectedParentId) return;
+      if (!parent) throw new TypeError("AGENT_TASK_PARENT_MISSING");
+      const latest = await registration.readLatestRunState({
+        ...read,
         runId: parent.reference.entityId,
-        actorId,
-        requestedAt: new Date().toISOString(),
-        invocationId,
-        authorization,
       });
-      if (latest === undefined) throw new TypeError("ASSESSMENT_SCORING_PARENT_PENDING");
+      if (latest === undefined) throw new TypeError("AGENT_TASK_PARENT_PENDING");
       if (["completed", "cancelled", "terminal-failure"].includes(latest.state.status)) return;
       const waiting = latest.state.lastWaitingRef;
       if (
@@ -2923,21 +2935,25 @@ export const createDeploymentAgentRunnerV1 = (host) => {
   const { foundation, registry, tasks, modelGateway, assessment, identification, persistArtifact } =
     host;
   let scoringAfterRunId;
-  const settleScoring = async (task) => {
+  let factAfterRunId;
+  const settleTask = async (task, expectedParentId) => {
     if (
-      task.envelope.taskType !== "assessment-scoring" ||
-      !["completed", "terminal-failure", "cancelled"].includes(task.state.status)
+      task.envelope.taskType === "rule-fact-extraction"
+        ? task.state.status !== "terminal-failure"
+        : task.envelope.taskType !== "assessment-scoring" ||
+          !["completed", "terminal-failure", "cancelled"].includes(task.state.status)
     )
       return;
     const cause =
       task.state.status === "completed"
         ? { kind: "agent-task-completed", agentTaskResultRef: task.state.resultRef }
         : { kind: "agent-task-failed", agentTaskRef: task.envelope.agentTaskRef };
-    await resumeScoringParentV1(host, {
+    await resumeTaskParentV1(host, {
       projectId: task.envelope.projectId,
       actorId: task.envelope.actorId,
       authorizationContextRef: task.envelope.authorization.authorizationContextRef,
-      assessmentRunRef: task.envelope.parentRunRef,
+      childRunRef: task.envelope.parentRunRef,
+      expectedParentId,
       cause,
       identity: `${task.envelope.agentTaskRef.reference.entityId}:settled`,
     });
@@ -2987,9 +3003,32 @@ export const createDeploymentAgentRunnerV1 = (host) => {
             task.envelope.projectId === wait.projectId &&
             task.envelope.parentRunRef.reference.entityId === wait.runId
           )
-            await settleScoring(task);
+            await settleTask(task);
         }
         scoringAfterRunId = waits.length === 50 ? waits.at(-1).runId : undefined;
+      }
+      if (host.workflowAdapter?.listIdentificationFactWaits) {
+        const waits = await host.workflowAdapter.listIdentificationFactWaits({
+          afterRunId: factAfterRunId,
+        });
+        for (const wait of waits) {
+          signal?.throwIfAborted();
+          const task = await tasks.getTask(wait.agentTaskRef);
+          if (
+            task?.envelope.projectId !== wait.projectId ||
+            !isDeepStrictEqual(task.envelope.agentTaskRef, wait.agentTaskRef)
+          )
+            continue;
+          try {
+            await settleTask(task, wait.runId);
+          } catch (error) {
+            signal?.throwIfAborted();
+            process.emitWarning("Identification fact settlement failed for " + wait.runId, {
+              code: error?.details?.code ?? "IDENTIFICATION_FACT_SETTLEMENT_FAILED",
+            });
+          }
+        }
+        factAfterRunId = waits.length === 50 ? waits.at(-1).runId : undefined;
       }
       const result = await identification.compositions.knowledge.adapter.settleAuthoringFailures(
         async (input, operation) => {
@@ -3091,11 +3130,11 @@ export const createDeploymentOutboxDispatchV1 = (host) => {
       );
       if (!proof || !isDeepStrictEqual(proof.approvalDecisionRef, approvalDecisionRef))
         throw new TypeError("ASSESSMENT_SCORING_DECISION_PENDING");
-      await resumeScoringParentV1(host, {
+      await resumeTaskParentV1(host, {
         projectId: event.projectId,
         actorId: proof.decidedByActorId,
         authorizationContextRef: proof.authorizationContextRef,
-        assessmentRunRef: resumeRunRef,
+        childRunRef: resumeRunRef,
         cause: {
           kind: "review-resolved",
           approvalSubmissionRef: approvalWaitingRefV1(approvalSubmissionRef),
@@ -3810,6 +3849,13 @@ export const createDeploymentApiV1 = async (input) => {
             authorize: authorizationScope.authorizeDownstream,
           }),
           workflow: host.workflowHost.graph("risk-flow"),
+          readRuleOptions: (command, nodeIds) =>
+            readUnitRuleOptions(
+              host.projectRules.store,
+              authorizationScope.authorizeDownstream,
+              command,
+              nodeIds,
+            ),
           readUnitRun: async (command) => {
             const current = await host.riskFlow.api.readUnitRun({
               ...command,
@@ -3901,6 +3947,7 @@ export const createDeploymentApiV1 = async (input) => {
                   ...options,
                   inputSnapshots: identification.compositions.graph.adapter,
                   preparationReader: identification.readers.preparationKnowledge,
+                  cleaningStore: identification.compositions.cleaning.store,
                 })(scope, manifest);
           },
           agentTask: host.tasks,
@@ -3949,7 +3996,7 @@ export const createDeploymentApiV1 = async (input) => {
       ...basePorts,
       ...preparation?.ports(basePorts),
       knowledgeDraft: {
-        async resolveScopes(projectId, sources) {
+        async resolveScopes(projectId, sources, expectedBusinessScope) {
           if (
             ![...config.projectBindings, ...config.governancePreparationBindings].some(
               (binding) => binding.projectId === projectId,
@@ -3961,6 +4008,16 @@ export const createDeploymentApiV1 = async (input) => {
           for (const ref of sources) {
             const source = await foundation.contextSource.readSourceVersion(projectId, ref);
             if (source?.accessStatus !== "ready") return;
+            if (
+              expectedBusinessScope &&
+              (!source.spatialScopeRefs.length ||
+                source.spatialScopeRefs.some(
+                  ({ reference }) =>
+                    reference.entityId !== expectedBusinessScope.reference.entityId ||
+                    reference.versionId !== expectedBusinessScope.reference.versionId,
+                ))
+            )
+              return;
             const manifest = await foundation.readArtifactManifest(
               projectId,
               source.sourceArtifactRef,

@@ -74,6 +74,8 @@ import {
   type RiskDashboardTimelineEventV1,
   type RiskIdentificationMergeGroupSummaryV1,
   type RiskIdentificationReadPortV1,
+  type ReviewGroupSummaryReaderV1,
+  REVIEW_UI_READ_PAGE_SIZE_MAX_V1,
   type RiskIdentificationReadQueryV1,
   type RiskIdentificationReadResultV1,
   type RiskIdentificationReadSuccessV1,
@@ -633,7 +635,7 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
   }
 
   #resourceAuthorization(
-    query: RiskIdentificationReadQueryV1,
+    query: Pick<RiskIdentificationReadQueryV1, "kind" | "queryId">,
     verified: AuthorizationContextV2,
   ): ResourceAuthorization {
     const authorize = createRegisteredResourceAuthorizerV1(this.#authorization);
@@ -655,6 +657,113 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
       }
       return decision;
     };
+  }
+
+  async #reviewCandidate(
+    group: IdentificationGroupV1,
+    member: IdentificationGroupV1["members"][number],
+    access: {
+      projectId: string;
+      actorId: string;
+      requestedAt: string;
+      authorization: AuthorizationContextV2;
+    },
+  ) {
+    const candidate = RiskCandidateV1Schema.safeParse(
+      await this.#readBody({
+        ...access,
+        artifactRef: member.candidateRef,
+        purposeCode: RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1.candidateSet,
+      }),
+    ).data;
+    if (
+      candidate &&
+      candidate.projectId === access.projectId &&
+      candidate.candidateId === member.candidateId &&
+      candidate.candidateVersion === member.candidateVersion &&
+      candidate.nodeId === member.nodeId &&
+      refKey(candidate.workItemRef.reference) === refKey(member.workItemRef.reference) &&
+      refKey(candidate.inputSnapshotRef.reference) === refKey(group.inputSnapshotRef.reference)
+    )
+      return candidate;
+    return undefined;
+  }
+
+  async readGroupSummaries({
+    projectId,
+    actorId,
+    groups,
+  }: Parameters<ReviewGroupSummaryReaderV1["readGroupSummaries"]>[0]) {
+    const summaries = new Map<(typeof groups)[number], string>();
+    if (!groups.length || groups.length > REVIEW_UI_READ_PAGE_SIZE_MAX_V1) return summaries;
+    const queryId = randomUUID();
+    const branch = READ_BRANCH_V1["run-read"];
+    const { context, redacted } = await this.#authorization.authorizeBusinessAction({
+      projectId,
+      actorId,
+      invocationId: queryId,
+      branch,
+      actions: [...requiredActionsForBranchV1(branch)],
+      requestedSpatialScopeRefs: [],
+      requestedSourceVersionRefs: [],
+    });
+    if (
+      redacted ||
+      context.projectId !== projectId ||
+      context.actorId !== actorId ||
+      !grantsBranch(context.grantedActions, branch)
+    )
+      return summaries;
+    const authorize = this.#resourceAuthorization({ kind: "run-read", queryId }, context);
+    const rows = await this.#db
+      .selectFrom(FINALIZATION_TABLE)
+      .select(["result_id", "result_version_id", "artifact_ref", "authorization_context_ref"])
+      .where("project_id", "=", projectId)
+      .where("result_kind", "=", "identification-group")
+      .where((eb) =>
+        eb.or(
+          groups.map(({ reference }) =>
+            eb.and({ result_id: reference.entityId, result_version_id: reference.versionId }),
+          ),
+        ),
+      )
+      .execute();
+    for (const row of rows) {
+      try {
+        const authorization = await authorize(
+          row.authorization_context_ref as AuthorizationContextRefV1,
+        );
+        const access = { projectId, actorId, requestedAt: context.decidedAt, authorization };
+        const group = IdentificationGroupV1Schema.parse(
+          await this.#readBody({
+            ...access,
+            artifactRef: row.artifact_ref as IdentificationGraphResultRowV1["artifactRef"],
+            purposeCode: RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1.group,
+          }),
+        );
+        const member = group.members[0];
+        if (
+          !member ||
+          group.projectId !== projectId ||
+          group.groupVersionId !== row.result_version_id
+        )
+          continue;
+        const candidate = await this.#reviewCandidate(group, member, access);
+        if (!candidate) continue;
+        const label =
+          candidate.output.riskEvent.slice(0, 480) +
+          (group.members.length > 1 ? " 等 " + group.members.length + " 项" : "");
+        for (const target of groups)
+          if (
+            target.reference.entityId === row.result_id &&
+            target.reference.versionId === row.result_version_id
+          )
+            summaries.set(target, label);
+      } catch {
+        // 单项工件不可读时仍可打开原审批核对。
+      }
+    }
+    return summaries;
   }
 
   #recordVisibility(query: RiskIdentificationReadQueryV1, verified: AuthorizationContextV2) {
@@ -1564,35 +1673,29 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
           )
         )
           return denied();
-        const candidate = RiskCandidateV1Schema.safeParse(
-          await this.#readBody({
-            artifactRef: member.candidateRef,
-            purposeCode: RISK_CANDIDATE_FINALIZATION_PURPOSE_CODES_V1.candidateSet,
-            projectId: query.projectId,
-            actorId: query.actorId,
-            requestedAt: query.requestedAt,
-            authorization: await resourceAuthorization(
-              row.authorization_context_ref as AuthorizationContextRefV1,
-            ),
-          }),
-        );
-        if (
-          !candidate.success ||
-          candidate.data.projectId !== query.projectId ||
-          candidate.data.candidateId !== member.candidateId ||
-          candidate.data.candidateVersion !== member.candidateVersion ||
-          candidate.data.nodeId !== member.nodeId ||
-          refKey(candidate.data.workItemRef.reference) !== refKey(member.workItemRef.reference) ||
-          refKey(candidate.data.inputSnapshotRef.reference) !==
-            refKey(workPlan.inputSnapshotRef.reference)
-        )
-          return denied();
+        const candidate = await this.#reviewCandidate(reviewGroup, member, {
+          projectId: query.projectId,
+          actorId: query.actorId,
+          requestedAt: query.requestedAt,
+          authorization: await resourceAuthorization(
+            row.authorization_context_ref as AuthorizationContextRefV1,
+          ),
+        });
+        if (!candidate) return denied();
+        const { evidenceLocator, siteEvidenceLocator } = candidate.output;
         reviewCandidates.push({
+          evidenceReferences: member.evidenceReferences.filter(
+            (evidence) =>
+              "locator" in evidence &&
+              (evidence.locator.sourceSegmentId === evidenceLocator.sourceSegmentId ||
+                evidence.locator.sourceSegmentId === siteEvidenceLocator?.sourceSegmentId),
+          ),
+
           candidateRef: member.candidateRef,
-          candidateId: candidate.data.candidateId,
-          candidateVersion: candidate.data.candidateVersion,
-          nodeId: candidate.data.nodeId,
-          output: candidate.data.output,
+          candidateId: candidate.candidateId,
+          candidateVersion: candidate.candidateVersion,
+          nodeId: candidate.nodeId,
+          output: candidate.output,
         });
       }
     }
@@ -1643,6 +1746,8 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
         .orderBy("result_id", "asc")
         .limit(RUN_READ_BOUNDS_V1.revisedCandidateRefs + 1)
         .execute();
+      if (candidateRows.length > RUN_READ_BOUNDS_V1.revisedCandidateRefs)
+        return failed(this.#blocked("run-read-reference-overflow", query.queryId));
       const pending =
         reviewGroupRef &&
         runState.pendingGroupRefs.some(
@@ -1705,17 +1810,24 @@ export class PostgresRiskIdentificationReadAdapter implements RiskIdentification
             }
           }
         }
-        if (
-          reviewGroup === undefined ||
-          reviewGroup.members.some((member) =>
-            body.data.candidates.some(
-              (candidate) =>
-                candidate.candidateId === member.candidateId &&
-                candidate.candidateVersion === member.candidateVersion,
-            ),
-          )
-        )
-          revisedCandidateRefs.set(refKey(stored.data.reference), stored.data);
+        if (reviewGroupRef) {
+          const revision = body.data.revision;
+          if (!revision || refKey(revision.groupRef.reference) !== refKey(reviewGroupRef.reference))
+            continue;
+          for (const candidate of body.data.candidates) {
+            if (!candidate.parentCandidateRef) continue;
+            const parent = refKey(candidate.parentCandidateRef.reference);
+            const original = reviewCandidates.find(
+              (item) => refKey(item.candidateRef.reference) === parent,
+            );
+            if (!original) continue;
+            (original.revisions ??= []).push({
+              candidateSetRef: stored.data,
+              output: candidate.output,
+            });
+            revisedCandidateRefs.set(refKey(stored.data.reference), stored.data);
+          }
+        } else revisedCandidateRefs.set(refKey(stored.data.reference), stored.data);
       }
     }
 

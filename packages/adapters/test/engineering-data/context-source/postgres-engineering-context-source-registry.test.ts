@@ -2587,6 +2587,7 @@ describe("C11 PostgreSQL context/source registry", () => {
     expect(await count()).toBe(1);
 
     const workflowRunRef = { kind: "workflow-run", reference: policy } as const;
+    const projectRuleReleaseRef = { kind: "knowledge-release", reference: policy } as const;
     const resumeKnowledge = { entityId: policy.entityId, versionId: "waiting-v2" };
     const knowledgePreparationTaskRef = {
       kind: "knowledge-preparation-task",
@@ -2607,15 +2608,35 @@ describe("C11 PostgreSQL context/source registry", () => {
           payload: command.payload,
         },
         waiting,
+        async () =>
+          [
+            projectRuleReleaseRef,
+            { ...projectRuleReleaseRef, reference: { ...policy, entityId: "second" } },
+          ].map((releaseRef) => ({
+            releaseRef,
+            name: "合成核查",
+            publishedAt: "2026-12-23T00:00:00Z",
+          })),
       ),
-    ).toMatchObject({ kind: "succeeded", result: { canStart: false, resumeKnowledge } });
+    ).toMatchObject({
+      kind: "succeeded",
+      result: {
+        canStart: false,
+        resumeKnowledge,
+        ruleOptions: [{ releaseRef: projectRuleReleaseRef }, { name: "合成核查" }],
+      },
+    });
     const resumes: unknown[] = [];
     const resume = async (versionId: string) =>
       registry.startUnit(
         {
           ...command,
           ...(await envelope("unit-resume-" + versionId, "risk-identification.start-unit")),
-          payload: { ...command.payload, resumeKnowledge: { ...resumeKnowledge, versionId } },
+          payload: {
+            ...command.payload,
+            projectRuleReleaseRef,
+            resumeKnowledge: { ...resumeKnowledge, versionId },
+          },
         },
         { graphVersion: policy, retryPolicyRef: policy },
         {
@@ -2633,7 +2654,11 @@ describe("C11 PostgreSQL context/source registry", () => {
       {
         workflowRunRef,
         expectedStateVersion: resumeKnowledge.versionId,
-        resumeCause: { kind: "knowledge-ready", knowledgePreparationTaskRef },
+        resumeCause: {
+          kind: "knowledge-ready",
+          knowledgePreparationTaskRef,
+          projectRuleReleaseRef,
+        },
       },
     ]);
     expect(await count()).toBe(1);

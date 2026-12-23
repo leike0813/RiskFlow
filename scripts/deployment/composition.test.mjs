@@ -9,6 +9,7 @@ import {
 import {
   createDeploymentAcceptanceRoutesV1,
   createDeploymentGovernedIdentificationInputV2,
+  readUnitRuleOptions,
   createDeploymentRuleTargetReaderV2,
   createDeploymentGovernedRuleRuntimeV2,
   createReviewInputAuthorizer,
@@ -420,6 +421,22 @@ describe("冻结运行事实来源（合成领域读取）", () => {
         access: { projectId, sourceAccessGrantRefs: [grant] },
       }),
       inputSnapshots: { readInputSnapshotBody: async () => snapshot },
+      cleaningStore: {
+        readUnitFactPreparation: async () => ({
+          kind: "ok",
+          snapshot: {
+            unitSelection: { unit: snapshot.unit },
+            sourceVersionRefs: [sourceVersionRef],
+            includedSourceSegmentSetRefs: [segmentSetRef],
+            spatialScopeRefs: [requirement.context.spatialScopeRef],
+          },
+          result: {
+            inputs: [
+              { sourceVersionRef, retainedSegmentIds: [data.evidence.locator.sourceSegmentId] },
+            ],
+          },
+        }),
+      },
       preparationReader: {
         readExactPreparation: async () => ({
           kind: "ok",
@@ -510,6 +527,11 @@ describe("冻结运行事实来源（合成领域读取）", () => {
       await reader.readSource({ manifest: data.manifest, requirement, source: page.sources[0] }),
     ).toMatchObject({ kind: "semantic", text: "保留的真实来源正文" });
     expect(readFileEvidence.mock.calls.at(-1)?.[0].principal.actorId).toBe("current-reviewer");
+    snapshot.unit = { businessSpatialScopeRef: requirement.context.spatialScopeRef };
+    const scoped = await sources(task, data.manifest);
+    expect(
+      await scoped.listSources({ manifest: data.manifest, requirement, offset: 0, limit: 50 }),
+    ).toEqual(page);
     snapshot.identificationRunRef = {
       kind: "workflow-run",
       reference: reference("another-parent", "1"),
@@ -1289,6 +1311,25 @@ describe("I1 领域组合（合成端口与真实规则核心）", () => {
     ).toMatchObject({ kind: "waiting", reasonCode: "project-rule-selection-required" });
     expect(f.manifests).toHaveLength(0);
     expect(f.options.frozenFacts.freezeVisibleMembers).not.toHaveBeenCalled();
+    const options = await readUnitRuleOptions(
+      f.options.ruleStore,
+      f.options.authorize,
+      { ...f.input, unit: { businessSpatialScopeRef: f.scopes[0] } },
+      ["node"],
+    );
+    expect(options.map((o) => o.releaseRef)).toEqual(f.publications.map((p) => p.releaseRef));
+    const provider = createDeploymentGovernedIdentificationInputV2(f.options);
+    expect(
+      await provider.prepare({
+        ...f.input,
+        projectRuleReleaseRef: f.ref("knowledge-release", "stale"),
+      }),
+    ).toMatchObject({ kind: "waiting" });
+    const selected = options[1].releaseRef;
+    expect(await provider.prepare({ ...f.input, projectRuleReleaseRef: selected })).toMatchObject({
+      kind: "prepared",
+      context: { projectRuleSnapshot: { bindings: [{ releaseRef: selected }] } },
+    });
   });
 
   it("公共资料跨页参与冻结；索引未就绪等待，权限失败不能冒充未就绪", async () => {

@@ -17,7 +17,14 @@ import {
   type ReactNode,
 } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { AssistantWorkKeySchema, type AssistantWorkItem } from "@riskflow/contracts";
+import {
+  acceptsSelection,
+  selectionActions,
+  type AssistantSelection,
+  type AssistantStep,
+  AssistantWorkKeySchema,
+  type AssistantWorkItem,
+} from "@riskflow/contracts";
 import { sessionOriginReturnVisibleV1, sessionOriginTargetV1 } from "./sessionOrigin";
 import type {
   AssistantResult,
@@ -27,7 +34,7 @@ import type {
 } from "@riskflow/contracts";
 import { useSession } from "../api/session";
 import { useCurrentUnit, useProjectPath, useEngineering } from "../api/engineering";
-import { assistantPath, assistantRequest } from "../api/assistant";
+import { appendWorkPage, assistantPath, assistantRequest } from "../api/assistant";
 import { useAgentTaskOptional } from "./AgentTaskProvider";
 import { useViewMode } from "../app/viewMode";
 import "./AssistantDialog.css";
@@ -52,6 +59,10 @@ type Mode = "workflow" | "free";
 export const workTaskPath = ({ entityId, versionId }: AssistantWorkItem["work"]["ref"]) =>
   "/agent/tasks/" + encodeURIComponent(entityId) + "?taskVersion=" + encodeURIComponent(versionId);
 function useDialog(project: string, canSend: boolean) {
+  const selections = useRef(
+    new Map<object, { selection: AssistantSelection; done: (link: AssistantLink) => void }>(),
+  );
+  const [actionKind, setActionKind] = useState<AssistantSelection["kind"]>();
   const [works, setWorks] = useState<AssistantWorkItem[]>([]);
   const [nextWork, setNextWork] = useState<string>();
   const { metadata } = useSession();
@@ -127,6 +138,7 @@ function useDialog(project: string, canSend: boolean) {
     controller: AbortController;
     id: string;
     text: string;
+    accepted: boolean;
   }>();
   const [queued, setQueued] = useState(false);
   const [focus, show] = useState(0);
@@ -155,9 +167,7 @@ function useDialog(project: string, canSend: boolean) {
   const [opening, setOpening] = useState<string>();
   const page = mode === "free" ? free : mode === "workflow" ? workflow?.detail : undefined;
   const draftKey =
-    mode === "free"
-      ? JSON.stringify([scope, opening ?? free?.session.id ?? "new"])
-      : JSON.stringify(workflow?.runRef ?? ref);
+    mode === "free" ? JSON.stringify([scope, opening ?? free?.session.id ?? "new"]) : taskKey;
   const draft = drafts[draftKey] ?? "";
   const setDraft = (text: string) =>
     setDrafts((old) => {
@@ -188,12 +198,8 @@ function useDialog(project: string, canSend: boolean) {
           break;
         case "workflow":
           setWorkflow((old) =>
-            request.kind === "workflow" && request.before && old
-              ? {
-                  ...old,
-                  steps: [...(result.steps ?? []), ...(old.steps ?? [])],
-                  nextCursor: result.nextCursor,
-                }
+            request.kind === "workflow" && request.before
+              ? old && appendWorkPage(old, result, request.before)
               : result,
           );
           break;
@@ -201,7 +207,7 @@ function useDialog(project: string, canSend: boolean) {
           if (!restored.current) {
             restored.current = true;
             const id = savedValue(storageKey + ":id");
-            if (id && result.items.some((s) => s.id === id)) setOpening(id);
+            if (id) setOpening(id);
           }
           setSessions((old) =>
             request.kind === "list" && request.before ? [...old, ...result.items] : result.items,
@@ -265,7 +271,18 @@ function useDialog(project: string, canSend: boolean) {
           if (!old?.steps?.length || !result.steps?.some((t) => t.id === old.steps?.at(-1)?.id))
             return result;
           const all = new Map([...old.steps, ...result.steps].map((t) => [t.id, t]));
-          return { ...result, steps: [...all.values()], nextCursor: old.nextCursor };
+          const expanded = (old.tasks?.length ?? 0) > 64;
+          return {
+            ...result,
+            steps: [...all.values()],
+            nextCursor: old.nextCursor,
+            ...(expanded
+              ? {
+                  tasks: [...(result.tasks ?? []), ...old.tasks!.slice(64)],
+                  nextTaskCursor: old.nextTaskCursor,
+                }
+              : {}),
+          };
         });
         if (!result.terminal) timer = setTimeout(refresh, 5000);
       } catch {
@@ -282,7 +299,7 @@ function useDialog(project: string, canSend: boolean) {
     };
   }, [visible, project, mode, ref, pending, pathname]);
   useEffect(() => {
-    if (!visible || !pending) return;
+    if (!visible || !pending?.accepted) return;
     const active = new AbortController();
     let events: EventSource | undefined;
     let loading = false;
@@ -333,14 +350,29 @@ function useDialog(project: string, canSend: boolean) {
     setQueued(false);
     setActivity("");
     setPartial("");
-    setPending({ controller: active, id, text });
+    const turnId = crypto.randomUUID();
+    let received = false;
+    const accepted = () => {
+      if (received || active.signal.aborted) return;
+      received = true;
+      setPending((old) => old && { ...old, accepted: true });
+      if (mode === "free") saveValue(storageKey + ":id", id);
+      setDraft("");
+    };
+    setPending({ controller: active, id, text, accepted: false });
     try {
+      const matches =
+        mode === "free" && unit
+          ? [...selections.current].filter(([, item]) => acceptsSelection(text, item.selection))
+          : [];
+      const match = matches.length === 1 ? matches[0] : undefined;
       const result = await assistantRequest(
         project,
         {
           kind: "send",
+          ...(match ? { selection: match[1].selection } : {}),
           id,
-          turnId: crypto.randomUUID(),
+          turnId,
           text,
           version: page?.session.version ?? 0,
           ...(mode === "workflow" ? { work: ref } : { unit }),
@@ -349,10 +381,23 @@ function useDialog(project: string, canSend: boolean) {
         (chunk) => {
           if (!active.signal.aborted) setPartial((s) => s + chunk);
         },
-        (item) => setActivity(item.state === "started" ? item.label + "…" : ""),
+        (item) => {
+          setActivity(item.state === "started" ? item.label + "…" : "");
+        },
+        accepted,
       );
       if (result.kind === "detail") {
-        setDraft("");
+        const sent = result.turns.find((t) => t.id === turnId);
+        const receipt = sent?.state === "completed" ? sent.actions[0] : undefined;
+        const pageTarget = match && selections.current.get(match[0]);
+        if (
+          receipt &&
+          match &&
+          pageTarget &&
+          JSON.stringify(match[1].selection) === JSON.stringify(pageTarget.selection)
+        )
+          pageTarget.done(receipt);
+        accepted();
         if (mode === "free") setFree(result);
         else setWorkflow((old) => old && { ...old, detail: result });
       }
@@ -381,6 +426,9 @@ function useDialog(project: string, canSend: boolean) {
     }
   };
   return {
+    selections,
+    setActionKind,
+    actionLabel: actionKind ? selectionActions[actionKind].join("当前") : undefined,
     scopeName,
     current,
     works,
@@ -417,6 +465,31 @@ function useDialog(project: string, canSend: boolean) {
   };
 }
 export const Dialog = createContext<ReturnType<typeof useDialog> | null>(null);
+export function useAssistantSelection(
+  project: string | null | undefined,
+  selection: AssistantSelection | undefined,
+  done: (link: AssistantLink) => void,
+) {
+  const dialog = useContext(Dialog);
+  const registry = dialog?.project === project ? dialog?.selections : undefined;
+  const key = useRef({});
+  const setAction = dialog?.setActionKind;
+  const kind = selection?.kind;
+  useEffect(() => {
+    if (!registry || !kind || !setAction) return;
+    setAction(kind);
+    return () => setAction(undefined);
+  }, [registry, kind, setAction]);
+  useEffect(() => {
+    if (!registry || !selection) return;
+    const items = registry.current;
+    const id = key.current;
+    items.set(id, { selection, done });
+    return () => {
+      items.delete(id);
+    };
+  }, [registry, selection, done]);
+}
 export function AssistantProvider({
   project,
   canSend,
@@ -472,9 +545,12 @@ export function AssistantDialog() {
   const links = (items: AssistantLink[]) =>
     items.map((item, i) =>
       item.work ? (
-        <Button type="link" key={i} disabled={!!pending} onClick={() => d.openWork(item.work!)}>
-          查看本次工作
-        </Button>
+        <span key={i}>
+          {item.path && <Link to={path(item.path)}>{item.label} ↗</Link>}
+          <Button type="link" disabled={!!pending} onClick={() => d.openWork(item.work!)}>
+            {item.path ? "查看本次工作" : item.label}
+          </Button>
+        </span>
       ) : item.path ? (
         <Link key={i} to={path(item.path)}>
           {item.label} ↗
@@ -519,11 +595,18 @@ export function AssistantDialog() {
         </strong>
       ),
     });
+    const activity = new Map<string, AssistantStep[]>();
     for (const step of flow?.steps ?? []) {
       const stage = stages[step.stage ?? ""];
       const task = flow?.tasks?.find((t) => t.taskRef.entityId === step.taskRef?.entityId);
       const summary = step.summary ?? (step.waitingKind ? waits[step.waitingKind] : undefined);
-      if ((!summary && !step.link) || (!full && step.origin === "tool")) continue;
+      if (!summary && !step.link) continue;
+      if (task && (step.origin === "model" || step.origin === "tool")) {
+        const calls = activity.get(task.taskRef.entityId) ?? [];
+        calls.push(step);
+        activity.set(task.taskRef.entityId, calls);
+        continue;
+      }
       messages.push({
         key: step.id ?? step.at,
         role: step.origin === "user" && step.mine ? "user" : "system",
@@ -542,20 +625,52 @@ export function AssistantDialog() {
       });
     }
     for (const task of flow?.tasks ?? []) {
+      const calls = activity.get(task.taskRef.entityId);
       messages.push({
         key: JSON.stringify(task.taskRef),
         role: "system",
-        header: <small>{timeLabel(task.at)} · 任务</small>,
+        header: <small>关联任务</small>,
         content: (
-          <Link to={path(workTaskPath(task.taskRef))}>
-            {taskName(task.taskType)} · {AGENT_TASK_STATUS_LABELS[task.status] ?? "查看详情"} ↗
-          </Link>
+          <div>
+            <Link to={path(workTaskPath(task.taskRef))}>
+              {taskName(task.taskType)} · {AGENT_TASK_STATUS_LABELS[task.status] ?? "查看详情"} ↗
+            </Link>
+            {task.factSummary && <div>{task.factSummary}</div>}
+            {calls && (
+              <details>
+                <summary>模型与工具记录（{calls.length}）</summary>
+                {calls.map((step) => (
+                  <div key={step.id}>
+                    {timeLabel(step.at)} · {step.summary}
+                    {full && step.tokens !== undefined && <small> · {step.tokens} tokens</small>}
+                  </div>
+                ))}
+              </details>
+            )}
+          </div>
         ),
       });
     }
+    if (flow?.nextTaskCursor && d.ref)
+      messages.push({
+        key: "more-tasks",
+        role: "system",
+        content: (
+          <Button
+            type="link"
+            onClick={() =>
+              void d.read({ kind: "workflow", work: d.ref, before: flow.nextTaskCursor })
+            }
+          >
+            更多关联任务
+          </Button>
+        ),
+      });
+    const result =
+      flow && !flow.steps?.some((step) => step.summary === work.result) ? work.result : undefined;
     if (
       flow &&
-      (work.result ||
+      (result ||
         flow.approval ||
         (work.work.kind === "run" && work.stage === "assessment") ||
         (origin && sessionOriginReturnVisibleV1(origin, location)))
@@ -565,7 +680,7 @@ export function AssistantDialog() {
         role: "system",
         content: (
           <div className="dialog-links">
-            {work.result && <strong>{work.result}</strong>}
+            {result && <strong>{result}</strong>}
             {flow.approval && links([flow.approval])}
             {work.work.kind === "run" && work.stage === "assessment" && (
               <Link
@@ -587,6 +702,11 @@ export function AssistantDialog() {
       });
   }
   for (const t of page?.turns ?? []) {
+    const documents: AssistantLink[] = [];
+    const other: AssistantLink[] = [];
+    for (const source of t.sources) {
+      (source.path?.startsWith("/projects/documents/") ? documents : other).push(source);
+    }
     messages.push(
       {
         key: t.id + "-user",
@@ -600,9 +720,23 @@ export function AssistantDialog() {
         content: <Answer text={t.answer || "正在处理…"} />,
         footer: (
           <div className="dialog-links">
+            {(t.state === "stopped" || t.state === "failed") && (
+              <strong>{t.state === "stopped" ? "本轮已停止" : "本轮未完成"}</strong>
+            )}
             {t.actions.length > 0 && <strong>操作回执</strong>}
             {links(t.actions)}
-            {links(t.sources)}
+            {t.unconfirmedItems?.length ? (
+              <strong>
+                第 {t.unconfirmedItems.join("、")} 项待核实，请先查看业务记录，避免重复提交。
+              </strong>
+            ) : null}
+            {links(other)}
+            {documents.length > 0 && (
+              <details>
+                <summary>本轮查阅的资料</summary>
+                <div className="dialog-links">{links(documents)}</div>
+              </details>
+            )}
             {t.state === "failed" &&
               t.retryRead &&
               d.canSend &&
@@ -623,10 +757,12 @@ export function AssistantDialog() {
                 ))}
               </details>
             )}
-            {full && t.totalTokens !== undefined && (
+            {full && (t.totalTokens !== undefined || t.partialTokens !== undefined) && (
               <details>
                 <summary>本轮用量</summary>
-                {t.totalTokens.toLocaleString()} tokens
+                {t.totalTokens !== undefined
+                  ? `${t.totalTokens.toLocaleString()} tokens`
+                  : `已统计 ${t.partialTokens?.toLocaleString()} tokens，部分请求未返回用量`}
               </details>
             )}
           </div>
@@ -670,7 +806,10 @@ export function AssistantDialog() {
             disabled={!!pending}
             value={page?.session.id ?? "new"}
             options={[
-              { value: "new", label: "新对话" },
+              ...(!page ? [{ value: "new", label: "新对话" }] : []),
+              ...(page && !d.sessions.some((item) => item.id === page.session.id)
+                ? [{ value: page.session.id, label: page.session.title }]
+                : []),
               ...d.sessions.map((item) => ({
                 value: item.id,
                 label: item.title + (item.ended ? " · 已结束" : ""),
@@ -701,12 +840,15 @@ export function AssistantDialog() {
         )}
         {mode === "free" && d.canManage && (
           <Button size="small" type="text" disabled={!!pending} onClick={() => d.openFree()}>
-            ＋ 新对话
+            新建会话
           </Button>
         )}
         {location.pathname !== "/agent" && <Link to={path("/agent")}>工作台</Link>}
       </nav>
       <div className="dialog-body">
+        {mode === "workflow" && work?.waitingKind === "project-rule-check" && (
+          <p role="status">等待现场人员核查，核查齐备后由原发起人继续识别。</p>
+        )}
         {mode === "workflow" && !work && !d.error && (
           <p role="status">
             {d.ref
@@ -745,7 +887,7 @@ export function AssistantDialog() {
           <div className="dialog-welcome">
             <Welcome
               variant="borderless"
-              title="工程助手"
+              title="今天想了解什么？"
               description={d.unit ? d.scopeName(d.unit) : "从当前工程开始"}
             />
             {d.canSend && (
@@ -779,7 +921,13 @@ export function AssistantDialog() {
                 <>
                   {d.scopeName(d.unit)}
                   <br />
-                  明确的操作指令将直接执行
+                  {d.actionLabel && !d.draft && !pending ? (
+                    <Button size="small" type="link" onClick={() => d.setDraft(d.actionLabel!)}>
+                      {d.actionLabel}
+                    </Button>
+                  ) : (
+                    "明确的操作指令将直接执行"
+                  )}
                 </>
               ) : (
                 "未选择单元与工序 · 仅可查询"

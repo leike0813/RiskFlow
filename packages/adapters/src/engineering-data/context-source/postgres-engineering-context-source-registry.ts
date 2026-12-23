@@ -1509,13 +1509,17 @@ export class PostgresEngineeringContextSourceRegistry
   async unitPreflight(
     input: UnitPreflightCommandV1,
     readUnitRun?: (command: UnitPreflightCommandV1) => Promise<UnitRunStatusV1>,
+    readRuleOptions?: (
+      command: UnitPreflightCommandV1,
+      nodeIds: string[],
+    ) => Promise<NonNullable<import("@riskflow/contracts/ports").UnitPreflightV1["ruleOptions"]>>,
   ): Promise<UnitPreflightResultV1> {
     const parsed = UnitPreflightCommandV1Schema.safeParse(input);
     if (!parsed.success)
       return { kind: "failed", error: moduleError("UNSUPPORTED_CONTRACT", "preflight-unit") };
     try {
       const { request, visible } = await this.#unitAccess(parsed.data);
-      const { preflight } = await inspectUnit(this.#db, request, visible);
+      const { preflight, nodeIds } = await inspectUnit(this.#db, request, visible);
       const current = await readUnitRun?.(request);
       if (current !== "idle") {
         preflight.canStart = false;
@@ -1528,16 +1532,22 @@ export class PostgresEngineeringContextSourceRegistry
             preflight.resumeKnowledge = current.resumeKnowledge;
             message = "原任务正在等待知识准备";
           } else {
-            if (current.waiting.kind === "project-rule-check")
-              preflight.identificationRunRef = current.identificationRunRef;
             preflight.resumeWaiting = current.resumeWaiting;
-            message =
-              current.waiting.kind === "project-rule-check"
-                ? "请在识别任务详情核对现场依据并继续。"
-                : "原任务已有处理结果，可以继续。";
+            if (current.waiting.kind !== "project-rule-check")
+              return { kind: "succeeded", result: preflight };
+            preflight.identificationRunRef = current.identificationRunRef;
+            message = "请在识别任务详情核对现场依据并继续。";
           }
         }
         preflight.missing = [message, ...preflight.missing].slice(0, 256);
+      }
+      if (readRuleOptions && nodeIds && (preflight.canStart || preflight.resumeKnowledge)) {
+        const options = await readRuleOptions(request, nodeIds);
+        if (options.length > 1) {
+          preflight.ruleOptions = options;
+          preflight.canStart = false;
+          preflight.missing = ["请在风险识别页选择本次使用的工程规则。"];
+        }
       }
       return { kind: "succeeded", result: preflight };
     } catch (error) {
@@ -1593,6 +1603,9 @@ export class PostgresEngineeringContextSourceRegistry
             ? {
                 kind: "knowledge-ready",
                 knowledgePreparationTaskRef: current.knowledgePreparationTaskRef,
+                ...(payload.projectRuleReleaseRef
+                  ? { projectRuleReleaseRef: payload.projectRuleReleaseRef }
+                  : {}),
               }
             : current.waiting.kind === "project-rule-check" && payload.selections
               ? { kind: "project-rule-checks-ready", selections: payload.selections }
@@ -1651,6 +1664,8 @@ export class PostgresEngineeringContextSourceRegistry
               }),
             );
           const { snapshot } = selection;
+          if (payload.projectRuleReleaseRef && snapshot.unitSelection)
+            snapshot.unitSelection.projectRuleReleaseRef = payload.projectRuleReleaseRef;
           const verified = await this.#verifyRead(
             { ...request, queryId: commandId },
             branch,

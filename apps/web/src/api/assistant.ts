@@ -9,6 +9,7 @@ export async function assistantRequest(
   signal?: AbortSignal,
   onText?: (text: string) => void,
   onActivity?: (activity: AssistantActivity) => void,
+  onAccepted?: () => void,
 ) {
   return unwrapQueryResult(
     await postRaw({
@@ -29,7 +30,8 @@ export async function assistantRequest(
                     if (event.turnId !== body.turnId || event.kind === "error")
                       throw Error("STREAM_FAILURE");
                     if (event.kind === "final") return { kind: "succeeded", result: event.result };
-                    if (event.kind === "activity") onActivity?.(event.activity);
+                    if (event.kind === "accepted") onAccepted?.();
+                    else if (event.kind === "activity") onActivity?.(event.activity);
                     else onText(event.text);
                   }
                 }
@@ -44,4 +46,26 @@ export async function assistantRequest(
       ...(signal ? { signal } : {}),
     }),
   ) as AssistantResult;
+}
+
+type WorkPage = Extract<AssistantResult, { kind: "workflow" }>;
+export function appendWorkPage(current: WorkPage, next: WorkPage, before: string): WorkPage {
+  if (
+    current.work?.kind !== next.work?.kind ||
+    current.runRef.entityId !== next.runRef.entityId ||
+    current.runRef.versionId !== next.runRef.versionId
+  )
+    return current;
+  if (before === current.nextTaskCursor)
+    return {
+      ...current,
+      tasks: [...(current.tasks ?? []), ...(next.tasks ?? [])],
+      nextTaskCursor: next.nextTaskCursor,
+    };
+  if (before !== current.nextCursor) return current;
+  return {
+    ...current,
+    steps: [...(next.steps ?? []), ...(current.steps ?? [])],
+    nextCursor: next.nextCursor,
+  };
 }

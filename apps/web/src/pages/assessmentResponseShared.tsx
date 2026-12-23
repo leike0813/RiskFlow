@@ -132,7 +132,9 @@ export function AssessmentEvidenceCoverage({
           <ul>
             {coverage.excludedIndicators.map(({ indicatorId, indicatorName, reason }) => (
               <li key={indicatorId}>
-                {indicatorName ?? indicatorId}（{missingEvidenceLabels[reason]}）
+                {indicatorName
+                  ? `${indicatorName}（${missingEvidenceLabels[reason]}）`
+                  : missingEvidenceLabels[reason]}
               </li>
             ))}
           </ul>
@@ -144,7 +146,7 @@ export function AssessmentEvidenceCoverage({
             {coverage.provisionalIndicators.map(
               ({ indicatorId, indicatorName, method, reason, sampledAt }) => (
                 <li key={indicatorId}>
-                  {indicatorName ?? indicatorId}（
+                  {indicatorName ?? "暂评指标"}（
                   {method === "conservative-judgment" ? "Agent 保守判断" : "按规则最高档暂评"}）
                   {sampledAt === undefined
                     ? ""
@@ -158,7 +160,7 @@ export function AssessmentEvidenceCoverage({
       )}
       {coverage.undeterminedThresholdIds.length > 0 && (
         <FieldRow label="无法判定的监测规则">
-          {coverage.undeterminedThresholdIds.join("、")}
+          {coverage.undeterminedThresholdIds.length} 项缺少判定依据
         </FieldRow>
       )}
     </dl>

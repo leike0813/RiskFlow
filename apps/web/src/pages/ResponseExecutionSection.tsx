@@ -400,7 +400,9 @@ export function SourceEvidencePicker({
           ) : (
             <>
               <p>
-                {checking ? "找不到本次记录？请项目管理员" : "请核对措施、区段和执行时间。"}
+                {checking
+                  ? "这里只列出适用于本次区段版本且已解析的记录。找不到时，请项目管理员"
+                  : "请核对措施、区段和执行时间。"}
                 <Link target="_blank" rel="noopener" to={projectPath("/projects/documents")}>
                   核对归属或补充记录
                 </Link>
@@ -409,7 +411,7 @@ export function SourceEvidencePicker({
                 <strong>{describe(activeSource)}</strong>
               ) : (
                 <label className="ar-form-field">
-                  {checking ? "打开本区段记录，勾选支持结论的段落" : "执行记录"}
+                  {checking ? "选择记录，再勾选支持结论的段落" : "执行记录"}
                   <select
                     size={checking ? Math.min(6, records?.length ?? 0) : undefined}
                     value={chosen}

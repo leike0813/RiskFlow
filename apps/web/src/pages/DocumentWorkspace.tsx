@@ -1,3 +1,4 @@
+import { useAssistantSelection } from "../agent/AssistantDialog";
 import { useViewMode } from "../app/viewMode.js";
 import { pages } from "../app/pageAddressTable.js";
 import { ProjectNavigationGroups } from "./project/ProjectNavigationGroups.js";
@@ -862,6 +863,22 @@ function Workspace() {
     selectedDrafts.every((entry) => entry.uploaded) &&
     selectedMetadata.every(metadataComplete) &&
     confirmationScopes.state.kind === "ready";
+  useAssistantSelection(
+    projectId,
+    writable &&
+      canCommitSelected &&
+      batch &&
+      selectedDrafts.length === 1 &&
+      !Object.keys(metadata).length
+      ? {
+          kind: "registerSource",
+          batchId: batch.batchId,
+          expectedRevision: batch.revision,
+          itemId: selectedDrafts[0]!.itemId,
+        }
+      : undefined,
+    refresh,
+  );
   const registrationLabel = selectedDrafts.every((item) => item.parseStatus === "succeeded")
     ? "登记为工程资料"
     : "登记并解析";
@@ -1569,7 +1586,7 @@ function Workspace() {
         </div>
       )}
 
-      <div className="dw-body">
+      <div className="dw-body" data-reading={!!sourceRef && section === "library"}>
         <aside className="dw-library" aria-label="资料导航">
           <Tabs
             activeKey={section}

@@ -20,7 +20,10 @@ import {
   type WorkflowRunRefV1,
 } from "@riskflow/contracts/ports";
 
-import { PostgresReviewQueueReadAdapter } from "../../src/review-audit/index.js";
+import {
+  PostgresApprovalAdapter,
+  PostgresReviewQueueReadAdapter,
+} from "../../src/review-audit/index.js";
 import {
   REVIEW_TEST_TIMESTAMP,
   seedReviewTask,
@@ -301,72 +304,55 @@ describe.sequential("PostgreSQL review search and dashboard sources", () => {
     expectDenied(await revoked.search(searchRequestFor(projectId, authorization, "search-denied")));
   });
 
-  it("仪表盘复核摘要是工程级口径并按复核类型分组计数", async () => {
+  it("看板统计全工程待决提交，排除历史任务和已撤回提交", async () => {
     const projectId = "queue-project-dashboard";
     const authorization = authorizationFor(projectId);
-    await seedTask(requireFixture(), projectId, "dashboard-group-a");
-    await seedTask(requireFixture(), projectId, "dashboard-group-b");
-    await seedTask(requireFixture(), projectId, "dashboard-knowledge", {
-      reviewType: "knowledge-revision",
+    const fixture = requireFixture();
+    await seedTask(fixture, projectId, "historical");
+    const approvals = new PostgresApprovalAdapter({
+      db: fixture.runtime.db,
+      transactionUnit: fixture.transactionUnit,
+      now: () => new Date(READ_AS_OF),
     });
-
-    const data = await readDashboardData(projectId, authorization);
-    expect(data.pendingCount).toBe(3);
-    expect(data.reviewTypeCounts).toEqual([
-      { reviewType: "identification-group", count: 2 },
-      { reviewType: "knowledge-revision", count: 1 },
-    ]);
-  });
-
-  it("目标版本被取代的 pending 仍计入工程待决定复核", async () => {
-    const projectId = "queue-project-dashboard-stale";
-    const authorization = authorizationFor(projectId);
-    await seedTask(requireFixture(), projectId, "dashboard-stale-v1", {
-      targetEntityId: "group-dashboard-stale",
-      targetVersionId: "1",
-      waitingRunEntityId: "run-dashboard-stale-1",
-      requestedAt: "2030-01-01T00:00:01.000Z",
+    const identity = {
+      projectId,
+      actorId: authorization.actorId,
+      issuedAt: REVIEW_TEST_TIMESTAMP,
+      authorizationContextRef: authorization.authorizationContextRef,
+    };
+    const submission = await approvals.submit({
+      ...identity,
+      commandId: nextId("submit"),
+      idempotencyKey: nextId("submit-key"),
+      approvalPoint: "identification-acceptance",
+      targetRef: {
+        kind: "identification-group",
+        reference: { entityId: "group-dashboard", versionId: "1" },
+      },
+      waitingRunRef: {
+        kind: "workflow-run",
+        reference: { entityId: "run-dashboard", versionId: "1" },
+      },
     });
-    await seedTask(requireFixture(), projectId, "dashboard-stale-v2", {
-      targetEntityId: "group-dashboard-stale",
-      targetVersionId: "2",
-      waitingRunEntityId: "run-dashboard-stale-2",
-      requestedAt: "2030-01-01T00:00:02.000Z",
-    });
-
-    // 队列过期判定随队列读面退场；仪表盘仍按登记状态把两条 pending 都算入工程口径。
-    const data = await readDashboardData(projectId, authorization);
-    expect(data.pendingCount).toBe(2);
-    expect(data.reviewTypeCounts).toEqual([{ reviewType: "identification-group", count: 2 }]);
-  });
-
-  it("已决定的复核不再计入待决定数与类型分组", async () => {
-    const projectId = "queue-project-dashboard-decided";
-    const authorization = authorizationFor(projectId);
-    await seedTask(requireFixture(), projectId, "dashboard-decided-group");
-    await seedTask(requireFixture(), projectId, "dashboard-decided-knowledge", {
-      reviewType: "knowledge-revision",
-      decided: true,
-    });
-
+    if (submission.kind !== "succeeded") throw new Error(submission.error.code);
     const data = await readDashboardData(projectId, authorization);
     expect(data.pendingCount).toBe(1);
     expect(data.reviewTypeCounts).toEqual([{ reviewType: "identification-group", count: 1 }]);
-  });
-
-  it("复核摘要是工程级，不受总览空间选择影响", async () => {
-    const projectId = "queue-project-dashboard-spatial";
-    const authorization = authorizationFor(projectId);
-    await seedTask(requireFixture(), projectId, "dashboard-spatial-a");
-    await seedTask(requireFixture(), projectId, "dashboard-spatial-b");
-
-    const engineering = await readDashboardData(projectId, authorization);
-    const spatial = await readDashboardData(projectId, authorization, {
-      kind: "spatial-scope",
-      reference: { entityId: "scope-not-in-this-project", versionId: "1" },
-    });
-    expect(engineering).toEqual(spatial);
-    expect(spatial.pendingCount).toBe(2);
+    expect(
+      await readDashboardData(projectId, authorization, {
+        kind: "spatial-scope",
+        reference: { entityId: "other", versionId: "1" },
+      }),
+    ).toEqual(data);
+    expect(
+      await approvals.withdraw({
+        ...identity,
+        commandId: nextId("withdraw"),
+        idempotencyKey: nextId("withdraw-key"),
+        approvalSubmissionRef: submission.value.submission.approvalSubmissionRef,
+      }),
+    ).toMatchObject({ kind: "succeeded" });
+    expect((await readDashboardData(projectId, authorization)).pendingCount).toBe(0);
   });
 
   it("仪表盘复核摘要无权同形失败且不返回计数", async () => {

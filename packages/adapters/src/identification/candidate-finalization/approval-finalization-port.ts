@@ -106,7 +106,11 @@ export const createApprovalFinalizationPortV1 = (
 });
 
 export const createIdentificationSupplementPortV1 = (
-  tasks: Pick<AgentTaskPortV1, "resumeTask">,
+  tasks: Pick<AgentTaskPortV1, "resumeTask"> & {
+    recordSiteNote(
+      command: IdentificationSupplementCommandV1,
+    ): Promise<IdentificationSupplementResultV1>;
+  },
   candidates: {
     correctCandidate(
       command: IdentificationSupplementCommandV1,
@@ -117,6 +121,7 @@ export const createIdentificationSupplementPortV1 = (
     command: IdentificationSupplementCommandV1,
   ): Promise<IdentificationSupplementResultV1> {
     const { payload, ...envelope } = command;
+    if (payload.kind === "record-site-note") return tasks.recordSiteNote(command);
     if (payload.kind === "result-correction") return candidates.correctCandidate(command);
     const { agentTaskRef, ...ruleFactInput } = payload;
     const resumed = await tasks.resumeTask({

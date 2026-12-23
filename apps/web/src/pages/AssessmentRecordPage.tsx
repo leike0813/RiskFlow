@@ -235,13 +235,7 @@ export default function AssessmentRecordPage() {
                             ordinal={value.matrixPlot.riskLevelOrdinal}
                             displayName={`第 ${value.matrixPlot.riskLevelOrdinal} 级`}
                           />
-                          <div className="ard-provisional-tags">
-                            <span className="rf-derive-meta mono">
-                              {value.matrixPlot.possibilityBandId} ×{" "}
-                              {value.matrixPlot.consequenceBandId}
-                            </span>
-                            {hasProvisional && <StatusTag tone="warn">含暂评或未参与项</StatusTag>}
-                          </div>
+                          {hasProvisional && <StatusTag tone="warn">含暂评或未参与项</StatusTag>}
                         </div>
                       </div>
                     );

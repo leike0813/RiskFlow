@@ -720,6 +720,34 @@ describe("S3 按单元预检、阶段检查器与融合检索对比条", () => {
     });
   });
 
+  it("等待规则选择的单元在选定前不可续办", () => {
+    const option = { key: "unit" };
+    const rule = {
+      releaseRef: {
+        kind: "knowledge-release" as const,
+        reference: { entityId: "a", versionId: "1" },
+      },
+      name: "缩径转换核查",
+      publishedAt: "2026-12-23T00:00:00Z",
+    };
+    const result = {
+      unit,
+      canStart: false,
+      resumeKnowledge: { entityId: "run", versionId: "1" },
+      ruleOptions: [rule, { ...rule, name: "综合核查" }],
+      missing: [],
+      readableSegmentCount: 1,
+      unboundSegmentCount: 0,
+    };
+    expect(
+      summarizeUnitPreflightsV1([option], new Map([[option.key, { result }]]), {}).startableCount,
+    ).toBe(0);
+    expect(
+      summarizeUnitPreflightsV1([option], new Map([[option.key, { result, rule }]]), {})
+        .startableCount,
+    ).toBe(1);
+  });
+
   it("阶段检查器仅呈现真实字段且 StageBar 支持交互网格与旧只读列表向后兼容", () => {
     const inspected = inspectStageEntryV1("I3", [
       { stage: "I3", status: "retryable-failure", failureCode: "AGENT_TIMEOUT", retryable: true },

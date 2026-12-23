@@ -6,6 +6,7 @@ import { Card } from "../components/Card";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import type { AxisScoringStrategyView, GovernanceBodyView } from "../api/operations";
 import {
+  METRIC_LABEL,
   GovernanceCatalogSection,
   GovernanceStats,
   INDICATOR_CONFIGURATION_LABELS_V1,
@@ -19,14 +20,6 @@ const ORIGIN_LABEL: Record<string, string> = {
   "source-field": "资料字段",
   "monitoring-value": "监测读数",
   "monitoring-feature": "监测特征",
-};
-
-const METRIC_LABEL: Record<string, string> = {
-  value: "原始读数",
-  "short-term-slope": "短期斜率",
-  acceleration: "加速度",
-  "dominant-frequency": "主频",
-  "anomaly-score": "异常评分",
 };
 
 const COMPARISON_LABEL: Record<string, string> = {

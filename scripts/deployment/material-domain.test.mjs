@@ -1892,6 +1892,16 @@ describe("工程规则正式部署组合", () => {
       now: "2030-01-01T00:00:01.000Z",
     });
     expect(claim.task.envelope.agentTaskRef).toEqual(started.waiting.agentTaskRef);
+    const readAttempt = () =>
+      host.workflow.readProjectRuleCompilationAttempt({
+        projectId: f.world.projectId,
+        sessionId: id,
+      });
+    const attempt = {
+      workflowRunRef: claim.task.envelope.parentRunRef,
+      agentTaskRef: claim.task.envelope.agentTaskRef,
+    };
+    expect(await readAttempt()).toEqual(attempt);
     const candidate = {
       schemaVersion: "1",
       candidateVersion: 1,
@@ -2074,6 +2084,7 @@ describe("工程规则正式部署组合", () => {
       now: "2030-01-01T00:00:05.000Z",
     });
     await host.composition.settle();
+    expect(await readAttempt()).toEqual(attempt);
     const readId = `${id}:read`;
     const authorization = await host.authorize({
       invocationId: readId,

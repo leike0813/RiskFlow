@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { registerUnitPlacement } from "../../src/evaluation-units/unit-placement.js";
 import { sql } from "kysely";
 
 import {
@@ -3311,6 +3312,59 @@ describe("postgres agent runtime adapter V2 execution", () => {
             ).kind,
           ).toBe("failed");
           expect((await adapter.getTask(taskRef))?.state).toEqual(waited.state);
+          if (payload.kind === "answer-question") {
+            const unit = {
+              businessSpatialScopeRef: { kind: "spatial-scope", reference: ref("site") },
+              engineeringProcessRef: { kind: "engineering-process", reference: ref("process") },
+            } as const;
+            const parent = waited.envelope.parentRunRef!;
+            await registerUnitPlacement(fixture.runtime.db, {
+              unit,
+              projectId: cmd.projectId,
+              commandId: cmd.commandId,
+              fact: { factKind: parent.kind, ...parent.reference },
+            });
+            const note = {
+              ...cmd,
+              unit,
+              commandId: cmd.commandId + "-note",
+              idempotencyKey: cmd.idempotencyKey + "-note",
+              payload: { ...anchor, kind: "record-site-note" as const, text: "端头井北侧" },
+            };
+            expect(
+              (
+                await port.supplement({
+                  ...note,
+                  commandId: note.commandId + "-stale",
+                  idempotencyKey: note.idempotencyKey + "-stale",
+                  payload: { ...note.payload, expectedTaskVersion: anchor.expectedTaskVersion - 1 },
+                })
+              ).kind,
+            ).toBe("failed");
+            expect(
+              (
+                await port.supplement({
+                  ...note,
+                  commandId: note.commandId + "-outside",
+                  idempotencyKey: note.idempotencyKey + "-outside",
+                  unit: {
+                    ...unit,
+                    engineeringProcessRef: { kind: "engineering-process", reference: ref("other") },
+                  },
+                })
+              ).kind,
+            ).toBe("failed");
+            const recorded = await port.supplement(note);
+            expect(recorded, JSON.stringify(recorded)).toMatchObject({
+              kind: "succeeded",
+              result: { kind: "site-note-recorded" },
+            });
+            expect((await port.supplement(note)).kind).toBe("succeeded");
+            expect(await adapter.getTask(taskRef)).toMatchObject({
+              state: waited.state,
+              execution: { domainReview: { siteNote: note.payload.text } },
+            });
+          }
           if (payload.kind === "attach-record") {
             expect((await port.supplement(cmd)).kind).toBe("failed");
             expect((await adapter.getTask(taskRef))?.state).toEqual(waited.state);

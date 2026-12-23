@@ -472,6 +472,188 @@ function knowledgeDraft(body: HttpCommandRequestV1, projectId: string) {
   };
 }
 
+async function prepareBusiness(
+  input: {
+    entry: HttpRouteEntryV1;
+    options: BuildApiOptionsV1;
+    ports: ApiPortsV1;
+    requestId: string;
+    now: Date;
+  },
+  projectId: string,
+  token: string,
+  raw: unknown,
+  assistant?: { actorId: string; scope: SpatialScopeRefV1; signal: AbortSignal },
+) {
+  const body = input.entry.requestSchema.parse(raw) as HttpCommandRequestV1 | HttpQueryRequestV1;
+  const draft =
+    input.entry.branch === "knowledge-modeling.submit-revision"
+      ? knowledgeDraft(body as HttpCommandRequestV1, projectId)
+      : undefined;
+  if (assistant && !draft) throw new Error("NOT_READY");
+  const imported =
+    input.entry.branch === "engineering-data.register-external-risk-event"
+      ? ExternalEventImportSchema.safeParse(body.payload).data
+      : undefined;
+  if (imported) z.literal(projectId).parse(imported.event.projectId);
+  const evidence =
+    imported &&
+    normalizeEvidenceReferences(imported.event.fields.flatMap((field) => field.evidenceReferences));
+  const sources = evidence
+    ? sourceRefs(evidence)
+    : (draft?.sources ?? body.requestedSourceVersionRefs);
+  const preparing =
+    input.entry.branch === "knowledge-modeling.identification-basis" &&
+    typeof body.payload === "object" &&
+    body.payload !== null &&
+    "prepareRetrievalFor" in body.payload;
+  let scopes =
+    draft || preparing || imported
+      ? await input.ports.knowledgeDraft?.resolveScopes(projectId, sources, assistant?.scope)
+      : body.requestedSpatialScopeRefs;
+  // 业务单元只定位区段实体，成员覆盖仍由 authorize 判定。
+  const branch = input.entry.branch;
+  if (
+    body.unit &&
+    scopes?.length === 0 &&
+    input.options.access.readCurrentSpatialScopeRef &&
+    (branch === "engineering-data.assessment-preparation" ||
+      branch === "risk-assessment.initial" ||
+      branch === "risk-assessment.reassessment" ||
+      branch === "risk-assessment.historical-backfill" ||
+      branch === "warning-response.submit-recommendation" ||
+      branch === "warning-response.generate-recommendation" ||
+      (branch === "projection.query" &&
+        typeof body.payload === "object" &&
+        body.payload !== null &&
+        "queryType" in body.payload &&
+        body.payload.queryType === "risk-overview" &&
+        !("spatialScopeRef" in body.payload)) ||
+      (branch === "risk-assessment.read" &&
+        typeof body.payload === "object" &&
+        body.payload !== null &&
+        "operation" in body.payload &&
+        (body.payload.operation === "entry-context" ||
+          body.payload.operation === "pending-catalog")))
+  ) {
+    const current = await input.options.access.readCurrentSpatialScopeRef(
+      projectId,
+      body.unit.businessSpatialScopeRef.reference.entityId,
+    );
+    scopes = current && [current];
+  }
+  if (assistant && !scopes?.length) throw new Error("UNIT_STALE");
+  if (!scopes) throw new HttpTransportError(notFound(input.requestId, input.now));
+  const decision = await authorize({
+    access: input.options.access,
+    // C06 verify 把授权上下文与签发时的 invocationId 绑定：下游 port 以领域
+    // commandId/queryId 复验，HTTP 签发必须沿用同一调用身份。
+    invocationId:
+      input.entry.mode === "command"
+        ? (body as HttpCommandRequestV1).commandId
+        : (body as HttpQueryRequestV1).queryId,
+    projectId,
+    branch: input.entry.branch,
+    sessionToken: token as string,
+    requestedSpatialScopeRefs: scopes,
+    requestedSourceVersionRefs: sources,
+    requestedAt: input.now.toISOString(),
+  });
+  if (
+    decision.context.projectId !== projectId ||
+    !holdsAllActions(decision.context.grantedActions, input.entry.requiredActions)
+  ) {
+    throw new HttpTransportError(notFound(input.requestId, input.now));
+  }
+  if (assistant && decision.context.actorId !== assistant.actorId) throw new Error("DENIED");
+  assistant?.signal.throwIfAborted();
+  if (draft || (imported && evidence)) {
+    const store = input.ports.knowledgeDraft?.store;
+    if (!store || decision.redacted)
+      throw new HttpTransportError(notFound(input.requestId, input.now));
+    const { commandId, idempotencyKey, issuedAt } = body as HttpCommandRequestV1;
+    const { candidatePackage, evidenceReferences } = draft ?? {
+      candidatePackage: imported!.event,
+      evidenceReferences: evidence!,
+    };
+    const candidateArtifactRef = await store({
+      commandId,
+      idempotencyKey,
+      issuedAt,
+      authorization: decision.context,
+      candidatePackage,
+      evidenceReferences,
+    });
+    body.payload = draft
+      ? {
+          definitionType: draft.definitionType,
+          ...(draft.baseReleaseRef && { baseReleaseRef: draft.baseReleaseRef }),
+          candidateArtifactRef,
+          evidenceReferences,
+        }
+      : {
+          externalSourceRef: imported!.event.externalSourceRef,
+          externalEventKey: imported!.event.externalEventKey,
+          occurredAt: imported!.occurredAt,
+          eventArtifactRef: candidateArtifactRef,
+          evidenceReferences,
+        };
+  }
+  const domainRequest =
+    input.entry.mode === "command"
+      ? assembleCommandRequest(input.entry, projectId, body, decision)
+      : assembleQueryRequest(input.entry, projectId, body, decision);
+
+  return { decision, domainRequest };
+}
+async function monitoringDelivery(
+  input: { options: BuildApiOptionsV1; ports: ApiPortsV1; requestId: string; now: Date },
+  params: { projectId: string; deliveryId?: string | undefined },
+  token: string,
+  command?: z.infer<typeof MonitoringDeliveryCommandV1Schema>,
+  assistant?: { actorId: string; signal: AbortSignal },
+) {
+  const decision = await authorize({
+    access: input.options.access,
+    invocationId: command?.commandId ?? input.requestId,
+    projectId: params.projectId,
+    branch: command
+      ? "engineering-data.register-monitoring-batch"
+      : "engineering-data.monitoring-snapshot-query",
+    sessionToken: token as string,
+    requestedSpatialScopeRefs: [],
+    requestedSourceVersionRefs: [],
+    requestedAt: asIso(input.now),
+  });
+  const context = {
+    commandId: command?.commandId ?? input.requestId,
+    projectId: params.projectId,
+    actorId: decision.context.actorId,
+    issuedAt: command?.issuedAt ?? asIso(input.now),
+    authorization: decision.context,
+  };
+  if (assistant && context.actorId !== assistant.actorId) throw new Error("DENIED");
+  assistant?.signal.throwIfAborted();
+  const result = command
+    ? await input.ports.monitoringDeliveries!.registerDelivery({
+        ...context,
+        idempotencyKey: command.idempotencyKey,
+        delivery: NormalizedMonitoringDeliveryV1Schema.parse({
+          ...command.delivery,
+          sourceRef:
+            command.delivery.sourceRef.kind === "manual"
+              ? { kind: "manual", recordedBy: context.actorId, recordedAt: asIso(input.now) }
+              : command.delivery.sourceRef,
+        }),
+      })
+    : await input.ports.monitoringDeliveries!.readDelivery({
+        ...context,
+        deliveryId: IdentifierSchema.parse(params.deliveryId),
+      });
+
+  return MonitoringDeliveryReceiptV1Schema.parse(result);
+}
+
 const runBusiness = async (input: {
   readonly entry: HttpRouteEntryV1;
   readonly request: FastifyRequest;
@@ -485,124 +667,12 @@ const runBusiness = async (input: {
   const sessionError = sessionFailure(input.reply, token, input.requestId, input.now);
   if (sessionError !== undefined) return sessionError;
   try {
-    const body = input.entry.requestSchema.parse(input.request.body) as
-      HttpCommandRequestV1 | HttpQueryRequestV1;
-    const projectId = pathProjectId(input.request);
-    const draft =
-      input.entry.branch === "knowledge-modeling.submit-revision"
-        ? knowledgeDraft(body as HttpCommandRequestV1, projectId)
-        : undefined;
-    const imported =
-      input.entry.branch === "engineering-data.register-external-risk-event"
-        ? ExternalEventImportSchema.safeParse(body.payload).data
-        : undefined;
-    if (imported) z.literal(projectId).parse(imported.event.projectId);
-    const evidence =
-      imported &&
-      normalizeEvidenceReferences(
-        imported.event.fields.flatMap((field) => field.evidenceReferences),
-      );
-    const sources = evidence
-      ? sourceRefs(evidence)
-      : (draft?.sources ?? body.requestedSourceVersionRefs);
-    const preparing =
-      input.entry.branch === "knowledge-modeling.identification-basis" &&
-      typeof body.payload === "object" &&
-      body.payload !== null &&
-      "prepareRetrievalFor" in body.payload;
-    let scopes =
-      draft || preparing || imported
-        ? await input.ports.knowledgeDraft?.resolveScopes(projectId, sources)
-        : body.requestedSpatialScopeRefs;
-    // 业务单元只定位区段实体，成员覆盖仍由 authorize 判定。
-    const branch = input.entry.branch;
-    if (
-      body.unit &&
-      scopes?.length === 0 &&
-      input.options.access.readCurrentSpatialScopeRef &&
-      (branch === "engineering-data.assessment-preparation" ||
-        branch === "risk-assessment.initial" ||
-        branch === "risk-assessment.reassessment" ||
-        branch === "risk-assessment.historical-backfill" ||
-        branch === "warning-response.submit-recommendation" ||
-        branch === "warning-response.generate-recommendation" ||
-        (branch === "projection.query" &&
-          typeof body.payload === "object" &&
-          body.payload !== null &&
-          "queryType" in body.payload &&
-          body.payload.queryType === "risk-overview" &&
-          !("spatialScopeRef" in body.payload)) ||
-        (branch === "risk-assessment.read" &&
-          typeof body.payload === "object" &&
-          body.payload !== null &&
-          "operation" in body.payload &&
-          (body.payload.operation === "entry-context" ||
-            body.payload.operation === "pending-catalog")))
-    ) {
-      const current = await input.options.access.readCurrentSpatialScopeRef(
-        projectId,
-        body.unit.businessSpatialScopeRef.reference.entityId,
-      );
-      scopes = current && [current];
-    }
-    if (!scopes) throw new HttpTransportError(notFound(input.requestId, input.now));
-    const decision = await authorize({
-      access: input.options.access,
-      // C06 verify 把授权上下文与签发时的 invocationId 绑定：下游 port 以领域
-      // commandId/queryId 复验，HTTP 签发必须沿用同一调用身份。
-      invocationId:
-        input.entry.mode === "command"
-          ? (body as HttpCommandRequestV1).commandId
-          : (body as HttpQueryRequestV1).queryId,
-      projectId,
-      branch: input.entry.branch,
-      sessionToken: token as string,
-      requestedSpatialScopeRefs: scopes,
-      requestedSourceVersionRefs: sources,
-      requestedAt: input.now.toISOString(),
-    });
-    if (
-      decision.context.projectId !== projectId ||
-      !holdsAllActions(decision.context.grantedActions, input.entry.requiredActions)
-    ) {
-      throw new HttpTransportError(notFound(input.requestId, input.now));
-    }
-    if (draft || (imported && evidence)) {
-      const store = input.ports.knowledgeDraft?.store;
-      if (!store || decision.redacted)
-        throw new HttpTransportError(notFound(input.requestId, input.now));
-      const { commandId, idempotencyKey, issuedAt } = body as HttpCommandRequestV1;
-      const { candidatePackage, evidenceReferences } = draft ?? {
-        candidatePackage: imported!.event,
-        evidenceReferences: evidence!,
-      };
-      const candidateArtifactRef = await store({
-        commandId,
-        idempotencyKey,
-        issuedAt,
-        authorization: decision.context,
-        candidatePackage,
-        evidenceReferences,
-      });
-      body.payload = draft
-        ? {
-            definitionType: draft.definitionType,
-            ...(draft.baseReleaseRef && { baseReleaseRef: draft.baseReleaseRef }),
-            candidateArtifactRef,
-            evidenceReferences,
-          }
-        : {
-            externalSourceRef: imported!.event.externalSourceRef,
-            externalEventKey: imported!.event.externalEventKey,
-            occurredAt: imported!.occurredAt,
-            eventArtifactRef: candidateArtifactRef,
-            evidenceReferences,
-          };
-    }
-    const domainRequest =
-      input.entry.mode === "command"
-        ? assembleCommandRequest(input.entry, projectId, body, decision)
-        : assembleQueryRequest(input.entry, projectId, body, decision);
+    const { decision, domainRequest } = await prepareBusiness(
+      input,
+      pathProjectId(input.request),
+      token as string,
+      input.request.body,
+    );
     const grantedProjection = await qualityProjectionWithGrants({
       entry: input.entry,
       request: input.request,
@@ -778,7 +848,31 @@ const runSystem = async (input: {
   input.reply.header("cache-control", "no-store");
   try {
     if (input.entry.kind === "assistant" || input.entry.kind === "assistant-events") {
+      const projectId = pathProjectId(input.request);
       return await serveAssistant({
+        submitMonitoring: (command, actorId, signal) =>
+          monitoringDelivery(
+            { ...input, now: new Date() },
+            { projectId },
+            token as string,
+            command,
+            { actorId, signal },
+          ),
+        async saveDraft(body, actorId, scope, signal) {
+          const entry = activeHttpRouteCatalog(input.ports).find(
+            (r) => r.branch === "knowledge-modeling.submit-revision",
+          );
+          if (!entry) throw new Error("UNAVAILABLE");
+          const { domainRequest } = await prepareBusiness(
+            { ...input, entry, now: new Date() },
+            projectId,
+            token as string,
+            body,
+            { actorId, scope, signal },
+          );
+          signal.throwIfAborted();
+          return entry.resultSchema.parse(await entry.invoke(input.ports, domainRequest));
+        },
         runRequest: input.options.runRequest,
         request: input.request,
         reply: input.reply,
@@ -1003,45 +1097,8 @@ const runSystem = async (input: {
         .object({ projectId: IdentifierSchema, deliveryId: IdentifierSchema.optional() })
         .parse(input.request.params);
       if (!command) z.strictObject({}).parse(input.request.query);
-      const decision = await authorize({
-        access: input.options.access,
-        invocationId: command?.commandId ?? input.requestId,
-        projectId: params.projectId,
-        branch: command
-          ? "engineering-data.register-monitoring-batch"
-          : "engineering-data.monitoring-snapshot-query",
-        sessionToken: token as string,
-        requestedSpatialScopeRefs: [],
-        requestedSourceVersionRefs: [],
-        requestedAt: asIso(input.now),
-      });
-      const context = {
-        commandId: command?.commandId ?? input.requestId,
-        projectId: params.projectId,
-        actorId: decision.context.actorId,
-        issuedAt: command?.issuedAt ?? asIso(input.now),
-        authorization: decision.context,
-      };
-      const result = command
-        ? await input.ports.monitoringDeliveries!.registerDelivery({
-            ...context,
-            idempotencyKey: command.idempotencyKey,
-            delivery: NormalizedMonitoringDeliveryV1Schema.parse({
-              ...command.delivery,
-              sourceRef:
-                command.delivery.sourceRef.kind === "manual"
-                  ? { kind: "manual", recordedBy: context.actorId, recordedAt: asIso(input.now) }
-                  : command.delivery.sourceRef,
-            }),
-          })
-        : await input.ports.monitoringDeliveries!.readDelivery({
-            ...context,
-            deliveryId: IdentifierSchema.parse(params.deliveryId),
-          });
-      return input.reply
-        .code(200)
-        .type(HTTP_JSON_MEDIA_TYPE_V1)
-        .send(MonitoringDeliveryReceiptV1Schema.parse(result));
+      const result = await monitoringDelivery(input, params, token as string, command);
+      return input.reply.code(200).type(HTTP_JSON_MEDIA_TYPE_V1).send(result);
     }
     if (input.entry.kind === "rule-fact-query" || input.entry.kind === "rule-fact-revision") {
       const port = input.ports.ruleFactReview;

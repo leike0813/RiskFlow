@@ -76,17 +76,29 @@ describe("运行事实有界复核（合成来源）", () => {
         requirementId: `requirement-${i}`,
       })),
     };
+    const declaration = await f.data.ports.readInput(requirement);
+    const requested: string[] = [];
+    f.data.ports.readInput = async (item) => {
+      requested.push(item.requirementId);
+      return declaration;
+    };
     const page = await f.service.query(f.context, {
       kind: "facts",
+      includeInputLabels: true,
       target: f.target,
       offset: 50,
       limit: 25,
     });
+    expect(requested).toEqual(["requirement-50"]);
     expect(page).toMatchObject({
       kind: "facts",
       totalCount: 51,
       rows: [
-        { requirement: { requirementId: "requirement-50" }, validation: { status: "missing" } },
+        {
+          requirement: { requirementId: "requirement-50" },
+          inputLabel: { meaning: declaration!.meaning },
+          validation: { status: "missing" },
+        },
       ],
     });
     expect("nextOffset" in page).toBe(false);

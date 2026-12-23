@@ -550,6 +550,65 @@ export const createDeploymentGovernedRuleRuntimeV2 = ({
   };
 };
 
+async function* currentRulePublications(store, projectId, requestId, authorization) {
+  let afterDefinitionId;
+  let count = 0;
+  do {
+    const page = await store.readPublishedDocuments({
+      projectId,
+      requestId,
+      authorization,
+      limit: 128,
+      ...(afterDefinitionId ? { afterDefinitionId } : {}),
+    });
+    count += page.items.length;
+    if (count > 10000) throw new RangeError("project rule definition limit");
+    yield* page.items;
+    if (page.nextCursor && page.nextCursor === afterDefinitionId)
+      throw new TypeError("PROJECT_RULE_CATALOG_CURSOR_STALLED");
+    afterDefinitionId = page.nextCursor;
+  } while (afterDefinitionId);
+}
+
+export async function readUnitRuleOptions(store, authorize, command, nodeIds) {
+  if (!store) return [];
+  const { projectId, actorId, commandId, issuedAt } = command;
+  const spatial = command.unit.businessSpatialScopeRef;
+  const requestId = commandId + ":unit-rules";
+  const authorization = await authorize({
+    projectId,
+    actorId,
+    branch: "knowledge-modeling.governance-read",
+    invocationId: requestId,
+    requestedAt: issuedAt,
+    requestedSpatialScopeRefs: [spatial],
+    requestedSourceVersionRefs: [],
+  });
+  const options = [];
+  for await (const { document, releaseRef, publishedAt } of currentRulePublications(
+    store,
+    projectId,
+    requestId,
+    authorization,
+  )) {
+    const scopes = document.availableScopes.filter((scope) =>
+      projectRuleScopeCoversSpace(scope, spatial),
+    );
+    if (!scopes.length) continue;
+    const nodes = new Set(scopes.flatMap((scope) => scope.processNodeIds));
+    if (nodeIds.some((id) => !nodes.has(id))) continue;
+    const ids = new Set(scopes.map((scope) => scope.scopeId));
+    const members = document.members.filter((member) => member.scopeIds.some((id) => ids.has(id)));
+    const name = members[0]?.name ?? "工程规则";
+    options.push({
+      releaseRef,
+      publishedAt,
+      name: `${name}${members.length > 1 ? " 等 " + members.length + " 条" : ""} · ${nodes.size} 个工序`,
+    });
+  }
+  return options;
+}
+
 /** I1 只组合领域窄读与 C04，不从组合根读取业务私表。 */
 export const createDeploymentGovernedIdentificationInputV2 = ({
   preparationReader,
@@ -622,46 +681,47 @@ export const createDeploymentGovernedIdentificationInputV2 = ({
       "knowledge-modeling.governance-read",
       input.requestId,
     );
+    const selected = input.projectRuleReleaseRef ?? snapshot.unitSelection?.projectRuleReleaseRef;
+    const bound = new Set(
+      (snapshot.unitSelection?.processBindings ?? [])
+        .filter(
+          (binding) =>
+            sameRef(binding.processModelReleaseRef, input.processModelReleaseRef) &&
+            applicableNodes.has(binding.nodeId),
+        )
+        .map((binding) => binding.nodeId),
+    );
+    const requiredNodes = bound.size ? bound : applicableNodes;
     const scopes = new Map();
-    let afterDefinitionId;
-    let definitionCount = 0;
     let contextCount = 0;
-    do {
-      const page = await ruleStore.readPublishedDocuments({
-        projectId: input.projectId,
-        requestId: input.requestId,
-        authorization: ruleAuthorization,
-        limit: 128,
-        ...(afterDefinitionId ? { afterDefinitionId } : {}),
-      });
-      definitionCount += page.items.length;
-      if (definitionCount > 10000) throw new RangeError("project rule definition limit");
-      for (const publication of page.items) {
-        for (const scope of publication.document.availableScopes) {
-          const contexts = scopes.get(scope.scopeId) ?? new Map();
-          for (const spatialScopeRef of snapshot.spatialScopeRefs) {
-            if (!projectRuleScopeCoversSpace(scope, spatialScopeRef)) continue;
-            for (const node of model.nodes) {
-              if (!applicableNodes.has(node.nodeId)) continue;
-              if (!scope.processNodeIds.includes(node.nodeId)) continue;
-              const key = sha256CanonicalJson([node.nodeId, spatialScopeRef]);
-              if (!contexts.has(key) && ++contextCount > 10000)
-                throw new RangeError("project rule runtime context limit");
-              contexts.set(key, { node, spatialScopeRef });
-            }
+    for await (const publication of currentRulePublications(
+      ruleStore,
+      input.projectId,
+      input.requestId,
+      ruleAuthorization,
+    )) {
+      if (selected && !sameRef(publication.releaseRef, selected)) continue;
+      for (const scope of publication.document.availableScopes) {
+        const contexts = scopes.get(scope.scopeId) ?? new Map();
+        for (const spatialScopeRef of snapshot.spatialScopeRefs) {
+          if (!projectRuleScopeCoversSpace(scope, spatialScopeRef)) continue;
+          for (const node of model.nodes) {
+            if (!requiredNodes.has(node.nodeId)) continue;
+            if (!scope.processNodeIds.includes(node.nodeId)) continue;
+            const key = sha256CanonicalJson([node.nodeId, spatialScopeRef]);
+            if (!contexts.has(key) && ++contextCount > 10000)
+              throw new RangeError("project rule runtime context limit");
+            contexts.set(key, { node, spatialScopeRef });
           }
-          if (contexts.size) scopes.set(scope.scopeId, contexts);
-          if (scopes.size > 512) throw new RangeError("project rule runtime scope limit");
         }
+        if (contexts.size) scopes.set(scope.scopeId, contexts);
+        if (scopes.size > 512) throw new RangeError("project rule runtime scope limit");
       }
-      if (page.nextCursor && page.nextCursor === afterDefinitionId)
-        throw new TypeError("PROJECT_RULE_CATALOG_CURSOR_STALLED");
-      afterDefinitionId = page.nextCursor;
-    } while (afterDefinitionId);
+    }
     if (!scopes.size) return waiting("project-rules-not-ready");
     const covered = new Set([...scopes.values()].flatMap((entries) => [...entries.keys()]));
     if (
-      [...applicableNodes].some((nodeId) =>
+      [...requiredNodes].some((nodeId) =>
         snapshot.spatialScopeRefs.some(
           (scope) => !covered.has(sha256CanonicalJson([nodeId, scope])),
         ),
@@ -704,7 +764,7 @@ export const createDeploymentGovernedIdentificationInputV2 = ({
           applicability: frozen.applicabilityMetadata,
         });
       }
-      runtimeScopes.push({ scopeId, contexts });
+      runtimeScopes.push({ scopeId, contexts, ...(selected ? { releaseRef: selected } : {}) });
     }
     const runtime = await ruleStore.prepareRuntimeSnapshot({
       projectId: input.projectId,

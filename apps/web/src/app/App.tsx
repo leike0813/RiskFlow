@@ -464,7 +464,12 @@ const AppShellBody = ({
       const fallback =
         context.projectId === null
           ? "/overview"
-          : `/overview?project=${encodeURIComponent(context.projectId)}`;
+          : projectPathWithSelector(
+              new URLSearchParams(routerSearch ?? "").get("allScopes") === "1"
+                ? "/decisions?allScopes=1"
+                : "/decisions",
+              selectorForProject(context.projectId, routerSearch ?? ""),
+            );
       if (inRouter) routerNavigate?.(fallback, { replace: true });
       else if (typeof window !== "undefined") window.history.replaceState({}, "", fallback);
       return;

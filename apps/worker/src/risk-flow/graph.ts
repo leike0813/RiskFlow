@@ -264,6 +264,7 @@ export type RiskFlowResumeValueV1 =
   | Extract<import("@riskflow/contracts/ports").ResumeCauseV1, { kind: "review-resolved" }>
   | {
       readonly kind: "inputs-ready";
+      readonly projectRuleReleaseRef?: import("@riskflow/contracts/ports").KnowledgeReleaseRefV1;
       readonly knowledgePreparationTaskRef?: Extract<
         WaitingRefV1,
         { kind: "knowledge-preparation" }

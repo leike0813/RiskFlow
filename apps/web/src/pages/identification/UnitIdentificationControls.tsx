@@ -1,6 +1,6 @@
 import { Dialog } from "../../agent/AssistantDialog";
 import { useContext, useEffect, useMemo, useState } from "react";
-import { Button, Checkbox, Space } from "antd";
+import { Button, Checkbox, Radio, Space } from "antd";
 import { Link } from "react-router-dom";
 
 import { clientError, C09HttpError } from "../../api/client";
@@ -50,8 +50,19 @@ const unitKey = (unit: EvaluationUnitRefV1): string =>
   `${unit.businessSpatialScopeRef.reference.entityId}@${unit.businessSpatialScopeRef.reference.versionId}|${unit.engineeringProcessRef.reference.entityId}@${unit.engineeringProcessRef.reference.versionId}`;
 
 export interface UnitPreflightEntryV1 {
+  readonly rule?: NonNullable<Awaited<ReturnType<typeof preflightUnit>>["ruleOptions"]>[number];
   readonly result?: Awaited<ReturnType<typeof preflightUnit>>;
   readonly error?: string;
+}
+
+function canSubmit({ result, rule, error }: UnitPreflightEntryV1) {
+  if (error || !result) return false;
+  if (result.ruleOptions) return !!rule;
+  return (
+    result.canStart ||
+    !!result.resumeKnowledge ||
+    (!!result.resumeWaiting && !result.identificationRunRef)
+  );
 }
 
 export interface UnitPreflightSummaryV1 {
@@ -79,13 +90,7 @@ export function summarizeUnitPreflightsV1(
       submittedCount += 1;
       continue;
     }
-    const resume = check.result?.resumeKnowledge ?? check.result?.resumeWaiting;
-    const manualRun = check.result?.identificationRunRef;
-    const canProceed =
-      check.error === undefined &&
-      check.result !== undefined &&
-      (check.result.canStart || (resume !== undefined && manualRun === undefined));
-    if (canProceed) startableCount += 1;
+    if (canSubmit(check)) startableCount += 1;
     else blockedCount += 1;
   }
   return { checkedCount, startableCount, blockedCount, submittedCount };
@@ -112,12 +117,9 @@ export function UnitIdentificationControls({
   const [selected, setSelected] = useState<readonly string[]>(() =>
     currentUnit === undefined ? [] : [unitKey(currentUnit)],
   );
-  const [preflights, setPreflights] = useState<
-    ReadonlyMap<
-      string,
-      { readonly result?: Awaited<ReturnType<typeof preflightUnit>>; readonly error?: string }
-    >
-  >(() => new Map());
+  const [preflights, setPreflights] = useState<ReadonlyMap<string, UnitPreflightEntryV1>>(
+    () => new Map(),
+  );
   const [checking, setChecking] = useState(false);
   const assistant = useContext(Dialog);
   const [workRefs, setWorkRefs] = useState<Record<string, VersionReference>>({});
@@ -133,10 +135,7 @@ export function UnitIdentificationControls({
   const checkSelected = async () => {
     if (allScopes || revisionRef === null || selectedOptions.length === 0) return;
     setChecking(true);
-    const next = new Map<
-      string,
-      { readonly result?: Awaited<ReturnType<typeof preflightUnit>>; readonly error?: string }
-    >();
+    const next = new Map<string, UnitPreflightEntryV1>();
     for (const option of selectedOptions) {
       try {
         next.set(option.key, {
@@ -162,11 +161,19 @@ export function UnitIdentificationControls({
   const createPlan = (option: UnitOption, resume?: VersionReference, knowledge = false) => {
     if (confirmationScope?.kind !== "project" || revisionRef === null)
       throw new Error("识别范围不可用");
+    const rule = preflights.get(option.key)?.rule;
     const request = prepareUnitIdentification(
       confirmationScope.projectId,
       option.unit,
       revisionRef,
-      knowledge || !resume ? resume : { resumeWaiting: resume },
+      rule
+        ? {
+            projectRuleReleaseRef: rule.releaseRef,
+            ...(knowledge && resume ? { resumeKnowledge: resume } : {}),
+          }
+        : knowledge || !resume
+          ? resume
+          : { resumeWaiting: resume },
     );
     const resuming = resume !== undefined;
     return {
@@ -183,7 +190,13 @@ export function UnitIdentificationControls({
       expectedFacts: ["workflow-run"],
       summary: {
         action: resuming ? "继续原风险识别" : "启动风险识别",
-        target: option.label,
+        target: rule
+          ? option.label +
+            " · " +
+            rule.name +
+            " · " +
+            new Date(rule.publishedAt).toLocaleString("zh-CN")
+          : option.label,
       },
       externalEffects: [resuming ? "沿原任务和剩余额度继续识别" : "按所选单元启动独立识别运行"],
       impact: "standard" as const,
@@ -253,10 +266,7 @@ export function UnitIdentificationControls({
             const resume = check.result?.resumeKnowledge ?? check.result?.resumeWaiting;
             const manualRun = check.result?.identificationRunRef;
             const submitted = runs[option.key];
-            const canProceed =
-              check.error === undefined &&
-              check.result !== undefined &&
-              (check.result.canStart || (resume !== undefined && manualRun === undefined));
+            const canProceed = canSubmit(check);
             const cardToneClass = check.error
               ? " is-error"
               : submitted || canProceed
@@ -272,22 +282,25 @@ export function UnitIdentificationControls({
                   ? "review"
                   : resume !== undefined
                     ? "running"
-                    : check.result?.canStart
+                    : canProceed
                       ? "success"
                       : "warn";
-            const statusText = check.error
-              ? "预检失败"
-              : submitted
-                ? submitted !== "workflow"
-                  ? "等待中"
-                  : "已提交"
-                : manualRun
-                  ? "待现场核查"
-                  : resume !== undefined
-                    ? "可续办"
-                    : check.result?.canStart
-                      ? "可启动"
-                      : "暂不可启动";
+            const statusText =
+              check.result?.ruleOptions && !canProceed
+                ? "待选规则"
+                : check.error
+                  ? "预检失败"
+                  : submitted
+                    ? submitted !== "workflow"
+                      ? "等待中"
+                      : "已提交"
+                    : manualRun
+                      ? "待现场核查"
+                      : resume !== undefined
+                        ? "可续办"
+                        : canProceed
+                          ? "可启动"
+                          : "暂不可启动";
             return (
               <section
                 key={option.key}
@@ -339,7 +352,30 @@ export function UnitIdentificationControls({
                               ))}
                             </ul>
                           ) : null}
-                          {check.result.missing.length ? (
+                          {check.result.ruleOptions ? (
+                            <Radio.Group
+                              aria-label="本次工程规则"
+                              value={check.rule}
+                              onChange={(event) =>
+                                setPreflights(
+                                  new Map(preflights).set(option.key, {
+                                    ...check,
+                                    rule: event.target.value,
+                                  }),
+                                )
+                              }
+                            >
+                              <strong>选择本次工程规则</strong>
+                              {check.result.ruleOptions.map((rule) => (
+                                <div key={JSON.stringify(rule.releaseRef)}>
+                                  <Radio value={rule}>
+                                    {rule.name} ·{" "}
+                                    {new Date(rule.publishedAt).toLocaleString("zh-CN")}
+                                  </Radio>
+                                </div>
+                              ))}
+                            </Radio.Group>
+                          ) : check.result.missing.length ? (
                             <ul>
                               {check.result.missing.map((item) => (
                                 <li key={item}>缺项：{item}</li>
@@ -347,7 +383,7 @@ export function UnitIdentificationControls({
                             </ul>
                           ) : null}
                         </div>
-                        {!check.result.resumeKnowledge ? null : (
+                        {!check.result.resumeKnowledge || check.result.ruleOptions ? null : (
                           <div role="status" className="runs-dim">
                             请在任务详情查看等待原因。确认就绪后，可在此单元单独继续原识别。
                           </div>
@@ -370,6 +406,7 @@ export function UnitIdentificationControls({
                                 context.revision,
                                 allScopes,
                                 option.key,
+                                check.rule?.releaseRef,
                                 resume,
                               ])}
                               createPlan={() =>

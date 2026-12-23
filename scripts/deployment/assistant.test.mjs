@@ -1,6 +1,9 @@
 import { it, expect } from "vitest";
 import { readAssistantPrompt } from "./composition/workflows.mjs";
-import { createAssistantRunReader } from "./composition/assistant-read.mjs";
+import {
+  createAssistantDirectory,
+  createAssistantRunReader,
+} from "./composition/assistant-read.mjs";
 
 it("同阶段从等待任务转为等待审批时保留两个事件", async () => {
   const ref = { entityId: "run", versionId: "1" };
@@ -30,4 +33,25 @@ it("发布新提示不替换会话已冻结的版本", async () => {
   };
   expect((await readAssistantPrompt(governance, pool, ref)).prompt).toBe("1");
   expect((await readAssistantPrompt(governance, pool)).prompt).toBe("2");
+});
+
+it("待本人回应的规则事实任务在工作与关联任务中均为等待", async () => {
+  const ref = { entityId: "extract", versionId: "1" };
+  const work = { kind: "standalone", ref };
+  const taskType = "rule-fact-extraction";
+  const status = "waiting-user-confirmation";
+  const at = new Date();
+  const factTask = { reference: ref, taskType };
+  const results = [
+    [{ ...work, created_at: at, task_type: taskType, status }],
+    [{ taskRef: ref, taskType, factTask, status, at }],
+    [],
+  ];
+  const directory = createAssistantDirectory({ query: async () => ({ rows: results.shift() }) });
+  const result = await directory("project", "member", { work }, "scope");
+  expect(result).toMatchObject({
+    items: [{ status: "waiting" }],
+    tasks: [{ status: "waiting" }],
+    factTask,
+  });
 });

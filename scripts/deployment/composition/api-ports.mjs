@@ -463,6 +463,7 @@ export const createDeploymentApiPortsV1 = (options) => {
   const reviewAuditRead = createPostgresReviewAuditRead({
     db: options.db,
     authorization: options.access,
+    summaries: options.riskIdentificationRead,
   });
   // CH-3：仪表盘只组合六来源的所属窄读方法，不在此处另写聚合规则或 SQL。
   const riskDashboardRead = createRiskDashboardReadService({
@@ -525,6 +526,7 @@ export const createDeploymentApiPortsV1 = (options) => {
             options.contextSource.unitPreflight(
               command,
               options.unitRunPolicy(command.projectId) ? options.readUnitRun : undefined,
+              options.readRuleOptions,
             ),
           startUnit: (command) =>
             options.contextSource.startUnit(

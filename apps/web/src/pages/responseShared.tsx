@@ -486,7 +486,13 @@ export function useWarningScope() {
   return { unit, toggle, all, scopeKey: JSON.stringify(unit ?? null) };
 }
 
-export function UnitLabel({ unit }: { unit?: EvaluationUnitRefV1 | undefined }) {
+export function UnitLabel({
+  unit,
+  compact = false,
+}: {
+  unit?: EvaluationUnitRefV1 | undefined;
+  compact?: boolean;
+}) {
   const { state } = useEngineering();
   if (!unit) return <>未绑定</>;
   const scope =
@@ -507,24 +513,26 @@ export function UnitLabel({ unit }: { unit?: EvaluationUnitRefV1 | undefined }) 
   return (
     <>
       {scope?.name ?? "已绑定区段"} · {process?.name ?? "已绑定工序"}
-      <TechnicalDetails
-        items={[
-          {
-            label: "空间",
-            value:
-              unit.businessSpatialScopeRef.reference.entityId +
-              "@" +
-              unit.businessSpatialScopeRef.reference.versionId,
-          },
-          {
-            label: "工序",
-            value:
-              unit.engineeringProcessRef.reference.entityId +
-              "@" +
-              unit.engineeringProcessRef.reference.versionId,
-          },
-        ]}
-      />
+      {!compact && (
+        <TechnicalDetails
+          items={[
+            {
+              label: "空间",
+              value:
+                unit.businessSpatialScopeRef.reference.entityId +
+                "@" +
+                unit.businessSpatialScopeRef.reference.versionId,
+            },
+            {
+              label: "工序",
+              value:
+                unit.engineeringProcessRef.reference.entityId +
+                "@" +
+                unit.engineeringProcessRef.reference.versionId,
+            },
+          ]}
+        />
+      )}
     </>
   );
 }

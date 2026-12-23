@@ -1,3 +1,4 @@
+import { METRIC_LABEL } from "./knowledgeShared";
 import { Link, useSearchParams } from "react-router-dom";
 import { pages } from "../app/pageAddressTable";
 import { useState } from "react";
@@ -109,7 +110,7 @@ export const calibrationOperationSummary = (
     case "replace-monitoring-warning-threshold":
       return {
         title: "调整监测预警阈值",
-        detail: `${operation.monitoringIndicator}${operation.metric === undefined ? "" : ` · ${operation.metric}`} · ${comparisonText(operation.comparison)}${operation.unit === undefined ? "" : ` ${operation.unit}`}`,
+        detail: `${operation.monitoringIndicator}${operation.metric === undefined ? "" : ` · ${METRIC_LABEL[operation.metric] ?? "监测特征"}`} · ${comparisonText(operation.comparison)}${operation.unit === undefined ? "" : ` ${operation.unit}`}`,
       };
     case "replace-deviation-policy":
       return {

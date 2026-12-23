@@ -7,6 +7,7 @@ import type {
   RuleRuntimeFactOperationV1,
   RuleRuntimeFactSourceV1,
 } from "@riskflow/contracts/project-rules";
+import { formatLocalDateTimeV1 as timeLabel } from "../components/HistoryBatchList";
 import { Card } from "../components/Card";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
 import { useEngineering } from "../api/engineering";
@@ -350,7 +351,14 @@ export function RuleFactsReview({
     revisedCallback.current?.(undefined);
     void readRuleFactReview(
       selector.projectId,
-      { kind: "facts", target, offset, limit: 25, ...(revisionRef ? { revisionRef } : {}) },
+      {
+        kind: "facts",
+        target,
+        offset,
+        limit: 25,
+        includeInputLabels: true,
+        ...(revisionRef ? { revisionRef } : {}),
+      },
       controller.signal,
     )
       .then((result) => {
@@ -360,14 +368,10 @@ export function RuleFactsReview({
         if (revisionRef && result.candidateRef)
           revisedCallback.current?.(result.candidateRef, revisionRef);
       })
-      .catch((failure) => {
+      .catch(() => {
         if (!controller.signal.aborted) {
           setPage(undefined);
-          setError(
-            failure instanceof Error && "code" in failure
-              ? String(failure.code)
-              : "TERMINAL_FAILURE",
-          );
+          setError("暂时无法读取事实或依据，请稍后重试。");
         }
       })
       .finally(() => {
@@ -377,7 +381,7 @@ export function RuleFactsReview({
   }, [selector.projectId, key, offset, revisionKey]);
   const change = (operation: RuleRuntimeFactOperationV1) => {
     if (!edits[operation.requirementId] && Object.keys(edits).length >= 50) {
-      setError("REVISION_LIMIT_REACHED");
+      setError("一次最多修订 50 项，请先保存本次修改。");
       return;
     }
     setEdits((current) => ({ ...current, [operation.requirementId]: operation }));
@@ -391,14 +395,14 @@ export function RuleFactsReview({
   return (
     <Card title="运行事实与依据">
       {loading ? <p role="status">读取事实…</p> : null}
-      {error ? <p role="alert">事实或依据暂不可用（{error}）</p> : null}
+      {error ? <p role="alert">{error}</p> : null}
       {page ? (
         <>
           <div className="ag-table-wrap">
             <table className="ag-table rf-facts-table">
               <thead>
                 <tr>
-                  <th>输入与对象</th>
+                  <th>核对事项</th>
                   <th>值</th>
                   <th>来源</th>
                   <th>校验</th>
@@ -406,7 +410,8 @@ export function RuleFactsReview({
                 </tr>
               </thead>
               <tbody>
-                {page.rows.map((row) => {
+                {page.rows.map((row, index) => {
+                  const name = row.inputLabel?.meaning ?? `第 ${offset + index + 1} 项`;
                   const id = row.requirement.requirementId;
                   const operation = edits[id] ?? row.operation;
                   const fact = row.fact;
@@ -424,17 +429,13 @@ export function RuleFactsReview({
                     <Fragment key={id}>
                       <tr>
                         <td>
-                          {row.requirement.inputId}
-                          <br />
-                          <small>
-                            {row.requirement.targetRef.kind} ·{" "}
-                            {row.requirement.context.spatialScopeRef.reference.entityId}
-                          </small>
+                          {name}
+                          {row.inputLabel?.unit && `（${row.inputLabel.unit}）`}
                           <br />
                           <small>
                             {row.requirement.timeScope.kind === "instant"
-                              ? row.requirement.timeScope.at
-                              : `${row.requirement.timeScope.from} ～ ${row.requirement.timeScope.to}`}
+                              ? timeLabel(row.requirement.timeScope.at)
+                              : `${timeLabel(row.requirement.timeScope.from)} ～ ${timeLabel(row.requirement.timeScope.to)}`}
                           </small>
                         </td>
                         <td>
@@ -443,7 +444,7 @@ export function RuleFactsReview({
                               <>
                                 {typeof operation.value === "boolean" ? (
                                   <select
-                                    aria-label={`${row.requirement.inputId}的值`}
+                                    aria-label={`${name}的值`}
                                     value={String(operation.value)}
                                     onChange={(event) =>
                                       change({ ...operation, value: event.target.value === "true" })
@@ -454,7 +455,7 @@ export function RuleFactsReview({
                                   </select>
                                 ) : typeof operation.value === "number" ? (
                                   <input
-                                    aria-label={`${row.requirement.inputId}的值`}
+                                    aria-label={`${name}的值`}
                                     type="number"
                                     value={String(operation.value)}
                                     onChange={(event) => {
@@ -464,7 +465,7 @@ export function RuleFactsReview({
                                   />
                                 ) : (
                                   <textarea
-                                    aria-label={`${row.requirement.inputId}的值`}
+                                    aria-label={`${name}的值`}
                                     rows={2}
                                     value={String(operation.value)}
                                     onChange={(event) =>
@@ -476,7 +477,7 @@ export function RuleFactsReview({
                                 <details className="rf-rationale">
                                   <summary>修订依据</summary>
                                   <textarea
-                                    aria-label={`${row.requirement.inputId}的修订依据`}
+                                    aria-label={`${name}的修订依据`}
                                     rows={2}
                                     value={operation.rationale}
                                     maxLength={4000}
@@ -499,10 +500,7 @@ export function RuleFactsReview({
                           )}
                         </td>
                         <td>{source ? (SOURCE_LABEL[source.kind] ?? source.kind) : "未取得"}</td>
-                        <td>
-                          {STATUS_LABEL[row.validation.status]}
-                          {row.validation.code ? <small> · {row.validation.code}</small> : null}
-                        </td>
+                        <td>{STATUS_LABEL[row.validation.status]}</td>
                         <td>
                           <button
                             type="button"

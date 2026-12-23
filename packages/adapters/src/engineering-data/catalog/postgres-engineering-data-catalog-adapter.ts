@@ -1420,6 +1420,7 @@ export class PostgresEngineeringDataCatalogAdapter implements EngineeringDataCat
       }));
     return succeeded({
       kind: "monitoring-series-detail",
+      spatialScopeRef: revision.spatial_scope_ref,
       monitoringSeriesRef: revision.monitoring_series_ref,
       monitoringIndicator: revision.monitoring_indicator,
       monitoringObject: revision.monitoring_object,

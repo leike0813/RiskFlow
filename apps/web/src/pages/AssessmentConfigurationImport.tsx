@@ -1,3 +1,4 @@
+import { useAssistantSelection } from "../agent/AssistantDialog";
 import { Button, Checkbox, Input } from "antd";
 import { useRef, useState } from "react";
 import {
@@ -10,6 +11,7 @@ import {
 } from "@riskflow/contracts/ports";
 import type { PreparedCommandV1 } from "../api/client";
 import {
+  knowledgeDraftPayload,
   listConfigurationDrafts,
   listKnowledgeDefinitions,
   prepareKnowledgeDraft,
@@ -55,13 +57,27 @@ export function AssessmentConfigurationImport({ onSaved }: { onSaved: () => void
   const [loading, setLoading] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const results = useRef(new Map<string, BatchItem>());
+  const chosen = items.filter((_, index) => selected.includes(index));
+  const candidate = chosen.length === 1 ? chosen[0] : undefined;
+  const canRegister = submitActions.every((action) => context?.actions.includes(action));
+  useAssistantSelection(
+    context?.scope.projectId,
+    context?.revision && canRegister && !loading && candidate && !("revision" in candidate)
+      ? { kind: "saveKnowledgeDraft", draft: knowledgeDraftPayload(candidate) }
+      : undefined,
+    () => {
+      setItems(items.filter((item) => item !== candidate));
+      setSelected([]);
+      setNotice("已登记 1 项草稿。");
+      if (items.length === 1 && input.current) input.current.value = "";
+      onSaved();
+    },
+  );
   if (!context?.revision) return null;
   const { scope, project, revision, actions } = context;
-  const canRegister = submitActions.every((action) => actions.includes(action));
   const canPublish = publishActions.every((action) => actions.includes(action));
   if (!canRegister && !canPublish) return null;
   const publishing = !!items[0] && "revision" in items[0];
-  const chosen = items.filter((_, index) => selected.includes(index));
   const label = publishing ? "发布所选配置" : "登记配置草稿";
   const load = async (file?: File) => {
     setItems([]);

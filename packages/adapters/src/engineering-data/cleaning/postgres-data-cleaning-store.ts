@@ -77,6 +77,7 @@ import {
   DataCleaningExclusionDecisionV1Schema,
   DataCleaningFrozenInputV1Schema,
   DataCleaningPolicySchema,
+  DataCleaningInputStatusV1Schema,
   DataCleaningResultV1Schema,
   createDataCleaningTaskDefinition,
   type CleaningPreparationManifestV1,
@@ -1365,28 +1366,7 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
       if (!sameVersion(preparationResultRef.reference, bound.resultArtifactRef.reference)) {
         boundResultDenied(input.requestId);
       }
-      const recordedAt = this.#now().toISOString();
-      const accessId = randomUUID();
-      await this.#db
-        .insertInto("audit.entries")
-        .values({
-          audit_entry_id: accessId,
-          project_id: input.projectId,
-          action: "engineering-data.read-identification-preparation",
-          target_ref: input.preparationSnapshotRef as unknown as JsonValue,
-          actor_ref: input.actorId,
-          authorization_context_ref: authorization.authorizationContextRef as unknown as JsonValue,
-          occurred_at: input.requestedAt,
-          recorded_at: recordedAt,
-          persisted_at: sql`clock_timestamp()`,
-          version_ref: input.preparationSnapshotRef.reference as unknown as JsonValue,
-          command_id: input.requestId,
-          idempotency_key: accessId,
-          run_id: null,
-          thread_id: null,
-          reason_ref: null,
-        })
-        .execute();
+      await this.#auditPreparationRead(input, authorization);
       return {
         kind: "ok",
         snapshot,
@@ -1402,6 +1382,73 @@ export class PostgresDataCleaningStore implements DataCleaningTaskPortV1 {
       }
       return { kind: "error", error: this.#mapError(error, input.requestId) };
     }
+  }
+
+  async #auditPreparationRead(
+    input: IdentificationPreparationReadRequestV1,
+    authorization: IdentificationPreparationReadRequestV1["authorization"],
+  ) {
+    const recordedAt = this.#now().toISOString();
+    const accessId = randomUUID();
+    await this.#db
+      .insertInto("audit.entries")
+      .values({
+        audit_entry_id: accessId,
+        project_id: input.projectId,
+        action: "engineering-data.read-identification-preparation",
+        target_ref: input.preparationSnapshotRef as unknown as JsonValue,
+        actor_ref: input.actorId,
+        authorization_context_ref: authorization.authorizationContextRef as unknown as JsonValue,
+        occurred_at: input.requestedAt,
+        recorded_at: recordedAt,
+        persisted_at: sql`clock_timestamp()`,
+        version_ref: input.preparationSnapshotRef.reference as unknown as JsonValue,
+        command_id: input.requestId,
+        idempotency_key: accessId,
+        run_id: null,
+        thread_id: null,
+        reason_ref: null,
+      })
+      .execute();
+  }
+
+  /** 单元任务只读已选段。整批清洗工件还可能关联其他区段。 */
+  async readUnitFactPreparation(input: IdentificationPreparationReadRequestV1) {
+    const { snapshot, agentTaskRef, preparationResultRef, authorization } =
+      await this.#readPreparation(input, true);
+    const selection = snapshot.unitSelection;
+    if (!selection) boundResultDenied(input.requestId);
+    const inputs: Pick<
+      DataCleaningInputStatusV1,
+      | "sourceVersionRef"
+      | "retainedSegmentIds"
+      | "monitoringSnapshotRef"
+      | "retainedSampleVersionRefs"
+    >[] = snapshot.sourceVersionRefs.map((sourceVersionRef, index) => ({
+      sourceVersionRef,
+      retainedSegmentIds: selection.readableSegmentIds[index]!,
+      retainedSampleVersionRefs: [],
+    }));
+    if (snapshot.monitoringSnapshotRef) {
+      const rows = await sql<{ item: unknown }>`select item from business.data_cleaning_results r
+        cross join lateral jsonb_array_elements(r.result_payload->'inputs') item
+        where r.project_id=${input.projectId} and r.agent_task_ref=${JSON.stringify(agentTaskRef)}::jsonb
+          and r.result_artifact_ref=${JSON.stringify(preparationResultRef)}::jsonb
+          and item->'monitoringSnapshotRef'=${JSON.stringify(snapshot.monitoringSnapshotRef)}::jsonb limit 2`.execute(
+        this.#db,
+      );
+      if (rows.rows.length !== 1) boundResultDenied(input.requestId);
+      const { retainedSampleVersionRefs } = DataCleaningInputStatusV1Schema.parse(
+        rows.rows[0]!.item,
+      );
+      inputs.push({
+        monitoringSnapshotRef: snapshot.monitoringSnapshotRef,
+        retainedSampleVersionRefs,
+        retainedSegmentIds: [],
+      });
+    }
+    await this.#auditPreparationRead(input, authorization);
+    return { kind: "ok" as const, snapshot, result: { inputs } };
   }
 
   // ----------------------------------------------------------- preparation tail

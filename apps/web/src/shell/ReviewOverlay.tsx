@@ -61,10 +61,16 @@ export const ReviewOverlay = ({
     >
       <header className="review-overlay-bar">
         <h2 ref={headingRef} tabIndex={-1} className="review-overlay-heading">
-          精确复核
+          复核
         </h2>
-        <button ref={closeRef} type="button" className="rv-overlay-close" onClick={onClose}>
-          关闭复核
+        <button
+          ref={closeRef}
+          aria-label="关闭复核"
+          type="button"
+          className="rv-overlay-close"
+          onClick={onClose}
+        >
+          {hasBackground ? "返回上一页" : "返回决定队列"}
         </button>
       </header>
       <div className="review-overlay-body">{children}</div>

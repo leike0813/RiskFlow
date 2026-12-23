@@ -1,6 +1,16 @@
+import { useKnowledgeAction } from "./knowledgeShared";
 import { pages } from "../app/pageAddressTable.js";
 import { randomId } from "../shared/randomId.js";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Dialog, useAssistantSelection, workTaskPath } from "../agent/AssistantDialog";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useSearchParams } from "react-router-dom";
 import { Button, Checkbox, Empty, Input, Modal, Select, Space, Tabs, Tag } from "antd";
 import {
@@ -145,6 +155,30 @@ const compilationFindingLabels: Readonly<Record<string, string>> = {
   conflict: "依据或要求存在冲突",
 };
 
+type ReviewedIssue = { issueId: string; scopeIds: string[] };
+
+function reviewSelection(
+  requirements: readonly { scopeId: string; required: number | null }[] = [],
+  ready: readonly string[] | undefined,
+  reviewed: readonly ReviewedIssue[],
+  selected: readonly string[],
+  published: readonly string[] = [],
+) {
+  const remaining = new Map(requirements.map((item) => [item.scopeId, item.required]));
+  for (const id of published) remaining.set(id, null);
+  const resolvedIssueIds = [];
+  for (const issue of reviewed) {
+    for (const id of issue.scopeIds) {
+      const count = remaining.get(id);
+      if (count != null) remaining.set(id, count - 1);
+    }
+    if (issue.scopeIds.some((id) => selected.includes(id))) resolvedIssueIds.push(issue.issueId);
+  }
+  const eligible = (id: string) =>
+    remaining.has(id) ? remaining.get(id) === 0 : ready?.includes(id) !== false;
+  return { resolvedIssueIds, eligible, remaining };
+}
+
 export function compilationConfirmAction(
   session: SessionResult,
   header: Extract<RuleCompilationResultV1, { kind: "draft" }>,
@@ -152,6 +186,7 @@ export function compilationConfirmAction(
   scopes: readonly ProjectRuleScopeV1[],
   selectedArtifacts: readonly string[],
   reason: string,
+  reviewed: readonly ReviewedIssue[] = [],
 ): Extract<RuleCompilationCommandV1["action"], { kind: "confirm-and-publish" }> {
   const revision = session.latestRevision;
   if (
@@ -169,17 +204,25 @@ export function compilationConfirmAction(
     ...(revision.scoringCandidateArtifacts ?? []).map((item) => item.artifactRef),
   ];
   const artifacts = candidates.filter((ref) => selectedArtifacts.includes(text(ref.reference)));
+  const { eligible, resolvedIssueIds } = reviewSelection(
+    header.data.issueReview,
+    revision.readyScopeIds,
+    reviewed,
+    scopeIds,
+    header.data.publishedScopeIds,
+  );
   const availableScopes = scopes.filter((scope) => scopeIds.includes(scope.scopeId));
   if (
     !artifacts.some((ref) => text(ref.reference) === text(revision.draftArtifactRef.reference)) ||
     !availableScopes.length ||
     availableScopes.length !== scopeIds.length ||
-    (revision.readyScopeIds && scopeIds.some((id) => !revision.readyScopeIds!.includes(id))) ||
+    !scopeIds.every(eligible) ||
     artifacts.length !== selectedArtifacts.length
   )
     throw new Error("PUBLICATION_SELECTION_REQUIRED");
   return {
     kind: "confirm-and-publish",
+    ...(resolvedIssueIds.length ? { resolvedIssueIds } : {}),
     reason: reason.trim(),
     sessionId: session.session.sessionId,
     expectedRevision: session.session.revision,
@@ -1122,7 +1165,9 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
   const [params, setParams] = useSearchParams();
   const projectPath = useProjectPath();
   const tasks = useAgentTask();
+  const assistant = useContext(Dialog);
   const confirmationScope = useProjectConfirmationScope();
+  const canPublish = useKnowledgeAction()?.actions.includes("publish-deactivate-and-rollback");
   const [tick, setTick] = useState(0);
   const [prepareMode, setPrepareMode] = useState<"new" | "revision">();
   const [selectedSpaces, setScopeIds] = useState<string[]>();
@@ -1136,7 +1181,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
   const [reason, setReason] = useState("");
   const [publishReason, setPublishReason] = useState("");
   const [showConfirm, setShowConfirm] = useState(false);
-  const [publishArtifacts, setPublishArtifacts] = useState<string[]>([]);
+  const [selectedScoring, setSelectedScoring] = useState<string[]>([]);
   const [sourceEvidence, setSourceEvidence] = useState<{
     draftKey: string;
     sourceId: string;
@@ -1182,6 +1227,17 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
     sessionRead.state.value.session.sessionId === sessionId
       ? sessionRead.state.value
       : undefined;
+  useAssistantSelection(
+    projectId,
+    session
+      ? {
+          kind: "compileRuleDraft",
+          sessionId: session.session.sessionId,
+          expectedRevision: session.session.revision,
+        }
+      : undefined,
+    refresh,
+  );
   const revision = session?.latestRevision;
   const draftRef = useMemo(
     () =>
@@ -1553,7 +1609,25 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
     ],
   );
   const [selectedScopeValues, setSelectedScopeValues] = useState<readonly ProjectRuleScopeV1[]>([]);
+  const publishArtifacts = revision
+    ? [text(revision.draftArtifactRef.reference), ...selectedScoring]
+    : [];
   const publishScopes = selectedScopeValues.map((scope) => scope.scopeId);
+  const [reviewed, setReviewed] = useState<ReviewedIssue[]>([]);
+  useEffect(() => setReviewed([]), [projectId, draftKey, session?.session.revision]);
+  const { eligible, resolvedIssueIds, remaining } = reviewSelection(
+    headerData?.issueReview,
+    revision?.readyScopeIds,
+    reviewed,
+    publishScopes,
+    headerData?.publishedScopeIds,
+  );
+  const published = new Set(headerData?.publishedScopeIds);
+  const fullyPublished = published.size > 0 && published.size === headerData?.counts.scopes;
+  const needsReview = [...remaining.values()].some((count) => count !== null && count > 0);
+  const hasReadyScope =
+    revision?.readyScopeIds?.some(eligible) ?? (headerData?.counts.scopes ?? 0) > remaining.size;
+  const blocked = !hasReadyScope && ![...remaining.values()].includes(0);
   const chat = useMemo(
     () =>
       session ? (
@@ -1647,6 +1721,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
       : undefined;
   const singleSession = sessions?.items.length === 1 && !sessions.nextCursor && !listCursor;
   const isHistoricalDraft =
+    fullyPublished ||
     Boolean(draftRef && revision && text(draftRef) !== text(revision.reference)) ||
     Boolean(
       revision &&
@@ -1660,7 +1735,8 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
     !isHistoricalDraft &&
     headerData &&
     headerData.counts.clauses > 0 &&
-    revision.readyScopeIds?.length !== 0 &&
+    canPublish &&
+    !blocked &&
     draftRef &&
     text(draftRef) === text(revision.reference),
   );
@@ -1830,7 +1906,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                             ? "red"
                             : isHistoricalDraft
                               ? "default"
-                              : revision.readyScopeIds?.length === 0
+                              : blocked
                                 ? "orange"
                                 : "blue"
                         }
@@ -1838,8 +1914,10 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                         {revision.status !== "ready"
                           ? "编制失败"
                           : isHistoricalDraft
-                            ? "历史或已生效版本 · 只读"
-                            : revision.readyScopeIds?.length === 0
+                            ? fullyPublished
+                              ? "已发布 · 原稿只读"
+                              : "历史版本 · 只读"
+                            : blocked
                               ? "草稿已生成 · 发布受阻"
                               : "草稿已生成"}
                       </Tag>
@@ -1863,7 +1941,7 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                       data-draft-readonly="true"
                     >
                       <span>
-                        正在查看历史或已更新草稿修订（只读视图），当前草稿发布入口已收起。
+                        {fullyPublished ? "本稿全部范围已发布。" : "当前查看的是历史草稿。"}
                       </span>
                     </div>
                   )}
@@ -1899,13 +1977,13 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                       >
                         查看最近草稿
                       </Button>
-                      {!isHistoricalDraft && (
+                      {canPublish && !isHistoricalDraft && (
                         <Button
                           type="primary"
                           disabled={!canConfirmPublish}
                           onClick={() => {
                             setSelectedScopeValues([]);
-                            setPublishArtifacts([text(revision.draftArtifactRef.reference)]);
+                            setSelectedScoring([]);
                             update({ publishCursor: undefined });
                             setPublishReason("");
                             setShowConfirm(true);
@@ -1914,23 +1992,39 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                           确认发布
                         </Button>
                       )}
-                      {revision.readyScopeIds?.length === 0 && (
+                      {!isHistoricalDraft && (blocked || needsReview) && (
                         <Button
                           type="link"
-                          onClick={() => update({ section: "findings", cursor: undefined })}
+                          onClick={() =>
+                            update({
+                              section: needsReview ? "issues" : "findings",
+                              cursor: undefined,
+                            })
+                          }
                         >
-                          查看阻断原因
+                          {needsReview ? "核对缺项" : "查看阻断原因"}
                         </Button>
                       )}
-                      {session.workflowRunRef && (
+                      {session.agentTaskRef && (
                         <a
                           className="rf-btn rf-btn--sm"
-                          href={projectPath(
-                            `/agent?run=${encodeURIComponent(session.workflowRunRef.reference.entityId)}`,
-                          )}
+                          href={projectPath(workTaskPath(session.agentTaskRef.reference))}
                         >
                           查看编制任务
                         </a>
+                      )}
+                      {session.workflowRunRef && assistant && (
+                        <Button
+                          disabled={!!assistant.pending}
+                          onClick={() =>
+                            assistant.openWork({
+                              kind: "standalone",
+                              ref: session.workflowRunRef!.reference,
+                            })
+                          }
+                        >
+                          查看本次工作
+                        </Button>
                       )}
                     </Space>
                   )}
@@ -2030,9 +2124,36 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
                         <section className="rule-compilation-issue" key={issue.issueId}>
                           <div className="rule-compilation-card__header">
                             <strong>{ISSUE_REASON_LABELS[issue.reason]}</strong>
-                            <Tag>{ISSUE_STATUS_LABELS[issue.status]}</Tag>
+                            <Tag>
+                              {issue.status === "open" &&
+                              issue.scopeIds.every((id) => published.has(id))
+                                ? "发布时已解决"
+                                : ISSUE_STATUS_LABELS[issue.status]}
+                            </Tag>
                           </div>
                           <p>{issue.description}</p>
+                          {canPublish &&
+                            !isHistoricalDraft &&
+                            revision?.status === "ready" &&
+                            issue.status === "open" &&
+                            issue.reason === "missing-input" &&
+                            issue.scopeIds.some((id) => remaining.get(id) != null) && (
+                              <Checkbox
+                                checked={reviewed.some((item) => item.issueId === issue.issueId)}
+                                onChange={({ target }) =>
+                                  setReviewed((items) =>
+                                    target.checked
+                                      ? [
+                                          ...items,
+                                          { issueId: issue.issueId, scopeIds: issue.scopeIds },
+                                        ]
+                                      : items.filter((item) => item.issueId !== issue.issueId),
+                                  )
+                                }
+                              >
+                                已核对补充依据，随发布解决
+                              </Checkbox>
+                            )}
                           {issue.resolution && <p>处理结果 {issue.resolution}</p>}
                           <TechnicalDetails
                             items={[
@@ -2464,119 +2585,127 @@ function CompilationWorkspace({ projectId }: { projectId: string }) {
         footer={null}
         onCancel={() => setShowConfirm(false)}
       >
-        {draftRef && <p>草稿修订 {draftRef.versionId}</p>}
-        <SystemReadView title="发布范围" state={scopePage.state} onRetry={scopePage.reload}>
-          {(value) =>
-            value?.kind === "draft" &&
-            value.data.section === "scopes" && (
-              <>
-                <Checkbox.Group
-                  value={publishScopes}
-                  onChange={(ids) => {
-                    const page = value.data.section === "scopes" ? value.data.items : [];
-                    setSelectedScopeValues((current) =>
-                      compilationScopeSelection(current, page, ids.map(String)),
-                    );
-                  }}
-                  options={value.data.items.map((scope) => ({
-                    value: scope.scopeId,
-                    label: frozenScopeLabel(scope, labels),
-                    disabled: revision?.readyScopeIds?.includes(scope.scopeId) === false,
-                  }))}
-                />
-                <Button
-                  disabled={!value.data.nextCursor}
-                  onClick={() =>
-                    update({
-                      publishCursor:
-                        value.data.section === "scopes" ? value.data.nextCursor : undefined,
-                    })
-                  }
-                >
-                  下一批范围
-                </Button>
-              </>
-            )
-          }
-        </SystemReadView>
-        {revision && (
-          <Checkbox.Group
-            value={publishArtifacts}
-            onChange={(ids) => setPublishArtifacts(ids.map(String))}
-            options={[
-              { value: text(revision.draftArtifactRef.reference), label: "工程规则正文" },
-              ...(revision.scoringCandidateArtifacts ?? []).map((candidate, index) => ({
+        <div style={{ display: "grid", gap: 16 }}>
+          {" "}
+          <strong>发布范围</strong>
+          <SystemReadView title="发布范围" state={scopePage.state} onRetry={scopePage.reload}>
+            {(value) =>
+              value?.kind === "draft" &&
+              value.data.section === "scopes" && (
+                <>
+                  <Checkbox.Group
+                    value={publishScopes}
+                    onChange={(ids) => {
+                      const page = value.data.section === "scopes" ? value.data.items : [];
+                      setSelectedScopeValues((current) =>
+                        compilationScopeSelection(current, page, ids.map(String)),
+                      );
+                    }}
+                    options={value.data.items.map((scope) => ({
+                      value: scope.scopeId,
+                      label:
+                        frozenScopeLabel(scope, labels) +
+                        (published.has(scope.scopeId) ? " · 已发布" : ""),
+                      disabled: !eligible(scope.scopeId),
+                    }))}
+                  />
+                  {value.data.nextCursor && (
+                    <Button
+                      onClick={() =>
+                        update({
+                          publishCursor:
+                            value.data.section === "scopes" ? value.data.nextCursor : undefined,
+                        })
+                      }
+                    >
+                      下一批范围
+                    </Button>
+                  )}
+                </>
+              )
+            }
+          </SystemReadView>
+          {!!revision?.scoringCandidateArtifacts?.length && (
+            <Checkbox.Group
+              value={selectedScoring}
+              onChange={(ids) => setSelectedScoring(ids.map(String))}
+              options={revision.scoringCandidateArtifacts.map((candidate, index) => ({
                 value: text(candidate.artifactRef.reference),
-                label: `本批次评分候选 ${index + 1}`,
-              })),
-            ]}
-          />
-        )}
-        <label>
-          发布理由
-          <Input.TextArea
-            value={publishReason}
-            maxLength={4000}
-            onChange={(event) => setPublishReason(event.target.value)}
-          />
-        </label>
-        <ConfirmButton
-          label="确认发布"
-          scope={confirmationScope}
-          requiredPermission={{ kind: "business", actions: ["publish-deactivate-and-rollback"] }}
-          availability={
-            confirmationScope &&
-            session &&
-            revision?.status === "ready" &&
-            draftRef &&
-            text(draftRef) === text(revision.reference) &&
-            session.session.currentDraftRef &&
-            text(session.session.currentDraftRef) === text(revision.reference) &&
-            header.state.kind === "ready" &&
-            header.state.value?.kind === "draft" &&
-            header.state.value.data.section === "header" &&
-            header.state.value.data.counts.clauses > 0 &&
-            publishReason.trim() &&
-            publishScopes.length &&
-            publishScopes.every((id) => revision.readyScopeIds?.includes(id) !== false) &&
-            publishArtifacts.includes(text(revision.draftArtifactRef.reference))
-              ? { kind: "allowed" }
-              : { kind: "blocked", reasons: [{ code: "publication-selection-required" }] }
-          }
-          intentRevision={JSON.stringify([
-            session?.session.revision,
-            draftRef,
-            publishScopes,
-            publishArtifacts,
-            publishReason,
-          ])}
-          createPlan={() => {
-            if (!session || header.state.kind !== "ready" || header.state.value?.kind !== "draft")
-              throw new Error("DRAFT_REQUIRED");
-            return plan(
-              prepareRuleCompilation(
-                projectId,
-                compilationConfirmAction(
-                  session,
-                  header.state.value,
-                  publishScopes,
-                  selectedScopeValues,
-                  publishArtifacts,
-                  publishReason,
+                label: `同时发布评分候选 ${index + 1}`,
+              }))}
+            />
+          )}
+          <label>
+            {resolvedIssueIds.length
+              ? `发布及处理理由（本次解决 ${resolvedIssueIds.length} 项）`
+              : "发布理由"}
+            <Input.TextArea
+              value={publishReason}
+              maxLength={4000}
+              onChange={(event) => setPublishReason(event.target.value)}
+            />
+          </label>
+          <ConfirmButton
+            label="确认发布"
+            scope={confirmationScope}
+            requiredPermission={{ kind: "business", actions: ["publish-deactivate-and-rollback"] }}
+            availability={
+              confirmationScope &&
+              session &&
+              revision?.status === "ready" &&
+              draftRef &&
+              text(draftRef) === text(revision.reference) &&
+              session.session.currentDraftRef &&
+              text(session.session.currentDraftRef) === text(revision.reference) &&
+              header.state.kind === "ready" &&
+              header.state.value?.kind === "draft" &&
+              header.state.value.data.section === "header" &&
+              header.state.value.data.counts.clauses > 0 &&
+              publishReason.trim() &&
+              publishScopes.length &&
+              publishScopes.every(eligible)
+                ? { kind: "allowed" }
+                : { kind: "blocked", reasons: [{ code: "publication-selection-required" }] }
+            }
+            intentRevision={JSON.stringify([
+              session?.session.revision,
+              draftRef,
+              publishScopes,
+              publishArtifacts,
+              resolvedIssueIds,
+              publishReason,
+            ])}
+            createPlan={() => {
+              if (!session || header.state.kind !== "ready" || header.state.value?.kind !== "draft")
+                throw new Error("DRAFT_REQUIRED");
+              return plan(
+                prepareRuleCompilation(
+                  projectId,
+                  compilationConfirmAction(
+                    session,
+                    header.state.value,
+                    publishScopes,
+                    selectedScopeValues,
+                    publishArtifacts,
+                    publishReason,
+                    reviewed,
+                  ),
                 ),
-              ),
-              "发布选中范围与规则",
-            );
-          }}
-          submit={send}
-          onSucceeded={() => {
-            afterConfirmation.current = () => {
-              setShowConfirm(false);
-              refresh();
-            };
-          }}
-          onClosed={closeConfirmation}
-        />
+                resolvedIssueIds.length
+                  ? `发布选中范围与规则，解决 ${resolvedIssueIds.length} 项缺项`
+                  : "发布选中范围与规则",
+              );
+            }}
+            submit={send}
+            onSucceeded={() => {
+              afterConfirmation.current = () => {
+                setShowConfirm(false);
+                refresh();
+              };
+            }}
+            onClosed={closeConfirmation}
+          />
+        </div>
       </Modal>
     </div>
   );

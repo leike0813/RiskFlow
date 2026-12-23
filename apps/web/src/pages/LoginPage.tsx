@@ -62,7 +62,6 @@ export default function LoginPage() {
           </span>
           <span className="rf-auth-brand-title">RiskFlow</span>
         </div>
-        <span className="rf-chip rf-chip--neutral">实名认证入口</span>
       </header>
 
       <main className="rf-auth-main">
@@ -73,44 +72,14 @@ export default function LoginPage() {
             </div>
           )}
 
-          <div className="rf-auth-layout">
+          <div className="rf-auth-layout rf-login">
             <section className="rf-auth-aside" aria-label="系统说明">
-              <div className="rf-auth-badges">
-                <span className="rf-chip rf-chip--blue">工程级安全风险工作台</span>
-                <span className="rf-chip">实名认证与角色隔离</span>
-              </div>
               <h2 className="rf-auth-heading">变径盾构站隧一体化建造风险智能识别与评估系统</h2>
-              <p className="rf-auth-desc">
-                统一承载工程准备、资料与监测接入、机理风险识别、量化评估定级、联合预警处置与全链路审计追溯。
-              </p>
-
-              <dl className="rf-auth-facts">
-                <div className="rf-auth-fact-row">
-                  <dt>角色落点</dt>
-                  <dd>按当前账号所属工程与服务端授权进入对应业务或系统管理视图。</dd>
-                </div>
-                <div className="rf-auth-fact-row">
-                  <dt>会话与回跳</dt>
-                  <dd>重新登录后自动回到原目标路径，已暂存的表单草稿可核对后继续提交。</dd>
-                </div>
-                <div className="rf-auth-fact-row">
-                  <dt>首次启用</dt>
-                  <dd>初始口令登录后将进入受限会话并引导完成个人口令设置。</dd>
-                </div>
-              </dl>
-
-              <div className="rf-auth-footnote">
-                所有关键操作与版本发布均纳入审计追溯，登录口令不写入确认摘要或日志。
-              </div>
             </section>
 
             <form className="rf-auth-panel" onSubmit={onSubmit}>
               <div>
-                {/*
-                  页面标题由本页承担：应用外壳只保留跳转目标文本，不再输出第二个一级标题。
-                */}
                 <h1 className="login-title">登录</h1>
-                <p className="login-subtitle">请使用分配的实名账号与口令进入系统。</p>
               </div>
 
               <label className="login-field">
@@ -140,12 +109,8 @@ export default function LoginPage() {
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                   autoComplete="current-password"
-                  aria-describedby="login-password-help"
                   required
                 />
-                <span className="login-field-help" id="login-password-help">
-                  登录口令仅用于本次身份核验。
-                </span>
               </div>
 
               {error !== null && (
@@ -155,11 +120,7 @@ export default function LoginPage() {
               )}
 
               <div className="login-field-help" role="note">
-                <span>首次登录请使用分配的实名账号与初始口令，登录后按提示设置个人口令。</span>
-                <br />
-                <span>
-                  无法登录时请联系所在工程管理员或系统管理员核对账号、成员范围和口令状态；系统不会在登录失败时区分具体原因。
-                </span>
+                无法登录？请联系工程管理员或系统管理员。
               </div>
 
               {/*

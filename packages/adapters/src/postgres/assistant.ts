@@ -52,19 +52,29 @@ export function createAssistantStore(pool: Pool): AssistantStore {
         ({ body }) => body.state === "failed" || body.state === "stopped",
       );
       if (interrupted.length) {
-        const recovered = await pool.query<{ turn_id: string; ref: VersionReference }>(
-          `
-          select a.turn_id,c.result_ref->'reference' as ref from business.assistant_actions a join business.command_receipts c
-          on c.project_id=a.project_id and c.actor_ref=a.actor_id and c.command_id=a.command_id||':start-run' and c.command_kind='workflow.start-run'
+        const pending = await pool.query<{
+          turn_id: string;
+          position: number;
+          ref: VersionReference | null;
+        }>(
+          `select a.turn_id, coalesce((a.target->>'index')::integer,0)+1 as position, c.result_ref->'reference' as ref
+          from business.assistant_actions a left join business.command_receipts c
+          on a.branch in ('startIdentification','startAssessment') and c.project_id=a.project_id
+          and c.actor_ref=a.actor_id and c.command_id=a.command_id||':start-run'
+          and c.command_kind='workflow.start-run' and c.completed_at is not null
           where a.project_id=$1 and a.actor_id=$2 and a.session_id=$3 and a.turn_id=any($4::uuid[])
-          and a.branch in ('startIdentification','startAssessment') and c.completed_at is not null and c.result_ref->'reference' is not null`,
+          and a.receipt is null order by a.turn_id,position`,
           [...args, interrupted.map(({ body }) => body.id)],
         );
-        for (const { body } of interrupted) {
-          const row = recovered.rows.find((r) => r.turn_id === body.id);
-          if (!row || body.actions.length) continue;
-          body.actions.push({ label: "查看本次工作", work: { kind: "run", ref: row.ref } });
-          body.answer = "业务记录已确认受理，请查看本次工作。";
+        const turns = new Map(interrupted.map(({ body }) => [body.id, body]));
+        for (const { turn_id, position, ref } of pending.rows) {
+          const body = turns.get(turn_id)!;
+          if (!ref) (body.unconfirmedItems ??= []).push(position);
+          else
+            body.actions.push({
+              label: "查看第 " + position + " 项工作",
+              work: { kind: "run", ref },
+            });
         }
       }
       return {
@@ -123,6 +133,7 @@ export function createAssistantStore(pool: Pool): AssistantStore {
         if (prior) {
           if (
             prior.text !== message.text ||
+            prior.selectionDigest !== message.selectionDigest ||
             prior.version !== version + 1 ||
             !isDeepStrictEqual(prior.unit, message.unit)
           )
@@ -185,10 +196,15 @@ export function createAssistantStore(pool: Pool): AssistantStore {
         );
       } else {
         const r = await pool.query(
-          "update business.assistant_actions set receipt=$6 where " +
-            whereOwner +
-            " and session_id=$3 and turn_id=$4 and command_id=$5 and receipt is null",
-          [...args, item.receipt],
+          `with recorded as (
+            update business.assistant_actions set receipt=$6
+            where ${whereOwner} and session_id=$3 and turn_id=$4 and command_id=$5
+              and branch=$7 and target=$8::jsonb and receipt is null
+            returning turn_id
+          )
+          update business.assistant_turns set body=jsonb_set(body,'{actions}',body->'actions'||jsonb_build_array($9::jsonb))
+          where ${whereTurn} and id in (select turn_id from recorded)`,
+          [...args, item.receipt, item.branch, item.target, item.link],
         );
         if (!r.rowCount) throw new Error("SESSION_CONFLICT");
       }

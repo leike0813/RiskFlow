@@ -252,6 +252,7 @@ describe.sequential("工程规则编制会话持久化", () => {
     sessionVersionId?: string;
     artifactDraftReference?: VersionReference;
     publicationReady?: boolean;
+    missingInput?: boolean;
     manualSourceIds?: readonly string[];
     scoringRule?: { rule: StructuredScoringRule; sourceIds: readonly string[] };
     retainedScoringMembers?: ReturnType<
@@ -603,17 +604,18 @@ describe.sequential("工程规则编制会话持久化", () => {
                 },
           ]
         : [],
-      issues: options.publicationReady
-        ? []
-        : [
-            {
-              issueId: `${options.id}:issue`,
-              scopeIds: ["A"],
-              reason: "coverage-unknown",
-              description: "合成规则编制样本，待甲方复核",
-              status: "open",
-            },
-          ],
+      issues:
+        options.publicationReady && !options.missingInput
+          ? []
+          : [
+              {
+                issueId: `${options.id}:issue`,
+                scopeIds: ["A"],
+                reason: options.missingInput ? "missing-input" : "coverage-unknown",
+                description: "合成规则编制样本，待甲方复核",
+                status: "open",
+              },
+            ],
       availableScopes: options.preparation.manifest.scopes,
       configurationRefs: [],
     });
@@ -740,6 +742,7 @@ describe.sequential("工程规则编制会话持久化", () => {
       workflowRunRef: identity.runRef,
       validationRef,
       status: options.status,
+      ...(options.missingInput ? { readyScopeIds: [] } : {}),
       requestedAt: baseAt,
       completedAt,
       recordedAt: completedAt,
@@ -1096,6 +1099,7 @@ describe.sequential("工程规则编制会话持久化", () => {
     const preparation = await prepareCurrent("publish-prepare", setup);
     const attempt = await createAttempt({
       id: "publish-attempt",
+      missingInput: true,
       baseSecond: 600,
       preparation,
       status: "ready",
@@ -1130,6 +1134,7 @@ describe.sequential("工程规则编制会话持久化", () => {
           sessionId: session.sessionId,
           expectedRevision: session.revision,
           draftRef: attempt.revision.reference,
+          resolvedIssueIds: ["publish-attempt:issue"],
           clauseInventoryRef: { entityId: "publish-attempt:inventory", versionId: "1" },
           selectedArtifactRefs: [attempt.revision.draftArtifactRef],
           availableScopes: f.manifest.scopes,
@@ -1137,6 +1142,21 @@ describe.sequential("工程规则编制会话持久化", () => {
         },
       }),
     };
+    for (const resolvedIssueIds of [
+      undefined,
+      ["other"],
+      ["publish-attempt:issue", "publish-attempt:issue"],
+    ]) {
+      await expect(
+        f.store.confirmAndPublish({
+          ...request,
+          command: RuleCompilationCommandV1Schema.parse({
+            ...request.command,
+            action: JSON.parse(JSON.stringify({ ...request.command.action, resolvedIssueIds })),
+          }),
+        }),
+      ).rejects.toMatchObject({ code: "BUSINESS_BLOCKED" });
+    }
     await f.fixture.postgres.adminPool.query("REVOKE INSERT ON audit.entries FROM riskflow_app");
     try {
       await expect(f.store.confirmAndPublish(request)).rejects.toBeDefined();
@@ -1209,6 +1229,56 @@ describe.sequential("工程规则编制会话持久化", () => {
         .where("command_id", "=", id)
         .execute(),
     ).toHaveLength(1);
+    if (request.command.action.kind !== "confirm-and-publish") throw new Error();
+    const readAuthorization = await f.world.authorizeBranch(
+      "read-published-issues",
+      "knowledge-modeling.governance-read",
+      [],
+    );
+    expect(
+      await f.store.readCompilation({
+        projectId: f.world.projectId,
+        requestId: "read-published-issues",
+        authorization: readAuthorization,
+        query: RuleCompilationQueryV1Schema.parse({
+          kind: "read-draft",
+          sessionId: session.sessionId,
+          draftRef: attempt.revision.reference,
+          section: "header",
+        }),
+        readSourceLabel: async () => undefined,
+        readSource: async () => ({ blocks: [] }),
+      }),
+    ).toMatchObject({ data: { publishedScopeIds: ["A"] } });
+    const { candidate_artifact_ref } = await f.fixture.runtime.db
+      .selectFrom("business.knowledge_revisions")
+      .select("candidate_artifact_ref")
+      .where("project_id", "=", f.world.projectId)
+      .where("revision_id", "=", ruleReleases[0]!.revision_id)
+      .where("version_id", "=", ruleReleases[0]!.revision_version_id)
+      .executeTakeFirstOrThrow();
+    expect(
+      await f.fixture.readArtifact(
+        ContentArtifactRefV1Schema.parse(candidate_artifact_ref),
+        readAuthorization,
+        "knowledge-modeling.project-rule-set",
+      ),
+    ).toMatchObject({
+      issues: [
+        {
+          issueId: "publish-attempt:issue",
+          status: "resolved",
+          resolution: request.command.action.reason,
+        },
+      ],
+    });
+    expect(
+      await f.fixture.readArtifact(
+        attempt.revision.draftArtifactRef,
+        readAuthorization,
+        "knowledge-modeling.project-rule-draft",
+      ),
+    ).toMatchObject({ issues: [{ issueId: "publish-attempt:issue", status: "open" }] });
     const runtimeId = "prepare-published-rule-runtime";
     const frozen = await f.store.prepareRuntimeSnapshot({
       projectId: f.world.projectId,

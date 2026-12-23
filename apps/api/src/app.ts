@@ -513,6 +513,16 @@ async function prepareBusiness(
       : body.requestedSpatialScopeRefs;
   // 业务单元只定位区段实体，成员覆盖仍由 authorize 判定。
   const branch = input.entry.branch;
+  if (branch === "workflow.resume-run") {
+    const { workflowRunRef } = z
+      .object({ workflowRunRef: WorkflowRunRefV1Schema })
+      .parse(body.payload);
+    const current = await input.ports.resumeAssessmentPreparation?.resolveScope(
+      projectId,
+      workflowRunRef.reference,
+    );
+    scopes = current && [current];
+  }
   if (
     body.unit &&
     scopes?.length === 0 &&
@@ -521,6 +531,12 @@ async function prepareBusiness(
       branch === "risk-assessment.initial" ||
       branch === "risk-assessment.reassessment" ||
       branch === "risk-assessment.historical-backfill" ||
+      branch === "warning-response.record-feedback" ||
+      (branch === "warning-response.read" &&
+        typeof body.payload === "object" &&
+        body.payload !== null &&
+        "operation" in body.payload &&
+        body.payload.operation === "feedback-artifact-catalog") ||
       branch === "warning-response.submit-recommendation" ||
       branch === "warning-response.generate-recommendation" ||
       (branch === "projection.query" &&

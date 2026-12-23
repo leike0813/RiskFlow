@@ -186,6 +186,10 @@ import {
   WarningResponseRecordCommandV1Schema,
   WarningResponseRecordResultV1Schema,
   WorkflowRunRefV1Schema,
+  AssessmentPreparationSnapshotRefV1Schema,
+  ResumeWorkflowRunCommandV1Schema,
+  ResumeWorkflowRunResultV1Schema,
+  type WorkflowPortV1,
   type AgentTaskPortV1,
   type ApplicableRuleSetAssemblyCommandV1,
   type ApplicableRuleSetAssemblyPortV1,
@@ -684,6 +688,7 @@ export interface ApiPortsV1 {
   ) => Promise<{
     runRef: VersionReference;
     terminal: boolean;
+    revision?: { ref: import("@riskflow/contracts/ports").KnowledgeRevisionRefV1; at: string };
     draft?: { sessionId: string; draftRef: VersionReference; at: string };
     steps?: import("@riskflow/contracts").AssistantStep[];
     approval?: VersionReference | undefined;
@@ -743,6 +748,10 @@ export interface ApiPortsV1 {
     ): Promise<IdentificationSupplementResultV1>;
   };
   readonly riskIdentification?: RiskIdentificationPortV1;
+  readonly resumeAssessmentPreparation?: {
+    resolveScope(projectId: string, run: VersionReference): Promise<SpatialScopeRefV1 | undefined>;
+    resumeRun: WorkflowPortV1["resumeRun"];
+  };
   readonly riskAssessment?: RiskAssessmentPortV1;
   readonly warningResponse?: WarningResponsePortV1;
   // C41 人工决定/执行/反馈三分支的独立注入位；未注入时这三个分支不可用（C41 接线 D1）。
@@ -1109,6 +1118,17 @@ const invokeCalibrationGovernance: HttpInvokerV1 = (ports, request) => {
       : governance.decideApproval(command);
 };
 
+const resumeCommand = ResumeWorkflowRunCommandV1Schema.options[0];
+const resumeAssessmentPreparation = resumeCommand.safeExtend({
+  payload: resumeCommand.shape.payload.extend({
+    resumeCause: z.strictObject({
+      kind: z.literal("business-preparation-ready"),
+      preparationRef: z.union([WorkflowRunRefV1Schema, AssessmentPreparationSnapshotRefV1Schema]),
+      supplementPreparationRef: AssessmentPreparationSnapshotRefV1Schema.optional(),
+    }),
+  }),
+});
+
 export const HTTP_ROUTE_CATALOG_V1: readonly HttpRouteEntryV1[] = Object.freeze([
   ...commandRoutes(
     EngineeringDataCommandV1Schema,
@@ -1241,6 +1261,22 @@ export const HTTP_ROUTE_CATALOG_V1: readonly HttpRouteEntryV1[] = Object.freeze(
       ["risk-identification.accept-groups", "accept-groups"],
     ],
   ),
+  {
+    ...route({
+      branch: "workflow.resume-run",
+      mode: "command",
+      domainKind: "resume-run",
+      moduleRequestSchema: resumeAssessmentPreparation,
+      resultSchema: ResumeWorkflowRunResultV1Schema,
+      portKey: "resumeAssessmentPreparation",
+      activationPortKeys: [],
+      invoke: (ports, command) =>
+        ports.resumeAssessmentPreparation?.resumeRun(
+          command as z.infer<typeof resumeAssessmentPreparation>,
+        ) ?? missingPort("resumeAssessmentPreparation"),
+    }),
+    path: "/api/v1/projects/:projectId/commands/risk-assessment.resume-preparation",
+  },
   ...commandRoutes(
     AssessmentStartCommandV1Schema,
     StartWorkflowRunResultV1Schema,

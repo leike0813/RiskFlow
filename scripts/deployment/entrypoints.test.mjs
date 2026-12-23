@@ -149,7 +149,7 @@ describe("knowledge failure settlement source", () => {
 });
 
 describe("内嵌任务等待恢复", () => {
-  const types = ["assessment-scoring", "rule-fact-extraction"];
+  const types = ["assessment-scoring", "calibration-suggestion", "rule-fact-extraction"];
   it.each(types)("%s 只按终态任务恢复精确父等待", async (taskType) => {
     const fact = taskType === "rule-fact-extraction";
     const projectId = "project-scoring-resume";
@@ -282,7 +282,7 @@ describe("内嵌任务等待恢复", () => {
     });
     const resumeRun = vi.fn(async () => undefined);
     const onTaskSettled = vi.fn();
-    const listAssessmentScoringWaits = vi.fn(async () => waits);
+    const listAssessmentAgentWaits = vi.fn(async () => waits);
     const runner = createDeploymentAgentRunnerV1({
       foundation: {
         config: { instanceId: "worker", worker: { leaseTimeoutMs: 30000, maxConcurrency: 1 } },
@@ -308,7 +308,7 @@ describe("内嵌任务等待恢复", () => {
       riskFlow: { api: { workflow: { resumeRun } } },
       workflowAdapter: fact
         ? {
-            listIdentificationFactWaits: listAssessmentScoringWaits,
+            listIdentificationFactWaits: listAssessmentAgentWaits,
             readEventParentRun: async ({ identificationRunRef }) =>
               (
                 await readLatestRunState({
@@ -317,13 +317,13 @@ describe("内嵌任务等待恢复", () => {
                 })
               ).state.parentRunRef,
           }
-        : { listAssessmentScoringWaits },
+        : { listAssessmentAgentWaits },
       onTaskSettled,
     });
 
     expect(await runner.runOnce()).toMatchObject({ processedTasks: 0, settledFailures: 0 });
     expect(tasks.claim).toHaveBeenCalledOnce();
-    expect(listAssessmentScoringWaits).toHaveBeenCalledOnce();
+    expect(listAssessmentAgentWaits).toHaveBeenCalledOnce();
     expect(tasks.getTask.mock.calls.map(([taskRef]) => taskRef)).toEqual(
       waits.map(({ agentTaskRef }) => agentTaskRef),
     );

@@ -20,6 +20,30 @@ it("同阶段从等待任务转为等待审批时保留两个事件", async () =
   const run = await createAssistantRunReader(pool)("project", ref, ref, "member");
   expect(run.steps.map((step) => step.waitingKind)).toEqual(["agent-task", "approval"]);
 });
+
+it("父运行已因评估失败终止时不再提示继续", async () => {
+  const work = { kind: "run", ref: { entityId: "assessment", versionId: "1" } };
+  const results = [
+    [
+      {
+        ...work,
+        created_at: new Date(),
+        entry_mode: "assess",
+        result_kind: "run-state",
+        stage: "result-summary",
+      },
+    ],
+    [],
+    [{ kind: "failure", stage: "result-summary", recorded_at: new Date() }],
+  ];
+  const directory = createAssistantDirectory({
+    query: async () => ({ rows: results.shift() ?? [] }),
+  });
+  expect(await directory("project", "member", { work }, "scope")).toMatchObject({
+    items: [{ status: "failed" }],
+    steps: [{ kind: "failure", summary: expect.any(String) }],
+  });
+});
 it("发布新提示不替换会话已冻结的版本", async () => {
   const ref = { entityId: "assistant-dialog", versionId: "1" };
   const governance = {
@@ -37,17 +61,18 @@ it("发布新提示不替换会话已冻结的版本", async () => {
 
 it("待本人回应的规则事实任务在工作与关联任务中均为等待", async () => {
   const ref = { entityId: "extract", versionId: "1" };
-  const work = { kind: "standalone", ref };
+  const work = { kind: "run", ref };
   const taskType = "rule-fact-extraction";
   const status = "waiting-user-confirmation";
   const at = new Date();
   const factTask = { reference: ref, taskType };
   const results = [
-    [{ ...work, created_at: at, task_type: taskType, status }],
+    [{ ...work, created_at: at, entry_mode: "identify-and-assess", result_kind: "waiting" }],
     [{ taskRef: ref, taskType, factTask, status, at }],
-    [],
   ];
-  const directory = createAssistantDirectory({ query: async () => ({ rows: results.shift() }) });
+  const directory = createAssistantDirectory({
+    query: async () => ({ rows: results.shift() ?? [] }),
+  });
   const result = await directory("project", "member", { work }, "scope");
   expect(result).toMatchObject({
     items: [{ status: "waiting" }],

@@ -103,23 +103,10 @@ export const ASSESSMENT_ROUTE_TITLES = {
 /** 评估域主标题：列表页与详情页同源，不另造技术名称。 */
 export const ASSESSMENT_TITLE = ASSESSMENT_ROUTE_TITLES["/assessment"];
 
-/**
- * 准备缺项种类的可读标签：缺项种类由既有读面给出，标签只在这里维护一份。
- * 处置与运行页的等待缺项也读同一份映射，不另立一套。
- */
-export const ASSESSMENT_PREPARATION_MISSING_LABELS_V1: Readonly<Record<string, string>> = {
-  materials: "工程资料",
-  knowledge: "知识库",
-  "scoring-configuration": "评分配置",
-  "response-configuration": "处置配置",
-  "forecast-configuration": "预测配置",
-  "calibration-configuration": "校准配置",
-  "human-review": "人工审核",
-};
-
-/** 缺项标签：未知种类按读面给出的原值呈现，不折叠成别的种类。 */
-export const assessmentPreparationMissingLabel = (kind: string): string =>
-  ASSESSMENT_PREPARATION_MISSING_LABELS_V1[kind] ?? kind;
+export {
+  ASSESSMENT_PREPARATION_MISSING_LABELS_V1,
+  assessmentPreparationMissingLabel,
+} from "@riskflow/contracts";
 
 /**
  * 候选目录请求：两类风险输入都携带同一空间范围引用。
@@ -182,6 +169,19 @@ export const uniqueApplicabilitySnapshotRefV1 = (input: {
   input.selected === null && !input.hasNextPage && input.items.length === 1
     ? input.items[0]!.snapshotRef
     : null;
+
+export const pendingRiskStartPathV1 = (
+  projectPath: (path: string) => string,
+  riskInput: KindRef,
+  allScopes: boolean,
+): string | null =>
+  allScopes
+    ? null
+    : projectPath(
+        `assessment?mode=start&riskKind=${encodeURIComponent(riskInput.kind)}` +
+          `&riskId=${encodeURIComponent(riskInput.reference.entityId)}` +
+          `&riskVersion=${encodeURIComponent(riskInput.reference.versionId)}`,
+      );
 
 /** 当前页只有唯一风险输入且无后续页时，才自动带入该风险对象。 */
 export const uniquePendingRiskInputV1 = <T extends { readonly riskInput: KindRef }>(input: {
@@ -330,6 +330,7 @@ export interface AssessmentConclusionSideV1 {
 
 /** 最新未确认预警侧的事实：触发类型、等级、发生时刻与来源评估记录引用。 */
 export interface LatestWarningSideV1 {
+  readonly riskLevelOrdinal?: number;
   readonly warningRecordRef: KindRef;
   readonly assessmentRecordRef: KindRef;
   readonly triggerType: string;
@@ -422,6 +423,7 @@ export const latestUnacknowledgedWarningV1 = (
     warningRecordRef: item.warningRecordRef,
     assessmentRecordRef: item.assessmentRecordRef,
     triggerType: item.triggerType,
+    ...(item.riskLevelOrdinal === undefined ? {} : { riskLevelOrdinal: item.riskLevelOrdinal }),
     warningLevel: item.warningLevel,
     occurredAt: item.occurredAt,
   };

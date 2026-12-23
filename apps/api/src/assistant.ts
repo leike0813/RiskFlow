@@ -28,6 +28,7 @@ import {
 } from "./http.js";
 import {
   assistantOperations,
+  AssistantRejection,
   preflight,
   executeAssistantOperation,
   type AssistantToolContext,
@@ -655,7 +656,15 @@ export async function serveAssistant(input: Input): Promise<FastifyReply> {
                       args,
                       action.commandId,
                       preparation,
-                    );
+                    ).catch((error: unknown) => {
+                      if (!(error instanceof AssistantRejection)) throw error;
+                      return {
+                        rejected: true,
+                        receipt: { kind: "rejected" },
+                        outcome: error.message,
+                        link: { label: "未受理" },
+                      };
+                    });
                     await store.action(scope, id, turnId, {
                       ...action,
                       receipt: result.receipt,

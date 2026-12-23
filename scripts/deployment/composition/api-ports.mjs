@@ -16,6 +16,7 @@
  * 不引入 fake SQL/结果/默认策略，不做服务器、模型调用或依赖变更。
  */
 
+import { readUnitPlacement } from "../../../packages/adapters/dist/evaluation-units/unit-placement.js";
 import { clearTimeout, setTimeout } from "node:timers";
 import { createRecordReassignment } from "../../../packages/adapters/dist/identification/candidate-finalization/index.js";
 import { createRegisteredResourceAuthorizerV1 } from "../../../packages/adapters/dist/auth/index.js";
@@ -557,6 +558,26 @@ export const createDeploymentApiPortsV1 = (options) => {
     riskIdentification: options.riskIdentification,
     identificationSupplement: options.identificationSupplement,
     riskIdentificationRead: options.riskIdentificationRead,
+    ...(options.workflow?.resumeRun
+      ? {
+          resumeAssessmentPreparation: {
+            async resolveScope(projectId, run) {
+              const unit = await readUnitPlacement(options.db, projectId, {
+                factKind: "workflow-run",
+                ...run,
+              });
+              return (
+                unit &&
+                options.access.readCurrentSpatialScopeRef(
+                  projectId,
+                  unit.businessSpatialScopeRef.reference.entityId,
+                )
+              );
+            },
+            resumeRun: (command) => options.workflow.resumeRun(command),
+          },
+        }
+      : {}),
     riskAssessment: options.riskAssessment,
     riskAssessmentRead: options.riskAssessmentRead,
     warningResponse: warningResponseFor(options),

@@ -1,5 +1,6 @@
 import { useState, type ReactElement } from "react";
 import { Link } from "react-router-dom";
+import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
 import { Card } from "../components/Card";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { PageStateView } from "../components/PageStateView";
@@ -11,6 +12,17 @@ import { ResponseRecordLink } from "./responseShared";
 import { DeviationViewV1Schema, type DeviationViewV1 } from "@riskflow/contracts/ports";
 import { DeviationRecordSchema, type DeviationRecord } from "@riskflow/contracts/records";
 import "./assessment-response.css";
+
+const directionLabels: Record<string, string> = {
+  "actual-above": "实测高于预测",
+  "actual-below": "实测低于预测",
+  equal: "实测与预测相同",
+};
+const basisLabels: Record<string, string> = {
+  absolute: "绝对偏差",
+  relative: "相对偏差",
+  "risk-level-step": "风险等级差",
+};
 
 const scalarText = (value: unknown): string =>
   value === undefined
@@ -49,7 +61,7 @@ const evidenceText = (value: unknown): string => {
 };
 
 const riskStateText = (value: DeviationRecord["predictedRiskChange"]): string =>
-  `P ${value.likelihoodScore} · C ${value.consequenceScore} · 等级 ${value.riskLevel}`;
+  `P ${value.likelihoodScore} · C ${value.consequenceScore}`;
 
 const reviewStatusText: Readonly<Record<DeviationRecord["reviewStatus"], string>> = {
   pending: "待复核",
@@ -139,10 +151,9 @@ export default function ResponseFeedbackSection(input: ResponseFeedbackSectionPr
                   <VersionRefText reference={value.feedbackRef.reference} />
                 </FieldRow>
                 <FieldRow label="执行记录">
-                  <ResponseRecordLink
-                    recordRef={value.executionRef}
-                    onNavigate={input.onNavigate}
-                  />
+                  <ResponseRecordLink recordRef={value.executionRef} onNavigate={input.onNavigate}>
+                    查看执行记录
+                  </ResponseRecordLink>
                 </FieldRow>
                 <FieldRow label="处置后监测快照">
                   <VersionRefText reference={value.postActionMonitoringSnapshotRef.reference} />
@@ -160,9 +171,7 @@ export default function ResponseFeedbackSection(input: ResponseFeedbackSectionPr
                     查看处置后评估
                   </Link>
                 </FieldRow>
-                <FieldRow label="反馈时间">
-                  <span className="mono">{value.occurredAt}</span>
-                </FieldRow>
+                <FieldRow label="反馈时间">{formatLocalDateTimeV1(value.occurredAt)}</FieldRow>
                 <FieldRow label="预测可用性">
                   {value.forecastAvailability.kind === "available" ? (
                     <StatusTag tone="success">预测已给出取值</StatusTag>
@@ -210,9 +219,6 @@ export default function ResponseFeedbackSection(input: ResponseFeedbackSectionPr
                             {reviewStatusText[publicDeviation.reviewStatus]}
                           </StatusTag>
                         </FieldRow>
-                        <FieldRow label="校准建议">
-                          {publicDeviation.calibrationRecommendation}
-                        </FieldRow>
                         <FieldRow label="依据">
                           {publicDeviation.evidenceReferences.length} 条已登记证据
                         </FieldRow>
@@ -242,7 +248,6 @@ export default function ResponseFeedbackSection(input: ResponseFeedbackSectionPr
                   <p className="ar-note">无法读取偏差，请核对预测和实测记录。</p>
                 ) : (
                   <dl>
-                    <FieldRow label="指标">{privateDeviation.targetIndicatorId}</FieldRow>
                     <FieldRow label="预计值">
                       {scalarText(privateDeviation.predictedValue)}
                       {privateDeviation.unit === "" ? "" : `（${privateDeviation.unit}）`}
@@ -253,7 +258,8 @@ export default function ResponseFeedbackSection(input: ResponseFeedbackSectionPr
                     </FieldRow>
                     <FieldRow label="偏差">
                       {scalarText(privateDeviation.deviationValue)}
-                      {privateDeviation.direction === "" ? "" : ` · ${privateDeviation.direction}`}
+                      {directionLabels[privateDeviation.direction] &&
+                        ` · ${directionLabels[privateDeviation.direction]}`}
                     </FieldRow>
                     <FieldRow label="是否需复核">
                       <StatusTag tone={privateDeviation.thresholdExceeded ? "review" : "neutral"}>
@@ -263,9 +269,12 @@ export default function ResponseFeedbackSection(input: ResponseFeedbackSectionPr
                       </StatusTag>
                     </FieldRow>
                     <FieldRow label="依据">
-                      {privateDeviation.basis} · {privateDeviation.evidenceReferences.length} 条证据
+                      {basisLabels[privateDeviation.basis] ?? "偏差计算"} ·{" "}
+                      {privateDeviation.evidenceReferences.length} 条证据
                     </FieldRow>
-                    <FieldRow label="计算时间">{privateDeviation.computedAt}</FieldRow>
+                    <FieldRow label="计算时间">
+                      {formatLocalDateTimeV1(privateDeviation.computedAt)}
+                    </FieldRow>
                   </dl>
                 )}
                 <TechnicalDetails
@@ -281,6 +290,10 @@ export default function ResponseFeedbackSection(input: ResponseFeedbackSectionPr
                     ...(privateDeviation === null
                       ? []
                       : [
+                          {
+                            label: "指标编号",
+                            value: privateDeviation.targetIndicatorId,
+                          },
                           {
                             label: "冻结偏差策略",
                             value: `${privateDeviation.deviationPolicyRef.entityId} · ${privateDeviation.deviationPolicyRef.versionId}`,
@@ -302,7 +315,7 @@ export default function ResponseFeedbackSection(input: ResponseFeedbackSectionPr
             <Card title="校准建议" style={{ marginTop: 16 }}>
               {governance.kind === "failed" ? (
                 <>
-                  <p className="ar-note">校准建议当前不可用（{governance.errorCode}）。</p>
+                  <p className="ar-note">暂时无法读取校准建议。</p>
                   <button type="button" className="ar-chip" onClick={feedback.retry}>
                     重试
                   </button>
@@ -313,7 +326,9 @@ export default function ResponseFeedbackSection(input: ResponseFeedbackSectionPr
                 <ul className="ar-ref-list">
                   {governance.calibrationRefs.map((ref) => (
                     <li key={ref.reference.entityId}>
-                      <ResponseRecordLink recordRef={ref} onNavigate={input.onNavigate} />
+                      <ResponseRecordLink recordRef={ref} onNavigate={input.onNavigate}>
+                        查看校准建议（第 {ref.reference.versionId} 版）
+                      </ResponseRecordLink>
                     </li>
                   ))}
                 </ul>

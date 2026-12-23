@@ -247,6 +247,7 @@ export const createProjectRuleReportBasisReaderV1 = ({
 });
 
 export const createAssessmentGovernedInputProviderV1 = ({
+  readRiskRecord,
   ruleStore,
   artifactStore,
   authorize,
@@ -484,7 +485,25 @@ export const createAssessmentGovernedInputProviderV1 = ({
         requestedSourceVersionRefs: [],
       });
       const subject = { kind: "risk-event", riskInput: input.preparation.riskInput };
-      const scopes = new Set();
+      let nodeId;
+      if (subject.riskInput.kind === "standardized-risk-record") {
+        const read = await readRiskRecord({
+          projectId: input.projectId,
+          actorId: input.actorId,
+          requestedAt: input.requestedAt,
+          queryId: input.requestId,
+          riskRecordRef: subject.riskInput,
+        });
+        if (read.kind === "failed") throw read.error;
+        if (
+          read.kind !== "succeeded" ||
+          !isDeepStrictEqual(read.result.riskRecordRef, subject.riskInput) ||
+          !read.result.record.processNodeId
+        )
+          throw new TypeError("ASSESSMENT_RISK_RECORD_MISMATCH");
+        nodeId = read.result.record.processNodeId;
+      }
+      const scopes = new Map();
       let afterDefinitionId;
       let scanned = 0;
       do {
@@ -499,8 +518,14 @@ export const createAssessmentGovernedInputProviderV1 = ({
         if (scanned > 10000) throw new RangeError("project rule definition limit");
         for (const publication of page.items)
           for (const scope of publication.document.availableScopes)
-            if (projectRuleScopeCoversSpace(scope, input.preparation.spatialScopeRef)) {
-              scopes.add(scope.scopeId);
+            if (
+              projectRuleScopeCoversSpace(scope, input.preparation.spatialScopeRef) &&
+              (!nodeId || scope.processNodeIds.includes(nodeId))
+            ) {
+              const previous = scopes.get(scope.scopeId);
+              if (previous && !isDeepStrictEqual(previous, publication.releaseRef))
+                return blocked("project-rule-selection-required");
+              scopes.set(scope.scopeId, nodeId ? publication.releaseRef : undefined);
               if (scopes.size > 512) throw new RangeError("project rule runtime scope limit");
             }
         if (page.nextCursor && page.nextCursor === afterDefinitionId)
@@ -514,8 +539,9 @@ export const createAssessmentGovernedInputProviderV1 = ({
         authorization,
         projectRevisionRef: input.preparation.projectRevisionRef,
         observedAt: input.businessAt,
-        scopes: [...scopes].map((scopeId) => ({
+        scopes: [...scopes].map(([scopeId, releaseRef]) => ({
           scopeId,
+          ...(releaseRef ? { releaseRef } : {}),
           contexts: [
             {
               subject,
@@ -1147,7 +1173,15 @@ const startEmbeddedTask = async ({
   return { kind: "completed", agentTaskRef: taskRef, agentTaskResultRef: observed.result };
 };
 
-const artifactSourceScope = (manifest) => ({
+const artifactSourceScope = (manifest, run) => ({
+  requestedSpatialScopeRefs: [
+    ...new Map(
+      [...manifest.access.spatialScopeRefs, ...run.authorization.spatialScopeRefs].map((scope) => [
+        scope.reference.entityId,
+        scope,
+      ]),
+    ).values(),
+  ],
   requestedSourceVersionRefs: [
     ...new Map(
       manifest.evidenceReferences
@@ -1254,17 +1288,7 @@ export const createDeploymentRecommendationAgentV1 = ({
         );
         if (manifest?.access.projectId !== input.run.projectId)
           return { kind: "failed", reasonCode: "measure-candidates-unavailable" };
-        sourceScope = {
-          ...artifactSourceScope(manifest),
-          requestedSpatialScopeRefs: [
-            ...new Map(
-              [
-                ...manifest.access.spatialScopeRefs,
-                ...input.run.authorization.spatialScopeRefs,
-              ].map((scope) => [scope.reference.entityId, scope]),
-            ).values(),
-          ],
-        };
+        sourceScope = artifactSourceScope(manifest, input.run);
       }
       const policy = ResponseAgentPolicyV1Schema.parse(
         policyCatalog === undefined
@@ -1400,7 +1424,7 @@ export const createDeploymentCalibrationAgentV1 = ({
         policy,
         taskType: CALIBRATION_AGENT_TASK_TYPE_V1,
         frozenInputRef: input.frozenInputRef,
-        sourceScope: artifactSourceScope(manifest),
+        sourceScope: artifactSourceScope(manifest, input.run),
       });
       if (result.kind !== "completed") return result;
       if (result.agentTaskResultRef.candidateRef === undefined) {
@@ -1595,8 +1619,27 @@ export const createDeploymentAssessmentV1 = (options) => {
       }),
     );
 
+  const readRiskRecord = async ({ projectId, actorId, requestedAt, queryId, riskRecordRef }) => {
+    const requestId = `${queryId}:risk`;
+    return identificationRead.read({
+      kind: "record-read",
+      projectId,
+      actorId,
+      requestedAt,
+      queryId: requestId,
+      authorization: await authorizeDownstream({
+        projectId,
+        actorId,
+        branch: "risk-identification.record-read",
+        invocationId: requestId,
+      }),
+      payload: { riskRecordRef },
+    });
+  };
+
   const riskAssessment = createPostgresRiskAssessmentEngine({
     governedInput: createAssessmentGovernedInputProviderV1({
+      readRiskRecord,
       tasks: agentTasks,
       factRuntime: options.ruleFacts,
       policies: resolveDeploymentPolicies,
@@ -1729,20 +1772,12 @@ export const createDeploymentAssessmentV1 = (options) => {
 
   const recommendation = createPostgresRecommendationAdapter({
     async readRiskMechanisms({ projectId, actorId, requestedAt, queryId, riskRecordRef }) {
-      const requestId = `${queryId}:risk`;
-      const read = await identificationRead.read({
-        kind: "record-read",
+      const read = await readRiskRecord({
         projectId,
         actorId,
         requestedAt,
-        queryId: requestId,
-        authorization: await authorizeDownstream({
-          projectId,
-          actorId,
-          branch: "risk-identification.record-read",
-          invocationId: requestId,
-        }),
-        payload: { riskRecordRef },
+        queryId,
+        riskRecordRef,
       });
       if (read.kind !== "succeeded" || read.result.riskMechanismContext.kind !== "ready") return;
       return {

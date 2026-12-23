@@ -174,7 +174,6 @@ export function EvidenceDrawerShell({
               <Icon name="doc" size={16} />
               {title}
             </span>
-            <span className="evidence-drawer-sub">经受控权限读取定位摘要，不呈现资料正文</span>
           </div>
           <button
             ref={closeBtnRef}

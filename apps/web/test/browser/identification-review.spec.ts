@@ -740,6 +740,7 @@ test("评分复核缺少资料时呈现证据提示并可退回补资料", async
   );
   await expect(review.locator('[data-scoring-insufficient="true"]')).toContainText("补充资料");
 
+  await expect(page.locator('[data-review-decision="approve-candidate"]')).toHaveCount(0);
   const sendBack = page.locator('[data-review-decision="return-for-revision"] button');
   await expect(sendBack).toBeDisabled();
   await page.getByLabel(/理由（退回/).fill("缺少该指标的测量依据");

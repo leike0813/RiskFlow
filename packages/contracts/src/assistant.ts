@@ -1,6 +1,7 @@
-import { SiteNoteV1Schema } from "./ports/index.js";
+import { AssessmentSourceFieldFactsV1Schema, SiteNoteV1Schema } from "./ports/index.js";
 import { z } from "zod";
 import {
+  EvidenceReferenceSchema,
   EvaluationUnitRefV1Schema,
   IsoDateTimeSchema,
   VersionReferenceSchema,
@@ -11,6 +12,12 @@ const id = z.uuid();
 const version = z.int().nonnegative();
 const unit = EvaluationUnitRefV1Schema.optional();
 const message = z.string().trim().min(1).max(8192);
+export const standaloneTaskTypes: readonly string[] = [
+  "data-cleaning",
+  "source-ingestion",
+  "knowledge-authoring",
+  "project-rule-compilation",
+];
 export const AssistantWorkKeySchema = z.strictObject({
   kind: z.enum(["run", "standalone"]),
   ref: VersionReferenceSchema,
@@ -45,6 +52,37 @@ export const recommendationBlockMessage = (code: string) =>
 
 const selection = z.discriminatedUnion("kind", [
   SiteNoteV1Schema,
+  z.strictObject({
+    kind: z.literal("freezeAssessment"),
+    risk: VersionReferenceSchema,
+    projectRevision: VersionReferenceSchema,
+    applicability: VersionReferenceSchema,
+    snapshots: z.array(VersionReferenceSchema).max(64),
+    sources: z.array(VersionReferenceSchema).max(256),
+    sourceFieldFacts: AssessmentSourceFieldFactsV1Schema.optional(),
+    supplementaryEvidenceReferences: z.array(EvidenceReferenceSchema).min(1).max(256).optional(),
+  }),
+  z.strictObject({ kind: z.literal("startAssessment"), preparation: VersionReferenceSchema }),
+  z.strictObject({
+    kind: z.literal("freezeMonitoring"),
+    series: VersionReferenceSchema,
+    policy: VersionReferenceSchema,
+    cutoff: IsoDateTimeSchema,
+  }),
+  z.strictObject({
+    kind: z.literal("recordExecution"),
+    recommendation: VersionReferenceSchema,
+    occurredAt: IsoDateTimeSchema,
+    evidence: z.array(EvidenceReferenceSchema).min(1),
+  }),
+  z.strictObject({
+    kind: z.literal("recordFeedback"),
+    execution: VersionReferenceSchema,
+    snapshot: VersionReferenceSchema,
+    artifact: VersionReferenceSchema,
+    assessment: VersionReferenceSchema,
+    occurredAt: IsoDateTimeSchema,
+  }),
   z.strictObject({
     kind: z.literal("generateRecommendation"),
     task: VersionReferenceSchema,
@@ -100,6 +138,11 @@ export const DEFINITION_TYPE_LABELS_V1 = {
 
 export const selectionActions = {
   "record-site-note": ["登记", "现场说明"],
+  freezeAssessment: ["冻结", "评估输入"],
+  startAssessment: ["启动", "评估"],
+  freezeMonitoring: ["冻结", "监测快照"],
+  recordExecution: ["登记", "执行记录"],
+  recordFeedback: ["登记", "处置反馈"],
   registerSource: ["登记", "资料"],
   registerMonitoring: ["登记", "监测记录"],
   compileRuleDraft: ["编制", "规则草稿"],
@@ -132,6 +175,8 @@ export function directRequest(
 export function acceptsSelection(text: string, selected: AssistantSelection) {
   const [verb, object] = selectionActions[selected.kind];
   const qualifiers = ["当前", "选中", "这份", "本次", "这条"];
+  if (selected.kind === "registerSource")
+    return directRequest(text, ["登记为工程资料", verb], [object], [...qualifiers, "工程"]);
   if (selected.kind === "generateRecommendation") qualifiers.push("现场记录", "现场", "根据", "按");
   if (selected.kind === "saveKnowledgeDraft") {
     const pkg = selected.draft.candidatePackage;
@@ -312,3 +357,17 @@ export const AssistantStreamEventSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("error"), turnId: id, message: z.string() }),
 ]);
 export type AssistantStreamEvent = z.infer<typeof AssistantStreamEventSchema>;
+
+export const ASSESSMENT_PREPARATION_MISSING_LABELS_V1: Readonly<Record<string, string>> = {
+  materials: "工程资料",
+  knowledge: "知识库",
+  "scoring-configuration": "评分配置",
+  "response-configuration": "处置配置",
+  "forecast-configuration": "预测配置",
+  "calibration-configuration": "校准配置",
+  "human-review": "人工审核",
+};
+
+/** 缺项标签：未知种类按读面给出的原值呈现，不折叠成别的种类。 */
+export const assessmentPreparationMissingLabel = (kind: string): string =>
+  ASSESSMENT_PREPARATION_MISSING_LABELS_V1[kind] ?? kind;

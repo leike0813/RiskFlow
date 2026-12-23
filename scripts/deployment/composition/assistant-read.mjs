@@ -1,3 +1,4 @@
+import { standaloneTaskTypes } from "../../../packages/contracts/dist/assistant.js";
 import { mapAgentInternalStatus } from "../../../packages/core/dist/agent-runtime/index.js";
 import { identificationRunIdentityFor } from "../../../apps/worker/dist/identification/graph/index.js";
 export function assistantStarts(pool) {
@@ -68,6 +69,13 @@ export function identificationFor({ runtime, config }) {
     return child?.result_ref.reference;
   };
 }
+// 反馈分段没有初评准备快照。根运行的等待事实直接登记了精确校准任务。
+const calibrationRoot = `select c.result_ref->'reference' from business.workflow_graph_results w
+ join business.command_receipts c on c.project_id=w.project_id and c.run_id=w.run_id and c.command_kind='workflow.start-run'
+ where a.task_type='calibration-suggestion' and w.project_id=a.project_id
+ and w.entry_mode='record-response-feedback' and w.result_kind='waiting'
+ and w.waiting_ref->'agentTaskRef'=a.agent_task_ref`;
+
 export function createAssistantRunReader(pool) {
   return async (projectId, taskRef, parent, actorId) => {
     const {
@@ -76,6 +84,7 @@ export function createAssistantRunReader(pool) {
       `
  select a.task_type,
  coalesce(
+ (${calibrationRoot} limit 1),
  (select p.causal_run_ref->'reference' from business.workflow_graph_results g
  join business.assessment_preparation_snapshots p on p.project_id=g.project_id
  and p.snapshot_id=g.entry_identity->>'entityId' and p.version_id=g.entry_identity->>'versionId'
@@ -85,12 +94,16 @@ export function createAssistantRunReader(pool) {
  (select i.parent_run_ref->'reference' from business.identification_graph_results i
  where i.project_id=a.project_id and i.run_id=$4 and i.parent_run_ref is not null limit 1)) as root,
  case a.task_type
- when 'knowledge-authoring' then exists(select 1 from business.identification_knowledge_authoring_attempts k
-   where k.project_id=a.project_id and k.agent_task_ref=a.agent_task_ref and k.stage='completed'
-    and k.result_revision_ref is not null)
  when 'source-ingestion' then exists(select 1 from business.source_ingestion_workspaces s where s.project_id=a.project_id and s.agent_task_ref=a.agent_task_ref and s.status='confirmed')
  when 'data-cleaning' then exists(select 1 from business.data_cleaning_results d where d.project_id=a.project_id and d.agent_task_ref=a.agent_task_ref)
  else false end as finished,
+ (select jsonb_build_object('ref',k.result_revision_ref,'at',r.recorded_at)
+   from business.identification_knowledge_authoring_attempts k
+   join business.knowledge_revisions r on r.project_id=k.project_id
+    and r.revision_id=k.result_revision_ref->'reference'->>'entityId'
+    and r.version_id=k.result_revision_ref->'reference'->>'versionId'
+   where a.task_type='knowledge-authoring' and k.project_id=a.project_id
+    and k.agent_task_ref=a.agent_task_ref and k.stage='completed') as revision,
  (select jsonb_build_object('sessionId',r.session_id,'draftRef',r.revision_record->'reference','at',r.recorded_at)
    from business.rule_compilation_revisions r
    where a.task_type='project-rule-compilation' and r.project_id=a.project_id
@@ -102,7 +115,12 @@ export function createAssistantRunReader(pool) {
     if (!row) throw new Error("TASK_UNAVAILABLE");
     const runRef = row.root ?? parent;
     if (!row.root)
-      return { runRef, terminal: row.finished || !!row.draft, draft: row.draft ?? undefined };
+      return {
+        runRef,
+        terminal: row.finished || !!row.draft || !!row.revision,
+        ...(row.revision ? { revision: row.revision } : {}),
+        draft: row.draft ?? undefined,
+      };
     const run = await pool.query(
       `select 1 from business.workflow_graph_results g
  join business.command_receipts c on c.project_id=g.project_id and c.run_id=g.run_id
@@ -130,6 +148,12 @@ export function createAssistantRunReader(pool) {
   };
 }
 
+// 评估子运行终止时，父图只写汇总阶段状态。正常进入汇总时同版本还有阶段结果。
+const assessmentFailure = `(g.result_kind='run-state' and g.stage='result-summary'
+  and not exists(select 1 from business.workflow_graph_results sibling
+    where sibling.project_id=g.project_id and sibling.run_id=g.run_id
+    and sibling.run_version_id=g.run_version_id and sibling.result_kind<>'run-state'))`;
+
 async function readRunSteps(pool, projectId, runRef, actorId, cursor, owner) {
   const events = await pool.query(
     `select result_id,result_version_id,recorded_at::text as boundary,case when route_kind='human-decision-committed' then 'response'
@@ -138,11 +162,11 @@ async function readRunSteps(pool, projectId, runRef, actorId, cursor, owner) {
         when result_kind='entry-snapshot' then 'start'
         when result_kind='waiting' then 'wait'
         when result_kind='run-result' then 'finish'
-        when result_kind='workflow-error' then 'failure'
+        when result_kind in ('workflow-error','run-state') then 'failure'
         else 'step' end as kind, stage, recorded_at, actor_ref, waiting_ref->>'kind' as waiting_kind,
         waiting_ref->'approvalSubmissionRef'->'reference' as approval
-       from business.workflow_graph_results where project_id=$1 and run_id=$2
-       and (result_kind in ('entry-snapshot','stage-result','waiting','run-result','workflow-error') or route_kind in ('human-decision-committed','risk-record-accepted','assessment-sub-run'))
+       from business.workflow_graph_results g where project_id=$1 and run_id=$2
+       and (${assessmentFailure} or result_kind in ('entry-snapshot','stage-result','waiting','run-result','workflow-error') or route_kind in ('human-decision-committed','risk-record-accepted','assessment-sub-run'))
        and ($3::timestamptz is null or (recorded_at,result_id,result_version_id)<($3,$4,$5))
        order by recorded_at desc,result_id desc,result_version_id desc limit 65`,
     [projectId, runRef.entityId, cursor?.at, cursor?.key, cursor?.version],
@@ -177,6 +201,9 @@ async function readRunSteps(pool, projectId, runRef, actorId, cursor, owner) {
           id: JSON.stringify([result_id, result_version_id]),
           origin: kind === "response" ? "user" : "system",
           kind,
+          ...(kind === "failure" && stage === "result-summary"
+            ? { summary: "评估已终止，未能完成本次运行" }
+            : {}),
           ...(waiting_kind ? { waitingKind: waiting_kind } : {}),
           ...(kind === "start" || kind === "response" ? { mine: actor_ref === actorId } : {}),
           ...(stage ? { stage } : {}),
@@ -197,15 +224,7 @@ const workTitles = {
   "source-ingestion": "资料解析",
   "project-rule-compilation": "工程规则编制",
   "knowledge-authoring": "知识编制",
-  "rule-fact-extraction": "规则事实抽取",
 };
-const independentTypes = [
-  "data-cleaning",
-  "source-ingestion",
-  "knowledge-authoring",
-  "rule-fact-extraction",
-  "project-rule-compilation",
-];
 const directorySql = `
 with candidates as (
  (select 'run' as kind,c.created_at,c.command_id as key,c.result_ref->'reference' as ref,
@@ -244,8 +263,8 @@ select p.*,placement.scope,p.created_at::text as boundary,g.entry_mode,g.stage,g
     and u.engineering_process_entity_id=$7->'engineeringProcessRef'->'reference'->>'entityId'
     and u.engineering_process_version_id=$7->'engineeringProcessRef'->'reference'->>'versionId') end as in_unit
 from page p left join lateral (
- select entry_mode,stage,result_kind,waiting_ref from business.workflow_graph_results
- where project_id=$1 and run_id=p.ref->>'entityId' and result_kind in ('run-result','waiting','stage-result','entry-snapshot','workflow-error','route-decision')
+ select entry_mode,stage,result_kind,waiting_ref from business.workflow_graph_results g
+ where project_id=$1 and run_id=p.ref->>'entityId' and (${assessmentFailure} or result_kind in ('run-result','waiting','stage-result','entry-snapshot','workflow-error','route-decision'))
  order by recorded_at desc,case result_kind when 'run-result' then 4 when 'waiting' then 3 when 'stage-result' then 2 else 1 end desc,result_id desc limit 1
 ) g on p.kind='run'
 left join lateral (
@@ -265,9 +284,12 @@ left join lateral (
 function workItem(row) {
   const status =
     row.kind === "run"
-      ? ({ "run-result": "completed", waiting: "waiting", "workflow-error": "unknown" }[
-          row.result_kind
-        ] ?? (row.result_kind ? "running" : "unknown"))
+      ? ({
+          "run-state": "failed",
+          "run-result": "completed",
+          waiting: "waiting",
+          "workflow-error": "unknown",
+        }[row.result_kind] ?? (row.result_kind ? "running" : "unknown"))
       : row.status === "retryable-failure" || row.status === "pending"
         ? "running"
         : mapAgentInternalStatus(row.status);
@@ -295,7 +317,7 @@ export function createAssistantDirectory(pool) {
       work ? "infinity" : (cursor?.at ?? "infinity"),
       work ? "" : (cursor?.kind ?? ""),
       work ? "" : (cursor?.key ?? ""),
-      independentTypes,
+      standaloneTaskTypes,
       unit,
       actorId,
       scopeDigest,
@@ -313,6 +335,7 @@ export function createAssistantDirectory(pool) {
  a.agent_task_ref->'reference' as "taskRef",a.task_type as "taskType",a.status,a.created_at as at
 from business.agent_tasks a where a.project_id=$1 and (
  a.parent_run_ref->'reference'=$2::jsonb or ($3='run' and (
+ exists (${calibrationRoot} and c.result_ref->'reference'=$2) or
  exists (select 1 from business.identification_graph_results i
  join business.command_receipts c on c.project_id=i.project_id and c.run_id=i.run_id and c.command_kind='identification-graph.start'
  where i.project_id=a.project_id and i.run_id=a.parent_run_ref->'reference'->>'entityId'
@@ -430,11 +453,6 @@ async function taskActivity(pool, tasks, projectId) {
       from selected a join business.data_cleaning_results d
         on d.project_id=a.project_id and d.agent_task_ref=a.agent_task_ref
       union all
-      select a.agent_task_id,k.recorded_at,'已提交知识修订'
-      from selected a join business.identification_knowledge_authoring_attempts k
-        on k.project_id=a.project_id and k.agent_task_ref=a.agent_task_ref
-      where k.stage='completed' and k.result_revision_ref is not null
-      union all
       select a.agent_task_id,s.updated_at,
         case when s.status='confirmed' then '资料接入已确认' else '等待核对资料接入方案' end
       from selected a join business.source_ingestion_workspaces s
@@ -452,7 +470,7 @@ async function taskActivity(pool, tasks, projectId) {
       select a.agent_task_id,c.recorded_at,'校准建议已送审'
       from selected a join business.calibration_suggestions c
         on c.project_id=a.project_id and c.agent_task_id=a.agent_task_id and c.agent_task_version_id=a.version_id
-      where c.review_task_id is not null
+      where c.approval_submission_id is not null or c.review_task_id is not null
     )
     select agent_task_id,action_id as id,action_type as type,status,recorded_at as at,
       usage->>'inputTokens' as input,usage->>'outputTokens' as output,null as version,null as summary

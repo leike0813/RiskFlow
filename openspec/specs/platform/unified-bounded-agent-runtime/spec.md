@@ -242,7 +242,7 @@ LangGraph checkpoint SHALL 只保存任务引用、输入/输出版本和运行�
 
 ### Requirement: 交互写命令必须由用户确认
 
-交互 Agent SHALL 只能生成类型化、版本化的 `AgentCommandProposalV1`，其中包含工程、目标对象、目标版本、预期效果和外部副作用。提案 SHALL 先以 C04 工件保存并使任务进入 `waiting-user-confirmation`；确认前不得执行原领域写命令。
+本条适用于有界任务。工程助手自由对话本身不创建 C08 任务，不累计任务轮次与加权 token 硬预算，按助手对话契约直接提交获准动作。由它触发的有界任务仍执行完整任务预算和确认规则。C08 交互 Agent SHALL 只能生成类型化、版本化的 `AgentCommandProposalV1`，其中包含工程、目标对象、目标版本、预期效果和外部副作用。提案 SHALL 先以 C04 工件保存并使任务进入 `waiting-user-confirmation`；确认前不得执行原领域写命令。
 
 用户确认 SHALL 绑定提案版本、确认者和新鲜 C06 授权，并通过原领域端口重新执行授权、Schema、版本和业务规则校验。拒绝、过期、目标版本变化或授权范围扩大 SHALL 不执行命令；Agent 身份不得代替用户确认。
 

@@ -1130,7 +1130,7 @@ test("业务准备等待显示缺项，继续提交原准备引用并刷新状�
     body.result.actions = [{ branch: "workflow.resume-run", availability: "allowed" }];
     await route.fulfill({ response, json: body });
   });
-  await page.route("**/commands/workflow.resume-run", async (route) => {
+  await page.route("**/commands/risk-assessment.resume-preparation", async (route) => {
     submission = route.request().postDataJSON();
     await route.fulfill({
       status: 200,
@@ -1436,7 +1436,7 @@ test("独立行动使用真实已发布措施，执行与反馈不产生预测�
   };
   await page.route("**/queries/warning-response.read", delayLocation);
   try {
-    await page.getByRole("button", { name: executionRef.reference.entityId, exact: true }).click();
+    await page.getByRole("button", { name: /查看执行/ }).click();
     await locationStarted;
     await page.evaluate(() => {
       const target = new URL(location.href);
@@ -1636,6 +1636,22 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
   expect(new URL(page.url()).searchParams.get("recordKind")).toBe("feedback");
   expect(new URL(page.url()).searchParams.get("recordId")).toBe(feedbackRef.reference.entityId);
 
+  await page.goto(
+    server.origin +
+      withProject("/warnings", {
+        recordKind: feedbackRef.kind,
+        recordId: feedbackRef.reference.entityId,
+        recordVersion: feedbackRef.reference.versionId,
+      }),
+  );
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === `/warnings/tasks/${encodeURIComponent(real.taskRef.reference.entityId)}` &&
+      url.searchParams.get("tab") === "feedback" &&
+      url.searchParams.get("recordId") === feedbackRef.reference.entityId &&
+      url.searchParams.get("recordVersion") === feedbackRef.reference.versionId,
+  );
+
   // ---- 8. 反馈分段由 C41 在登记反馈的同一命令内启动 ----
   //
   // 分段入口冻结的效果预测来自 C28 记录反馈时解析出的真实预测（C41 冻结行随提交落库），
@@ -1716,8 +1732,7 @@ test("采纳、执行与反馈成立真实事实后，偏差驱动出校准建�
     "尚未批准草案时不得存在已发布知识修订",
   ).toBeUndefined();
   // 从真实反馈生成的审批提交进入决定队列，批准后只创建未发布草案。
-  // ui-04 把入口文案改为「前往 F1 查看校准建议审批提交」。
-  await page.getByRole("link", { name: "前往 F1 查看校准建议审批提交" }).click();
+  await page.getByRole("link", { name: /校准.*审批/ }).click();
   await page.locator("[data-review-decision=approve-draft-creation] button").click();
   const draftResponse = page.waitForResponse((response) =>
     response.url().includes("/commands/warning-response.calibration-governance-draft"),
@@ -1926,10 +1941,12 @@ test("启动向导单元变化清空关联选择，工程切换不残留旧工�
   await expect(trigger).toBeDisabled();
   const button = (ref) =>
     buttonForReference(page.locator("[data-assessment-launch]"), ref.reference);
-  await expect(await button(snapshot)).toHaveAttribute("aria-pressed", "false");
-  await (await button(snapshot)).click();
+  // 回到原范围后，唯一适用性快照重新带入，多个风险仍需选择。
+  await expect(await button(snapshot)).toHaveAttribute("aria-pressed", "true");
+  await expect(await button(riskInput)).toHaveAttribute("aria-pressed", "false");
   await expect(trigger).toBeDisabled();
   await (await button(riskInput)).click();
+  await expect(await button(riskInput)).toHaveAttribute("aria-pressed", "true");
   await expect(trigger).toBeEnabled();
   await page.locator("[data-scope-ribbon] select").first().selectOption("");
   await expect(trigger).toHaveCount(0);
@@ -2862,7 +2879,7 @@ test("待评估页按范围绑定候选、缺项、并列与批次", async ({ pa
   for (const payload of pendingPayloads) {
     expect(payload.spatialScopeRef, "候选必须带同一范围引用").toEqual(scope);
   }
-  const queue = page.getByRole("group", { name: "风险来源", exact: true });
+  const queue = page.getByRole("group", { name: "风险输入来源", exact: true });
   await queue.getByRole("button", { name: "外部风险事件", exact: true }).click();
   await expect
     .poll(() => pendingPayloads.map((p) => p.riskInputKind))

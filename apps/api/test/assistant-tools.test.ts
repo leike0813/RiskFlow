@@ -104,6 +104,43 @@ const unit = {
 } as const;
 const selectedCases: [string, AssistantSelection][] = [
   ["登记当前资料", { kind: "registerSource", batchId: "b", expectedRevision: 2, itemId: "i" }],
+  [
+    "请把选中的资料登记为工程资料。",
+    { kind: "registerSource", batchId: "b", expectedRevision: 2, itemId: "i" },
+  ],
+  ["冻结当前监测快照", { kind: "freezeMonitoring", series: ref, policy: ref, cutoff: time }],
+  [
+    "冻结当前评估输入",
+    {
+      kind: "freezeAssessment",
+      risk: ref,
+      projectRevision: ref,
+      applicability: ref,
+      snapshots: [ref],
+      sources: [],
+    },
+  ],
+  ["启动当前评估", { kind: "startAssessment", preparation: ref }],
+  [
+    "登记当前执行记录",
+    {
+      kind: "recordExecution",
+      recommendation: ref,
+      occurredAt: time,
+      evidence: [{ sourceVersion: ref, locator: { sourceSegmentId: "S" } }],
+    },
+  ],
+  [
+    "登记当前处置反馈",
+    {
+      kind: "recordFeedback",
+      execution: ref,
+      artifact: ref,
+      assessment: ref,
+      snapshot: ref,
+      occurredAt: time,
+    },
+  ],
   ["登记当前监测记录", { kind: "registerMonitoring", delivery: {} }],
   ["编制当前规则草稿", { kind: "compileRuleDraft", sessionId: "s", expectedRevision: 2 }],
   ["保存当前知识草稿", { kind: "saveKnowledgeDraft", draft: {} }],
@@ -159,6 +196,11 @@ it.each(selectedCases)("页面选择只允许本人本轮执行 %s", (text, sele
       warningResponseRead: {},
       identificationSupplement: {},
       agentTaskRead: {},
+      engineeringData: {},
+      engineeringWorkspace: {},
+      riskAssessment: {},
+      assistantAssessmentInput: () => {},
+      humanDecisionFeedback: {},
       sourceImports: {},
       projection: {},
       monitoringDeliveries: {},

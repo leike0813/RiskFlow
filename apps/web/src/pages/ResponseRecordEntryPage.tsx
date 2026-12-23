@@ -1,15 +1,16 @@
-import { useSearchParams } from "react-router-dom";
-import { usePageQuery } from "../api/engineering";
+import { Navigate, useSearchParams } from "react-router-dom";
+import { usePageQuery, useProjectPath } from "../api/engineering";
 import { locateWarningResponseRecord } from "../api/operations";
 import { PageStateView } from "../components/PageStateView";
 import ResponseExecutionSection from "./ResponseExecutionSection";
 import ResponseFeedbackSection from "./ResponseFeedbackSection";
 import ResponseCalibrationSection from "./ResponseCalibrationSection";
-import { parseResponseWorkspaceSelection } from "./responseShared";
+import { parseResponseWorkspaceSelection, responseLocatedRecordPath } from "./responseShared";
 import "./assessment-response.css";
 
 /** 独立处置沿精确子记录读取，任务所属记录只能在任务详情打开。 */
 export default function ResponseRecordEntryPage() {
+  const path = useProjectPath();
   const [params] = useSearchParams();
   const { recordKind, recordId, recordVersion } = parseResponseWorkspaceSelection(params);
   const recordRef =
@@ -45,10 +46,11 @@ export default function ResponseRecordEntryPage() {
         onRetry={located.retry}
       >
         {(result) =>
-          result?.location.kind !== "independent" ? (
-            <p role="alert" className="ar-note">
-              请从所属处置任务打开记录。
-            </p>
+          result?.location.kind === "task" ? (
+            <Navigate
+              replace
+              to={path(responseLocatedRecordPath(recordRef, result.location, params))}
+            />
           ) : recordRef.kind === "execution-record" ? (
             <ResponseExecutionSection recordRef={recordRef} />
           ) : recordRef.kind === "feedback" ? (

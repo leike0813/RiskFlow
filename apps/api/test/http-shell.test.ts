@@ -1962,8 +1962,43 @@ describe("C09 HTTP shell", () => {
     await app.close();
   });
 
-  it("通用工作流控制只在服务端运行", async () => {
-    const app = appFor();
+  it("评估准备只接受原运行准备完成，通用工作流控制只在服务端运行", async () => {
+    const run = { kind: "workflow-run" as const, reference: { entityId: "run", versionId: "v1" } };
+    const app = appFor({
+      resumeAssessmentPreparation: {
+        resolveScope: async (projectId, ref) =>
+          projectId === "project" && ref.entityId === "run" && ref.versionId === "v1"
+            ? scope
+            : undefined,
+        resumeRun: async () => ({
+          kind: "waiting",
+          waiting: {
+            kind: "business-preparation",
+            stage: "A1",
+            preparationRef: run,
+            missingKinds: ["scoring-configuration"],
+          },
+        }),
+      },
+    });
+    const submit = (resumeCause: unknown) =>
+      app.inject({
+        method: "POST",
+        url: "/api/v1/projects/project/commands/risk-assessment.resume-preparation",
+        headers: { ...jsonHeaders, cookie: `${HTTP_COOKIE_NAME_V1}=opaque-token` },
+        payload: {
+          ...humanDecisionBody("resume", {
+            workflowRunRef: run,
+            expectedStateVersion: "state",
+            resumeCause,
+          }),
+          unit: undefined,
+        },
+      });
+    expect((await submit({ kind: "knowledge-ready" })).statusCode).toBe(400);
+    expect(
+      (await submit({ kind: "business-preparation-ready", preparationRef: run })).statusCode,
+    ).toBe(202);
     for (const kind of ["start-run", "resume-run", "cancel-run"]) {
       const result = await app.inject({
         method: "POST",

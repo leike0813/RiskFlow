@@ -658,7 +658,15 @@ describe("C30 部署风险空间配对", () => {
     await expect(
       resolver.resolve({ ...input, pairings: [input.pairings[0], input.pairings[0]] }),
     ).resolves.toBeUndefined();
-    expect(readDeploymentRiskScopes).toHaveBeenCalledTimes(2);
+    const second = typedRef("spatial-scope", "space-b");
+    const pairings = [{ ...input.pairings[0], spatialScopeRef: second }, ...input.pairings];
+    await expect(resolver.resolve({ ...input, pairings })).resolves.toEqual(spatialScopeRef);
+    readDeploymentRiskScopes.mockResolvedValueOnce({
+      spatialScopeRefs: [spatialScopeRef, second],
+      sourceVersionRefs: [],
+      identificationRunRef,
+    });
+    await expect(resolver.resolve({ ...input, pairings })).resolves.toBeUndefined();
   });
 
   it("授权拒绝返回空配对，reader 的数据库故障原样抛出", async () => {

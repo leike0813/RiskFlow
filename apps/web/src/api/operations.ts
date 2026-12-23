@@ -45,6 +45,8 @@ import {
   AssessmentPreparationSnapshotRefV1Schema,
   AssessmentStartCommandV1Schema,
   AssessmentBasisReleaseSetRefV1Schema,
+  AssessmentRunViewV1Schema,
+  type AssessmentRunViewV1,
   AssessmentRunOutcomesV1Schema,
   type AssessmentRunOutcomesV1,
   type AssessmentPreparationSnapshotRefV1,
@@ -1234,7 +1236,14 @@ const asScalar = (value: unknown): string | number | boolean => {
   return asString(value);
 };
 
-const asScoringThreshold = (value: unknown): ScoringThresholdView => {
+export const thresholdText = (tier: ScoringThresholdView, unit = ""): string => {
+  const signs: Record<string, string> = { lte: "≤", lt: "<", gte: "≥", gt: ">", eq: "=" };
+  const range =
+    tier.upperValue === undefined ? String(tier.value) : `${tier.value}～${tier.upperValue}`;
+  return `${signs[tier.operator] ?? "介于"} ${range}${unit}`;
+};
+
+export const asScoringThreshold = (value: unknown): ScoringThresholdView => {
   const record = asRecord(value);
   return {
     thresholdId: asString(record.thresholdId),
@@ -3430,6 +3439,7 @@ export const readPendingRiskCatalog = async (
 };
 
 export interface ApplicabilityCatalogItemView {
+  readonly recordedAt?: string;
   readonly snapshotRef: KindRef;
   readonly metadata: ApplicabilityMetadataView;
 }
@@ -3438,6 +3448,7 @@ const asApplicabilityCatalogItem = (value: unknown): ApplicabilityCatalogItemVie
   const record = asRecord(value);
   return {
     snapshotRef: asKindRef(record.snapshotRef),
+    ...(record.recordedAt === undefined ? {} : { recordedAt: asString(record.recordedAt) }),
     metadata: asApplicabilityMetadata(record.metadata),
   };
 };
@@ -3761,6 +3772,7 @@ export interface AssessmentRunView {
   readonly assessmentRunRefs: readonly KindRef[];
   readonly selectedAssessmentRunRef?: KindRef;
   readonly outcomes?: AssessmentRunOutcomesV1;
+  readonly partialStart?: AssessmentRunViewV1["partialStart"];
   readonly partialAssessment?: PartialAssessmentSummaryV1;
   readonly error?: KindRef;
   readonly nextCursor?: string;
@@ -3789,7 +3801,7 @@ export const prepareAssessmentPreparationResume = (
     throw clientError("CONTRACT_INVALID");
   return prepareCommand({
     projectId,
-    branch: "workflow.resume-run",
+    branch: "risk-assessment.resume-preparation",
     commandId: input.commandId,
     ...(input.supplementPreparationRef
       ? { sourceVersionRefs: selectedAssessmentSources(projectId) }
@@ -3875,6 +3887,7 @@ export const readAssessmentRun = async (
     ...(result.outcomes === undefined
       ? {}
       : { outcomes: AssessmentRunOutcomesV1Schema.parse(result.outcomes) }),
+    partialStart: AssessmentRunViewV1Schema.shape.partialStart.parse(result.partialStart),
     ...(result.partialAssessment === undefined
       ? {}
       : { partialAssessment: PartialAssessmentSummaryV1Schema.parse(result.partialAssessment) }),
@@ -3942,6 +3955,7 @@ const C34_WARNING_READ_BRANCH = "warning-response.read" as const;
 
 export const readFeedbackArtifactCatalog = async (
   projectId: string,
+  unit: EvaluationUnitRefV1 | undefined,
   cursor?: string,
   signal?: AbortSignal,
 ): Promise<{
@@ -3952,6 +3966,7 @@ export const readFeedbackArtifactCatalog = async (
     await submitQuery({
       projectId,
       branch: C34_WARNING_READ_BRANCH,
+      ...(unit ? { unit } : {}),
       payload: {
         operation: "feedback-artifact-catalog",
         ...(cursor === undefined ? {} : { cursor }),

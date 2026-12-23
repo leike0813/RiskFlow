@@ -131,7 +131,11 @@ function BatchGroup({
                 </span>
                 <span className="batch-item-dim">{formatLocalDateTimeV1(item.startedAt)}</span>
                 {renderState === undefined ? (
-                  <StatusTag tone="neutral">{item.state}</StatusTag>
+                  <StatusTag tone="neutral">
+                    {item.riskLevelOrdinal === undefined
+                      ? item.state
+                      : `第 ${item.riskLevelOrdinal} 级`}
+                  </StatusTag>
                 ) : (
                   renderState(item.state)
                 )}

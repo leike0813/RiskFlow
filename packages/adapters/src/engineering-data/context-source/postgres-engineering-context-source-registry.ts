@@ -2453,7 +2453,7 @@ export class PostgresEngineeringContextSourceRegistry
       page = page.where(entryContextAfterAnchorV1(anchor, "snapshot_id"));
     }
     const rows = await page
-      .select(["catalog_cursor_key", "snapshot_ref", "applicability_metadata"])
+      .select(["catalog_cursor_key", "snapshot_ref", "applicability_metadata", "recorded_at"])
       .orderBy("recorded_at", "desc")
       .orderBy("snapshot_id", "asc")
       .orderBy("version_id", "asc")
@@ -2465,7 +2465,11 @@ export class PostgresEngineeringContextSourceRegistry
       const metadata = ApplicabilityMetadataSchema.safeParse(row.applicability_metadata);
       if (!snapshotRef.success || !metadata.success)
         return { kind: "failed", error: moduleError("TERMINAL_FAILURE", query.queryId) };
-      items.push({ snapshotRef: snapshotRef.data, metadata: metadata.data });
+      items.push({
+        snapshotRef: snapshotRef.data,
+        metadata: metadata.data,
+        recordedAt: asIso(row.recorded_at),
+      });
     }
     const next =
       rows.length > pageSize

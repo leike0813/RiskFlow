@@ -5,6 +5,7 @@ import { EvidenceLink } from "../components/EvidenceLink";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { useProjectPath } from "../api/engineering";
 import { useSearchParams } from "react-router-dom";
+import { thresholdText } from "../api/operations";
 import type {
   GovernanceBodyView,
   GradeIntervalView,
@@ -23,29 +24,6 @@ import "./RuleSetsPage.css";
 
 const ruleTypeLabel = (type: string): string =>
   type === "applicable-rule-set" ? "适用规则集" : "结构化评分规则";
-
-const thresholdText = (thresholds: readonly ScoringThresholdView[]): string =>
-  thresholds
-    .map((threshold) => {
-      const operator =
-        threshold.operator === "lte"
-          ? "≤"
-          : threshold.operator === "lt"
-            ? "<"
-            : threshold.operator === "gte"
-              ? "≥"
-              : threshold.operator === "gt"
-                ? ">"
-                : threshold.operator === "eq"
-                  ? "="
-                  : "介于";
-      const range =
-        threshold.upperValue === undefined
-          ? String(threshold.value)
-          : `${String(threshold.value)}～${String(threshold.upperValue)}`;
-      return `${operator} ${range}：${threshold.score} 分`;
-    })
-    .join("；");
 
 const intervalText = (intervals: readonly GradeIntervalView[]): string =>
   intervals
@@ -181,7 +159,9 @@ const scoringRuleColumns: DataTableColumn[] = [
         readonly exceptionClauses: readonly string[];
       };
       const parts = [
-        thresholdText(detail.scoringThresholds),
+        detail.scoringThresholds
+          .map((tier) => `${thresholdText(tier)}：${tier.score} 分`)
+          .join("；"),
         intervalText(detail.gradeIntervals),
         detail.exceptionClauses.length > 0
           ? `例外：${detail.exceptionClauses.join("、")}`

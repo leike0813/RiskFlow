@@ -1,3 +1,4 @@
+import { EvidenceLink } from "../components/EvidenceLink";
 import { METRIC_LABEL } from "./knowledgeShared";
 import { Link, useSearchParams } from "react-router-dom";
 import { pages } from "../app/pageAddressTable";
@@ -257,13 +258,12 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
                 className={`rf-cal-card${hasOutOfBounds ? " is-oob" : ""}`}
                 data-calibration-guard={hasOutOfBounds ? "oob" : "valid"}
               >
-                <SemanticNotice tone="warn" title="校准治理边界">
-                  批准只生成 F2 未发布知识治理草案，不直接改写现行生效阈值或历史冻结评估。
+                <SemanticNotice tone="warn" title="批准后生成草稿">
+                  发布前不改变现行阈值，历史评估保持不变。
                 </SemanticNotice>
                 {hasOutOfBounds && (
-                  <SemanticNotice tone="error" title="护栏校验阻断">
-                    存在未通过确定性校验的类型化变化项，下方已标红提示；整体批准或退回决定仍须经 F1
-                    审批完成。
+                  <SemanticNotice tone="error" title="部分调整未通过校验">
+                    请核对标红的调整项，再到审批页处理。
                   </SemanticNotice>
                 )}
                 {approvalSubmissionRef && review.state.kind === "ready" && review.state.value && (
@@ -279,14 +279,15 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
                           (params.get("allScopes") === "1" ? "&allScopes=1" : ""),
                       )}
                     >
-                      前往 F1 查看校准建议审批提交
+                      查看校准审批
                     </Link>
                   </div>
                 )}
                 {value.rationale === "" ? null : (
-                  <p className="ar-note">
-                    <strong>{value.rationale}</strong>
-                  </p>
+                  <details>
+                    <summary>模型说明原文</summary>
+                    <p>{value.rationale}</p>
+                  </details>
                 )}
                 <div className="rf-cal-metrics">
                   <div className="rf-metric-cell">
@@ -318,9 +319,6 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
                       已批准并生成未发布修订，发布仍由知识治理负责
                     </FieldRow>
                   )}
-                  <FieldRow label="决定口径">
-                    人工对整个校准建议作决定；下方逐项校验只供查看，不单独接受或拒绝。
-                  </FieldRow>
                 </dl>
               </div>
             </Card>
@@ -354,33 +352,28 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
               )}
             </Card>
 
-            <Card title="证据与冻结策略" style={{ marginTop: 16 }}>
+            <Card title="校准依据" style={{ marginTop: 16 }}>
               <dl>
-                <FieldRow label="证据引用">
-                  {value.evidenceReferences.length === 0 ? (
-                    <span className="ar-note">暂无证据引用。</span>
-                  ) : (
-                    <ul className="ar-ref-list">
-                      {value.evidenceReferences.map((reference) => (
-                        <li key={reference.sourceSegmentId} className="mono">
-                          {reference.sourceSegmentId} · {reference.sourceVersionRef.versionId}
-                        </li>
+                <FieldRow label="依据">
+                  {value.evidenceReferences.length === 0
+                    ? "未登记"
+                    : value.evidenceReferences.map((reference, index) => (
+                        <EvidenceLink
+                          key={reference.sourceSegmentId}
+                          name={`校准依据 ${index + 1}`}
+                          segmentId={reference.sourceSegmentId}
+                          sourceVersionRef={reference.sourceVersionRef}
+                        />
                       ))}
-                    </ul>
-                  )}
                 </FieldRow>
-                <FieldRow label="冻结策略来源">
-                  {value.agentPolicy.kind === "succeeded" ? (
-                    <span>模型、提示、工具与预算策略均已冻结，精确版本见辅助详情。</span>
-                  ) : (
-                    <span className="ar-note">
-                      冻结策略来源读取失败（{value.agentPolicy.errorCode}）。
-                      <button type="button" className="ar-chip" onClick={calibration.retry}>
-                        重试冻结策略
-                      </button>
-                    </span>
-                  )}
-                </FieldRow>
+                {value.agentPolicy.kind !== "succeeded" && (
+                  <FieldRow label="模型策略">
+                    读取失败{" "}
+                    <button type="button" className="ar-chip" onClick={calibration.retry}>
+                      重试
+                    </button>
+                  </FieldRow>
+                )}
               </dl>
             </Card>
 
@@ -461,7 +454,6 @@ export default function ResponseCalibrationSection({ recordRef }: ResponseCalibr
                 </Card>
               )}
             <Card title="追溯与重放" style={{ marginTop: 16 }}>
-              <p className="ar-note">以下为校准建议、偏差事实、候选工件与冻结策略引用。</p>
               <TechnicalDetails
                 items={[
                   {

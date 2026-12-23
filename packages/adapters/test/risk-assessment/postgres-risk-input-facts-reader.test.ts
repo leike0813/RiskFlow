@@ -296,9 +296,9 @@ describe("统一风险事实生产读取接缝", () => {
     expect(restored.kind).toBe("succeeded");
   });
 
-  it("标准记录分支经同一组合 reader 走完准备冻结、输入冻结、正式评估与持久回读", async () => {
+  const assessRecord = async (recordRef: StandardizedRiskRecordRefV1, suffix: string) => {
     const preparation = await fixture.freezePreparation({
-      suffix: "seam-production",
+      suffix,
       entryMode: "assess",
       triggerReasonCode: "manual-assessment",
       riskInput: recordRef,
@@ -307,7 +307,7 @@ describe("统一风险事实生产读取接缝", () => {
     expect(preparation.kind).toBe("assessment-preparation-snapshot");
     const prepared = await fixture.engine.prepare(
       (await fixture.prepareCommand({
-        commandId: "seam-prepare-production",
+        commandId: `${suffix}-prepare`,
         preparation,
       })) as never,
     );
@@ -315,7 +315,7 @@ describe("统一风险事实生产读取接缝", () => {
     if (prepared.kind !== "succeeded") return;
     const evaluation = await fixture.engine.evaluate(
       (await fixture.evaluateCommand({
-        commandId: "seam-evaluate-production",
+        commandId: `${suffix}-evaluate`,
         inputSnapshotRef: prepared.result.assessmentInputSnapshotRef,
       })) as never,
     );
@@ -328,8 +328,8 @@ describe("统一风险事实生产读取接缝", () => {
       risk_input_kind: string;
       risk_record_id: string | null;
     }>(
-      "SELECT record_id, risk_input_kind, risk_record_id FROM business.risk_assessment_records WHERE project_id = $1",
-      [fixture.projectId],
+      "SELECT record_id, risk_input_kind, risk_record_id FROM business.risk_assessment_records WHERE project_id = $1 AND risk_record_id=$2",
+      [fixture.projectId, recordRef.reference.entityId],
     );
     expect(records.rows.length).toBeGreaterThan(0);
     expect(records.rows[0]).toMatchObject({
@@ -340,7 +340,10 @@ describe("统一风险事实生产读取接缝", () => {
       "SELECT command_id FROM business.command_receipts WHERE project_id = $1",
       [fixture.projectId],
     );
-    expect(receipts.rows.map((row) => row.command_id)).toContain("seam-evaluate-production");
+    expect(receipts.rows.map((row) => row.command_id)).toContain(`${suffix}-evaluate`);
+  };
+  it("标准记录分支经同一组合 reader 走完准备冻结、输入冻结、正式评估与持久回读", async () => {
+    await assessRecord(recordRef, "seam-production");
   }, 240_000);
 
   /**
@@ -452,6 +455,88 @@ describe("统一风险事实生产读取接缝", () => {
       reference: versionRef,
     };
   };
+
+  it("跨区段识别保留全部授权要求，自动评估仅配对证据所在区段", async () => {
+    const scope = fixture.businessSpatialScopeRef;
+    const other = { ...scope, reference: { ...scope.reference, entityId: "other-scope" } };
+    const scopes = [other, scope];
+    const db = fixture.postgres.runtime.db;
+    const access = fixture.postgres.access;
+    const reader = createPostgresStandardizedRiskInputFactsReader({ db, authorization: access });
+    const commandId = "pair-create-other-scope";
+    await access.administerProject({
+      kind: "create-spatial-scope",
+      projectId: fixture.projectId,
+      commandId,
+      idempotencyKey: commandId,
+      expectedVersion: "none",
+      scopeId: other.reference.entityId,
+      parentScopeRef: fixture.accessRootScopeRef,
+      authorizationContextRef: (await fixture.registrationAuthorization(commandId + "-actor"))
+        .authorizationContextRef,
+    });
+    const evidence = {
+      locator: { sourceSegmentId: secondSegmentId },
+      sourceVersion: fixture.sourceVersionRef.reference,
+    };
+    const otherGrant = (await access.readCurrentSpatialScopeRef(
+      fixture.projectId,
+      other.reference.entityId,
+    ))!;
+    const otherId = fixture.sourceVersionRef.reference.entityId + "-chapter_1-segment_b";
+    await fixture.postgres.postgres.adminPool.query(
+      `INSERT INTO business.source_segments
+        (source_segment_id,project_id,source_version_id,source_segment_set_id,chapter_id,segment_id,kind,spatial_scope_refs,locator,recorded_at)
+       SELECT $1,project_id,source_version_id,source_segment_set_id,chapter_id,'segment_b',kind,$2::jsonb,locator,recorded_at
+       FROM business.source_segments WHERE source_segment_id=$3`,
+      [otherId, JSON.stringify([other]), secondSegmentId],
+    );
+    const otherEvidence = { ...evidence, locator: { sourceSegmentId: otherId } };
+    for (const [suffix, refs, expected] of [
+      ["a", [evidence], [scope]],
+      ["b", [otherEvidence], [other]],
+      ["conflict", [evidence, otherEvidence], undefined],
+      [
+        "missing",
+        [evidence, { ...evidence, locator: { sourceSegmentId: "missing-segment" } }],
+        undefined,
+      ],
+      [
+        "wrong-version",
+        [evidence, { ...evidence, sourceVersion: { ...evidence.sourceVersion, versionId: "2" } }],
+        undefined,
+      ],
+    ] as const) {
+      const riskInput = await insertIncompleteRecord("pair-" + suffix, {
+        spatial_scope_refs: JSON.stringify(scopes),
+        source_segment_ids: JSON.stringify(refs.map((ref) => ref.locator.sourceSegmentId)),
+        evidence_references: JSON.stringify(refs),
+      });
+      const request = (key: string, spatialScopeRefs: readonly SpatialScopeRefV1[]) =>
+        readRequest({
+          requestId: "pair-" + suffix + key,
+          riskInput,
+          spatialScopeRefs: spatialScopeRefs.map((ref) =>
+            ref === other ? otherGrant : fixture.accessRootScopeRef,
+          ),
+          sourceVersionRefs: [],
+        });
+      const resolved = await reader.readDeploymentRiskScopes(await request("-both", scopes));
+      expect(resolved?.spatialScopeRefs).toEqual(expected);
+      if (expected) {
+        const facts = await reader.readRiskInputFacts(await request("-target", expected));
+        expect(facts.kind).toBe("succeeded");
+        if (suffix === "a") await assessRecord(riskInput, "seam-multiple");
+        const wrong = await reader.readRiskInputFacts(
+          await request(
+            "-wrong",
+            scopes.filter((s) => s !== expected[0]),
+          ),
+        );
+        expect(wrong).toMatchObject({ kind: "failed", error: { code: "AUTHORIZATION_DENIED" } });
+      }
+    }
+  }, 180_000);
 
   it("缺验收事实、缺已保存范围、缺证据或错 payload 时按授权失败闭合", async () => {
     const cases = [

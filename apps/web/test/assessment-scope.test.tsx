@@ -26,7 +26,6 @@ import { ObservationCompare } from "../src/components/ObservationCompare.js";
 import {
   assessmentBatchItemsV1,
   pendingRiskDetailPathV1,
-  pendingRiskStartPathV1,
 } from "../src/pages/PendingAssessmentPage.js";
 import {
   ASSESSMENT_PREPARATION_MISSING_LABELS_V1,
@@ -35,6 +34,7 @@ import {
   applicabilityChangedV1,
   assessmentConclusionSideV1,
   assessmentTabsFor,
+  pendingRiskStartPathV1,
   assessmentPreparationMissingLabel,
   assessmentReassessmentReasonCandidateV1,
   isMonitoringChangeReferenceV1,
@@ -882,7 +882,14 @@ describe("处置关系条目的业务摘要", () => {
     expect(pendingRiskDetailPathV1(path, riskInput, true)).toContain("allScopes=1");
     expect(pendingRiskDetailPathV1(path, riskInput, true)).toContain(riskInput.reference.entityId);
     expect(pendingRiskStartPathV1(path, riskInput, true)).toBeNull();
-    expect(pendingRiskStartPathV1(path, riskInput, false)).toContain("mode=start");
+    const params = new URL(pendingRiskStartPathV1(path, riskInput, false)!, "https://example.org")
+      .searchParams;
+    expect(Object.fromEntries(params)).toMatchObject({
+      mode: "start",
+      riskKind: riskInput.kind,
+      riskId: riskInput.reference.entityId,
+      riskVersion: riskInput.reference.versionId,
+    });
   });
 
   it("预警触发类型筛选不随当前页消失", () => {

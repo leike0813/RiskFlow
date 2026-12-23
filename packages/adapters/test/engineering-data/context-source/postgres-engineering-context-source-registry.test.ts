@@ -4313,7 +4313,7 @@ describe("C11 PostgreSQL context/source registry", () => {
         });
         if (page.kind !== "succeeded") return;
         expect(page.result.items).toHaveLength(1);
-        // 快照项直接投影已登记快照引用与三个必含适用性维度。
+        expect(page.result.items[0]?.recordedAt).toEqual(expect.any(String));
         expect(page.result.items[0]?.metadata).toMatchObject({
           constructionMethod: "variable-diameter-shield",
           stratumCondition: "soft-soil",

@@ -241,9 +241,6 @@ export default function ResponseRiskMainlineSection({
                 );
               }}
             </PageStateView>
-            <p className="ar-note">
-              取该风险输入最新已登记评估记录的冻结矩阵落点，与上方措施状态相互独立。
-            </p>
           </div>
         </div>
 

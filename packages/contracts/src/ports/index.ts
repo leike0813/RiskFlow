@@ -7213,6 +7213,7 @@ export type AssessmentEntryContextOperationV1 = z.infer<
 
 /** 适用性快照候选：直接复用登记快照引用与适用性元数据正文。 */
 export const ApplicabilityCatalogItemV1Schema = z.strictObject({
+  recordedAt: IsoDateTimeSchema.optional(),
   snapshotRef: ApplicabilityMetadataSnapshotRefV1Schema,
   metadata: ApplicabilityMetadataSchema,
 });
@@ -7578,6 +7579,9 @@ export const AssessmentRunViewV1Schema = z.strictObject({
   assessmentRunRefs: z.array(WorkflowRunRefV1Schema).max(50),
   selectedAssessmentRunRef: WorkflowRunRefV1Schema.optional(),
   partialAssessment: PartialAssessmentSummaryV1Schema.optional(),
+  partialStart: z
+    .strictObject({ riskInput: RiskInputVersionRefV1Schema, unit: EvaluationUnitRefV1Schema })
+    .optional(),
   outcomes: AssessmentRunOutcomesV1Schema.optional(),
   error: ContractReferenceV1Schema.optional(),
   nextCursor: c34ReadCursor.optional(),

@@ -13,7 +13,13 @@ import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
 import { RuleFactRunContinuation } from "../agent/AgentTaskContent";
 import { RUN_STATUS_LABEL } from "./identificationShared";
 import { pages } from "../app/pageAddressTable";
-import { useEngineering, usePageQuery, useProjectPath, type PageState } from "../api/engineering";
+import {
+  useCurrentUnit,
+  useEngineering,
+  usePageQuery,
+  useProjectPath,
+  type PageState,
+} from "../api/engineering";
 import { clientError } from "../api/client";
 import { availabilityFromBusiness } from "../shared/actions.js";
 import {
@@ -42,6 +48,7 @@ import {
   ASSESSMENT_STAGE_LABELS,
   assessmentTabsFor,
   parseAssessmentRunSelection,
+  pendingRiskStartPathV1,
 } from "./assessmentShared";
 import "./assessment-response.css";
 
@@ -194,6 +201,16 @@ export default function AssessmentRunPage() {
   const scope = useProjectConfirmationScope();
   const resumeCommand = useRef({ key: "", commandId: "" });
   const readyRun = run.state.kind === "ready" ? run.state.value : null;
+  const unit = useCurrentUnit();
+  const start = readyRun?.partialStart;
+  const startPath =
+    readyRun &&
+    start &&
+    unit &&
+    JSON.stringify(unit) === JSON.stringify(start.unit) &&
+    actionAvailability(readyRun.actions, "risk-assessment.initial") === "allowed"
+      ? pendingRiskStartPathV1(projectPath, start.riskInput, searchParams.get("allScopes") === "1")
+      : null;
   const childWaiting = readyRun ? selectedAssessmentWaiting(readyRun) : undefined;
   const activeWaiting = assessmentRunRef ? childWaiting : readyRun?.waitingRef;
   const canSupplement =
@@ -327,6 +344,7 @@ export default function AssessmentRunPage() {
                       ))}
                     </dl>
                     <AssessmentEvidenceCoverage coverage={value.partialAssessment.coverage} />
+                    {startPath && <Link to={startPath}>补充依据后重新评估该风险</Link>}
                     {value.partialAssessment.triggerIndicators.length > 0 && (
                       <dl>
                         {value.partialAssessment.triggerIndicators.map((item) => (
@@ -524,15 +542,14 @@ export default function AssessmentRunPage() {
                     />
                   ) : null}
                   {value.status === "waiting" && activeWaiting?.kind === "business-preparation" ? (
-                    <div
-                      onFocusCapture={() => setEditingResume(true)}
-                      onBlurCapture={(event) => {
-                        if (!event.currentTarget.contains(event.relatedTarget))
-                          setEditingResume(false);
-                      }}
-                    >
+                    <div>
                       {canSupplement && resumeAvailability === "allowed" && (
-                        <fieldset className="ar-form-field" data-supplement-auxiliary="true">
+                        <fieldset
+                          className="ar-form-field"
+                          data-supplement-auxiliary="true"
+                          onFocus={() => setEditingResume(true)}
+                          onBlur={() => setEditingResume(false)}
+                        >
                           <legend>已登记的补充准备（可选）</legend>
                           <p className="ar-note">
                             准备快照引用是已登记辅助输入：只填写该引用的标识与版本，由系统核验它是否存在并已获授权。
@@ -596,6 +613,7 @@ export default function AssessmentRunPage() {
                             selectedAssessment: assessmentRunRef !== null,
                             ...(supplementRef ? { supplementPreparationRef: supplementRef } : {}),
                           });
+                          setEditingResume(true);
                           return {
                             confirmationId: `confirm-${request.envelope.commandId}`,
                             operationId: "workflow.resume-run",
@@ -624,10 +642,8 @@ export default function AssessmentRunPage() {
                             resultRef: asContractReference(value.runRef),
                           };
                         }}
-                        onSucceeded={() => {
-                          setEditingResume(false);
-                          run.retry();
-                        }}
+                        onClosed={() => setEditingResume(false)}
+                        onSucceeded={run.retry}
                       />
                     </div>
                   ) : (

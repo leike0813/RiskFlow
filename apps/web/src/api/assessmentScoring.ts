@@ -25,6 +25,8 @@ import {
   type PreparedCommandV1,
 } from "./client.js";
 
+import { asScoringThreshold, thresholdText } from "./operations";
+
 export const ASSESSMENT_SCORING_READ_BRANCH = "risk-assessment.read";
 export const ASSESSMENT_SCORING_REVISION_BRANCH = "risk-assessment.revise-scoring";
 
@@ -167,7 +169,7 @@ const decodeRubric = (value: unknown): ScoringRubricView => {
 const decodeContext = (value: unknown): ScoringContextView => {
   const record = asRecord(value);
   return {
-    indicators: asArray(record.indicators).map((item) => {
+    indicators: asArray(record.indicators).map((item, index) => {
       const indicator = asRecord(item);
       const rule = asRecord(indicator.rule);
       const conservativeEvidence =
@@ -176,7 +178,10 @@ const decodeContext = (value: unknown): ScoringContextView => {
           : asArray(indicator.conservativeEvidence).map(decodeEvidenceReference);
       return {
         indicatorId: asString(indicator.indicatorId),
-        name: asString(indicator.name),
+        name:
+          indicator.name === indicator.indicatorId
+            ? `指标 ${index + 1}${indicator.canonicalUnit ? `（${asString(indicator.canonicalUnit)}）` : ""}`
+            : asString(indicator.name),
         valueKind: asString(indicator.valueKind),
         ...(indicator.canonicalUnit === undefined
           ? {}
@@ -191,10 +196,19 @@ const decodeContext = (value: unknown): ScoringContextView => {
                 requireReview: false,
                 evidenceRequirements: [],
                 levels: asArray(rule.scoringThresholds).map((item) => {
-                  const tier = asRecord(item);
-                  const score = asNumber(tier.score);
-                  const levelId = asString(tier.thresholdId);
-                  return { levelId, description: levelId, minScore: score, maxScore: score };
+                  const tier = asScoringThreshold(item);
+                  const score = tier.score;
+                  return {
+                    levelId: tier.thresholdId,
+                    description: thresholdText(
+                      tier,
+                      indicator.canonicalUnit === undefined
+                        ? ""
+                        : asString(indicator.canonicalUnit),
+                    ),
+                    minScore: score,
+                    maxScore: score,
+                  };
                 }),
               },
       };

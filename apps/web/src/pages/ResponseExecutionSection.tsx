@@ -11,6 +11,7 @@ import { ConfirmButton, useProjectConfirmationScope } from "../components/Confir
 import { PageStateView } from "../components/PageStateView";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { useCurrentUnit, useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
+import { useAssistantSelection } from "../agent/AssistantDialog";
 import { clientError, type PreparedCommandV1 } from "../api/client";
 import { availabilityFromBusiness } from "../shared/actions.js";
 import type { CommandConfirmationPlanV1 } from "../shared/confirmation.js";
@@ -44,7 +45,6 @@ import {
   FieldCard,
   FieldRow,
   NextPageButton,
-  SemanticNotice,
   VersionRefText,
   useResponseReceipt,
 } from "./assessmentResponseShared";
@@ -178,7 +178,7 @@ export function ResponseMonitoringPicker({
                         key={JSON.stringify(item.monitoringSnapshotRef)}
                         value={JSON.stringify(item.monitoringSnapshotRef)}
                       >
-                        {item.cutoff} ·{" "}
+                        {formatLocalDateTimeV1(item.cutoff)} ·{" "}
                         {item.availability === "available"
                           ? "可用"
                           : item.availability === "partial"
@@ -556,16 +556,22 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
     JSON.stringify(executionRef),
     sendResponseFeedback,
     (ref) => {
-      if ("reference" in ref) go(recordPath("feedback", ref.reference));
+      if ("reference" in ref) openFeedback(ref.reference);
     },
     "反馈已登记，后续分段尚未完成。",
   );
+  const currentUnit = useCurrentUnit();
   const artifacts = usePageQuery(
     (projectId, signal) =>
       executionRef === null
         ? Promise.resolve(null)
-        : readFeedbackArtifactCatalog(projectId, artifactCursor, signal),
-    [executionRef?.reference.entityId, executionRef?.reference.versionId, artifactCursor],
+        : readFeedbackArtifactCatalog(projectId, currentUnit, artifactCursor, signal),
+    [
+      executionRef?.reference.entityId,
+      executionRef?.reference.versionId,
+      currentUnit,
+      artifactCursor,
+    ],
   );
   const execution = usePageQuery(
     (projectId, signal) =>
@@ -619,7 +625,7 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
   );
   const recommendations = usePageQuery(
     (projectId, signal) =>
-      taskRef === undefined || mode !== "adopted-recommendation"
+      executionRef !== null || taskRef === undefined || mode !== "adopted-recommendation"
         ? Promise.resolve(null)
         : readWarningTaskRelations(
             projectId,
@@ -698,7 +704,7 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
     return parsed.success ? parsed.data : null;
   }, [selectedEvidence]);
   const scope = useProjectConfirmationScope();
-  const currentUnit = useCurrentUnit();
+  const projectId = scope?.kind === "project" ? scope.projectId : undefined;
   const executionUnit =
     mode === "adopted-recommendation" && selectedRecommendation.state.kind === "ready"
       ? (selectedRecommendation.state.value?.unit ?? currentUnit)
@@ -725,6 +731,12 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
     snapshotRef !== null &&
     assessmentRef !== null &&
     Number.isFinite(Date.parse(feedbackAt));
+  const executionAvailable =
+    actionAvailability(executionActions, "warning-response.record-execution") === "allowed" &&
+    executionComplete;
+  const feedbackAvailable =
+    actionAvailability(feedbackActions, "warning-response.record-feedback") === "allowed" &&
+    feedbackComplete;
   const executionPlan = (): CommandConfirmationPlanV1<PreparedCommandV1> => {
     if (scope?.kind !== "project" || !executionComplete || evidence === null)
       throw clientError("CONTRACT_INVALID");
@@ -821,6 +833,60 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
       taskRef === undefined || independent ? { kind: "independent" } : { kind: "task", taskRef },
       new URLSearchParams(),
     );
+  const openExecution = (reference: KindRef["reference"], independent = false) =>
+    go(recordPath("execution-record", reference, independent));
+  const openFeedback = (reference: KindRef["reference"]) => go(recordPath("feedback", reference));
+  const executionSelection =
+    executionRef === null &&
+    projectId !== undefined &&
+    mode === "adopted-recommendation" &&
+    recommendationRef !== null &&
+    adopted &&
+    executionAvailable &&
+    evidence !== null &&
+    executionUnit !== undefined &&
+    currentUnit !== undefined &&
+    executionUnit.businessSpatialScopeRef.reference.entityId ===
+      currentUnit.businessSpatialScopeRef.reference.entityId &&
+    executionUnit.businessSpatialScopeRef.reference.versionId ===
+      currentUnit.businessSpatialScopeRef.reference.versionId &&
+    executionUnit.engineeringProcessRef.reference.entityId ===
+      currentUnit.engineeringProcessRef.reference.entityId &&
+    executionUnit.engineeringProcessRef.reference.versionId ===
+      currentUnit.engineeringProcessRef.reference.versionId
+      ? {
+          kind: "recordExecution" as const,
+          recommendation: recommendationRef.reference,
+          occurredAt: new Date(executedAt).toISOString(),
+          evidence,
+        }
+      : undefined;
+  const feedbackSelection =
+    projectId !== undefined &&
+    feedbackAvailable &&
+    !receipt.notice &&
+    recorded !== null &&
+    snapshotRef !== null &&
+    feedbackArtifact !== null &&
+    assessmentRef !== null &&
+    currentUnit !== undefined &&
+    recorded.spatialScopeRef.reference.entityId ===
+      currentUnit.businessSpatialScopeRef.reference.entityId
+      ? {
+          kind: "recordFeedback" as const,
+          execution: recorded.executionRecordRef.reference,
+          snapshot: snapshotRef.reference,
+          artifact: feedbackArtifact.reference,
+          assessment: assessmentRef.reference,
+          occurredAt: new Date(feedbackAt).toISOString(),
+        }
+      : undefined;
+  useAssistantSelection(projectId, executionSelection, ({ resultRef }) => {
+    if (resultRef) openExecution(resultRef);
+  });
+  useAssistantSelection(projectId, feedbackSelection, ({ resultRef }) => {
+    if (resultRef) openFeedback(resultRef);
+  });
   const clearInputs = () => {
     setFeedbackArtifact(null);
     setArtifactCursor(undefined);
@@ -837,21 +903,14 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
   };
   return (
     <>
-      {taskRef === undefined ? (
-        executionRef === null ? (
-          <p className="ar-note">请从处置任务选择执行登记入口。</p>
-        ) : null
+      {executionRef !== null ? null : taskRef === undefined ? (
+        <p className="ar-note">请从处置任务选择执行登记入口。</p>
       ) : (
         <Card title="登记执行">
           <PageStateView state={resolve.state} title="任务与建议" onRetry={resolve.retry}>
             {(value) =>
               value === null ? null : (
                 <>
-                  <div style={{ marginBottom: 12 }}>
-                    <SemanticNotice tone="info" title="执行登记口径">
-                      支持基于「已采纳建议」或「已发布措施独立行动」登记现场执行；登记执行仅保存实施事实与证据，不自动采纳建议或关闭任务。
-                    </SemanticNotice>
-                  </div>
                   <dl>
                     <FieldRow label="处置任务">
                       <VersionRefText reference={taskRef.reference} />
@@ -1023,12 +1082,7 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
                       <ConfirmButton
                         label="登记执行"
                         availability={availabilityFromBusiness(
-                          actionAvailability(
-                            executionActions,
-                            "warning-response.record-execution",
-                          ) === "allowed" && executionComplete
-                            ? "allowed"
-                            : "business-unavailable",
+                          executionAvailable ? "allowed" : "business-unavailable",
                           { kind: "business", actions: ["record-execution-and-feedback"] },
                         )}
                         requiredPermission={{
@@ -1052,12 +1106,9 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
                         })}
                         onSucceeded={(result) => {
                           if (result.kind === "reference" && "reference" in result.resultRef)
-                            go(
-                              recordPath(
-                                "execution-record",
-                                result.resultRef.reference,
-                                mode === "independent-action",
-                              ),
+                            openExecution(
+                              result.resultRef.reference,
+                              mode === "independent-action",
                             );
                         }}
                       />
@@ -1157,16 +1208,13 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
                                       key={JSON.stringify(item.artifactRef)}
                                       value={JSON.stringify(item.artifactRef)}
                                     >
-                                      反馈资料 · {item.recordedAt.slice(0, 19).replace("T", " ")} ·{" "}
-                                      {item.mediaType}
+                                      反馈资料 · {formatLocalDateTimeV1(item.recordedAt)}
                                     </option>
                                   ))}
                                 </select>
                               </label>
                               {page.items.length === 0 ? (
-                                <p className="ar-note">
-                                  当前来源范围内没有可选择的反馈资料，可在顶栏工程菜单中调整来源。
-                                </p>
+                                <p className="ar-note">当前范围内暂无可用的反馈资料。</p>
                               ) : null}
                               <NextPageButton
                                 nextCursor={page.nextCursor}
@@ -1226,7 +1274,7 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
                                       value={JSON.stringify(item.assessmentRecordRef)}
                                     >
                                       {item.riskEventSummary ?? "实际评估"} ·{" "}
-                                      {item.occurredAt.slice(0, 19).replace("T", " ")}
+                                      {formatLocalDateTimeV1(item.occurredAt)}
                                     </option>
                                   ))}
                                 </select>
@@ -1277,19 +1325,11 @@ function ExecutionContent({ recordRef, context, onNavigate }: ResponseExecutionS
                           续页（反馈）
                         </button>
                       )}
-                      <p className="ar-note">
-                        反馈引用正式执行、已登记工件、处置后监测和实际评估；偏差由领域侧计算。
-                      </p>
                       {receipt.notice || (
                         <ConfirmButton
                           label="登记反馈"
                           availability={availabilityFromBusiness(
-                            actionAvailability(
-                              feedbackActions,
-                              "warning-response.record-feedback",
-                            ) === "allowed" && feedbackComplete
-                              ? "allowed"
-                              : "business-unavailable",
+                            feedbackAvailable ? "allowed" : "business-unavailable",
                             { kind: "business", actions: ["record-execution-and-feedback"] },
                           )}
                           requiredPermission={{

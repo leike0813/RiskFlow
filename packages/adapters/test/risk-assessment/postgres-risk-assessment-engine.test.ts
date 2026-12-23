@@ -4725,6 +4725,22 @@ describe("C25 Agent 判断评分接入", () => {
       ],
     });
 
+  it.each([
+    ["2", "STALE_VERSION"],
+    ["sha256:" + "0".repeat(64), "AUTHORIZATION_DENIED"],
+  ])("送审缺失候选时按原工件契约拒绝 %s", async (versionId, code) => {
+    const command = await fixture.scoringCommand("c25-missing-candidate", "submit-scoring", {
+      scoringCandidateRef: {
+        kind: "content-artifact",
+        reference: { entityId: "missing-scoring-candidate", versionId },
+      },
+    });
+    expect(await fixture.engine.scoring(command)).toMatchObject({
+      kind: "failed",
+      error: { code },
+    });
+  });
+
   it("判断指标缺已接受评分集时评估业务阻断且不产生正式记录", async () => {
     const inputSnapshotRef = await preparedInputSnapshotRef();
     const command = await fixture.evaluateCommand({

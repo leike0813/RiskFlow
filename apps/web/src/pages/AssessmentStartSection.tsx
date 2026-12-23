@@ -1,3 +1,4 @@
+import { useAssistantSelection } from "../agent/AssistantDialog";
 import { randomId } from "../shared/randomId.js";
 import { formatLocalDateTimeV1 as displayRegisteredAt } from "../components/HistoryBatchList";
 import { CLEANING_AVAILABILITY_LABEL } from "./ops/opsShared";
@@ -11,7 +12,7 @@ import {
   type ContractReferenceV1,
   type RiskInputFactFieldV1,
 } from "@riskflow/contracts/ports";
-import type { EvidenceReference } from "@riskflow/contracts/common";
+import type { EvidenceReference, VersionReference } from "@riskflow/contracts/common";
 import { Card } from "../components/Card";
 import { MissingItemsNotice } from "../components/MissingItemsNotice";
 import { ConfirmButton, useProjectConfirmationScope } from "../components/ConfirmButton";
@@ -1070,6 +1071,36 @@ export default function AssessmentStartSection({
   const commandId = identityRef.current.commandId;
   const scopeGuard = useProjectConfirmationScope();
 
+  const [frozen, setFrozen] = useState<{ commandId: string; preparation: VersionReference }>();
+  const prepared = frozen?.commandId === commandId ? frozen.preparation : undefined;
+  useAssistantSelection(
+    selector.projectId,
+    runnable &&
+      startMode === "initial" &&
+      riskInput?.kind === "standardized-risk-record" &&
+      applicability &&
+      revisionRef
+      ? prepared
+        ? { kind: "startAssessment", preparation: prepared }
+        : {
+            kind: "freezeAssessment",
+            risk: riskInput.reference,
+            projectRevision: revisionRef.reference,
+            applicability: applicability.reference,
+            snapshots: monitoringSnapshotRefs.map((s) => s.reference),
+            sources: riskSourceVersionRefs?.map((s) => s.reference) ?? [],
+            ...(sourceFieldFacts.length ? { sourceFieldFacts: [...sourceFieldFacts] } : {}),
+            ...(supplementaryEvidenceReferences.length
+              ? { supplementaryEvidenceReferences: [...supplementaryEvidenceReferences] }
+              : {}),
+          }
+      : undefined,
+    ({ resultRef, work }) => {
+      if (work) setFrozen(undefined);
+      else if (resultRef) setFrozen({ commandId, preparation: resultRef });
+    },
+  );
+
   const onPaste = (event: ClipboardEvent<HTMLDivElement>): void => {
     event.preventDefault();
     setPasteError(null);
@@ -1107,75 +1138,6 @@ export default function AssessmentStartSection({
 
   return (
     <div className="rf-launch-panel" data-assessment-launch="true">
-      <PageStateView
-        state={entry.state}
-        title="候选选择"
-        emptyMessage="该空间下暂无适用的候选"
-        onRetry={entry.retry}
-      >
-        {(value) =>
-          value === null ? (
-            <p className="ar-note">入口上下文尚未就绪。</p>
-          ) : (
-            <div>
-              <FieldCard title="适用性元数据快照">
-                {value.applicabilityItems.length === 0 ? (
-                  <p className="ar-note">该空间下暂无已登记的适用性快照。</p>
-                ) : (
-                  <div className="rf-snap-grid" role="group" aria-label="适用性元数据快照选择">
-                    {value.applicabilityItems.map((item, index) => {
-                      const selected =
-                        applicability !== null &&
-                        referenceKey(applicability) === referenceKey(item.snapshotRef);
-                      return (
-                        <div key={referenceKey(item.snapshotRef)}>
-                          <button
-                            type="button"
-                            aria-pressed={selected}
-                            className="rf-snap-card"
-                            style={{ width: "100%" }}
-                            onClick={() => {
-                              setApplicabilityChoice({
-                                key: referenceKey(item.snapshotRef),
-                                metadata: item.metadata,
-                              });
-                              updateSelection({
-                                ...assessmentRefUpdate("applicability", item.snapshotRef),
-                              });
-                            }}
-                          >
-                            <span className="rf-snap-card-title">
-                              快照 {index + 1}（第 {item.snapshotRef.reference.versionId} 版）
-                            </span>
-                            <span className="rf-snap-card-meta">
-                              {item.metadata.constructionMethod} · {item.metadata.stratumCondition}{" "}
-                              · {item.metadata.engineeringStage}
-                            </span>
-                          </button>
-                          <TechnicalDetails
-                            items={[
-                              {
-                                label: "适用性快照",
-                                value: referenceText(item.snapshotRef.reference),
-                              },
-                            ]}
-                          />
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-                <NextPageButton
-                  nextCursor={value.applicabilityNextCursor}
-                  onContinue={setApplicabilityCursor}
-                  label="续页（适用性）"
-                />
-              </FieldCard>
-            </div>
-          )
-        }
-      </PageStateView>
-
       <Card title="本次评估输入" style={{ marginTop: 16 }}>
         <div data-assessment-input-summary="true">
           <ObjectScope unit={unit} />
@@ -1210,6 +1172,80 @@ export default function AssessmentStartSection({
           </dl>
         </div>
       </Card>
+
+      <PageStateView
+        state={entry.state}
+        title="候选选择"
+        emptyMessage="该空间下暂无适用的候选"
+        onRetry={entry.retry}
+      >
+        {(value) =>
+          value === null ? (
+            <p className="ar-note">入口上下文尚未就绪。</p>
+          ) : (
+            <div>
+              <FieldCard title="适用性元数据快照">
+                {value.applicabilityItems.length === 0 ? (
+                  <p className="ar-note">该空间下暂无已登记的适用性快照。</p>
+                ) : (
+                  <div
+                    className="rf-snap-grid rf-applicability-list"
+                    role="group"
+                    aria-label="适用性元数据快照选择"
+                  >
+                    {value.applicabilityItems.map((item, index) => {
+                      const selected =
+                        applicability !== null &&
+                        referenceKey(applicability) === referenceKey(item.snapshotRef);
+                      return (
+                        <div key={referenceKey(item.snapshotRef)}>
+                          <button
+                            type="button"
+                            aria-pressed={selected}
+                            className="rf-snap-card"
+                            style={{ width: "100%" }}
+                            onClick={() => {
+                              setApplicabilityChoice({
+                                key: referenceKey(item.snapshotRef),
+                                metadata: item.metadata,
+                              });
+                              updateSelection({
+                                ...assessmentRefUpdate("applicability", item.snapshotRef),
+                              });
+                            }}
+                          >
+                            <span className="rf-snap-card-title">
+                              快照 {index + 1}
+                              {item.recordedAt && ` · ${displayRegisteredAt(item.recordedAt)}`}
+                            </span>
+                            <span className="rf-snap-card-meta">
+                              {item.metadata.constructionMethod} · {item.metadata.stratumCondition}{" "}
+                              · {item.metadata.engineeringStage}
+                            </span>
+                          </button>
+                          <TechnicalDetails
+                            items={[
+                              {
+                                label: "适用性快照",
+                                value: referenceText(item.snapshotRef.reference),
+                              },
+                            ]}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                <NextPageButton
+                  nextCursor={value.applicabilityNextCursor}
+                  onContinue={setApplicabilityCursor}
+                  label="续页（适用性）"
+                />
+              </FieldCard>
+            </div>
+          )
+        }
+      </PageStateView>
 
       <Card title="风险输入" style={{ marginTop: 16 }}>
         <div className="wc-filter" role="group" aria-label="风险输入来源">
@@ -1298,14 +1334,11 @@ export default function AssessmentStartSection({
               <>
                 <ul className="ar-ref-list">
                   {page.items.map((item, index) => (
-                    <li key={item.riskInput.reference.entityId}>
+                    <li key={referenceKey(item.riskInput)}>
                       <button
                         type="button"
-                        className={`ar-chip${
-                          riskInput?.reference.entityId === item.riskInput.reference.entityId
-                            ? " ar-chip--active"
-                            : ""
-                        }`}
+                        aria-pressed={item === selectedRiskItem}
+                        className={`ar-chip${item === selectedRiskItem ? " ar-chip--active" : ""}`}
                         onClick={() => {
                           setPredecessorCursor(undefined);
                           updateSelection({

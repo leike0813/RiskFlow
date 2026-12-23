@@ -505,6 +505,39 @@ it("C25规则冻结只取实际空间及原C19成员，缺配置不回退", asyn
     kind: "blocked",
     reasonCode: "project-rule-scoring-basis-mismatch",
   });
+  const riskInput = ref("standardized-risk-record", "risk-a");
+  const fromRisk = { ...input, preparation: { ...input.preparation, riskInput } };
+  const record = { riskRecordRef: riskInput, record: { processNodeId: "shield" } };
+  const reader = vi.fn(async () => ({ kind: "succeeded", result: record }));
+  const scoped = createAssessmentGovernedInputProviderV1({
+    ruleStore,
+    artifactStore: { put },
+    authorize,
+    readRiskRecord: reader,
+  });
+  const publication = (releaseRef, processNodeIds) => ({
+    releaseRef,
+    documentRef,
+    document: { availableScopes: [{ scopeId: "A", spatialScopeRefs: [space], processNodeIds }] },
+  });
+  const full = publication(ruleRelease, ["shield", "transition"]);
+  const transition = publication(ref("knowledge-release", "transition"), ["transition"]);
+  ruleStore.readPublishedDocuments.mockResolvedValueOnce({ items: [transition, full] });
+  expect(await scoped.prepare(fromRisk)).toMatchObject({ kind: "prepared" });
+  expect(ruleStore.prepareRuntimeSnapshot.mock.calls.at(-1)[0].scopes).toMatchObject([
+    { scopeId: "A", releaseRef: ruleRelease },
+  ]);
+  record.record.processNodeId = "transition";
+  ruleStore.readPublishedDocuments.mockResolvedValueOnce({ items: [transition, full] });
+  expect(await scoped.prepare(fromRisk)).toMatchObject({
+    kind: "blocked",
+    reasonCode: "project-rule-selection-required",
+  });
+  reader.mockResolvedValueOnce({
+    kind: "succeeded",
+    result: { ...record, riskRecordRef: ref("standardized-risk-record", "other") },
+  });
+  await expect(scoped.prepare(fromRisk)).rejects.toThrow();
   const before = put.mock.calls.length;
   const unconfigured = createAssessmentGovernedInputProviderV1({
     artifactStore: { put },
@@ -1967,10 +2000,16 @@ describe("C27/C29 生产 Agent provider", () => {
     let calibrationState;
     let calibrationStarts = 0;
     const calibrationAuthorizations = [];
+    const rootScope = { kind: "spatial-scope", reference: reference("project-root") };
+    const originalScopes = calibrationInput.run.authorization.spatialScopeRefs;
     let calibrationManifest = {
       artifactRef: calibrationInput.frozenInputRef,
       purposeCode: "warning-response.calibration-input-snapshot",
-      access: { projectId: "project-a", sourceAccessGrantRefs: [] },
+      access: {
+        projectId: "project-a",
+        sourceAccessGrantRefs: [],
+        spatialScopeRefs: [rootScope, ...originalScopes],
+      },
       evidenceReferences: [
         { sourceVersion: reference("calibration-source") },
         {
@@ -2011,6 +2050,7 @@ describe("C27/C29 生产 Agent provider", () => {
       validationPolicyRef: projects.get("project-a").policies.calibration.validationPolicyRef,
     });
     expect(calibrationAuthorizations[0]).toMatchObject({
+      requestedSpatialScopeRefs: [rootScope, ...originalScopes],
       requestedSourceVersionRefs: [
         { kind: "source-version", reference: reference("calibration-source") },
       ],
@@ -2028,12 +2068,6 @@ describe("C27/C29 生产 Agent provider", () => {
     });
     expect(calibrationStarts).toBe(1);
     const validManifest = calibrationManifest;
-    const rootScope = { kind: "spatial-scope", reference: reference("project-root") };
-    calibrationManifest = {
-      ...validManifest,
-      access: { ...validManifest.access, spatialScopeRefs: [rootScope] },
-    };
-    const originalScopes = calibrationInput.run.authorization.spatialScopeRefs;
     calibrationState.envelope.frozenAuthorization = { spatialScopeRefs: originalScopes };
     const recovery = { ...calibrationInput, failedTaskRef: calibrationTaskRef };
     const authorizedRecovery = {

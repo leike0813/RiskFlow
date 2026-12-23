@@ -576,7 +576,7 @@ export function AssistantDialog() {
     const waits: Record<string, string> = {
       "agent-task": "等待任务完成",
       "project-rule-check": "等待核查工程规则",
-      "business-preparation": "等待补充资料",
+      "business-preparation": "等待准备评估依据",
       "knowledge-preparation": "等待知识准备",
       approval: "等待审批",
       review: "等待人工复核",

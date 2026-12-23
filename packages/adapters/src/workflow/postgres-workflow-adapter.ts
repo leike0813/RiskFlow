@@ -440,7 +440,7 @@ interface WorkflowEventReadV1 {
 
 export interface PostgresWorkflowAdapterV1 {
   /** Worker 内部调度目录；返回候选后仍须按原发起者复验当前权限。 */
-  listAssessmentScoringWaits(input: { afterRunId?: string }): Promise<
+  listAssessmentAgentWaits(input: { afterRunId?: string }): Promise<
     readonly {
       projectId: string;
       runId: string;
@@ -449,10 +449,10 @@ export interface PostgresWorkflowAdapterV1 {
   >;
   listIdentificationFactWaits(input: {
     afterRunId?: string;
-  }): ReturnType<PostgresWorkflowAdapterV1["listAssessmentScoringWaits"]>;
+  }): ReturnType<PostgresWorkflowAdapterV1["listAssessmentAgentWaits"]>;
   listProjectRuleCompilationWaits(input: {
     afterRunId?: string;
-  }): ReturnType<PostgresWorkflowAdapterV1["listAssessmentScoringWaits"]>;
+  }): ReturnType<PostgresWorkflowAdapterV1["listAssessmentAgentWaits"]>;
   readProjectRuleCompilationAttempt(input: { projectId: string; sessionId: string }): Promise<
     | {
         workflowRunRef: WorkflowRunRefV1;
@@ -1243,16 +1243,19 @@ class WorkflowGraphPersistence {
   }
 
   /** 已登记事实按持久化时间与稳定键排序，分页读取不改变顺序。 */
-  async listAssessmentScoringWaits(input: { afterRunId?: string }) {
-    return this.#listAgentTaskWaits(input, "assessment-scoring", "A3");
+  async listAssessmentAgentWaits(input: { afterRunId?: string }) {
+    return this.#listAgentTaskWaits(input, {
+      A3: "assessment-scoring",
+      A4: "calibration-suggestion",
+    });
   }
 
   async listIdentificationFactWaits(input: { afterRunId?: string }) {
-    return this.#listAgentTaskWaits(input, "rule-fact-extraction", "identification");
+    return this.#listAgentTaskWaits(input, { identification: "rule-fact-extraction" });
   }
 
   async listProjectRuleCompilationWaits(input: { afterRunId?: string }) {
-    return this.#listAgentTaskWaits(input, "project-rule-compilation", "authoring");
+    return this.#listAgentTaskWaits(input, { authoring: "project-rule-compilation" });
   }
 
   async readProjectRuleCompilationAttempt(input: { projectId: string; sessionId: string }) {
@@ -1288,17 +1291,15 @@ class WorkflowGraphPersistence {
 
   async #listAgentTaskWaits(
     input: { afterRunId?: string },
-    taskType: "assessment-scoring" | "project-rule-compilation" | "rule-fact-extraction",
-    stage: string,
+    tasks: Record<string, import("@riskflow/contracts/ports").AgentTaskRefV1["taskType"]>,
   ) {
     const rows = await this.#db
       .selectFrom(RESULTS_TABLE)
       .select(["project_id", "run_id", "waiting_ref"])
       .distinctOn(["run_id"])
       .where("result_kind", "=", "waiting")
-      .where("stage", "=", stage)
       .where(
-        sql<SqlBool>`waiting_ref->>'kind' = 'agent-task' AND waiting_ref->'agentTaskRef'->>'taskType' = ${taskType}`,
+        sql<SqlBool>`waiting_ref->>'kind' = 'agent-task' AND (stage, waiting_ref->'agentTaskRef'->>'taskType') IN (${sql.join(Object.entries(tasks).map(([stage, type]) => sql`(${stage},${type})`))})`,
       )
       .where(
         sql<SqlBool>`NOT EXISTS (
@@ -1320,7 +1321,7 @@ class WorkflowGraphPersistence {
       const waiting = WaitingRefV1Schema.safeParse(row.waiting_ref);
       return waiting.success &&
         waiting.data.kind === "agent-task" &&
-        waiting.data.agentTaskRef.taskType === taskType
+        Object.values(tasks).includes(waiting.data.agentTaskRef.taskType)
         ? [
             {
               projectId: row.project_id,
@@ -2662,7 +2663,7 @@ export const createPostgresWorkflowAdapter = (
   };
   return {
     listIdentificationFactWaits: (input) => persistence.listIdentificationFactWaits(input),
-    listAssessmentScoringWaits: (input) => persistence.listAssessmentScoringWaits(input),
+    listAssessmentAgentWaits: (input) => persistence.listAssessmentAgentWaits(input),
     listProjectRuleCompilationWaits: (input) => persistence.listProjectRuleCompilationWaits(input),
     readProjectRuleCompilationAttempt: (input) =>
       persistence.readProjectRuleCompilationAttempt(input),

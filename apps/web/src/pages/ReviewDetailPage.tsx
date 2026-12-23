@@ -207,10 +207,12 @@ type BodyProps = { detail: ApprovalSubmissionDetailV1; onDecided: () => void; re
 export function ApprovalPanel({
   detail,
   onDecided,
+  scored = false,
   revisions = [],
   candidates = [],
   readOnly = false,
 }: BodyProps & {
+  scored?: boolean;
   candidates?: readonly IdentificationReviewCandidateView[] | undefined;
   revisions?: readonly KindRef[];
 }) {
@@ -257,6 +259,7 @@ export function ApprovalPanel({
   if (readOnly || (!withdrawn && detail.status !== "submitted")) return null;
   const actions = (withdrawn ? ["resubmit"] : [...options[ref.approvalPoint], "withdraw"]).filter(
     (kind) =>
+      (kind !== "approve-candidate" || scored) &&
       ((kind !== "confirm-merge" && kind !== "keep-separate") || candidates.length > 1) &&
       (kind !== "approve-revised-candidate" || revision) &&
       (kind !== "submit-revised-candidate" || ref.targetRef.kind === "recommendation-candidate") &&
@@ -846,7 +849,7 @@ export function ApprovalBody({ detail, onDecided, readOnly = false }: BodyProps)
       {ref.approvalPoint === "calibration-approval" && (
         <CalibrationValidationPanel targetRef={ref.targetRef} />
       )}
-      {ref.approvalPoint === "scoring-acceptance" && (
+      {ref.approvalPoint === "scoring-acceptance" ? (
         <AssessmentScoringReview
           detail={detail}
           availability={
@@ -854,10 +857,17 @@ export function ApprovalBody({ detail, onDecided, readOnly = false }: BodyProps)
               ? { kind: "unavailable", reason: "business-unavailable" }
               : actionAvailability(detail, "risk-assessment.revise-scoring")
           }
+          actions={(scored) => (
+            <ApprovalPanel
+              detail={detail}
+              scored={scored}
+              onDecided={onDecided}
+              readOnly={readOnly}
+            />
+          )}
           onRevised={onDecided}
         />
-      )}
-      {ref.approvalPoint === "identification-acceptance" ? (
+      ) : ref.approvalPoint === "identification-acceptance" ? (
         <IdentificationBody detail={detail} onDecided={onDecided} readOnly={readOnly} />
       ) : (
         <ApprovalPanel detail={detail} onDecided={onDecided} readOnly={readOnly} />

@@ -1250,9 +1250,7 @@ function ImportWorkspace({ onConfirmed }: MonitoringImportPropsV1) {
       !deliveryReceipt &&
       deliverySeries &&
       deliverySeries.spatialScopeRef.reference.entityId ===
-        context.spatialScopeRef?.reference.entityId &&
-      deliverySeries.spatialScopeRef.reference.versionId ===
-        context.spatialScopeRef.reference.versionId
+        context.spatialScopeRef?.reference.entityId
       ? { kind: "registerMonitoring", delivery: deliveryPreview.prepared.command.delivery }
       : undefined,
     ({ resultRef }) => {

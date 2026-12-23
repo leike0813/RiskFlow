@@ -2934,14 +2934,16 @@ const resumeTaskParentV1 = async (
 export const createDeploymentAgentRunnerV1 = (host) => {
   const { foundation, registry, tasks, modelGateway, assessment, identification, persistArtifact } =
     host;
-  let scoringAfterRunId;
+  let assessmentAfterRunId;
   let factAfterRunId;
   const settleTask = async (task, expectedParentId) => {
     if (
       task.envelope.taskType === "rule-fact-extraction"
         ? task.state.status !== "terminal-failure"
-        : task.envelope.taskType !== "assessment-scoring" ||
-          !["completed", "terminal-failure", "cancelled"].includes(task.state.status)
+        : task.envelope.taskType === "calibration-suggestion"
+          ? task.state.status !== "completed"
+          : task.envelope.taskType !== "assessment-scoring" ||
+            !["completed", "terminal-failure", "cancelled"].includes(task.state.status)
     )
       return;
     const cause =
@@ -2991,9 +2993,9 @@ export const createDeploymentAgentRunnerV1 = (host) => {
     settleAuthoringFailures: async (signal) => {
       signal?.throwIfAborted();
       if (host.projectRules?.ready) await host.projectRules.settle(signal);
-      if (host.workflowAdapter?.listAssessmentScoringWaits !== undefined) {
-        const waits = await host.workflowAdapter.listAssessmentScoringWaits({
-          afterRunId: scoringAfterRunId,
+      if (host.workflowAdapter?.listAssessmentAgentWaits !== undefined) {
+        const waits = await host.workflowAdapter.listAssessmentAgentWaits({
+          afterRunId: assessmentAfterRunId,
         });
         for (const wait of waits) {
           signal?.throwIfAborted();
@@ -3005,7 +3007,7 @@ export const createDeploymentAgentRunnerV1 = (host) => {
           )
             await settleTask(task);
         }
-        scoringAfterRunId = waits.length === 50 ? waits.at(-1).runId : undefined;
+        assessmentAfterRunId = waits.length === 50 ? waits.at(-1).runId : undefined;
       }
       if (host.workflowAdapter?.listIdentificationFactWaits) {
         const waits = await host.workflowAdapter.listIdentificationFactWaits({

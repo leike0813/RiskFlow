@@ -4,8 +4,16 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { SourceDocumentQueryV1 } from "@riskflow/contracts/engineering-workspace";
-import { VersionReferenceSchema, type VersionReference } from "@riskflow/contracts";
 import {
+  DEFINITION_TYPE_LABELS_V1,
+  assessmentPreparationMissingLabel,
+  standaloneTaskTypes,
+  VersionReferenceSchema,
+  type VersionReference,
+} from "@riskflow/contracts";
+import {
+  KnowledgeRevisionRefV1Schema,
+  KnowledgeRevisionLifecycleStatusV1Schema,
   ApprovalSubmissionDetailV1Schema,
   RiskDashboardReadSuccessV1Schema,
   RiskRecordCatalogItemV1Schema,
@@ -19,6 +27,10 @@ import {
   RiskIdentificationRunListPageV1Schema,
 } from "@riskflow/contracts/ports";
 import {
+  documentPath,
+  decisionPath,
+  knowledgePages,
+  knowledgeRevisionPath,
   taskLink,
   invokeAssistant,
   preflight,
@@ -48,6 +60,15 @@ export function summarizeRuleFacts(page: RuleFactReviewResultV1) {
   );
 }
 
+const revisionStatusLabels = {
+  draft: "为草稿",
+  "in-review": "待审核",
+  approved: "已批准",
+  rejected: "已拒绝",
+  returned: "已退回",
+  published: "已发布",
+};
+
 const summary = z.object({
   agentTaskRef: z.object({ reference: VersionReferenceSchema, taskType: z.string() }),
   parentRunRef: z.object({ reference: VersionReferenceSchema }),
@@ -61,13 +82,7 @@ export async function readAssistantWorkflow(ctx: AssistantToolContext, taskRef: 
     }),
   ).summary;
   const parent = task.parentRunRef.reference;
-  const workKind = [
-    "data-cleaning",
-    "source-ingestion",
-    "knowledge-authoring",
-    "rule-fact-extraction",
-    "project-rule-compilation",
-  ].includes(task.agentTaskRef.taskType)
+  const workKind = standaloneTaskTypes.includes(task.agentTaskRef.taskType)
     ? ("standalone" as const)
     : ("run" as const);
   const root = await ctx.ports.assistantRunReader?.(ctx.projectId, taskRef, parent, ctx.actorId);
@@ -82,6 +97,55 @@ export async function readAssistantWorkflow(ctx: AssistantToolContext, taskRef: 
       steps: root?.steps,
       approval: root?.approval,
     };
+  if (root.revision && task.agentTaskRef.taskType === "knowledge-authoring") {
+    const { ref, at } = root.revision;
+    const read = z
+      .object({
+        kind: z.literal("read-definition-revision"),
+        revisionRef: KnowledgeRevisionRefV1Schema,
+        revisionStatus: KnowledgeRevisionLifecycleStatusV1Schema,
+        definitionType: z.string(),
+        evidenceReferences: z.array(z.unknown()),
+      })
+      .safeParse(
+        await invokeAssistant(ctx, "knowledge-modeling.governance-read", {
+          operation: "read-definition-revision",
+          knowledgeRevisionRef: ref,
+        }).catch(() => undefined),
+      );
+    const revision =
+      read.success && isDeepStrictEqual(read.data.revisionRef, ref) ? read.data : undefined;
+    const page = revision && knowledgePages.get(revision.definitionType);
+    const title = revision
+      ? (DEFINITION_TYPE_LABELS_V1 as Readonly<Record<string, string>>)[revision.definitionType]
+      : undefined;
+    const summary = revision
+      ? `已提交${title ?? "知识"}修订 · 依据 ${revision.evidenceReferences.length} 项 · 当前${revisionStatusLabels[revision.revisionStatus]}`
+      : "已提交知识修订";
+    return {
+      workKind,
+      runRef: root.runRef,
+      terminal: true,
+      facts: { task, summary },
+      steps: [
+        {
+          id: JSON.stringify(taskRef) + ":revision",
+          at: new Date(at).toISOString(),
+          kind: "finish" as const,
+          taskRef,
+          summary,
+          ...(page && revision
+            ? {
+                link: {
+                  label: "查看本次修订",
+                  path: knowledgeRevisionPath(page, revision.definitionType, ref.reference),
+                },
+              }
+            : {}),
+        },
+      ],
+    };
+  }
   if (
     root.draft &&
     ctx.ports.ruleCompilation &&
@@ -149,12 +213,7 @@ export async function readAssistantWorkflow(ctx: AssistantToolContext, taskRef: 
       };
     }
   }
-  if (
-    root.runRef.entityId === parent.entityId ||
-    task.agentTaskRef.taskType === "assessment-scoring" ||
-    task.agentTaskRef.taskType === "response-recommendation" ||
-    task.agentTaskRef.taskType === "calibration-suggestion"
-  )
+  if (root.runRef.entityId === parent.entityId || task.agentTaskRef.taskType !== "retrieval-review")
     return { ...root, workKind, facts: { task } };
   const run = RiskIdentificationRunReadSuccessV1Schema.safeParse(
     await invokeAssistant({ ...ctx, unit: undefined }, "risk-identification.run-read", {
@@ -224,11 +283,7 @@ export async function readAssistantApproval(
     };
     return {
       label: "查看审批 · " + status[detail.status],
-      path:
-        "/decisions/" +
-        encodeURIComponent(reference.entityId) +
-        "?version=" +
-        encodeURIComponent(reference.versionId),
+      path: decisionPath(reference),
     };
   } catch {
     ctx.signal.throwIfAborted();
@@ -263,11 +318,7 @@ export async function readAssistantWaiting(ctx: AssistantToolContext) {
         target = taskLink(item.agentTaskRef.reference).path;
         title = "确认任务操作";
       } else if (item.source === "reviews") {
-        target =
-          "/decisions/" +
-          encodeURIComponent(entityId) +
-          "?version=" +
-          encodeURIComponent(versionId);
+        target = decisionPath(item.subjectRef.reference);
         title = {
           "identification-acceptance": "核对识别结果",
           "scoring-acceptance": "核对指标评分",
@@ -372,11 +423,7 @@ export async function readAssistantFacts(
       sources: [
         {
           label: name.slice(0, 200) + " · 版本 " + versionSequence + location,
-          path:
-            "/projects/documents/" +
-            encodeURIComponent(target.entityId) +
-            "?version=" +
-            encodeURIComponent(target.versionId),
+          path: documentPath(target),
         },
       ],
     };
@@ -506,7 +553,7 @@ export async function readAssistantFacts(
       invokeAssistant({ ...ctx, unit: undefined }, "engineering-data.source-catalog", { pageSize }),
       ({ sourceVersionRef, sourceName, documentType, parseStatus }) => ({
         ref: sourceVersionRef.reference,
-        data: { 范围: "全工程可见目录", sourceName, documentType, parseStatus },
+        data: { 范围: "全工程可见的已登记资料", sourceName, documentType, parseStatus },
       }),
     );
   const { summaries } = RiskDashboardReadSuccessV1Schema.parse(
@@ -582,7 +629,9 @@ export async function readWorkAssessments(
         value = {
           summary: missingInputs?.length
             ? "待补输入 · " + missingInputs.join("、")
-            : "等待补充评估依据",
+            : waiting.missingKinds?.length
+              ? "待准备" + waiting.missingKinds.map(assessmentPreparationMissingLabel).join("、")
+              : "等待补充评估依据",
           link,
           facts: {
             sources: [read.selectedAssessmentRunRef!],

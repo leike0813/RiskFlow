@@ -1,3 +1,4 @@
+import { formatLocalDateTimeV1 } from "./HistoryBatchList";
 import { Link } from "react-router-dom";
 
 import type { PageState } from "../api/engineering";
@@ -55,9 +56,7 @@ function ConclusionSide({
           </span>
         </FieldRow>
         <FieldRow label="风险等级">
-          <span data-compare-fact="risk-level">
-            {value.riskLevelId} · 第 {value.riskLevelOrdinal} 级
-          </span>
+          <span data-compare-fact="risk-level">第 {value.riskLevelOrdinal} 级</span>
         </FieldRow>
         <FieldRow label="矩阵版本">
           <VersionRefText reference={value.riskMatrixRef} />
@@ -95,11 +94,17 @@ function WarningSide({
           <span data-compare-fact="trigger-type">{value.triggerType}</span>
         </FieldRow>
         <FieldRow label="预警等级">
-          <span data-compare-fact="warning-level">{value.warningLevel}</span>
+          <span data-compare-fact="warning-level">
+            {value.riskLevelOrdinal === undefined ? (
+              <TechnicalDetails items={[{ label: "预警等级", value: value.warningLevel }]} />
+            ) : (
+              `第 ${value.riskLevelOrdinal} 级`
+            )}
+          </span>
         </FieldRow>
         <FieldRow label="发生时刻">
           <span className="mono" data-compare-fact="occurred-at">
-            {value.occurredAt}
+            {formatLocalDateTimeV1(value.occurredAt)}
           </span>
         </FieldRow>
         <FieldRow label="来源评估记录">

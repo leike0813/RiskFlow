@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { Kysely } from "kysely";
 
 import {
@@ -41,6 +42,7 @@ import { StandardizedRiskRecordEnvelopeSchema } from "@riskflow/contracts/record
 
 import { mapPostgresError } from "../../postgres/pool.js";
 import type { PostgresDatabase } from "../../postgres/types.js";
+import { readEvidenceScope } from "../../engineering-data/context-source/evidence-scope.js";
 import { authorizedScopes } from "../../auth/authorized-scopes.js";
 
 /**
@@ -128,7 +130,6 @@ const evidenceKey = (reference: EvidenceReference): string =>
   ]);
 
 export interface PostgresStandardizedRiskInputFactsReaderOptionsV1 {
-  /** 传 `runtime.db` 即可；本 reader 只读 `business.standardized_risk_records`。 */
   readonly db: unknown;
   /** C06 当前授权复验：两阶段复验当前身份与记录已登记的空间/来源范围。 */
   readonly authorization: Pick<LocalIdentityAccessV1, "verify">;
@@ -194,10 +195,11 @@ export const createPostgresStandardizedRiskInputFactsReader = (
     readonly spatialScopeRefs: readonly SpatialScopeRefV1[];
     readonly sourceVersionRefs: readonly SourceVersionRefV1[];
   }): Promise<boolean> => {
-    const authorizedSpatialScopeRefs = authorizedScopes(
-      input.currentSpatialScopeRefs,
-      input.spatialScopeRefs,
-    );
+    // 子评估只携带目标区段。多区段风险由 C06 按全部登记区段复验当前权限。
+    const authorizedSpatialScopeRefs =
+      input.spatialScopeRefs.length > 1
+        ? [...input.spatialScopeRefs]
+        : authorizedScopes(input.currentSpatialScopeRefs, input.spatialScopeRefs);
     if (authorizedSpatialScopeRefs === undefined) return false;
     const decision = await options.authorization.verify({
       authorizationContextRef: input.request.authorization.authorizationContextRef,
@@ -210,6 +212,7 @@ export const createPostgresStandardizedRiskInputFactsReader = (
     });
     return (
       !decision.redacted &&
+      authorizedScopes(decision.context.spatialScopeRefs, input.spatialScopeRefs) !== undefined &&
       decision.context.actorId === input.request.authorization.actorId &&
       decision.context.projectId === input.request.authorization.projectId &&
       grantsBranchActions(decision.context.grantedActions, READ_BRANCH_V1)
@@ -379,6 +382,18 @@ export const createPostgresStandardizedRiskInputFactsReader = (
       }
 
       const { record, compositeConfidence } = envelope.data;
+      let assessmentScopes = spatialScopeRefs;
+      if (spatialScopeRefs.length > 1) {
+        const scope = await readEvidenceScope(db, projectId, evidenceReferences);
+        if (
+          !scope ||
+          !spatialScopeRefs.some((ref) => isDeepStrictEqual(ref, scope)) ||
+          !authorizedScopes(currentSpatialScopeRefs, [scope])
+        ) {
+          return { kind: "failed", error: denied(causalRunId, occurredAt) };
+        }
+        assessmentScopes = [scope];
+      }
       const fieldEvidence = [...evidenceReferences];
       const facts: RiskInputFactsV1 = RiskInputFactsV1Schema.parse({
         schemaVersion: "1",
@@ -430,7 +445,7 @@ export const createPostgresStandardizedRiskInputFactsReader = (
         facts,
         deploymentRiskScopes: identificationRunRef.success
           ? {
-              spatialScopeRefs,
+              spatialScopeRefs: assessmentScopes,
               sourceVersionRefs: provenanceSources.data,
               identificationRunRef: identificationRunRef.data,
             }

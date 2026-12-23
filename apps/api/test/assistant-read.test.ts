@@ -7,7 +7,8 @@ import {
   resolveAssistantTarget,
 } from "../src/assistant-read.js";
 import { invokeAssistant, type AssistantToolContext } from "../src/assistant-tools.js";
-vi.mock("../src/assistant-tools.js", () => ({
+vi.mock("../src/assistant-tools.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/assistant-tools.js")>()),
   invokeAssistant: vi.fn(async () => ({
     summary: {
       agentTaskRef: {
@@ -19,19 +20,34 @@ vi.mock("../src/assistant-tools.js", () => ({
     },
   })),
 }));
-it("已完成子任务不得解锁等待中的根运行", async () => {
-  const task = { entityId: "a", versionId: "1" };
-  const ctx = {
-    ports: {
-      assistantRunReader: async () => ({
-        runRef: { entityId: "r", versionId: "1" },
-        terminal: false,
-      }),
-    },
-  } as unknown as AssistantToolContext;
-  expect((await readAssistantWorkflow(ctx, task)).terminal).toBe(false);
-  await expect(readAssistantFacts(ctx, "workflow", task)).rejects.toThrow();
-});
+it.each(["assessment-scoring", "rule-fact-extraction"])(
+  "%s 子任务不得解锁等待中的根运行",
+  async (taskType) => {
+    const task = { entityId: "a", versionId: "1" };
+    const ctx = {
+      ports: {
+        assistantRunReader: async () => ({
+          runRef: { entityId: "r", versionId: "1" },
+          terminal: false,
+        }),
+      },
+    } as unknown as AssistantToolContext;
+    const response = {
+      summary: {
+        agentTaskRef: { reference: task, taskType },
+        parentRunRef: { reference: { entityId: "p", versionId: "1" } },
+        status: "completed",
+      },
+    };
+    vi.mocked(invokeAssistant).mockResolvedValueOnce(response).mockResolvedValueOnce(response);
+    expect(await readAssistantWorkflow(ctx, task)).toMatchObject({
+      workKind: "run",
+      terminal: false,
+      runRef: { entityId: "r" },
+    });
+    await expect(readAssistantFacts(ctx, "workflow", task)).rejects.toThrow();
+  },
+);
 
 it.each([true, false])("编制摘要只说明同版草稿的问题，版本匹配 %s", async (same) => {
   const taskRef = { entityId: "agent", versionId: "1" };
@@ -70,6 +86,42 @@ it.each([true, false])("编制摘要只说明同版草稿的问题，版本匹�
   expect(result.terminal).toBe(true);
   expect(result.steps?.[0]?.summary?.includes("压力测点")).toBe(same);
 });
+
+it.each(["same", "stale", "denied"])(
+  "知识编制只链接获权的本次修订，并采用修订登记时间 %s",
+  async (mode) => {
+    const taskRef = { entityId: "agent", versionId: "1" },
+      runRef = { entityId: "run", versionId: "1" };
+    const ref = { kind: "knowledge-revision", reference: { entityId: "revision", versionId: "2" } };
+    const at = "2026-12-23T06:03:46.146Z";
+    const invoke = vi.mocked(invokeAssistant).mockResolvedValueOnce({
+      summary: {
+        agentTaskRef: { reference: taskRef, taskType: "knowledge-authoring" },
+        parentRunRef: { reference: runRef },
+        status: "completed",
+      },
+    });
+    if (mode === "denied") invoke.mockRejectedValueOnce(new Error("DENIED"));
+    else
+      invoke.mockResolvedValueOnce({
+        kind: "read-definition-revision",
+        definitionType: "process-model",
+        revisionStatus: "draft",
+        revisionRef:
+          mode === "same" ? ref : { ...ref, reference: { ...ref.reference, versionId: "3" } },
+        evidenceReferences: [{}],
+      });
+    const ctx = {
+      ports: {
+        assistantRunReader: async () => ({ runRef, terminal: true, revision: { ref, at } }),
+      },
+    } as unknown as AssistantToolContext;
+    const step = (await readAssistantWorkflow(ctx, taskRef)).steps?.[0];
+    expect(step?.at).toBe(at);
+    if (mode === "same") expect(step?.link?.path).toContain("knowledgeRevisionVersion=2");
+    else expect(step?.link).toBeUndefined();
+  },
+);
 
 it("评估子任务按已核实的根运行开放只读追问", async () => {
   const runRef = { entityId: "root", versionId: "2" };

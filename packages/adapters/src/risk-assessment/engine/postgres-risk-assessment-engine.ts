@@ -44,6 +44,9 @@ import {
 import {
   ArtifactPutCommandV1Schema,
   ArtifactReadRequestV1Schema,
+  ArtifactStoreError,
+  ArtifactRefV1Schema,
+  mapArtifactErrorToModuleError,
   normalizeEvidenceReferences,
   type ArtifactReadHandleV1,
   type ArtifactStoreV1,
@@ -2965,21 +2968,33 @@ export class PostgresRiskAssessmentEngine
     },
     ref: ContentArtifactRefV1,
   ): Promise<unknown> {
+    if (!ArtifactRefV1Schema.safeParse(ref).success)
+      throw moduleError("STALE_VERSION", command.commandId, { targetRef: ref });
     const action = command.authorization.grantedActions[0];
-    const handle = await this.#artifactStore.open(
-      ArtifactReadRequestV1Schema.parse({
-        schemaVersion: "1",
-        requestId: `${command.commandId}:scoring-read:${ref.reference.entityId}`,
-        idempotencyKey: `${command.commandId}:scoring-read:${ref.reference.entityId}`,
-        projectId: command.projectId,
-        actorId: command.actorId,
-        requestedAt: command.issuedAt,
-        authorization: command.authorization,
-        requiredAction: action,
-        purposeCode: "risk-assessment.scoring",
-        artifactRef: ref,
-      }),
-    );
+    const handle = await this.#artifactStore
+      .open(
+        ArtifactReadRequestV1Schema.parse({
+          schemaVersion: "1",
+          requestId: `${command.commandId}:scoring-read:${ref.reference.entityId}`,
+          idempotencyKey: `${command.commandId}:scoring-read:${ref.reference.entityId}`,
+          projectId: command.projectId,
+          actorId: command.actorId,
+          requestedAt: command.issuedAt,
+          authorization: command.authorization,
+          requiredAction: action,
+          purposeCode: "risk-assessment.scoring",
+          artifactRef: ref,
+        }),
+      )
+      .catch((error: unknown) => {
+        if (!(error instanceof ArtifactStoreError)) throw error;
+        throw mapArtifactErrorToModuleError(error, {
+          causalRunId: command.commandId,
+          requiredAction: action!,
+          authorizationPolicyRef: command.authorization.authorizationPolicyRef,
+          targetRef: ref,
+        });
+      });
     if (handle === undefined) throw moduleError("AUTHORIZATION_DENIED", command.commandId);
     const bytes = await readBounded(handle, ref, command.commandId);
     await handle.completed;
@@ -3211,7 +3226,12 @@ export class PostgresRiskAssessmentEngine
         if (indicator === undefined) throw moduleError("BUSINESS_BLOCKED", command.commandId);
         return {
           indicatorId: indicator.indicatorId,
-          name: indicator.name ?? indicator.indicatorId,
+          name:
+            indicator.name ??
+            (historicalObservation &&
+              monitoring.find((entry) => entry.historicalObservation === historicalObservation)
+                ?.seriesRevision.monitoringIndicator) ??
+            indicator.indicatorId,
           valueKind: indicator.valueKind,
           ...(indicator.valueKind === "numeric" ? { canonicalUnit: indicator.canonicalUnit } : {}),
           rule,
@@ -6894,10 +6914,30 @@ export class PostgresRiskAssessmentEngine
     if (partial?.success === false) {
       throw this.#readBlocked(command.queryId, "assessment-decision-artifact-unreadable");
     }
+    let partialStart;
+    if (partial?.success) {
+      const ref = partial.data.inputSnapshotRef;
+      const unit = await this.#unitForInput(
+        { projectId: command.projectId, commandId: command.queryId },
+        ref,
+      );
+      if (unit) {
+        const input = await this.#readInputSnapshotForRecord(command, {
+          input_snapshot_id: ref.reference.entityId,
+          input_snapshot_version_id: ref.reference.versionId,
+          input_snapshot_ref: ref,
+        });
+        const preparation =
+          input && (await this.#readPreparationSnapshot(command, input.preparationRef));
+        if (preparation)
+          partialStart = { unit, riskInput: this.#riskInputOf(preparation, command.queryId) };
+      }
+    }
     return RiskAssessmentReadResultV1Schema.parse({
       kind: "succeeded",
       result: {
         kind: "run-read",
+        partialStart,
         ...(partial?.success ? { partialAssessment: partial.data.summary } : {}),
         actorId: command.actorId,
         runRef: projection.runRef,
@@ -6922,6 +6962,7 @@ export class PostgresRiskAssessmentEngine
         actions: await this.#readActions(command, verified, [
           "workflow.resume-run",
           "workflow.cancel-run",
+          ...(partialStart ? ["risk-assessment.initial" as const] : []),
         ]),
       },
     });

@@ -28,6 +28,7 @@ import { clientError } from "../api/client";
 import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
 import { CLEANING_AVAILABILITY_LABEL as AVAILABILITY_LABEL } from "./ops/opsShared";
 import { useEngineering, usePageQuery, useProjectPath } from "../api/engineering";
+import { useAssistantSelection } from "../agent/AssistantDialog";
 import {
   listMonitoringSeries,
   readCurrentReleaseSet,
@@ -821,6 +822,38 @@ function MonitoringDetailView() {
         ? unavailableAction
         : writeAvailability;
 
+  const showSnapshot = (snapshotRef: { readonly entityId: string; readonly versionId: string }) => {
+    const next = new URLSearchParams(searchParams);
+    next.set("snapshot", snapshotRef.entityId);
+    next.set("snapshotVersion", snapshotRef.versionId);
+    setSearchParams(next, { replace: true });
+    setSnapshotRevision((value) => value + 1);
+  };
+
+  useAssistantSelection(
+    selector.projectId,
+    currentUnit &&
+      !allScopes &&
+      freezeAvailability.kind === "allowed" &&
+      exactSeriesRef !== null &&
+      selectedPolicy !== undefined &&
+      cutoffIso !== undefined
+      ? {
+          kind: "freezeMonitoring",
+          series: exactSeriesRef.reference,
+          policy: selectedPolicy.policyRef,
+          cutoff: cutoffIso,
+        }
+      : undefined,
+    ({ resultRef }) => {
+      if (resultRef === undefined) {
+        setFreezeError("未取得已冻结快照引用，请刷新快照目录核对。");
+        return;
+      }
+      showSnapshot(resultRef);
+    },
+  );
+
   const submitPrepared = async (request: PreparedMonitoringWorkspaceCommandV1) => {
     const result = await sendMonitoringWorkspaceCommand(request);
     if (result.kind === "snapshot") frozenSnapshot.current = result.monitoringSnapshotRef;
@@ -1302,11 +1335,7 @@ function MonitoringDetailView() {
                             setFreezeError("未取得已冻结快照引用，请刷新快照目录核对。");
                             return;
                           }
-                          const next = new URLSearchParams(searchParams);
-                          next.set("snapshot", snapshotRef.reference.entityId);
-                          next.set("snapshotVersion", snapshotRef.reference.versionId);
-                          setSearchParams(next, { replace: true });
-                          setSnapshotRevision((value) => value + 1);
+                          showSnapshot(snapshotRef.reference);
                         }}
                       />
                     </div>

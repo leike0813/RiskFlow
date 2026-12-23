@@ -73,6 +73,37 @@ export type AssistantToolContext = {
   signal: AbortSignal;
 };
 
+export const documentPath = (ref: VersionReference) =>
+  "/projects/documents/" +
+  encodeURIComponent(ref.entityId) +
+  "?version=" +
+  encodeURIComponent(ref.versionId);
+
+export const knowledgePages = new Map([
+  ["risk-matrix", "matrix"],
+  ["measure-library", "measures"],
+  ["structured-scoring-rule", "rules"],
+  ["risk-mechanism", "mechanisms"],
+  ["process-model", "process-model"],
+  ["standard-library", "standards"],
+  ["case-library", "cases"],
+]);
+export const knowledgeRevisionPath = (
+  page: string,
+  definitionType: string,
+  ref: VersionReference,
+) =>
+  "/knowledge/" +
+  page +
+  "?" +
+  new URLSearchParams({
+    definitionType,
+    knowledgeRevision: ref.entityId,
+    knowledgeRevisionVersion: ref.versionId,
+  });
+
+export class AssistantRejection extends Error {}
+
 export async function invokeAssistant(
   ctx: AssistantToolContext,
   branch: HttpRouteEntryV1["branch"],
@@ -134,6 +165,31 @@ export async function invokeAssistant(
   const raw = entry.resultSchema.parse(await entry.invoke(ports, request));
   if (branch === "risk-identification.start-unit" || branch === "risk-assessment.initial")
     return raw;
+  if (
+    entry.mode === "command" &&
+    (branch === "risk-assessment.submit-scoring" ||
+      branch === "warning-response.create-calibration-suggestion")
+  ) {
+    const refused = z
+      .object({
+        kind: z.literal("failed"),
+        error: z.object({
+          code: z.enum([
+            "STALE_VERSION",
+            "AUTHORIZATION_DENIED",
+            "ENTITY_NOT_FOUND",
+            "BUSINESS_BLOCKED",
+          ]),
+        }),
+      })
+      .safeParse(raw);
+    if (refused.success)
+      throw new AssistantRejection(
+        branch === "risk-assessment.submit-scoring"
+          ? "评分未送审，请核对候选版本和送审权限。"
+          : "校准建议未生成，请核对偏差记录、校验策略和权限。",
+      );
+  }
   const response = z.object({ kind: z.literal("succeeded"), result: z.unknown() }).parse(raw);
   return response.result;
 }
@@ -306,8 +362,20 @@ function reference(value: string) {
 function tagged(kind: string, value: string) {
   return { kind, reference: reference(value) };
 }
+export function decisionPath({ entityId, versionId }: VersionReference) {
+  return "/decisions/" + encodeURIComponent(entityId) + "?version=" + encodeURIComponent(versionId);
+}
 function receiptLink(label: string, ref: VersionReference, path: string) {
   return { label, resultRef: ref, path };
+}
+function responseLink(label: string, ref: { kind: string; reference: VersionReference }) {
+  const { entityId, versionId } = ref.reference;
+  return receiptLink(
+    label,
+    ref.reference,
+    "/warnings?" +
+      new URLSearchParams({ recordKind: ref.kind, recordId: entityId, recordVersion: versionId }),
+  );
 }
 export function assistantOperations(ctx: AssistantToolContext) {
   const selected = ctx.selection;
@@ -315,6 +383,11 @@ export function assistantOperations(ctx: AssistantToolContext) {
     const ports = ctx.ports;
     const enabled = {
       "record-site-note": ports.identificationSupplement && ports.agentTaskRead,
+      freezeAssessment: ports.engineeringData && ports.engineeringWorkspace,
+      startAssessment: ports.riskAssessment && ports.assistantAssessmentInput,
+      freezeMonitoring: ports.engineeringData && ports.engineeringDataCatalog,
+      recordExecution: ports.humanDecisionFeedback,
+      recordFeedback: ports.humanDecisionFeedback,
       registerSource: ports.sourceImports,
       registerMonitoring:
         ports.monitoringDeliveries && ports.engineeringDataCatalog && ctx.submitMonitoring,
@@ -352,6 +425,22 @@ export function assistantOperations(ctx: AssistantToolContext) {
       : []),
   ];
 }
+async function selectedSeries(ctx: AssistantToolContext, ref: VersionReference) {
+  const series = MonitoringCatalogSeriesDetailV1Schema.parse(
+    await invokeAssistant(ctx, "engineering-data.monitoring-catalog", {
+      monitoringSeriesRef: { kind: "monitoring-series", reference: ref },
+      pageSize: 1,
+    }),
+  );
+  if (
+    !isDeepStrictEqual(series.monitoringSeriesRef.reference, ref) ||
+    series.spatialScopeRef.reference.entityId !==
+      ctx.unit?.businessSpatialScopeRef.reference.entityId
+  )
+    throw new Error("UNIT_STALE");
+  return series;
+}
+
 export async function executeAssistantOperation(
   ctx: AssistantToolContext,
   name: string,
@@ -365,68 +454,104 @@ export async function executeAssistantOperation(
     if (ctx.selection.kind !== name || !projectRevisionRef) throw new Error("NOT_READY");
     z.strictObject({}).parse(args);
     const selected = ctx.selection;
-    if (selected.kind !== "generateRecommendation") {
-      const execute = () => executeSelected(ctx, selected, commandId, projectRevisionRef);
-      return ctx.runRequest ? ctx.runRequest(execute) : execute();
-    }
-    args = {
-      warningResponseTaskRef: { kind: "warning-response-task", reference: selected.task },
-      siteContextRef: selected.site,
-    };
-  }
-  const values = () => z.array(z.string()).parse(args);
-  if (name === freeze.name || name === monitoring.name) {
-    const [target, timeOrApplicability, policyOrSnapshot] = z
-      .tuple([z.string(), z.string(), z.string()])
-      .parse(args);
-    if (name === monitoring.name) {
-      const monitoringSeriesRef = tagged("monitoring-series", target);
-      const receipt = EngineeringFreezeSuccessV1Schema.parse(
-        await invokeAssistant(
-          ctx,
-          "engineering-data.monitoring-snapshot",
-          {
-            monitoringSeriesRef,
-            cutoff: timeOrApplicability,
-            availabilityPolicyRef: reference(policyOrSnapshot),
-          },
-          commandId,
-        ),
-      );
-      if (receipt.kind !== "monitoring-snapshot") throw new Error("NOT_READY");
-      const { entityId, versionId } = monitoringSeriesRef.reference;
-      return {
-        receipt,
-        link: receiptLink(
-          "监测快照",
-          receipt.monitoringSnapshotRef.reference,
-          "/projects/documents/monitoring/" +
-            encodeURIComponent(entityId) +
-            "?version=" +
-            encodeURIComponent(versionId),
-        ),
+    if (selected.kind === "generateRecommendation") {
+      args = {
+        warningResponseTaskRef: { kind: "warning-response-task", reference: selected.task },
+        siteContextRef: selected.site,
       };
     }
-    const snapshots = policyOrSnapshot.split("、");
-    if (new Set(snapshots).size !== snapshots.length) throw new Error("NOT_READY");
-    const riskInput = tagged("standardized-risk-record", target);
+  }
+  const values = () => z.array(z.string()).parse(args);
+  if (name === monitoring.name) {
+    const input =
+      ctx.selection?.kind === "freezeMonitoring"
+        ? ctx.selection
+        : (() => {
+            const [series, cutoff, policy] = z.tuple([version, instant, version]).parse(args);
+            return { series: reference(series), cutoff, policy: reference(policy) };
+          })();
+    const { monitoringSeriesRef } = await selectedSeries(ctx, input.series);
+    const receipt = EngineeringFreezeSuccessV1Schema.parse(
+      await invokeAssistant(
+        ctx,
+        "engineering-data.monitoring-snapshot",
+        {
+          monitoringSeriesRef,
+          cutoff: input.cutoff,
+          availabilityPolicyRef: input.policy,
+        },
+        commandId,
+      ),
+    );
+    if (receipt.kind !== "monitoring-snapshot") throw new Error("NOT_READY");
+    const { entityId, versionId } = monitoringSeriesRef.reference;
+    return {
+      receipt,
+      link: receiptLink(
+        "监测快照",
+        receipt.monitoringSnapshotRef.reference,
+        "/projects/documents/monitoring/" +
+          encodeURIComponent(entityId) +
+          "?version=" +
+          encodeURIComponent(versionId) +
+          "&" +
+          new URLSearchParams({
+            snapshot: receipt.monitoringSnapshotRef.reference.entityId,
+            snapshotVersion: receipt.monitoringSnapshotRef.reference.versionId,
+          }),
+      ),
+    };
+  }
+  if (name === freeze.name) {
+    const selected = ctx.selection?.kind === "freezeAssessment" ? ctx.selection : undefined;
+    if (selected && !isDeepStrictEqual(projectRevisionRef?.reference, selected.projectRevision))
+      throw new Error("UNIT_STALE");
+    const [target, applicability, monitoringRefs] = selected
+      ? ([selected.risk, selected.applicability, selected.snapshots] as const)
+      : (() => {
+          const [risk, metadata, snapshots] = z.tuple([version, version, z.string()]).parse(args);
+          const refs = snapshots.split("、");
+          if (new Set(refs).size !== refs.length) throw new Error("NOT_READY");
+          return [reference(risk), reference(metadata), refs.map(reference)] as const;
+        })();
+    const sources = [
+      ...new Map(
+        [
+          ...(selected?.sources ?? []),
+          ...(selected?.sourceFieldFacts ?? []).flatMap((f) =>
+            f.evidenceReferences.map((e) => e.sourceVersion),
+          ),
+          ...(selected?.supplementaryEvidenceReferences ?? []).map((e) => e.sourceVersion),
+        ].map((ref) => [JSON.stringify(ref), ref]),
+      ).values(),
+    ];
     const receipt = EngineeringFreezeSuccessV1Schema.parse(
       await invokeAssistant(
         ctx,
         "engineering-data.assessment-preparation",
         {
           projectRevisionRef,
-          riskInput,
+          riskInput: { kind: "standardized-risk-record", reference: target },
           spatialScopeRef: ctx.unit.businessSpatialScopeRef,
-          applicabilityMetadataSnapshotRef: tagged(
-            "applicability-metadata-snapshot",
-            timeOrApplicability,
-          ),
-          monitoringSnapshotRefs: snapshots.map((s) => tagged("monitoring-snapshot", s)),
+          applicabilityMetadataSnapshotRef: {
+            kind: "applicability-metadata-snapshot",
+            reference: applicability,
+          },
+          ...(monitoringRefs.length
+            ? {
+                monitoringSnapshotRefs: monitoringRefs.map((reference) => ({
+                  kind: "monitoring-snapshot",
+                  reference,
+                })),
+              }
+            : {}),
+          sourceFieldFacts: selected?.sourceFieldFacts,
+          supplementaryEvidenceReferences: selected?.supplementaryEvidenceReferences,
           entryMode: "assess",
-          triggerReasonCode: "manual",
+          triggerReasonCode: "applicability-metadata",
         },
         commandId,
+        sources,
       ),
     );
     if (receipt.kind !== "assessment-preparation") throw new Error("NOT_READY");
@@ -440,7 +565,13 @@ export async function executeAssistantOperation(
     };
   }
   if (name === assess.name) {
-    const preparationSnapshotRef = tagged("assessment-preparation-snapshot", values()[0]!);
+    const preparationSnapshotRef = {
+      kind: "assessment-preparation-snapshot",
+      reference:
+        ctx.selection?.kind === "startAssessment"
+          ? ctx.selection.preparation
+          : reference(values()[0]!),
+    };
     const applicability = await ctx.ports.assistantAssessmentInput?.(
       ctx.projectId,
       ctx.actorId,
@@ -483,12 +614,25 @@ export async function executeAssistantOperation(
     if (receipt.kind !== "submitted") throw new Error("NOT_READY");
     return {
       receipt,
-      link: receiptLink("评分已送审", receipt.approvalSubmissionRef.reference, "/assessment"),
+      link: receiptLink(
+        "评分已送审",
+        receipt.approvalSubmissionRef.reference,
+        decisionPath(receipt.approvalSubmissionRef.reference),
+      ),
     };
   }
   if (name === execution.name) {
-    const [suggestion, occurredAt, source, sourceSegmentId] = values();
-    const sourceVersion = reference(source!);
+    const { recommendation, occurredAt, evidence } =
+      ctx.selection?.kind === "recordExecution"
+        ? ctx.selection
+        : (() => {
+            const [suggestion, time, source, sourceSegmentId] = values();
+            return {
+              recommendation: reference(suggestion!),
+              occurredAt: time,
+              evidence: [{ locator: { sourceSegmentId }, sourceVersion: reference(source!) }],
+            };
+          })();
     const receipt = WarningResponseRecordSuccessV1Schema.parse(
       await invokeAssistant(
         ctx,
@@ -496,34 +640,54 @@ export async function executeAssistantOperation(
         {
           actionSource: {
             kind: "adopted-recommendation",
-            responseRecommendationRef: tagged("response-recommendation", suggestion!),
+            responseRecommendationRef: {
+              kind: "response-recommendation",
+              reference: recommendation,
+            },
           },
           executedByActorId: ctx.actorId,
           recordedByActorId: ctx.actorId,
           occurredAt,
-          evidenceReferences: [{ locator: { sourceSegmentId }, sourceVersion }],
+          evidenceReferences: evidence,
         },
         commandId,
-        [sourceVersion],
+        evidence.map((item) => item.sourceVersion),
       ),
     );
     if (receipt.kind !== "execution") throw new Error("NOT_READY");
     return {
       receipt,
-      link: receiptLink("执行记录", receipt.executionRecordRef.reference, "/warnings/tasks"),
+      link: responseLink("执行记录", receipt.executionRecordRef),
     };
   }
   if (name === feedback.name) {
-    const [record, snapshot, artifact, actual, occurredAt] = values();
+    const {
+      execution: record,
+      snapshot,
+      artifact,
+      assessment,
+      occurredAt,
+    } = ctx.selection?.kind === "recordFeedback"
+      ? ctx.selection
+      : (() => {
+          const [record, snapshot, artifact, actual, occurredAt] = values();
+          return {
+            execution: reference(record!),
+            snapshot: reference(snapshot!),
+            artifact: reference(artifact!),
+            assessment: reference(actual!),
+            occurredAt,
+          };
+        })();
     const receipt = WarningResponseRecordSuccessV1Schema.parse(
       await invokeAssistant(
         ctx,
         "warning-response.record-feedback",
         {
-          executionRecordRef: tagged("execution-record", record!),
-          postActionMonitoringSnapshotRef: tagged("monitoring-snapshot", snapshot!),
-          feedbackArtifactRef: tagged("content-artifact", artifact!),
-          actualAssessmentRecordRef: tagged("risk-assessment-record", actual!),
+          executionRecordRef: { kind: "execution-record", reference: record },
+          postActionMonitoringSnapshotRef: { kind: "monitoring-snapshot", reference: snapshot },
+          feedbackArtifactRef: { kind: "content-artifact", reference: artifact },
+          actualAssessmentRecordRef: { kind: "risk-assessment-record", reference: assessment },
           occurredAt,
         },
         commandId,
@@ -532,30 +696,28 @@ export async function executeAssistantOperation(
     if (receipt.kind !== "feedback") throw new Error("NOT_READY");
     return {
       receipt,
-      link: receiptLink("反馈记录", receipt.feedbackRef.reference, "/warnings/tasks"),
+      link: responseLink("反馈记录", receipt.feedbackRef),
     };
   }
   if (name === calibration.name) {
     const [deviation, task, policy] = values();
     const taskRef = reference(task!);
-    const { summary } = z
+    const detail = await invokeAssistant(ctx, "agent-task.read", {
+      kind: "detail",
+      agentTaskRef: { kind: "agent-task", reference: taskRef },
+    }).catch(() => undefined);
+    ctx.signal.throwIfAborted();
+    const parsed = z
       .object({ summary: z.object({ agentTaskRef: AgentTaskRefV1Schema }) })
-      .parse(
-        await invokeAssistant(ctx, "agent-task.read", {
-          kind: "detail",
-          agentTaskRef: { kind: "agent-task", reference: taskRef },
-        }),
-      );
-    if (
-      summary.agentTaskRef.taskType !== "calibration-suggestion" ||
-      !isDeepStrictEqual(summary.agentTaskRef.reference, taskRef)
-    )
-      throw new Error("NOT_READY");
-    const agentTaskResultRef = await ctx.ports.assistantCalibrationResult?.(
-      ctx.projectId,
-      summary.agentTaskRef,
-    );
-    if (!agentTaskResultRef) throw new Error("NOT_READY");
+      .safeParse(detail);
+    const matchedTask = parsed.data?.summary.agentTaskRef;
+    const agentTaskResultRef =
+      matchedTask?.taskType === "calibration-suggestion" &&
+      isDeepStrictEqual(matchedTask.reference, taskRef)
+        ? await ctx.ports.assistantCalibrationResult?.(ctx.projectId, matchedTask)
+        : undefined;
+    if (!agentTaskResultRef)
+      throw new AssistantRejection("未取得该版本已完成的校准任务，请在工作台核对任务和访问权限。");
     const receipt = WarningResponseRecordSuccessV1Schema.parse(
       await invokeAssistant(
         ctx,
@@ -571,11 +733,7 @@ export async function executeAssistantOperation(
     if (receipt.kind !== "calibration") throw new Error("NOT_READY");
     return {
       receipt,
-      link: receiptLink(
-        "校准建议已送审",
-        receipt.calibrationSuggestionRef.reference,
-        "/assessment/quality",
-      ),
+      link: responseLink("校准建议已送审", receipt.calibrationSuggestionRef),
     };
   }
   if (name === recommendation.name) {
@@ -644,6 +802,11 @@ export async function executeAssistantOperation(
       },
     };
   }
+  const selected = ctx.selection;
+  if (selected && projectRevisionRef) {
+    const execute = () => executeSelected(ctx, selected, commandId, projectRevisionRef);
+    return ctx.runRequest ? ctx.runRequest(execute) : execute();
+  }
   if (name !== start.name) throw new Error("UNAVAILABLE");
   z.strictObject({}).parse(args);
   if (!preparation?.check.canStart) throw new Error("NOT_READY");
@@ -687,7 +850,7 @@ export function taskLink(ref: VersionReference) {
 
 async function executeSelected(
   ctx: AssistantToolContext,
-  selected: Exclude<AssistantSelection, { kind: "generateRecommendation" }>,
+  selected: AssistantSelection,
   commandId: string,
   projectRevisionRef: unknown,
 ) {
@@ -786,7 +949,9 @@ async function executeSelected(
           : "资料登记已受理，请在待整理列表查看处理进度。",
         link: {
           label: saved.sourceVersionRef ? "查看已登记资料" : "资料登记已受理",
-          path: "/projects/documents",
+          path: saved.sourceVersionRef
+            ? documentPath(saved.sourceVersionRef.reference)
+            : "/projects/documents?section=drafts",
         },
       };
     }
@@ -798,18 +963,8 @@ async function executeSelected(
       const [observation] = command.delivery.observations;
       if (!observation || command.delivery.observations.length !== 1 || observation.correctionOf)
         throw new Error("NOT_READY");
-      const series = MonitoringCatalogSeriesDetailV1Schema.parse(
-        await invokeAssistant(ctx, "engineering-data.monitoring-catalog", {
-          monitoringSeriesRef: observation.monitoringSeriesRef,
-          pageSize: 1,
-        }),
-      );
-      if (
-        !isDeepStrictEqual(series.monitoringSeriesRef, observation.monitoringSeriesRef) ||
-        series.canonicalUnit !== observation.unit ||
-        !isDeepStrictEqual(series.spatialScopeRef, unit.businessSpatialScopeRef)
-      )
-        throw new Error("UNIT_STALE");
+      const series = await selectedSeries(ctx, observation.monitoringSeriesRef.reference);
+      if (series.canonicalUnit !== observation.unit) throw new Error("UNIT_STALE");
       const receipt = await ctx.submitMonitoring!(command, actorId, signal);
       const sequence = receipt.sequences[0];
       if (
@@ -893,15 +1048,8 @@ async function executeSelected(
       const definitionType =
         "members" in selectedPackage ? "structured-scoring-rule" : selectedPackage.definitionType;
       const page =
-        new Map([
-          ["risk-matrix", "matrix"],
-          ["measure-library", "measures"],
-          ["structured-scoring-rule", "rules"],
-          ["risk-mechanism", "mechanisms"],
-          ["process-model", "process-model"],
-          ["standard-library", "standards"],
-          ["case-library", "cases"],
-        ]).get(definitionType) ?? ("evidenceReferences" in draft ? "indicators" : undefined);
+        knowledgePages.get(definitionType) ??
+        ("evidenceReferences" in draft ? "indicators" : undefined);
       if (!page || !definitionType) throw new Error("NOT_READY");
       const result = await ctx.saveDraft!(
         {
@@ -923,15 +1071,7 @@ async function executeSelected(
         link: {
           label: "知识草稿已保存",
           resultRef: receipt.knowledgeRevisionRef.reference,
-          path:
-            "/knowledge/" +
-            page +
-            "?" +
-            new URLSearchParams({
-              definitionType,
-              knowledgeRevision: receipt.knowledgeRevisionRef.reference.entityId,
-              knowledgeRevisionVersion: receipt.knowledgeRevisionRef.reference.versionId,
-            }),
+          path: knowledgeRevisionPath(page, definitionType, receipt.knowledgeRevisionRef.reference),
         },
       };
     }
@@ -962,6 +1102,7 @@ async function executeSelected(
       };
     }
   }
+  throw new Error("UNAVAILABLE");
 }
 
 async function startRun(

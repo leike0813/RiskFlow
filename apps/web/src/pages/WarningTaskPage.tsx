@@ -562,7 +562,7 @@ export default function WarningTaskPage() {
                     )}
                   </dl>
                   <SemanticNotice tone="warn" title="任务关闭边界">
-                    关闭仅表达停止该任务后续预警归集，不表示风险解除或八环全部完成；既有预警、建议、执行与反馈事实均原样保留。
+                    关闭后不再归集新预警，保留已有记录。关闭任务不代表风险解除。
                   </SemanticNotice>
                   {value.closure === undefined &&
                     value.actions.some(
@@ -625,10 +625,7 @@ export default function WarningTaskPage() {
             )}
 
             {taskRef === null ? null : (
-              <Card title="处置闭环（八环事实导航）" style={{ marginTop: 16 }}>
-                <p className="ar-note" style={{ marginBottom: 10 }}>
-                  八环按真实登记事实分别组织，各环节可缺席、可独立失败，不按完成百分比汇总。
-                </p>
+              <Card title="处置记录" style={{ marginTop: 16 }}>
                 <nav className="rf-ring-rail" aria-label="八环事实" data-response-ring-rail="true">
                   {RESPONSE_EIGHT_RING_STEPS.map((step, index) => {
                     const label = stepLabel(step);
@@ -653,9 +650,7 @@ export default function WarningTaskPage() {
                             ? " is-alert"
                             : "";
                     const subText = !selected
-                      ? step === "deviation"
-                        ? "共用反馈读面"
-                        : "点击读取"
+                      ? ""
                       : relations.state.kind === "loading"
                         ? "读取中"
                         : readyRelations !== undefined
@@ -680,7 +675,7 @@ export default function WarningTaskPage() {
                           </span>
                         </span>
                         <span className="rf-ring-title">{label}</span>
-                        <span className="rf-ring-sub">{subText}</span>
+                        {subText && <span className="rf-ring-sub">{subText}</span>}
                       </button>
                     );
                   })}

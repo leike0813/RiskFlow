@@ -481,10 +481,14 @@ describe("C30 workflow registration adapter", () => {
     expect(await fixture.adapter.bodies.putBody(commands[0]!)).toEqual(refs[0]);
   }, 120_000);
 
-  it("lists only A3 assessment-scoring waits in bounded stable pages without writes", async () => {
+  it("lists only A3 scoring and A4 calibration waits in bounded stable pages without writes", async () => {
     const taskRefFor = (
       suffix: string,
-      taskType: "assessment-scoring" | "retrieval-review" | "rule-fact-extraction",
+      taskType:
+        | "assessment-scoring"
+        | "calibration-suggestion"
+        | "retrieval-review"
+        | "rule-fact-extraction",
     ) => ({
       kind: "agent-task" as const,
       reference: { entityId: `waiting-task-${suffix}`, versionId: "v1" },
@@ -500,7 +504,7 @@ describe("C30 workflow registration adapter", () => {
     const waitingRowFor = (
       suffix: string,
       runId: string,
-      stage: "A3" | "A8" | "identification",
+      stage: "A3" | "A4" | "A8" | "identification",
       waitingRef: NonNullable<WorkflowGraphResultRowV1["waitingRef"]>,
     ) => ({
       ...resultRowFor("waiting", suffix),
@@ -518,8 +522,14 @@ describe("C30 workflow registration adapter", () => {
       return waitingRowFor(
         `scoring-${suffix}`,
         `risk-flow-run:${PROJECT_ID}:scoring-wait-${suffix}`,
-        "A3",
-        { kind: "agent-task", agentTaskRef: taskRefFor(suffix, "assessment-scoring") },
+        index === 51 ? "A4" : "A3",
+        {
+          kind: "agent-task",
+          agentTaskRef: taskRefFor(
+            suffix,
+            index === 51 ? "calibration-suggestion" : "assessment-scoring",
+          ),
+        },
       );
     });
     const fact = waitingRowFor("fact", "fact-root", "identification", {
@@ -618,8 +628,8 @@ describe("C30 workflow registration adapter", () => {
     expect(await fixture.adapter.listIdentificationFactWaits({})).toMatchObject([
       { runId: fact.runId },
     ]);
-    const first = await fixture.adapter.listAssessmentScoringWaits({});
-    const second = await fixture.adapter.listAssessmentScoringWaits({
+    const first = await fixture.adapter.listAssessmentAgentWaits({});
+    const second = await fixture.adapter.listAssessmentAgentWaits({
       afterRunId: first.at(-1)?.runId,
     });
     const after = await countWriteFacts();
@@ -655,8 +665,8 @@ describe("C30 workflow registration adapter", () => {
     });
 
     const beforePruned = await countWriteFacts();
-    const prunedFirst = await fixture.adapter.listAssessmentScoringWaits({});
-    const prunedSecond = await fixture.adapter.listAssessmentScoringWaits({
+    const prunedFirst = await fixture.adapter.listAssessmentAgentWaits({});
+    const prunedSecond = await fixture.adapter.listAssessmentAgentWaits({
       afterRunId: prunedFirst.at(-1)?.runId,
     });
     const afterPruned = await countWriteFacts();

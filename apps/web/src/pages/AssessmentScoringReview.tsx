@@ -16,7 +16,7 @@ import { ConfirmButton, useProjectConfirmationScope } from "../components/Confir
 import { PageStateView } from "../components/PageStateView";
 import { StatusTag } from "../components/StatusTag";
 import { usePageQuery } from "../api/engineering";
-import { SemanticNotice } from "./assessmentResponseShared";
+import { formatLocalDateTimeV1 } from "../components/HistoryBatchList";
 import "./assessment-response.css";
 import { clientError, type PreparedCommandV1 } from "../api/client";
 import { asContractReference } from "../api/operations";
@@ -39,6 +39,7 @@ import {
 export interface AssessmentScoringReviewProps {
   readonly detail: ApprovalSubmissionDetailV1;
   readonly availability: WebActionAvailabilityV1;
+  readonly actions: (scored: boolean) => React.ReactNode;
   readonly onRevised: () => void;
 }
 
@@ -72,6 +73,7 @@ export function AssessmentScoringReview({
   detail,
   availability,
   onRevised,
+  actions,
 }: AssessmentScoringReviewProps) {
   const candidateRef = detail.approvalSubmissionRef.targetRef.reference;
   const { state, retry } = usePageQuery(
@@ -88,19 +90,30 @@ export function AssessmentScoringReview({
         onRetry={retry}
       >
         {(review) => (
-          <Card title="评分候选与依据">
-            {detail.status === "submitted" && detail.unit && availability.kind === "allowed" ? (
-              <ScoringReviewForm
-                detail={detail}
-                key={review.candidateRef.entityId + "@" + review.candidateRef.versionId}
-                review={review}
-                availability={availability}
-                onRevised={onRevised}
-              />
-            ) : (
-              <ScoringCandidateTable context={review.context} candidate={review.candidate} />
+          <>
+            <Card title="评分候选与依据">
+              {detail.status === "submitted" && detail.unit && availability.kind === "allowed" ? (
+                <ScoringReviewForm
+                  detail={detail}
+                  key={review.candidateRef.entityId + "@" + review.candidateRef.versionId}
+                  review={review}
+                  availability={availability}
+                  onRevised={onRevised}
+                />
+              ) : (
+                <ScoringCandidateTable context={review.context} candidate={review.candidate} />
+              )}
+            </Card>
+            {actions(
+              review.context.indicators.length > 0 &&
+                review.context.indicators.every((indicator) =>
+                  review.candidate.items.some(
+                    (item) =>
+                      item.indicatorId === indicator.indicatorId && item.status === "scored",
+                  ),
+                ),
             )}
-          </Card>
+          </>
         )}
       </PageStateView>
     </div>
@@ -193,10 +206,6 @@ export function ScoringReviewForm({
 
   return (
     <div className="rv-stack">
-      <SemanticNotice tone="info" title="评分复核边界">
-        左侧展示冻结原候选供对照，右侧逐项改判仅校验档位、分值区间与冻结证据覆盖；最终 P/C
-        分值与风险等级在提交后由服务端按冻结权重与风险矩阵计算。
-      </SemanticNotice>
       <div className="rf-review-split" data-scoring-review-split="true">
         <section className="rf-review-pane" aria-label="冻结原候选对照">
           <h4 className="rf-review-pane-title">冻结原候选（只读对照）</h4>
@@ -225,7 +234,10 @@ export function ScoringReviewForm({
           <ul className="rv-outcomes">
             {revision.issues.map((issue) => (
               <li key={issue.indicatorId} className="rv-fail">
-                {issue.indicatorId + "：" + issue.message}
+                {(review.context.indicators.find((item) => item.indicatorId === issue.indicatorId)
+                  ?.name ?? "评分") +
+                  "：" +
+                  issue.message}
               </li>
             ))}
           </ul>
@@ -348,17 +360,24 @@ function ScoringItemEditor({
             <dd>
               <select
                 value={draft.levelId}
-                onChange={(event) => onChange({ levelId: event.target.value })}
+                onChange={(event) => {
+                  const levelId = event.target.value;
+                  const picked = rubric.levels.find((option) => option.levelId === levelId);
+                  onChange({
+                    levelId,
+                    baseScore:
+                      picked && picked.minScore === picked.maxScore ? String(picked.minScore) : "",
+                  });
+                }}
               >
                 <option value="">请选择档位</option>
                 {rubric.levels.map((levelOption) => (
                   <option key={levelOption.levelId} value={levelOption.levelId}>
-                    {levelOption.description +
-                      "（" +
-                      levelOption.minScore +
-                      "~" +
-                      levelOption.maxScore +
-                      "）"}
+                    {levelOption.description}（
+                    {levelOption.minScore === levelOption.maxScore
+                      ? levelOption.minScore
+                      : `${levelOption.minScore}～${levelOption.maxScore}`}{" "}
+                    分）
                   </option>
                 ))}
               </select>
@@ -370,6 +389,7 @@ function ScoringItemEditor({
               <input
                 type="number"
                 step="any"
+                readOnly={level !== undefined && level.minScore === level.maxScore}
                 value={draft.baseScore}
                 min={level?.minScore}
                 max={level?.maxScore}
@@ -423,12 +443,14 @@ function ScoringItemEditor({
                   })
                 }
               />
-              <span>{evidence.evidenceId + "：" + evidence.text}</span>
+              <span>
+                {indicator.conservativeEvidence ? observationText(evidence.text) : evidence.text}
+              </span>
             </label>
           ))}
         </div>
       )}
-      {item === undefined || draft === undefined ? null : (
+      {item === undefined || draft === undefined || !rubric.evidenceRequirements.length ? null : (
         <div className="rv-chips" data-scoring-requirements="true">
           <span className="rv-muted">证据要求覆盖（逐项确认）</span>
           {rubric.evidenceRequirements.map((requirement, index) => (
@@ -451,4 +473,21 @@ function ScoringItemEditor({
       )}
     </fieldset>
   );
+}
+
+function observationText(text: string): string {
+  try {
+    const observation = JSON.parse(text);
+    if (
+      observation?.sampleVersionRef?.kind === "monitoring-sample-version" &&
+      typeof observation.value === "number" &&
+      typeof observation.unit === "string" &&
+      typeof observation.sampledAt === "string"
+    ) {
+      return `${formatLocalDateTimeV1(observation.sampledAt)} 采样 · ${observation.value} ${observation.unit}`;
+    }
+  } catch {
+    // 同一引用也可能来自原始资料段。
+  }
+  return text;
 }

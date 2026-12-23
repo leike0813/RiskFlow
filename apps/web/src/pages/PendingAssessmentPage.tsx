@@ -27,13 +27,14 @@ import {
   type PendingRiskItemView,
   type RecordCatalogView,
 } from "../api/operations";
-import { NextPageButton, stateTone, tableRow } from "./assessmentResponseShared";
+import { NextPageButton, tableRow } from "./assessmentResponseShared";
 import {
   ASSESSMENT_ROUTE_TITLES,
   ASSESSMENT_SCAN_PAGE_BUDGET_V1,
   assessmentConclusionSideV1,
   assessmentPreparationMissingLabel,
   assessmentTabsFor,
+  pendingRiskStartPathV1,
   latestUnacknowledgedWarningV1,
   mapPageStateV1,
   parseAssessmentStartSelection,
@@ -92,19 +93,6 @@ export const pendingRiskDetailPathV1 = (
       `&riskVersion=${encodeURIComponent(riskInput.reference.versionId)}` +
       (allScopes ? "&allScopes=1" : ""),
   );
-
-export const pendingRiskStartPathV1 = (
-  projectPath: (path: string) => string,
-  riskInput: PendingRiskItemView["riskInput"],
-  allScopes: boolean,
-): string | null =>
-  allScopes
-    ? null
-    : projectPath(
-        `assessment?mode=start&riskKind=${encodeURIComponent(riskInput.kind)}` +
-          `&riskId=${encodeURIComponent(riskInput.reference.entityId)}` +
-          `&riskVersion=${encodeURIComponent(riskInput.reference.versionId)}`,
-      );
 
 /**
  * P-RA-01 待评估风险（design D-02、D-04）。
@@ -414,11 +402,7 @@ function PendingAssessmentQueue() {
         const riskInput = tableRow<PendingRiskItemView>(row).riskInput;
         const to = pendingRiskStartPathV1(projectPath, riskInput, allScopes);
         if (to === null) return null;
-        return (
-          <Link className="ar-chip" to={to}>
-            启动评估
-          </Link>
-        );
+        return <Link to={to}>启动评估</Link>;
       },
     },
   ];
@@ -553,71 +537,77 @@ function PendingAssessmentQueue() {
           </section>
         )}
 
-        <div className="wc-filter" role="group" aria-label="风险来源">
-          <span className="wc-filter-label">风险来源</span>
-          {(
-            [
-              ["risk-record", "标准化风险记录"],
-              ["external-risk-event", "外部风险事件"],
-            ] as const
-          ).map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={riskInputKind === value}
-              className={`wc-chip${riskInputKind === value ? " wc-chip--active" : ""}`}
-              onClick={() => {
-                setRiskInputKind(value);
-                setCursor(undefined);
-              }}
+        {(!formOpen || allScopes) && (
+          <>
+            <div className="wc-filter" role="group" aria-label="风险来源">
+              <span className="wc-filter-label">风险来源</span>
+              {(
+                [
+                  ["risk-record", "标准化风险记录"],
+                  ["external-risk-event", "外部风险事件"],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={riskInputKind === value}
+                  className={`wc-chip${riskInputKind === value ? " wc-chip--active" : ""}`}
+                  onClick={() => {
+                    setRiskInputKind(value);
+                    setCursor(undefined);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <PageStateView
+              state={pending.state}
+              title="待评估队列"
+              emptyMessage="当前来源下暂无待评估的风险输入"
+              onRetry={pending.retry}
             >
-              {label}
-            </button>
-          ))}
-        </div>
-        <PageStateView
-          state={pending.state}
-          title="待评估队列"
-          emptyMessage="当前来源下暂无待评估的风险输入"
-          onRetry={pending.retry}
-        >
-          {(page) => (
-            <Card title="待评估队列">
-              {page === null ? (
-                <p className="ar-note">
-                  {allScopes
-                    ? "查看外部风险事件请取消全部范围，选择具体单元。"
-                    : "请先选择评估单元和工序。"}
-                  {!formOpen && !allScopes && (
-                    <Link to={projectPath(`${pages.S4.path}?mode=start`)}>启动评估</Link>
-                  )}
-                </p>
-              ) : (
-                <>
-                  {page.items.length === 0 && (
-                    <p className="ar-note" data-scope-page-empty="true">
-                      {page.nextCursor === undefined
-                        ? "当前范围没有匹配的待评估风险。"
-                        : "本页没有匹配项，可继续查看下一页。"}
-                      {currentUnit &&
-                        !allScopes &&
-                        riskInputKind === "risk-record" &&
-                        !cursor &&
-                        !page.nextCursor && (
-                          <Link to={projectPath(pages.S3.path)}>查看本次工序的识别结果</Link>
-                        )}
+              {(page) => (
+                <Card title="待评估队列">
+                  {page === null ? (
+                    <p className="ar-note">
+                      {allScopes
+                        ? "查看外部风险事件请取消全部范围，选择具体单元。"
+                        : "请先选择评估单元和工序。"}
+                      {!allScopes && (
+                        <Link to={projectPath(`${pages.S4.path}?mode=start`)}>启动评估</Link>
+                      )}
                     </p>
+                  ) : (
+                    <>
+                      {page.items.length === 0 && (
+                        <p className="ar-note" data-scope-page-empty="true">
+                          {page.nextCursor === undefined
+                            ? "当前范围没有匹配的待评估风险。"
+                            : "本页没有匹配项，可继续查看下一页。"}
+                          {currentUnit &&
+                            !allScopes &&
+                            riskInputKind === "risk-record" &&
+                            !cursor &&
+                            !page.nextCursor && (
+                              <Link to={projectPath(pages.S3.path)}>查看本次工序的识别结果</Link>
+                            )}
+                        </p>
+                      )}
+                      {page.items.length > 0 && (
+                        <DataTable
+                          columns={columns}
+                          rows={page.items.map((item) => ({ ...item }))}
+                        />
+                      )}
+                      <NextPageButton nextCursor={page.nextCursor} onContinue={setCursor} />
+                    </>
                   )}
-                  {page.items.length > 0 && (
-                    <DataTable columns={columns} rows={page.items.map((item) => ({ ...item }))} />
-                  )}
-                  <NextPageButton nextCursor={page.nextCursor} onContinue={setCursor} />
-                </>
+                </Card>
               )}
-            </Card>
-          )}
-        </PageStateView>
-
+            </PageStateView>
+          </>
+        )}
         {formOpen && !allScopes && (
           <div style={{ marginTop: 16 }}>
             {currentUnit ? (
@@ -677,7 +667,6 @@ function PendingAssessmentQueue() {
               currentKnown={currentBatchKnown}
               onSelect={onSelectBatch}
               state={records.state}
-              renderState={(value) => <StatusTag tone={stateTone(value)}>{value}</StatusTag>}
               onRetry={records.retry}
               title="评估批次"
               groupLabels={{ current: "最近批次", history: "历史批次" }}

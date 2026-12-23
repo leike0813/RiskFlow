@@ -358,8 +358,7 @@ test("操作员建议经决定队列采纳，执行和反馈按各自版本回�
   await page.goto(task + "&tab=calibration");
   await main.getByRole("button", { name: "偏差校准 1", exact: true }).click();
   const calibrationLink = main.getByRole("link", {
-    name: "前往 F1 查看校准建议审批提交",
-    exact: true,
+    name: /校准.*审批/,
   });
   await expect(calibrationLink).toHaveAttribute("href", /\/decisions\/[^?]+\?version=/);
   // 决定成功后中断草案请求，回到校准详情只补办草案。

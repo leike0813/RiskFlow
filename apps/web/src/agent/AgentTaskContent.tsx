@@ -157,7 +157,7 @@ function RuleFactTaskActions({
 }) {
   const scope = useProjectConfirmationScope();
   const { selector } = useEngineering();
-  const [text, setText] = useState("");
+  const [draftText, setText] = useState<string>();
   const unit = useCurrentUnit();
   const [notClear, setNotClear] = useState(false);
   // 确认期间固定业务输入，避免自动刷新在成功提示关闭前卸载操作。
@@ -177,9 +177,10 @@ function RuleFactTaskActions({
     setHeldDetail(undefined);
     setRevisionRef(undefined);
     setNotClear(false);
-    setText("");
+    setText(undefined);
   }, [taskKey, selector.projectId]);
   const partial = !!wait && "kind" in wait && wait.kind === "input-required";
+  const text = draftText ?? (partial ? wait.siteNote : undefined) ?? "";
   useAssistantSelection(
     selector.projectId,
     partial &&
@@ -239,7 +240,9 @@ function RuleFactTaskActions({
         target={{ kind: "task", agentTaskRef: taskRef }}
       />
 
-      {partial && wait.siteNote && <p>已登记的现场说明：{wait.siteNote}</p>}
+      {partial && wait.siteNote && (notClear || text !== wait.siteNote) && (
+        <p>已登记的现场说明：{wait.siteNote}</p>
+      )}
       {identify && !unit && <AgentEmpty>请先选择该任务的评估单元和工序。</AgentEmpty>}
       {partial && allowed && (!identify || unit) && current.summary.status === "waiting" ? (
         <>
@@ -255,7 +258,7 @@ function RuleFactTaskActions({
           )}
           {(!identify || !notClear) && (
             <label style={{ display: "grid", gap: 4, marginBlock: 8 }}>
-              补充说明
+              {wait.siteNote ? "已登记的现场说明" : "补充说明"}
               <textarea
                 aria-label="补充事实输入"
                 value={text}
@@ -802,7 +805,11 @@ export function AgentTaskContent({
               <AgentField label="发生时间">{timeLabel(safeError.occurredAt)}</AgentField>
             </AgentFields>
           ) : resultRef !== undefined ? (
-            <p className="ag-note">已生成正式结果。</p>
+            <p className="ag-note">
+              {summary.agentTaskRef.taskType === "knowledge-authoring"
+                ? "已提交知识修订。"
+                : "已生成任务结果。"}
+            </p>
           ) : (
             <AgentEmpty>本次任务尚未产生处理结果。</AgentEmpty>
           )}
@@ -816,7 +823,7 @@ export function AgentTaskContent({
             />
           )}
           {resultRef === undefined ? null : (
-            <TechnicalDetails items={[{ label: "正式结果", value: kindRefValue(resultRef) }]} />
+            <TechnicalDetails items={[{ label: "任务结果", value: kindRefValue(resultRef) }]} />
           )}
           {detailHref === undefined ? null : (
             <div className="ag-btn-row">

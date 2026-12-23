@@ -113,6 +113,7 @@ export interface RiskAssessmentEngineFixtureV1 {
   readonly starts: StartWorkflowRunCommandV1[];
   setScoringConfigurationReady(ready: boolean): void;
   setEntryRunPolicy(policy: PostgresRiskAssessmentEngineOptionsV1["entryRunPolicy"]): void;
+  registrationAuthorization(requestId: string): Promise<AuthorizationContextV2>;
   readAuthorization(requestId: string): Promise<AuthorizationContextV2>;
   /** C34 风险评估只读分支授权：`risk-assessment.read` 与入口候选 seam 用例使用。 */
   entryReadAuthorization(
@@ -1679,6 +1680,8 @@ export const startRiskAssessmentEngineFixture = async (
     setScoringConfigurationReady: (ready) => {
       scoringConfigurationReady = ready;
     },
+    registrationAuthorization: (invocationId) =>
+      authorize({ invocationId, branch: "engineering-data.register-source-delivery" }),
     readAuthorization: (requestId) =>
       authorize({
         invocationId: requestId,
